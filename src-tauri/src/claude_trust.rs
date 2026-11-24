@@ -150,8 +150,9 @@ fn lock(path: &Path, wait: Duration) -> Result<Lock, String> {
                     .ok()
                     .and_then(|t| SystemTime::now().duration_since(t).ok())
                     .is_some_and(|age| age > LOCK_STALE);
-                if old {
-                    let _ = std::fs::remove_dir(&dir); // abandonado: lo mismo que hace proper-lockfile
+                // Abandonado: se quita, lo mismo que hace proper-lockfile. Si no se puede quitar (no es una carpeta vacía, sin
+                // permiso…), se espera como con uno vivo: nunca un bucle sin pausa ni sin plazo.
+                if old && std::fs::remove_dir(&dir).is_ok() {
                     continue;
                 }
             }
@@ -318,6 +319,36 @@ mod tests {
         std::fs::write(&p, "{roto").unwrap();
         assert!(trust_in_file(&p, "C:/a", Duration::from_millis(50)).is_err());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "{roto");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_lock_that_cannot_be_removed_gives_up_in_time() {
+        let d = tmpdir("stuck");
+        let p = d.join(".claude.json");
+        std::fs::write(&p, CLAUDE).unwrap();
+        // «.claude.json.lock» viejo pero que remove_dir no puede quitar (es un archivo): antes daba vueltas sin fin.
+        let lockfile = d.join(".claude.json.lock");
+        let f = std::fs::File::create(&lockfile).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(60)).unwrap();
+        drop(f);
+        let t0 = Instant::now();
+        assert!(trust_in_file(&p, "C:/Users/Jonirulah", Duration::from_millis(200)).is_err());
+        assert!(t0.elapsed() < Duration::from_secs(3), "tardó {:?}", t0.elapsed());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), CLAUDE);
+        // Uno viejo de verdad (carpeta vacía de un Claude que murió) sí se quita y se escribe.
+        std::fs::remove_file(&lockfile).unwrap();
+        std::fs::create_dir(&lockfile).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // para abrir una carpeta
+            let dirf = std::fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(&lockfile).unwrap();
+            dirf.set_modified(SystemTime::now() - Duration::from_secs(60)).unwrap();
+            drop(dirf);
+            assert_eq!(trust_in_file(&p, "C:/Users/Jonirulah", Duration::from_millis(200)), Ok(Outcome::Written));
+            assert!(!lockfile.exists());
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

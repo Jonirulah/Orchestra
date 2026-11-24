@@ -8,7 +8,7 @@ export default {
   'settings.agents.trustLabel': 'No preguntar si confías en la carpeta',
   'settings.agents.trustHint': 'Antes de abrir un terminal de Claude, Orchestra marca su carpeta como de confianza en el .claude.json de esa cuenta, y Claude no pregunta «Yes, I trust this folder», tampoco en tu carpeta de usuario. Una carpeta de confianza puede ejecutar los hooks y servidores MCP de su proyecto sin preguntar. Al apagarlo, las carpetas ya marcadas siguen marcadas.',
   'settings.agents.bypassLabel': 'Saltar permisos (bypass)',
-  'settings.agents.bypassHint': 'Abre Claude con --dangerously-skip-permissions: ejecuta órdenes y edita archivos sin preguntar, y sin la pantalla de aviso. Se aplica a los terminales nuevos, reiniciados y restaurados; al apagarlo también se les quita. Con la captura de uso apagada, la pantalla de aviso depende de los ajustes de la propia cuenta.',
+  'settings.agents.bypassHint': 'Claude ejecuta órdenes y edita archivos sin preguntar, y sin la pantalla de aviso. Se aplica a los terminales nuevos, reiniciados y restaurados; al apagarlo también se les quita. Con la captura de uso apagada, la pantalla de aviso depende de los ajustes de la propia cuenta.',
   'settings.agents.subagentsLabel': 'Subagentes a la vez',
   'settings.agents.subagentsHint': 'Cuántos subagentes puede tener Claude en marcha a la vez. Vacío usa el valor de Claude (20 en Claude Code 2.1.331).',
   'settings.agents.subagentsSessionLabel': 'Subagentes por sesión',

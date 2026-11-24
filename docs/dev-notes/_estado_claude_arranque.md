@@ -40,6 +40,11 @@ Sonda: lanza claude.exe en ConPTY sin CLAUDE_*/ORCHESTRA_*/NO_COLOR heredados, b
   - El script deja la clave home de alpire en false al acabar (comprobado: trustAfterCleanup=false).
 - Claves de prueba que quedan (inofensivas, carpetas de E:\_cache\trust-test): ~/.claude.json → E:/_cache/trust-test/vacia1; .claude-alpire → E:/_cache/trust-test/{repo1/sub, repo1, wt1}. Carpeta de pruebas y venv de pywinpty: E:\_cache\trust-test.
 
+- Revisión (consejero): lock() podía dar vueltas sin fin si el «.lock» viejo no se dejaba quitar (archivo, carpeta llena, sin permiso). Arreglado: solo se repite sin pausa si remove_dir funcionó. Prueba nueva a_lock_that_cannot_be_removed_gives_up_in_time: con el fallo plantado se quedó colgada (>60 s, cortada a los 150 s); arreglada: 8/8 claude_trust en 0,21 s.
+- UI manejada de verdad (scripts/e2e-claude-arranque-ui.mjs, HERRAMIENTA: clics y teclado por CDP, ventana fuera de pantalla): 10/10 (interruptores se guardan, 7 → fila en agentEnv, «abc» → aviso y no se guarda, vacío → quita la fila, bypass on/off reescribe orchestra-settings.json). Con el exe viejo falla (no existen los interruptores). Captura: E:\_cache\trust-test\e2e-ui\ajustes-agentes.png (bien maquetada).
+- Exe final reconstruido tras el arreglo y el texto: e2e on 11/11, off 11/11, UI 10/10; npm test 820/820, svelte-check 0/0, i18n OK. Sin claude.exe huérfanos de las pruebas (los 8 vivos son del Orchestra del usuario).
+- Limitación: la clave se escribe con el cwd tal cual; si Claude lo normaliza distinto (junction, subst, mayúsculas distintas), sale el diálogo (falla a lo seguro). El tipo de candado (carpeta mkdir) se dedujo del binario, no se vio a Claude usarlo.
+
 ## Decisiones
 - Apagar «No preguntar…» no deshace las carpetas ya marcadas (lo dice el texto de ayuda).
 - El bypass y la clave del aviso se calculan al lanzar; skipDangerousModePermissionPrompt va en orchestra-settings.json SOLO con el bypass encendido (se reescribe al cambiarlo). Con la captura de uso apagada no hay --settings: el aviso depende de los ajustes de la cuenta (las 8 del usuario ya tienen la clave).
@@ -48,4 +53,4 @@ Sonda: lanza claude.exe en ConPTY sin CLAUDE_*/ORCHESTRA_*/NO_COLOR heredados, b
 - CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION: llega al proceso (comprobado), pero en 2.1.331 no he encontrado quién la lee; el texto de ayuda dice «No todas las versiones de Claude Code la leen».
 
 ## Pendiente
-- Commit local (siguiente paso). Nada más.
+- Nada. Commits locales en la rama claude-arranque (sin push).

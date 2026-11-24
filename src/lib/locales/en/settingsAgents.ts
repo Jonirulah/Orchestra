@@ -8,7 +8,7 @@ export default {
   'settings.agents.trustLabel': 'Don’t ask to trust the folder',
   'settings.agents.trustHint': 'Before starting a Claude terminal, Orchestra marks its folder as trusted in that account’s .claude.json, so Claude skips “Yes, I trust this folder”, also in your user folder. A trusted folder can run its project hooks and MCP servers without asking. Turning this off does not untrust folders already marked.',
   'settings.agents.bypassLabel': 'Bypass permissions',
-  'settings.agents.bypassHint': 'Starts Claude with --dangerously-skip-permissions: it runs commands and edits files without asking, and without the warning screen. Applies to new, restarted and restored terminals; turning it off removes it from them too. With usage capture off, the warning screen depends on the account’s own settings.',
+  'settings.agents.bypassHint': 'Claude runs commands and edits files without asking, and without the warning screen. Applies to new, restarted and restored terminals; turning it off removes it from them too. With usage capture off, the warning screen depends on the account’s own settings.',
   'settings.agents.subagentsLabel': 'Subagents at once',
   'settings.agents.subagentsHint': 'How many subagents Claude can run at the same time. Empty uses Claude’s default (20 in Claude Code 2.1.331).',
   'settings.agents.subagentsSessionLabel': 'Subagents per session',
