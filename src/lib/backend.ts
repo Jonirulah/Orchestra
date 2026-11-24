@@ -333,10 +333,18 @@ export interface QuotaEntry {
   limits?: { kind: string; percent: number; resetsAt: number; scope?: string; active: boolean }[];
 }
 
-/** Prepara el envoltorio de statusline y devuelve la ruta del `--settings` para `claude` (null si no se pudo). */
-export async function quotaPrepare(): Promise<string | null> {
+/** Prepara el envoltorio de statusline y devuelve la ruta del `--settings` para `claude` (null si no se pudo).
+ *  `skipBypassPrompt`: «Saltar permisos (bypass)» encendido → los ajustes llevan `skipDangerousModePermissionPrompt`. */
+export async function quotaPrepare(skipBypassPrompt = false): Promise<string | null> {
   if (!inTauri) return 'C:\\Users\\demo\\AppData\\Roaming\\dev.orchestra.app\\bin\\orchestra-settings.json';
-  try { return (await invoke<{ settingsPath: string }>('quota_prepare')).settingsPath; } catch { return null; }
+  try { return (await invoke<{ settingsPath: string }>('quota_prepare', { skipBypassPrompt })).settingsPath; } catch { return null; }
+}
+
+/** Marca la carpeta `cwd` (vacía = la de Orchestra) como de confianza en el .claude.json de la cuenta (`configDir` = CLAUDE_CONFIG_DIR;
+ *  sin él, ~\.claude.json). Resuelve 'already' | 'written'; lanza si no se pudo (archivo ausente, roto o bloqueado). */
+export async function claudeTrustFolder(configDir: string | undefined, cwd: string | undefined): Promise<string> {
+  if (!inTauri) return 'already';
+  return invoke<string>('claude_trust_folder', { configDir: configDir ?? null, cwd: cwd ?? null });
 }
 
 /** Última cuota conocida de cada cuenta. En modo demo se inventa para las cuentas dadas (por carpeta). */

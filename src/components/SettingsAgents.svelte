@@ -7,6 +7,8 @@
   import Slider from './Slider.svelte';
   import EnvList from './EnvList.svelte';
   import { CODE_MODE_ENV, codeModeOn } from '../lib/agentenv.ts';
+  import { BYPASS_FLAG, SUBAGENTS_CONCURRENT_ENV, SUBAGENTS_MAX, SUBAGENTS_SESSION_ENV, cleanSubagents, subagentsValue } from '../lib/claudelaunch.ts';
+  import type { SubagentEnv } from '../lib/claudelaunch.ts';
   import { SOUND_IDS, playSound } from '../lib/sounds.ts';
   import type { SoundId } from '../lib/sounds.ts';
 
@@ -18,6 +20,19 @@
     { key: 'soundAttention', label: t('settings.agents.soundAttentionLabel'), hint: t('settings.agents.soundAttentionHint') },
     { key: 'soundDone', label: t('settings.agents.soundDoneLabel'), hint: t('settings.agents.soundDoneHint') },
   ] as const);
+
+  // Topes de subagentes: atajo sobre la lista global de variables (una sola fuente de verdad). Lo que no es un entero ≥ 1 no se guarda.
+  const subagentRows = $derived([
+    { key: SUBAGENTS_CONCURRENT_ENV, label: t('settings.agents.subagentsLabel'), hint: t('settings.agents.subagentsHint') },
+    { key: SUBAGENTS_SESSION_ENV, label: t('settings.agents.subagentsSessionLabel'), hint: t('settings.agents.subagentsSessionHint') },
+  ] as const);
+  let subagentDraft = $state<Partial<Record<SubagentEnv, string>>>({});
+  const subagentBad = (key: SubagentEnv) => subagentDraft[key] !== undefined && cleanSubagents(subagentDraft[key] ?? '') === null;
+  function commitSubagents(key: SubagentEnv, v: string) {
+    if (cleanSubagents(v) === null) { subagentDraft[key] = v; return; }
+    delete subagentDraft[key];
+    app.setSubagents(key, v);
+  }
 
   // Encender la consulta pide una confirmación explícita (lee el token de cada cuenta). Apagarla es inmediato.
   let confirming = $state(false);
@@ -70,6 +85,38 @@
   </div>
   <div class="ctl"><Toggle value={codeModeOn(s.agentEnv)} label={t('settings.agents.codeModeLabel')} onchange={(v) => app.setCodeMode(v)} /></div>
 </div>
+
+<div class="s-row">
+  <div class="lbl">
+    <b>{t('settings.agents.trustLabel')}</b>
+    <small>{t('settings.agents.trustHint')}</small>
+  </div>
+  <div class="ctl"><Toggle value={s.claudeTrustFolder} label={t('settings.agents.trustLabel')} onchange={(v) => app.setting('claudeTrustFolder', v)} /></div>
+</div>
+
+<div class="s-row">
+  <div class="lbl">
+    <b>{t('settings.agents.bypassLabel')}</b>
+    <small><code>{BYPASS_FLAG}</code> · {t('settings.agents.bypassHint')}</small>
+  </div>
+  <div class="ctl"><Toggle value={s.claudeBypass} label={t('settings.agents.bypassLabel')} onchange={(v) => app.setting('claudeBypass', v)} /></div>
+</div>
+
+{#each subagentRows as { key, label, hint } (key)}
+  <div class="s-row">
+    <div class="lbl">
+      <b>{label}</b>
+      <small><code>{key}</code> · {hint}</small>
+      {#if subagentBad(key)}<small class="bad" role="alert">{t('settings.agents.subagentsInvalid', { max: SUBAGENTS_MAX })}</small>{/if}
+    </div>
+    <div class="ctl">
+      <input class="num" inputmode="numeric" spellcheck="false" aria-label={label} aria-invalid={subagentBad(key)}
+        placeholder={t('settings.agents.subagentsPlaceholder')}
+        value={subagentDraft[key] ?? subagentsValue(s.agentEnv, key)}
+        onchange={(e) => commitSubagents(key, e.currentTarget.value)} />
+    </div>
+  </div>
+{/each}
 
 <div class="s-row stack">
   <div class="lbl">
@@ -253,6 +300,9 @@
 
 <style>
   .snd select { width: 200px; }
+  .num { width: 140px; }
+  .num[aria-invalid='true'] { border-color: var(--bad); }
+  small.bad { color: var(--bad); }
   .compact-log { margin: 0; padding-left: 16px; display: grid; gap: 2px; }
   .uq-acts { display: flex; gap: 8px; }
   .dev-ov { color: var(--warn, #d9a441); }

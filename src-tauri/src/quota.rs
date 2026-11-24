@@ -172,22 +172,27 @@ pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<bool, Strin
     Ok(true)
 }
 
-/// Contenido de `orchestra-settings.json`: solo `statusLine`. Rutas con `/` (también las
-/// entiende el shell de Claude Code) y entre comillas por si hay espacios.
-pub fn settings_json(wrapper: &Path) -> String {
+/// Contenido de `orchestra-settings.json`: `statusLine` y, con «Saltar permisos (bypass)» encendido,
+/// `skipDangerousModePermissionPrompt` (Claude Code lo lee también de `--settings` para no enseñar el aviso
+/// «Yes, I accept / No, exit» de `--dangerously-skip-permissions`; probado con 2.1.331). Rutas con `/` (también
+/// las entiende el shell de Claude Code) y entre comillas por si hay espacios.
+pub fn settings_json(wrapper: &Path, skip_bypass_prompt: bool) -> String {
     let w = wrapper.to_string_lossy().replace('\\', "/");
     let cmd = format!("powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{w}\"");
-    let v = serde_json::json!({ "statusLine": { "type": "command", "command": cmd } });
+    let mut v = serde_json::json!({ "statusLine": { "type": "command", "command": cmd } });
+    if skip_bypass_prompt {
+        v["skipDangerousModePermissionPrompt"] = serde_json::Value::Bool(true);
+    }
     serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
 }
 
 /// Deja el envoltorio y los ajustes en `bin_dir` (idempotente). Devuelve la ruta de los ajustes.
-pub fn prepare_in(bin_dir: &Path) -> Result<PathBuf, String> {
+pub fn prepare_in(bin_dir: &Path, skip_bypass_prompt: bool) -> Result<PathBuf, String> {
     std::fs::create_dir_all(bin_dir).map_err(|e| e.to_string())?;
     let wrapper = bin_dir.join(WRAPPER_NAME);
     let settings = bin_dir.join(SETTINGS_NAME);
     write_if_changed(&wrapper, WRAPPER)?;
-    write_if_changed(&settings, &settings_json(&wrapper))?;
+    write_if_changed(&settings, &settings_json(&wrapper, skip_bypass_prompt))?;
     Ok(settings)
 }
 
@@ -196,9 +201,10 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Prepara el envoltorio y devuelve la ruta del `--settings` que hay que pasar a `claude`.
+/// `skip_bypass_prompt`: ajuste «Saltar permisos (bypass)» (sin él, como siempre).
 #[tauri::command]
-pub fn quota_prepare(app: AppHandle) -> Result<Prepared, String> {
-    let p = prepare_in(&data_dir(&app)?.join("bin"))?;
+pub fn quota_prepare(app: AppHandle, skip_bypass_prompt: Option<bool>) -> Result<Prepared, String> {
+    let p = prepare_in(&data_dir(&app)?.join("bin"), skip_bypass_prompt.unwrap_or(false))?;
     Ok(Prepared { settings_path: p.to_string_lossy().into_owned() })
 }
 
@@ -298,7 +304,7 @@ mod tests {
     #[test]
     fn prepare_is_idempotent_and_settings_point_to_wrapper() {
         let d = tmpdir("prep").join("bin");
-        let s = prepare_in(&d).unwrap();
+        let s = prepare_in(&d, false).unwrap();
         assert_eq!(s, d.join(SETTINGS_NAME));
         let w = d.join(WRAPPER_NAME);
         assert_eq!(std::fs::read_to_string(&w).unwrap(), WRAPPER);
@@ -310,14 +316,23 @@ mod tests {
         assert!(!cmd.contains('\\'));
         // segunda llamada: no reescribe nada
         assert!(!write_if_changed(&w, WRAPPER).unwrap());
-        assert!(!write_if_changed(&s, &settings_json(&w)).unwrap());
+        assert!(!write_if_changed(&s, &settings_json(&w, false)).unwrap());
+        assert!(v.get("skipDangerousModePermissionPrompt").is_none(), "sin bypass, como siempre");
         let mtime = std::fs::metadata(&w).unwrap().modified().unwrap();
-        prepare_in(&d).unwrap();
+        prepare_in(&d, false).unwrap();
         assert_eq!(std::fs::metadata(&w).unwrap().modified().unwrap(), mtime);
         // si cambia el contenido, sí
         std::fs::write(&w, "old").unwrap();
-        prepare_in(&d).unwrap();
+        prepare_in(&d, false).unwrap();
         assert_eq!(std::fs::read_to_string(&w).unwrap(), WRAPPER);
+        // con «Saltar permisos» encendido, los ajustes llevan además la clave del aviso; al apagarlo se quita
+        prepare_in(&d, true).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&s).unwrap()).unwrap();
+        assert_eq!(v["skipDangerousModePermissionPrompt"], true);
+        assert_eq!(v["statusLine"]["type"], "command");
+        prepare_in(&d, false).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&s).unwrap()).unwrap();
+        assert!(v.get("skipDangerousModePermissionPrompt").is_none());
         std::fs::remove_dir_all(d.parent().unwrap()).ok();
     }
 
@@ -334,7 +349,7 @@ mod tests {
         use std::io::Write as _;
         use std::process::{Command, Stdio};
         let bin = root.join("bin");
-        prepare_in(&bin).unwrap();
+        prepare_in(&bin, false).unwrap();
         let cfg = root.join("cfg"); // vacía: sin statusline original que ejecutar
         std::fs::create_dir_all(&cfg).unwrap();
         let mut child = Command::new("powershell")

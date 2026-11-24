@@ -86,6 +86,10 @@ export interface Settings {
   agentCwd: string;
   /** Variables de entorno propias de TODO terminal de agente (Claude, Codex, opencode, inicio de sesión MCP); ver agentenv.ts. */
   agentEnv: EnvRow[];
+  /** Claude: marca la carpeta del panel como de confianza en el .claude.json de su cuenta antes de lanzarlo (sin el «Yes, I trust this folder»). Ver claudelaunch.ts. */
+  claudeTrustFolder: boolean;
+  /** Claude: lanza con --dangerously-skip-permissions (calculado al lanzar, nunca guardado en el panel). */
+  claudeBypass: boolean;
   scanIntervalSec: number;
   notifyPermission: boolean;
   notifyDone: boolean;
@@ -232,6 +236,8 @@ export const DEFAULTS: Settings = {
   accountPolicy: 'manual',
   agentCwd: '',
   agentEnv: [],
+  claudeTrustFolder: false,
+  claudeBypass: false,
   scanIntervalSec: 2,
   notifyPermission: true,
   notifyDone: true,
@@ -335,7 +341,7 @@ export const LIMITS = {
 export const SECTION_KEYS = {
   general: ['closeToTray', 'confirmClose', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'autoUpdate'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
-  agents: ['accountPolicy', 'agentCwd', 'agentEnv', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
+  agents: ['accountPolicy', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
   sshkeys: [
     'sshHostKeyPolicy', 'sftpDownloadDir', 'sftpAskDownload', 'portsDetect', 'portsAutoOpen',
@@ -421,6 +427,8 @@ export function clampSettings(raw: unknown): Settings {
     accountPolicy: oneOf(r.accountPolicy, POLICY_IDS, D.accountPolicy),
     agentCwd: typeof r.agentCwd === 'string' ? r.agentCwd.slice(0, 500) : D.agentCwd,
     agentEnv: cleanEnvRows(r.agentEnv),
+    claudeTrustFolder: bool(r.claudeTrustFolder, D.claudeTrustFolder),
+    claudeBypass: bool(r.claudeBypass, D.claudeBypass),
     scanIntervalSec: num(r.scanIntervalSec, LIMITS.scanIntervalSec, D.scanIntervalSec),
     notifyPermission: bool(r.notifyPermission, D.notifyPermission),
     notifyDone: bool(r.notifyDone, D.notifyDone),
@@ -493,6 +501,9 @@ export type ImportResult =
   | { ok: true; settings: Settings; applied: string[]; ignored: string[] }
   | { ok: false; error: string };
 
+/** Ajustes que ni un JSON pegado ni una copia de seguridad cambian: dan acceso o vía libre, solo se tocan a mano. */
+export const NEVER_IMPORTED_KEYS = ['usageQuery', 'claudeTrustFolder', 'claudeBypass'] as const;
+
 /** Lee un JSON pegado por el usuario y lo mezcla sobre los ajustes actuales (validado con clampSettings). */
 export function parseImport(text: string, cur: Settings): ImportResult {
   let raw: unknown;
@@ -500,11 +511,12 @@ export function parseImport(text: string, cur: Settings): ImportResult {
   if (!isObj(raw)) return { ok: false, error: t('store.import.notAnObject') };
   const known = new Set(Object.keys(DEFAULTS).concat('lastAccountId'));
   // La consulta de uso lee un token: solo se enciende desde el diálogo (con su confirmación), nunca con un JSON pegado.
-  const NEVER_IMPORTED = ['usageQuery'];
+  // Confiar en carpetas y saltar permisos dan a Claude vía libre: solo se encienden a mano en Ajustes (ver NEVER_IMPORTED_KEYS).
+  const NEVER_IMPORTED: string[] = [...NEVER_IMPORTED_KEYS];
   const applied = Object.keys(raw).filter((k) => known.has(k) && !NEVER_IMPORTED.includes(k));
   const ignored = Object.keys(raw).filter((k) => !known.has(k) || NEVER_IMPORTED.includes(k));
   if (!applied.length) return { ok: false, error: t('store.import.noKnownSettings') };
-  const merged = { ...cur, ...raw, usageQuery: cur.usageQuery };
+  const merged = { ...cur, ...raw, usageQuery: cur.usageQuery, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass };
   return { ok: true, settings: clampSettings(merged), applied, ignored };
 }
 

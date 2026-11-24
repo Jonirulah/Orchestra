@@ -3,6 +3,7 @@
 mod accounts;
 mod agents;
 mod claude_theme_choice;
+mod claude_trust;
 mod claude_themes;
 mod clipimg;
 mod commands;
@@ -141,6 +142,7 @@ fn main() {
             providers::provider_prepare,
             providers::provider_status,
             quota::quota_prepare,
+            claude_trust::claude_trust_folder,
             quota::quota_read,
             usage_query::usage_fetch,
             store::load_state,

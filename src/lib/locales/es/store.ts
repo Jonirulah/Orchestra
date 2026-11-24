@@ -34,6 +34,7 @@ export default {
   'store.agentFallback': 'Agente',
   // Errors of "import settings from JSON" (settings.ts parseImport)
   'store.import.invalidJson': 'JSON no válido: {message}',
+  'store.claudeTrust.failed': 'No se pudo marcar la carpeta como de confianza para Claude: {error}',
   'store.import.notAnObject': 'Se esperaba un objeto JSON con ajustes, como {"fontSize": 14}',
   'store.import.noKnownSettings': 'No se ha encontrado ningún ajuste conocido en ese JSON',
   'store.toast.providerAccountCreated': 'Cuenta «{name}» añadida',
