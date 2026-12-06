@@ -400,8 +400,8 @@ mod tests {
         let a = parse_line(&user(json!([{"type":"tool_result","tool_use_id":"t1","content":"ok"}])));
         assert_eq!((a[0].kind.as_str(), a[0].text.as_str(), a[0].id.as_deref()), ("result", "ok", Some("t1")));
         let b = parse_line(&user(json!([{"type":"tool_result","tool_use_id":"t2","is_error":true,
-            "content":[{"type":"text","text":"uno"},{"type":"image"},{"type":"text","text":"dos"}]}])));
-        assert_eq!(b[0].text, "uno\ndos");
+            "content":[{"type":"text","text":"one"},{"type":"image"},{"type":"text","text":"two"}]}])));
+        assert_eq!(b[0].text, "one\ntwo");
         assert!(b[0].error);
     }
 
@@ -443,8 +443,8 @@ mod tests {
     fn half_line_is_held_back_and_not_duplicated() {
         let d = tmp("partial");
         let p = d.join("a.jsonl");
-        let l1 = user(json!("uno"));
-        let l2 = asst(json!([{"type":"text","text":"dos"}]));
+        let l1 = user(json!("one"));
+        let l2 = asst(json!([{"type":"text","text":"two"}]));
         // First line complete + half of the second.
         let half = &l2[..l2.len() / 2];
         std::fs::write(&p, format!("{l1}\n{half}")).unwrap();
@@ -459,7 +459,7 @@ mod tests {
         std::fs::write(&p, format!("{l1}\n{l2}\n")).unwrap();
         let c3 = read_chunk(&p, Some(c2.next_offset));
         assert_eq!(c3.events.len(), 1);
-        assert_eq!(c3.events[0].text, "dos");
+        assert_eq!(c3.events[0].text, "two");
         let c4 = read_chunk(&p, Some(c3.next_offset));
         assert!(c4.events.is_empty());
         let _ = std::fs::remove_dir_all(&d);
@@ -525,7 +525,7 @@ mod tests {
     #[test]
     fn missing_or_rewritten_file() {
         let d = tmp("none");
-        let c = read_chunk(&d.join("nada.jsonl"), None);
+        let c = read_chunk(&d.join("missing.jsonl"), None);
         assert!(c.events.is_empty() && c.next_offset == 0);
         let p = d.join("a.jsonl");
         std::fs::write(&p, format!("{}\n", user(json!("hello")))).unwrap();

@@ -55,7 +55,7 @@ fn builds_commands_per_tool() {
         opencode_value_of(&o),
         json!({"type":"local","command":["npx","-y","@modelcontextprotocol/server-github","a b"],"environment":{"GITHUB_TOKEN":SECRET},"enabled":true})
     );
-    // HTTP con token en variable
+    // HTTP with token in a variable
     let mut hi = http_input("remote");
     hi.headers.clear();
     hi.bearer_env_var = Some("MY_TOKEN".into());

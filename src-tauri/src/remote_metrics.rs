@@ -550,7 +550,7 @@ pub struct Snapshot {
     /// `none` (unknown key) | `connecting` | `ok` | `unavailable` | `stale`.
     pub state: String,
     pub reason: Option<String>,
-    /// `hostkey` | `auth` | `unsupported` | `network` | `other` (solo con `unavailable`).
+    /// `hostkey` | `auth` | `unsupported` | `network` | `other` (only with `unavailable`).
     pub kind: Option<String>,
     pub sample: Option<Sample>,
     pub age_ms: Option<u64>,

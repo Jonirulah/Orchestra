@@ -94,7 +94,7 @@ fn negatives_leak_nothing() {
 
 #[test]
 fn also_with_the_explicit_argument() {
-    let s = Scratch::new(scratch_key("flag", "password"), "con-flag");
+    let s = Scratch::new(scratch_key("flag", "password"), "with-flag");
     let out = Command::new(bin())
         .args(["--askpass", "Password: "])
         .env("ORCHESTRA_ASKPASS_KEY", &s.0)
@@ -102,7 +102,7 @@ fn also_with_the_explicit_argument() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "con-flag");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "with-flag");
 }
 
 /// The production exe uses the GUI subsystem (`windows_subsystem = "windows"`): this test

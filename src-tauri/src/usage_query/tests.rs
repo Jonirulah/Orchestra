@@ -237,7 +237,7 @@ fn flat_shape_with_iso_strings() {
 fn epoch_seconds_millis_and_numeric_strings() {
     let r = p(r#"{"five_hour":{"utilization":"12.5","resets_at":1800003600},"seven_day":{"utilization":3,"resets_at":"1800086400123"}}"#).unwrap();
     assert_eq!(r.five_hour, w(12.5, 1_800_003_600.0));
-    assert_eq!(r.seven_day, w(3.0, 1_800_086_400.0)); // ms en texto
+    assert_eq!(r.seven_day, w(3.0, 1_800_086_400.0)); // ms as a string
     let ms = p(r#"{"five_hour":{"utilization":1,"resets_at":1800003600999}}"#).unwrap();
     assert_eq!(ms.five_hour, w(1.0, 1_800_003_600.0));
 }
@@ -275,7 +275,7 @@ fn missing_reset_zero_use_is_unstarted_window_nonzero_is_dropped() {
 
 #[test]
 fn limits_array_shapes() {
-    // lista con `name`
+    // list with `name`
     let a = p(r#"{"limits":[{"name":"five_hour","utilization":55,"resets_at":1800003600},{"name":"seven_day","utilization":12,"resets_at":"2027-01-15T10:00:00Z"},{"name":"seven_day_opus","utilization":99,"resets_at":1800003600}]}"#).unwrap();
     assert_eq!(a.five_hour, w(55.0, 1_800_003_600.0));
     assert_eq!(a.seven_day.unwrap().used, 12.0);
@@ -384,7 +384,7 @@ fn path_traversal_and_odd_dirs_are_refused() {
     std::fs::create_dir_all(root.join("zzz")).unwrap();
     let sneaky = root.join("zzz").join("..").join("acct");
     assert!(std::fs::canonicalize(&sneaky).is_ok());
-    assert_eq!(token_of(&sneaky, NOW), Err(Status::Nocreds), "con ..");
+    assert_eq!(token_of(&sneaky, NOW), Err(Status::Nocreds), "with ..");
     let s2 = format!("{}/..", a.to_string_lossy());
     assert_eq!(read_token(&s2, NOW).map(|_| ()).map_err(|e| e.0), Err(Status::Nocreds));
     for bad in ["", "relative/dir", ".", "..", "\0", &"a".repeat(2000)] {
