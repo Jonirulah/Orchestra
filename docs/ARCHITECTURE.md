@@ -69,7 +69,7 @@ Processes do not survive a restart, so every pane is relaunched when it mounts. 
    is killed, and Windows reuses pids: without the check, any process in a pane tree with a recycled pid (the PowerShell itself, git, node…)
    made the pane adopt a dead Claude's session, which was then saved and resumed in the wrong pane.
 
-End-to-end check (no quota used, isolated instance, Claude replaced by a stub): `node scripts/e2e-sesion-retomar.mjs <orchestra.exe> <workdir>`.
+End-to-end check (no quota used, isolated instance, Claude replaced by a stub): `node scripts/e2e-session-resume.mjs <orchestra.exe> <workdir>`.
 
 `claude_session_exists` (in `agents.rs`) answers whether `<account dir>/projects/*/<id>.jsonl` exists, the same lookup as `find_transcript`.
 

@@ -7,7 +7,7 @@
 // same scrubbing (no system-reminder, email or key) and sizes within ±5 % (or ±150 characters per model: fixed labels).
 // Tool and argument names: consultar→ask, consejo→ask_panel, modelo→model, pregunta→question, archivos→files,
 // con_sesion→include_session, carpeta→folder, sesion_id→session_id, solo_ver→dry_run.
-// Usage: node scripts/second-opinion-paridad.mjs <path to consejo's server.mjs>   (or SECOND_OPINION_REF). No path: skipped.
+// Usage: node scripts/second-opinion-parity.mjs <path to consejo's server.mjs>   (or SECOND_OPINION_REF). No path: skipped.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

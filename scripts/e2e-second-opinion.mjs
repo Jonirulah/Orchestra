@@ -140,7 +140,7 @@ try {
     const al = agyCli('mcp', 'list');
     out.agyMcpList = al.split(/\r?\n/).filter((l) => /second-opinion|other-foreign/.test(l));
     check('agy mcp list: second-opinion and the foreign one', [/second-opinion\s+stdio\s+enabled/.test(al), /other-foreign/.test(al)], [true, true]);
-    const ent = execFileSync(process.execPath, [fileURLToPath(new URL('./second-opinion-entrada.mjs', import.meta.url)), agyFile], { encoding: 'utf8', timeout: 60000 });
+    const ent = execFileSync(process.execPath, [fileURLToPath(new URL('./second-opinion-input.mjs', import.meta.url)), agyFile], { encoding: 'utf8', timeout: 60000 });
     out.agyEntry = ent.trim().split(/\r?\n/);
     check('the agy entry starts and answers (host agy)', /^CONNECTS second-opinion/.test(ent) && /SECOND_OPINION_HOST/.test(ent), true);
     await ev(`${cb}.click()`);

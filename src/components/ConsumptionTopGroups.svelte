@@ -1,16 +1,16 @@
 <script lang="ts">
   // Most expensive blocks GROUPED BY ORIGIN (all the CLAUDE.md reads together, all the `cargo test`s…), with
   // «% of total» of the period or the session: what really explains the spend. Each origin expands and shows
-  // its blocks with each one's figure (ConsumoTop). Same grouping as the report for the AI.
-  import type { ConsumoTopBlock, ConsumoOrigin } from '../lib/backend.ts';
+  // its blocks with each one's figure (ConsumptionTop). Same grouping as the report for the AI.
+  import type { ConsumptionTopBlock, ConsumptionOrigin } from '../lib/backend.ts';
   import { tick } from 'svelte';
-  import { originGroups, originDomId, midPath, groupFill, groupOf, fmtTok, fmtUnit, fmtPct, fmtNum, shortPath, projectKeyOf, langOf, type Unit } from '../lib/consumo.ts';
+  import { originGroups, originDomId, midPath, groupFill, groupOf, fmtTok, fmtUnit, fmtPct, fmtNum, shortPath, projectKeyOf, langOf, type Unit } from '../lib/consumption.ts';
   import { t, tk, tn, getLocale } from '../lib/i18n.ts';
-  import ConsumoTop from './ConsumoTop.svelte';
+  import ConsumptionTop from './ConsumptionTop.svelte';
 
-  type TopRow = ConsumoTopBlock & { whoType?: string | null };
+  type TopRow = ConsumptionTopBlock & { whoType?: string | null };
   let { rows, origins, unit, total, home = '', projectKey = '', showWho = true, limit = 5, pathMax = 56 }: {
-    rows: TopRow[]; origins?: ConsumoOrigin[]; unit: Unit; total: number; home?: string; projectKey?: string; showWho?: boolean; limit?: number; pathMax?: number;
+    rows: TopRow[]; origins?: ConsumptionOrigin[]; unit: Unit; total: number; home?: string; projectKey?: string; showWho?: boolean; limit?: number; pathMax?: number;
   } = $props();
   const lang = $derived(langOf(getLocale()));
   // Rows = origins from Rust (the same figures the advice and the report cite).
@@ -30,22 +30,22 @@
       await tick();
       document.getElementById(originDomId(key))?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     };
-    window.addEventListener('consumo-origin', go);
-    return () => window.removeEventListener('consumo-origin', go);
+    window.addEventListener('consumption-origin', go);
+    return () => window.removeEventListener('consumption-origin', go);
   });
 </script>
 
 {#if !groups.length}
-  <div class="empty">{t('consumo.top.empty')}</div>
+  <div class="empty">{t('consumption.top.empty')}</div>
 {:else}
   <table class="grp">
     <thead>
       <tr>
-        <th class="o">{t('consumo.top.origin')}</th>
-        <th class="n">{t('consumo.top.times')}</th>
-        <th class="n">{t('consumo.top.tokens')}</th>
-        <th class="n">{t('consumo.top.pctTotal')}</th>
-        <th class="n c">{t('consumo.top.cost')}</th>
+        <th class="o">{t('consumption.top.origin')}</th>
+        <th class="n">{t('consumption.top.times')}</th>
+        <th class="n">{t('consumption.top.tokens')}</th>
+        <th class="n">{t('consumption.top.pctTotal')}</th>
+        <th class="n c">{t('consumption.top.cost')}</th>
       </tr>
     </thead>
     <tbody>
@@ -53,10 +53,10 @@
         {@const o = origin(g)}
         <tr class="row" class:open={open === g.key} id={originDomId(g.key)}>
           <td class="o">
-            <button type="button" class="ob" aria-expanded={open === g.key} title={`${g.tool ?? tk(`consumo.cat.${g.cat}`)} · ${o}`} onclick={() => (open = open === g.key ? null : g.key)}>
+            <button type="button" class="ob" aria-expanded={open === g.key} title={`${g.tool ?? tk(`consumption.cat.${g.cat}`)} · ${o}`} onclick={() => (open = open === g.key ? null : g.key)}>
               <span class="car" aria-hidden="true">{open === g.key ? '▾' : '▸'}</span>
               <i style:background={groupFill(groupOf(g.cat))}></i>
-              <span class="tool">{g.tool ?? tk(`consumo.cat.${g.cat}`)}</span>
+              <span class="tool">{g.tool ?? tk(`consumption.cat.${g.cat}`)}</span>
               {#if o !== g.tool}<span class="det" title={o}>{midPath(o, pathMax)}</span>{/if}
             </button>
           </td>
@@ -68,11 +68,11 @@
         {#if open === g.key}
           <tr class="sub"><td colspan="5">
             <div class="subw">
-              <div class="subh">{tn('consumo.top.instances', g.n)}</div>
+              <div class="subh">{tn('consumption.top.instances', g.n)}</div>
               {#if g.items.length}
-                <ConsumoTop rows={g.items} {unit} {home} {projectKey} {showWho} limit={10} />
+                <ConsumptionTop rows={g.items} {unit} {home} {projectKey} {showWho} limit={10} />
               {:else}
-                <div class="subh">{t('consumo.top.noItems')}</div>
+                <div class="subh">{t('consumption.top.noItems')}</div>
               {/if}
             </div>
           </td></tr>
@@ -81,7 +81,7 @@
     </tbody>
   </table>
   {#if groups.length > limit}
-    <button class="more" onclick={() => (more = !more)}>{more ? t('consumo.top.less') : t('consumo.top.more', { n: groups.length })}</button>
+    <button class="more" onclick={() => (more = !more)}>{more ? t('consumption.top.less') : t('consumption.top.more', { n: groups.length })}</button>
   {/if}
 {/if}
 

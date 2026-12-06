@@ -639,7 +639,7 @@
     "coldStarts": 3,
     "compactions": 2,
     "days": 3650,
-    "elapsedMs": 82,
+    "elapsedMs": 10,
     "eventCost": [
       [
         "expired",
@@ -669,7 +669,7 @@
     "files": 3,
     "filesRead": 3,
     "historyBytes": 0,
-    "indexBytes": 10142,
+    "indexBytes": 10154,
     "mainFiles": 2,
     "modelWeights": [
       [
@@ -1601,7 +1601,7 @@
         },
         "who": {
           "agentType": "Explore",
-          "description": "buscar"
+          "description": "search"
         }
       }
     ]

@@ -6,7 +6,7 @@ import type { InstalledFont } from './fontlist.ts';
 import type { ClaudeThemeFile } from './claudetheme.ts';
 import type { WindowEffect } from './settings.ts';
 import { demoAccounts, demoMcpBase, demoMcpDef, demoQuery, DEMO_CODEX_DEFAULT } from './demodata.ts';
-import { demoScanReport, demoSessionReport, demoAdvice, demoReport } from './consumodemo.ts';
+import { demoScanReport, demoSessionReport, demoAdvice, demoReport } from './consumptiondemo.ts';
 
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -1013,50 +1013,50 @@ export async function onFileDrop(cb: (pane: string, paths: string[]) => void): P
   if (!inTauri) return () => {};
   return listen<{ pane: string; paths: string[] }>('orchestra-file-drop', (e) => cb(e.payload.pane, e.payload.paths));
 }
-// ── Usage (consumo.rs): where the tokens go. Types in camelCase as Rust serializes them. ──
-export type ConsumoCat = 'base' | 'read' | 'bash' | 'search' | 'mcp' | 'image' | 'subagent' | 'reminder'
+// ── Usage (consumption.rs): where the tokens go. Types in camelCase as Rust serializes them. ──
+export type ConsumptionCat = 'base' | 'read' | 'bash' | 'search' | 'mcp' | 'image' | 'subagent' | 'reminder'
   | 'user' | 'compact' | 'otherTool' | 'output' | 'thinking' | 'unattributed';
-export interface ConsumoUsage { input: number; cacheCreate: number; cache5m: number; cache1h: number; cacheRead: number; output: number; thinking: number }
+export interface ConsumptionUsage { input: number; cacheCreate: number; cache5m: number; cache1h: number; cacheRead: number; output: number; thinking: number }
 /** `eq`: real cost in equivalent input tokens; `usd`: the same at API price (only to compare models). */
-export interface ConsumoCatAgg { cat: ConsumoCat; count: number; t: number; eq: number; usd: number }
-export interface ConsumoTopBlock {
-  cat: ConsumoCat; tool?: string; detail?: string; req: number; ts: number; t: number; eq: number; usd: number;
+export interface ConsumptionCatAgg { cat: ConsumptionCat; count: number; t: number; eq: number; usd: number }
+export interface ConsumptionTopBlock {
+  cat: ConsumptionCat; tool?: string; detail?: string; req: number; ts: number; t: number; eq: number; usd: number;
   /** Checkable formula: eq = t × w + t × n × r (w write/token, n re-reads in the period, r read/token). */
   w?: number; n?: number; r?: number;
   rereads: number; session?: string; who?: string;
 }
-export interface ConsumoEvent {
+export interface ConsumptionEvent {
   kind: 'compaction' | 'cacheBroken' | 'coldStart'; req: number; ts: number; tokens: number;
   cause?: 'expired' | 'modelChanged' | 'prefixChanged'; extra: number; cost: number;
 }
-export interface ConsumoSummary {
-  requests: number; base: number; lastContext: number; maxContext: number; usage: ConsumoUsage;
-  cats: ConsumoCatAgg[]; top: ConsumoTopBlock[]; events: ConsumoEvent[]; models: string[];
+export interface ConsumptionSummary {
+  requests: number; base: number; lastContext: number; maxContext: number; usage: ConsumptionUsage;
+  cats: ConsumptionCatAgg[]; top: ConsumptionTopBlock[]; events: ConsumptionEvent[]; models: string[];
   badLines: number; shrink: number; firstTs: number; lastTs: number;
 }
-export interface ConsumoWho { agentType: string | null; description: string | null }
-export interface ConsumoFileReport { path: string; who: ConsumoWho; summary: ConsumoSummary }
-export interface ConsumoSessionReport {
-  main: ConsumoFileReport; contextLine: [number, number, number][]; baseParts: [string, number][]; subagents: ConsumoFileReport[];
-  /** The session's tips (consumo/consejos.rs), already without the dismissed ones. */
-  advice?: ConsumoAdvice[];
+export interface ConsumptionWho { agentType: string | null; description: string | null }
+export interface ConsumptionFileReport { path: string; who: ConsumptionWho; summary: ConsumptionSummary }
+export interface ConsumptionSessionReport {
+  main: ConsumptionFileReport; contextLine: [number, number, number][]; baseParts: [string, number][]; subagents: ConsumptionFileReport[];
+  /** The session's tips (consumption/advice.rs), already without the dismissed ones. */
+  advice?: ConsumptionAdvice[];
   /** C11: savings if all tips are applied, without double counting: [usd, eq]. */
   adviceTotal?: [number, number];
   /** Blocks grouped by origin (the most expensive ones and those cited by some tip). */
-  origins?: ConsumoOrigin[];
+  origins?: ConsumptionOrigin[];
 }
-export type ConsumoSeverity = 'info' | 'low' | 'medium' | 'high';
+export type ConsumptionSeverity = 'info' | 'low' | 'medium' | 'high';
 /** Evidence for a tip: `session` = transcript path (opens in the drawer), `req` = request. */
-export interface ConsumoEvidence {
+export interface ConsumptionEvidence {
   session?: string; req?: number; who?: string; label: string; tokens: number; rereads: number; usd: number;
-  /** C10: translatable label (`consumo.adv.ev.<labelId>` with `lp`). */
+  /** C10: translatable label (`consumption.adv.ev.<labelId>` with `lp`). */
   labelId?: string; lp?: Record<string, string | number>;
 }
-export interface ConsumoAdvice {
-  id: string; rule: string; severity: ConsumoSeverity; title: string; why: string; action: string;
-  /** C10: text by i18n key (`consumo.adv.<textId>.<field>[<Variant>]`) and its parameters (consumo.ts adviceText). */
+export interface ConsumptionAdvice {
+  id: string; rule: string; severity: ConsumptionSeverity; title: string; why: string; action: string;
+  /** C10: text by i18n key (`consumption.adv.<textId>.<field>[<Variant>]`) and its parameters (consumption.ts adviceText). */
   textId?: string; params?: Record<string, string | number>;
-  evidence: ConsumoEvidence[];
+  evidence: ConsumptionEvidence[];
   /** Estimated savings: equivalent input tokens, USD and share (0..1) of the period total. */
   saveEq: number; saveUsd: number; savePct: number;
   /** Card it comes from (`cat:<category>` | `event:<type>`) and its figure, from the SAME facts of the period/session. */
@@ -1074,14 +1074,14 @@ export interface ConsumoAdvice {
   /** A session's tip. */
   session?: boolean;
   /** C11: what would remain of the origin after applying it (= origin − savings) and the assumption that models it
-   *  (`consumo.adv.assume.<assume>` with `assumeP`). */
+   *  (`consumption.adv.assume.<assume>` with `assumeP`). */
   afterUsd?: number; afterEq?: number; assume?: string; assumeP?: Record<string, string | number>;
 }
-/** Blocks grouped by origin (consejos.rs `origins`): THE aggregation for the tips, the screen and the report. */
-export interface ConsumoOrigin { key: string; cat: ConsumoCat; label: string; project?: string; n: number; t: number; eq: number; usd: number }
+/** Blocks grouped by origin (advice.rs `origins`): THE aggregation for the tips, the screen and the report. */
+export interface ConsumptionOrigin { key: string; cat: ConsumptionCat; label: string; project?: string; n: number; t: number; eq: number; usd: number }
 /** What the UI sends to the tips engine. */
-export interface ConsumoAdviceOpts { lang: string; dismissed: string[]; thresholds?: Record<string, number> }
-export interface ConsumoScanReport {
+export interface ConsumptionAdviceOpts { lang: string; dismissed: string[]; thresholds?: Record<string, number> }
+export interface ConsumptionScanReport {
   /** Period start (epoch s; hourly cut). */
   since?: number;
   /** THE period total [eq, usd]: categories, who, model, project and hours add up to this. */
@@ -1093,7 +1093,7 @@ export interface ConsumoScanReport {
   /** Overcost by event type: [expired|modelChanged|prefixChanged|coldStart|compaction, eq, usd, count]. */
   eventCost?: [string, number, number, number][];
   days: number; files: number; mainFiles: number; subFiles: number; filesRead: number; bytesRead: number; elapsedMs: number;
-  cancelled: boolean; requests: number; badLines: number; shrink: number; usage: ConsumoUsage; cats: ConsumoCatAgg[]; top: ConsumoTopBlock[];
+  cancelled: boolean; requests: number; badLines: number; shrink: number; usage: ConsumptionUsage; cats: ConsumptionCatAgg[]; top: ConsumptionTopBlock[];
   baseMeanMain: number; baseMeanSub: number; byWho: [string, number, number, number][]; byModel: [string, number, number, number][];
   compactions: number; cacheBreaks: number; breakCauses: [number, number, number]; coldStarts: number;
   /** Overcost of broken caches: [eq, usd]. */
@@ -1101,41 +1101,41 @@ export interface ConsumoScanReport {
   /** Cost per UTC epoch hour (ts / 3600): [hour, eq, usd, requests]; the same attributed cost as the categories. */
   byHour: [number, number, number, number][];
   /** The same bill per hour split by category: [UTC hour, category, eq, usd] (stacked columns). */
-  byHourCat?: [number, ConsumoCat, number, number][];
+  byHourCat?: [number, ConsumptionCat, number, number][];
   /** Per-model weights from Rust's price table: [model, cache read, 5 min write, 1 h write, output] (× input). */
   modelWeights?: [string, number, number, number, number][];
   /** Bill per project folder (`C--Users-x-app`): [folder, eq, usd, requests]; within the period. */
   byProject: [string, number, number, number][];
   pruned: number; indexBytes: number;
-  advice?: ConsumoAdvice[];
+  advice?: ConsumptionAdvice[];
   /** C11: savings if all tips are applied, without double counting: [usd, eq]. */
   adviceTotal?: [number, number];
   /** Blocks grouped by origin (the most expensive ones and those cited by some tip). */
-  origins?: ConsumoOrigin[];
+  origins?: ConsumptionOrigin[];
   historyBytes?: number;
 }
 /** Usage of a session (.jsonl) and its subagents. Outside Tauri: null. */
-export async function consumoSession(path: string, opts?: ConsumoAdviceOpts): Promise<ConsumoSessionReport | null> {
+export async function consumptionSession(path: string, opts?: ConsumptionAdviceOpts): Promise<ConsumptionSessionReport | null> {
   if (!inTauri) return { ...demoSessionReport(Math.floor(Date.now() / 1000)), advice: demoAdvice(opts, true) };
-  return invoke<ConsumoSessionReport | null>('consumo_session', { path, opts });
+  return invoke<ConsumptionSessionReport | null>('consumption_session', { path, opts });
 }
 /** Usage of a pane's session (`dir` = account folder, `id` = session UUID). Demo mode: sample data. */
-export async function consumoPane(dir: string, id: string, opts?: ConsumoAdviceOpts): Promise<ConsumoSessionReport | null> {
+export async function consumptionPane(dir: string, id: string, opts?: ConsumptionAdviceOpts): Promise<ConsumptionSessionReport | null> {
   if (!inTauri) return { ...demoSessionReport(Math.floor(Date.now() / 1000)), advice: demoAdvice(opts, true) };
-  return invoke<ConsumoSessionReport | null>('consumo_pane', { dir, id, opts });
+  return invoke<ConsumptionSessionReport | null>('consumption_pane', { dir, id, opts });
 }
 /** Markdown report to paste to an AI (the same one the MCP tool `usage_report` returns). */
-export async function consumoReport(days: number, detail: 'summary' | 'full', opts?: ConsumoAdviceOpts): Promise<string> {
+export async function consumptionReport(days: number, detail: 'summary' | 'full', opts?: ConsumptionAdviceOpts): Promise<string> {
   if (!inTauri) { await new Promise((r) => setTimeout(r, 120)); return demoReport(days, detail, opts); }
-  return invoke<string>('consumo_report', { days, detail, opts });
+  return invoke<string>('consumption_report', { days, detail, opts });
 }
 /** Saves the report as .md in Downloads; returns the path. */
-export async function consumoSaveReport(markdown: string): Promise<string> {
+export async function consumptionSaveReport(markdown: string): Promise<string> {
   if (!inTauri) return 'C:\\Users\\demo\\Downloads\\orchestra-usage-demo.md';
-  return invoke<string>('consumo_save_report', { markdown });
+  return invoke<string>('consumption_save_report', { markdown });
 }
-/** Global scan (7 days by default, all accounts). Progress via `consumo-progress`. */
-export async function consumoScan(days?: number, accounts?: string[], onProgress?: (done: number, total: number) => void, opts?: ConsumoAdviceOpts, since?: number): Promise<ConsumoScanReport | null> {
+/** Global scan (7 days by default, all accounts). Progress via `consumption-progress`. */
+export async function consumptionScan(days?: number, accounts?: string[], onProgress?: (done: number, total: number) => void, opts?: ConsumptionAdviceOpts, since?: number): Promise<ConsumptionScanReport | null> {
   if (!inTauri) {
     // Demo mode: a fake scan with progress (to see the bar and the cancel button).
     demoCancel = false;
@@ -1144,8 +1144,8 @@ export async function consumoScan(days?: number, accounts?: string[], onProgress
       if (demoCancel) return { ...demoScanReport(days ?? 7, Math.floor(Date.now() / 1000)), cancelled: true, advice: demoAdvice(opts, false, days ?? 7) };
       onProgress?.(i * 40, 320);
     }
-    // `?consumo=empty` / `?consumo=error`: empty and error states (screenshots).
-    const flag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('consumo') : null;
+    // `?consumption=empty` / `?consumption=error`: empty and error states (screenshots).
+    const flag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('consumption') : null;
     if (flag === 'error') throw new Error('demo: could not read ~/.claude/projects (access denied)');
     const rep = demoScanReport(days ?? 7, Math.floor(Date.now() / 1000));
     if (flag === 'empty') {
@@ -1154,8 +1154,8 @@ export async function consumoScan(days?: number, accounts?: string[], onProgress
     }
     return { ...rep, advice: demoAdvice(opts, false, days ?? 7) };
   }
-  const un = onProgress ? await listen<{ done: number; total: number }>('consumo-progress', (e) => onProgress(e.payload.done, e.payload.total)) : null;
-  try { return await invoke<ConsumoScanReport>('consumo_scan', { days, accounts, opts, since }); } finally { un?.(); }
+  const un = onProgress ? await listen<{ done: number; total: number }>('consumption-progress', (e) => onProgress(e.payload.done, e.payload.total)) : null;
+  try { return await invoke<ConsumptionScanReport>('consumption_scan', { days, accounts, opts, since }); } finally { un?.(); }
 }
-export async function consumoCancel(): Promise<void> { if (inTauri) await invoke('consumo_cancel'); else demoCancel = true; }
+export async function consumptionCancel(): Promise<void> { if (inTauri) await invoke('consumption_cancel'); else demoCancel = true; }
 let demoCancel = false;

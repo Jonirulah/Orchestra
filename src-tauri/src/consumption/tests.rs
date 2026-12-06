@@ -3,13 +3,13 @@ use serde_json::json;
 use std::io::Write;
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("consumo").join("fixtures").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("consumption").join("fixtures").join(name)
 }
 
-const FIXTURES: [&str; 2] = ["agent-lectura.jsonl", "agent-busqueda.jsonl"];
+const FIXTURES: [&str; 2] = ["agent-reading.jsonl", "agent-search.jsonl"];
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("orch-consumo-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("orch-consumption-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -96,7 +96,7 @@ fn blocks_add_up_to_the_context() {
             s.top.first().map(|b| (&b.tool, b.t, b.eq.round()))
         );
     }
-    let s = analyze_file(&fixture("agent-busqueda.jsonl")).unwrap().summary(5);
+    let s = analyze_file(&fixture("agent-search.jsonl")).unwrap().summary(5);
     assert!(s.cats.iter().any(|x| x.cat == Cat::Search && x.t > 0));
 }
 
@@ -204,7 +204,7 @@ fn incremental_two_chunks_same_as_whole() {
 // (e) A malformed line is skipped and counted; nothing else changes.
 #[test]
 fn malformed_line_does_not_break() {
-    let src = std::fs::read_to_string(fixture("agent-lectura.jsonl")).unwrap();
+    let src = std::fs::read_to_string(fixture("agent-reading.jsonl")).unwrap();
     let lines: Vec<&str> = src.lines().collect();
     let mid = lines.len() / 2;
     let mut bad = lines[..mid].join("\n");
@@ -215,7 +215,7 @@ fn malformed_line_does_not_break() {
     let p = d.join("agent-x.jsonl");
     std::fs::write(&p, bad).unwrap();
     let a = analyze_file(&p).unwrap();
-    let ok = analyze_file(&fixture("agent-lectura.jsonl")).unwrap();
+    let ok = analyze_file(&fixture("agent-reading.jsonl")).unwrap();
     assert_eq!(a.bad_lines, 2);
     let mut s = serde_json::to_value(a.summary(20)).unwrap();
     s["badLines"] = json!(0);
@@ -238,14 +238,14 @@ fn incremental_scan_with_index() {
     let subs = sess.join("subagents");
     std::fs::create_dir_all(&subs).unwrap();
     let main = proj.join("11111111-2222-3333-4444-555555555555.jsonl");
-    let src = std::fs::read_to_string(fixture("agent-lectura.jsonl")).unwrap();
+    let src = std::fs::read_to_string(fixture("agent-reading.jsonl")).unwrap();
     // The main file has the same lines but without sidechain.
     let main_txt = src.replace("\"isSidechain\":true", "\"isSidechain\":false");
     let half = main_txt.len() / 2;
     std::fs::write(&main, &main_txt.as_bytes()[..half]).unwrap();
-    std::fs::copy(fixture("agent-busqueda.jsonl"), subs.join("agent-abc.jsonl")).unwrap();
+    std::fs::copy(fixture("agent-search.jsonl"), subs.join("agent-abc.jsonl")).unwrap();
     std::fs::write(subs.join("agent-abc.meta.json"), r#"{"agentType":"Explore","description":"search"}"#).unwrap();
-    let idx = d.join("data").join("consumo").join("index.json");
+    let idx = d.join("data").join("consumption").join("index.json");
     let cancel = AtomicBool::new(false);
     // The fixtures have a fixed date (2026-11-04): with a 7-day window the test expired by itself. 100 years.
     const DIAS: u64 = 36_500;
@@ -336,7 +336,7 @@ fn official_weights_table() {
 #[ignore]
 fn real_usage_7_days() {
     let dirs: Vec<PathBuf> = crate::accounts::scan().into_iter().map(|p| PathBuf::from(p.dir)).collect();
-    let idx = std::env::temp_dir().join("orch-consumo-real").join("index.json");
+    let idx = std::env::temp_dir().join("orch-consumption-real").join("index.json");
     let _ = std::fs::remove_file(&idx);
     let cancel = AtomicBool::new(false);
     let r = scan(&dirs, 7, &idx, &cancel, |_, _| {});
@@ -419,7 +419,7 @@ fn scan_prunes_and_splits_by_hour_and_project() {
     let proj = acc.join("projects").join("C--proj");
     std::fs::create_dir_all(&proj).unwrap();
     let main = proj.join("11111111-2222-3333-4444-555555555555.jsonl");
-    let src = std::fs::read_to_string(fixture("agent-lectura.jsonl")).unwrap().replace("\"isSidechain\":true", "\"isSidechain\":false");
+    let src = std::fs::read_to_string(fixture("agent-reading.jsonl")).unwrap().replace("\"isSidechain\":true", "\"isSidechain\":false");
     std::fs::write(&main, &src).unwrap();
     let idx_path = d.join("index.json");
     let cancel = AtomicBool::new(false);
@@ -456,7 +456,7 @@ fn scan_at_low_priority_and_restores_it() {
     let acc = d.join(".claude");
     let proj = acc.join("projects").join("C--p");
     std::fs::create_dir_all(&proj).unwrap();
-    std::fs::copy(fixture("agent-lectura.jsonl"), proj.join("11111111-2222-3333-4444-555555555555.jsonl")).unwrap();
+    std::fs::copy(fixture("agent-reading.jsonl"), proj.join("11111111-2222-3333-4444-555555555555.jsonl")).unwrap();
     let before = LowPriority::current();
     let mut during = i32::MIN;
     let cancel = AtomicBool::new(false);
@@ -475,13 +475,13 @@ fn project_of_a_path() {
     assert_eq!(project_of(Path::new(r"C:\other\s.jsonl")), "");
 }
 
-/// Tips and report with the real 7-day data. The report is written to %TEMP%\orch-consumo-real\ (never into the repo).
+/// Tips and report with the real 7-day data. The report is written to %TEMP%\orch-consumption-real\ (never into the repo).
 /// `cargo test --release --bin orchestra real_tips_7_days -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn real_tips_7_days() {
     let dirs: Vec<PathBuf> = crate::accounts::scan().into_iter().map(|p| PathBuf::from(p.dir)).collect();
-    let idx = std::env::temp_dir().join("orch-consumo-real").join("index.json");
+    let idx = std::env::temp_dir().join("orch-consumption-real").join("index.json");
     let t0 = std::time::Instant::now();
     let opts = AdviceOpts { lang: "es".into(), ..Default::default() };
     let cancel = AtomicBool::new(false);
@@ -498,8 +498,8 @@ fn real_tips_7_days() {
     }
     let env = report_env(&dirs);
     let user = std::env::var("USERNAME").unwrap_or_default().to_lowercase();
-    for (d, name) in [(informe::Detalle::Summary, "report_summary.md"), (informe::Detalle::Full, "report_full.md")] {
-        let md = informe::markdown(&facts, &rep, &advice, &env, consejos::Lang::Es, d);
+    for (d, name) in [(report::Detail::Summary, "report_summary.md"), (report::Detail::Full, "report_full.md")] {
+        let md = report::markdown(&facts, &rep, &advice, &env, advice::Lang::Es, d);
         let low = md.to_lowercase();
         assert!(user.len() < 3 || !low.contains(&user), "{name}: the user name shows");
         assert!(!low.contains("users\\") && !low.contains("users/"), "{name}: a home folder shows");
@@ -512,7 +512,7 @@ fn real_tips_7_days() {
 
 #[test]
 fn only_account_transcripts_are_opened() {
-    let tmp = std::env::temp_dir().join(format!("orch-consumo-acc-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("orch-consumption-acc-{}", std::process::id()));
     let acc = tmp.join("acc");
     let proj = acc.join("projects").join("C--x");
     std::fs::create_dir_all(&proj).unwrap();
@@ -529,4 +529,31 @@ fn only_account_transcripts_are_opened() {
     assert!(!is_account_transcript(&proj.join("..").join("..").join("..").join("other.jsonl"), &dirs));
     assert!(!is_account_transcript(&proj.join("nope.jsonl"), &dirs));
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn index_folder_migrates_from_legacy_name() {
+    // Only the old `consumo/` folder (data dirs from before the English rename): it is renamed and kept.
+    let base = tmp("idxmig-old");
+    std::fs::create_dir_all(base.join("consumo")).unwrap();
+    std::fs::write(base.join("consumo").join("index.json"), "{\"v\":1}").unwrap();
+    let p = index_path_in(&base);
+    assert_eq!(p, base.join("consumption").join("index.json"));
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "{\"v\":1}");
+    assert!(!base.join("consumo").exists(), "old folder left behind");
+    // Neither folder: the new path, nothing created.
+    let empty = tmp("idxmig-none");
+    assert_eq!(index_path_in(&empty), empty.join("consumption").join("index.json"));
+    assert!(!empty.join("consumo").exists() && !empty.join("consumption").exists());
+    // Both present: the new one wins and the old one is not touched.
+    let both = tmp("idxmig-both");
+    for (d, s) in [("consumo", "old"), ("consumption", "new")] {
+        std::fs::create_dir_all(both.join(d)).unwrap();
+        std::fs::write(both.join(d).join("index.json"), s).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(index_path_in(&both)).unwrap(), "new");
+    assert_eq!(std::fs::read_to_string(both.join("consumo").join("index.json")).unwrap(), "old");
+    for d in [base, empty, both] {
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

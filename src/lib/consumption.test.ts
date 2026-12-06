@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   GROUPS, GROUP_COLOR, groupFill, groupOf, slices, fmtUsd, fmtPct, fmtGap, shortPath, projectLabel, projectKeyOf, encodeProject,
-  dayStart, localDays, hoursOfToday, rankRows, globalModel, sessionModel, niceTicks, linePath, nearestIndex, whoType, CONSUMO_PROVIDERS,
+  dayStart, localDays, hoursOfToday, rankRows, globalModel, sessionModel, niceTicks, linePath, nearestIndex, whoType, CONSUMPTION_PROVIDERS,
   sumIssues, costFormula, midPath, fmtTok, fmtUnit, fmtDelta, fmtNum, periodSince, PERIODS, roundShares, groupTop, commandKey,
-} from './consumo.ts';
+} from './consumption.ts';
 import { readFileSync } from 'node:fs';
-import { demoScanReport, demoSessionReport } from './consumodemo.ts';
-import type { ConsumoCatAgg } from './backend.ts';
+import { demoScanReport, demoSessionReport } from './consumptiondemo.ts';
+import type { ConsumptionCatAgg } from './backend.ts';
 
-const agg = (cat: ConsumoCatAgg['cat'], eq: number, usd = eq / 1e6): ConsumoCatAgg => ({ cat, count: 1, t: eq / 10, eq, usd });
+const agg = (cat: ConsumptionCatAgg['cat'], eq: number, usd = eq / 1e6): ConsumptionCatAgg => ({ cat, count: 1, t: eq / 10, eq, usd });
 
 test('14 categories → 7 groups; context (by size, "other" last) then generated; % over the unit', () => {
   assert.equal(GROUPS.length, 7);
@@ -50,13 +50,13 @@ test('splits to one decimal by largest remainder: they close at 100.0 % (screen)
 
 test('most expensive blocks grouped by origin, with % of the TOTAL', () => {
   assert.equal(commandKey('cd /e/x && cargo test --bin orchestra'), 'cargo test');
-  assert.equal(commandKey('RUST_LOG=1 cargo test consumo'), 'cargo test');
+  assert.equal(commandKey('RUST_LOG=1 cargo test consumption'), 'cargo test');
   assert.equal(commandKey('/usr/bin/sed -n 1,20p a.rs'), 'sed');
-  const b = (cat: ConsumoCatAgg['cat'], tool: string, detail: string, eq: number) => ({ cat, tool, detail, req: 0, ts: 0, t: eq / 2, eq, usd: eq / 1e6, rereads: 0 });
+  const b = (cat: ConsumptionCatAgg['cat'], tool: string, detail: string, eq: number) => ({ cat, tool, detail, req: 0, ts: 0, t: eq / 2, eq, usd: eq / 1e6, rereads: 0 });
   const rows = [
     b('bash', 'Bash', 'cd /e/a && cargo test --bin orchestra', 300),
     b('read', 'Read', 'C:\\p\\CLAUDE.md', 250),
-    b('bash', 'Bash', 'cargo test consumo -- --nocapture', 200),
+    b('bash', 'Bash', 'cargo test consumption -- --nocapture', 200),
     b('read', 'Read', '/e/q/CLAUDE.md', 150),
     b('read', 'Read', '/e/q/main.rs', 100),
   ];
@@ -117,8 +117,8 @@ test('formatting of USD, % and gaps', () => {
 test('paths: project and home folder masked, on Windows and msys', () => {
   const key = encodeProject('E:\\work\\webapp');
   assert.equal(key, 'E--work-webapp');
-  assert.equal(shortPath('E:\\work\\webapp\\src\\lib\\x.ts', key, '<proyecto>'), '<proyecto>\\src\\lib\\x.ts');
-  assert.equal(shortPath('cd /e/work/webapp && npm test', key, '<proyecto>'), 'cd <proyecto> && npm test');
+  assert.equal(shortPath('E:\\work\\webapp\\src\\lib\\x.ts', key, '<project>'), '<project>\\src\\lib\\x.ts');
+  assert.equal(shortPath('cd /e/work/webapp && npm test', key, '<project>'), 'cd <project> && npm test');
   assert.equal(shortPath('E:/work/webapp', key), '<project>');
   // Another folder that merely starts the same is left alone.
   assert.equal(shortPath('E:\\work\\webapp2\\a', key), 'E:\\work\\webapp2\\a');
@@ -183,7 +183,7 @@ test('global view: period bill = sum by hours; main vs subagents; provider', () 
   const rep = demoScanReport(7, now);
   const g = globalModel(rep, 7, now, 'eq');
   assert.equal(g.provider, 'claude');
-  assert.ok(CONSUMO_PROVIDERS.includes(g.provider));
+  assert.ok(CONSUMPTION_PROVIDERS.includes(g.provider));
   assert.equal(g.days.length, 7);
   const sum = rep.byHour.reduce((a, x) => a + x[1], 0);
   assert.ok(Math.abs(g.totalEq - sum) / sum < 1e-9);
@@ -228,8 +228,23 @@ test('axes and line', () => {
 });
 
 // ── Tips and report (C4/C5) ──
-import { cleanDismissed, visibleAdvice, reportTokens, REPORT_WARN_TOKENS, MAX_DISMISSED } from './consumo.ts';
-import { demoAdvice, demoReport } from './consumodemo.ts';
+import { cleanDismissed, dismissedFromState, visibleAdvice, reportTokens, REPORT_WARN_TOKENS, MAX_DISMISSED } from './consumption.ts';
+import { demoAdvice, demoReport } from './consumptiondemo.ts';
+
+test('dismissals: a state.json saved before the English rename (consumoDismissed) keeps its list', () => {
+  const old = JSON.parse('{"version":1,"workspaces":[],"consumoDismissed":["reread:1","images:2"]}');
+  assert.deepEqual(dismissedFromState(old), ['reread:1', 'images:2']);
+  // The new key wins; missing or broken state: empty list.
+  assert.deepEqual(dismissedFromState({ consumptionDismissed: ['fork:3'], consumoDismissed: ['reread:1'] } as never), ['fork:3']);
+  assert.deepEqual(dismissedFromState(null), []);
+  assert.deepEqual(dismissedFromState({ consumoDismissed: 'x' } as never), []);
+  // The next save writes only the new key (persistNow) and the store reads through the migration.
+  const store = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
+  const persist = store.slice(store.indexOf('persistNow(): void {'), store.indexOf('persistNow(): void {') + 600);
+  assert.match(persist, /consumptionDismissed: this\.consumptionDismissed/);
+  assert.doesNotMatch(store, /consumoDismissed/);
+  assert.match(store, /this\.consumptionDismissed = dismissedFromState\(st\)/);
+});
 
 test('dismissals: sanitized, no repeats and capped', () => {
   assert.deepEqual(cleanDismissed(null), []);
@@ -266,7 +281,7 @@ test('demo: tips in the language, sorted by savings, dismissals out; full report
 
 // ── C6: a single total; Σ parts = total in every view, with the fixture coming from Rust and with the demo ──
 
-const FIX = JSON.parse(readFileSync(new URL('./fixtures/consumo_fixture.json', import.meta.url), 'utf8'));
+const FIX = JSON.parse(readFileSync(new URL('./fixtures/consumption_fixture.json', import.meta.url), 'utf8'));
 
 test('Σ parts = total (±0.5 %) in the global and session views: Rust fixture', () => {
   const rep = FIX.scan;
@@ -314,7 +329,7 @@ function globalCard(rep: ReturnType<typeof demoScanReport>, card: string, now: n
   return [c.reduce((a, x) => a + x.usd, 0), c.reduce((a, x) => a + x.count, 0)];
 }
 
-function adviceVsCards(rep: ReturnType<typeof demoScanReport>, advice: import('./backend.ts').ConsumoAdvice[], now: number, days: number): string[] {
+function adviceVsCards(rep: ReturnType<typeof demoScanReport>, advice: import('./backend.ts').ConsumptionAdvice[], now: number, days: number): string[] {
   const bad: string[] = [];
   const g = globalModel(rep, days, now, 'usd');
   for (const a of advice) {
@@ -391,13 +406,13 @@ test('cost formula: t × w + t × n × r reproduces the cost of 2 fixture rows',
 test('long paths cut in the middle keeping the file', () => {
   assert.equal(midPath('C:\\Dev\\orchestra\\src\\lib\\backend.ts', 22), '…\\src\\lib\\backend.ts');
   assert.equal(midPath('~/proj/a/very/long/folder/name/here/file.rs', 20), '…/name/here/file.rs');
-  assert.ok(midPath('cargo test --bin orchestra consumo -- --nocapture 2>&1 | tail -40', 30).endsWith('…'));
+  assert.ok(midPath('cargo test --bin orchestra consumption -- --nocapture 2>&1 | tail -40', 30).endsWith('…'));
   assert.equal(midPath('corto.rs', 30), 'corto.rs');
   for (const s of ['C:\\a\\' + 'x'.repeat(80) + '.ts', 'cmd ' + 'y'.repeat(90)]) assert.ok(midPath(s, 40).length <= 40);
 });
 
 // ── C9: no tip figure contradicts the screen (Rust demo and fixture with a real transcript) ──
-import { adviceIssues, adviceShare, originGroups, originKeyOf, splitPath, sectionOf } from './consumo.ts';
+import { adviceIssues, adviceShare, originGroups, originKeyOf, splitPath, sectionOf } from './consumption.ts';
 
 test('C9 (a)(b)(c): savings ≤ origin ≤ total, no overlaps, and the tip cites its row (demo today/7/30 d, session and fixture)', () => {
   const now = Math.floor(new Date(2026, 10, 7, 18, 0).getTime() / 1000);
@@ -424,7 +439,7 @@ test('C9 (a)(b)(c): savings ≤ origin ≤ total, no overlaps, and the tip cites
   assert.deepEqual(adviceIssues(sAdv, s.origins, sTot), [], 'session');
   // (e) the session cites "of the session".
   for (const a of sAdv) assert.ok(a.session && !/del periodo|en el periodo/.test(a.title + a.why), `session ${a.id}`);
-  // Fixture: scan and session with the real transcript "agent-lectura" as a subagent.
+  // Fixture: scan and session with the real transcript "agent-reading" as a subagent.
   assert.deepEqual(adviceIssues(FIX.scan.advice, FIX.scan.origins, FIX.scan.total[1]), [], 'fixture');
   const fTot = [FIX.session.main, ...FIX.session.subagents].reduce((a: number, f: any) => a + f.summary.cats.reduce((b: number, c: any) => b + c.usd, 0), 0);
   assert.deepEqual(adviceIssues(FIX.session.advice, FIX.session.origins, fTot), [], 'fixture session');
@@ -477,9 +492,9 @@ test('C9 origins: key by full path (= Rust) and a file name that is never split'
   assert.ok(sp.dir.includes('\u200b') && !sp.name.includes('\u200b'));
 });
 
-import { adviceText, evidenceLabel } from './consumo.ts';
+import { adviceText, evidenceLabel } from './consumption.ts';
 import { setLocale, getLocale } from './i18n.ts';
-import type { ConsumoAdvice as Adv } from './backend.ts';
+import type { ConsumptionAdvice as Adv } from './backend.ts';
 const ES_WORDS = new Set(['de', 'del', 'la', 'el', 'las', 'los', 'y', 'en', 'una', 'por', 'sin', 'que', 'más', 'sesión', 'lectura', 'lecturas',
   'salida', 'salidas', 'petición', 'peticiones', 'fichero', 'ficheros', 'caché', 'cachés', 'razonamiento', 'entero', 'enteras', 'veces',
   'herramientas', 'prefijo', 'cambiado', 'volcados', 'contexto', 'hilo', 'imágenes', 'subagente', 'subagentes']);
@@ -513,12 +528,12 @@ test('C10 tips via i18n: with the UI in English, not a single Spanish word even 
     // And the other way round: in Spanish, the translated text of an English scan leaves no keys or unfilled parameters.
     setLocale('es');
     for (const p of PERIODS) for (const a of demoAdvice({ lang: 'en', dismissed: [] }, false, p)) {
-      for (const f of ['title', 'why', 'action'] as const) assert.ok(!/[{}]|consumo\.adv/.test(adviceText(a, f)), `${a.id} ${f} es`);
+      for (const f of ['title', 'why', 'action'] as const) assert.ok(!/[{}]|consumption\.adv/.test(adviceText(a, f)), `${a.id} ${f} es`);
     }
   } finally { setLocale(was); }
 });
 
-import { errorKind } from './consumo.ts';
+import { errorKind } from './consumption.ts';
 test('C10 Δ % hidden if the previous period is partial; session fixed base with what doesn\'t show in the transcript; errors by class', () => {
   const now = Math.floor(new Date(2026, 10, 7, 18, 0).getTime() / 1000);
   const rep = demoScanReport(7, now);
@@ -538,7 +553,7 @@ test('C10 Δ % hidden if the previous period is partial; session fixed base with
 });
 
 // ───────────── C11 ─────────────
-import { sortAdvice, adviceAssume } from './consumo.ts';
+import { sortAdvice, adviceAssume } from './consumption.ts';
 import { tn } from './i18n.ts';
 
 const c11All = (lang: 'es' | 'en'): Adv[] => {
@@ -573,7 +588,7 @@ test('C11 before → after: after = origin − savings, with an assumption, and 
         assert.ok(a.saveEq < (a.originEq ?? 0) && a.saveUsd < (a.originUsd ?? 0), `${a.id}: savings ≥ origin`);
         assert.ok(Math.abs((a.afterUsd ?? -1) - ((a.originUsd ?? 0) - a.saveUsd)) < 1e-6, `${a.id}: after`);
         const as = adviceAssume(a);
-        assert.ok(as && !/[{}]|consumo\./.test(as), `${a.id}: assumption "${as}"`);
+        assert.ok(as && !/[{}]|consumption\./.test(as), `${a.id}: assumption "${as}"`);
       }
     }
   } finally { setLocale(was); }
@@ -612,14 +627,14 @@ test('C11 tips in Spanish: no "main" nor other English words (title, why, what t
       }
     }
     assert.ok(main >= 1, 'no main-thread tip in the data');
-    assert.equal(tn('consumo.adv.pl.gen.n', 1), '1 fichero');
+    assert.equal(tn('consumption.adv.pl.gen.n', 1), '1 fichero');
     setLocale('en');
-    assert.equal(tn('consumo.adv.pl.gen.n', 1), '1 file');
-    assert.equal(tn('consumo.adv.pl.gen.n', 3), '3 files');
+    assert.equal(tn('consumption.adv.pl.gen.n', 1), '1 file');
+    assert.equal(tn('consumption.adv.pl.gen.n', 3), '3 files');
   } finally { setLocale(was); }
 });
 
-test('C11 paths: a single normalization (no "<proyecto>" or double slashes), Windows and POSIX, project = home folder', () => {
+test('C11 paths: a single normalization (no "<project>" or double slashes), Windows and POSIX, project = home folder', () => {
   const home = 'C:\\Users\\ana';
   const key = encodeProject(home); // the project IS the home folder
   assert.equal(shortPath('C:\\Users\\ana\\code\\src\\lib\\store.svelte.ts', key, '', home), 'code\\src\\lib\\store.svelte.ts');

@@ -6,30 +6,30 @@
   import { app } from '../lib/store.svelte.ts';
   import * as be from '../lib/backend.ts';
   import { t, tk, tn, getLocale } from '../lib/i18n.ts';
-  import { sessionModel, errorKind, fmtNum, fmtTok as fmtTok0, fmtUnit as fmtUnit0, fmtUsd, fmtPct, projectKeyOf, projectLabel, langOf, type Unit, type ConsumoProvider } from '../lib/consumo.ts';
+  import { sessionModel, errorKind, fmtNum, fmtTok as fmtTok0, fmtUnit as fmtUnit0, fmtUsd, fmtPct, projectKeyOf, projectLabel, langOf, type Unit, type ConsumptionProvider } from '../lib/consumption.ts';
   import Icon from './Icon.svelte';
   import Seg from './Seg.svelte';
-  import ConsumoStack from './ConsumoStack.svelte';
-  import ConsumoContext from './ConsumoContext.svelte';
-  import ConsumoTopGroups from './ConsumoTopGroups.svelte';
-  import ConsumoRanks from './ConsumoRanks.svelte';
-  import ConsumoAdvice from './ConsumoAdvice.svelte';
+  import ConsumptionStack from './ConsumptionStack.svelte';
+  import ConsumptionContext from './ConsumptionContext.svelte';
+  import ConsumptionTopGroups from './ConsumptionTopGroups.svelte';
+  import ConsumptionRanks from './ConsumptionRanks.svelte';
+  import ConsumptionAdvice from './ConsumptionAdvice.svelte';
 
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
 
-  let report = $state<be.ConsumoSessionReport | null>(null);
+  let report = $state<be.ConsumptionSessionReport | null>(null);
   let phase = $state<'loading' | 'ok' | 'none' | 'error'>('loading');
   let err = $state('');
   let unit = $state<Unit>('eq');
   let home = $state('');
   let panel = $state<HTMLElement>();
 
-  const paneId = $derived(app.consumoPane);
+  const paneId = $derived(app.consumptionPane);
   /** Opened by path (evidence of an advice in the global view) instead of by pane. */
-  const byPath = $derived(app.consumoPane ? null : app.consumoPath);
+  const byPath = $derived(app.consumptionPane ? null : app.consumptionPath);
   const openKey = $derived(paneId ?? byPath);
   const agent = $derived(paneId ? app.agentOf(paneId) : undefined);
-  const provider = $derived<ConsumoProvider>(agent?.agent ?? 'claude');
+  const provider = $derived<ConsumptionProvider>(agent?.agent ?? 'claude');
   const model = $derived(report ? sessionModel(report, unit, provider) : null);
   const projectKey = $derived(report ? projectKeyOf(report.main.path) : '');
   const cats = $derived(report ? [report.main, ...report.subagents].flatMap((f) => f.summary.cats) : []);
@@ -40,8 +40,8 @@
     try {
       const path = byPath;
       const opts = app.adviceOpts();
-      const r = path ? await be.consumoSession(path, opts)
-        : be.inTauri ? (ag?.configDir && ag.sessionId ? await be.consumoPane(ag.configDir, ag.sessionId, opts) : null) : await be.consumoPane('', '', opts);
+      const r = path ? await be.consumptionSession(path, opts)
+        : be.inTauri ? (ag?.configDir && ag.sessionId ? await be.consumptionPane(ag.configDir, ag.sessionId, opts) : null) : await be.consumptionPane('', '', opts);
       report = r;
       phase = r && r.main.summary.requests > 0 ? 'ok' : 'none';
     } catch (e) {
@@ -58,7 +58,7 @@
   });
   $effect(() => { void be.homeDir().then((h) => (home = h)).catch(() => {}); });
 
-  function close() { app.consumoPane = null; app.consumoPath = null; }
+  function close() { app.consumptionPane = null; app.consumptionPath = null; }
   function onWindowKey(e: KeyboardEvent) {
     if (e.key !== 'Escape' || !openKey) return;
     if ((e.target as HTMLElement)?.closest?.('.xterm')) return;
@@ -73,15 +73,15 @@
   /** Name of a part of the fixed base: translated if it is a known key (skill_listing, user…), otherwise as is. */
   function baseLabel(k: string): string {
     const id = k === 'system+tools' ? 'systemTools' : k.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
-    const v = tk(`consumo.base.${id}`);
-    return v === `consumo.base.${id}` ? k : v;
+    const v = tk(`consumption.base.${id}`);
+    return v === `consumption.base.${id}` ? k : v;
   }
   /** Title: project · session date (and the pane title, if any). */
   const heading = $derived.by(() => {
     if (!model || !report) return agent?.title ?? agent?.name ?? '';
     const d = new Date(model.firstTs * 1000).toLocaleString(lang === 'es' ? 'es-ES' : 'en-US', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const p = projectLabel(projectKey, home);
-    return t('consumo.session.of', { project: p === '~' ? t('consumo.homeLabel') : p, date: d });
+    return t('consumption.session.of', { project: p === '~' ? t('consumption.homeLabel') : p, date: d });
   });
   const usdTotal = $derived(report ? sessionModel(report, 'usd', provider).total : 0);
   /** A single denominator: main thread + each subagent type add up to 100 % of the session. */
@@ -94,71 +94,71 @@
 <svelte:window onkeydown={onWindowKey} />
 
 {#if openKey}
-  <aside class="drawer cdrawer" bind:this={panel} tabindex="-1" aria-label={t('consumo.session.title')} transition:fly={{ x: 560, duration: dur(180) }}>
+  <aside class="drawer cdrawer" bind:this={panel} tabindex="-1" aria-label={t('consumption.session.title')} transition:fly={{ x: 560, duration: dur(180) }}>
     <header>
       <div class="top">
         <Icon name="bars" size={14} />
-        <span class="ttl">{t('consumo.session.title')}</span>
-        <span class="prov">{tk(`consumo.provider.${provider}`)}</span>
+        <span class="ttl">{t('consumption.session.title')}</span>
+        <span class="prov">{tk(`consumption.provider.${provider}`)}</span>
         <span class="sp"></span>
-        <button class="x" title={t('consumo.session.refresh')} aria-label={t('consumo.session.refresh')} onclick={() => void load()}><Icon name="refresh" size={13} /></button>
-        <button class="x" title={t('consumo.close')} aria-label={t('consumo.close')} onclick={close}><Icon name="x" size={13} /></button>
+        <button class="x" title={t('consumption.session.refresh')} aria-label={t('consumption.session.refresh')} onclick={() => void load()}><Icon name="refresh" size={13} /></button>
+        <button class="x" title={t('consumption.close')} aria-label={t('consumption.close')} onclick={close}><Icon name="x" size={13} /></button>
       </div>
       <div class="desc" title={heading}>{heading}</div>
-      <div class="unitrow"><Seg options={[{ id: 'eq', label: t('consumo.unit.eq') }, { id: 'usd', label: t('consumo.unit.usd') }]} value={unit} onchange={(u) => (unit = u)} /></div>
+      <div class="unitrow"><Seg options={[{ id: 'eq', label: t('consumption.unit.eq') }, { id: 'usd', label: t('consumption.unit.usd') }]} value={unit} onchange={(u) => (unit = u)} /></div>
       {#if model}
         <div class="stats">
           <b>{fmtUnit(model.total, unit)}</b>
-          <span class="unit" title={t('consumo.unitHint')}>{unit === 'usd' ? t('consumo.usdNote') : t('consumo.unitShort')} ⓘ</span>
-          {#if unit === 'eq' && usdTotal > 0}<span class="note">≈ {fmtUsd(usdTotal, lang)} · {t('consumo.usdNote')}</span>{/if}
-          <span class="subp"><b>{fmtPct(model.subPct, lang === 'es')}</b> {t('consumo.kpi.sub')} · {tn('consumo.row.agents', model.subCount)}</span>
-          <span class="st">{t('consumo.session.stats', { n: fmtNum(model.requests, lang), max: fmtTok(model.maxContext), now: fmtTok(model.lastContext) })}</span>
+          <span class="unit" title={t('consumption.unitHint')}>{unit === 'usd' ? t('consumption.usdNote') : t('consumption.unitShort')} ⓘ</span>
+          {#if unit === 'eq' && usdTotal > 0}<span class="note">≈ {fmtUsd(usdTotal, lang)} · {t('consumption.usdNote')}</span>{/if}
+          <span class="subp"><b>{fmtPct(model.subPct, lang === 'es')}</b> {t('consumption.kpi.sub')} · {tn('consumption.row.agents', model.subCount)}</span>
+          <span class="st">{t('consumption.session.stats', { n: fmtNum(model.requests, lang), max: fmtTok(model.maxContext), now: fmtTok(model.lastContext) })}</span>
         </div>
       {/if}
     </header>
 
     <div class="body">
       {#if phase === 'loading' && !model}
-        <div class="msg">{t('consumo.session.loading')}</div>
+        <div class="msg">{t('consumption.session.loading')}</div>
       {:else if phase === 'none'}
-        <div class="msg">{t('consumo.session.none')}</div>
+        <div class="msg">{t('consumption.session.none')}</div>
       {:else if phase === 'error'}
-        <div class="msg bad">{t('consumo.error', { err: tk(`consumo.error${errorKind(err)[0].toUpperCase()}${errorKind(err).slice(1)}`) })}
-          <details class="raw"><summary>{t('consumo.errorDetail')}</summary><code>{err}</code></details></div>
+        <div class="msg bad">{t('consumption.error', { err: tk(`consumption.error${errorKind(err)[0].toUpperCase()}${errorKind(err).slice(1)}`) })}
+          <details class="raw"><summary>{t('consumption.errorDetail')}</summary><code>{err}</code></details></div>
       {:else if model}
         <section>
-          <h3>{t('consumo.sec.cats')}</h3>
-          <ConsumoStack slices={model.slices} {unit} {cats} />
+          <h3>{t('consumption.sec.cats')}</h3>
+          <ConsumptionStack slices={model.slices} {unit} {cats} />
         </section>
         {#if report?.advice}
           <section>
-            <h3>{t('consumo.advice.title')} <small>{t('consumo.advice.hintSession')}</small></h3>
-            <ConsumoAdvice advice={report.advice} total={report.adviceTotal} {home} {projectKey} {unit} limit={4} canOpen={false} />
+            <h3>{t('consumption.advice.title')} <small>{t('consumption.advice.hintSession')}</small></h3>
+            <ConsumptionAdvice advice={report.advice} total={report.adviceTotal} {home} {projectKey} {unit} limit={4} canOpen={false} />
           </section>
         {/if}
         <section>
-          <h3>{t('consumo.session.context')} <small>{t('consumo.session.contextHint')}</small></h3>
-          <ConsumoContext line={model.line} markers={model.markers} />
+          <h3>{t('consumption.session.context')} <small>{t('consumption.session.contextHint')}</small></h3>
+          <ConsumptionContext line={model.line} markers={model.markers} />
         </section>
         <section class="two">
           <div>
-            <h3>{t('consumo.session.base')}</h3>
-            <p class="hint">{t('consumo.session.baseHint', { tok: fmtTok(model.base) })}</p>
-            <ConsumoRanks unit="eq" rows={model.baseParts.map((p) => ({ key: p.label, eq: model.base * p.pct, usd: 0, requests: 0, pct: p.pct }))}
+            <h3>{t('consumption.session.base')}</h3>
+            <p class="hint">{t('consumption.session.baseHint', { tok: fmtTok(model.base) })}</p>
+            <ConsumptionRanks unit="eq" rows={model.baseParts.map((p) => ({ key: p.label, eq: model.base * p.pct, usd: 0, requests: 0, pct: p.pct }))}
               label={(r) => baseLabel(r.key)} />
           </div>
           <div>
-            <h3>{t('consumo.session.split')}</h3>
-            <p class="hint">{t('consumo.session.splitHint')}</p>
-            <ConsumoRanks {unit} rows={splitRows}
-              label={(r) => (r.key === 'main' ? t('consumo.row.main') : r.key ? subLabel(r.key) : t('consumo.row.other', { n: r.other ?? 0 }))}
-              sub={(r) => (r.key === 'main' ? '' : tn('consumo.row.agents', r.requests))} />
+            <h3>{t('consumption.session.split')}</h3>
+            <p class="hint">{t('consumption.session.splitHint')}</p>
+            <ConsumptionRanks {unit} rows={splitRows}
+              label={(r) => (r.key === 'main' ? t('consumption.row.main') : r.key ? subLabel(r.key) : t('consumption.row.other', { n: r.other ?? 0 }))}
+              sub={(r) => (r.key === 'main' ? '' : tn('consumption.row.agents', r.requests))} />
           </div>
         </section>
         <section>
-          <h3>{t('consumo.sec.topGrouped')}</h3>
-          <p class="hint">{t('consumo.sec.topGroupedHintSession')}</p>
-          <ConsumoTopGroups rows={model.top} origins={report?.origins} {unit} total={model.total} {home} {projectKey} limit={5} pathMax={30} />
+          <h3>{t('consumption.sec.topGrouped')}</h3>
+          <p class="hint">{t('consumption.sec.topGroupedHintSession')}</p>
+          <ConsumptionTopGroups rows={model.top} origins={report?.origins} {unit} total={model.total} {home} {projectKey} limit={5} pathMax={30} />
         </section>
       {/if}
     </div>
@@ -166,7 +166,7 @@
 {/if}
 
 <style>
-  .drawer { --muted: #9aa1ab; --faint: #858d98; position: fixed; top: 0; right: 0; bottom: 0; width: var(--consumo-drawer, min(560px, 100vw)); z-index: 50; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border-strong); box-shadow: -14px 0 40px rgba(0, 0, 0, 0.45); outline: none; }
+  .drawer { --muted: #9aa1ab; --faint: #858d98; position: fixed; top: 0; right: 0; bottom: 0; width: var(--consumption-drawer, min(560px, 100vw)); z-index: 50; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border-strong); box-shadow: -14px 0 40px rgba(0, 0, 0, 0.45); outline: none; }
   header { padding: 8px 10px 10px 14px; border-bottom: 1px solid var(--border); display: grid; gap: 4px; flex: none; }
   .top { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--info); }
   .ttl { color: var(--text); font-weight: 600; font-size: 13px; white-space: nowrap; }

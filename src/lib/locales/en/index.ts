@@ -39,7 +39,7 @@ import updater from './updater.ts';
 import attention from './attention.ts';
 import files from './files.ts';
 import ports from './ports.ts';
-import consumo from './consumo.ts';
+import consumption from './consumption.ts';
 import addons from './addons.ts';
 
 export const en = {
@@ -83,6 +83,6 @@ export const en = {
   ...attention,
   ...files,
   ...ports,
-  ...consumo,
+  ...consumption,
   ...addons,
 };

@@ -1,12 +1,12 @@
 //! A single source of truth: each tip quotes the figure of ITS card (the same aggregation, the same period and
 //! scope), its saving does not exceed the cost of that item, and today / 7 days / session give different figures.
 //! And the UI demo exporter (which comes from this same code).
-use super::demo_gen::cuenta_demo;
+use super::demo_gen::demo_account;
 use super::*;
 use serde_json::json;
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("orch-consumo-coh-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("orch-consumption-coh-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -48,7 +48,7 @@ fn card_session(s: &SessionReport, card: &str) -> (f64, u64) {
         files
             .iter()
             .flat_map(|f| f.summary.events.iter())
-            .filter(|e| consejos::event_kind(e) == k)
+            .filter(|e| advice::event_kind(e) == k)
             .fold((0.0, 0), |a, e| (a.0 + e.cost, a.1 + 1))
     }
 }
@@ -58,7 +58,7 @@ fn opts(lang: &str) -> AdviceOpts {
 }
 
 /// Checks a set of tips against the global cards; returns how many had a card.
-fn check_global(tag: &str, rep: &ScanReport, advice: &[consejos::Consejo]) -> usize {
+fn check_global(tag: &str, rep: &ScanReport, advice: &[advice::Advice]) -> usize {
     let mut n = 0;
     for a in advice {
         assert!(a.save_usd <= a.card_usd * (1.0 + 1e-9) + 1e-12, "{tag} {}: saving {} > item {}", a.id, a.save_usd, a.card_usd);
@@ -71,7 +71,7 @@ fn check_global(tag: &str, rep: &ScanReport, advice: &[consejos::Consejo]) -> us
         if let Some(&v) = a.nums.get("n") {
             assert_eq!(v as u64, cnt, "{tag} {}: the text quotes {v} times, the card {cnt}", a.id);
         }
-        if a.rule == consejos::Regla::BaseFixed {
+        if a.rule == advice::Rule::BaseFixed {
             assert_eq!(a.nums["baseMain"] as u64, rep.base_mean_main, "{tag}: main thread base");
             assert_eq!(a.nums["baseSub"] as u64, rep.base_mean_sub, "{tag}: subagent base");
         }
@@ -85,7 +85,7 @@ fn tips_quote_their_card_today_7_days_and_session() {
     // 23:00 UTC yesterday: with `now()`, right after midnight "today" had no sessions yet and the test failed
     // depending on the time (it happened to CI at 00:00:08).
     let t = now() / 86400 * 86400 - 3600;
-    let (acc, best) = cuenta_demo(&d, t, 8, 7);
+    let (acc, best) = demo_account(&d, t, 8, 7);
     let idx = d.join("index.json");
     let cancel = AtomicBool::new(false);
     let mut shares = Vec::new();
@@ -96,7 +96,7 @@ fn tips_quote_their_card_today_7_days_and_session() {
         let n = check_global(tag, &rep, &advice);
         assert!(n >= 3, "{tag}: only {n} tips with a card: {:?}", advice.iter().map(|a| &a.id).collect::<Vec<_>>());
         let base = card_global(&rep, "cat:base").0 / rep.total.1;
-        shares.push((base, advice.iter().find(|a| a.rule == consejos::Regla::CacheExpired).map(|a| a.save_pct)));
+        shares.push((base, advice.iter().find(|a| a.rule == advice::Rule::CacheExpired).map(|a| a.save_pct)));
     }
     let (sess, facts) = session_with_facts(&best, 10).unwrap();
     let advice = opts("en").run(&facts);
@@ -135,31 +135,31 @@ fn real_tip_cards() {
         println!("  {:>5.1} % saving · {:>8.2} USD of {:>8.2} ({}) · {}", a.save_pct * 100.0, a.save_usd, a.card_usd, a.card.as_deref().unwrap_or("-"), a.title.chars().take(90).collect::<String>());
     }
     let env = report_env(&dirs);
-    for det in [informe::Detalle::Summary, informe::Detalle::Full] {
-        let md = informe::markdown(&facts, &rep, &advice, &env, consejos::Lang::Es, det);
+    for det in [report::Detail::Summary, report::Detail::Full] {
+        let md = report::markdown(&facts, &rep, &advice, &env, advice::Lang::Es, det);
         let home = env.home.to_lowercase();
         assert!(!home.is_empty() && !md.to_lowercase().contains(&home), "personal path in the report");
         for u in &env.users {
             assert!(!md.contains(&format!("\\{u}\\")) && !md.contains(&format!("/{u}/")), "user name in the report");
         }
-        informe::check_tables(&md).unwrap();
+        report::check_tables(&md).unwrap();
         println!("report {det:?}: {} KB, {} lines", md.len() / 1024, md.lines().count());
     }
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// TOOL: regenerates src/lib/fixtures/consumo_demo.json (the UI demo mode) with the SAME code as
-/// the real data. `cargo test --bin orchestra exporta_demo_ts -- --ignored`
+/// TOOL: regenerates src/lib/fixtures/consumption_demo.json (the UI demo mode) with the SAME code as
+/// the real data. `cargo test --bin orchestra export_demo_ts -- --ignored`
 #[test]
 #[ignore]
-fn exporta_demo_ts() {
+fn export_demo_ts() {
     let d = tmp("demo");
     // Fixed rounded time: the demo shifts all times to "now" when it loads.
     let t = now() / 3600 * 3600 + 1800;
-    let (acc, best) = cuenta_demo(&d, t, 31, 2026);
+    let (acc, best) = demo_account(&d, t, 31, 2026);
     let idx = d.join("index.json");
     let cancel = AtomicBool::new(false);
-    let env = informe::Entorno { home: "C:\\Users\\demo".into(), users: vec!["demo".into()], accounts: 1, mcp_servers: vec!["orchestra".into(), "sentry".into()] };
+    let env = report::ReportEnv { home: "C:\\Users\\demo".into(), users: vec!["demo".into()], accounts: 1, mcp_servers: vec!["orchestra".into(), "sentry".into()] };
     let mut scans = serde_json::Map::new();
     let mut reports = serde_json::Map::new();
     for days in [1u64, 7, 30] {
@@ -169,14 +169,14 @@ fn exporta_demo_ts() {
         facts.history_bytes = Some(rep.history_bytes);
         for lang in ["en", "es"] {
             let advice = opts(lang).run(&facts);
-            consejos::cover_origins(&mut rep.origins, &facts, &advice);
-            for (det, name) in [(informe::Detalle::Summary, "summary"), (informe::Detalle::Full, "full")] {
-                let md = informe::markdown(&facts, &rep, &advice, &env, consejos::Lang::parse(lang), det);
-                informe::check_tables(&md).unwrap();
+            advice::cover_origins(&mut rep.origins, &facts, &advice);
+            for (det, name) in [(report::Detail::Summary, "summary"), (report::Detail::Full, "full")] {
+                let md = report::markdown(&facts, &rep, &advice, &env, advice::Lang::parse(lang), det);
+                report::check_tables(&md).unwrap();
                 reports.insert(format!("{days}_{name}_{lang}"), json!(md));
             }
         }
-        rep.advice_total = consejos::total_saving(&facts, &opts("en").run(&facts));
+        rep.advice_total = advice::total_saving(&facts, &opts("en").run(&facts));
         let mut v = serde_json::to_value(&rep).unwrap();
         for lang in ["en", "es"] {
             v[format!("advice_{lang}")] = serde_json::to_value(opts(lang).run(&facts)).unwrap();
@@ -188,9 +188,9 @@ fn exporta_demo_ts() {
     }
     let (mut sess, facts) = session_with_facts(&best, 10).unwrap();
     for lang in ["en", "es"] {
-        consejos::cover_origins(&mut sess.origins, &facts, &opts(lang).run(&facts));
+        advice::cover_origins(&mut sess.origins, &facts, &opts(lang).run(&facts));
     }
-    sess.advice_total = consejos::total_saving(&facts, &opts("en").run(&facts));
+    sess.advice_total = advice::total_saving(&facts, &opts("en").run(&facts));
     let mut sv = serde_json::to_value(&sess).unwrap();
     for lang in ["en", "es"] {
         sv[format!("advice_{lang}")] = serde_json::to_value(opts(lang).run(&facts)).unwrap();
@@ -200,8 +200,8 @@ fn exporta_demo_ts() {
     }
     let json = serde_json::to_string(&json!({ "genNow": t, "scans": scans, "session": sv, "reports": reports })).unwrap();
     let json = json.replace(&acc.to_string_lossy().replace('\\', "\\\\"), "C:\\\\Users\\\\demo\\\\.claude");
-    assert!(!json.contains("Temp") && !json.contains("orch-consumo"), "path not masked");
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src").join("lib").join("fixtures").join("consumo_demo.json");
+    assert!(!json.contains("Temp") && !json.contains("orch-consumption"), "path not masked");
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src").join("lib").join("fixtures").join("consumption_demo.json");
     std::fs::write(&out, json + "\n").unwrap();
     println!("demo: {} KB", std::fs::metadata(&out).unwrap().len() / 1024);
     let _ = std::fs::remove_dir_all(&d);

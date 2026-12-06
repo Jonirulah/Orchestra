@@ -1,19 +1,19 @@
 // Usage: aggregates and formatting for the screens (per session and global). Pure module (no Svelte or Tauri): tested
-// with node --test. The data comes from consumo.rs (types in backend.ts); here it is only grouped, sorted and written out.
+// with node --test. The data comes from consumption.rs (types in backend.ts); here it is only grouped, sorted and written out.
 
 import type {
-  ConsumoCat, ConsumoCatAgg, ConsumoEvent, ConsumoScanReport, ConsumoSessionReport, ConsumoTopBlock,
-  ConsumoOrigin, ConsumoAdvice,
+  ConsumptionCat, ConsumptionCatAgg, ConsumptionEvent, ConsumptionScanReport, ConsumptionSessionReport, ConsumptionTopBlock,
+  ConsumptionOrigin, ConsumptionAdvice,
 } from './backend.ts';
 import { tokK } from './tokfmt.ts';
 import { tk, tn, getLocale } from './i18n.ts';
-import type { ConsumoEvidence } from './backend.ts';
+import type { ConsumptionEvidence } from './backend.ts';
 
 /** Where the data comes from. Today there is only a Claude analyzer; codex/opencode will come later (see research). */
-export type ConsumoProvider = 'claude' | 'codex' | 'opencode' | 'antigravity';
-export const CONSUMO_PROVIDERS: readonly ConsumoProvider[] = ['claude', 'codex', 'opencode', 'antigravity'];
+export type ConsumptionProvider = 'claude' | 'codex' | 'opencode' | 'antigravity';
+export const CONSUMPTION_PROVIDERS: readonly ConsumptionProvider[] = ['claude', 'codex', 'opencode', 'antigravity'];
 /** Providers with an analyzer built. */
-export const CONSUMO_READY: readonly ConsumoProvider[] = ['claude'];
+export const CONSUMPTION_READY: readonly ConsumptionProvider[] = ['claude'];
 
 /** "eq" = equivalent in input tokens (shown by default); "usd" = estimate at API price. */
 export type Unit = 'eq' | 'usd';
@@ -48,7 +48,7 @@ export function groupFill(g: Group): string {
   return HATCHED.has(g) ? `repeating-linear-gradient(45deg, ${c} 0 3px, color-mix(in srgb, ${c} 35%, #13161b) 3px 5.5px)` : c;
 }
 
-export function groupOf(cat: ConsumoCat): Group {
+export function groupOf(cat: ConsumptionCat): Group {
   switch (cat) {
     case 'base': case 'output': case 'thinking': case 'bash': case 'read': case 'reminder': return cat;
     default: return 'other'; // subagent, search, mcp, image, user, compact, otherTool, unattributed
@@ -63,7 +63,7 @@ export const sectionOf = (g: Group): Section => (GENERATED.has(g) ? 'generated' 
 export interface Slice { group: Group; t: number; eq: number; usd: number; count: number; pct: number }
 
 /** Sum per group, in the fixed GROUPS order, without the empty ones; `pct` over the chosen unit. */
-export function slices(cats: ConsumoCatAgg[], unit: Unit): Slice[] {
+export function slices(cats: ConsumptionCatAgg[], unit: Unit): Slice[] {
   const m = new Map<Group, Slice>();
   for (const c of cats) {
     const g = groupOf(c.cat);
@@ -82,11 +82,11 @@ export function slices(cats: ConsumoCatAgg[], unit: Unit): Slice[] {
 }
 
 /** Categories that fit in "other", for the tooltip detail. */
-export function otherCats(cats: ConsumoCatAgg[], unit: Unit): ConsumoCatAgg[] {
+export function otherCats(cats: ConsumptionCatAgg[], unit: Unit): ConsumptionCatAgg[] {
   return cats.filter((c) => groupOf(c.cat) === 'other' && c[unit] > 0).sort((a, b) => b[unit] - a[unit]);
 }
 
-export function sumCats(cats: ConsumoCatAgg[], unit: Unit): number { return cats.reduce((a, c) => a + c[unit], 0); }
+export function sumCats(cats: ConsumptionCatAgg[], unit: Unit): number { return cats.reduce((a, c) => a + c[unit], 0); }
 
 // ───────────── formatting (language-aware: decimal comma in ES) ─────────────
 
@@ -293,7 +293,7 @@ export interface Day {
 }
 
 /** Spreads `byHourCat` over the days (or hours) of `out` per group and marks the last one as partial if it contains `now`. */
-export function stackDays(out: Day[], byHourCat: [number, ConsumoCat, number, number][] | undefined, now: number, hourly = false): Day[] {
+export function stackDays(out: Day[], byHourCat: [number, ConsumptionCat, number, number][] | undefined, now: number, hourly = false): Day[] {
   const span = hourly ? 3600 : 0;
   for (const d of out) d.g = {};
   if (byHourCat) {
@@ -363,7 +363,7 @@ export function whoRows(byWho: [string, number, number, number][], unit: Unit, l
 
 // ───────────── expensive blocks grouped by origin (like the report's "Most expensive blocks, grouped by origin") ─────────────
 
-/** Normalized command (= consejos.rs `command_key`): no `cd …&&`, no VAR=x, program + subcommand: "cargo test". */
+/** Normalized command (= advice.rs `command_key`): no `cd …&&`, no VAR=x, program + subcommand: "cargo test". */
 export function commandKey(cmd: string): string {
   let s = cmd.trim();
   for (;;) {
@@ -385,22 +385,22 @@ export function commandKey(cmd: string): string {
 }
 
 /** Origin of a block: Bash → normalized command; Read → file name; rest → tool (or skill). */
-export function originOf(b: ConsumoTopBlock): string {
+export function originOf(b: ConsumptionTopBlock): string {
   const what = b.detail ?? b.tool ?? '';
   if (b.cat === 'bash') return commandKey(what) || what;
   if (b.cat === 'read') { const p = what.split(/[\\/]/); return p[p.length - 1] || what; }
   return b.tool ?? what;
 }
 
-export interface TopGroup<T extends ConsumoTopBlock = ConsumoTopBlock> {
-  key: string; cat: ConsumoCat; tool?: string; origin: string; n: number; t: number; eq: number; usd: number;
+export interface TopGroup<T extends ConsumptionTopBlock = ConsumptionTopBlock> {
+  key: string; cat: ConsumptionCat; tool?: string; origin: string; n: number; t: number; eq: number; usd: number;
   /** Share of the period/session TOTAL (not of the table): what it really explains. */
   pct: number;
   items: T[];
 }
 
 /** Groups the blocks by (category, origin), sorted by cost in the unit; `pct` over `total`. */
-export function groupTop<T extends ConsumoTopBlock>(rows: T[], unit: Unit, total: number): TopGroup<T>[] {
+export function groupTop<T extends ConsumptionTopBlock>(rows: T[], unit: Unit, total: number): TopGroup<T>[] {
   const m = new Map<string, TopGroup<T>>();
   for (const b of rows) {
     const origin = originOf(b);
@@ -413,8 +413,8 @@ export function groupTop<T extends ConsumoTopBlock>(rows: T[], unit: Unit, total
     .sort((a, b) => b[unit] - a[unit]);
 }
 
-/** Origin key of a block (= consejos.rs `origin_of`): Read by project + FULL path, Bash by command. */
-export function originKeyOf(b: ConsumoTopBlock): string {
+/** Origin key of a block (= advice.rs `origin_of`): Read by project + FULL path, Bash by command. */
+export function originKeyOf(b: ConsumptionTopBlock): string {
   const what = b.detail ?? b.tool ?? '';
   if (b.cat === 'read') return `read|${projectKeyOf(b.session)}|${what}`;
   if (b.cat === 'bash') return `bash|${commandKey(what) || what}`;
@@ -427,7 +427,7 @@ export function originKeyOf(b: ConsumoTopBlock): string {
  * all blocks in the period, not just the top ones). `items` = the top blocks that fall into each origin.
  * Without `origins` (old data) it groups the top as before.
  */
-export function originGroups<T extends ConsumoTopBlock>(origins: ConsumoOrigin[] | undefined, rows: T[], unit: Unit, total: number): TopGroup<T>[] {
+export function originGroups<T extends ConsumptionTopBlock>(origins: ConsumptionOrigin[] | undefined, rows: T[], unit: Unit, total: number): TopGroup<T>[] {
   if (!origins?.length) return groupTop(rows, unit, total);
   const items = new Map<string, T[]>();
   for (const b of rows) { const k = originKeyOf(b); items.set(k, [...(items.get(k) ?? []), b]); }
@@ -452,40 +452,40 @@ export function splitPath(p: string): { dir: string; name: string } {
   return { dir: p.slice(0, i + 1).replace(/([\\/])/g, '$1\u200b'), name: p.slice(i + 1) };
 }
 
-/** Parameters of a tip text, formatted in the UI language (conventions of consejos.rs `tx`):
+/** Parameters of a tip text, formatted in the UI language (conventions of advice.rs `tx`):
  *  `…Tok` tokens, `…Pct` fraction, `…Dec` one decimal, number = integer, "@x" = fragment, `who` "main" = main thread. */
 function adviceVars(p: Record<string, string | number> | undefined, lang: Lang, textId = ''): Record<string, string> {
   const out: Record<string, string> = {};
   const plurals: [string, number][] = [];
   for (const [k, v] of Object.entries(p ?? {})) {
-    if (typeof v === 'string') out[k] = v.startsWith('@') ? tk(`consumo.adv.frag.${v.slice(1)}`) : k === 'who' && v === 'main' ? tk('consumo.row.main') : v;
+    if (typeof v === 'string') out[k] = v.startsWith('@') ? tk(`consumption.adv.frag.${v.slice(1)}`) : k === 'who' && v === 'main' ? tk('consumption.row.main') : v;
     else if (k.endsWith('Pl')) plurals.push([k, v]);
     else if (k.endsWith('Tok')) out[k] = fmtTok(v, lang);
     else if (k.endsWith('Pct')) out[k] = fmtPct(v, lang === 'es');
     else if (k.endsWith('Dec')) out[k] = v.toLocaleString(LOC[lang], { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     else out[k] = fmtNum(v, lang);
   }
-  // C11: "…Pl" = number with its name in singular or plural (`consumo.adv.pl.<textId>.<name>.one|other`, tn()).
+  // C11: "…Pl" = number with its name in singular or plural (`consumption.adv.pl.<textId>.<name>.one|other`, tn()).
   // tn() sets its own {n}: the "n" from the parameters can't override it.
   const { n: _n, ...rest } = out;
-  for (const [k, v] of plurals) out[k] = tn(`consumo.adv.pl.${textId}.${k.slice(0, -2)}`, v, rest);
+  for (const [k, v] of plurals) out[k] = tn(`consumption.adv.pl.${textId}.${k.slice(0, -2)}`, v, rest);
   return out;
 }
 
 /** Title, why or what to do of a tip IN THE UI LANGUAGE (not the scan's): key
- *  `consumo.adv.<textId>.<field>[<Variant>]` with its parameters. Without `textId` (old data), Rust's text. */
-export function adviceText(a: ConsumoAdvice, field: 'title' | 'why' | 'action'): string {
+ *  `consumption.adv.<textId>.<field>[<Variant>]` with its parameters. Without `textId` (old data), Rust's text. */
+export function adviceText(a: ConsumptionAdvice, field: 'title' | 'why' | 'action'): string {
   if (!a.textId) return a[field];
   const v = a.params?.[`${field}V`];
   const sub = `${field}${v ? String(v)[0].toUpperCase() + String(v).slice(1) : ''}`;
-  const s = tk(`consumo.adv.${a.textId}.${sub}`, adviceVars(a.params, langOf(getLocale()), a.textId));
-  return s === `consumo.adv.${a.textId}.${sub}` ? a[field] : s;
+  const s = tk(`consumption.adv.${a.textId}.${sub}`, adviceVars(a.params, langOf(getLocale()), a.textId));
+  return s === `consumption.adv.${a.textId}.${sub}` ? a[field] : s;
 }
 
 /** C11: the assumption that models a tip's "after", in the UI language ("assuming outputs…"). */
-export function adviceAssume(a: ConsumoAdvice): string {
+export function adviceAssume(a: ConsumptionAdvice): string {
   if (!a.assume) return '';
-  const k = `consumo.adv.assume.${a.assume}`;
+  const k = `consumption.adv.assume.${a.assume}`;
   const s = tk(k, adviceVars(a.assumeP, langOf(getLocale()), a.textId));
   return s === k ? '' : s;
 }
@@ -497,10 +497,10 @@ export function sortAdvice<T extends { id: string; saveEq: number; saveUsd: numb
 }
 
 /** Label of a tip's evidence in the UI language (those with text; the rest are paths/commands). */
-export function evidenceLabel(e: ConsumoEvidence): string {
+export function evidenceLabel(e: ConsumptionEvidence): string {
   if (!e.labelId) return e.label;
-  const s = tk(`consumo.adv.ev.${e.labelId}`, adviceVars(e.lp, langOf(getLocale()), 'ev'));
-  return s === `consumo.adv.ev.${e.labelId}` ? e.label : s;
+  const s = tk(`consumption.adv.ev.${e.labelId}`, adviceVars(e.lp, langOf(getLocale()), 'ev'));
+  return s === `consumption.adv.ev.${e.labelId}` ? e.label : s;
 }
 
 /** Class of an analysis error to show it translated (the raw text goes in "See details"). */
@@ -511,14 +511,14 @@ export function errorKind(err: string): 'read' | 'parse' | 'other' {
 }
 
 /** Savings of a tip in the screen's unit, over the total of the SAME view (0..1). */
-export function adviceShare(a: ConsumoAdvice, unit: Unit): number {
+export function adviceShare(a: ConsumptionAdvice, unit: Unit): number {
   const tot = unit === 'usd' ? a.totalUsd : a.totalEq;
   if (!tot) return a.savePct;
   return (unit === 'usd' ? a.saveUsd : a.saveEq) / tot;
 }
 
 /** Invariants of the tips (C9) against the origins and the view total; [] = everything adds up. */
-export function adviceIssues(advice: ConsumoAdvice[], origins: ConsumoOrigin[] | undefined, totalUsd: number, tol = 1e-9): string[] {
+export function adviceIssues(advice: ConsumptionAdvice[], origins: ConsumptionOrigin[] | undefined, totalUsd: number, tol = 1e-9): string[] {
   const out: string[] = [];
   const le = (a: number, b: number) => a <= b * (1 + tol) + 1e-9;
   const sum = new Map<string, [number, number]>();
@@ -559,7 +559,7 @@ export function periodSince(period: Period, now: number): number {
 export interface EventCost { kind: string; eq: number; usd: number; count: number }
 
 export interface GlobalModel {
-  provider: ConsumoProvider;
+  provider: ConsumptionProvider;
   days: Day[];
   /** THE period total: all splits come from it (Σ of each one = total). */
   totalEq: number; totalUsd: number; total: number;
@@ -574,7 +574,7 @@ export interface GlobalModel {
   /** Subagents by type, % over the period TOTAL (same denominator as everything else). */
   subTypes: Row[];
   /** All expensive blocks, sorted; the view shows 5 and "see more". */
-  top: ConsumoTopBlock[];
+  top: ConsumptionTopBlock[];
   /** Events with their overcost, sorted by cost. */
   eventCost: EventCost[];
   events: { compactions: number; expired: number; modelChanged: number; prefixChanged: number; coldStarts: number; breakEq: number; breakUsd: number };
@@ -582,7 +582,7 @@ export interface GlobalModel {
   files: number; mainFiles: number; subFiles: number;
 }
 
-export function globalModel(r: ConsumoScanReport, period: Period, now: number, unit: Unit, provider: ConsumoProvider = 'claude'): GlobalModel {
+export function globalModel(r: ConsumptionScanReport, period: Period, now: number, unit: Unit, provider: ConsumptionProvider = 'claude'): GlobalModel {
   const totalEq = r.total?.[0] ?? sumCats(r.cats, 'eq');
   const totalUsd = r.total?.[1] ?? sumCats(r.cats, 'usd');
   const total = unit === 'usd' ? totalUsd : totalEq;
@@ -654,11 +654,11 @@ export function sumIssues(m: GlobalModel | SessionModel, unit: Unit, tol = 0.005
 
 // ───────────── per-session view ─────────────
 
-export interface Marker { ts: number; kind: 'compaction' | 'cacheBroken'; event: ConsumoEvent }
-export interface TopRow extends ConsumoTopBlock { whoType: string | null }
+export interface Marker { ts: number; kind: 'compaction' | 'cacheBroken'; event: ConsumptionEvent }
+export interface TopRow extends ConsumptionTopBlock { whoType: string | null }
 
 export interface SessionModel {
-  provider: ConsumoProvider;
+  provider: ConsumptionProvider;
   slices: Slice[];
   /** Total cost (main + subagents) in the unit: 100 % of the whole drawer. */
   total: number;
@@ -677,9 +677,9 @@ export interface SessionModel {
   firstTs: number; lastTs: number;
 }
 
-export function sessionModel(r: ConsumoSessionReport, unit: Unit, provider: ConsumoProvider = 'claude'): SessionModel {
+export function sessionModel(r: ConsumptionSessionReport, unit: Unit, provider: ConsumptionProvider = 'claude'): SessionModel {
   const all = [r.main, ...r.subagents];
-  const cats: ConsumoCatAgg[] = all.flatMap((f) => f.summary.cats);
+  const cats: ConsumptionCatAgg[] = all.flatMap((f) => f.summary.cats);
   const total = sumCats(cats, unit);
   const mainCost = sumCats(r.main.summary.cats, unit);
   const types = new Map<string, [string, number, number, number]>();
@@ -754,7 +754,7 @@ export function nearestIndex(pts: { ts: number }[], x: number, w: number): numbe
   return best;
 }
 
-// ── Tips and report (C4/C5): the engine lives in Rust (consumo/consejos.rs); here only what the UI draws. ──
+// ── Tips and report (C4/C5): the engine lives in Rust (consumption/advice.rs); here only what the UI draws. ──
 
 /** Cap on saved dismissals and on the length of each id. */
 export const MAX_DISMISSED = 500;
@@ -764,6 +764,11 @@ export function cleanDismissed(raw: unknown): string[] {
   const out: string[] = [];
   for (const x of raw) if (typeof x === 'string' && x.length > 0 && x.length <= 64 && !out.includes(x)) out.push(x);
   return out.slice(-MAX_DISMISSED);
+}
+/** Dismissed tips from a saved state.json (key `consumptionDismissed`). States saved before the English
+ *  rename (0.49 and older) have `consumoDismissed`: read once; the next save writes only the new key. */
+export function dismissedFromState(st: { consumptionDismissed?: unknown; consumoDismissed?: unknown } | null | undefined): string[] {
+  return cleanDismissed(st?.consumptionDismissed ?? st?.consumoDismissed);
 }
 /** Visible tips: without the dismissed ones (the UI removes them instantly, without rescanning). */
 export function visibleAdvice<T extends { id: string }>(list: T[] | undefined, dismissed: string[]): T[] {

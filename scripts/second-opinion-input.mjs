@@ -1,13 +1,13 @@
 // ## TOOL — starts the server exactly as an MCP entry already written says (Claude .claude.json or agy mcp_config.json;
 // JSON only, not Codex config.toml) and runs initialize + tools/list + ask in dry_run.
 // Used to check that an entry registered by Orchestra really connects.
-// Usage: node scripts/second-opinion-entrada.mjs <file.json> [name=second-opinion]
+// Usage: node scripts/second-opinion-input.mjs <file.json> [name=second-opinion]
 import fs from 'node:fs';
 import os from 'node:os';
 import { server } from './second-opinion-client.mjs';
 
 const [file, name = 'second-opinion'] = process.argv.slice(2);
-if (!file) { console.error('usage: second-opinion-entrada.mjs <file.json> [name]'); process.exit(2); }
+if (!file) { console.error('usage: second-opinion-input.mjs <file.json> [name]'); process.exit(2); }
 const j = JSON.parse(fs.readFileSync(file, 'utf8'));
 const e = j.mcpServers?.[name];
 if (!e) { console.log(`NO ENTRY ${name}`); process.exit(1); }

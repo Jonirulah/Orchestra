@@ -1,13 +1,13 @@
 <script lang="ts">
   // Table of the most expensive blocks: tool, path or abbreviated command (~ and <project>, cut in the middle
   // keeping the file; the whole path in the tooltip), who, tokens, rereads and real cost with its formula.
-  import type { ConsumoTopBlock } from '../lib/backend.ts';
+  import type { ConsumptionTopBlock } from '../lib/backend.ts';
   import {
     groupFill, groupOf, fmtTok, fmtUnit, fmtUsd, fmtNum, fmtWeight, costFormula, shortPath, midPath, projectKeyOf, whoType, langOf, type Unit,
-  } from '../lib/consumo.ts';
+  } from '../lib/consumption.ts';
   import { t, tk, getLocale } from '../lib/i18n.ts';
 
-  type TopRow = ConsumoTopBlock & { whoType?: string | null };
+  type TopRow = ConsumptionTopBlock & { whoType?: string | null };
   let { rows, unit, home = '', projectKey = '', showWho = true, limit = 0 }: {
     rows: TopRow[]; unit: Unit; home?: string; projectKey?: string; showWho?: boolean; limit?: number;
   } = $props();
@@ -23,38 +23,38 @@
   }
   function who(b: TopRow): string {
     const w = b.whoType !== undefined ? b.whoType : whoType(b.who);
-    return w ?? t('consumo.row.main');
+    return w ?? t('consumption.row.main');
   }
   /** Formula with the real weights: reproduces the number in the column. */
   function formula(b: TopRow): string {
     const f = costFormula(b);
-    const lines = [t('consumo.top.formula', {
+    const lines = [t('consumption.top.formula', {
       t: fmtNum(f.t, lang), w: fmtWeight(f.w, lang), n: fmtNum(f.n, lang), r: fmtWeight(f.r, lang), total: fmtNum(f.total, lang),
     })];
-    if (f.w === 0) lines.push(t('consumo.top.formulaBefore'));
-    else lines.push(t('consumo.top.formulaTtl'));
-    lines.push(t('consumo.top.formulaUsd', { usd: fmtUsd(b.usd, lang) }));
+    if (f.w === 0) lines.push(t('consumption.top.formulaBefore'));
+    else lines.push(t('consumption.top.formulaTtl'));
+    lines.push(t('consumption.top.formulaUsd', { usd: fmtUsd(b.usd, lang) }));
     return lines.join(NL);
   }
 </script>
 
 {#if !rows.length}
-  <div class="empty">{t('consumo.top.empty')}</div>
+  <div class="empty">{t('consumption.top.empty')}</div>
 {:else}
   <table class="top">
     <thead>
       <tr>
-        <th class="b">{t('consumo.top.block')}</th>
-        {#if showWho}<th class="w">{t('consumo.top.who')}</th>{/if}
-        <th class="n">{t('consumo.top.tokens')}</th>
-        <th class="n">{t('consumo.top.rereads')}</th>
-        <th class="n c">{t('consumo.top.cost')}</th>
+        <th class="b">{t('consumption.top.block')}</th>
+        {#if showWho}<th class="w">{t('consumption.top.who')}</th>{/if}
+        <th class="n">{t('consumption.top.tokens')}</th>
+        <th class="n">{t('consumption.top.rereads')}</th>
+        <th class="n c">{t('consumption.top.cost')}</th>
       </tr>
     </thead>
     <tbody>
       {#each shown as b, i (i)}
         {@const d = what(b)}
-        {@const tool = b.tool ?? tk(`consumo.cat.${b.cat}`)}
+        {@const tool = b.tool ?? tk(`consumption.cat.${b.cat}`)}
         <tr>
           <td class="b" title={d ? `${tool} · ${d}` : tool}>
             <div class="bw">
@@ -77,7 +77,7 @@
     </tbody>
   </table>
   {#if limit > 0 && rows.length > limit}
-    <button class="more" onclick={() => (more = !more)}>{more ? t('consumo.top.less') : t('consumo.top.more', { n: rows.length })}</button>
+    <button class="more" onclick={() => (more = !more)}>{more ? t('consumption.top.less') : t('consumption.top.more', { n: rows.length })}</button>
   {/if}
 {/if}
 

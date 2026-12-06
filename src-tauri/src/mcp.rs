@@ -1988,18 +1988,28 @@ pub fn rfc3339_utc(ms: u128) -> String {
 
 struct AppTerms(AppHandle);
 
+/// Dismissed tips («I know») saved by the UI in state.json under `consumptionDismissed`. States saved
+/// before the English rename (0.49 and older) have `consumoDismissed`: read while the UI has not re-saved.
+fn dismissed_from_state(v: &Value) -> Vec<String> {
+    v.get("consumptionDismissed")
+        .or_else(|| v.get("consumoDismissed"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default()
+}
+
 /// `usage_report` with the app's usage index; respects the dismissed tips («I know») from the state.
 struct AppUsage(AppHandle);
 
 impl UsageSource for AppUsage {
     fn report(&self, days: u64, detail: &str) -> Result<String, String> {
-        let idx = crate::store::base_dir(&self.0)?.join("consumo").join("index.json");
+        let idx = crate::consumption::index_path_in(&crate::store::base_dir(&self.0)?);
         let state = crate::store::state_path(&self.0).ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         let v: Value = serde_json::from_str(&state).unwrap_or(Value::Null);
-        let dismissed = v["consumoDismissed"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-        let opts = crate::consumo::AdviceOpts { lang: "en".into(), dismissed, thresholds: None };
-        let _prio = crate::consumo::LowPriority::enter();
-        crate::consumo::usage_report_guarded(&idx, days, crate::consumo::informe::Detalle::parse(detail), &opts)
+        let dismissed = dismissed_from_state(&v);
+        let opts = crate::consumption::AdviceOpts { lang: "en".into(), dismissed, thresholds: None };
+        let _prio = crate::consumption::LowPriority::enter();
+        crate::consumption::usage_report_guarded(&idx, days, crate::consumption::report::Detail::parse(detail), &opts)
     }
 }
 
@@ -2261,6 +2271,20 @@ mod tests {
     use std::collections::HashMap;
     use std::io::Write;
     use std::net::TcpStream;
+
+    // ---------- dismissed tips from state.json ----------
+
+    #[test]
+    fn dismissed_reads_new_key_and_legacy_key() {
+        // States saved before the English rename only have `consumoDismissed`.
+        let old = serde_json::json!({ "version": 1, "consumoDismissed": ["reread:1", "images:2"] });
+        assert_eq!(dismissed_from_state(&old), vec!["reread:1".to_string(), "images:2".to_string()]);
+        // The new key wins when both are present (the UI saves only the new one).
+        let both = serde_json::json!({ "consumptionDismissed": ["fork:3"], "consumoDismissed": ["reread:1"] });
+        assert_eq!(dismissed_from_state(&both), vec!["fork:3".to_string()]);
+        assert!(dismissed_from_state(&serde_json::json!({})).is_empty());
+        assert!(dismissed_from_state(&Value::Null).is_empty());
+    }
 
     // ---------- fake pieces ----------
 

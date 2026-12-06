@@ -1211,13 +1211,13 @@ impl Analysis {
     }
 
     /// File facts for the tips engine (large blocks with their cost, context per request…).
-    pub fn facts(&self, session: &str, project: &str, who: &Who) -> consejos::FileFacts {
+    pub fn facts(&self, session: &str, project: &str, who: &Who) -> advice::FileFacts {
         self.facts_in(session, project, who, 0)
     }
 
     /// Facts trimmed to the period (since `since`): costs, blocks, events and requests of the period. `reqs` still
     /// has one entry per request (the `req` indices stay valid), with cost 0 outside the period.
-    pub fn facts_in(&self, session: &str, project: &str, who: &Who, since: u64) -> consejos::FileFacts {
+    pub fn facts_in(&self, session: &str, project: &str, who: &Who, since: u64) -> advice::FileFacts {
         let h0 = since / 3600;
         let inp = |ts: u64| ts / 3600 >= h0;
         let sm = self.summary(0);
@@ -1229,7 +1229,7 @@ impl Analysis {
             .zip(costs)
             .filter(|(b, (e, _))| *e > 0.0 && matches!(b.cat, Cat::Read | Cat::Bash | Cat::Image | Cat::Reminder | Cat::Mcp | Cat::Search | Cat::OtherTool))
             .map(|(b, (eq, usd))| {
-                consejos::FactBlock {
+                advice::FactBlock {
                     cat: b.cat,
                     tool: b.tool.clone(),
                     detail: b.detail.clone(),
@@ -1267,7 +1267,7 @@ impl Analysis {
             gen_think.0 += th as f64 * p.output / p.input;
             gen_think.1 += th as f64 * p.output / 1e6;
         }
-        consejos::FileFacts {
+        advice::FileFacts {
             gen_out,
             gen_think,
             session: session.to_string(),
@@ -1472,13 +1472,13 @@ pub struct SessionReport {
     pub base_parts: Vec<(String, u64)>,
     pub subagents: Vec<FileReport>,
     /// Tips of the session (set by the command).
-    pub advice: Vec<consejos::Consejo>,
-    /// C11: saving if all the tips are applied, without double counting (usd, eq): `consejos::total_saving`.
+    pub advice: Vec<advice::Advice>,
+    /// C11: saving if all the tips are applied, without double counting (usd, eq): `advice::total_saving`.
     #[serde(default)]
     pub advice_total: (f64, f64),
     /// Blocks grouped by origin (THE aggregation of the tips and the report), most expensive first.
     #[serde(default)]
-    pub origins: Vec<consejos::Origen>,
+    pub origins: Vec<advice::Origin>,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1487,12 +1487,12 @@ pub fn session_report(path: &Path, top_n: usize) -> std::io::Result<SessionRepor
 }
 
 /// Report of a session and the facts of its files (for the session tips).
-pub fn session_with_facts(path: &Path, top_n: usize) -> std::io::Result<(SessionReport, consejos::Facts)> {
+pub fn session_with_facts(path: &Path, top_n: usize) -> std::io::Result<(SessionReport, advice::Facts)> {
     let a = analyze_file(path)?;
     let proj = project_of(path);
     let key = path.to_string_lossy().into_owned();
     let who = who_of(path);
-    let mut facts = consejos::Facts { files: vec![a.facts(&key, &proj, &who)], history_bytes: None, session: true };
+    let mut facts = advice::Facts { files: vec![a.facts(&key, &proj, &who)], history_bytes: None, session: true };
     let mut subagents = Vec::new();
     for p in subagent_files(path) {
         if let Ok(s) = analyze_file(&p) {
@@ -1509,7 +1509,7 @@ pub fn session_with_facts(path: &Path, top_n: usize) -> std::io::Result<(Session
         subagents,
         advice: Vec::new(),
         advice_total: (0.0, 0.0),
-        origins: consejos::top_origins(&facts, ORIGINS_SHOWN),
+        origins: advice::top_origins(&facts, ORIGINS_SHOWN),
     };
     Ok((rep, facts))
 }
@@ -1676,12 +1676,12 @@ pub struct ScanReport {
     pub pruned: u64,
     pub index_bytes: u64,
     /// Tips of the period (set by the command).
-    pub advice: Vec<consejos::Consejo>,
-    /// C11: saving if all the tips are applied, without double counting (usd, eq): `consejos::total_saving`.
+    pub advice: Vec<advice::Advice>,
+    /// C11: saving if all the tips are applied, without double counting (usd, eq): `advice::total_saving`.
     #[serde(default)]
     pub advice_total: (f64, f64),
     /// Blocks grouped by origin (THE aggregation of the tips and the report), most expensive first.
-    pub origins: Vec<consejos::Origen>,
+    pub origins: Vec<advice::Origin>,
     /// Bytes of the whole history on disk (all dates).
     pub history_bytes: u64,
 }
@@ -1776,7 +1776,7 @@ pub fn scan_full(
     index_path: &Path,
     cancel: &AtomicBool,
     progress: impl FnMut(u64, u64),
-) -> (ScanReport, consejos::Facts) {
+) -> (ScanReport, advice::Facts) {
     scan_period(config_dirs, days, None, index_path, cancel, progress)
 }
 
@@ -1791,8 +1791,8 @@ pub fn scan_period(
     index_path: &Path,
     cancel: &AtomicBool,
     mut progress: impl FnMut(u64, u64),
-) -> (ScanReport, consejos::Facts) {
-    let mut facts = consejos::Facts::default();
+) -> (ScanReport, advice::Facts) {
+    let mut facts = advice::Facts::default();
     let _prio = LowPriority::enter();
     let t0 = std::time::Instant::now();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -2001,7 +2001,7 @@ pub fn scan_period(
     let mut hc: Vec<(u64, Cat, f64, f64)> = by_hour_cat.into_iter().map(|((h, c), (e, u))| (h, c, e, u)).collect();
     hc.sort_by_key(|x| (x.0, x.1));
     rep.by_hour_cat = hc;
-    rep.origins = consejos::top_origins(&facts, ORIGINS_SHOWN);
+    rep.origins = advice::top_origins(&facts, ORIGINS_SHOWN);
     rep.elapsed_ms = t0.elapsed().as_millis() as u64;
     (rep, facts)
 }
@@ -2074,30 +2074,30 @@ pub fn mcp_servers(config_dirs: &[PathBuf]) -> Vec<String> {
 pub struct AdviceOpts {
     pub lang: String,
     pub dismissed: Vec<String>,
-    pub thresholds: Option<consejos::Umbrales>,
+    pub thresholds: Option<advice::Thresholds>,
 }
 
 impl AdviceOpts {
-    pub fn run(&self, facts: &consejos::Facts) -> Vec<consejos::Consejo> {
+    pub fn run(&self, facts: &advice::Facts) -> Vec<advice::Advice> {
         let set: std::collections::HashSet<String> = self.dismissed.iter().cloned().collect();
-        consejos::advise(facts, &self.thresholds.clone().unwrap_or_default(), consejos::Lang::parse(&self.lang), &set)
+        advice::advise(facts, &self.thresholds.clone().unwrap_or_default(), advice::Lang::parse(&self.lang), &set)
     }
 }
 
 /// Report environment: home folder, number of accounts and configured MCP servers.
-pub fn report_env(config_dirs: &[PathBuf]) -> informe::Entorno {
+pub fn report_env(config_dirs: &[PathBuf]) -> report::ReportEnv {
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default();
     let users = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).into_iter().collect();
-    informe::Entorno { home, users, accounts: config_dirs.len() as u64, mcp_servers: mcp_servers(config_dirs) }
+    report::ReportEnv { home, users, accounts: config_dirs.len() as u64, mcp_servers: mcp_servers(config_dirs) }
 }
 
 /// Scans (with the index) and returns the Markdown report. Used by the UI command and the MCP.
-pub fn usage_report(config_dirs: &[PathBuf], days: u64, index_path: &Path, detail: informe::Detalle, opts: &AdviceOpts) -> String {
+pub fn usage_report(config_dirs: &[PathBuf], days: u64, index_path: &Path, detail: report::Detail, opts: &AdviceOpts) -> String {
     let cancel = AtomicBool::new(false);
     let (rep, mut facts) = scan_full(config_dirs, days, index_path, &cancel, |_, _| {});
     facts.history_bytes = Some(history_bytes(config_dirs));
     let advice = opts.run(&facts);
-    informe::markdown(&facts, &rep, &advice, &report_env(config_dirs), consejos::Lang::parse(&opts.lang), detail)
+    report::markdown(&facts, &rep, &advice, &report_env(config_dirs), advice::Lang::parse(&opts.lang), detail)
 }
 
 // ───────────────────────────── Tauri commands ─────────────────────────────
@@ -2113,7 +2113,27 @@ struct Progress {
 }
 
 fn index_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    crate::store::base_dir(app).map(|d| d.join("consumo").join("index.json"))
+    crate::store::base_dir(app).map(|d| index_path_in(&d))
+}
+
+/// Folder of the usage index inside the data folder.
+pub const INDEX_DIR: &str = "consumption";
+/// Name of that folder before the English rename (0.49 and older). Migration only.
+const LEGACY_INDEX_DIR: &str = "consumo";
+
+/// `<base>/consumption/index.json` (used by the UI commands and by the MCP `usage_report`). Data folders
+/// from before the rename only have `consumo/`: the first call renames it, so the index is not rebuilt.
+/// If the rename fails (and nobody else did it meanwhile) the old folder keeps being used.
+pub fn index_path_in(base: &Path) -> PathBuf {
+    let new = base.join(INDEX_DIR);
+    let old = base.join(LEGACY_INDEX_DIR);
+    if !new.exists() && old.is_dir() {
+        let _ = std::fs::rename(&old, &new);
+        if !new.exists() {
+            return old.join("index.json");
+        }
+    }
+    new.join("index.json")
 }
 
 /// Is it a transcript (.jsonl) under the `projects` folder of one of those accounts? (canonical path)
@@ -2128,7 +2148,7 @@ pub fn is_account_transcript(path: &Path, config_dirs: &[PathBuf]) -> bool {
 /// Usage of a session (and its subagents), read from the .jsonl right now. Only account transcripts (the
 /// tips' evidence in the global view opens its session by path).
 #[tauri::command]
-pub async fn consumo_session(path: String, opts: Option<AdviceOpts>) -> Result<Option<SessionReport>, String> {
+pub async fn consumption_session(path: String, opts: Option<AdviceOpts>) -> Result<Option<SessionReport>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let p = Path::new(&path);
         if !is_account_transcript(p, &account_dirs()) {
@@ -2137,8 +2157,8 @@ pub async fn consumo_session(path: String, opts: Option<AdviceOpts>) -> Result<O
         session_with_facts(p, 10)
             .map(|(mut r, f)| {
                 r.advice = opts.unwrap_or_default().run(&f);
-                consejos::cover_origins(&mut r.origins, &f, &r.advice);
-                r.advice_total = consejos::total_saving(&f, &r.advice);
+                advice::cover_origins(&mut r.origins, &f, &r.advice);
+                r.advice_total = advice::total_saving(&f, &r.advice);
                 Some(r)
             })
             .map_err(|e| e.to_string())
@@ -2149,14 +2169,14 @@ pub async fn consumo_session(path: String, opts: Option<AdviceOpts>) -> Result<O
 
 /// Saves the report to Downloads (or the home folder) as `orchestra-usage-<date>.md`; returns the path.
 #[tauri::command]
-pub fn consumo_save_report(markdown: String) -> Result<String, String> {
+pub fn consumption_save_report(markdown: String) -> Result<String, String> {
     if markdown.len() > 4 * 1024 * 1024 {
         return Err("report too large".into());
     }
     let home = PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).map_err(|e| e.to_string())?);
     let dir = [home.join("Downloads"), home.clone()].into_iter().find(|d| d.is_dir()).ok_or("no folder to save to")?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let day = informe::day_of(now);
+    let day = report::day_of(now);
     let mut path = dir.join(format!("orchestra-usage-{day}.md"));
     let mut n = 2;
     while path.exists() {
@@ -2168,9 +2188,9 @@ pub fn consumo_save_report(markdown: String) -> Result<String, String> {
 }
 
 /// Global scan of the last `days` days (7 by default) of the given accounts (all if none are given).
-/// In the background; emits `consumo-progress` {done, total}. Cancelled with `consumo_cancel`.
+/// In the background; emits `consumption-progress` {done, total}. Cancelled with `consumption_cancel`.
 #[tauri::command]
-pub async fn consumo_scan(
+pub async fn consumption_scan(
     app: tauri::AppHandle,
     days: Option<u64>,
     accounts: Option<Vec<String>>,
@@ -2192,14 +2212,14 @@ pub async fn consumo_scan(
         let (mut rep, mut facts) = scan_period(&dirs, days.unwrap_or(7), since, &idx, &CANCEL, |done, total| {
             if done == total || last.elapsed().as_millis() > 200 {
                 last = std::time::Instant::now();
-                let _ = app.emit("consumo-progress", Progress { done, total });
+                let _ = app.emit("consumption-progress", Progress { done, total });
             }
         });
         rep.history_bytes = history_bytes(&dirs);
         facts.history_bytes = Some(rep.history_bytes);
         rep.advice = opts.unwrap_or_default().run(&facts);
-        consejos::cover_origins(&mut rep.origins, &facts, &rep.advice);
-        rep.advice_total = consejos::total_saving(&facts, &rep.advice);
+        advice::cover_origins(&mut rep.origins, &facts, &rep.advice);
+        rep.advice_total = advice::total_saving(&facts, &rep.advice);
         rep
     })
     .await
@@ -2210,7 +2230,7 @@ pub async fn consumo_scan(
 
 /// Usage of a pane's session: `<dir>/projects/*/<id>.jsonl`. `dir` must be a saved account and `id` a UUID.
 #[tauri::command]
-pub async fn consumo_pane(app: tauri::AppHandle, dir: String, id: String, opts: Option<AdviceOpts>) -> Result<Option<SessionReport>, String> {
+pub async fn consumption_pane(app: tauri::AppHandle, dir: String, id: String, opts: Option<AdviceOpts>) -> Result<Option<SessionReport>, String> {
     let state = std::fs::read_to_string(crate::store::state_path(&app)?).unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         if !crate::agents::is_session_id(&id) || !crate::store::is_account_dir(&state, &dir) {
@@ -2220,8 +2240,8 @@ pub async fn consumo_pane(app: tauri::AppHandle, dir: String, id: String, opts: 
             Some(p) => session_with_facts(&p, 10)
                 .map(|(mut r, f)| {
                     r.advice = opts.unwrap_or_default().run(&f);
-                    consejos::cover_origins(&mut r.origins, &f, &r.advice);
-                    r.advice_total = consejos::total_saving(&f, &r.advice);
+                    advice::cover_origins(&mut r.origins, &f, &r.advice);
+                    r.advice_total = advice::total_saving(&f, &r.advice);
                     Some(r)
                 })
                 .map_err(|e| e.to_string()),
@@ -2234,11 +2254,11 @@ pub async fn consumo_pane(app: tauri::AppHandle, dir: String, id: String, opts: 
 
 /// Markdown report to paste into an AI (same text as the MCP tool `usage_report`).
 #[tauri::command]
-pub async fn consumo_report(app: tauri::AppHandle, days: Option<u64>, detail: Option<String>, opts: Option<AdviceOpts>) -> Result<String, String> {
+pub async fn consumption_report(app: tauri::AppHandle, days: Option<u64>, detail: Option<String>, opts: Option<AdviceOpts>) -> Result<String, String> {
     let idx = index_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _prio = LowPriority::enter();
-        usage_report_guarded(&idx, days.unwrap_or(7), informe::Detalle::parse(detail.as_deref().unwrap_or("")), &opts.unwrap_or_default())
+        usage_report_guarded(&idx, days.unwrap_or(7), report::Detail::parse(detail.as_deref().unwrap_or("")), &opts.unwrap_or_default())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2250,7 +2270,7 @@ pub fn account_dirs() -> Vec<PathBuf> {
 }
 
 /// Report with the app index, if no other scan is running (UI and MCP).
-pub fn usage_report_guarded(index_path: &Path, days: u64, detail: informe::Detalle, opts: &AdviceOpts) -> Result<String, String> {
+pub fn usage_report_guarded(index_path: &Path, days: u64, detail: report::Detail, opts: &AdviceOpts) -> Result<String, String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Err("A usage scan is already running in Orchestra; try again in a few seconds".into());
     }
@@ -2260,21 +2280,21 @@ pub fn usage_report_guarded(index_path: &Path, days: u64, detail: informe::Detal
 }
 
 #[tauri::command]
-pub fn consumo_cancel() {
+pub fn consumption_cancel() {
     CANCEL.store(true, Ordering::SeqCst);
 }
 
-pub mod consejos;
-pub mod informe;
+pub mod advice;
+pub mod report;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod periodo_tests;
+mod period_tests;
 #[cfg(test)]
 mod demo_gen;
 #[cfg(test)]
-mod coherencia_tests;
+mod coherence_tests;
 #[cfg(test)]
-#[path = "consumo/invariantes_tests.rs"]
-mod invariantes_tests;
+#[path = "consumption/invariant_tests.rs"]
+mod invariant_tests;

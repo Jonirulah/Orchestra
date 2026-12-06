@@ -1,7 +1,7 @@
 //! Synthetic transcripts for demo mode and for the coherence tests: sessions with subagents, reads,
 //! Bash, skills, images, pauses that expire the cache, and compactions, spread over the last `days` days.
-//! The UI demo (src/lib/fixtures/consumo_demo.json) comes from here through the SAME code as the
-//! real data (scan_period, session_with_facts, advise, informe::markdown).
+//! The UI demo (src/lib/fixtures/consumption_demo.json) comes from here through the SAME code as the
+//! real data (scan_period, session_with_facts, advise, report::markdown).
 use super::*;
 use serde_json::json;
 
@@ -31,7 +31,7 @@ impl Rng {
 
 pub fn iso(ts: u64) -> String {
     let s = ts % 86400;
-    format!("{}T{:02}:{:02}:{:02}Z", informe::day_of(ts), s / 3600, (s / 60) % 60, s % 60)
+    format!("{}T{:02}:{:02}:{:02}Z", report::day_of(ts), s / 3600, (s / 60) % 60, s % 60)
 }
 
 /// Simulator for one file: keeps the context and writes lines with consistent usage (1 token ≈ 4 characters).
@@ -112,10 +112,10 @@ impl Sim {
 
 const FILES: &[(&str, f64)] = &[
     ("src/lib/store.svelte.ts", 3.0),
-    ("src-tauri/src/consumo.rs", 2.0),
+    ("src-tauri/src/consumption.rs", 2.0),
     ("src/components/TerminalPane.svelte", 1.5),
     ("CLAUDE.md", 1.0),
-    ("docs/dev-notes/_estado.md", 1.0),
+    ("docs/notes/status.md", 1.0),
     ("src/lib/backend.ts", 1.0),
     ("package.json", 0.5),
 ];
@@ -125,7 +125,7 @@ const BASH: &[(&str, f64)] = &[
     ("npm test", 1.5),
     ("git diff", 1.0),
     ("cat src/lib/store.svelte.ts", 1.0),
-    ("cargo test --bin app -- consumo | tail -5", 1.0),
+    ("cargo test --bin app -- consumption | tail -5", 1.0),
     ("git log --oneline -5", 0.5),
 ];
 const PROJECTS: &[(&str, f64)] = &[("C--Users-demo-code-app", 4.0), ("C--Users-demo-code-site", 1.5), ("C--Users-demo", 1.0), ("C--Users-demo-code-notes", 0.6)];
@@ -144,7 +144,7 @@ fn work(s: &mut Sim, r: &mut Rng, steps: u64, out_base: u64, main: bool, project
         let out = out_base + r.int(0, out_base);
         if x < 0.32 {
             let f = *r.pick(FILES);
-            let chars = if f.ends_with("store.svelte.ts") || f.ends_with("consumo.rs") { r.int(60_000, 140_000) } else { r.int(2_000, 30_000) } as usize;
+            let chars = if f.ends_with("store.svelte.ts") || f.ends_with("consumption.rs") { r.int(60_000, 140_000) } else { r.int(2_000, 30_000) } as usize;
             s.call("Read", json!({"file_path": format!("{project_dir}\\{}", f.replace('/', "\\"))}), chars, 0, out, r.int(5, 40));
         } else if x < 0.55 {
             let c = *r.pick(BASH);
@@ -178,7 +178,7 @@ fn work(s: &mut Sim, r: &mut Rng, steps: u64, out_base: u64, main: bool, project
 
 /// Writes the synthetic account under `dir` (`<dir>/.claude/projects/...`). Sessions between `now - days` and `now`.
 /// Returns (account folder, path of the richest session of the last day).
-pub fn cuenta_demo(dir: &Path, now: u64, days: u64, seed: u64) -> (PathBuf, PathBuf) {
+pub fn demo_account(dir: &Path, now: u64, days: u64, seed: u64) -> (PathBuf, PathBuf) {
     let acc = dir.join(".claude");
     let mut r = Rng::new(seed);
     let mut best: (usize, PathBuf) = (0, PathBuf::new());

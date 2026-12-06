@@ -1,51 +1,51 @@
 <script lang="ts">
-  // Advice from the engine (consumo/consejos.rs): severity, estimated saving, why, what to do and the evidence (opens the session).
+  // Advice from the engine (consumption/advice.rs): severity, estimated saving, why, what to do and the evidence (opens the session).
   // «Hide» removes that case at once and for good (saved in Orchestra's state).
-  import type { ConsumoAdvice } from '../lib/backend.ts';
+  import type { ConsumptionAdvice } from '../lib/backend.ts';
   import { app } from '../lib/store.svelte.ts';
   import { t, tk, getLocale } from '../lib/i18n.ts';
-  import { fmtTok, fmtUsd, fmtPct, fmtUnit, shortPath, projectKeyOf, visibleAdvice, adviceShare, adviceText, adviceAssume, sortAdvice, evidenceLabel, langOf, modelName, type Unit } from '../lib/consumo.ts';
+  import { fmtTok, fmtUsd, fmtPct, fmtUnit, shortPath, projectKeyOf, visibleAdvice, adviceShare, adviceText, adviceAssume, sortAdvice, evidenceLabel, langOf, modelName, type Unit } from '../lib/consumption.ts';
 
   let { advice, home = '', projectKey = '', limit = 5, canOpen = true, unit = 'eq', total }:
-    { advice: ConsumoAdvice[] | undefined; home?: string; projectKey?: string; limit?: number; canOpen?: boolean; unit?: Unit; total?: [number, number] } = $props();
+    { advice: ConsumptionAdvice[] | undefined; home?: string; projectKey?: string; limit?: number; canOpen?: boolean; unit?: Unit; total?: [number, number] } = $props();
   let all = $state(false);
   let open = $state<string | null>(null);
   const loc = $derived(getLocale());
   // C11: in the screen unit's order (eq or USD).
-  const list = $derived(sortAdvice(visibleAdvice(advice, app.consumoDismissed), unit));
+  const list = $derived(sortAdvice(visibleAdvice(advice, app.consumptionDismissed), unit));
   const shown = $derived(all ? list : list.slice(0, limit));
   const pct = (p: number) => fmtPct(p, loc === 'es');
   const label = (s: string, session?: string) => shortPath(s, projectKey || projectKeyOf(session), '', home);
   const lang = $derived(langOf(loc));
   /** «Most expensive blocks» row of the origin (if it has one). */
-  const hasRow = (a: ConsumoAdvice) => /^(read|bash|image|reminder)\|/.test(a.origin ?? '');
+  const hasRow = (a: ConsumptionAdvice) => /^(read|bash|image|reminder)\|/.test(a.origin ?? '');
   /** Name of the origin or the item the advice cites, in the UI language. */
-  function originName(a: ConsumoAdvice): string {
+  function originName(a: ConsumptionAdvice): string {
     const o = a.origin ?? '';
-    if (o.startsWith('cat:')) return o.slice(4).split(',').map((c) => tk(`consumo.cat.${c}`)).join(' + ');
-    if (o.startsWith('event:')) return tk(`consumo.advice.originEv.${o.slice(6)}`);
+    if (o.startsWith('cat:')) return o.slice(4).split(',').map((c) => tk(`consumption.cat.${c}`)).join(' + ');
+    if (o.startsWith('event:')) return tk(`consumption.advice.originEv.${o.slice(6)}`);
     if (o.startsWith('gen|')) {
       const [, who, model] = o.split('|');
-      return who === 'main' ? t('consumo.advice.genOriginMain', { mn: modelName(model ?? '') }) : t('consumo.advice.genOrigin', { who: who ?? '', mn: modelName(model ?? '') });
+      return who === 'main' ? t('consumption.advice.genOriginMain', { mn: modelName(model ?? '') }) : t('consumption.advice.genOrigin', { who: who ?? '', mn: modelName(model ?? '') });
     }
     if (o.startsWith('read|')) return label(a.originLabel ?? '', undefined) || o;
-    if (o.startsWith('image|')) return tk('consumo.cat.image');
-    if (o.startsWith('session|')) return t('consumo.advice.thatSession');
-    if (!o) return t('consumo.advice.wholeTotal');
+    if (o.startsWith('image|')) return tk('consumption.cat.image');
+    if (o.startsWith('session|')) return t('consumption.advice.thatSession');
+    if (!o) return t('consumption.advice.wholeTotal');
     return a.originLabel ?? o;
   }
   /** Figure in the screen unit, with «eq» if it is eq. */
   const amt = (usd: number, eq: number) => unit === 'usd' ? fmtUsd(usd, lang) : `${fmtTok(eq, lang)} eq`;
   /** C11: «from 2.8 M → ~0.9 M in «cargo test» (total 53.6 M for the period), assuming outputs trimmed to 3 k». */
-  const basis = (a: ConsumoAdvice) => {
+  const basis = (a: ConsumptionAdvice) => {
     const before = unit === 'usd' ? (a.originUsd ?? 0) : (a.originEq ?? 0);
     const after = unit === 'usd' ? (a.afterUsd ?? before - a.saveUsd) : (a.afterEq ?? before - a.saveEq);
-    return t('consumo.advice.beforeAfter', {
+    return t('consumption.advice.beforeAfter', {
       before: fmtUnit(before, unit, lang),
       after: fmtUnit(Math.max(0, after), unit, lang),
       what: originName(a),
       y: fmtUnit(unit === 'usd' ? (a.totalUsd ?? 0) : (a.totalEq ?? 0), unit, lang),
-      scope: t(a.session ? 'consumo.advice.scopeSession' : 'consumo.advice.scopePeriod'),
+      scope: t(a.session ? 'consumption.advice.scopeSession' : 'consumption.advice.scopePeriod'),
       assume: adviceAssume(a),
     }).replace(/, $/, '');
   };
@@ -57,57 +57,57 @@
     if (!(v > 0) || !(tot > 0)) return null;
     const sum = advice.reduce((s, a) => s + (unit === 'usd' ? a.saveUsd : a.saveEq), 0);
     return {
-      text: t('consumo.advice.allTotal', { abs: amt(total[0], total[1]), pct: pct(v / tot), scope: t(advice[0].session ? 'consumo.advice.scopeSession' : 'consumo.advice.scopePeriod') }),
-      title: t('consumo.advice.allTotalTitle', { sum: unit === 'usd' ? fmtUsd(sum, lang) : `${fmtTok(sum, lang)} eq` }),
+      text: t('consumption.advice.allTotal', { abs: amt(total[0], total[1]), pct: pct(v / tot), scope: t(advice[0].session ? 'consumption.advice.scopeSession' : 'consumption.advice.scopePeriod') }),
+      title: t('consumption.advice.allTotalTitle', { sum: unit === 'usd' ? fmtUsd(sum, lang) : `${fmtTok(sum, lang)} eq` }),
     };
   });
-  const goRow = (a: ConsumoAdvice) => window.dispatchEvent(new CustomEvent('consumo-origin', { detail: a.origin }));
+  const goRow = (a: ConsumptionAdvice) => window.dispatchEvent(new CustomEvent('consumption-origin', { detail: a.origin }));
 </script>
 
 {#if !list.length}
-  <div class="none">{t('consumo.advice.none')}</div>
+  <div class="none">{t('consumption.advice.none')}</div>
 {:else}
   {#if totalAll}<div class="tot" title={totalAll.title}>{totalAll.text}</div>{/if}
   <ol class="adv">
     {#each shown as a (a.id)}
       <li class="sev-{a.severity}">
         <div class="row">
-          <span class="chip" title={tk(`consumo.advice.sev.${a.severity}`)}>{tk(`consumo.advice.sev.${a.severity}`)}</span>
+          <span class="chip" title={tk(`consumption.advice.sev.${a.severity}`)}>{tk(`consumption.advice.sev.${a.severity}`)}</span>
           <button type="button" class="ttl" aria-expanded={open === a.id} onclick={() => (open = open === a.id ? null : a.id)}>{adviceText(a, 'title')}</button>
           {#if a.severity !== 'info'}
-            <span class="save" title={t('consumo.advice.savesTitle', { eq: fmtTok(a.saveEq), usd: fmtUsd(a.saveUsd) })}>
-              {t('consumo.advice.saves', { abs: amt(a.saveUsd, a.saveEq), pct: pct(adviceShare(a, unit)) })} <small>{t('consumo.advice.estimate')}</small>
+            <span class="save" title={t('consumption.advice.savesTitle', { eq: fmtTok(a.saveEq), usd: fmtUsd(a.saveUsd) })}>
+              {t('consumption.advice.saves', { abs: amt(a.saveUsd, a.saveEq), pct: pct(adviceShare(a, unit)) })} <small>{t('consumption.advice.estimate')}</small>
             </span>
           {/if}
-          <button type="button" class="btn ghost sm" title={t('consumo.advice.dismissTitle')} onclick={() => app.dismissAdvice(a.id)}>{t('consumo.advice.dismiss')}</button>
+          <button type="button" class="btn ghost sm" title={t('consumption.advice.dismissTitle')} onclick={() => app.dismissAdvice(a.id)}>{t('consumption.advice.dismiss')}</button>
         </div>
         {#if open !== a.id}
           <!-- «What to do» always visible, on one line; whole when expanded (and in the tooltip). -->
-          <div class="do"><b>{t('consumo.advice.action')}:</b> {adviceText(a, 'action')}</div>
+          <div class="do"><b>{t('consumption.advice.action')}:</b> {adviceText(a, 'action')}</div>
           {#if a.severity !== 'info' && a.totalEq}
-            <div class="bas">{basis(a)}{#if hasRow(a)} · <button type="button" class="lnk" onclick={() => goRow(a)}>{t('consumo.advice.goRow')}</button>{/if}</div>
+            <div class="bas">{basis(a)}{#if hasRow(a)} · <button type="button" class="lnk" onclick={() => goRow(a)}>{t('consumption.advice.goRow')}</button>{/if}</div>
           {/if}
         {:else}
           <div class="det">
             <p>{adviceText(a, 'why')}</p>
-            <p><b>{t('consumo.advice.action')}:</b> {adviceText(a, 'action')}</p>
+            <p><b>{t('consumption.advice.action')}:</b> {adviceText(a, 'action')}</p>
             {#if a.severity !== 'info' && a.totalEq}
-              <p class="bas">{basis(a)}{#if hasRow(a)} · <button type="button" class="lnk" onclick={() => goRow(a)}>{t('consumo.advice.goRow')}</button>{/if}</p>
+              <p class="bas">{basis(a)}{#if hasRow(a)} · <button type="button" class="lnk" onclick={() => goRow(a)}>{t('consumption.advice.goRow')}</button>{/if}</p>
             {/if}
             {#if a.evidence.length}
-              <div class="evh">{t('consumo.advice.evidence')}</div>
+              <div class="evh">{t('consumption.advice.evidence')}</div>
               <ul class="ev">
                 {#each a.evidence as e, i (i)}
                   <li>
                     <code title={evidenceLabel(e)}>{e.labelId ? evidenceLabel(e) : label(e.label, e.session)}</code>
                     <span class="meta">
-                      {#if e.who}{e.who === 'main' ? t('consumo.row.main') : e.who} · {/if}
-                      {#if e.tokens}{t('consumo.advice.tokens', { n: fmtTok(e.tokens) })}{/if}
-                      {#if e.rereads} · {t('consumo.advice.rereads', { n: e.rereads })}{/if}
-                      {#if e.req !== undefined && e.req !== null} · {t('consumo.advice.req', { n: e.req + 1 })}{/if}
+                      {#if e.who}{e.who === 'main' ? t('consumption.row.main') : e.who} · {/if}
+                      {#if e.tokens}{t('consumption.advice.tokens', { n: fmtTok(e.tokens) })}{/if}
+                      {#if e.rereads} · {t('consumption.advice.rereads', { n: e.rereads })}{/if}
+                      {#if e.req !== undefined && e.req !== null} · {t('consumption.advice.req', { n: e.req + 1 })}{/if}
                     </span>
                     {#if canOpen && e.session}
-                      <button type="button" class="lnk" onclick={() => { app.consumoPane = null; app.consumoPath = e.session ?? null; }}>{t('consumo.advice.open')}</button>
+                      <button type="button" class="lnk" onclick={() => { app.consumptionPane = null; app.consumptionPath = e.session ?? null; }}>{t('consumption.advice.open')}</button>
                     {/if}
                   </li>
                 {/each}
@@ -121,10 +121,10 @@
 {/if}
 <div class="foot">
   {#if list.length > limit}
-    <button type="button" class="lnk" onclick={() => (all = !all)}>{all ? t('consumo.advice.less') : t('consumo.advice.more', { n: list.length })}</button>
+    <button type="button" class="lnk" onclick={() => (all = !all)}>{all ? t('consumption.advice.less') : t('consumption.advice.more', { n: list.length })}</button>
   {/if}
-  {#if app.consumoDismissed.length}
-    <button type="button" class="lnk" onclick={() => app.restoreAdvice()}>{t('consumo.advice.restore', { n: app.consumoDismissed.length })}</button>
+  {#if app.consumptionDismissed.length}
+    <button type="button" class="lnk" onclick={() => app.restoreAdvice()}>{t('consumption.advice.restore', { n: app.consumptionDismissed.length })}</button>
   {/if}
 </div>
 

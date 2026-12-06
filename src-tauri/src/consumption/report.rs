@@ -9,30 +9,30 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use super::consejos::{base_breakdown, fmt_pct, origins, round_shares, Consejo, Facts, Lang};
+use super::advice::{base_breakdown, fmt_pct, origins, round_shares, Advice, Facts, Lang};
 use super::{Cat, EventKind, ScanReport};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub enum Detalle {
+pub enum Detail {
     #[default]
     Summary,
     Full,
 }
 
-impl Detalle {
-    pub fn parse(s: &str) -> Detalle {
+impl Detail {
+    pub fn parse(s: &str) -> Detail {
         if s.eq_ignore_ascii_case("full") || s.eq_ignore_ascii_case("completo") {
-            Detalle::Full
+            Detail::Full
         } else {
-            Detalle::Summary
+            Detail::Summary
         }
     }
 }
 
 /// What the report needs to know about the environment (already read by the caller).
 #[derive(Debug, Clone, Default)]
-pub struct Entorno {
+pub struct ReportEnv {
     /// Home folder (masked with "~").
     pub home: String,
     /// User names to mask (besides the one in `home`).
@@ -107,7 +107,7 @@ fn hide_homes(s: &str) -> String {
     out
 }
 
-/// Masks the project folder (encoded key `E--x-y`) as "<proyecto>", in Windows or msys form.
+/// Masks the project folder (encoded key `E--x-y`) as "<project>", in Windows or msys form.
 fn hide_project(s: &str, key: &str, label: &str) -> String {
     if key.len() <= 3 {
         return s.to_string();
@@ -256,7 +256,7 @@ pub fn drop_cut_paths(s: &str) -> String {
     t
 }
 
-pub fn anon(s: &str, project_key: &str, env: &Entorno, max: usize) -> String {
+pub fn anon(s: &str, project_key: &str, env: &ReportEnv, max: usize) -> String {
     let s = drop_cut_paths(s);
     // C11: a single separator normalization, like the screen (`shortPath`): "~\code\\src" → "~\code\src".
     let s = collapse_seps(&s);
@@ -266,7 +266,7 @@ pub fn anon(s: &str, project_key: &str, env: &Entorno, max: usize) -> String {
             t = replace_ci(&t, &h, "~");
         }
     }
-    t = hide_project(&t, project_key, "<proyecto>");
+    t = hide_project(&t, project_key, "<project>");
     t = hide_homes(&t);
     t = shorten_abs(&t);
     t = hide_secrets(&t);
@@ -305,7 +305,7 @@ fn user_of(home: &str) -> Option<String> {
 
 /// Name of a project folder without the home folder or the user.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn project_label(key: &str, env: &Entorno) -> String {
+pub fn project_label(key: &str, env: &ReportEnv) -> String {
     if key.is_empty() {
         return "?".into();
     }
@@ -410,7 +410,7 @@ fn usd(x: f64, l: Lang) -> String {
 
 /// C11: tokens like the screen (`fmtTok`): EN "16.6M", "750k"; ES "16,6 M", "750 k".
 fn tok(x: f64, l: Lang) -> String {
-    let mut s = super::consejos::fmt_tok(x);
+    let mut s = super::advice::fmt_tok(x);
     if s.ends_with('G') {
         s.pop();
         s.push('B'); // the screen (`tokK`) says "B"
@@ -437,8 +437,8 @@ pub fn es_nums(s: &str) -> String {
     o
 }
 
-/// C11: the "after" assumption of a tip (= `consumo.adv.assume.*` in the UI).
-pub fn assume_text(a: &Consejo, l: Lang) -> String {
+/// C11: the "after" assumption of a tip (= `consumption.adv.assume.*` in the UI).
+pub fn assume_text(a: &Advice, l: Lang) -> String {
     let p = |k: &str| a.assume_p.get(k).cloned().unwrap_or_default();
     let t = |k: &str| tok(p(k).as_f64().unwrap_or(0.0), l);
     let pc = |k: &str| pctl(p(k).as_f64().unwrap_or(0.0), 1.0, l);
@@ -481,8 +481,8 @@ pub fn instructions(l: Lang) -> &'static str {
 }
 
 /// Generates the report.
-pub fn markdown(facts: &Facts, scan: &ScanReport, advice: &[Consejo], env: &Entorno, l: Lang, detail: Detalle) -> String {
-    let full = detail == Detalle::Full;
+pub fn markdown(facts: &Facts, scan: &ScanReport, advice: &[Advice], env: &ReportEnv, l: Lang, detail: Detail) -> String {
+    let full = detail == Detail::Full;
     // A single denominator, in the screen's unit (eq).
     let total = facts.total_eq();
     // Local time offset from UTC, taken from the period start (the UI asks for it at local midnight).
@@ -580,7 +580,7 @@ pub fn markdown(facts: &Facts, scan: &ScanReport, advice: &[Consejo], env: &Ento
         .map(|(m, r, w5, w1, out)| {
             format!(
                 "{} {} {}× · {} {}× / {}× · {} {}×",
-                super::consejos::model_name(m),
+                super::advice::model_name(m),
                 l.pick("cache read", "lectura de caché"),
                 trim0(num(*r, 3, l)),
                 l.pick("write", "escritura"),
@@ -769,7 +769,7 @@ pub fn markdown(facts: &Facts, scan: &ScanReport, advice: &[Consejo], env: &Ento
     }
 
     // Most expensive blocks, grouped by origin: THE SAME aggregation as the tips and the screen
-    // (`consejos::origins`: full path per project, normalized command, skill), with ALL the blocks of the period.
+    // (`advice::origins`: full path per project, normalized command, skill), with ALL the blocks of the period.
     let _ = writeln!(o, "## {}", l.pick("Most expensive blocks, grouped by origin", "Bloques más caros, agrupados por origen"));
     let _ = writeln!(
         o,
@@ -835,10 +835,10 @@ pub fn markdown(facts: &Facts, scan: &ScanReport, advice: &[Consejo], env: &Ento
         let _ = writeln!(o, "- {}", l.pick("None.", "Ninguno."));
     }
     // C11: in eq (the report's unit), from highest to lowest; at the top, the saving of applying them all without double counting.
-    let mut advice: Vec<&Consejo> = advice.iter().collect();
+    let mut advice: Vec<&Advice> = advice.iter().collect();
     advice.sort_by(|a, b| b.save_eq.total_cmp(&a.save_eq).then(a.id.cmp(&b.id)));
-    let all: Vec<Consejo> = advice.iter().map(|a| (*a).clone()).collect();
-    let (_, all_eq) = super::consejos::total_saving(facts, &all);
+    let all: Vec<Advice> = advice.iter().map(|a| (*a).clone()).collect();
+    let (_, all_eq) = super::advice::total_saving(facts, &all);
     if all_eq > 0.0 {
         let sum: f64 = advice.iter().map(|a| a.save_eq).sum();
         let _ = writeln!(
@@ -902,7 +902,7 @@ pub fn markdown(facts: &Facts, scan: &ScanReport, advice: &[Consejo], env: &Ento
 /// Project of a tip's origin (to anonymize the path): "read|<project>|<path>".
 /// Name of the origin a tip quotes, translated: the cards ("cat:output,thinking", "event:expired") by their
 /// name, never the raw key; the rest, the anonymized label.
-fn origin_name(a: &Consejo, l: Lang, env: &Entorno) -> String {
+fn origin_name(a: &Advice, l: Lang, env: &ReportEnv) -> String {
     let o = a.origin_label.as_str();
     if let Some(cats) = o.strip_prefix("cat:") {
         return cats
@@ -913,7 +913,7 @@ fn origin_name(a: &Consejo, l: Lang, env: &Entorno) -> String {
     }
     if let Some(r) = a.origin.strip_prefix("gen|") {
         let (who, model) = r.split_once('|').unwrap_or((r, ""));
-        let mn = super::consejos::model_name(model);
+        let mn = super::advice::model_name(model);
         return match (who, l) {
             ("main", Lang::En) => format!("the output and thinking of the main thread on {mn}"),
             ("main", Lang::Es) => format!("la salida y el razonamiento del hilo principal en {mn}"),
@@ -929,7 +929,7 @@ fn origin_name(a: &Consejo, l: Lang, env: &Entorno) -> String {
     }
 }
 
-fn key_of_origin(a: &Consejo) -> &str {
+fn key_of_origin(a: &Advice) -> &str {
     a.origin.strip_prefix("read|").and_then(|r| r.split_once('|')).map(|x| x.0).unwrap_or("")
 }
 
@@ -981,5 +981,5 @@ pub fn check_tables(md: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "informe_tests.rs"]
+#[path = "report_tests.rs"]
 mod tests;

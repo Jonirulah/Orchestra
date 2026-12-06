@@ -16,7 +16,7 @@
   });
   function open() {
     app.settingsOpen = false;
-    app.consumoOpen = false;
+    app.consumptionOpen = false;
     app.mcpOpen = true;
   }
 </script>

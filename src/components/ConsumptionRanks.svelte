@@ -1,6 +1,6 @@
 <script lang="ts">
   // Sorted list with a horizontal bar (a single series: one color, no legend; the value goes at the tip).
-  import { fmtUnit as fmtUnit0, fmtPct, langOf, type Row, type Unit } from '../lib/consumo.ts';
+  import { fmtUnit as fmtUnit0, fmtPct, langOf, type Row, type Unit } from '../lib/consumption.ts';
   import { getLocale } from '../lib/i18n.ts';
 
   let { rows, unit, label, sub, indent = false, scaleMax }: { rows: Row[]; unit: Unit; label: (r: Row) => string; sub?: (r: Row) => string; indent?: boolean; scaleMax?: number } = $props();

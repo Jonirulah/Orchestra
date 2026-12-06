@@ -4,11 +4,11 @@ use super::*;
 use serde_json::json;
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("consumo").join("fixtures").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("consumption").join("fixtures").join(name)
 }
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("orch-consumo-per-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("orch-consumption-per-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -73,7 +73,7 @@ fn analyzed(lines: &[String]) -> Analysis {
 #[test]
 fn cells_add_up_to_the_blocks() {
     let mut cases = vec![analyzed(&session_lines("07"))];
-    for f in ["agent-lectura.jsonl", "agent-busqueda.jsonl"] {
+    for f in ["agent-reading.jsonl", "agent-search.jsonl"] {
         cases.push(analyze_file(&fixture(f)).unwrap());
     }
     for a in &cases {
@@ -133,7 +133,7 @@ fn account(d: &Path) -> PathBuf {
     std::fs::write(proj_a.join(format!("{id}.jsonl")), session_lines("07").join("\n") + "\n").unwrap();
     let sub = proj_a.join(id).join("subagents");
     std::fs::create_dir_all(&sub).unwrap();
-    std::fs::write(sub.join("agent-a1.jsonl"), std::fs::read_to_string(fixture("agent-lectura.jsonl")).unwrap()).unwrap();
+    std::fs::write(sub.join("agent-a1.jsonl"), std::fs::read_to_string(fixture("agent-reading.jsonl")).unwrap()).unwrap();
     std::fs::write(sub.join("agent-a1.meta.json"), r#"{"agentType":"Explore","description":"search"}"#).unwrap();
     std::fs::write(proj_b.join("99999999-2222-3333-4444-555555555555.jsonl"), session_lines("06").join("\n") + "\n").unwrap();
     acc
@@ -194,7 +194,7 @@ fn period_adds_up_in_every_split() {
 #[ignore]
 fn period_real_data_adds_up() {
     let dirs: Vec<PathBuf> = crate::accounts::scan().into_iter().map(|p| PathBuf::from(p.dir)).collect();
-    let idx = std::env::temp_dir().join("orch-consumo-real").join("index.json");
+    let idx = std::env::temp_dir().join("orch-consumption-real").join("index.json");
     let _ = std::fs::create_dir_all(idx.parent().unwrap());
     let cancel = AtomicBool::new(false);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
@@ -257,7 +257,7 @@ fn cost_formula_reproduces_the_rows() {
     assert!((x.r - 0.075).abs() < 1e-12, "r {}", x.r);
 }
 
-/// TOOL: writes `src/lib/fixtures/consumo_fixture.json` (global scan of the built account and the view of
+/// TOOL: writes `src/lib/fixtures/consumption_fixture.json` (global scan of the built account and the view of
 /// its main session) so the UI tests check Σ parts = total with data that comes from Rust.
 /// `cargo test --bin orchestra export_fixture_ts -- --ignored`
 #[test]
@@ -269,18 +269,18 @@ fn export_fixture_ts() {
     let (mut scan, facts) = scan_period(&[acc.clone()], 3650, Some(1), &d.join("index.json"), &cancel, |_, _| {});
     let main = acc.join("projects").join("C--proj-a").join("11111111-2222-3333-4444-555555555555.jsonl");
     let (mut sess, sfacts) = session_with_facts(&main, 10).unwrap();
-    // C9: with tips (from the real session "agent-lectura" as a subagent) and origins, for the UI invariants.
+    // C9: with tips (from the real session "agent-reading" as a subagent) and origins, for the UI invariants.
     let run = |l: &str| AdviceOpts { lang: l.into(), ..Default::default() };
     scan.advice = run("es").run(&facts);
-    consejos::cover_origins(&mut scan.origins, &facts, &scan.advice);
+    advice::cover_origins(&mut scan.origins, &facts, &scan.advice);
     sess.advice = run("es").run(&sfacts);
-    consejos::cover_origins(&mut sess.origins, &sfacts, &sess.advice);
-    scan.advice_total = consejos::total_saving(&facts, &scan.advice);
-    sess.advice_total = consejos::total_saving(&sfacts, &sess.advice);
+    advice::cover_origins(&mut sess.origins, &sfacts, &sess.advice);
+    scan.advice_total = advice::total_saving(&facts, &scan.advice);
+    sess.advice_total = advice::total_saving(&sfacts, &sess.advice);
     let json = serde_json::to_string_pretty(&json!({ "scan": scan, "session": sess })).unwrap();
     let json = json.replace(&acc.to_string_lossy().replace('\\', "\\\\"), "C:\\\\Users\\\\demo\\\\.claude");
-    assert!(!json.contains("Temp") && !json.contains("orch-consumo"), "path not masked");
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src").join("lib").join("fixtures").join("consumo_fixture.json");
+    assert!(!json.contains("Temp") && !json.contains("orch-consumption"), "path not masked");
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src").join("lib").join("fixtures").join("consumption_fixture.json");
     std::fs::write(&out, json + "\n").unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }

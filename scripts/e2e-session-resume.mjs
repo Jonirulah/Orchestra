@@ -1,13 +1,13 @@
 // TOOL (sesion-retomar branch): end-to-end test of «each Claude pane resumes ITS OWN session», on reopen and on Restart.
 // Spends no quota: «claude» is a double (stub.ps1) that writes sessions/<pid>.json like Claude Code (sessionId, procStart, startedAt)
 // and creates the transcript. ISOLATED instance (its own ORCHESTRA_DATA_DIR + WEBVIEW2_USER_DATA_FOLDER), driven over CDP.
-// Usage: node scripts/e2e-sesion-retomar.mjs <orchestra.exe> <work folder>   (deletes and recreates the work folder)
+// Usage: node scripts/e2e-session-resume.mjs <orchestra.exe> <work folder>   (deletes and recreates the work folder)
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const [exe, work] = process.argv.slice(2);
-if (!exe || !work) { console.error('usage: e2e-sesion-retomar.mjs <exe> <workdir>'); process.exit(2); }
+if (!exe || !work) { console.error('usage: e2e-session-resume.mjs <exe> <workdir>'); process.exit(2); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const A = 'aaaaaaaa-0000-4000-8000-00000000000a', B = 'bbbbbbbb-0000-4000-8000-00000000000b', C = 'cccccccc-0000-4000-8000-00000000000c', D = 'dddddddd-0000-4000-8000-00000000000d';
 const P = (...x) => path.join(work, ...x);

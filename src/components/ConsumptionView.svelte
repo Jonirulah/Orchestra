@@ -7,22 +7,22 @@
   import * as be from '../lib/backend.ts';
   import { t, tk, tn, getLocale } from '../lib/i18n.ts';
   import {
-    globalModel, modelName, errorKind, fmtTok, fmtUnit, fmtUsd, fmtNum, fmtPct, fmtDelta, projectLabel, periodSince, langOf, PERIODS, CONSUMO_PROVIDERS, CONSUMO_READY,
-    type Period, type Unit, type ConsumoProvider, type Row,
-  } from '../lib/consumo.ts';
+    globalModel, modelName, errorKind, fmtTok, fmtUnit, fmtUsd, fmtNum, fmtPct, fmtDelta, projectLabel, periodSince, langOf, PERIODS, CONSUMPTION_PROVIDERS, CONSUMPTION_READY,
+    type Period, type Unit, type ConsumptionProvider, type Row,
+  } from '../lib/consumption.ts';
   import Icon from './Icon.svelte';
   import Seg from './Seg.svelte';
-  import ConsumoStack from './ConsumoStack.svelte';
-  import ConsumoRanks from './ConsumoRanks.svelte';
-  import ConsumoColumns from './ConsumoColumns.svelte';
-  import ConsumoTopGroups from './ConsumoTopGroups.svelte';
-  import ConsumoAdvice from './ConsumoAdvice.svelte';
-  import ConsumoReport from './ConsumoReport.svelte';
+  import ConsumptionStack from './ConsumptionStack.svelte';
+  import ConsumptionRanks from './ConsumptionRanks.svelte';
+  import ConsumptionColumns from './ConsumptionColumns.svelte';
+  import ConsumptionTopGroups from './ConsumptionTopGroups.svelte';
+  import ConsumptionAdvice from './ConsumptionAdvice.svelte';
+  import ConsumptionReport from './ConsumptionReport.svelte';
 
   let period = $state<Period>(7);
   let unit = $state<Unit>('eq');
-  let provider = $state<ConsumoProvider>('claude');
-  let report = $state<be.ConsumoScanReport | null>(null);
+  let provider = $state<ConsumptionProvider>('claude');
+  let report = $state<be.ConsumptionScanReport | null>(null);
   let scanning = $state(false);
   let progress = $state<{ done: number; total: number } | null>(null);
   let err = $state('');
@@ -42,7 +42,7 @@
     try {
       const n = Math.floor(Date.now() / 1000);
       // The period starts at local midnight: that way the per-day columns add up to the total.
-      const r = await be.consumoScan(period, undefined, (done, total) => (progress = { done, total }), app.adviceOpts(), periodSince(period, n));
+      const r = await be.consumptionScan(period, undefined, (done, total) => (progress = { done, total }), app.adviceOpts(), periodSince(period, n));
       now = n;
       if (r) report = r;
     } catch (e) {
@@ -59,119 +59,119 @@
   });
 
   function onWindowKey(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || !app.consumoOpen || app.consumoPane) return;
+    if (e.key !== 'Escape' || !app.consumptionOpen || app.consumptionPane) return;
     if ((e.target as HTMLElement)?.closest?.('.xterm')) return;
     if (app.settingsOpen || app.hostDialog || app.accountDialog || app.paletteOpen || app.hostKeyPrompt) return;
     e.preventDefault();
-    app.consumoOpen = false;
+    app.consumptionOpen = false;
   }
-  const whoLabel = (r: Row) => (r.key === 'main' ? t('consumo.row.main') : r.key === 'sub' ? t('consumo.row.sub') : r.key);
-  const other = (r: Row, f: (r: Row) => string) => (r.key ? f(r) : t('consumo.row.other', { n: r.other ?? 0 }));
-  const reqs = (r: Row) => tn('consumo.row.requests', r.requests);
+  const whoLabel = (r: Row) => (r.key === 'main' ? t('consumption.row.main') : r.key === 'sub' ? t('consumption.row.sub') : r.key);
+  const other = (r: Row, f: (r: Row) => string) => (r.key ? f(r) : t('consumption.row.other', { n: r.other ?? 0 }));
+  const reqs = (r: Row) => tn('consumption.row.requests', r.requests);
   const model2 = (k: string) => modelName(k);
   /** «~» alone says nothing: «~ (home folder)». */
-  const projLabel = (k: string) => { const l = projectLabel(k, home); return l === '~' ? t('consumo.homeLabel') : l; };
+  const projLabel = (k: string) => { const l = projectLabel(k, home); return l === '~' ? t('consumption.homeLabel') : l; };
   const big = (n: number) => fmtUnit(n, unit, lang);
-  const unitName = $derived(unit === 'usd' ? t('consumo.usdNote') : t('consumo.unitShort'));
+  const unitName = $derived(unit === 'usd' ? t('consumption.usdNote') : t('consumption.unitShort'));
 </script>
 
 <svelte:window onkeydown={onWindowKey} />
 
-<section class="cv" aria-label={t('consumo.title')}>
+<section class="cv" aria-label={t('consumption.title')}>
   <header>
     <div class="ttl">
       <Icon name="bars" size={16} />
-      <h2>{t('consumo.title')}</h2>
-      <span class="subt">{t('consumo.subtitle')}</span>
+      <h2>{t('consumption.title')}</h2>
+      <span class="subt">{t('consumption.subtitle')}</span>
     </div>
     <div class="ctl">
       <div class="prov" role="radiogroup">
-        {#each CONSUMO_PROVIDERS as p (p)}
-          {@const ready = CONSUMO_READY.includes(p)}
+        {#each CONSUMPTION_PROVIDERS as p (p)}
+          {@const ready = CONSUMPTION_READY.includes(p)}
           <button type="button" role="radio" aria-checked={p === provider} class:on={p === provider} disabled={!ready}
-            title={ready ? tk(`consumo.provider.${p}`) : `${tk(`consumo.provider.${p}`)}: ${t('consumo.providerSoon')}`}
-            onclick={() => (provider = p)}>{tk(`consumo.provider.${p}`)}</button>
+            title={ready ? tk(`consumption.provider.${p}`) : `${tk(`consumption.provider.${p}`)}: ${t('consumption.providerSoon')}`}
+            onclick={() => (provider = p)}>{tk(`consumption.provider.${p}`)}</button>
         {/each}
       </div>
-      <Seg options={PERIODS.map((p) => ({ id: String(p) as '1' | '7' | '30', label: tk(`consumo.period.${p}`) }))} value={String(period) as '1' | '7' | '30'}
+      <Seg options={PERIODS.map((p) => ({ id: String(p) as '1' | '7' | '30', label: tk(`consumption.period.${p}`) }))} value={String(period) as '1' | '7' | '30'}
         onchange={(id) => setPeriod(Number(id) as Period)} />
-      <span title={t('consumo.unitHint')}>
-        <Seg options={[{ id: 'eq', label: t('consumo.unit.eq') }, { id: 'usd', label: t('consumo.unit.usd') }]} value={unit} onchange={(u) => (unit = u)} />
+      <span title={t('consumption.unitHint')}>
+        <Seg options={[{ id: 'eq', label: t('consumption.unit.eq') }, { id: 'usd', label: t('consumption.unit.usd') }]} value={unit} onchange={(u) => (unit = u)} />
       </span>
       {#if scanning}
         <div class="prog" role="status" aria-live="polite">
           <div class="pbar"><div style:width={`${progress && progress.total ? (progress.done / progress.total) * 100 : 0}%`}></div></div>
-          <span>{t('consumo.scanning', { done: progress?.done ?? 0, total: progress?.total ?? '…' })}</span>
-          <button class="btn ghost" onclick={() => void be.consumoCancel()}>{t('consumo.cancel')}</button>
+          <span>{t('consumption.scanning', { done: progress?.done ?? 0, total: progress?.total ?? '…' })}</span>
+          <button class="btn ghost" onclick={() => void be.consumptionCancel()}>{t('consumption.cancel')}</button>
         </div>
       {:else}
-        <button class="btn" title={model && model.requests === 0 ? t('consumo.report.emptyTitle') : t('consumo.report.buttonTitle')} disabled={!report || !model || model.requests === 0 || !!err} onclick={() => (reportOpen = true)}>{t('consumo.report.button')}</button>
-        <button class="btn" title={report ? `${t('consumo.scanTitle')}
-${t('consumo.diag')}: ${t('consumo.indexed', { files: fmtNum(report.files, lang), ms: fmtNum(report.elapsedMs, lang), read: fmtNum(report.filesRead, lang) })}` : t('consumo.scanTitle')} onclick={() => void scan()}><Icon name="refresh" size={13} /> {t('consumo.scan')}</button>
+        <button class="btn" title={model && model.requests === 0 ? t('consumption.report.emptyTitle') : t('consumption.report.buttonTitle')} disabled={!report || !model || model.requests === 0 || !!err} onclick={() => (reportOpen = true)}>{t('consumption.report.button')}</button>
+        <button class="btn" title={report ? `${t('consumption.scanTitle')}
+${t('consumption.diag')}: ${t('consumption.indexed', { files: fmtNum(report.files, lang), ms: fmtNum(report.elapsedMs, lang), read: fmtNum(report.filesRead, lang) })}` : t('consumption.scanTitle')} onclick={() => void scan()}><Icon name="refresh" size={13} /> {t('consumption.scan')}</button>
       {/if}
-      <button class="iconbtn" title={t('consumo.close')} aria-label={t('consumo.close')} onclick={() => (app.consumoOpen = false)}><Icon name="x" size={14} /></button>
+      <button class="iconbtn" title={t('consumption.close')} aria-label={t('consumption.close')} onclick={() => (app.consumptionOpen = false)}><Icon name="x" size={14} /></button>
     </div>
   </header>
 
   <div class="body">
     {#if err}
       <div class="emptyst bad" role="alert">
-        <b>{t('consumo.error', { err: tk(`consumo.error${errorKind(err)[0].toUpperCase()}${errorKind(err).slice(1)}`) })}</b>
-        <span>{t('consumo.errorHint')}</span>
-        <details class="raw"><summary>{t('consumo.errorDetail')}</summary><code>{err}</code></details>
-        <button class="btn" onclick={() => void scan()}><Icon name="refresh" size={13} /> {t('consumo.scan')}</button>
+        <b>{t('consumption.error', { err: tk(`consumption.error${errorKind(err)[0].toUpperCase()}${errorKind(err).slice(1)}`) })}</b>
+        <span>{t('consumption.errorHint')}</span>
+        <details class="raw"><summary>{t('consumption.errorDetail')}</summary><code>{err}</code></details>
+        <button class="btn" onclick={() => void scan()}><Icon name="refresh" size={13} /> {t('consumption.scan')}</button>
       </div>
     {/if}
-    {#if report?.cancelled}<div class="msg warn">{t('consumo.cancelled')}</div>{/if}
+    {#if report?.cancelled}<div class="msg warn">{t('consumption.cancelled')}</div>{/if}
     {#if model && model.requests === 0 && !scanning && !err}
       <!-- Empty: a message with what to do, not a board of zeros. -->
       <div class="emptyst" role="status">
         <Icon name="bars" size={22} />
-        <b>{t('consumo.empty')}</b>
-        <span>{t('consumo.emptyHint')}</span>
-        {#if period !== 30}<button class="btn" onclick={() => setPeriod(30)}>{t('consumo.emptyTry30')}</button>{/if}
+        <b>{t('consumption.empty')}</b>
+        <span>{t('consumption.emptyHint')}</span>
+        {#if period !== 30}<button class="btn" onclick={() => setPeriod(30)}>{t('consumption.emptyTry30')}</button>{/if}
       </div>
     {:else if model && !err}
       <!-- 1. The main thing: how much, where it goes and what to do. -->
       <div class="hero">
         <div class="card cost">
-          <span class="kl">{t('consumo.kpi.cost')}</span>
+          <span class="kl">{t('consumption.kpi.cost')}</span>
           <b class="num">{big(model.total)}</b>
           <span class="unit">{unitName}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-            <span class="info" tabindex="0" role="note" aria-label={t('consumo.unitHint')} onpointerenter={() => (unitTip = true)} onpointerleave={() => (unitTip = false)}
+            <span class="info" tabindex="0" role="note" aria-label={t('consumption.unitHint')} onpointerenter={() => (unitTip = true)} onpointerleave={() => (unitTip = false)}
               onfocus={() => (unitTip = true)} onblur={() => (unitTip = false)}>ⓘ</span>
             {#if unitTip}
               <span class="utip">
-                <span>{t('consumo.unitOne')}</span>
+                <span>{t('consumption.unitOne')}</span>
                 {#each report?.modelWeights ?? [] as [m, r, w5, w1, o] (m)}
-                  <span class="mut">{t('consumo.unitModel', { model: modelName(m), r: wx(r), w5: wx(w5), w1: wx(w1), o: wx(o) })}</span>
+                  <span class="mut">{t('consumption.unitModel', { model: modelName(m), r: wx(r), w5: wx(w5), w1: wx(w1), o: wx(o) })}</span>
                 {/each}
-                <span class="mut">{t('consumo.usdHint')}</span>
+                <span class="mut">{t('consumption.usdHint')}</span>
               </span>
             {/if}
           </span>
-          <span class="kh">{t('consumo.unitOne')}</span>
+          <span class="kh">{t('consumption.unitOne')}</span>
           {#if model.delta !== null}
-            <span class="delta" class:up={model.delta > 0}>{period === 1 ? t('consumo.kpi.deltaDay', { d: fmtDelta(model.delta, lang) }) : t('consumo.kpi.delta', { d: fmtDelta(model.delta, lang), n: period })}</span>
+            <span class="delta" class:up={model.delta > 0}>{period === 1 ? t('consumption.kpi.deltaDay', { d: fmtDelta(model.delta, lang) }) : t('consumption.kpi.delta', { d: fmtDelta(model.delta, lang), n: period })}</span>
           {:else}
-            <span class="kh">{model.prevPartial ? t('consumo.kpi.deltaPartial') : t('consumo.kpi.deltaNone')}</span>
+            <span class="kh">{model.prevPartial ? t('consumption.kpi.deltaPartial') : t('consumption.kpi.deltaNone')}</span>
           {/if}
-          {#if unit === 'eq'}<span class="kh">≈ {fmtUsd(model.totalUsd, lang)} · {t('consumo.usdNote')}</span>{/if}
+          {#if unit === 'eq'}<span class="kh">≈ {fmtUsd(model.totalUsd, lang)} · {t('consumption.usdNote')}</span>{/if}
           <div class="subk">
-            <b>{fmtPct(model.subPct, comma)}</b> <span>{t('consumo.kpi.sub')}</span>
-            <div class="kh">{t('consumo.kpi.subHint', { main: fmtPct(model.mainPct, comma) })}</div>
+            <b>{fmtPct(model.subPct, comma)}</b> <span>{t('consumption.kpi.sub')}</span>
+            <div class="kh">{t('consumption.kpi.subHint', { main: fmtPct(model.mainPct, comma) })}</div>
           </div>
-          <div class="kh">{tn('consumo.row.requests', model.requests)} · {t('consumo.kpi.requestsHint', { n: fmtNum(model.files, lang), main: fmtNum(model.mainFiles, lang), sub: fmtNum(model.subFiles, lang) })}</div>
+          <div class="kh">{tn('consumption.row.requests', model.requests)} · {t('consumption.kpi.requestsHint', { n: fmtNum(model.files, lang), main: fmtNum(model.mainFiles, lang), sub: fmtNum(model.subFiles, lang) })}</div>
         </div>
         <div class="card where">
-          <h3>{t('consumo.sec.cats')} <small>{t('consumo.sec.catsHint')}</small></h3>
-          <ConsumoStack slices={model.slices} {unit} cats={report?.cats ?? []} />
+          <h3>{t('consumption.sec.cats')} <small>{t('consumption.sec.catsHint')}</small></h3>
+          <ConsumptionStack slices={model.slices} {unit} cats={report?.cats ?? []} />
         </div>
         {#if report?.advice}
           <div class="card advice">
-            <h3>{t('consumo.advice.title')} <small>{t('consumo.advice.hint')}</small></h3>
-            <ConsumoAdvice advice={report.advice} total={report.adviceTotal} {home} {unit} limit={3} />
+            <h3>{t('consumption.advice.title')} <small>{t('consumption.advice.hint')}</small></h3>
+            <ConsumptionAdvice advice={report.advice} total={report.adviceTotal} {home} {unit} limit={3} />
           </div>
         {/if}
       </div>
@@ -179,60 +179,60 @@ ${t('consumo.diag')}: ${t('consumo.indexed', { files: fmtNum(report.files, lang)
       <!-- 2. Breakdowns (all over the same total). -->
       <div class="cards">
         <div class="card full">
-          <h3>{period === 1 ? t('consumo.sec.hourly') : t('consumo.sec.daily')} <small>{unitName}</small></h3>
-          <ConsumoColumns days={model.days} {unit} hourly={period === 1} order={model.slices.map((s) => s.group)} />
+          <h3>{period === 1 ? t('consumption.sec.hourly') : t('consumption.sec.daily')} <small>{unitName}</small></h3>
+          <ConsumptionColumns days={model.days} {unit} hourly={period === 1} order={model.slices.map((s) => s.group)} />
         </div>
         <div class="card">
-          <h3>{t('consumo.sec.who')} <small>{t('consumo.sec.whoHint')}</small></h3>
-          <ConsumoRanks rows={model.who} {unit} label={whoLabel} sub={reqs} />
+          <h3>{t('consumption.sec.who')} <small>{t('consumption.sec.whoHint')}</small></h3>
+          <ConsumptionRanks rows={model.who} {unit} label={whoLabel} sub={reqs} />
           {#if model.subTypes.length}
-            <div class="ind">{t('consumo.row.subIndent')}</div>
-            <ConsumoRanks rows={model.subTypes} {unit} indent scaleMax={Math.max(...model.who.map((r) => r[unit]))} label={(r) => other(r, (x) => x.key)} sub={reqs} />
+            <div class="ind">{t('consumption.row.subIndent')}</div>
+            <ConsumptionRanks rows={model.subTypes} {unit} indent scaleMax={Math.max(...model.who.map((r) => r[unit]))} label={(r) => other(r, (x) => x.key)} sub={reqs} />
           {/if}
         </div>
         <div class="card">
-          <h3>{t('consumo.sec.projects')} <small>{t('consumo.sec.projectsHint')}</small></h3>
-          <ConsumoRanks rows={model.projects} {unit} label={(r) => other(r, (x) => projLabel(x.key))} sub={reqs} />
+          <h3>{t('consumption.sec.projects')} <small>{t('consumption.sec.projectsHint')}</small></h3>
+          <ConsumptionRanks rows={model.projects} {unit} label={(r) => other(r, (x) => projLabel(x.key))} sub={reqs} />
         </div>
         <div class="card">
-          <h3>{t('consumo.sec.models')}</h3>
-          <ConsumoRanks rows={model.models} {unit} label={(r) => other(r, (x) => model2(x.key))} sub={(r) => (unit === 'eq' ? `${reqs(r)} · ${fmtUsd(r.usd, lang)}` : reqs(r))} />
-          {#if unit === 'eq' && model.models.length > 1}<p class="hint">{t('consumo.models.eqHint')}</p>{/if}
+          <h3>{t('consumption.sec.models')}</h3>
+          <ConsumptionRanks rows={model.models} {unit} label={(r) => other(r, (x) => model2(x.key))} sub={(r) => (unit === 'eq' ? `${reqs(r)} · ${fmtUsd(r.usd, lang)}` : reqs(r))} />
+          {#if unit === 'eq' && model.models.length > 1}<p class="hint">{t('consumption.models.eqHint')}</p>{/if}
         </div>
         <div class="col">
           <div class="card">
-            <h3>{t('consumo.sec.events')} <small>{t('consumo.sec.eventsHint')}</small></h3>
+            <h3>{t('consumption.sec.events')} <small>{t('consumption.sec.eventsHint')}</small></h3>
             <ul class="ev">
               {#each model.eventCost as e (e.kind)}
                 <li>
-                  <span class="evk">{tk(`consumo.ev.kind.${e.kind}`)}</span>
+                  <span class="evk">{tk(`consumption.ev.kind.${e.kind}`)}</span>
                   <span class="evv">{big(e[unit])}</span>
-                  <span class="evn">{tn('consumo.ev.times', e.count)}</span>
+                  <span class="evn">{tn('consumption.ev.times', e.count)}</span>
                 </li>
               {/each}
             </ul>
-            <p class="hint">{t('consumo.ev.coldHint')}</p>
+            <p class="hint">{t('consumption.ev.coldHint')}</p>
           </div>
           <div class="card">
-            <h3>{t('consumo.session.base')}</h3>
+            <h3>{t('consumption.session.base')}</h3>
             <div class="bases">
-              <div><b>{fmtTok(model.baseMain, lang)}</b> <span class="kh">{t('consumo.row.main')}</span></div>
-              <div><b>{fmtTok(model.baseSub, lang)}</b> <span class="kh">{t('consumo.row.sub')}</span></div>
+              <div><b>{fmtTok(model.baseMain, lang)}</b> <span class="kh">{t('consumption.row.main')}</span></div>
+              <div><b>{fmtTok(model.baseSub, lang)}</b> <span class="kh">{t('consumption.row.sub')}</span></div>
             </div>
-            <p class="hint">{t('consumo.kpi.baseHint')}</p>
+            <p class="hint">{t('consumption.kpi.baseHint')}</p>
           </div>
         </div>
       </div>
       <!-- 3. The most expensive, grouped by origin and with % of the total; each origin expands with its blocks. -->
       <div class="card">
-        <h3>{t('consumo.sec.topGrouped')} <small>{t('consumo.sec.topGroupedHint')}</small></h3>
-        <ConsumoTopGroups rows={model.top} origins={report?.origins} {unit} total={model.total} {home} limit={10} />
+        <h3>{t('consumption.sec.topGrouped')} <small>{t('consumption.sec.topGroupedHint')}</small></h3>
+        <ConsumptionTopGroups rows={model.top} origins={report?.origins} {unit} total={model.total} {home} limit={10} />
       </div>
       <!-- Scan diagnostics (files, ms): out of the view, in the tooltip of the «Scan» button. -->
     {/if}
   </div>
 </section>
-{#if reportOpen}<ConsumoReport days={period} onclose={() => (reportOpen = false)} />{/if}
+{#if reportOpen}<ConsumptionReport days={period} onclose={() => (reportOpen = false)} />{/if}
 
 <style>
   /* Usage text with contrast ≥ 4.5:1 over panel, background and tooltips (the global --faint gives 2.4:1). */

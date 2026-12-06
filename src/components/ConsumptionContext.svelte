@@ -1,7 +1,7 @@
 <script lang="ts">
   // Context size per request of the main thread, with compaction and cache-rewrite marks.
   // Crosshair: the pointer only needs to be close in X; the tooltip gives the request, the time and the event if any.
-  import { fmtTok as fmtTok0, fmtGap as fmtGap0, linePath, nearestIndex, niceTicks, langOf, type Marker } from '../lib/consumo.ts';
+  import { fmtTok as fmtTok0, fmtGap as fmtGap0, linePath, nearestIndex, niceTicks, langOf, type Marker } from '../lib/consumption.ts';
   import { t, tk, getLocale } from '../lib/i18n.ts';
 
   let { line, markers }: { line: { ts: number; ctx: number; seg: number }[]; markers: Marker[] } = $props();
@@ -31,9 +31,9 @@
   }
   function markerText(m: Marker): string {
     const e = m.event;
-    if (m.kind === 'compaction') return t('consumo.session.compaction', { from: fmtTok(e.tokens), to: fmtTok(e.extra) });
-    const cause = e.cause === 'expired' ? t('consumo.session.cause.expired', { gap: fmtGap(e.extra) }) : tk(`consumo.session.cause.${e.cause ?? 'prefixChanged'}`);
-    return `${t('consumo.session.broken', { tok: fmtTok(e.tokens) })} · ${cause}`;
+    if (m.kind === 'compaction') return t('consumption.session.compaction', { from: fmtTok(e.tokens), to: fmtTok(e.extra) });
+    const cause = e.cause === 'expired' ? t('consumption.session.cause.expired', { gap: fmtGap(e.extra) }) : tk(`consumption.session.cause.${e.cause ?? 'prefixChanged'}`);
+    return `${t('consumption.session.broken', { tok: fmtTok(e.tokens) })} · ${cause}`;
   }
   const time = (ts: number) => new Date(ts * 1000).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
 </script>
@@ -44,7 +44,7 @@
       <div class="grid" style:top={`${y(v)}px`}><span>{fmtTok(v)}</span></div>
     {/each}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <svg width={w} height={H} onpointermove={onMove} onpointerleave={() => (hover = null)} role="img" aria-label={t('consumo.session.context')}>
+    <svg width={w} height={H} onpointermove={onMove} onpointerleave={() => (hover = null)} role="img" aria-label={t('consumption.session.context')}>
       <path d={`${path}L${w},${H}L0,${H}Z`} class="area" />
       <path d={path} class="ln" />
       {#each markers as m (m.event.req + m.kind)}
@@ -65,17 +65,17 @@
     </svg>
     {#if hover != null && line[hover]}
       <div class="tip" class:flip={x(line[hover].ts) > w / 2} style:left={`${x(line[hover].ts)}px`}>
-        <b>{t('consumo.session.ctxAt', { tok: fmtTok(line[hover].ctx) })}</b>
-        <div class="mut">{t('consumo.session.req', { n: hover + 1 })} · {time(line[hover].ts)}</div>
+        <b>{t('consumption.session.ctxAt', { tok: fmtTok(line[hover].ctx) })}</b>
+        <div class="mut">{t('consumption.session.req', { n: hover + 1 })} · {time(line[hover].ts)}</div>
         {#if hm}<div class="ev">{markerText(hm)}</div>{/if}
       </div>
     {/if}
   </div>
   <div class="xs">{#each xticks as ts, i (i)}<span style:left={`${(i / 4) * 100}%`} class:first={i === 0} class:last={i === 4}>{time(ts)}</span>{/each}</div>
   <div class="legend">
-    <span><i class="lk"></i>{t('consumo.session.context')}</span>
-    <span><i class="mk cmpk"></i>{t('consumo.session.legendCompaction')}</span>
-    <span><i class="mk brkk"></i>{t('consumo.session.legendBroken')}</span>
+    <span><i class="lk"></i>{t('consumption.session.context')}</span>
+    <span><i class="mk cmpk"></i>{t('consumption.session.legendCompaction')}</span>
+    <span><i class="mk brkk"></i>{t('consumption.session.legendBroken')}</span>
   </div>
 </div>
 

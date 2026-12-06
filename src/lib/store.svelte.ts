@@ -31,7 +31,7 @@ import { DEFAULT_THEME, MAX_CUSTOM_THEMES, hasTheme, resolveTheme } from './them
 import type { ThemeDef } from './themes.ts';
 import { sanitizeCustomThemes, sanitizeName, withUniqueIds } from './themeimport.ts';
 import { getLocale, resolveLanguage, setLocale, t } from './i18n.ts';
-import { cleanDismissed } from './consumo.ts';
+import { cleanDismissed, dismissedFromState } from './consumption.ts';
 import { FOLLOW_SLUG, claudeThemeFiles } from './claudetheme.ts';
 import { isClaudePane, mdPalette } from './mdcolor.ts';
 import type { MdPalette } from './mdcolor.ts';
@@ -139,13 +139,13 @@ class AppState {
   /** Read-only viewer of a subagent (agent pane + subagent id); null = closed. */
   subagentView = $state<{ paneId: string; subId: string } | null>(null);
   /** Global Usage view (layer over the pane area). */
-  consumoOpen = $state(false);
+  consumptionOpen = $state(false);
   /** Usage drawer for a pane's session; null = closed. */
-  consumoPane = $state<string | null>(null);
+  consumptionPane = $state<string | null>(null);
   /** Usage drawer opened by a transcript path (evidence for a tip from the global view). */
-  consumoPath = $state<string | null>(null);
+  consumptionPath = $state<string | null>(null);
   /** Dismissed tips ("I know"): rule:case ids. Persisted; the MCP reads it too. */
-  consumoDismissed = $state<string[]>([]);
+  consumptionDismissed = $state<string[]>([]);
   /** Quota per account (5 h / 7 d limits saved by the statusline wrapper; empty = no data). */
   quota = $state<Record<string, Quota>>({});
   /** Result of the last usage query to Anthropic per account (empty = off or not queried yet). */
@@ -231,7 +231,7 @@ class AppState {
         this.accounts = normalizeAccounts(st.accounts);
         this.settings = clampSettings(st.settings);
         this.ignoredDirs = Array.isArray(st.ignoredDirs) ? st.ignoredDirs.filter((d: unknown) => typeof d === 'string') : [];
-        this.consumoDismissed = cleanDismissed(st.consumoDismissed);
+        this.consumptionDismissed = dismissedFromState(st);
         this.customThemes = sanitizeCustomThemes(st.customThemes);
       }
       this.savedWorkspaces = SW.normalizeSaved(st?.savedWorkspaces); // older states: no key = empty list
@@ -618,7 +618,7 @@ class AppState {
     const data = $state.snapshot({
       version: 1, workspaces: this.workspaces, activeId: this.activeId,
       hosts: this.hosts, accounts: this.accounts, settings: this.settings, ignoredDirs: this.ignoredDirs,
-      customThemes: this.customThemes, savedWorkspaces: this.savedWorkspaces, consumoDismissed: this.consumoDismissed,
+      customThemes: this.customThemes, savedWorkspaces: this.savedWorkspaces, consumptionDismissed: this.consumptionDismissed,
     });
     // A "Sign in" pane must not repeat the login when restored.
     data.workspaces = data.workspaces.map((w) => ({ ...w, panes: w.panes.map((p) => ({ ...p, spec: restorableSpec(p.spec), ...(p.lastSession ? { lastSession: sessionForSave(p.lastSession, this.live[p.id]) } : {}) })) }));
@@ -626,17 +626,17 @@ class AppState {
   }
 
   /** Options for the tips engine: UI language and dismissals. */
-  adviceOpts(): be.ConsumoAdviceOpts {
-    return { lang: getLocale(), dismissed: [...this.consumoDismissed] };
+  adviceOpts(): be.ConsumptionAdviceOpts {
+    return { lang: getLocale(), dismissed: [...this.consumptionDismissed] };
   }
   /** "I know": that case doesn't come back (not in the UI, the report or the MCP). */
   dismissAdvice(id: string): void {
-    this.consumoDismissed = cleanDismissed([...this.consumoDismissed, id]);
+    this.consumptionDismissed = cleanDismissed([...this.consumptionDismissed, id]);
     this.persist();
   }
   /** Shows all dismissed tips again. */
   restoreAdvice(): void {
-    this.consumoDismissed = [];
+    this.consumptionDismissed = [];
     this.persist();
   }
 

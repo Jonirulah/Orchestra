@@ -2,11 +2,11 @@
   // Bar stacked by category group + legend with % and value (the legend works as a table: nothing is left only in the tooltip).
   // Two axes that do not mix: the CONTEXT segment (what goes in, by origin) and the GENERATED one (output and
   // reasoning), labelled over the bar; the legend goes in two lists in the same order as the bar.
-  import type { ConsumoCatAgg } from '../lib/backend.ts';
-  import { groupFill, otherCats, sectionOf, fmtUnit as fmtUnit0, fmtPct, fmtTok as fmtTok0, langOf, type Slice, type Unit, type Section } from '../lib/consumo.ts';
+  import type { ConsumptionCatAgg } from '../lib/backend.ts';
+  import { groupFill, otherCats, sectionOf, fmtUnit as fmtUnit0, fmtPct, fmtTok as fmtTok0, langOf, type Slice, type Unit, type Section } from '../lib/consumption.ts';
   import { t, tk, getLocale } from '../lib/i18n.ts';
 
-  let { slices, unit, cats = [] }: { slices: Slice[]; unit: Unit; cats?: ConsumoCatAgg[] } = $props();
+  let { slices, unit, cats = [] }: { slices: Slice[]; unit: Unit; cats?: ConsumptionCatAgg[] } = $props();
   const comma = $derived(getLocale() === 'es');
   const lang = $derived(langOf(getLocale()));
   const fmtUnit = (n: number, u: Unit) => fmtUnit0(n, u, lang);
@@ -29,10 +29,10 @@
 <div class="stack">
   <div class="secs" aria-hidden="true">
     {#each secs as x (x.k)}
-      <span class="sec" style:flex-grow={x.pct * 1000} title={`${tk(`consumo.stack.${x.k}`)}: ${tk(`consumo.stack.${x.k}Hint`)}`}><b>{tk(`consumo.stack.${x.k}Short`)}</b> {fmtPct(x.pct, comma)}</span>
+      <span class="sec" style:flex-grow={x.pct * 1000} title={`${tk(`consumption.stack.${x.k}`)}: ${tk(`consumption.stack.${x.k}Hint`)}`}><b>{tk(`consumption.stack.${x.k}Short`)}</b> {fmtPct(x.pct, comma)}</span>
     {/each}
   </div>
-  <div class="bar" bind:this={bar} role="img" aria-label={slices.map((s) => `${tk(`consumo.group.${s.group}`)} ${fmtPct(s.pct, comma)}`).join(', ')}>
+  <div class="bar" bind:this={bar} role="img" aria-label={slices.map((s) => `${tk(`consumption.group.${s.group}`)} ${fmtPct(s.pct, comma)}`).join(', ')}>
     {#each secs as x, si (x.k)}
       <div class="part" class:gap={si > 0} style:flex-grow={x.pct * 1000}>
         {#each x.items as s (s.group)}
@@ -45,10 +45,10 @@
     {#if hover}
       <div class="tip" style:left={`${hover.x}px`}>
         <b>{fmtUnit(hover.s[unit], unit)}</b> <span class="mut">{fmtPct(hover.s.pct, comma)}</span>
-        <div>{tk(`consumo.group.${hover.s.group}`)}</div>
-        <div class="mut">{t('consumo.tip.tokens', { t: fmtTok(hover.s.t) })}</div>
+        <div>{tk(`consumption.group.${hover.s.group}`)}</div>
+        <div class="mut">{t('consumption.tip.tokens', { t: fmtTok(hover.s.t) })}</div>
         {#if hover.s.group === 'other'}
-          {#each others as c (c.cat)}<div class="mut">{tk(`consumo.cat.${c.cat}`)} · {fmtUnit(c[unit], unit)}</div>{/each}
+          {#each others as c (c.cat)}<div class="mut">{tk(`consumption.cat.${c.cat}`)} · {fmtUnit(c[unit], unit)}</div>{/each}
         {/if}
       </div>
     {/if}
@@ -56,12 +56,12 @@
   <div class="legend">
     {#each secs as x (x.k)}
       <div class="lg">
-        <div class="lh"><span>{tk(`consumo.stack.${x.k}`)}</span> <span class="pc">{fmtPct(x.pct, comma)}</span></div>
+        <div class="lh"><span>{tk(`consumption.stack.${x.k}`)}</span> <span class="pc">{fmtPct(x.pct, comma)}</span></div>
         <ul>
           {#each x.items as s (s.group)}
             <li class:on={hover?.s.group === s.group}>
               <i style:background={groupFill(s.group)}></i>
-              <span class="lb">{tk(`consumo.group.${s.group}`)}</span>
+              <span class="lb">{tk(`consumption.group.${s.group}`)}</span>
               <span class="pc">{fmtPct(s.pct, comma)}</span>
               <span class="vl">{fmtUnit(s[unit], unit)}</span>
             </li>

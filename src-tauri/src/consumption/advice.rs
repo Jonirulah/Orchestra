@@ -120,7 +120,7 @@ impl Facts {
 /// Thresholds (all adjustable; serde with defaults to accept partial objects).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct Umbrales {
+pub struct Thresholds {
     /// 1. Bash output larger than this (tokens) unfiltered.
     pub bash_tokens: u64,
     /// What would remain after filtering (tokens).
@@ -170,9 +170,9 @@ pub struct Umbrales {
     pub prefix_avoidable: f64,
 }
 
-impl Default for Umbrales {
+impl Default for Thresholds {
     fn default() -> Self {
-        Umbrales {
+        Thresholds {
             bash_tokens: 3000,
             bash_keep: 3000,
             read_bytes: 30_000,
@@ -202,7 +202,7 @@ impl Default for Umbrales {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
-pub enum Gravedad {
+pub enum Severity {
     Info,
     Low,
     Medium,
@@ -211,7 +211,7 @@ pub enum Gravedad {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Regla {
+pub enum Rule {
     BashOutput,
     BigRead,
     Reread,
@@ -236,7 +236,7 @@ pub enum Regla {
 /// show it); `label` is a description already shortened by whoever renders it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct Prueba {
+pub struct Evidence {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub session: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -247,7 +247,7 @@ pub struct Prueba {
     pub tokens: u64,
     pub rereads: u32,
     pub usd: f64,
-    /// C10: label translatable in the UI (`consumo.adv.ev.<label_id>` with `lp`); `label` stays for the report.
+    /// C10: label translatable in the UI (`consumption.adv.ev.<label_id>` with `lp`); `label` stays for the report.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub label_id: Option<String>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty", default)]
@@ -256,15 +256,15 @@ pub struct Prueba {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Consejo {
+pub struct Advice {
     /// Stable: rule + case (used for "I already know").
     pub id: String,
-    pub rule: Regla,
-    pub severity: Gravedad,
+    pub rule: Rule,
+    pub severity: Severity,
     pub title: String,
     pub why: String,
     pub action: String,
-    pub evidence: Vec<Prueba>,
+    pub evidence: Vec<Evidence>,
     /// Estimated saving.
     pub save_eq: f64,
     pub save_usd: f64,
@@ -285,7 +285,7 @@ pub struct Consejo {
     /// Named parameters of the figures the text quotes (to check them and translate them in the UI).
     #[serde(default)]
     pub nums: std::collections::BTreeMap<String, f64>,
-    /// Origin or item the tip quotes (C9): key of `Origen::key` ("read|<project>|<path>", "bash|cargo
+    /// Origin or item the tip quotes (C9): key of `Origin::key` ("read|<project>|<path>", "bash|cargo
     /// test", "reminder|<skill>", "image|<session>"), "gen|<who>|<model>" (output and reasoning), the card
     /// ("cat:base", "event:expired") or "who|<type>". The saving never exceeds `origin_usd`/`origin_eq`, and neither does the sum of
     /// the savings of the tips with the same origin (the second one discounts what the first took).
@@ -311,16 +311,16 @@ pub struct Consejo {
     /// true = tip for one session (the texts say "of the session", not "of the period").
     #[serde(default)]
     pub session: bool,
-    /// C10: the text by i18n key. The UI translates `consumo.adv.<text_id>.<title|why|action>` (with
+    /// C10: the text by i18n key. The UI translates `consumption.adv.<text_id>.<title|why|action>` (with
     /// `<Variant>` if `params` has `titleV`/`whyV`/`actionV`) with `params`: names as they are, `…Tok` tokens,
-    /// `…Pct` fraction, `…Dec` one decimal, number = integer, "@x" = fragment `consumo.adv.frag.x`. `title`, `why` and
+    /// `…Pct` fraction, `…Dec` one decimal, number = integer, "@x" = fragment `consumption.adv.frag.x`. `title`, `why` and
     /// `action` stay in the requested language (report and fallback).
     #[serde(default)]
     pub text_id: String,
     #[serde(default)]
     pub params: std::collections::BTreeMap<String, Value>,
     /// C11: cost that WOULD REMAIN of the origin after applying the action (= origin − saving), with the assumption that models it:
-    /// `consumo.adv.assume.<assume>` with `assume_p` (same conventions as `params`).
+    /// `consumption.adv.assume.<assume>` with `assume_p` (same conventions as `params`).
     #[serde(default)]
     pub after_usd: f64,
     #[serde(default)]
@@ -351,7 +351,7 @@ pub struct Cell {
 /// C11: total saving if ALL the tips are applied, without counting the same cost twice: in each file and item,
 /// block savings are added (they are different blocks) and fractional reductions are composed
 /// (1 − Π(1 − fᵢ)) over what is left. Always ≤ Σ savings and ≤ total. Returns (usd, eq).
-pub fn total_saving(facts: &Facts, advice: &[Consejo]) -> (f64, f64) {
+pub fn total_saving(facts: &Facts, advice: &[Advice]) -> (f64, f64) {
     let cat_name = |c: Cat| serde_json::to_value(c).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
     let mut out = (0.0, 0.0);
     for (fi, f) in facts.files.iter().enumerate() {
@@ -393,7 +393,7 @@ pub fn total_saving(facts: &Facts, advice: &[Consejo]) -> (f64, f64) {
 /// tool. It counts ALL the large blocks (≥ 400 tokens) of the period, not only those in the top list.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct Origen {
+pub struct Origin {
     pub key: String,
     pub cat: Cat,
     /// Full path (Read, not anonymized: whoever renders it anonymizes it), normalized command, skill or tool.
@@ -407,7 +407,7 @@ pub struct Origen {
     pub usd: f64,
 }
 
-/// Key and label of a block's origin (see `Origen`).
+/// Key and label of a block's origin (see `Origin`).
 pub fn origin_of(f: &FileFacts, b: &FactBlock) -> (String, String) {
     let what = b.detail.clone().or_else(|| b.tool.clone()).unwrap_or_default();
     match b.cat {
@@ -427,12 +427,12 @@ pub fn origin_of(f: &FileFacts, b: &FactBlock) -> (String, String) {
 }
 
 /// All the origins of the set, sorted by cost (USD) from highest to lowest.
-pub fn origins(facts: &Facts) -> Vec<Origen> {
-    let mut m: HashMap<String, Origen> = HashMap::new();
+pub fn origins(facts: &Facts) -> Vec<Origin> {
+    let mut m: HashMap<String, Origin> = HashMap::new();
     for f in &facts.files {
         for b in &f.blocks {
             let (key, label) = origin_of(f, b);
-            let o = m.entry(key.clone()).or_insert_with(|| Origen {
+            let o = m.entry(key.clone()).or_insert_with(|| Origin {
                 key,
                 cat: b.cat,
                 label,
@@ -445,13 +445,13 @@ pub fn origins(facts: &Facts) -> Vec<Origen> {
             o.usd += b.usd;
         }
     }
-    let mut v: Vec<Origen> = m.into_values().collect();
+    let mut v: Vec<Origin> = m.into_values().collect();
     v.sort_by(|a, b| b.usd.total_cmp(&a.usd).then(a.key.cmp(&b.key)));
     v
 }
 
 /// Adds to the screen list the origins that some tip quotes and were missing (each tip links to its row).
-pub fn cover_origins(shown: &mut Vec<Origen>, facts: &Facts, advice: &[Consejo]) {
+pub fn cover_origins(shown: &mut Vec<Origin>, facts: &Facts, advice: &[Advice]) {
     let block_origin = |k: &str| ["read|", "bash|", "image|", "reminder|"].iter().any(|p| k.starts_with(p));
     let missing: HashSet<&str> = advice.iter().map(|a| a.origin.as_str()).filter(|k| block_origin(k) && !shown.iter().any(|o| o.key == *k)).collect();
     if missing.is_empty() {
@@ -462,9 +462,9 @@ pub fn cover_origins(shown: &mut Vec<Origen>, facts: &Facts, advice: &[Consejo])
 }
 
 /// The origins sent to the screen: the `n` most expensive in USD and in eq (the view sorts by its unit).
-pub fn top_origins(facts: &Facts, n: usize) -> Vec<Origen> {
+pub fn top_origins(facts: &Facts, n: usize) -> Vec<Origin> {
     let all = origins(facts);
-    let mut by_eq: Vec<&Origen> = all.iter().collect();
+    let mut by_eq: Vec<&Origin> = all.iter().collect();
     by_eq.sort_by(|a, b| b.eq.total_cmp(&a.eq));
     let keep: HashSet<&str> = all.iter().take(n).chain(by_eq.into_iter().take(n)).map(|o| o.key.as_str()).collect();
     all.iter().filter(|o| keep.contains(o.key.as_str())).cloned().collect()
@@ -508,16 +508,16 @@ pub fn event_kind(e: &Event) -> &'static str {
 }
 
 /// Card of each rule.
-fn card_of(rule: Regla) -> Option<&'static str> {
+fn card_of(rule: Rule) -> Option<&'static str> {
     Some(match rule {
-        Regla::BashOutput => "cat:bash",
-        Regla::BigRead | Regla::Reread => "cat:read",
-        Regla::Images => "cat:image",
-        Regla::BaseFixed | Regla::Fork => "cat:base",
-        Regla::SkillWhole => "cat:reminder",
-        Regla::CacheExpired => "event:expired",
-        Regla::CachePrefix => "event:prefixChanged",
-        Regla::Thinking | Regla::Output => "cat:output,thinking",
+        Rule::BashOutput => "cat:bash",
+        Rule::BigRead | Rule::Reread => "cat:read",
+        Rule::Images => "cat:image",
+        Rule::BaseFixed | Rule::Fork => "cat:base",
+        Rule::SkillWhole => "cat:reminder",
+        Rule::CacheExpired => "event:expired",
+        Rule::CachePrefix => "event:prefixChanged",
+        Rule::Thinking | Rule::Output => "cat:output,thinking",
         _ => return None,
     })
 }
@@ -631,13 +631,13 @@ pub fn command_key(cmd: &str) -> String {
     key
 }
 
-fn severity_of(pct: f64) -> Gravedad {
+fn severity_of(pct: f64) -> Severity {
     if pct >= 0.05 {
-        Gravedad::High
+        Severity::High
     } else if pct >= 0.01 {
-        Gravedad::Medium
+        Severity::Medium
     } else {
-        Gravedad::Low
+        Severity::Low
     }
 }
 
@@ -646,13 +646,13 @@ struct Ctx<'a> {
     total_usd: f64,
     eq_per_usd: f64,
     lang: Lang,
-    u: &'a Umbrales,
-    out: Vec<Consejo>,
+    u: &'a Thresholds,
+    out: Vec<Advice>,
 }
 
 impl Ctx<'_> {
     #[allow(clippy::too_many_arguments)]
-    fn push(&mut self, rule: Regla, case: &str, save_usd: f64, save_eq: Option<f64>, title: String, why: String, action: String, evidence: Vec<Prueba>) {
+    fn push(&mut self, rule: Rule, case: &str, save_usd: f64, save_eq: Option<f64>, title: String, why: String, action: String, evidence: Vec<Evidence>) {
         let card = card_of(rule);
         let (card_usd, card_eq, card_n) = card.map(|k| card_value(self.facts, k)).unwrap_or((self.total_usd, self.total_usd * self.eq_per_usd, 0));
         // The saving never exceeds the cost of its item.
@@ -661,8 +661,8 @@ impl Ctx<'_> {
         let save_eq = save_eq.map(|e| e * ratio);
         let pct = if self.total_usd > 0.0 { save_usd / self.total_usd } else { 0.0 };
         let (title, why) = if self.lang == Lang::Es { (es_decimals(&title), es_decimals(&why)) } else { (title, why) };
-        let sev = if rule == Regla::Disk { Gravedad::Info } else { severity_of(pct) };
-        self.out.push(Consejo {
+        let sev = if rule == Rule::Disk { Severity::Info } else { severity_of(pct) };
+        self.out.push(Advice {
             id: format!("{}:{}", serde_json::to_value(rule).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default(), fnv(case)),
             rule,
             severity: sev,
@@ -794,12 +794,12 @@ pub fn cheaper_model(model: &str) -> &'static str {
 /// - Expired caches: the origin is ONLY the extra cost of rewriting cold and the "after" is the modelled
 ///   alternative (read warm + rewrite the summary, with the fraction measured on compactions, C8); with
 ///   small summaries, the alternative costs less than 10 % of the extra cost.
-pub fn may_exceed_90(rule: Regla) -> bool {
-    matches!(rule, Regla::BashOutput | Regla::BigRead | Regla::Reread | Regla::Resume | Regla::Fork | Regla::Images | Regla::CacheExpired)
+pub fn may_exceed_90(rule: Rule) -> bool {
+    matches!(rule, Rule::BashOutput | Rule::BigRead | Rule::Reread | Rule::Resume | Rule::Fork | Rule::Images | Rule::CacheExpired)
 }
 
 /// Caps the saving (usd and eq, in the same proportion).
-fn cap(c: &mut Consejo, usd: f64, eq: f64) {
+fn cap(c: &mut Advice, usd: f64, eq: f64) {
     let ru = if c.save_usd > usd.max(0.0) && c.save_usd > 0.0 { usd.max(0.0) / c.save_usd } else { 1.0 };
     let re = if c.save_eq > eq.max(0.0) && c.save_eq > 0.0 { eq.max(0.0) / c.save_eq } else { 1.0 };
     let r = ru.min(re);
@@ -807,14 +807,14 @@ fn cap(c: &mut Consejo, usd: f64, eq: f64) {
     c.save_eq *= r;
 }
 
-fn ev(f: &FileFacts, req: Option<u32>, label: String, tokens: u64, rereads: u32, usd: f64) -> Prueba {
-    Prueba { session: Some(f.session.clone()), req, who: Some(who_label(f)), label, tokens, rereads, usd, ..Default::default() }
+fn ev(f: &FileFacts, req: Option<u32>, label: String, tokens: u64, rereads: u32, usd: f64) -> Evidence {
+    Evidence { session: Some(f.session.clone()), req, who: Some(who_label(f)), label, tokens, rereads, usd, ..Default::default() }
 }
 
 // ───────────────────────────── rules ─────────────────────────────
 
 /// Tips of the period/session, without the dismissed ones, sorted by saving (USD) from highest to lowest.
-pub fn advise(facts: &Facts, u: &Umbrales, lang: Lang, dismissed: &HashSet<String>) -> Vec<Consejo> {
+pub fn advise(facts: &Facts, u: &Thresholds, lang: Lang, dismissed: &HashSet<String>) -> Vec<Advice> {
     let total_usd = facts.total_usd();
     let eq_per_usd = if total_usd > 0.0 { facts.total_eq() / total_usd } else { 0.0 };
     let mut c = Ctx { facts, total_usd, eq_per_usd, lang, u, out: Vec::new() };
@@ -848,7 +848,7 @@ pub fn advise(facts: &Facts, u: &Umbrales, lang: Lang, dismissed: &HashSet<Strin
         }
         cap(x, lim_u, lim_e);
         x.save_pct = if total_usd > 0.0 { x.save_usd / total_usd } else { 0.0 };
-        if x.rule != Regla::Disk {
+        if x.rule != Rule::Disk {
             x.severity = severity_of(x.save_pct);
         }
         for k in [format!("o:{}", x.origin), format!("c:{card}")] {
@@ -869,13 +869,13 @@ pub fn advise(facts: &Facts, u: &Umbrales, lang: Lang, dismissed: &HashSet<Strin
             c.eq = if ce > 0.0 { c.eq * x.save_eq / ce } else { 0.0 };
         }
     }
-    let mut out: Vec<Consejo> = out.into_iter().filter(|x| !dismissed.contains(&x.id) && (x.save_usd > 1e-9 || x.rule == Regla::Disk)).collect();
+    let mut out: Vec<Advice> = out.into_iter().filter(|x| !dismissed.contains(&x.id) && (x.save_usd > 1e-9 || x.rule == Rule::Disk)).collect();
     out.sort_by(|a, b| b.save_usd.total_cmp(&a.save_usd).then(a.id.cmp(&b.id)));
     out
 }
 
 /// Origins of a category, by key.
-fn origins_of(facts: &Facts, cat: Cat) -> HashMap<String, Origen> {
+fn origins_of(facts: &Facts, cat: Cat) -> HashMap<String, Origin> {
     origins(facts).into_iter().filter(|o| o.cat == cat).map(|o| (o.key.clone(), o)).collect()
 }
 
@@ -885,7 +885,7 @@ fn rule_bash(facts: &Facts, c: &mut Ctx) {
     let all = origins_of(facts, Cat::Bash);
     // origin → (saving usd, saving eq, count, tokens, examples, parts)
     // "After" (C11): each output larger than `bash_tokens` trimmed to `bash_keep` tokens: its cost × min(t, N)/t.
-    let mut groups: HashMap<String, (f64, f64, u64, u64, Vec<Prueba>, Vec<Cell>)> = HashMap::new();
+    let mut groups: HashMap<String, (f64, f64, u64, u64, Vec<Evidence>, Vec<Cell>)> = HashMap::new();
     for (fi, f) in facts.files.iter().enumerate() {
         for b in f.blocks.iter().filter(|b| b.cat == Cat::Bash && b.t > u.bash_tokens) {
             let cmd = b.detail.clone().unwrap_or_default();
@@ -934,7 +934,7 @@ fn rule_bash(facts: &Facts, c: &mut Ctx) {
                 "Pásala por grep/tail/head (o Select-Object -Last N), o escribe el log a un fichero y busca en él.",
             )
         };
-        c.push(Regla::BashOutput, &key, usd, Some(eq), title, why, action.into(), exs);
+        c.push(Rule::BashOutput, &key, usd, Some(eq), title, why, action.into(), exs);
         c.at(&o.key, &o.label, o.usd, o.eq, o.n, o.t);
         c.num("rowN", o.n as f64);
         c.num("rowT", o.t as f64);
@@ -956,7 +956,7 @@ fn rule_reads(facts: &Facts, c: &mut Ctx) {
     // "After" (C11): in each session, a single read (the FIRST, the most expensive: it is the one reread the most) and, if
     // the file exceeds `read_bytes`, by a range of ~`read_keep` tokens; the repeated ones (≥ `reread_times` in the
     // session) go entirely; the rest stays as it is.
-    let mut g: HashMap<String, (f64, f64, u64, u64, Vec<Prueba>, Vec<Cell>)> = HashMap::new();
+    let mut g: HashMap<String, (f64, f64, u64, u64, Vec<Evidence>, Vec<Cell>)> = HashMap::new();
     for (fi, f) in facts.files.iter().enumerate() {
         let mut per: HashMap<String, Vec<&FactBlock>> = HashMap::new();
         for b in f.blocks.iter().filter(|b| b.cat == Cat::Read && b.detail.is_some()) {
@@ -1015,7 +1015,7 @@ fn rule_reads(facts: &Facts, c: &mut Ctx) {
             "Use grep -n to find the place and Read with offset/limit (a few hundred lines); read it once per session and note what you need.",
             "Usa grep -n para encontrar el sitio y Read con offset/limit (unos cientos de líneas); léelo una vez por sesión y apunta lo que necesitas.",
         );
-        let rule = if whole > 0 { Regla::BigRead } else { Regla::Reread };
+        let rule = if whole > 0 { Rule::BigRead } else { Rule::Reread };
         c.push(rule, &key, usd, Some(eq), title, why.into(), action.into(), exs);
         c.at(&o.key, &o.label, o.usd, o.eq, o.n, o.t);
         c.num("rowN", o.n as f64);
@@ -1033,7 +1033,7 @@ fn rule_reads(facts: &Facts, c: &mut Ctx) {
 fn rule_images(facts: &Facts, c: &mut Ctx) {
     let u = c.u;
     let images = origins_of(facts, Cat::Image);
-    let mut v: Vec<(f64, f64, &FileFacts, u64, Vec<Prueba>, usize)> = Vec::new();
+    let mut v: Vec<(f64, f64, &FileFacts, u64, Vec<Evidence>, usize)> = Vec::new();
     for (fi, f) in facts.files.iter().enumerate().filter(|f| f.1.agent.is_none()) {
         let imgs: Vec<&FactBlock> = f.blocks.iter().filter(|b| b.cat == Cat::Image).collect();
         let n = imgs.len() as u64;
@@ -1043,7 +1043,7 @@ fn rule_images(facts: &Facts, c: &mut Ctx) {
         let frac = (n - u.images_main.min(4)) as f64 / n as f64;
         let usd = imgs.iter().map(|b| b.usd).sum::<f64>() * frac;
         let eq = imgs.iter().map(|b| b.eq).sum::<f64>() * frac;
-        let mut exs: Vec<Prueba> = imgs.iter().map(|b| ev(f, Some(b.req), b.tool.clone().unwrap_or_else(|| "image".into()), b.t, b.rereads, b.usd)).collect();
+        let mut exs: Vec<Evidence> = imgs.iter().map(|b| ev(f, Some(b.req), b.tool.clone().unwrap_or_else(|| "image".into()), b.t, b.rereads, b.usd)).collect();
         exs.sort_by(|a, b| b.usd.total_cmp(&a.usd));
         exs.truncate(3);
         v.push((usd, eq, f, n, exs, fi));
@@ -1062,7 +1062,7 @@ fn rule_images(facts: &Facts, c: &mut Ctx) {
             "Let a reviewer subagent look at the screenshots and return text, or look at 4-6 at most, small or as a contact sheet.",
             "Deja que un subagente revisor mire las capturas y te devuelva texto, o mira 4-6 como mucho, pequeñas o en lámina.",
         );
-        c.push(Regla::Images, &f.session, usd, Some(eq), title, why, action.into(), exs);
+        c.push(Rule::Images, &f.session, usd, Some(eq), title, why, action.into(), exs);
         if let Some(o) = images.get(&format!("image|{}", f.session)) {
             c.at(&o.key, &o.label, o.usd, o.eq, o.n, o.t);
             c.num("rowN", o.n as f64);
@@ -1118,7 +1118,7 @@ fn rule_resume_fork(facts: &Facts, c: &mut Ctx) {
             "No reanudes un agente cargado: deja un archivo de estado (hecho / cómo se comprobó / pendiente / archivos) y lanza otro con él.",
         );
         let e = vec![ev(f, Some(k), f.agent.clone().unwrap_or_default(), ctx, 0, usd)];
-        c.push(Regla::Resume, &f.session, usd, Some(eq), title, why, action.into(), e);
+        c.push(Rule::Resume, &f.session, usd, Some(eq), title, why, action.into(), e);
         c.at(&format!("session|{}", f.session), &who, f.usd, f.eq, f.requests, f.max_context);
         c.tx("resume", json!({ "who": who, "ctxTok": ctx, "limTok": u.resume_context }));
         c.assume("fresh", json!({ "freshTok": u.fresh_context }));
@@ -1139,7 +1139,7 @@ fn rule_resume_fork(facts: &Facts, c: &mut Ctx) {
             "Cuando el contexto del padre es grande, escribe un brief corto y lanza un agente nuevo en vez de un fork.",
         );
         let e = vec![ev(f, Some(0), "base".into(), f.base, f.requests.saturating_sub(1) as u32, usd)];
-        c.push(Regla::Fork, &f.session, usd, Some(eq), title, why, action.into(), e);
+        c.push(Rule::Fork, &f.session, usd, Some(eq), title, why, action.into(), e);
         c.tx("fork", json!({ "who": who_label(f), "baseTok": f.base, "limTok": u.fork_context }));
         let b = f.cat(Cat::Base);
         c.at(&format!("base|{}", f.session), &who_label(f), b.usd, b.eq, f.requests, f.base);
@@ -1153,7 +1153,7 @@ fn rule_mech(facts: &Facts, c: &mut Ctx) {
     let u = c.u;
     // "After" (C11): the same work at the cheaper model's prices (`cheaper_model`): cost × cheap input /
     // expensive input (the context items dominate: tools and rereads).
-    let mut groups: HashMap<String, (f64, u64, u64, u64, Vec<Prueba>, Vec<Cell>)> = HashMap::new();
+    let mut groups: HashMap<String, (f64, u64, u64, u64, Vec<Evidence>, Vec<Cell>)> = HashMap::new();
     let mut cheap_name = String::new();
     for (fi, f) in facts.files.iter().enumerate().filter(|f| f.1.agent.is_some() && f.1.model.contains("opus") && f.1.requests > 0) {
         let calls = f.tool_calls();
@@ -1195,7 +1195,7 @@ fn rule_mech(facts: &Facts, c: &mut Ctx) {
             "Pon a los agentes mecánicos (baterías de tests, horneados, capturas, medir con una sonda que ya existe) un modelo más barato en su definición (model: haiku o sonnet).",
         );
         let eq = cells.iter().map(|x| x.eq).sum::<f64>();
-        c.push(Regla::MechModel, &who, usd, Some(eq), title, why, action.into(), exs);
+        c.push(Rule::MechModel, &who, usd, Some(eq), title, why, action.into(), exs);
         let (ou, oe, on) = facts
             .files
             .iter()
@@ -1279,10 +1279,10 @@ fn rule_base(facts: &Facts, c: &mut Ctx) {
         (if v.is_empty() { 0 } else { v.iter().sum::<u64>() / v.len() as u64 }, v.len() as u64)
     };
     let ((m_main, n_main), (m_sub, n_sub)) = (mean_of(false), mean_of(true));
-    let exs: Vec<Prueba> = parts
+    let exs: Vec<Evidence> = parts
         .iter()
         .take(5)
-        .map(|p| Prueba { label: format!("{} ×{}", p.0, p.2), tokens: p.1, usd: p.3, ..Default::default() })
+        .map(|p| Evidence { label: format!("{} ×{}", p.0, p.2), tokens: p.1, usd: p.3, ..Default::default() })
         .collect();
     let title = match c.lang {
         Lang::En => format!("Fixed base: ~{} per main session ({n_main}) and ~{} per subagent ({n_sub})", fmt_tok(m_main as f64), fmt_tok(m_sub as f64)),
@@ -1296,7 +1296,7 @@ fn rule_base(facts: &Facts, c: &mut Ctx) {
         "Trim CLAUDE.md and MEMORY.md to an index with links, keep nested CLAUDE.md files short, disable MCP servers and skills a project does not use, and give subagents only the tools they need.",
         "Recorta CLAUDE.md y MEMORY.md a un índice con enlaces, deja cortos los CLAUDE.md anidados, desactiva los MCP y skills que el proyecto no usa y da a los subagentes solo las herramientas que necesitan.",
     );
-    c.push(Regla::BaseFixed, "base", usd, Some(eq), title, why, action.into(), exs);
+    c.push(Rule::BaseFixed, "base", usd, Some(eq), title, why, action.into(), exs);
     c.num("baseMain", m_main as f64);
     c.num("baseSub", m_sub as f64);
     c.num("nMain", n_main as f64);
@@ -1313,7 +1313,7 @@ fn rule_skills(facts: &Facts, c: &mut Ctx) {
     let u = c.u;
     // "After" (C11): the whole skill becomes an index of `index_keep` tokens (the rest, in per-topic files that are
     // read when needed).
-    let mut groups: HashMap<String, (f64, f64, u64, u64, Vec<Prueba>, Vec<Cell>)> = HashMap::new();
+    let mut groups: HashMap<String, (f64, f64, u64, u64, Vec<Evidence>, Vec<Cell>)> = HashMap::new();
     for (fi, f) in facts.files.iter().enumerate() {
         for b in f.blocks.iter().filter(|b| b.cat == Cat::Reminder && b.t > u.skill_tokens) {
             let key = origin_of(f, b).0;
@@ -1347,7 +1347,7 @@ fn rule_skills(facts: &Facts, c: &mut Ctx) {
             "Split big skills into a short index plus topic files read on demand; avoid loading reference skills in agents that do not need them.",
             "Parte las skills grandes en un índice corto y archivos por tema que se leen cuando hacen falta; no cargues skills de referencia en agentes que no las necesitan.",
         );
-        c.push(Regla::SkillWhole, &key, usd, Some(eq), title, why.into(), action.into(), exs);
+        c.push(Rule::SkillWhole, &key, usd, Some(eq), title, why.into(), action.into(), exs);
         c.at(&o.key, &o.label, o.usd, o.eq, o.n, o.t);
         c.num("rowN", o.n as f64);
         c.num("big", n as f64);
@@ -1386,8 +1386,8 @@ pub fn expired_saving(tokens: u64, cost_eq: f64, r_eq: f64, post: f64) -> f64 {
 
 /// 7. Expired caches and caches broken by a changed prefix.
 fn rule_cache(facts: &Facts, c: &mut Ctx) {
-    let mut exp: (f64, f64, u64, Vec<Prueba>) = Default::default();
-    let mut pre: (f64, f64, u64, Vec<Prueba>) = Default::default();
+    let mut exp: (f64, f64, u64, Vec<Evidence>) = Default::default();
+    let mut pre: (f64, f64, u64, Vec<Evidence>) = Default::default();
     // Expired: realistic saving (eq, usd) and whole extra cost (usd), to label it.
     let (post, n_comp) = post_compact_ratio(facts);
     let (mut exp_save_eq, mut exp_save_usd) = (0.0, 0.0);
@@ -1427,7 +1427,7 @@ fn rule_cache(facts: &Facts, c: &mut Ctx) {
         }
     }
     let _ = model;
-    for (rule, (usd, eq, n, mut exs)) in [(Regla::CacheExpired, exp), (Regla::CachePrefix, pre)] {
+    for (rule, (usd, eq, n, mut exs)) in [(Rule::CacheExpired, exp), (Rule::CachePrefix, pre)] {
         if n == 0 {
             continue;
         }
@@ -1440,7 +1440,7 @@ fn rule_cache(facts: &Facts, c: &mut Ctx) {
             (Lang::En, k) => format!("{pc:.0} % of the context, measured in {k} compactions {}", c.scope()),
             (Lang::Es, k) => format!("{pc:.0} % del contexto, medido en {k} compactaciones {}", c.scope()),
         };
-        let (title, why, action) = if rule == Regla::CacheExpired {
+        let (title, why, action) = if rule == Rule::CacheExpired {
             (
                 match c.lang {
                     Lang::En => format!("{n} expired caches: the whole context was written again"),
@@ -1474,11 +1474,11 @@ fn rule_cache(facts: &Facts, c: &mut Ctx) {
                 .to_string(),
             )
         };
-        let case = if rule == Regla::CacheExpired { "expired" } else { "prefix" };
+        let case = if rule == Rule::CacheExpired { "expired" } else { "prefix" };
         // "After" (C11) for those broken by prefix: the part that cannot be avoided remains (`prefix_avoidable`).
-        let (save_usd, save_eq) = if rule == Regla::CacheExpired { (exp_save_usd, exp_save_eq) } else { (usd * avoid, eq * avoid) };
+        let (save_usd, save_eq) = if rule == Rule::CacheExpired { (exp_save_usd, exp_save_eq) } else { (usd * avoid, eq * avoid) };
         c.push(rule, case, save_usd, Some(save_eq), title, why, action, exs);
-        if rule == Regla::CacheExpired {
+        if rule == Rule::CacheExpired {
             c.assume("compact", json!({ "pc": pc }));
             c.cells(std::mem::take(&mut exp_cells));
         } else {
@@ -1486,7 +1486,7 @@ fn rule_cache(facts: &Facts, c: &mut Ctx) {
             c.cells(std::mem::take(&mut pre_cells));
         }
         c.num("n", n as f64);
-        if rule == Regla::CacheExpired {
+        if rule == Rule::CacheExpired {
             c.num("post", post);
             c.num("compactions", n_comp as f64);
             let sc = c.scope_frag(n_comp > 0);
@@ -1530,7 +1530,7 @@ fn rule_long(facts: &Facts, c: &mut Ctx) {
             "Abre otra sesión cuando cambie el tema o el contexto pase la raya; la memoria y los archivos de estado guardan lo importante.",
         );
         let e = vec![ev(f, None, who_label(f), f.max_context, 0, f.usd)];
-        c.push(Regla::LongSession, &f.session, usd, Some(eq), title, why, action.into(), e);
+        c.push(Rule::LongSession, &f.session, usd, Some(eq), title, why, action.into(), e);
         c.at(&format!("session|{}", f.session), &who_label(f), f.usd, f.eq, f.requests, f.max_context);
         c.tx("long", json!({ "who": who_label(f), "ctxTok": f.max_context, "reqs": f.requests, "limTok": u.long_context }));
         c.assume("long", json!({ "limTok": u.long_context }));
@@ -1566,7 +1566,7 @@ fn rule_gen(facts: &Facts, c: &mut Ctx) {
         th_t: u64,
         n: u64,
         mech: u64,
-        exs: Vec<Prueba>,
+        exs: Vec<Evidence>,
         files: Vec<(usize, CatAgg, CatAgg)>,
     }
     let u = c.u;
@@ -1615,7 +1615,7 @@ fn rule_gen(facts: &Facts, c: &mut Ctx) {
         let mech = !main && g.mech * 2 >= g.n;
         let heavy = g.th_t as f64 >= u.thinking_ratio * g.out_t.max(1) as f64 && g.th_t >= u.thinking_min;
         let opus = model.contains("opus");
-        // "After" (C11). ASSUMPTIONS (not measured; adjustable in Umbrales): effort low removes `think_cut_low` of the
+        // "After" (C11). ASSUMPTIONS (not measured; adjustable in Thresholds): effort low removes `think_cut_low` of the
         // reasoning (mechanical, or thinking ≥ `thinking_ratio`× what it writes), medium `think_cut_medium`; asking for
         // answers ≤ 20 lines removes `out_cut` of the visible output. Mechanical on Opus: also, everything at the
         // cheaper model's output price (`cheaper_model`, `price` table): Opus 5.5 → Sonnet 5.5 = $10/20 per M.
@@ -1665,7 +1665,7 @@ fn rule_gen(facts: &Facts, c: &mut Ctx) {
             (Lang::Es, false, _) => format!("Pide a «{who}» respuestas más cortas (≤ 20 líneas, sin pegar código ni ficheros enteros, editar en vez de reescribir) y effort: medium para lo rutinario."),
         };
         let key = format!("gen|{who}|{model}");
-        c.push(Regla::Output, &key, su, Some(se), title, why, action, g.exs);
+        c.push(Rule::Output, &key, su, Some(se), title, why, action, g.exs);
         c.at(&key, &format!("{who} · {mn}"), usd, eq, n, g.out_t + g.th_t);
         if let Some(x) = c.out.last_mut() {
             // "Opus 5.5" is a name, not a decimal.
@@ -1705,11 +1705,11 @@ fn rule_disk(facts: &Facts, c: &mut Ctx) {
         "Set cleanupPeriodDays in settings.json (for example 30) so old transcripts are deleted.",
         "Pon cleanupPeriodDays en settings.json (por ejemplo 30) para que se borren los transcripts viejos.",
     );
-    let e = vec![Prueba { label: "projects/".into(), tokens: 0, usd: 0.0, ..Default::default() }];
-    c.push(Regla::Disk, "disk", 0.0, Some(0.0), title, why.into(), action.into(), e);
+    let e = vec![Evidence { label: "projects/".into(), tokens: 0, usd: 0.0, ..Default::default() }];
+    c.push(Rule::Disk, "disk", 0.0, Some(0.0), title, why.into(), action.into(), e);
     c.tx("disk", json!({ "gbDec": gb }));
 }
 
 #[cfg(test)]
-#[path = "consejos_tests.rs"]
+#[path = "advice_tests.rs"]
 mod tests;

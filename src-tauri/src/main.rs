@@ -8,7 +8,7 @@ mod claude_themes;
 mod clipimg;
 mod commands;
 mod conpty_bundle;
-mod consumo;
+mod consumption;
 mod fonts;
 mod git;
 mod glass;
@@ -127,12 +127,12 @@ fn main() {
             hostkey::hostkey_trust,
             agents::agent_scan,
             agents::claude_session_exists,
-            consumo::consumo_session,
-            consumo::consumo_scan,
-            consumo::consumo_cancel,
-            consumo::consumo_pane,
-            consumo::consumo_report,
-            consumo::consumo_save_report,
+            consumption::consumption_session,
+            consumption::consumption_scan,
+            consumption::consumption_cancel,
+            consumption::consumption_pane,
+            consumption::consumption_report,
+            consumption::consumption_save_report,
             subtranscript::agent_transcript,
             idle::system_idle_seconds,
             idle::dev_autocompact_override,

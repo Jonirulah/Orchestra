@@ -1,13 +1,13 @@
 // TOOL (claude-arranque branch): drives Settings → Agents in an ISOLATED Orchestra instance (no panes) with real input
 // over CDP (mouse clicks and keyboard) and checks what is saved in state.json and in orchestra-settings.json. Takes a screenshot.
 // The window is moved off the screens (x = -4000) so it covers nothing. It does not launch Claude.
-// Usage: node scripts/e2e-claude-arranque-ui.mjs <orchestra.exe> <work folder>
+// Usage: node scripts/e2e-claude-startup-ui.mjs <orchestra.exe> <work folder>
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const [exe, work] = process.argv.slice(2);
-if (!exe || !work) { console.error('usage: e2e-claude-arranque-ui.mjs <exe> <workdir>'); process.exit(2); }
+if (!exe || !work) { console.error('usage: e2e-claude-startup-ui.mjs <exe> <workdir>'); process.exit(2); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
 fs.rmSync(work, { recursive: true, force: true });

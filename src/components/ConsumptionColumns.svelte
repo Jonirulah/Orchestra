@@ -2,7 +2,7 @@
   // Cost per day (or per hour, today): columns STACKED by the same groups and colors as «Where it goes» (from bottom
   // to top in the bar's order), from a single baseline, round Y ticks, per-column tooltip with the breakdown.
   // The current day (or hour) is striped and labelled «partial»: it has not finished yet.
-  import { fmtUnit as fmtUnit0, fmtPct, groupFill, niceTicks, langOf, type Day, type Group, type Unit } from '../lib/consumo.ts';
+  import { fmtUnit as fmtUnit0, fmtPct, groupFill, niceTicks, langOf, type Day, type Group, type Unit } from '../lib/consumption.ts';
   import { t, tk, tn, getLocale } from '../lib/i18n.ts';
 
   let { days, unit, hourly = false, order = [] }: { days: Day[]; unit: Unit; hourly?: boolean; order?: Group[] } = $props();
@@ -41,7 +41,7 @@
 </script>
 
 <div class="cols">
-  <div class="sum"><b>{t('consumo.cols.total', { v: fmtUnit(sum, unit) })}</b> · <i class="mk"></i>{t(hourly ? 'consumo.cols.meanHour' : 'consumo.cols.mean', { v: fmtUnit(mean, unit) })}</div>
+  <div class="sum"><b>{t('consumption.cols.total', { v: fmtUnit(sum, unit) })}</b> · <i class="mk"></i>{t(hourly ? 'consumption.cols.meanHour' : 'consumption.cols.mean', { v: fmtUnit(mean, unit) })}</div>
   <div class="plot">
     {#if mean > 0}<div class="mean" style:bottom={`${(mean / top) * 100}%`}></div>{/if}
     {#each ticks as v (v)}
@@ -61,11 +61,11 @@
           </div>
           {#if hover === i}
             <div class="tip" class:right={i > days.length / 2}>
-              <b>{fmtUnit(d[unit], unit)}</b>{#if d.partial} <span class="mut">· {t('consumo.cols.partial')}</span>{/if}
+              <b>{fmtUnit(d[unit], unit)}</b>{#if d.partial} <span class="mut">· {t('consumption.cols.partial')}</span>{/if}
               <div>{full(d)}</div>
-              <div class="mut">{tn('consumo.row.requests', d.requests)}</div>
+              <div class="mut">{tn('consumption.row.requests', d.requests)}</div>
               {#each [...ss].reverse() as x (x.g)}
-                <div class="tl"><i style:background={groupFill(x.g)}></i>{tk(`consumo.group.${x.g}`)} <span class="mut">{fmtUnit(x.v, unit)} · {fmtPct(d[unit] > 0 ? x.v / d[unit] : 0, lang === 'es')}</span></div>
+                <div class="tl"><i style:background={groupFill(x.g)}></i>{tk(`consumption.group.${x.g}`)} <span class="mut">{fmtUnit(x.v, unit)} · {fmtPct(d[unit] > 0 ? x.v / d[unit] : 0, lang === 'es')}</span></div>
               {/each}
             </div>
           {/if}
@@ -74,12 +74,12 @@
     </div>
   </div>
   <div class="xs">
-    {#each days as d, i (d.start)}<span class:pt={d.partial}>{label(d, i)}{#if d.partial && !hourly}<em>{t('consumo.cols.partial')}</em>{/if}</span>{/each}
+    {#each days as d, i (d.start)}<span class:pt={d.partial}>{label(d, i)}{#if d.partial && !hourly}<em>{t('consumption.cols.partial')}</em>{/if}</span>{/each}
   </div>
   {#if groups.length > 1}
     <ul class="lgd">
-      {#each groups as g (g)}<li><i style:background={groupFill(g)}></i>{tk(`consumo.group.${g}`)}</li>{/each}
-      <li><i class="hatch"></i>{t('consumo.cols.partialHint')}</li>
+      {#each groups as g (g)}<li><i style:background={groupFill(g)}></i>{tk(`consumption.group.${g}`)}</li>{/each}
+      <li><i class="hatch"></i>{t('consumption.cols.partialHint')}</li>
     </ul>
   {/if}
 </div>
