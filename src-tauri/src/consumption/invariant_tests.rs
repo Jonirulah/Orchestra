@@ -50,7 +50,7 @@ pub fn check_advice(tag: &str, facts: &advice::Facts, shown: &[advice::Origin], 
             return Err(format!("{tag} (a) {id}: saving {:.4} USD / {:.0} eq > origin \"{}\" {:.4} / {:.0}", a.save_usd, a.save_eq, a.origin, a.origin_usd, a.origin_eq));
         }
         if !le(a.origin_usd, tu) || !le(a.origin_eq, te) {
-            return Err(format!("{tag} (a) {id}: origen {:.4} > total {tu:.4}", a.origin_usd));
+            return Err(format!("{tag} (a) {id}: origin {:.4} > total {tu:.4}", a.origin_usd));
         }
         if (a.total_usd - tu).abs() > 1e-6 * tu.max(1.0) {
             return Err(format!("{tag} (a) {id}: total citado {} ≠ total {tu}", a.total_usd));
@@ -70,7 +70,7 @@ pub fn check_advice(tag: &str, facts: &advice::Facts, shown: &[advice::Origin], 
             let Some(row) = shown.iter().find(|o| o.key == a.origin) else {
                 return Err(format!("{tag} (c) {id}: origin \"{}\" has no row in \"Most expensive blocks\"", a.origin));
             };
-            let full = all.iter().find(|o| o.key == a.origin).ok_or(format!("{tag} (c) {id}: origen desconocido"))?;
+            let full = all.iter().find(|o| o.key == a.origin).ok_or(format!("{tag} (c) {id}: unknown origin"))?;
             if row != full {
                 return Err(format!("{tag} (c) {id}: row {row:?} ≠ aggregation {full:?}"));
             }

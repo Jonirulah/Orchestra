@@ -248,22 +248,22 @@ fn incremental_scan_with_index() {
     let idx = d.join("data").join("consumption").join("index.json");
     let cancel = AtomicBool::new(false);
     // The fixtures have a fixed date (2026-11-04): with a 7-day window the test expired by itself. 100 years.
-    const DIAS: u64 = 36_500;
+    const DAYS: u64 = 36_500;
     // Two "accounts" with the same projects folder.
     let dirs = vec![acc.clone(), acc.clone()];
     let mut n = 0;
-    let r1 = scan(&dirs, DIAS, &idx, &cancel, |_, _| n += 1);
+    let r1 = scan(&dirs, DAYS, &idx, &cancel, |_, _| n += 1);
     assert_eq!((r1.files, r1.main_files, r1.sub_files, r1.files_read), (2, 1, 1, 2));
     assert_eq!(n, 2);
     assert!(r1.by_who.iter().any(|w| w.0 == "sub:Explore"));
-    let r2 = scan(&dirs, DIAS, &idx, &cancel, |_, _| {});
+    let r2 = scan(&dirs, DAYS, &idx, &cancel, |_, _| {});
     assert_eq!(r2.files_read, 0);
     assert!(same(&serde_json::to_value(&r2.cats).unwrap(), &serde_json::to_value(&r1.cats).unwrap()));
     // The main file grows: only what was added is read.
     let mut fh = std::fs::OpenOptions::new().append(true).open(&main).unwrap();
     fh.write_all(&main_txt.as_bytes()[half..]).unwrap();
     drop(fh);
-    let r3 = scan(&dirs, DIAS, &idx, &cancel, |_, _| {});
+    let r3 = scan(&dirs, DAYS, &idx, &cancel, |_, _| {});
     assert_eq!(r3.files_read, 1);
     assert!(r3.bytes_read < main_txt.len() as u64);
     let direct = analyze_file(&main).unwrap().summary(5);
@@ -283,7 +283,7 @@ fn incremental_scan_with_index() {
     assert!(!txt.contains(&"x".repeat(81)));
     // Cancelled: processes nothing.
     cancel.store(true, Ordering::Relaxed);
-    assert!(scan(&dirs, DIAS, &idx, &cancel, |_, _| {}).cancelled);
+    assert!(scan(&dirs, DAYS, &idx, &cancel, |_, _| {}).cancelled);
     let _ = std::fs::remove_dir_all(&d);
 }
 
