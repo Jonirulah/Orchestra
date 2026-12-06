@@ -1,0 +1,78 @@
+{
+  "proveedores": {
+    "google": {
+      "tipo": "agy",
+      "entrada": "stream",
+      "nota": "Antigravity CLI (agy) with your Google account. entrada: stream (one turn, through stdin) or archivo (fallback)."
+    },
+    "codex": {
+      "tipo": "codex",
+      "nota": "Codex CLI (codex exec, read-only sandbox) with your ChatGPT subscription."
+    },
+    "openrouter": {
+      "base": "https://openrouter.ai/api/v1",
+      "clave": "OPENROUTER_API_KEY",
+      "extra": {
+        "usage": {
+          "include": true
+        }
+      },
+      "razonamiento": "openrouter"
+    },
+    "local": {
+      "base": ""
+    }
+  },
+  "modelos": {
+    "argon": {
+      "proveedor": "google",
+      "id": "gemini-pro-orchestrator-argon",
+      "nota": "Gemini 4 Argon (Orchestrator) through your Google subscription"
+    },
+    "neon": {
+      "proveedor": "google",
+      "id": "gemini-4-neon-xhigh",
+      "nota": "Gemini 4 Neon XHigh through your Google subscription"
+    },
+    "hydrogen": {
+      "proveedor": "google",
+      "id": "gemini-4-hydrogen-xhigh",
+      "nota": "Gemini 4 Hydrogen XHigh through your Google subscription"
+    },
+    "codex": {
+      "proveedor": "codex",
+      "id": "",
+      "enabled": false,
+      "nota": "GPT through Codex CLI and your ChatGPT subscription (model from your Codex config)"
+    },
+    "gpt": {
+      "proveedor": "openrouter",
+      "id": "openai/gpt-6.1-sol",
+      "enabled": false,
+      "nota": "GPT 6.1 Sol (OpenRouter)"
+    },
+    "grok": {
+      "proveedor": "openrouter",
+      "id": "x-ai/grok-4.7",
+      "enabled": false,
+      "nota": "Grok 4.7 (OpenRouter)"
+    },
+    "qwen": {
+      "proveedor": "local",
+      "id": "qwen4",
+      "precio": [0, 0],
+      "max_kchars": 160,
+      "enabled": false,
+      "nota": "Local OpenAI-compatible server (set its base URL)"
+    }
+  },
+  "accounts": [
+    { "id": "default", "label": "Default", "dir": null, "enabled": true, "tipo": "agy" },
+    { "id": "default", "label": "Default", "dir": null, "enabled": true, "tipo": "codex" }
+  ],
+  "consejo_por_defecto": ["argon", "neon"],
+  "ask_default": "argon",
+  "max_kchars": 320,
+  "max_tokens_salida": 32000,
+  "timeout_s": 600
+}
