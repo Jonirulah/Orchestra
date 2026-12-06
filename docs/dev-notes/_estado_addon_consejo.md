@@ -65,10 +65,30 @@ carpeta→folder, sesion_id→session_id, esfuerzo→effort, max_kchars→max_kc
    transcripción (Antigravity…)»). Quitar con una ajena «otro-ajeno» puesta: solo se fue second-opinion.
    Usar el addon DESDE un agente agy no se probó: pedía --dangerously-skip-permissions y el clasificador lo denegó.
 
-## Pendiente
-- e2e en exe aislado (USERPROFILE/HOME = E:\_cache\consejo-pruebas, ignoredDirs, temas apagados, mtimes antes/después).
-- Codex: no instalado → registro real y llamadas imposibles, apuntar.
-- CHANGELOG, USER_GUIDE, baterías, exe dev.
+9. e2e aislado: scripts/e2e-second-opinion.mjs <exe> <carpeta> [--sin-node] (exe debug con
+   `cargo build --features tauri/custom-protocol`: el release no abre CDP). 17/17 PASS: tarjeta con Node, apagado por
+   defecto, Default de agy sin marcar, aviso de privacidad antes de encender, entrada en .claude-x con
+   SECOND_OPINION_DATA_DIR + _ORCHESTRA_DIR, consejo/otro intactos, `claude mcp list` = «second-opinion … √ Connected»,
+   agy (.antigravity-prueba, registro por Orchestra con agy real) `agy mcp list` + entrada arranca, al apagar solo se van
+   las nuestras (Claude y agy; «otro-ajeno» se queda). --sin-node: 7/7 PASS. Plantado canActivate=true → 3 FAIL.
+   Configs reales vigiladas (22: ~/.claude*/.codex*/.gemini/.antigravity*/.opencode*): ninguna cambia ni gana
+   second-opinion. Trampa: cambiar USERPROFILE al exe deja a WebView2 SIN CDP → el addon lee ORCHESTRA_SO_HOME (solo
+   pruebas) y la Default de agy con otra carpeta de usuario usa esa carpeta y tokens en archivo (nunca el llavero real).
+10. Baterías (árbol de ae8309e + estado): npm test 827/827; svelte-check 0/0; i18n:check OK; `cargo test --bin
+   orchestra` 424 passed / 0 failed / 37 ignored; bundle al día; todo LF y UTF-8; sin rutas personales.
+   Exe: E:\Orchestra-release\dev\Orchestra-dev-consejo.exe (release, 17,8 MB).
+11. CHANGELOG [Unreleased] + docs/USER_GUIDE.md «Addons: Second Opinion» con la nota de privacidad. Sin subir versión.
+
+## Sin probar (dicho tal cual)
+- Codex entero (proveedor `codex exec` y Codex como agente con rollout real): Codex no está instalado aquí. Solo hay
+  prueba con fixture del rollout y tests Rust del registro en config.toml con doble de CLI.
+- Usar las herramientas DESDE un agente agy: pedía --dangerously-skip-permissions y el clasificador lo denegó.
+- OpenRouter y servidor local: sin clave ni servidor; solo validación de la tarjeta.
+
+## Conflictos posibles con la rama antigravity
+write.rs (existing_def), main.rs (mod + 8 comandos), SettingsDialog.svelte, locales/{en,es}/{index,settingsDialog}.ts,
+settingsi18n.test.ts, package.json + lock, CHANGELOG [Unreleased]. Acoplamiento al compilar: llama a
+crate::providers::on_path y run_capture (si esa rama cambia sus firmas, esta deja de compilar).
 
 ## Fase 2 (no ahora)
 Rotar entre cuentas de Antigravity de Orchestra según `agy usage --json` (USERPROFILE=<carpeta> +
@@ -77,5 +97,6 @@ AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1) cuando una tenga la cuota de 5 h agotada; ne
 ## Archivos tocados
 addons/second-opinion/*, scripts/{build-second-opinion,second-opinion-*}.mjs, scripts/fixtures/second-opinion/,
 src-tauri/addons/second-opinion.mjs, src-tauri/src/{second_opinion,second_opinion_tests}.rs, main.rs, mcp_manager/write.rs
-(existing_def), src/lib/secondopinion*.ts, src/components/SettingsAddons.svelte, SettingsDialog.svelte,
-locales/{en,es}/{addons,index,settingsDialog}.ts, package.json + lock.
+(existing_def), src/lib/secondopinion*.ts, src/lib/settingsi18n.test.ts, src/components/SettingsAddons.svelte, SettingsDialog.svelte,
+locales/{en,es}/{addons,index,settingsDialog}.ts, package.json + lock, CHANGELOG.md, docs/USER_GUIDE.md,
+scripts/e2e-second-opinion.mjs. Commits: 1e5646b, ceb987e, d163ce8, f9124b0, ae8309e (+ el del estado).
