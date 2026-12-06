@@ -43,7 +43,7 @@ test('clampSettings sanitises the sound settings', () => {
   assert.equal(clampSettings({ soundVolume: 33.7 }).soundVolume, 34);
   const ok = clampSettings({ soundAttention: 'ping', soundDone: 'none', soundVolume: 0 });
   assert.deepEqual([ok.soundAttention, ok.soundDone, ok.soundVolume], ['ping', 'none', 0]);
-  // Ajustes viejos sin las claves nuevas: quedan los de serie.
+  // Old settings without the new keys: the defaults remain.
   const old = clampSettings({ notifyDone: false });
   assert.deepEqual([old.soundAttention, old.soundDone, old.soundVolume], ['chime', 'bell', 60]);
 });
@@ -54,11 +54,11 @@ test('anti-spam: at most one sound every SOUND_GAP_MS', () => {
   assert.equal(canPlay(1000, 1000), false);
   assert.equal(canPlay(2499, 1000), false);
   assert.equal(canPlay(2500, 1000), true);
-  assert.equal(canPlay(500, 1000), true); // el reloj fue hacia atrás: no se queda mudo
-  // Tres agentes que cambian en el mismo escaneo y otro 0,4 s después: suena uno.
+  assert.equal(canPlay(500, 1000), true); // the clock went backwards: it doesn't go mute
+  // Three agents changing in the same scan and another one 0.4 s later: one plays.
   let last: number | null = null, played = 0;
   for (const now of [10_000, 10_000, 10_001, 10_400, 11_600]) if (canPlay(now, last)) { played++; last = now; }
-  assert.equal(played, 2); // 10 000 y 11 600
+  assert.equal(played, 2); // 10 000 and 11 600
 });
 
 test('playSound never throws without Web Audio (node) and reports it did not play', () => {

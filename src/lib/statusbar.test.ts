@@ -119,7 +119,7 @@ test('countAgents', () => {
   assert.deepEqual(countAgents([]), { working: 0, waiting: 0 });
 });
 
-// ---- integración con los ajustes ----
+// ---- integration with the settings ----
 
 test('settings: defaults for the status bar are valid and survive clamping', () => {
   assert.equal(DEFAULTS.statusBar, true);
@@ -130,7 +130,7 @@ test('settings: defaults for the status bar are valid and survive clamping', () 
 
 test('settings: clampSettings validates the status bar keys', () => {
   const s = clampSettings({ statusBar: 'yes', statusBarItems: ['cpu', 'cpu', 'zzz', 'net'], statusBarInterval: 99 });
-  assert.equal(s.statusBar, true); // no booleano -> por defecto
+  assert.equal(s.statusBar, true); // not a boolean -> default
   assert.deepEqual(s.statusBarItems, ['cpu', 'net']);
   assert.equal(s.statusBarInterval, LIMITS.statusBarInterval[1]);
   assert.equal(clampSettings({ statusBar: false }).statusBar, false);
@@ -152,7 +152,7 @@ test('item ids are unique and every id has a slot width', () => {
   for (const id of ITEM_IDS) assert.ok(SLOT_PX[id] > 0);
 });
 
-// ---------- por pestaña ----------
+// ---------- per tab ----------
 
 const G = ['cpu', 'ram'] as const;
 const frozen = <T extends object>(o: T): T => { Object.freeze(o); for (const v of Object.values(o)) if (v && typeof v === 'object') Object.freeze(v); return o; };

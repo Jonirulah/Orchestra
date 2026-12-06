@@ -1,6 +1,6 @@
-// Colores de serie de Claude Code (temas «dark» y «light»), sacados de su binario 2.1.321. Sirven de referencia para
-// traducir un tema de Orchestra a un tema de Claude (claudetheme.ts): misma función de cada color, paleta del tema.
-// Claude ignora las claves que no existan en su versión, así que una clave vieja no rompe nada.
+// Built-in Claude Code colors ("dark" and "light" themes), taken from its 2.1.321 binary. They serve as reference for
+// translating an Orchestra theme to a Claude theme (claudetheme.ts): same role for each color, the theme's palette.
+// Claude ignores keys that don't exist in its version, so an old key breaks nothing.
 
 export const CLAUDE_DARK: Readonly<Record<string, string>> = {
   autoAccept: '#af87ff', autoAcceptShimmer: '#d0b4ff', skill: '#af87ff', bashBorder: '#fd5db1', claude: '#d77757',
