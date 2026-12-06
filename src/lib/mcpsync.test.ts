@@ -7,7 +7,7 @@ import type { Account, Host, Pane, Workspace } from './model.ts';
 
 const SECRETS = ['hunter2-password', 'C:\\Users\\me\\.ssh\\id_ed25519', 'jump.internal', 'passphrase-xyz', 'export TOKEN=abc123', 'my private note'];
 
-/** Host con campos que NUNCA deben salir (algunos ni existen en el tipo hoy: la fase de bóveda puede añadirlos). */
+/** Host with fields that must NEVER go out (some don't even exist in the type today: the vault phase may add them). */
 function leakyHost(): Host {
   const h = {
     ...emptyHost(), id: 'h1', name: 'web-1', host: 'web1.example.com', user: 'deploy', port: 2222, group: 'prod',
@@ -74,14 +74,14 @@ test('ask/full hosts carry connection data (key path, jump, vault entry NAME) bu
 test('pane kinds, host links, workspace names and live state', () => {
   const snap = buildMcpSnapshot({ ...world(), live: { p1: { state: 'running' }, p3: { state: 'exited' } } });
   const by = Object.fromEntries(snap.panes.map((p) => [p.id, p]));
-  assert.equal(snap.panes.length, 7); // incluidos los de segundo plano
+  assert.equal(snap.panes.length, 7); // including the background ones
   assert.deepEqual(by.p1, { id: 'p1', title: 't-p1', kind: 'ssh', workspace: 'Main', state: 'running', hostId: 'h1' });
   assert.equal(by.p2.kind, 'shell');
   assert.equal(by.p3.kind, 'claude');
   assert.equal(by.p3.state, 'exited');
   assert.equal(by.p4.kind, 'codex');
   assert.equal(by.p4.state, 'starting');
-  // SSH sin host guardado: alias de ~/.ssh/config, host borrado, rápido: sin hostId (el backend los niega)
+  // SSH without a saved host: ~/.ssh/config alias, deleted host, quick connect: no hostId (the backend denies them)
   for (const id of ['p5', 'p6', 'p7']) { assert.equal(by[id].kind, 'ssh'); assert.ok(!('hostId' in by[id]), id); }
   assert.equal(by.p5.workspace, 'Servers');
   assert.equal(paneKind({ kind: 'agent', ref: undefined }), 'claude');
@@ -103,10 +103,10 @@ test('claudeSpec adds --mcp-config only when asked, keeps the other flags', () =
   assert.equal(withMcp, `& claude --mcp-config '${path}'`);
   const all = claudeSpec(acc, { resume: true, settingsPath: 'C:\\s.json', mcpConfig: path }).args.at(-1)!;
   assert.equal(all, `& claude --continue --settings 'C:\\s.json' --mcp-config '${path}'`);
-  // una comilla simple en la ruta se duplica (PowerShell) y no rompe el comando
+  // a single quote in the path is doubled (PowerShell) and doesn't break the command
   const quoted = claudeSpec(acc, { mcpConfig: "C:\\O'Brien\\m.json" }).args.at(-1)!;
   assert.equal(quoted, "& claude --mcp-config 'C:\\O''Brien\\m.json'");
-  // el resto de la especificación no cambia
+  // the rest of the spec doesn't change
   assert.equal(claudeSpec(acc, { mcpConfig: path }).program, 'powershell.exe');
   assert.deepEqual(claudeSpec(acc, { mcpConfig: path }).env, { ORCHESTRA_ACCOUNT: 'acc-1' });
 });
@@ -118,23 +118,23 @@ test('claude mcp add command for global use', () => {
   );
 });
 
-// ---------- revisión adversaria (2026-11-06): el comando final de Claude, con rutas difíciles ----------
+// ---------- adversarial review (2026-11-06): Claude's final command, with hard paths ----------
 
 const HARD_PATHS = [
   'C:\\Users\\José Ñandú\\AppData\\Roaming\\dev.orchestra.app\\mcp\\claude-mcp.json',
   'C:\\Users\\Ana (trabajo)\\AppData\\Roaming\\dev.orchestra.app\\mcp\\claude-mcp.json',
-  'C:\\Users\\O\u2019Brien\\AppData\\Roaming\\x\\claude-mcp.json', // comilla tipográfica: PowerShell la trata como comilla simple
+  'C:\\Users\\O\u2019Brien\\AppData\\Roaming\\x\\claude-mcp.json', // typographic quote: PowerShell treats it as a single quote
   'C:\\Users\\O\u2018Brien\\a.json',
   "C:\\Users\\O'Brien\\a b.json",
   'C:\\Users\\$env:USERNAME\\`n\\$(calc)\\a.json',
   'C:\\Users\\日本語 \u2019\u201a\u201b\\a.json',
 ];
 
-/** Ejecuta el comando REAL de claudeSpec en PowerShell, con `claude` sustituido por una función que
- *  devuelve sus argumentos, y comprueba que PowerShell los entrega tal cual (sin partir ni ejecutar nada). */
+/** Runs claudeSpec's REAL command in PowerShell, with `claude` replaced by a function that
+ *  returns its arguments, and checks that PowerShell delivers them as is (without splitting or running anything). */
 function argsSeenByClaude(cmd: string): string[] | null {
   if (process.platform !== 'win32') return null;
-  // Salida en base64: la consola de Windows no es UTF-8 y estropearía los acentos.
+  // Output in base64: the Windows console isn't UTF-8 and would mangle the accents.
   const script = `function claude { $args | ForEach-Object { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$_)) } }; ${cmd}`;
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
@@ -159,10 +159,10 @@ test('claudeSpec: --mcp-config (variadic in Claude Code) is the LAST thing on th
   for (const c of combos) {
     for (const a of [acc, { ...acc, isDefault: false, dir: 'C:\\Users\\me\\.claude-work' }]) {
       const cmd = claudeSpec(a, { ...c, mcpConfig: p }).args.at(-1)!;
-      assert.ok(cmd.endsWith(`--mcp-config '${p}'`), cmd); // nada detrás: no puede tragarse otro argumento
+      assert.ok(cmd.endsWith(`--mcp-config '${p}'`), cmd); // nothing after it: it can't swallow another argument
       assert.equal(cmd.split('--mcp-config').length, 2);
       const noMcp = claudeSpec(a, c).args.at(-1)!;
-      assert.ok(!noMcp.includes('mcp'), noMcp); // apagado: ni rastro del flag
+      assert.ok(!noMcp.includes('mcp'), noMcp); // off: no trace of the flag
     }
   }
 });

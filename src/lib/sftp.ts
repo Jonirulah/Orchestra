@@ -1,9 +1,9 @@
-// Explorador de archivos por SFTP: lógica pura (rutas remotas, orden, filtro, formatos, choques de nombres y cola de
-// transferencias). Sin Svelte ni Tauri: se prueba con node --test (sftp.test.ts). El protocolo vive en Rust (sftp.rs).
+// SFTP file browser: pure logic (remote paths, sorting, filter, formats, name clashes and the transfer
+// queue). No Svelte or Tauri: tested with node --test (sftp.test.ts). The protocol lives in Rust (sftp.rs).
 import { activeSecretKey } from './model.ts';
 import type { Host } from './model.ts';
 
-/** Lo que recibe Rust como `Dest` (mismos campos que las métricas del servidor). Solo el NOMBRE del secreto. */
+/** What Rust receives as `Dest` (same fields as the server metrics). Only the secret's NAME. */
 export interface SftpDest {
   user?: string; host: string; port: number; identity?: string; identitiesOnly: boolean; jump?: string; secretKey?: string;
 }
@@ -24,14 +24,14 @@ export function sftpDest(h: Host): SftpDest {
 export interface Entry { name: string; size: number; mtime: number; perm: number; isDir: boolean; isLink: boolean }
 export interface Listing { path: string; home: string; entries: Entry[] }
 
-// ---------- rutas remotas (POSIX) ----------
+// ---------- remote paths (POSIX) ----------
 
 export function joinPath(dir: string, name: string): string {
   if (!dir) return name;
   return dir.endsWith('/') ? dir + name : `${dir}/${name}`;
 }
 
-/** Carpeta de arriba: `/a/b` → `/a`, `/a` → `/`, `/` → `/`. */
+/** Parent folder: `/a/b` → `/a`, `/a` → `/`, `/` → `/`. */
 export function parentPath(p: string): string {
   const s = p.replace(/\/+$/, '');
   if (!s) return '/';
@@ -45,7 +45,7 @@ export function baseName(p: string): string {
   return s.slice(s.lastIndexOf('/') + 1) || '/';
 }
 
-/** Migas de pan: `/home/u` → [/, home, u] con la ruta de cada una. */
+/** Breadcrumbs: `/home/u` → [/, home, u] with each one's path. */
 export function crumbs(p: string): { label: string; path: string }[] {
   const out = [{ label: '/', path: '/' }];
   let acc = '';
@@ -56,18 +56,18 @@ export function crumbs(p: string): { label: string; path: string }[] {
   return out;
 }
 
-/** Cita una ruta para pegarla en una shell POSIX: tal cual si es segura; si no, entre comillas simples. */
+/** Quotes a path to paste it into a POSIX shell: as is if safe; otherwise in single quotes. */
 export function shellQuote(p: string): string {
   if (p && /^[A-Za-z0-9_./~@%+=:,-]+$/.test(p) && !p.startsWith('-')) return p;
   return `'${p.replace(/'/g, `'\\''`)}'`;
 }
 
-/** Nombre válido para crear en el servidor (igual que `valid_name` de Rust). */
+/** Valid name to create on the server (same as Rust's `valid_name`). */
 export function validName(n: string): boolean {
   return n.length > 0 && new TextEncoder().encode(n).length <= 255 && n !== '.' && n !== '..' && !n.includes('/') && !n.includes('\0');
 }
 
-/** Nombre libre: `a.txt` → `a (1).txt`, `a (2).txt`… (`.bashrc` → `.bashrc (1)`). */
+/** Free name: `a.txt` → `a (1).txt`, `a (2).txt`… (`.bashrc` → `.bashrc (1)`). */
 export function uniqueName(name: string, taken: ReadonlySet<string>): string {
   if (!taken.has(name)) return name;
   const i = name.lastIndexOf('.');
@@ -79,19 +79,19 @@ export function uniqueName(name: string, taken: ReadonlySet<string>): string {
   return `${stem} (${Date.now()})${ext}`;
 }
 
-/** Último trozo de una ruta LOCAL de Windows o POSIX. */
+/** Last segment of a Windows or POSIX LOCAL path. */
 export function localBase(p: string): string {
   const s = p.replace(/[\\/]+$/, '');
   return s.slice(Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')) + 1);
 }
 
-// ---------- lista ----------
+// ---------- list ----------
 
 export type SortKey = 'name' | 'size' | 'mtime';
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-/** Carpetas primero (los enlaces a carpeta cuentan como carpeta); luego por la clave elegida. */
+/** Folders first (links to folders count as folders); then by the chosen key. */
 export function sortEntries(list: readonly Entry[], key: SortKey = 'name', desc = false): Entry[] {
   const k = desc ? -1 : 1;
   return [...list].sort((a, b) => {
@@ -118,7 +118,7 @@ export function fmtSize(n: number): string {
   return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, '')} ${u[i]}`;
 }
 
-/** `st_mode` → `drwxr-xr-x` (l para enlaces). */
+/** `st_mode` → `drwxr-xr-x` (l for links). */
 export function fmtPerm(mode: number): string {
   const type = (mode & 0o170000) === 0o040000 ? 'd' : (mode & 0o170000) === 0o120000 ? 'l' : '-';
   const r = (b: number, ch: string) => (mode & b ? ch : '-');
@@ -130,7 +130,7 @@ export function fmtPerm(mode: number): string {
   return s;
 }
 
-/** Fecha corta estable: `2026-11-07 14:05` (hora local). Este año sin año no: se ve siempre igual. */
+/** Stable short date: `2026-11-07 14:05` (local time). No dropping the year for this year: it always looks the same. */
 export function fmtDate(secs: number): string {
   if (!secs) return '';
   const d = new Date(secs * 1000);
@@ -138,7 +138,7 @@ export function fmtDate(secs: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** Error de Rust (con prefijo estable) → clave de traducción + detalle. */
+/** Rust error (with a stable prefix) → translation key + detail. */
 export function errorKey(err: string): { key: 'files.err.nofile' | 'files.err.denied' | 'files.err.hostkey' | 'files.err.auth' | 'files.err.net' | 'files.err.exists' | 'files.err.cancel' | 'files.err.other'; detail: string } {
   const e = String(err).replace(/^Error: /, '');
   const m = /^(E_[A-Z]+)(?::\s*(.*))?$/s.exec(e);
@@ -147,11 +147,11 @@ export function errorKey(err: string): { key: 'files.err.nofile' | 'files.err.de
   return { key: 'files.err.other', detail: e };
 }
 
-// ---------- choques al subir ----------
+// ---------- clashes on upload ----------
 
 export type Clash = 'overwrite' | 'skip' | 'rename';
 
-/** Qué nombre usar para cada archivo que se sube según la decisión. `null` = saltar. */
+/** Which name to use for each uploaded file according to the decision. `null` = skip. */
 export function resolveClash(name: string, exists: boolean, choice: Clash | null, taken: ReadonlySet<string>): { name: string; overwrite: boolean } | null {
   if (!exists) return { name, overwrite: false };
   if (choice === 'overwrite') return { name, overwrite: true };
@@ -159,7 +159,7 @@ export function resolveClash(name: string, exists: boolean, choice: Clash | null
   return null;
 }
 
-// ---------- cola de transferencias ----------
+// ---------- transfer queue ----------
 
 export type XState = 'queued' | 'run' | 'done' | 'error' | 'cancelled';
 
@@ -169,7 +169,7 @@ export interface Transfer {
   hostId: string;
   hostName: string;
   name: string;
-  /** Subida: ruta local + carpeta remota. Bajada: ruta remota (+ carpeta local opcional). */
+  /** Upload: local path + remote folder. Download: remote path (+ optional local folder). */
   local?: string;
   remoteDir?: string;
   remote?: string;
@@ -177,10 +177,10 @@ export interface Transfer {
   state: XState;
   done: number;
   total: number;
-  /** Bytes/s (media suave). */
+  /** Bytes/s (smoothed average). */
   speed: number;
   error?: string;
-  /** Bajada terminada: ruta local. */
+  /** Finished download: local path. */
   path?: string;
   at: number;
   lastAt: number;
@@ -198,7 +198,7 @@ export function newId(now = Date.now()): string {
 export const MAX_RUNNING = 3;
 export const MAX_KEPT = 50;
 
-/** Estado de la cola (puro: se muta en sitio y el llamador lo hace reactivo). */
+/** Queue state (pure: mutated in place and the caller makes it reactive). */
 export class Queue {
   items: Transfer[] = [];
 
@@ -211,7 +211,7 @@ export class Queue {
 
   get(id: string): Transfer | undefined { return this.items.find((x) => x.id === id); }
 
-  /** Las que hay que lanzar ya (respetando `MAX_RUNNING`); las marca como `run`. */
+  /** The ones to launch now (respecting `MAX_RUNNING`); marks them as `run`. */
   startable(now = Date.now()): Transfer[] {
     let running = this.items.filter((x) => x.state === 'run').length;
     const out: Transfer[] = [];
@@ -227,7 +227,7 @@ export class Queue {
   progress(m: ProgressMsg, now = Date.now()): Transfer | undefined {
     const x = this.get(m.id);
     if (!x || x.state === 'cancelled' && m.state === 'run') return x;
-    if (x.state === 'done' || x.state === 'error') return x; // ya acabada: avisos tardíos fuera
+    if (x.state === 'done' || x.state === 'error') return x; // already finished: late notices out
     x.total = m.total;
     const dt = (now - x.lastAt) / 1000;
     if (dt >= 0.25 && m.done >= x.lastDone) {
@@ -244,7 +244,7 @@ export class Queue {
     return x;
   }
 
-  /** Marca como cancelada (si estaba en cola, no llega a lanzarse). Devuelve si había que avisar a Rust. */
+  /** Marks as cancelled (if it was queued, it never gets launched). Returns whether Rust must be notified. */
   cancel(id: string): boolean {
     const x = this.get(id);
     if (!x) return false;
@@ -253,7 +253,7 @@ export class Queue {
     return false;
   }
 
-  /** Vuelve a poner en cola una fallida o cancelada (id nuevo: Rust no confunde avisos viejos). */
+  /** Queues a failed or cancelled one again (new id: Rust doesn't mix up old notices). */
   retry(id: string, now = Date.now()): Transfer | undefined {
     const x = this.get(id);
     if (!x || (x.state !== 'error' && x.state !== 'cancelled')) return undefined;
@@ -263,7 +263,7 @@ export class Queue {
 
   clearFinished(): void { this.items = this.items.filter((x) => x.state === 'queued' || x.state === 'run'); }
 
-  /** Resumen para la cabecera de la cola. */
+  /** Summary for the queue header. */
   summary(): { active: number; done: number; total: number; pct: number } {
     const act = this.items.filter((x) => x.state === 'run' || x.state === 'queued');
     const done = act.reduce((s, x) => s + x.done, 0), total = act.reduce((s, x) => s + x.total, 0);

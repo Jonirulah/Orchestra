@@ -23,7 +23,7 @@ interface Rig {
   live: Map<string, LiveLike>;
   restarts: string[];
   toasts: string[];
-  /** Vueltas confirmadas: [id, duración de la caída en ms]. */
+  /** Confirmed returns: [id, drop duration in ms]. */
   backs: [string, number][];
   pings: PingTarget[][];
   timeouts: number[];
@@ -69,13 +69,13 @@ function rig(opts: Partial<ConnSettings> = {}, ids = ['a']): Rig {
   return r;
 }
 
-/** Simula la caída: el panel pasa a 'exited' y el almacén avisa. */
+/** Simulates the drop: the pane goes to 'exited' and the store notifies. */
 async function drop(r: Rig, id: string, code: number | undefined = 255) {
   r.live.set(id, { ...r.live.get(id)!, state: 'exited' });
   await r.conn.onExit(id, code);
 }
 
-// ---------- reconexión ----------
+// ---------- reconnection ----------
 
 test('a dropped established session shows the bar, waits the first delay and restarts through the Restart path', async () => {
   const r = rig();
@@ -100,12 +100,12 @@ test('exit code 0 (the user typed exit) never reconnects', async () => {
 
 test('a session that never produced output (refused / unknown host / wrong password) does not loop', async () => {
   const r = rig();
-  r.live.set('a', { state: 'running', startedAt: Date.now() - 30_000 }); // 30 s esperando, sin salida
+  r.live.set('a', { state: 'running', startedAt: Date.now() - 30_000 }); // 30 s waiting, no output
   await drop(r, 'a');
   assert.equal(r.st.reconnecting.a, undefined);
   mock.timers.tick(120_000);
   assert.deepEqual(r.restarts, []);
-  // y uno que dio salida pero hace menos de 10 s
+  // and one that produced output but less than 10 s ago
   r.live.set('a', { state: 'running', startedAt: Date.now() - 12_000, firstOutputAt: Date.now() - 4_000 });
   await drop(r, 'a');
   assert.equal(r.st.reconnecting.a, undefined);
@@ -142,10 +142,10 @@ test('Cancel stops the attempts until the user restarts the pane; Restart clears
   assert.equal(r.st.reconnecting.a, undefined);
   mock.timers.tick(60_000);
   assert.deepEqual(r.restarts, []);
-  // otra caída del mismo panel (p. ej. el usuario lo relanzó por otra vía): sigue cancelado
+  // another drop of the same pane (e.g. the user relaunched it another way): still cancelled
   await drop(r, 'a');
   assert.equal(r.st.reconnecting.a, undefined);
-  // el usuario pulsa Restart: vuelve a valer
+  // the user presses Restart: it counts again
   r.conn.userRestarted('a');
   r.live.set('a', { state: 'running', startedAt: Date.now() - 600_000, firstOutputAt: Date.now() - 590_000 });
   await drop(r, 'a');
@@ -181,7 +181,7 @@ test('parked, hidden (other workspace) and shutting-down panes are not reconnect
   assert.equal(r.st.reconnecting.a, undefined);
   const r2 = rig();
   await drop(r2, 'a');
-  r2.panes.get('a')!.visible = false; // lo aparcan durante la cuenta atrás
+  r2.panes.get('a')!.visible = false; // parked during the countdown
   mock.timers.tick(2000);
   assert.deepEqual(r2.restarts, []);
   const r3 = rig();
@@ -205,7 +205,7 @@ test('the 8 attempts follow the default backoff, then it gives up with a toast a
     assert.equal(v.attempt, i + 1);
     waits.push(v.delaySec);
     mock.timers.tick(v.delaySec * 1000);
-    // el reintento falla enseguida (sin salida): la red sigue caída
+    // the retry fails right away (no output): the network is still down
     r.live.set('a', { state: 'exited', startedAt: Date.now() });
     await r.conn.onExit('a', 255);
   }
@@ -255,12 +255,12 @@ test("'only 255' ignores other non-zero codes", async () => {
 test('a reconnect that stays up resets the counter; the next drop starts again at attempt 1', async () => {
   const r = rig();
   await drop(r, 'a');
-  mock.timers.tick(2000); // intento 1
+  mock.timers.tick(2000); // attempt 1
   r.live.set('a', { state: 'exited', startedAt: Date.now() });
-  await r.conn.onExit('a', 255); // falla: intento 2
+  await r.conn.onExit('a', 255); // fails: attempt 2
   assert.equal(r.st.reconnecting.a.attempt, 2);
   mock.timers.tick(4000);
-  // este sí conecta y dura 5 min
+  // this one does connect and lasts 5 min
   r.live.set('a', { state: 'running', startedAt: Date.now(), firstOutputAt: Date.now() });
   mock.timers.tick(300_000);
   await drop(r, 'a');
@@ -292,7 +292,7 @@ test('the user restarting while the decision is pending leaves nothing behind', 
   const r = rig();
   r.live.set('a', { ...r.live.get('a')!, state: 'exited' });
   const p = r.conn.onExit('a', 255);
-  r.conn.userRestarted('a'); // antes de que acabe el await
+  r.conn.userRestarted('a'); // before the await finishes
   r.live.set('a', { state: 'starting', startedAt: Date.now() });
   await p;
   assert.equal(r.st.reconnecting.a, undefined);
@@ -300,11 +300,11 @@ test('the user restarting while the decision is pending leaves nothing behind', 
   assert.deepEqual(r.restarts, []);
 });
 
-// ---------- latencia ----------
+// ---------- latency ----------
 
 test('tick: ONE call for all measurable panes, same address once, ring of samples, level view', async () => {
   const r = rig({}, ['a', 'b']);
-  // b apunta al mismo host que a
+  // b points at the same host as a
   r.panes.get('b')!.pane = mkPane('b', { ref: 'h-a' });
   await r.conn.tick();
   assert.equal(r.pings.length, 1);
@@ -427,21 +427,21 @@ test('overlapping ticks are skipped while one is in flight', async () => {
   assert.equal(r.st.latency.a.length, 1);
 });
 
-// ---------- aspecto de la caída (velo, separador, franja roja) ----------
+// ---------- look of the drop (veil, separator, red strip) ----------
 
 test('down: from the first drop until the retry stays alive CONFIRM_MS; then the separator gets the downtime', async () => {
   const r = rig();
   await drop(r, 'a');
   assert.ok(r.st.down.a, 'down while counting down');
   const since = r.st.down.a.since;
-  mock.timers.tick(2000); // intento 1: falla rápido escribiendo una línea
+  mock.timers.tick(2000); // attempt 1: fails quickly writing a line
   r.conn.outputSeen('a');
   r.live.set('a', { state: 'exited', startedAt: Date.now(), firstOutputAt: Date.now() });
   await r.conn.onExit('a', 255);
   mock.timers.tick(CONFIRM_MS);
   assert.deepEqual(r.backs, [], 'a retry that printed an error and exited is not a reconnection');
   assert.equal(r.st.down.a.since, since, 'the streak keeps its start');
-  mock.timers.tick(4000); // intento 2: conecta
+  mock.timers.tick(4000); // attempt 2: connects
   r.live.set('a', { state: 'running', startedAt: Date.now(), firstOutputAt: Date.now() });
   r.conn.outputSeen('a');
   assert.ok(r.st.down.a, 'still down until confirmed');
@@ -504,7 +504,7 @@ test('hidden while counting down: says why instead of going quiet; Cancel and cl
   c.conn.cancel('a');
   assert.equal(c.st.down.a, undefined);
   assert.equal(c.st.gaveUp.a, undefined);
-  await drop(c, 'a'); // cancelado: no reintenta ni marca nada
+  await drop(c, 'a'); // cancelled: doesn't retry or mark anything
   assert.equal(c.st.gaveUp.a, undefined);
   const x = rig();
   await drop(x, 'a');
