@@ -52,11 +52,22 @@ carpeta→folder, sesion_id→session_id, esfuerzo→effort, max_kchars→max_kc
    ["default (5-hour quota at 0% …)"]. Ojo: cuenta2 solo tiene modelos Hydrogen (neon da «invalid model selection»):
    por eso «modelo no disponible» también rota.
 
+6. Rust src-tauri/src/second_opinion.rs (+ _tests.rs): extrae el bundle a <datos>/addons, detecta node/agy/codex en el
+   PATH, cuentas de agente (Claude/Codex/opencode por el gestor MCP; agy Default + ~/.antigravity-* + manuales),
+   registra/quita solo la entrada con SECOND_OPINION_DATA_DIR (consejo y ajenas intactas), agy por `agy mcp add/remove`,
+   cuota `agy usage` ≤1/min salvo forzado, `agy models`. `cargo test --bin orchestra second_opinion` 10/10. Commit ceb987e.
+7. Lógica TS src/lib/secondopinion.ts + test (8/8; plantado canActivate=true → fail 1). Tarjeta
+   components/SettingsAddons.svelte, pestaña «Addons» en Ajustes, locales en/es addons.ts. i18n:check OK,
+   svelte-check 0/0.
+8. agy real en cuenta2: `agy mcp add --env … second-opinion -- node <script>` → mcp_config.json con la entrada;
+   `agy mcp list` = «second-opinion stdio enabled» (agy no tiene estado «connected»: comprobado arrancando la entrada
+   escrita con scripts/second-opinion-entrada.mjs → «CONECTA second-opinion tools=ask,ask_panel», dry_run «sin
+   transcripción (Antigravity…)»). Quitar con una ajena «otro-ajeno» puesta: solo se fue second-opinion.
+   Usar el addon DESDE un agente agy no se probó: pedía --dangerously-skip-permissions y el clasificador lo denegó.
+
 ## Pendiente
-- Rust second_opinion.rs (escrito, sin compilar ni registrar en main.rs) + existing_def en write.rs + tests Rust.
-- UI SettingsAddons + locales addons.ts + lib TS con validación de config y tests.
 - e2e en exe aislado (USERPROFILE/HOME = E:\_cache\consejo-pruebas, ignoredDirs, temas apagados, mtimes antes/después).
-- agy: registrar en cuenta2 (agy mcp add) y `agy mcp list`. Codex: no instalado → registro real imposible, apuntar.
+- Codex: no instalado → registro real y llamadas imposibles, apuntar.
 - CHANGELOG, USER_GUIDE, baterías, exe dev.
 
 ## Fase 2 (no ahora)
@@ -64,4 +75,7 @@ Rotar entre cuentas de Antigravity de Orchestra según `agy usage --json` (USERP
 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1) cuando una tenga la cuota de 5 h agotada; necesita la rama antigravity fusionada.
 
 ## Archivos tocados
-(ninguno)
+addons/second-opinion/*, scripts/{build-second-opinion,second-opinion-*}.mjs, scripts/fixtures/second-opinion/,
+src-tauri/addons/second-opinion.mjs, src-tauri/src/{second_opinion,second_opinion_tests}.rs, main.rs, mcp_manager/write.rs
+(existing_def), src/lib/secondopinion*.ts, src/components/SettingsAddons.svelte, SettingsDialog.svelte,
+locales/{en,es}/{addons,index,settingsDialog}.ts, package.json + lock.

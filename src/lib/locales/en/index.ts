@@ -40,6 +40,7 @@ import attention from './attention.ts';
 import files from './files.ts';
 import ports from './ports.ts';
 import consumo from './consumo.ts';
+import addons from './addons.ts';
 
 export const en = {
   ...app,
@@ -83,4 +84,5 @@ export const en = {
   ...files,
   ...ports,
   ...consumo,
+  ...addons,
 };
