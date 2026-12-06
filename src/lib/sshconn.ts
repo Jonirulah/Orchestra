@@ -1,6 +1,6 @@
-// Lo que pasa alrededor de una sesión SSH: la insignia de latencia y la reconexión automática.
-// TS plano (sin runas ni Tauri): el almacén le pasa contenedores reactivos y un «contexto» con lo que necesita;
-// así se prueba con node --test, con temporizadores falsos. Las decisiones puras están en latency.ts y reconnect.ts.
+// What happens around an SSH session: the latency badge and automatic reconnection.
+// Plain TS (no runes or Tauri): the store passes it reactive containers and a "context" with what it needs;
+// so it can be tested with node --test, with fake timers. The pure decisions live in latency.ts and reconnect.ts.
 import { dedupeTargets, latencyOptsOf, latencyTarget, levelOf, pushSample, statsOf, targetId } from './latency.ts';
 import type { CfgEntry, Level, PingTarget, Sample, Stats } from './latency.ts';
 import { decide, isAuthFailure, reconnectOptsOf } from './reconnect.ts';
@@ -9,7 +9,7 @@ import type { DownView, GaveUpView } from './sshdrop.ts';
 import type { ReconnectCodes } from './reconnect.ts';
 import type { Host, Pane } from './model.ts';
 
-/** Los ajustes que usa (un subconjunto de Settings). */
+/** The settings it uses (a subset of Settings). */
 export interface ConnSettings {
   sshAutoReconnect: boolean; sshReconnectMaxAttempts: number; sshReconnectFirstDelaySec: number; sshReconnectFactor: number;
   sshReconnectMaxDelaySec: number; sshReconnectMinUpSec: number; sshReconnectCodes: ReconnectCodes; sshReconnectFlash: boolean;
@@ -23,49 +23,49 @@ export interface ConnCtx {
   settings(): ConnSettings;
   hosts(): Host[];
   sshConfig(): CfgEntry[];
-  /** El panel, y si se ve (espacio de trabajo activo y no aparcado). undefined = ya no existe. */
+  /** The pane, and whether it is visible (active workspace and not parked). undefined = it no longer exists. */
   pane(id: string): { pane: Pane; visible: boolean } | undefined;
-  /** Los paneles que se ven ahora. */
+  /** The panes visible now. */
   visiblePanes(): Pane[];
   live(id: string): LiveLike | undefined;
-  /** El MISMO camino que el botón «Restart» (huella, bóveda, refreshSshSpec). `attempt` = intento automático (para el rótulo del terminal). */
+  /** The SAME path as the "Restart" button (fingerprint, vault, refreshSshSpec). `attempt` = automatic attempt (for the terminal caption). */
   restart(id: string, attempt?: number): void;
-  /** Se confirmó la vuelta tras una caída (para escribir el separador en el terminal). */
+  /** The return after a drop was confirmed (to write the separator in the terminal). */
   reconnected?(id: string, at: number, downMs: number): void;
   toast(msg: string): void;
-  /** Texto de las últimas líneas del terminal (cómo terminó ssh). */
+  /** Text of the terminal's last lines (how ssh ended). */
   tailText(id: string): Promise<string>;
   ping(targets: PingTarget[], timeoutSec: number): Promise<PingRes[]>;
   pageVisible(): boolean;
   now(): number;
-  /** Textos (i18n) que necesita para avisar. */
+  /** Texts (i18n) it needs for notices. */
   gaveUpText(name: string, n: number): string;
 }
 
 export interface ReconnectView {
-  /** Se está decidiendo (unos milisegundos): no se enseña ninguna barra. */
+  /** Being decided (a few milliseconds): no bar is shown. */
   pending?: boolean;
   attempt: number;
-  /** 0 = sin límite. */
+  /** 0 = no limit. */
   max: number;
   delaySec: number;
-  /** Cuándo se lanza el intento (ms). */
+  /** When the attempt is launched (ms). */
   at: number;
 }
 
 export interface ConnState {
   latency: Record<string, Sample[]>;
   reconnecting: Record<string, ReconnectView>;
-  /** Cabecera destellando tras reconectar (id → instante). */
+  /** Header flashing after reconnecting (id → instant). */
   flash: Record<string, number>;
-  /** Racha de caída en curso (desde la primera caída hasta confirmar la vuelta o rendirse). */
+  /** Drop streak in progress (from the first drop until the return is confirmed or it gives up). */
   down: Record<string, DownView>;
-  /** Se rindió: motivo legible para la franja roja (hasta que el usuario reinicie o cierre). */
+  /** Gave up: readable reason for the red strip (until the user restarts or closes). */
   gaveUp: Record<string, GaveUpView>;
 }
 
-/** Tras la primera salida de un reintento, cuánto tiene que seguir vivo el proceso para darlo por reconectado (ms):
- *  un fallo de red también escribe una línea («Connection timed out») y sale enseguida. */
+/** After the first output of a retry, how long the process must stay alive to count as reconnected (ms):
+ *  a network failure also writes a line ("Connection timed out") and exits right away. */
 export const CONFIRM_MS = 1500;
 
 export type BadgeView =
@@ -93,15 +93,15 @@ export class SshConn {
     this.st = st;
   }
 
-  // ---------- reconexión ----------
+  // ---------- reconnection ----------
 
-  /** Un proceso del panel terminó. Decide en unos milisegundos (hay que esperar a que xterm pinte el final de la salida). */
+  /** A pane process ended. Decides within a few milliseconds (it has to wait for xterm to paint the end of the output). */
   async onExit(id: string, code: number | undefined): Promise<void> {
     const found = this.ctx.pane(id);
     if (!found || found.pane.kind !== 'ssh') return;
     delete this.st.latency[id];
     const s = this.ctx.settings();
-    // Las salidas «seguras» no esperan ni parpadean.
+    // "Safe" exits don't wait or flash.
     if (!s.sshAutoReconnect || code === undefined || code === 0) { this.streak.delete(id); delete this.st.down[id]; return; }
     this.clearTimer(id);
     this.st.reconnecting[id] = { pending: true, attempt: 0, max: 0, delaySec: 0, at: 0 };
@@ -109,20 +109,20 @@ export class SshConn {
     const now = this.ctx.now();
     const again = this.ctx.pane(id);
     const live = this.ctx.live(id);
-    // El usuario lo reinició o cerró mientras tanto: nada que hacer (su acción ya limpió el estado).
+    // The user restarted or closed it meanwhile: nothing to do (their action already cleared the state).
     if (!again || live?.state !== 'exited' || !this.st.reconnecting[id]?.pending) { delete this.st.reconnecting[id]; return; }
     const o = reconnectOptsOf(s);
     const firstOut = live.firstOutputAt;
     const d = decide({
       kind: again.pane.kind, code, upSec: firstOut ? Math.max(0, (now - firstOut) / 1000) : 0,
-      // Cancelado, aparcado, en otro espacio de trabajo o cerrando la aplicación: igual que si lo hubiera parado el usuario.
+      // Cancelled, parked, in another workspace or the app is closing: same as if the user had stopped it.
       userInitiated: this.stopped.has(id) || !again.visible || this.shutting,
       enabled: s.sshAutoReconnect, attempt: this.streak.get(id) ?? 0, authFailed: isAuthFailure(tail),
     }, o);
     if (!d.reconnect) {
       delete this.st.reconnecting[id];
       const down = this.st.down[id];
-      // Se rinde una racha de caída (o se agotan los intentos): franja roja con el motivo. Un fallo al arrancar no es una caída.
+      // A drop streak gives up (or attempts run out): red strip with the reason. A failure at startup isn't a drop.
       if ((down || d.reason === 'max-attempts') && !this.shutting) {
         const why = d.reason === 'user' ? 'paused' : d.reason;
         this.st.gaveUp[id] = { cause: dropCause(tail, why), attempt: Math.max(1, d.attempt), at: now, since: down?.since ?? now };
@@ -138,14 +138,14 @@ export class SshConn {
     this.timers.set(id, setTimeout(() => this.fire(id), d.delaySec * 1000));
   }
 
-  /** «Reconnect now»: salta la espera (cuenta como el intento que ya estaba anunciado). */
+  /** "Reconnect now": skips the wait (counts as the attempt already announced). */
   reconnectNow(id: string): void {
     if (!this.st.reconnecting[id] || this.st.reconnecting[id].pending) return;
     this.clearTimer(id);
     this.fire(id);
   }
 
-  /** «Cancel»: no se reintenta más en este panel hasta que el usuario lo reinicie. */
+  /** "Cancel": no more retries in this pane until the user restarts it. */
   cancel(id: string): void {
     this.clearTimer(id);
     delete this.st.reconnecting[id];
@@ -154,14 +154,14 @@ export class SshConn {
     this.stopped.add(id);
   }
 
-  /** El usuario reinicia el panel (botón Restart): se olvida todo, también el «Cancel». */
+  /** The user restarts the pane (Restart button): everything is forgotten, including the "Cancel". */
   userRestarted(id: string): void {
     this.forget(id);
     this.stopped.delete(id);
     delete this.st.latency[id];
   }
 
-  /** El panel se cierra (o su espacio de trabajo): sin estado ni temporizadores. */
+  /** The pane closes (or its workspace): no state or timers. */
   closed(id: string): void {
     this.forget(id);
     this.stopped.delete(id);
@@ -197,10 +197,10 @@ export class SshConn {
     this.timers.delete(id);
     delete this.st.reconnecting[id];
     const found = this.ctx.pane(id);
-    // Si mientras esperaba lo han parado, cambiado de sitio o la aplicación se cierra, no se lanza.
+    // If it was stopped, moved or the app is closing while waiting, it isn't launched.
     if (!found || !found.visible || this.shutting || this.stopped.has(id) || this.ctx.live(id)?.state !== 'exited') {
       const down = this.st.down[id];
-      // Oculto mientras esperaba (otra pestaña o segundo plano): no se lanza, pero se dice por qué en lugar de quedarse mudo.
+      // Hidden while waiting (another tab or the background): not launched, but the reason is given instead of staying silent.
       if (down && found && !this.shutting && !this.stopped.has(id) && this.ctx.live(id)?.state === 'exited') {
         this.st.gaveUp[id] = { cause: 'paused', attempt: this.streak.get(id) ?? 1, at: this.ctx.now(), since: down.since };
       }
@@ -212,8 +212,8 @@ export class SshConn {
   }
 
   /**
-   * Llegó la primera salida del proceso. Si era un reintento, se confirma la vuelta cuando el proceso sigue vivo
-   * CONFIRM_MS después (un fallo de red también escribe algo y sale): separador en el terminal, fin del velo y destello.
+   * The process's first output arrived. If it was a retry, the return is confirmed when the process is still alive
+   * CONFIRM_MS later (a network failure also writes something and exits): separator in the terminal, end of the veil and flash.
    */
   outputSeen(id: string): void {
     if (!this.streak.get(id) || !this.st.down[id]) return;
@@ -232,9 +232,9 @@ export class SshConn {
     }, CONFIRM_MS));
   }
 
-  // ---------- latencia ----------
+  // ---------- latency ----------
 
-  /** Enciende o apaga el sondeo según los ajustes (llamar al arrancar y cuando cambien `latencyBadge` / `latencyIntervalSec`). */
+  /** Turns polling on or off according to the settings (call at startup and when `latencyBadge` / `latencyIntervalSec` change). */
   arm(): void {
     this.disarm();
     const s = this.ctx.settings();
@@ -248,13 +248,13 @@ export class SshConn {
     this.tickTimer = undefined;
   }
 
-  /** Una pasada: UNA llamada para todos los paneles medibles (direcciones sin repetir). Nunca lanza. */
+  /** One pass: ONE call for all measurable panes (unique addresses). Never throws. */
   async tick(): Promise<void> {
     const s = this.ctx.settings();
     if (!s.latencyBadge || !this.ctx.pageVisible() || this.busy || this.shutting) return;
     const hosts = this.ctx.hosts();
     const cfg = this.ctx.sshConfig();
-    const byAddr = new Map<string, string[]>(); // «host:puerto» -> ids de panel
+    const byAddr = new Map<string, string[]>(); // "host:port" -> pane ids
     const wanted: { host: string; port: number }[] = [];
     for (const p of this.ctx.visiblePanes()) {
       if (this.ctx.live(p.id)?.state !== 'running') continue;
@@ -273,20 +273,20 @@ export class SshConn {
       const cap = s.latencySamples;
       for (const r of res) {
         for (const id of byAddr.get(r.id) ?? []) {
-          // Si entre medias el panel dejó de estar en marcha, la muestra se descarta (no pinta una insignia sobre «—»).
+          // If the pane stopped running in the meantime, the sample is discarded (it doesn't paint a badge over "—").
           if (this.ctx.live(id)?.state !== 'running') continue;
           this.st.latency[id] = pushSample(this.st.latency[id] ?? [], r.error ? null : r.ms, cap);
         }
       }
-    } catch { /* sin medición: la insignia se queda como estaba */ } finally {
+    } catch { /* no measurement: the badge stays as it was */ } finally {
       this.busy = false;
     }
   }
 
-  /** Cuántas pasadas con red ha hecho (para las pruebas y la medida de cadencia). */
+  /** How many network passes it has made (for the tests and the cadence measurement). */
   get ticks(): number { return this.tickN; }
 
-  /** Lo que enseña la insignia de un panel. */
+  /** What a pane's badge shows. */
   view(pane: Pane): BadgeView {
     const s = this.ctx.settings();
     if (pane.kind !== 'ssh' || !s.latencyBadge) return { mode: 'none' };

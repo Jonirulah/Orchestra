@@ -1,6 +1,6 @@
-// Formulario y vista previa del gestor de MCP (añadir / aplicar a / quitar de / igualar). Módulo puro.
-// La interfaz nunca recibe valores secretos de las cuentas: el formulario solo lleva lo que escribe o pega el usuario,
-// y «Aplicar a…» / «Igualar a esta» mandan a Rust una referencia a la cuenta origen.
+// Form and preview of the MCP manager (add / apply to / remove from / match). Pure module.
+// The UI never receives secret values from the accounts: the form only carries what the user types or pastes,
+// and "Apply to…" / "Match this one" send Rust a reference to the source account.
 import type { McpAccount, McpChange, McpDef, McpDefInput, McpPlanStep, McpStepResult } from './backend.ts';
 import type { McpDraft, McpKv } from './mcppaste.ts';
 import type { McpRow, McpRowLike } from './mcpmatrix.ts';
@@ -10,13 +10,13 @@ export interface McpForm {
   name: string;
   transport: 'stdio' | 'http' | 'sse';
   command: string;
-  /** Un argumento por línea (sin comillas: lo que hay en la línea es el argumento). */
+  /** One argument per line (no quotes: what's on the line is the argument). */
   argsText: string;
   url: string;
   env: McpKv[];
   headers: McpKv[];
   bearerEnvVar: string;
-  /** Ámbito (Claude): `user` en toda la cuenta; `local` y `project` en una carpeta (`project`). Codex y opencode: solo global. */
+  /** Scope (Claude): `user` for the whole account; `local` and `project` in a folder (`project`). Codex and opencode: global only. */
   scope: 'user' | 'local' | 'project';
   project: string;
 }
@@ -35,11 +35,11 @@ export function formFromDraft(d: McpDraft): McpForm {
 
 export const formArgs = (f: McpForm) => f.argsText.split(/\r?\n/).filter((l) => l.trim() !== '');
 
-/** Claves i18n `settings.mcp.servers.form.err.*` de lo que falta o está mal. Vacío = se puede pedir la vista previa. */
+/** i18n keys `settings.mcp.servers.form.err.*` for what is missing or wrong. Empty = the preview can be requested. */
 export type McpFormError = 'name' | 'command' | 'url' | 'envKey' | 'headerKey' | 'bearer' | 'project' | 'targets' | 'placeholder';
 
-/** ¿Es el marcador de ejemplo de un README y no un valor de verdad? (YOUR_KEY, <token>, xxx…, sk-..., changeme…)
- *  Las referencias a variables (`${TOKEN}`, `{env:TOKEN}`) NO lo son: las resuelve la herramienta. */
+/** Is it a README example placeholder and not a real value? (YOUR_KEY, <token>, xxx…, sk-..., changeme…)
+ *  Variable references (`${TOKEN}`, `{env:TOKEN}`) are NOT: the tool resolves them. */
 export function isReadmePlaceholder(value: string): boolean {
   const v = value.trim();
   if (!v || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$|^\{env:[A-Za-z_][A-Za-z0-9_]*\}$/.test(v)) return false;
@@ -53,7 +53,7 @@ export function isReadmePlaceholder(value: string): boolean {
     /^(changeme|change[-_]me|replace[-_]?me|placeholder|todo|tbd|insert[-_ ].*|paste[-_ ].*|(api[-_]?)?(key|token)[-_]?here|here)$/i,
   ].some((r) => r.test(v));
 }
-/** Valores del formulario que son el marcador del README (env, cabeceras, argumentos y la query de la URL). */
+/** Form values that are the README placeholder (env, headers, arguments and the URL query). */
 export function placeholderFields(f: McpForm): { env: number[]; headers: number[]; args: boolean; url: boolean } {
   const env = f.env.flatMap((e, i) => (isReadmePlaceholder(e.value) ? [i] : []));
   const headers = f.headers.flatMap((h, i) => (isReadmePlaceholder(h.value.replace(/^Bearer\s+/i, '')) ? [i] : []));
@@ -79,13 +79,13 @@ export function validateForm(f: McpForm, targets: string[]): McpFormError[] {
   return out;
 }
 
-/** Errores que se enseñan: ninguno al abrir; el de un campo cuando el usuario sale de él (`touched`); todos al pulsar
- *  «Vista previa» (`tried`). Un formulario recién abierto nunca nace en rojo. */
+/** Errors that are shown: none on open; a field's one when the user leaves it (`touched`); all of them when pressing
+ *  "Preview" (`tried`). A freshly opened form is never born red. */
 export function shownErrors(errors: McpFormError[], touched: Partial<Record<McpFormError, boolean>>, tried: boolean): McpFormError[] {
   return tried ? [...errors] : errors.filter((e) => touched[e]);
 }
 
-/** Formulario → lo que espera Rust. Las filas vacías se descartan; lo que no aplica al transporte, también. */
+/** Form → what Rust expects. Empty rows are dropped; whatever doesn't apply to the transport too. */
 export function formToDef(f: McpForm): McpDefInput {
   const rows = (v: McpKv[]) => v.filter((x) => x.key.trim()).map((x) => ({ key: x.key.trim(), value: x.value }));
   const stdio = f.transport === 'stdio';
@@ -103,13 +103,13 @@ export function formToDef(f: McpForm): McpDefInput {
   };
 }
 
-/** Cuentas en las que Orchestra puede escribir (todas las que se listan: Claude/Codex por cuenta, opencode global). */
+/** Accounts Orchestra can write to (all the listed ones: Claude/Codex per account, opencode global). */
 export const writableAccounts = (accounts: McpAccount[]) => accounts.filter((a) => !a.error || a.provider !== 'codex');
 
-/** Ámbitos que Orchestra edita: user (Claude/Codex) y global (opencode). */
+/** Scopes Orchestra edits: user (Claude/Codex) and global (opencode). */
 export const editableScope = (d: McpDef) => d.scope === 'user' || d.scope === 'global';
 
-/** Origen de una fila para copiarla: la primera cuenta que la tiene en un ámbito editable (o cualquiera no gestionada). */
+/** Source of a row for copying it: the first account that has it in an editable scope (or any unmanaged one). */
 export function rowSource(row: McpRowLike, accounts: McpAccount[]): { accountId: string; def: McpDef } | null {
   for (const editable of [true, false]) {
     for (const a of accounts) {
@@ -120,17 +120,17 @@ export function rowSource(row: McpRowLike, accounts: McpAccount[]): { accountId:
   return null;
 }
 
-/** «Aplicar a…»: cuentas que aún no tienen este nombre en su ámbito editable. */
+/** "Apply to…": accounts that don't have this name in their editable scope yet. */
 export function copyTargets(row: McpRowLike, rows: McpRow[], accounts: McpAccount[]): string[] {
   return accounts.filter((a) => !rows.some((r) => r.name === row.name && r.cells[a.id]?.some(editableScope))).map((a) => a.id);
 }
 
-/** «Quitar de…»: cuentas que tienen esta variante en un ámbito editable. */
+/** "Remove from…": accounts that have this variant in an editable scope. */
 export function removeTargets(row: McpRowLike, accounts: McpAccount[]): string[] {
   return accounts.filter((a) => row.cells[a.id]?.some(editableScope)).map((a) => a.id);
 }
 
-/** «Igualar las demás a esta variante»: cuentas con el mismo nombre pero otra variante (en ámbito editable). */
+/** "Match the others to this variant": accounts with the same name but another variant (in an editable scope). */
 export function equalizeTargets(row: McpRowLike, rows: McpRow[], accounts: McpAccount[]): string[] {
   return accounts
     .filter((a) => !row.cells[a.id]?.some(editableScope) && rows.some((r) => r.name === row.name && r.cells[a.id]?.some(editableScope)))
@@ -153,10 +153,10 @@ export function planSummary(steps: McpPlanStep[]): PlanSummary {
   }
   return s;
 }
-/** Solo se puede aplicar si hay algo que hacer. Las cuentas bloqueadas se saltan (no se aplica nada a medias en ellas). */
+/** It can only be applied if there is something to do. Blocked accounts are skipped (nothing is half-applied in them). */
 export const canApply = (steps: McpPlanStep[]) => planSummary(steps).apply > 0;
 
-/** Resumen del resultado: cuántas cuentas quedaron bien y cuáles fallaron. */
+/** Result summary: how many accounts ended up fine and which ones failed. */
 export function resultSummary(results: McpStepResult[]): { ok: number; failed: number; skipped: number } {
   return {
     ok: results.filter((r) => r.status === 'ok').length,
@@ -165,7 +165,7 @@ export function resultSummary(results: McpStepResult[]): { ok: number; failed: n
   };
 }
 
-/** Tras aplicar y volver a listar: ¿aparece (o ya no) el MCP en cada cuenta tocada? */
+/** After applying and listing again: does the MCP appear (or no longer appear) in each touched account? */
 export function relistCheck(change: McpChange, results: McpStepResult[], accounts: McpAccount[]): Record<string, boolean> {
   const name = change.kind === 'add' ? change.def.name.trim() : change.kind === 'copy' ? change.from.name : change.name;
   const out: Record<string, boolean> = {};
@@ -178,26 +178,26 @@ export function relistCheck(change: McpChange, results: McpStepResult[], account
   return out;
 }
 
-// ---------- vista previa fiel: una línea por cuenta, también las que no cambian ----------
+// ---------- faithful preview: one line per account, including the ones that don't change ----------
 
-/** Qué le pasa a cada cuenta: sin cambios / sustituye X → Y / añade / quita (ámbito, fichero) / no se puede / se salta. */
+/** What happens to each account: no changes / replaces X → Y / adds / removes (scope, file) / can't / skipped. */
 export type PreviewKind = 'same' | 'replace' | 'add' | 'remove' | 'blocked' | 'skip';
 export interface PreviewEntry {
   accountId: string;
   kind: PreviewKind;
-  /** `replace`: letras de las versiones que se van (vacío si la fila no tiene versiones). */
+  /** `replace`: letters of the versions that go away (empty if the row has no versions). */
   from: string[];
-  /** Versión que queda (letra) o null si la fila no tiene versiones. */
+  /** Version that stays (letter) or null if the row has no versions. */
   to: string | null;
-  /** Ámbito que se toca (o el que ya tiene la versión, en `same`). */
+  /** Scope that is touched (or the one that already has the version, in `same`). */
   scope: McpDef['scope'] | null;
   file: string;
-  /** Mismo nombre en otros ámbitos (local / proyecto) de esa cuenta: no se tocan y se quedan. */
+  /** Same name in other scopes (local / project) of that account: not touched, they stay. */
   keeps: McpDef[];
-  /** `blocked` / `skip`: el motivo de Rust (sin traducir). */
+  /** `blocked` / `skip`: Rust's reason (untranslated). */
   reason: string | null;
   lines: string[];
-  /** La cuenta no estaba en la petición: se lista para que se vea que no cambia. */
+  /** The account wasn't in the request: listed so it can be seen that it doesn't change. */
   untouched: boolean;
 }
 
@@ -208,8 +208,8 @@ const letterOf = (rows: McpRow[], name: string, fp: string | null): string | nul
   return r.variants.find((v) => v.fingerprint === fp)?.letter ?? null;
 };
 
-/** Vista previa de un cambio: los pasos de Rust traducidos a una entrada por cuenta. En «Igualar» (copy + replace) se
- *  añaden las cuentas que YA tienen esa versión como «sin cambios», para que la vista previa cuadre con la tabla. */
+/** Preview of a change: Rust's steps translated to one entry per account. In "Match" (copy + replace) the accounts
+ *  that ALREADY have that version are added as "no changes", so the preview matches the table. */
 export function previewEntries(change: McpChange, steps: McpPlanStep[], accounts: McpAccount[], rows: McpRow[], variant?: McpRowLike): PreviewEntry[] {
   const name = nameOf(change);
   const fp = variant?.def.fingerprint ?? null;
@@ -241,8 +241,8 @@ export function previewEntries(change: McpChange, steps: McpPlanStep[], accounts
   return out.sort((a, b) => order.indexOf(a.accountId) - order.indexOf(b.accountId));
 }
 
-/** Una línea de la vista previa partida para enseñarla entera: el JSON (argumento de `add-json` o valor de opencode)
- *  va formateado en varias líneas; el resto, tal cual. */
+/** A preview line split to show it whole: the JSON (argument of `add-json` or opencode value)
+ *  is formatted over several lines; the rest, as is. */
 export function formatPlanLine(line: string): { head: string; json: string | null; tail: string } {
   const quoted = line.match(/^(.*? )'(\{.*\})'( .*)?$/s);
   const assigned = !quoted ? line.match(/^(.*? = )(\{.*\})$/s) : null;
@@ -250,27 +250,27 @@ export function formatPlanLine(line: string): { head: string; json: string | nul
   if (m) {
     try {
       return { head: m[1] + (quoted ? "'" : ''), json: JSON.stringify(JSON.parse(m[2]), null, 2), tail: (quoted ? "'" : '') + (m[3] ?? '') };
-    } catch { /* no es JSON: tal cual */ }
+    } catch { /* not JSON: as is */ }
   }
   return { head: line, json: null, tail: '' };
 }
 
-// ---------- lo que sigue activo tras Quitar / Igualar: copias en el ámbito local o de proyecto ----------
+// ---------- what stays active after Remove / Match: copies in the local or project scope ----------
 
-/** Copia del mismo MCP en un ámbito que Orchestra no toca por defecto (local o proyecto) y que gana a la de usuario en
- *  su carpeta: tras el cambio, esa cuenta SEGUIRÁ usando esa versión ahí. */
+/** Copy of the same MCP in a scope Orchestra doesn't touch by default (local or project) that wins over the user one in
+ *  its folder: after the change, that account WILL KEEP using that version there. */
 export interface Linger {
   accountId: string;
-  /** Letra de la versión que se queda (null si la fila no tiene versiones). */
+  /** Letter of the version that stays (null if the row has no versions). */
   letter: string | null;
   scope: 'local' | 'project';
   path: string;
-  /** Se puede incluir en el cambio (`includeLocal`): Claude, ámbito local. El de proyecto es el `.mcp.json` del repositorio. */
+  /** Can be included in the change (`includeLocal`): Claude, local scope. The project one is the repository's `.mcp.json`. */
   removable: boolean;
 }
 
-/** Copias local/proyecto activas que quedarían tras un Quitar (todas las de las cuentas destino) o un Igualar (las de
- *  OTRA versión, en cualquier cuenta con ese MCP). `includeLocal`: las del ámbito local se quitan con el cambio. */
+/** Active local/project copies that would remain after a Remove (all those of the target accounts) or a Match (those of
+ *  ANOTHER version, in any account with that MCP). `includeLocal`: the local-scope ones are removed with the change. */
 export function lingering(change: McpChange, accounts: McpAccount[], rows: McpRow[], variant?: McpRowLike, includeLocal = false): Linger[] {
   if (change.kind === 'add' || (change.kind === 'copy' && !change.replace)) return [];
   const name = nameOf(change);
@@ -281,7 +281,7 @@ export function lingering(change: McpChange, accounts: McpAccount[], rows: McpRo
     if (!ids.includes(a.id)) continue;
     for (const d of a.servers) {
       if (d.name !== name || (d.scope !== 'local' && d.scope !== 'project') || !isActive(d)) continue;
-      if (fp && d.fingerprint === fp) continue; // ya es la versión elegida
+      if (fp && d.fingerprint === fp) continue; // already the chosen version
       const removable = a.provider === 'claude' && d.scope === 'local';
       if (includeLocal && removable) continue;
       out.push({ accountId: a.id, letter: letterOf(rows, name, d.fingerprint), scope: d.scope, path: d.projectPath ?? '', removable });
