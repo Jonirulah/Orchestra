@@ -120,7 +120,7 @@ test('all 21 terminal themes: three different markdown colors with contrast >= 4
 
 // ---------- capturas reales de Claude Code 2.1.322 (docs/dev-notes/fixtures_claude/capture.py) ----------
 
-const FIX = new URL('../../docs/dev-notes/fixtures_claude/', import.meta.url);
+const FIX = new URL('./fixtures/claude/', import.meta.url);
 const FIXTURES: [string, string][] = [
   ['claude-2.1.322-dark.bin', 'orchestra'],
   ['claude-2.1.322-orchestra-terminal.bin', 'orchestra'],

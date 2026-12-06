@@ -77,12 +77,12 @@ function demoSshAttach(id: string, dropSec: number): void {
   ok();
 }
 
-// Demo with REAL Claude Code output: `?claude=claude-2.1.322-dark` replays that capture from docs/dev-notes/fixtures_claude/
+// Demo with REAL Claude Code output: `?claude=claude-2.1.322-dark` replays that capture from src/lib/fixtures/claude/
 // (Vite server only) in the Claude panes, in chunks, up to just before exiting. Useful to see the markdown colors.
 const demoClaude = new Set<string>();
 function demoClaudeReplay(id: string, name: string): void {
   if (!/^[a-z0-9.-]+$/.test(name)) return;
-  void fetch(`/docs/dev-notes/fixtures_claude/${name}.bin`).then((r) => r.arrayBuffer()).then((buf) => {
+  void fetch(`/src/lib/fixtures/claude/${name}.bin`).then((r) => r.arrayBuffer()).then((buf) => {
     let text = new TextDecoder().decode(buf);
     // Up to the last frame before "Press Ctrl-C again to exit" (the capture ends with two Ctrl+C).
     const end = text.indexOf('Press Ctrl-C');
