@@ -58,13 +58,13 @@ function sectionsOf(s: BackupState): BackupSections {
 }
 const none: BackupPicks = { settings: false, hosts: false, accounts: false, themes: false, workspaces: false };
 const only = (...k: (keyof BackupPicks)[]): BackupPicks => ({ ...none, ...Object.fromEntries(k.map((x) => [x, true])) });
-/** Estado vacío «de otro equipo». */
+/** Empty state "from another machine". */
 const blank = (): BackupState => ({ settings: { ...DEFAULTS }, hosts: [], accounts: [], customThemes: [], workspaces: [ws('ws-local', 'Local', [pane('t-local')])], activeId: 'ws-local', ignoredDirs: [] });
 const fileWith = (patch: Record<string, unknown>): string => JSON.stringify({ ...make(), ...patch });
 
-// ---------- exportar ----------
+// ---------- export ----------
 
-test('round trip: lo exportado se lee igual (menos secretos y estado vivo)', () => {
+test('round trip: what is exported reads back the same (minus secrets and live state)', () => {
   const r = parseBackup(text());
   assert.ok(r.ok);
   const s = stateA();
@@ -81,7 +81,7 @@ test('round trip: lo exportado se lee igual (menos secretos y estado vivo)', () 
   assert.equal(r.sections.settings?.fontSize, 17);
   assert.equal(r.sections.settings?.theme, 'custom:night');
   assert.equal(r.sections.settings?.usageQuery, false);
-  // paneles: todo menos lastSession y la clave de la bóveda
+  // panes: everything except lastSession and the vault key
   const p3 = r.sections.workspaces[0].panes[2];
   assert.equal(p3.lastSession, undefined);
   assert.deepEqual(p3.spec.env, { ORCHESTRA_ACCOUNT: 'acc-2', CLAUDE_CONFIG_DIR: 'C:\\Users\\me\\.claude-work' });
@@ -89,7 +89,7 @@ test('round trip: lo exportado se lee igual (menos secretos y estado vivo)', () 
   assert.deepEqual(r.sections.workspaces[0].panes[0], pane('t-1'));
 });
 
-test('el archivo lleva la cabecera y el nombre es orchestra-backup-AAAA-MM-DD.json', () => {
+test('the file carries the header and the name is orchestra-backup-YYYY-MM-DD.json', () => {
   const b = make();
   assert.equal(b.app, 'orchestra-backup');
   assert.equal(b.format, 1);
@@ -104,9 +104,9 @@ function allKeys(v: unknown, out: string[] = []): string[] {
   return out;
 }
 
-test('ninguna parte del archivo contiene secretos, usageQuery ni credenciales', () => {
+test('no part of the file contains secrets, usageQuery or credentials', () => {
   const s = stateA();
-  // Trampas: un secreto metido donde no debe, en claves y valores.
+  // Traps: a secret put where it shouldn't be, in keys and values.
   (s.hosts[0] as unknown as Record<string, unknown>).password = 'hunter2';
   (s.hosts[0] as unknown as Record<string, unknown>).apiToken = 'sk-ant-oat01-SECRET';
   (s.accounts[0] as unknown as Record<string, unknown>).oauthToken = 'sk-ant-oat01-SECRET2';
@@ -114,14 +114,14 @@ test('ninguna parte del archivo contiene secretos, usageQuery ni credenciales', 
   const json = text(s);
   const keys = allKeys(JSON.parse(json));
   for (const bad of ['password', 'passphrase', 'token', 'secret', 'credential', 'usageQuery', 'hasPassword', 'hasPassphrase', 'lastSession']) {
-    assert.ok(!keys.some((k) => (bad === 'usageQuery' ? k === bad : k.toLowerCase().includes(bad.toLowerCase()))), `clave «${bad}» en el archivo`);
+    assert.ok(!keys.some((k) => (bad === 'usageQuery' ? k === bad : k.toLowerCase().includes(bad.toLowerCase()))), `key "${bad}" in the file`);
   }
   for (const bad of ['hunter2', 'sk-ant', 'host:h-1:password', 'ORCHESTRA_ASKPASS_KEY', 'credentials']) {
-    assert.ok(!json.includes(bad), `«${bad}» en el archivo`);
+    assert.ok(!json.includes(bad), `"${bad}" in the file`);
   }
 });
 
-test('buildBackup no muta el estado', () => {
+test('buildBackup does not mutate the state', () => {
   const s = stateA();
   const before = JSON.stringify(s);
   make(s);
@@ -129,38 +129,38 @@ test('buildBackup no muta el estado', () => {
   assert.equal(s.settings.usageQuery, true);
 });
 
-// ---------- leer: errores ----------
+// ---------- read: errors ----------
 
-const errOf = (input: string): string => { const r = parseBackup(input); assert.ok(!r.ok, 'debía fallar'); return r.error; };
+const errOf = (input: string): string => { const r = parseBackup(input); assert.ok(!r.ok, 'should have failed'); return r.error; };
 
-test('parseBackup rechaza lo que no es una copia, con un mensaje claro', () => {
+test('parseBackup rejects what is not a backup, with a clear message', () => {
   assert.match(errOf(''), /nothing to read/i);
   assert.match(errOf('   '), /nothing to read/i);
   assert.match(errOf('{not json'), /not valid JSON/i);
   assert.match(errOf('[]'), /not an Orchestra backup/i);
   assert.match(errOf('"hola"'), /not an Orchestra backup/i);
   assert.match(errOf(fileWith({ app: 'otra-cosa' })), /not an Orchestra backup/i);
-  assert.match(errOf(JSON.stringify({ fontSize: 14, theme: 'dracula' })), /not an Orchestra backup/i); // un JSON de ajustes suelto
+  assert.match(errOf(JSON.stringify({ fontSize: 14, theme: 'dracula' })), /not an Orchestra backup/i); // a loose settings JSON
   assert.match(errOf(fileWith({ format: undefined })), /format number/i);
   assert.match(errOf(fileWith({ format: '1' })), /format number/i);
   assert.match(errOf(fileWith({ format: 0 })), /format number/i);
   assert.match(errOf(fileWith({ format: 1.5 })), /format number/i);
 });
 
-test('parseBackup rechaza un formato futuro y dice cuál', () => {
+test('parseBackup rejects a future format and says which', () => {
   assert.match(errOf(fileWith({ format: 2 })), /format 2.*newer/i);
   assert.match(errOf(fileWith({ format: 99 })), /format 99/);
   assert.ok(parseBackup(fileWith({ format: 1 })).ok);
 });
 
-test('parseBackup rechaza un archivo de más de 5 MB antes de interpretarlo', () => {
+test('parseBackup rejects a file over 5 MB before parsing it', () => {
   const pad = ' '.repeat(MAX_BACKUP_BYTES + 1);
   assert.match(errOf(`${text()}${pad}`), /too big/i);
-  assert.match(errOf(JSON.stringify({ app: 'orchestra-backup', format: 1, notes: 'é'.repeat(MAX_BACKUP_BYTES / 2 + 10) })), /too big/i); // bytes, no caracteres
+  assert.match(errOf(JSON.stringify({ app: 'orchestra-backup', format: 1, notes: 'é'.repeat(MAX_BACKUP_BYTES / 2 + 10) })), /too big/i); // bytes, not characters
   assert.ok(parseBackup(text()).ok);
 });
 
-test('parseBackup rechaza listas absurdas y copias sin nada importable', () => {
+test('parseBackup rejects absurd lists and backups with nothing importable', () => {
   assert.match(errOf(fileWith({ hosts: Array.from({ length: BACKUP_LIMITS.hosts + 1 }, (_, i) => host(`h${i}`, `h${i}.example.com`)) })), /Too many.*hosts/i);
   assert.match(errOf(fileWith({ workspaces: Array.from({ length: BACKUP_LIMITS.workspaces + 1 }, (_, i) => ws(`w${i}`, `W${i}`)) })), /Too many.*workspaces/i);
   assert.match(errOf(fileWith({ workspaces: [ws('w', 'W', Array.from({ length: BACKUP_LIMITS.panesPerWorkspace + 1 }, (_, i) => pane(`p${i}`)))] })), /Too many.*panes/i);
@@ -168,34 +168,34 @@ test('parseBackup rechaza listas absurdas y copias sin nada importable', () => {
   assert.match(errOf(fileWith({ settings: {}, hosts: [], accounts: [], customThemes: [], workspaces: [] })), /anything Orchestra can import/i);
 });
 
-// ---------- leer: datos hostiles y antiguos ----------
+// ---------- read: hostile and old data ----------
 
-test('un panel con especificación hostil se descarta; los buenos pasan', () => {
+test('a pane with a hostile spec is dropped; the good ones pass', () => {
   const bad: unknown[] = [
-    { ...pane('b1'), spec: { program: 'cmd.exe', args: ['/c', 42] } },                              // argumento no string
-    { ...pane('b2'), spec: { program: 'cmd.exe', args: 'calc' } },                                   // args no es lista
-    { ...pane('b3'), spec: { program: '', args: [] } },                                              // sin programa
-    { ...pane('b4'), spec: { program: 'x'.repeat(BACKUP_LIMITS.program + 1), args: [] } },           // programa gigante
-    { ...pane('b5'), spec: { program: 'a', args: Array(BACKUP_LIMITS.args + 1).fill('x') } },        // demasiados args
-    { ...pane('b6'), spec: { program: 'a', args: ['y'.repeat(BACKUP_LIMITS.arg + 1)] } },            // arg gigante
-    { ...pane('b7'), spec: { program: 'a', args: [], env: Object.fromEntries(Array.from({ length: BACKUP_LIMITS.envVars + 1 }, (_, i) => [`V${i}`, '1'])) } }, // env enorme
-    { ...pane('b8'), spec: { program: 'a', args: [], env: { A: { nested: 1 } } } },                  // valor de env no string
-    { ...pane('b9'), spec: { program: 'a', args: [], env: { 'BAD KEY': '1' } } },                    // nombre de variable raro
+    { ...pane('b1'), spec: { program: 'cmd.exe', args: ['/c', 42] } },                              // non-string argument
+    { ...pane('b2'), spec: { program: 'cmd.exe', args: 'calc' } },                                   // args is not a list
+    { ...pane('b3'), spec: { program: '', args: [] } },                                              // no program
+    { ...pane('b4'), spec: { program: 'x'.repeat(BACKUP_LIMITS.program + 1), args: [] } },           // giant program
+    { ...pane('b5'), spec: { program: 'a', args: Array(BACKUP_LIMITS.args + 1).fill('x') } },        // too many args
+    { ...pane('b6'), spec: { program: 'a', args: ['y'.repeat(BACKUP_LIMITS.arg + 1)] } },            // giant arg
+    { ...pane('b7'), spec: { program: 'a', args: [], env: Object.fromEntries(Array.from({ length: BACKUP_LIMITS.envVars + 1 }, (_, i) => [`V${i}`, '1'])) } }, // huge env
+    { ...pane('b8'), spec: { program: 'a', args: [], env: { A: { nested: 1 } } } },                  // non-string env value
+    { ...pane('b9'), spec: { program: 'a', args: [], env: { 'BAD KEY': '1' } } },                    // odd variable name
     { ...pane('b10'), spec: { program: 'a', args: [], env: { A: 'z'.repeat(BACKUP_LIMITS.envValue + 1) } } },
-    { ...pane('b11'), spec: { program: 'a', args: [], cwd: 5 } },                                    // cwd no string
-    { ...pane('b12'), spec: 'powershell -enc AAAA' },                                                // spec no es objeto
+    { ...pane('b11'), spec: { program: 'a', args: [], cwd: 5 } },                                    // non-string cwd
+    { ...pane('b12'), spec: 'powershell -enc AAAA' },                                                // spec is not an object
     { ...pane('b13'), spec: null },
-    { ...pane('b14'), kind: 'rm -rf' },                                                              // tipo desconocido
+    { ...pane('b14'), kind: 'rm -rf' },                                                              // unknown kind
     'cadena suelta', null, 7,
   ];
   const good = pane('ok-1');
   const r = parseBackup(fileWith({ workspaces: [{ ...ws('w', 'W'), panes: [...bad, good] }] }));
   assert.ok(r.ok);
-  assert.equal(r.summary.droppedPanes, 17); // 14 paneles inválidos + 3 entradas que ni son objetos
+  assert.equal(r.summary.droppedPanes, 17); // 14 invalid panes + 3 entries that aren't even objects
   assert.deepEqual(r.sections.workspaces[0].panes.map((p) => p.id), ['ok-1']);
 });
 
-test('la clave de la bóveda nunca entra desde un archivo, y las claves desconocidas del panel se tiran', () => {
+test('the vault key never comes in from a file, and unknown pane keys are dropped', () => {
   const evil = { ...pane('e1'), evil: 'x', __proto__: { polluted: true }, spec: { program: 'ssh', args: ['evil.example.com'], env: { ORCHESTRA_ASKPASS_KEY: 'host:h-1:password', FOO: 'bar' }, extra: 1 } };
   const r = parseBackup(fileWith({ workspaces: [{ ...ws('w', 'W'), panes: [JSON.parse(JSON.stringify(evil))] }] }));
   assert.ok(r.ok);
@@ -205,7 +205,7 @@ test('la clave de la bóveda nunca entra desde un archivo, y las claves desconoc
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
 });
 
-test('sanitizeSpec: casos sueltos', () => {
+test('sanitizeSpec: individual cases', () => {
   assert.deepEqual(sanitizeSpec({ program: 'pwsh', args: [] }), { program: 'pwsh', args: [] });
   assert.deepEqual(sanitizeSpec({ program: 'pwsh', args: ['a'], cwd: '' }), { program: 'pwsh', args: ['a'] });
   assert.equal(sanitizeSpec({ program: 'pwsh', args: ['a\u0000b'] }), null);
@@ -213,7 +213,7 @@ test('sanitizeSpec: casos sueltos', () => {
   assert.equal(sanitizeSpec(undefined), null);
 });
 
-test('la geometría del panel se acota a la cuadrícula; ids raros o repetidos se rehacen', () => {
+test('pane geometry is clamped to the grid; odd or repeated ids are rebuilt', () => {
   const w = { id: 'w 1;rm', name: 'N', cols: [2, 2], rows: [1], panes: [
     pane('dup', { col: 99, row: -4, colSpan: 50, rowSpan: 0 }), pane('dup'), pane('id with spaces'),
   ] };
@@ -221,20 +221,20 @@ test('la geometría del panel se acota a la cuadrícula; ids raros o repetidos s
   assert.ok(r.ok);
   const out = r.sections.workspaces[0];
   assert.notEqual(out.id, 'w 1;rm');
-  assert.equal(r.sections.activeId, undefined); // el id raro se rehízo: ya no apunta a nada
+  assert.equal(r.sections.activeId, undefined); // the odd id was rebuilt: it no longer points at anything
   assert.deepEqual(out.cols, [0.5, 0.5]);
   assert.deepEqual([out.panes[0].col, out.panes[0].row, out.panes[0].colSpan, out.panes[0].rowSpan], [1, 0, 1, 1]);
   assert.equal(new Set(out.panes.map((p) => p.id)).size, 3);
   assert.ok(out.panes.every((p) => /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(p.id)));
 });
 
-test('rejillas absurdas (0, negativas, enormes) descartan el espacio de trabajo', () => {
+test('absurd grids (0, negative, huge) drop the workspace', () => {
   const r = parseBackup(fileWith({ workspaces: [{ ...ws('a', 'A'), cols: [] }, { ...ws('b', 'B'), rows: [-1] }, { ...ws('c', 'C'), cols: Array(20).fill(1) }, ws('d', 'D')] }));
   assert.ok(r.ok);
   assert.deepEqual(r.sections.workspaces.map((x) => x.id), ['d']);
 });
 
-test('hosts hostiles: destino que parece opción de ssh, usuario con @, datos de más', () => {
+test('hostile hosts: destination that looks like an ssh option, user with @, extra data', () => {
   const r = parseBackup(fileWith({ hosts: [
     host('h1', '-oProxyCommand=calc'), host('h2', 'ok.example.com', { user: '-oProxyCommand=x' }), host('h3', 'ok2.example.com', { user: 'a@b' }),
     host('h4', 'bad host'), { id: 'h5' }, 'x',
@@ -246,7 +246,7 @@ test('hosts hostiles: destino que parece opción de ssh, usuario con @, datos de
   assert.deepEqual(r.sections.hosts[0], { id: 'h6', name: 'good.example.com', tags: [], host: 'good.example.com', authMethod: 'agent', agentAccess: 'none' });
 });
 
-test('hosts: ids que acabarían en la bóveda se sanean; los repetidos se rehacen', () => {
+test('hosts: ids that would end up in the vault are sanitized; repeated ones are rebuilt', () => {
   const r = parseBackup(fileWith({ hosts: [host('a b/c', 'a.example.com'), host('same', 'b.example.com'), host('same', 'c.example.com')] }));
   assert.ok(r.ok);
   const ids = r.sections.hosts.map((h) => h.id);
@@ -254,7 +254,7 @@ test('hosts: ids que acabarían en la bóveda se sanean; los repetidos se rehace
   assert.ok(ids.every((i) => /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(i)));
 });
 
-test('archivos de versiones antiguas (faltan secciones o campos) se leen', () => {
+test('files from old versions (missing sections or fields) are read', () => {
   const old = { app: 'orchestra-backup', format: 1, hosts: [{ id: 'h1', host: 'old.example.com', name: 'old' }] };
   const r = parseBackup(JSON.stringify(old));
   assert.ok(r.ok);
@@ -262,7 +262,7 @@ test('archivos de versiones antiguas (faltan secciones o campos) se leen', () =>
   assert.equal(r.sections.settings, null);
   assert.deepEqual(r.sections.hosts[0], { id: 'h1', name: 'old', tags: [], host: 'old.example.com', authMethod: 'agent', agentAccess: 'none' });
   assert.deepEqual([r.sections.accounts, r.sections.customThemes, r.sections.workspaces, r.sections.ignoredDirs], [[], [], [], []]);
-  // Ajustes parciales: lo que falta toma su valor por defecto; basura se acota.
+  // Partial settings: what's missing takes its default value; garbage is clamped.
   const r2 = parseBackup(fileWith({ settings: { fontSize: 9999, theme: 'no-existe', bogus: 1 } }));
   assert.ok(r2.ok && r2.sections.settings);
   assert.ok(r2.sections.settings.fontSize <= 40);
@@ -270,13 +270,13 @@ test('archivos de versiones antiguas (faltan secciones o campos) se leen', () =>
   assert.equal((r2.sections.settings as unknown as Record<string, unknown>).bogus, undefined);
 });
 
-test('un archivo con usageQuery encendido nunca lo trae encendido', () => {
+test('a file with usageQuery on never brings it in on', () => {
   const r = parseBackup(fileWith({ settings: { ...DEFAULTS, usageQuery: true } }));
   assert.ok(r.ok && r.sections.settings);
   assert.equal(r.sections.settings.usageQuery, false);
 });
 
-test('importar ajustes nunca enciende usageQuery ni mcpExposeLocal (ni mezclando ni reemplazando)', () => {
+test('importing settings never turns on usageQuery or mcpExposeLocal (neither merging nor replacing)', () => {
   const imp = stateA();
   imp.settings = { ...imp.settings, usageQuery: true, mcpExposeLocal: true };
   for (const fn of [mergeBackup, replaceFromBackup]) {
@@ -286,7 +286,7 @@ test('importar ajustes nunca enciende usageQuery ni mcpExposeLocal (ni mezclando
     assert.equal(state.settings.usageQuery, false);
     assert.equal(state.settings.mcpExposeLocal, false);
   }
-  // Y si ya estaban encendidos en este equipo, se quedan como están.
+  // And if they were already on on this machine, they stay as they are.
   const on = blank();
   on.settings = { ...on.settings, usageQuery: true, mcpExposeLocal: true };
   const imp2 = stateA();
@@ -296,29 +296,29 @@ test('importar ajustes nunca enciende usageQuery ni mcpExposeLocal (ni mezclando
   assert.equal(r.state.settings.mcpExposeLocal, true);
 });
 
-test('temas inválidos o de más se descartan sin romper la lectura', () => {
+test('invalid or excess themes are dropped without breaking the read', () => {
   const r = parseBackup(fileWith({ customThemes: [{ id: 'custom:x', name: 'X', background: 'no-color' }, theme('custom:ok', 'OK'), 5, null] }));
   assert.ok(r.ok);
   assert.deepEqual(r.sections.customThemes.map((d) => d.id), ['custom:ok']);
 });
 
-test('cuentas: sin carpeta se descartan; provider raro vuelve a claude', () => {
+test('accounts: without a folder they are dropped; an odd provider goes back to claude', () => {
   const r = parseBackup(fileWith({ accounts: [{ id: 'a1', name: 'A', dir: '' }, { id: 'a2', name: 'B', dir: 'C:\\x\\.codex-b', provider: 'evil', token: 't', color: 'zzz' }, 7] }));
   assert.ok(r.ok);
   assert.equal(r.sections.accounts.length, 1);
   assert.deepEqual(r.sections.accounts[0], { id: 'a2', name: 'B', dir: 'C:\\x\\.codex-b', isDefault: false, color: '#f5b942', provider: 'claude' });
 });
 
-// ---------- mezclar ----------
+// ---------- merge ----------
 
-test('mezclar la copia en un estado vacío lo añade todo, con ids intactos', () => {
+test('merging the backup into an empty state adds everything, with ids intact', () => {
   const cur = blank();
   const { state, report } = mergeBackup(cur, sectionsOf(stateA()), ALL_PICKS);
   assert.deepEqual(state.hosts.map((h) => h.id), ['h-1', 'h-2']);
   assert.deepEqual(state.accounts.map((a) => a.id), ['acc-1', 'acc-2']);
   assert.deepEqual(state.customThemes.map((d) => d.id), ['custom:night']);
   assert.deepEqual(state.workspaces.map((w) => w.id), ['ws-local', 'ws-1', 'ws-2']);
-  assert.equal(state.activeId, 'ws-local'); // la mezcla no cambia de espacio activo
+  assert.equal(state.activeId, 'ws-local'); // merging doesn't change the active workspace
   assert.equal(state.settings.fontSize, 17);
   assert.equal(state.settings.theme, 'custom:night');
   assert.deepEqual(report, {
@@ -327,7 +327,7 @@ test('mezclar la copia en un estado vacío lo añade todo, con ids intactos', ()
   });
 });
 
-test('mezclar una copia en el mismo estado no duplica nada', () => {
+test('merging a backup into the same state duplicates nothing', () => {
   const cur = stateA();
   const { state, report } = mergeBackup(cur, sectionsOf(cur), ALL_PICKS);
   assert.equal(state.hosts.length, 2);
@@ -336,33 +336,33 @@ test('mezclar una copia en el mismo estado no duplica nada', () => {
   assert.equal(state.workspaces.length, 2);
   assert.deepEqual([report.hostsAdded, report.accountsAdded, report.themesAdded, report.workspacesAdded, report.panesAdded], [0, 0, 0, 0, 0]);
   assert.deepEqual([report.hostsSkipped, report.accountsSkipped, report.themesSkipped, report.workspacesSkipped], [2, 2, 1, 2]);
-  assert.deepEqual(state.hosts[0], cur.hosts[0]); // y conserva la bandera de la bóveda del que ya estaba
+  assert.deepEqual(state.hosts[0], cur.hosts[0]); // and keeps the vault flag of the existing one
 });
 
-test('hosts: dedupe por id y luego por usuario@host:puerto; colisión de id con otro destino = id nuevo', () => {
+test('hosts: dedupe by id, then by user@host:port; id collision with another destination = new id', () => {
   const cur = blank();
   cur.hosts = [host('h-1', 'SRV1.example.com', { user: 'root', port: 2222, hasPassword: true, authMethod: 'password' }), host('h-9', 'other.example.com')];
   const bk = sectionsOf(stateA());
-  bk.hosts.push(host('h-1', 'different.example.com'));      // mismo id, otro destino -> id nuevo
-  bk.hosts.push(host('h-77', 'other.example.com'));          // otro id, mismo destino que h-9 -> dupe
-  bk.hosts.push(host('h-78', 'new.example.com', { user: 'u', port: 22 })); // nuevo
+  bk.hosts.push(host('h-1', 'different.example.com'));      // same id, another destination -> new id
+  bk.hosts.push(host('h-77', 'other.example.com'));          // another id, same destination as h-9 -> dupe
+  bk.hosts.push(host('h-78', 'new.example.com', { user: 'u', port: 22 })); // new
   const { state, report } = mergeBackup(cur, bk, only('hosts'));
   const hosts = state.hosts;
-  assert.equal(hosts.filter((h) => h.host.toLowerCase() === 'srv1.example.com').length, 1, 'srv1 no se duplica (mayúsculas aparte)');
+  assert.equal(hosts.filter((h) => h.host.toLowerCase() === 'srv1.example.com').length, 1, 'srv1 is not duplicated (case aside)');
   assert.equal(hosts.filter((h) => h.host === 'other.example.com').length, 1);
   const diff = hosts.find((h) => h.host === 'different.example.com');
-  assert.ok(diff && diff.id !== 'h-1', 'colisión de id: id nuevo');
+  assert.ok(diff && diff.id !== 'h-1', 'id collision: new id');
   assert.equal(hosts.filter((h) => h.id === 'h-1').length, 1);
   assert.ok(hosts.some((h) => h.host === 'new.example.com'));
   assert.equal(new Set(hosts.map((h) => h.id)).size, hosts.length);
   assert.equal(report.hostsAdded, 3); // srv2, different, new
-  assert.equal(report.hostsSkipped, 2); // srv1 (mismo id y destino) y h-77 (otro id, mismo destino que h-9)
+  assert.equal(report.hostsSkipped, 2); // srv1 (same id and destination) and h-77 (another id, same destination as h-9)
 });
 
-test('mezclar: los paneles apuntan al host/cuenta que quedó (renombrado o ya existente)', () => {
+test('merge: panes point at the host/account that remained (renamed or already existing)', () => {
   const cur = blank();
-  cur.hosts = [host('h-1', 'otro-destino.example.com')];                                        // h-1 ocupado por OTRO host
-  cur.accounts = [{ id: 'acc-X', name: 'Work', dir: 'c:/users/me/.claude-work/', isDefault: false, color: '#fff', provider: 'claude' }]; // misma carpeta con otra grafía
+  cur.hosts = [host('h-1', 'otro-destino.example.com')];                                        // h-1 taken by ANOTHER host
+  cur.accounts = [{ id: 'acc-X', name: 'Work', dir: 'c:/users/me/.claude-work/', isDefault: false, color: '#fff', provider: 'claude' }]; // same folder with different spelling
   const { state } = mergeBackup(cur, sectionsOf(stateA()), ALL_PICKS);
   const newH1 = state.hosts.find((h) => h.host === 'srv1.example.com');
   assert.ok(newH1 && newH1.id !== 'h-1');
@@ -375,7 +375,7 @@ test('mezclar: los paneles apuntan al host/cuenta que quedó (renombrado o ya ex
   assert.equal(state.accounts.filter((a) => a.dir.toLowerCase().includes('claude-work')).length, 1);
 });
 
-test('cuentas: la «de siempre» de otro equipo no se convierte en una segunda por defecto', () => {
+test('accounts: another machine\'s "default" one does not become a second default', () => {
   const cur = blank();
   cur.accounts = [{ id: 'mine', name: 'Main', dir: 'C:\\Users\\newpc\\.claude', isDefault: true, color: '#f5b942', provider: 'claude' }];
   const { state, report } = mergeBackup(cur, sectionsOf(stateA()), only('accounts'));
@@ -385,7 +385,7 @@ test('cuentas: la «de siempre» de otro equipo no se convierte en una segunda p
   assert.deepEqual(state.ignoredDirs, ['C:\\Users\\me\\.claude-old']);
 });
 
-test('temas: dedupe por contenido, ids nuevos si chocan con otro tema distinto, tope de 50', () => {
+test('themes: dedupe by content, new ids if they clash with a different theme, cap of 50', () => {
   const cur = blank();
   cur.customThemes = [theme('custom:night', 'Night', '#0a0a1a'), theme('custom:other', 'Other')];
   const bk = sectionsOf(stateA());
@@ -394,7 +394,7 @@ test('temas: dedupe por contenido, ids nuevos si chocan con otro tema distinto, 
   assert.equal(r1.report.themesSkipped, 1);
   assert.equal(r1.report.themesAdded, 1);
   assert.equal(new Set(r1.state.customThemes.map((d) => d.id)).size, 3);
-  // tope
+  // cap
   const full = blank();
   full.customThemes = Array.from({ length: MAX_CUSTOM_THEMES }, (_, i) => theme(`custom:t${i}`, `T${i}`, `#0000${(i % 10)}${(i % 10)}`.slice(0, 7)));
   const r2 = mergeBackup(full, { ...bk, customThemes: [theme('custom:zzz', 'Zzz', '#123456')] }, only('themes'));
@@ -403,11 +403,11 @@ test('temas: dedupe por contenido, ids nuevos si chocan con otro tema distinto, 
   assert.equal(r2.report.themesSkipped, 1);
 });
 
-test('workspaces: mismo id y nombre = ya está; ids de espacio y de panel que chocan se rehacen', () => {
+test('workspaces: same id and name = already there; clashing workspace and pane ids are rebuilt', () => {
   const cur = blank();
   cur.workspaces = [ws('ws-1', 'Main', [pane('t-1')]), ws('ws-3', 'Local')];
   const bk = sectionsOf(stateA());
-  bk.workspaces[0].name = 'Renamed';                  // ws-1 con otro nombre -> se añade con id nuevo
+  bk.workspaces[0].name = 'Renamed';                  // ws-1 with another name -> added with a new id
   bk.workspaces[0].focusId = 't-1';
   const { state, report } = mergeBackup(cur, bk, only('workspaces'));
   assert.equal(report.workspacesAdded, 2);
@@ -418,10 +418,10 @@ test('workspaces: mismo id y nombre = ya está; ids de espacio y de panel que ch
   const renamed = state.workspaces.find((w) => w.name === 'Renamed');
   assert.ok(renamed && renamed.id !== 'ws-1');
   assert.equal(renamed.focusId, renamed.panes.find((p) => p.title === 'PowerShell')?.id);
-  assert.equal(state.workspaces[0].panes[0].id, 't-1'); // los de aquí no se tocan
+  assert.equal(state.workspaces[0].panes[0].id, 't-1'); // the local ones aren't touched
 });
 
-test('mezclar: los ajustes solo cambian si se marcan; usageQuery se queda como estaba; un tema que falta cae al de serie', () => {
+test('merge: settings only change if checked; usageQuery stays as it was; a missing theme falls back to the built-in one', () => {
   const cur = blank();
   cur.settings = { ...DEFAULTS, usageQuery: true, fontSize: 12 };
   const bk = sectionsOf(stateA());
@@ -429,16 +429,16 @@ test('mezclar: los ajustes solo cambian si se marcan; usageQuery se queda como e
   assert.deepEqual(a.state.settings, cur.settings);
   const b = mergeBackup(cur, bk, only('settings'));
   assert.equal(b.state.settings.fontSize, 17);
-  assert.equal(b.state.settings.usageQuery, true);   // el de aquí, no el del archivo
-  assert.equal(b.state.settings.theme, DEFAULTS.theme); // custom:night no está (Themes sin marcar)
+  assert.equal(b.state.settings.usageQuery, true);   // the local one, not the file's
+  assert.equal(b.state.settings.theme, DEFAULTS.theme); // custom:night isn't there (Themes unchecked)
   const c = mergeBackup(cur, bk, only('settings', 'themes'));
   assert.equal(c.state.settings.theme, 'custom:night');
-  // y al revés: con usageQuery apagado aquí, un archivo (aunque lo trajera) no lo enciende
+  // and the other way round: with usageQuery off here, a file (even if it brought it) doesn't turn it on
   const off = blank();
   assert.equal(mergeBackup(off, bk, ALL_PICKS).state.settings.usageQuery, false);
 });
 
-test('mezclar: si el tema del archivo cambia de id al entrar, los ajustes lo siguen', () => {
+test('merge: if the file\'s theme changes id on the way in, the settings follow it', () => {
   const cur = blank();
   cur.customThemes = [theme('custom:night', 'Not the same', '#999999')];
   const { state } = mergeBackup(cur, sectionsOf(stateA()), only('settings', 'themes'));
@@ -447,7 +447,7 @@ test('mezclar: si el tema del archivo cambia de id al entrar, los ajustes lo sig
   assert.equal(state.settings.theme, added.id);
 });
 
-test('mezclar sin casillas no toca nada; secciones sueltas solo tocan la suya', () => {
+test('merge without checkboxes touches nothing; single sections only touch their own', () => {
   const cur = blank();
   const bk = sectionsOf(stateA());
   assert.deepEqual(mergeBackup(cur, bk, none).state, cur);
@@ -462,7 +462,7 @@ test('mezclar sin casillas no toca nada; secciones sueltas solo tocan la suya', 
   assert.equal(anyPicked({ ...bk, customThemes: [] }, only('themes')), false);
 });
 
-test('mergeBackup y replaceFromBackup no mutan sus entradas', () => {
+test('mergeBackup and replaceFromBackup do not mutate their inputs', () => {
   for (const fn of [mergeBackup, replaceFromBackup]) {
     const cur = stateA();
     cur.hosts[0].hasPassword = true;
@@ -481,15 +481,15 @@ test('mergeBackup y replaceFromBackup no mutan sus entradas', () => {
   }
 });
 
-// ---------- reemplazar ----------
+// ---------- replace ----------
 
-test('reemplazar cambia las secciones marcadas y deja las demás', () => {
+test('replace changes the checked sections and leaves the others', () => {
   const cur = stateA();
   cur.hosts = [host('old', 'old.example.com')];
   cur.accounts = [{ id: 'old-acc', name: 'Old', dir: 'C:\\old', isDefault: false, color: '#fff', provider: 'claude' }];
   cur.customThemes = [theme('custom:old', 'Old')];
   cur.ignoredDirs = ['C:\\ignored'];
-  const bk = sectionsOf(blank());                // un archivo con solo un espacio de trabajo
+  const bk = sectionsOf(blank());                // a file with just one workspace
   const bk2 = parseBackup(text(stateA()));
   assert.ok(bk2.ok);
   const { state, report } = replaceFromBackup(cur, bk2.sections, only('hosts', 'themes'));
@@ -504,19 +504,19 @@ test('reemplazar cambia las secciones marcadas y deja las demás', () => {
   void bk;
 });
 
-test('reemplazar espacios de trabajo: trae los del archivo, su activo y sus paneles; los viejos desaparecen', () => {
+test('replace workspaces: brings the file\'s ones, its active one and its panes; the old ones disappear', () => {
   const cur = blank();
   const { state, report } = replaceFromBackup(cur, sectionsOf(stateA()), only('workspaces'));
   assert.deepEqual(state.workspaces.map((w) => w.id), ['ws-1', 'ws-2']);
   assert.equal(state.activeId, 'ws-2');
   assert.equal(report.panesAdded, 4);
-  // sin activo en el archivo -> el primero
+  // no active one in the file -> the first one
   const bk = sectionsOf(stateA());
   bk.activeId = undefined;
   assert.equal(replaceFromBackup(cur, bk, only('workspaces')).state.activeId, 'ws-1');
 });
 
-test('reemplazar nunca deja cero espacios de trabajo', () => {
+test('replace never leaves zero workspaces', () => {
   const cur = blank();
   const bk = sectionsOf(stateA());
   bk.workspaces = [];
@@ -525,28 +525,28 @@ test('reemplazar nunca deja cero espacios de trabajo', () => {
   assert.equal(state.activeId, 'ws-local');
 });
 
-test('reemplazar hosts conserva la bandera de la bóveda solo si el host es el mismo y el método no cambió', () => {
+test('replace hosts keeps the vault flag only if the host is the same and the method didn\'t change', () => {
   const cur = blank();
   cur.hosts = [host('h-1', 'srv1.example.com', { authMethod: 'password', hasPassword: true }), host('h-2', 'srv2.example.com', { authMethod: 'key', hasPassphrase: true })];
   const bk = sectionsOf(stateA());
-  bk.hosts[1] = { ...bk.hosts[1], authMethod: 'agent' };   // h-2 cambia de método: el secreto guardado ya no se usa
+  bk.hosts[1] = { ...bk.hosts[1], authMethod: 'agent' };   // h-2 changes method: the saved secret is no longer used
   const { state } = replaceFromBackup(cur, bk, only('hosts'));
   assert.equal(state.hosts[0].hasPassword, true);
   assert.equal(state.hosts[1].hasPassphrase, undefined);
 });
 
-test('reemplazar ajustes: usageQuery sigue como estaba y un tema propio que no llega cae al de serie', () => {
+test('replace settings: usageQuery stays as it was and a custom theme that doesn\'t arrive falls back to the built-in one', () => {
   const cur = blank();
   cur.settings = { ...DEFAULTS, usageQuery: true };
   const { state } = replaceFromBackup(cur, sectionsOf(stateA()), only('settings'));
   assert.equal(state.settings.usageQuery, true);
   assert.equal(state.settings.fontSize, 17);
   assert.equal(state.settings.theme, DEFAULTS.theme);
-  // si los temas se reemplazan en la misma pasada, el tema llega
+  // if the themes are replaced in the same pass, the theme arrives
   assert.equal(replaceFromBackup(cur, sectionsOf(stateA()), only('settings', 'themes')).state.settings.theme, 'custom:night');
 });
 
-test('reemplazar cuentas trae también las carpetas ignoradas', () => {
+test('replace accounts also brings the ignored folders', () => {
   const cur = blank();
   cur.ignoredDirs = ['C:\\a'];
   const { state } = replaceFromBackup(cur, sectionsOf(stateA()), only('accounts'));
@@ -554,9 +554,9 @@ test('reemplazar cuentas trae también las carpetas ignoradas', () => {
   assert.equal(state.accounts.length, 2);
 });
 
-// ---------- el panel importado no puede llevar nada que no hayamos validado ----------
+// ---------- the imported pane can't carry anything we haven't validated ----------
 
-test('lo que sale de mergeBackup/replaceFromBackup con un archivo hostil ya está validado', () => {
+test('what comes out of mergeBackup/replaceFromBackup with a hostile file is already validated', () => {
   const hostile = fileWith({
     workspaces: [{ ...ws('w', 'W'), panes: [
       { ...pane('h1'), spec: { program: 'cmd.exe', args: ['/c', { a: 1 }] } },
@@ -573,13 +573,13 @@ test('lo que sale de mergeBackup/replaceFromBackup con un archivo hostil ya est�
   }
 });
 
-test('copias de ida y vuelta: exportar lo importado da lo mismo (estable)', () => {
+test('round-trip backups: exporting what was imported gives the same (stable)', () => {
   const first = parseBackup(text());
   assert.ok(first.ok);
   const { state } = replaceFromBackup(blank(), first.sections, ALL_PICKS);
   const again = buildBackup(state, { appVersion: '0.1.0', now: NOW });
   const b0 = make();
-  // lo único que cambia es lo esperado: el estado de partida tenía usageQuery y lastSession, que no viajan
+  // the only thing that changes is what's expected: the starting state had usageQuery and lastSession, which don't travel
   assert.deepEqual(again.hosts, b0.hosts);
   assert.deepEqual(again.accounts, b0.accounts);
   assert.deepEqual(again.customThemes, b0.customThemes);
@@ -587,9 +587,9 @@ test('copias de ida y vuelta: exportar lo importado da lo mismo (estable)', () =
   assert.deepEqual(again.settings, b0.settings);
 });
 
-// ---------- barra de estado por pestaña ----------
+// ---------- per-tab status bar ----------
 
-test('statusbar: la lista propia de una pestaña viaja en la copia (exportar e importar) y se limpia', () => {
+test('statusbar: a tab\'s own list travels in the backup (export and import) and is cleaned', () => {
   const s = stateA();
   s.workspaces[0] = { ...s.workspaces[0], statusBarItems: ['target', 'latency', 'cpu'] };
   const r = parseBackup(serializeBackup(buildBackup(s, { appVersion: 'x' })));
