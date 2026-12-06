@@ -1,16 +1,16 @@
-//! Explorador de archivos por SFTP de los hosts guardados.
+//! SFTP file explorer for the saved hosts.
 //!
-//! Elección: un cliente SFTP v3 propio que habla el protocolo binario sobre el SUBSISTEMA `sftp` del mismo `ssh` que usa el
-//! resto de la app (`ssh <base_args> -s -- usuario@host sftp`). Así hereda todo lo de `remote_metrics::base_args`: las `-o`
-//! de seguridad, `StrictHostKeyChecking=yes` (la huella nunca se acepta sola), el salto `-J` y el askpass de la bóveda por el
-//! ENTORNO (el secreto nunca va en argumentos). Funciona en cuentas solo-SFTP (no hay shell remota) y no hay que analizar
-//! texto: READDIR devuelve tamaño, fecha y permisos estructurados. El progreso se cuenta por bytes confirmados y cancelar
-//! cierra el archivo, borra lo parcial y, si no responde, mata el hijo.
+//! Choice: our own SFTP v3 client speaking the binary protocol over the `sftp` SUBSYSTEM of the same `ssh` the rest of
+//! the app uses (`ssh <base_args> -s -- user@host sftp`). That way it inherits everything from `remote_metrics::base_args`:
+//! the security `-o` options, `StrictHostKeyChecking=yes` (the fingerprint is never accepted on its own), the `-J` jump and
+//! the vault askpass via the ENVIRONMENT (the secret never goes in arguments). It works on SFTP-only accounts (no remote
+//! shell) and there's no text to parse: READDIR returns structured size, date and permissions. Progress is counted in
+//! confirmed bytes and cancelling closes the file, deletes the partial one and, if it doesn't respond, kills the child.
 //!
-//! Una conexión viva por destino para listar y operar (se suelta tras 5 min sin uso) y una conexión propia por transferencia
-//! (corren en paralelo sin bloquear la lista y se cancelan matando solo la suya).
+//! One live connection per target to list and operate (released after 5 min unused) and a dedicated connection per transfer
+//! (they run in parallel without blocking the listing and are cancelled by killing only their own).
 //!
-//! Lo que llega del servidor son DATOS: nombres que se muestran como texto, nunca se ejecutan.
+//! What comes from the server is DATA: names shown as text, never executed.
 
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::remote_metrics::{base_args, build_env, classify, Dest, Kind};
 
-// ---------- protocolo (draft-ietf-secsh-filexfer-02, versión 3) ----------
+// ---------- protocol (draft-ietf-secsh-filexfer-02, version 3) ----------
 
 const FXP_INIT: u8 = 1;
 const FXP_VERSION: u8 = 2;
@@ -68,17 +68,17 @@ const S_IFMT: u32 = 0o170000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFLNK: u32 = 0o120000;
 
-/// Tamaño de cada trozo y peticiones en vuelo (32 KiB × 64 = 2 MiB por transferencia).
+/// Size of each chunk and requests in flight (32 KiB × 64 = 2 MiB per transfer).
 pub const CHUNK: u32 = 32 * 1024;
 pub const WINDOW: usize = 64;
-/// Tope de un paquete recibido (OpenSSH manda como mucho 256 KiB de datos).
+/// Cap on a received packet (OpenSSH sends at most 256 KiB of data).
 const MAX_PACKET: usize = 512 * 1024;
-/// Tope de entradas de un directorio que se devuelven (evita colgar la interfaz con carpetas enormes).
+/// Cap on the directory entries returned (avoids hanging the UI with huge folders).
 pub const MAX_ENTRIES: usize = 20_000;
-/// Tope de entradas que se borran o suben en una carpeta recursiva.
+/// Cap on the entries deleted or uploaded in a recursive folder.
 pub const MAX_TREE: usize = 50_000;
 
-/// Errores con prefijo estable: el frontend los traduce (sftp.ts `errorKey`).
+/// Errors with a stable prefix: the frontend translates them (sftp.ts `errorKey`).
 pub const E_NOFILE: &str = "E_NOFILE";
 pub const E_DENIED: &str = "E_DENIED";
 pub const E_CANCEL: &str = "E_CANCEL";
@@ -102,7 +102,7 @@ impl Attrs {
     }
 }
 
-/// Constructor de paquetes.
+/// Packet builder.
 struct Pkt(Vec<u8>);
 impl Pkt {
     fn new() -> Self {
@@ -137,7 +137,7 @@ impl Pkt {
     }
 }
 
-/// Lector de un paquete recibido.
+/// Reader of a received packet.
 pub struct Rd<'a> {
     b: &'a [u8],
     i: usize,
@@ -195,7 +195,7 @@ impl<'a> Rd<'a> {
     }
 }
 
-/// STATUS -> error legible con prefijo estable.
+/// STATUS -> readable error with a stable prefix.
 pub fn status_error(code: u32, msg: &str) -> String {
     match code {
         ST_NO_SUCH_FILE => format!("{E_NOFILE}: {msg}"),
@@ -216,13 +216,13 @@ pub struct Entry {
     pub name: String,
     pub size: u64,
     pub mtime: u64,
-    /// Modo completo (tipo + permisos), como `st_mode`.
+    /// Full mode (type + permissions), like `st_mode`.
     pub perm: u32,
     pub is_dir: bool,
     pub is_link: bool,
 }
 
-/// Cliente síncrono: una petición a la vez salvo en las transferencias (ventana de peticiones en vuelo).
+/// Synchronous client: one request at a time except in transfers (window of requests in flight).
 pub struct Client<R: Read, W: Write> {
     r: R,
     w: W,
@@ -248,7 +248,7 @@ impl<R: Read, W: Write> Client<R, W> {
         self.w.flush().map_err(io_err)
     }
 
-    /// Envía una petición con id nuevo y devuelve el id.
+    /// Sends a request with a new id and returns the id.
     fn send(&mut self, typ: u8, body: Pkt) -> Result<u32, String> {
         let id = self.next;
         self.next = self.next.wrapping_add(1);
@@ -258,7 +258,7 @@ impl<R: Read, W: Write> Client<R, W> {
         Ok(id)
     }
 
-    /// Lee un paquete: (tipo, carga sin la longitud ni el tipo).
+    /// Reads a packet: (type, payload without the length or the type).
     fn recv_raw(&mut self) -> Result<(u8, Vec<u8>), String> {
         let mut h = [0u8; 4];
         self.r.read_exact(&mut h).map_err(io_err)?;
@@ -273,7 +273,7 @@ impl<R: Read, W: Write> Client<R, W> {
         Ok((t, b))
     }
 
-    /// Lee la respuesta a una petición: (tipo, id, resto).
+    /// Reads the response to a request: (type, id, rest).
     fn recv(&mut self) -> Result<(u8, u32, Vec<u8>), String> {
         let (t, b) = self.recv_raw()?;
         if b.len() < 4 {
@@ -352,7 +352,7 @@ impl<R: Read, W: Write> Client<R, W> {
         self.expect_ok(FXP_CLOSE, Pkt::new().bytes(h))
     }
 
-    /// Lista un directorio (sin `.` ni `..`). Los enlaces simbólicos se resuelven con STAT para saber si son carpeta.
+    /// Lists a directory (without `.` or `..`). Symlinks are resolved with STAT to know whether they're folders.
     pub fn readdir(&mut self, dir: &str) -> Result<Vec<Entry>, String> {
         let h = self.handle(FXP_OPENDIR, Pkt::new().str(dir))?;
         let mut out = Vec::new();
@@ -415,7 +415,7 @@ impl<R: Read, W: Write> Client<R, W> {
         self.expect_ok(FXP_RENAME, Pkt::new().str(from).str(to))
     }
 
-    /// Borra un archivo, un enlace o una carpeta entera (sin seguir enlaces: READDIR da lstat). `count` limita el árbol.
+    /// Deletes a file, a link or a whole folder (without following links: READDIR gives lstat). `count` limits the tree.
     pub fn remove_tree(&mut self, p: &str, count: &mut usize) -> Result<(), String> {
         let a = self.lstat(p)?.ok_or_else(|| format!("{E_NOFILE}: {p}"))?;
         if !a.is_dir() {
@@ -436,10 +436,10 @@ impl<R: Read, W: Write> Client<R, W> {
         self.rmdir(p)
     }
 
-    /// Sube `src` (de `total` bytes) a `remote` con peticiones en vuelo. `tick(bytes)` cuenta lo confirmado.
-    /// Si `cancel` se enciende, cierra y borra lo parcial y devuelve `E_CANCEL`.
+    /// Uploads `src` (of `total` bytes) to `remote` with requests in flight. `tick(bytes)` counts what is confirmed.
+    /// If `cancel` turns on, it closes and deletes the partial file and returns `E_CANCEL`.
     pub fn upload(&mut self, src: &mut dyn Read, remote: &str, overwrite: bool, cancel: &AtomicBool, tick: &mut dyn FnMut(u64)) -> Result<(), String> {
-        // Sin sobrescribir: se mira antes (el EXCL de algunos servidores solo dice «Failure»).
+        // No overwriting: checked beforehand (some servers' EXCL only says «Failure»).
         if !overwrite && self.lstat(remote)?.is_some() {
             return Err(format!("{E_EXISTS}: {remote}"));
         }
@@ -452,7 +452,7 @@ impl<R: Read, W: Write> Client<R, W> {
             let mut buf = vec![0u8; CHUNK as usize];
             loop {
                 if cancel.load(Ordering::Relaxed) {
-                    // Recoge lo que haya en vuelo para dejar el canal limpio antes de cerrar.
+                    // Collect whatever is in flight to leave the channel clean before closing.
                     while !inflight.is_empty() {
                         let (_, id, _) = self.recv()?;
                         inflight.remove(&id);
@@ -495,7 +495,7 @@ impl<R: Read, W: Write> Client<R, W> {
         }
     }
 
-    /// Descarga `remote` en `dst` (ya abierto) con peticiones en vuelo; soporta respuestas cortas y fuera de orden.
+    /// Downloads `remote` into `dst` (already open) with requests in flight; supports short and out-of-order responses.
     pub fn download<F: Write + Seek>(&mut self, remote: &str, dst: &mut F, cancel: &AtomicBool, tick: &mut dyn FnMut(u64)) -> Result<u64, String> {
         let size = self.stat(remote)?.and_then(|a| a.size).ok_or_else(|| format!("{E_NOFILE}: {remote}"))?;
         let h = self.handle(FXP_OPEN, Pkt::new().str(remote).u32(FLAG_READ).attrs(&Attrs::default()))?;
@@ -551,7 +551,7 @@ impl<R: Read, W: Write> Client<R, W> {
                     let mut r = Rd::new(&b);
                     let code = r.u32()?;
                     if code == ST_EOF {
-                        // El archivo encogió mientras se leía: lo que falta no existe.
+                        // The file shrank while being read: what's missing doesn't exist.
                         end = Some(end.map_or(off, |e| e.min(off)));
                         pending.retain(|p| p.0 < off);
                     } else {
@@ -590,7 +590,7 @@ fn io_err(e: std::io::Error) -> String {
     format!("io: {e}")
 }
 
-/// `read` que llena el búfer salvo al final (archivos y tuberías devuelven trozos cortos).
+/// `read` that fills the buffer except at the end (files and pipes return short chunks).
 fn read_full(src: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
     let mut n = 0;
     while n < buf.len() {
@@ -604,9 +604,9 @@ fn read_full(src: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
-// ---------- rutas remotas (POSIX, puras) ----------
+// ---------- remote paths (POSIX, pure) ----------
 
-/// Une carpeta y nombre con una sola `/`.
+/// Joins folder and name with a single `/`.
 pub fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() {
         return name.to_string();
@@ -618,12 +618,12 @@ pub fn join(dir: &str, name: &str) -> String {
     }
 }
 
-/// Nombre válido para crear en el servidor: sin `/`, sin NUL, no `.` ni `..`, ≤ 255 bytes.
+/// Valid name to create on the server: no `/`, no NUL, not `.` or `..`, ≤ 255 bytes.
 pub fn valid_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 255 && n != "." && n != ".." && !n.contains('/') && !n.contains('\0')
 }
 
-/// Ruta pedida -> ruta que entiende el servidor: vacío o `~` = home; `~/x` = home/x.
+/// Requested path -> path the server understands: empty or `~` = home; `~/x` = home/x.
 pub fn expand_home(p: &str, home: &str) -> String {
     let p = p.trim();
     if p.is_empty() || p == "~" {
@@ -635,7 +635,7 @@ pub fn expand_home(p: &str, home: &str) -> String {
     p.to_string()
 }
 
-/// `nombre (1).ext`, `nombre (2).ext`… el primero que `exists` diga que no existe (para descargas locales).
+/// `name (1).ext`, `name (2).ext`… the first one `exists` says doesn't exist (for local downloads).
 pub fn unique_local(dir: &Path, name: &str, exists: &dyn Fn(&Path) -> bool) -> PathBuf {
     let first = dir.join(name);
     if !exists(&first) {
@@ -654,7 +654,7 @@ pub fn unique_local(dir: &Path, name: &str, exists: &dyn Fn(&Path) -> bool) -> P
     dir.join(format!("{stem} ({}){ext}", crate::history::now_secs()))
 }
 
-/// Nombre local seguro de un archivo remoto (Windows no admite `<>:"/\|?*` ni nombres reservados).
+/// Safe local name for a remote file (Windows doesn't allow `<>:"/\|?*` or reserved names).
 pub fn local_name(remote_name: &str) -> String {
     let mut s: String = remote_name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
     s = s.trim_end_matches([' ', '.']).to_string();
@@ -669,9 +669,9 @@ pub fn local_name(remote_name: &str) -> String {
     s
 }
 
-// ---------- conexión (ssh -s sftp) ----------
+// ---------- connection (ssh -s sftp) ----------
 
-/// Argumentos de `ssh` para el subsistema: los de `base_args` con `-s` antes de `--` y `sftp` tras el destino.
+/// `ssh` arguments for the subsystem: those of `base_args` with `-s` before `--` and `sftp` after the target.
 pub fn sftp_args(d: &Dest) -> Vec<String> {
     let mut a = base_args(d);
     let pos = a.iter().position(|x| x == "--").unwrap_or(a.len());
@@ -680,7 +680,7 @@ pub fn sftp_args(d: &Dest) -> Vec<String> {
     a
 }
 
-/// Error de ssh (stderr + código) -> error con prefijo estable.
+/// ssh error (stderr + code) -> error with a stable prefix.
 pub fn ssh_error(stderr: &str, code: Option<i32>) -> String {
     let (k, msg) = classify(stderr, code, false);
     match k {
@@ -700,7 +700,7 @@ pub fn ssh_error(stderr: &str, code: Option<i32>) -> String {
 
 pub type SshClient = Client<Box<dyn Read + Send>, Box<dyn Write + Send>>;
 
-/// Un proceso `ssh` con su cliente. Matar el hijo corta cualquier operación en curso.
+/// An `ssh` process with its client. Killing the child cuts any operation in progress.
 pub struct Conn {
     pub cli: SshClient,
     child: Arc<Mutex<Child>>,
@@ -727,7 +727,7 @@ impl Conn {
         let stdin: Box<dyn Write + Send> = Box::new(child.stdin.take().ok_or("no stdin")?);
         let stdout: Box<dyn Read + Send> = Box::new(child.stdout.take().ok_or("no stdout")?);
         let err_buf = Arc::new(Mutex::new(String::new()));
-        // Se marca al cerrarse stderr (ssh terminó): hasta entonces lo leído puede estar a medias.
+        // Set when stderr closes (ssh finished): until then what was read may be partial.
         let err_done = Arc::new(AtomicBool::new(false));
         if let Some(mut se) = child.stderr.take() {
             let (eb, ed) = (err_buf.clone(), err_done.clone());
@@ -748,7 +748,7 @@ impl Conn {
             err_done.store(true, Ordering::Relaxed);
         }
         let child = Arc::new(Mutex::new(child));
-        // Vigilante: si en 40 s no hay sesión (login colgado), se mata el hijo.
+        // Watchdog: if there's no session within 40 s (hung login), the child is killed.
         let ready = Arc::new(AtomicBool::new(false));
         {
             let (ch, rd) = (child.clone(), ready.clone());
@@ -776,13 +776,13 @@ impl Conn {
         self.child.clone()
     }
 
-    /// Error de una operación: si fue la tubería (ssh murió), lo que dijo ssh explica mejor por qué.
+    /// Error of an operation: if it was the pipe (ssh died), what ssh said explains better why.
     pub fn explain(&self, e: String) -> String {
         why_failed(&self.child, &self.stderr, &self.err_done, e)
     }
 }
 
-/// Un error de tubería (`io:`) dice poco: se espera a que ssh acabe y a leer todo su stderr, que explica el porqué.
+/// A pipe error (`io:`) says little: wait for ssh to finish and read all its stderr, which explains why.
 fn why_failed(child: &Arc<Mutex<Child>>, stderr: &Mutex<String>, done: &AtomicBool, e: String) -> String {
     if !e.starts_with("io:") {
         return e;
@@ -824,7 +824,7 @@ impl Drop for Conn {
     }
 }
 
-// ---------- gestor (estado de Tauri) ----------
+// ---------- manager (Tauri state) ----------
 
 struct Xfer {
     cancel: Arc<AtomicBool>,
@@ -837,11 +837,11 @@ pub struct Manager {
     xfers: Mutex<HashMap<String, Arc<Xfer>>>,
 }
 
-/// Una conexión sin uso más de esto se cierra.
+/// A connection unused for longer than this is closed.
 const IDLE: Duration = Duration::from_secs(300);
 
 impl Manager {
-    /// Ejecuta `f` con la conexión viva del destino (la abre si hace falta; si murió, reintenta una vez).
+    /// Runs `f` with the target's live connection (opens it if needed; if it died, retries once).
     pub fn with<T>(&self, d: &Dest, f: impl Fn(&mut Conn) -> Result<T, String>) -> Result<T, String> {
         d.validate()?;
         self.reap();
@@ -900,7 +900,7 @@ impl Manager {
         let x = self.xfers.lock().get(id).cloned();
         if let Some(x) = x {
             x.cancel.store(true, Ordering::Relaxed);
-            // Si en 3 s no se ha cerrado sola (red parada), se mata su ssh.
+            // If it hasn't closed by itself within 3 s (network down), its ssh is killed.
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(3));
                 if let Some(c) = x.child.lock().as_ref() {
@@ -911,7 +911,7 @@ impl Manager {
     }
 }
 
-// ---------- transferencias ----------
+// ---------- transfers ----------
 
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -922,11 +922,11 @@ pub struct Progress {
     /// `run` | `done` | `error` | `cancelled`
     pub state: String,
     pub error: Option<String>,
-    /// Al acabar una descarga: ruta local final.
+    /// When a download finishes: final local path.
     pub path: Option<String>,
 }
 
-/// Lista de archivos de una carpeta local (recursiva): (ruta local, ruta relativa con `/`, tamaño) y carpetas relativas.
+/// List of files in a local folder (recursive): (local path, relative path with `/`, size) and relative folders.
 pub fn walk_local(root: &Path) -> Result<(Vec<(PathBuf, String, u64)>, Vec<String>), String> {
     let mut files = Vec::new();
     let mut dirs = Vec::new();
@@ -941,7 +941,7 @@ pub fn walk_local(root: &Path) -> Result<(Vec<(PathBuf, String, u64)>, Vec<Strin
             let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             let Ok(ft) = ent.file_type() else { continue };
             if ft.is_symlink() {
-                continue; // no se siguen enlaces locales
+                continue; // local links are not followed
             }
             if ft.is_dir() {
                 dirs.push(r.clone());
@@ -956,7 +956,7 @@ pub fn walk_local(root: &Path) -> Result<(Vec<(PathBuf, String, u64)>, Vec<Strin
     Ok((files, dirs))
 }
 
-/// Emisor con freno: como mucho un aviso de progreso cada 120 ms (el último siempre sale).
+/// Throttled emitter: at most one progress notice every 120 ms (the last one always goes out).
 struct Ticker<'a> {
     p: Progress,
     last: Instant,
@@ -972,7 +972,7 @@ impl<'a> Ticker<'a> {
     }
 }
 
-/// Sube `local` (archivo o carpeta) a `remote_dir/name` por una conexión propia. Bloquea hasta acabar.
+/// Uploads `local` (file or folder) to `remote_dir/name` over a dedicated connection. Blocks until done.
 pub fn run_upload(conn: &mut Conn, local: &Path, remote_dir: &str, name: &str, overwrite: bool, cancel: &AtomicBool, emit: &mut dyn FnMut(&Progress), id: &str) -> Result<(), String> {
     if !valid_name(name) {
         return Err("invalid name".into());
@@ -1007,7 +1007,7 @@ pub fn run_upload(conn: &mut Conn, local: &Path, remote_dir: &str, name: &str, o
     conn.cli.upload(&mut f, &target, overwrite, cancel, &mut |n| tk.add(n))
 }
 
-/// Descarga `remote` a `local_dir` con nombre único. Devuelve la ruta local. Si falla o se cancela, borra lo parcial.
+/// Downloads `remote` to `local_dir` with a unique name. Returns the local path. If it fails or is cancelled, deletes the partial file.
 pub fn run_download(conn: &mut Conn, remote: &str, local_dir: &Path, cancel: &AtomicBool, emit: &mut dyn FnMut(&Progress), id: &str) -> Result<PathBuf, String> {
     let a = conn.cli.stat(remote)?.ok_or_else(|| format!("{E_NOFILE}: {remote}"))?;
     if a.is_dir() {
@@ -1030,7 +1030,7 @@ pub fn run_download(conn: &mut Conn, remote: &str, local_dir: &Path, cancel: &At
     }
 }
 
-// ---------- comandos de Tauri ----------
+// ---------- Tauri commands ----------
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1111,8 +1111,7 @@ pub fn sftp_remove(m: tauri::State<'_, Arc<Manager>>, dest: Dest, dir: String, n
     })
 }
 
-/// Lanza una transferencia en su hilo y conexión. El progreso llega por el evento `sftp-progress`.
-/// Una transferencia completa en el hilo que llama: conexión propia, trabajo, estado final. `emit` recibe todos los avisos.
+/// A complete transfer on the calling thread: dedicated connection, work, final state. `emit` receives every notice.
 pub type Job = Box<dyn FnOnce(&mut Conn, &AtomicBool, &mut dyn FnMut(&Progress)) -> Result<Option<String>, String> + Send>;
 
 pub fn run_xfer(m: &Manager, id: &str, dest: &Dest, job: Job, emit: &dyn Fn(&Progress)) -> Progress {
@@ -1131,25 +1130,25 @@ pub fn run_xfer(m: &Manager, id: &str, dest: &Dest, job: Job, emit: &dyn Fn(&Pro
         }
     };
     let cancelled = x.cancel.load(Ordering::Relaxed);
-    let mut fin = last;
+    let mut outcome = last;
     match res {
         Ok(path) => {
-            fin.state = "done".into();
-            fin.done = fin.done.max(fin.total);
-            fin.path = path;
+            outcome.state = "done".into();
+            outcome.done = outcome.done.max(outcome.total);
+            outcome.path = path;
         }
-        Err(_) if cancelled => fin.state = "cancelled".into(),
+        Err(_) if cancelled => outcome.state = "cancelled".into(),
         Err(e) => {
-            fin.state = "error".into();
-            fin.error = Some(e);
+            outcome.state = "error".into();
+            outcome.error = Some(e);
         }
     }
-    emit(&fin);
+    emit(&outcome);
     m.xfers.lock().remove(id);
-    fin
+    outcome
 }
 
-/// Lanza una transferencia en su hilo y conexión. El progreso llega por el evento `sftp-progress`.
+/// Launches a transfer on its own thread and connection. Progress arrives through the `sftp-progress` event.
 fn spawn_xfer(app: tauri::AppHandle, m: Arc<Manager>, id: String, dest: Dest, job: Job) {
     use tauri::Emitter;
     std::thread::spawn(move || {
@@ -1176,7 +1175,7 @@ pub fn sftp_upload(app: tauri::AppHandle, m: tauri::State<'_, Arc<Manager>>, id:
     Ok(())
 }
 
-/// Carpeta de descargas por defecto.
+/// Default downloads folder.
 fn downloads(app: &tauri::AppHandle) -> PathBuf {
     use tauri::Manager as _;
     app.path().download_dir().unwrap_or_else(|_| std::env::temp_dir())
@@ -1209,8 +1208,8 @@ pub fn sftp_downloads_dir(app: tauri::AppHandle) -> String {
     downloads(&app).to_string_lossy().into_owned()
 }
 
-/// Diálogo nativo para elegir archivos que subir (o una carpeta de descargas con `folder`). Se llama desde Rust: la
-/// página no necesita permisos del plugin.
+/// Native dialog to pick files to upload (or a downloads folder with `folder`). Called from Rust: the
+/// page needs no plugin permissions.
 #[tauri::command(async)]
 pub fn sftp_pick(app: tauri::AppHandle, folder: bool) -> Vec<String> {
     use tauri_plugin_dialog::DialogExt;
@@ -1227,7 +1226,7 @@ pub fn sftp_pick(app: tauri::AppHandle, folder: bool) -> Vec<String> {
     }
 }
 
-/// Abre el Explorador con el archivo descargado seleccionado (o la carpeta).
+/// Opens Explorer with the downloaded file selected (or the folder).
 #[tauri::command]
 pub fn sftp_reveal(path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);

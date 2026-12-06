@@ -1,10 +1,10 @@
-//! Bóveda de secretos (Administrador de credenciales de Windows) y gestor de claves SSH.
+//! Secrets vault (Windows Credential Manager) and SSH key manager.
 //!
-//! Reglas de seguridad:
-//! - Ningún comando devuelve un secreto a la interfaz: solo escribir, preguntar si existe y borrar.
-//! - El secreto solo sale de la bóveda por `run_askpass` (stdout hacia el `ssh` que lo pidió).
-//! - Las variables de entorno llevan el NOMBRE de la clave, nunca el valor.
-//! - Nada de esto escribe secretos en logs ni en mensajes de error.
+//! Security rules:
+//! - No command returns a secret to the UI: only write, ask whether it exists, and delete.
+//! - The secret only leaves the vault through `run_askpass` (stdout to the `ssh` that asked for it).
+//! - Environment variables carry the key's NAME, never the value.
+//! - None of this writes secrets to logs or error messages.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,14 +12,14 @@ use std::process::Command;
 use serde::Serialize;
 
 pub const SERVICE: &str = "dev.orchestra.app";
-/// Variable con el nombre de la clave de la bóveda que debe devolver el askpass.
+/// Variable with the name of the vault key the askpass must return.
 pub const ENV_KEY: &str = "ORCHESTRA_ASKPASS_KEY";
-/// Marca que identifica a nuestro exe actuando como askpass (ssh lo invoca solo con el prompt).
+/// Marker that identifies our exe acting as askpass (ssh invokes it with just the prompt).
 pub const ENV_MODE: &str = "ORCHESTRA_ASKPASS_MODE";
 
-const MAX_SECRET_CHARS: usize = 1000; // el blob de una credencial de Windows admite 2560 bytes (UTF-16)
+const MAX_SECRET_CHARS: usize = 1000; // a Windows credential blob accepts 2560 bytes (UTF-16)
 
-// ---------- bóveda ----------
+// ---------- vault ----------
 
 fn valid_key(key: &str) -> Result<(), String> {
     let ok = !key.is_empty()
@@ -51,7 +51,7 @@ pub fn set(key: &str, value: &str) -> Result<(), String> {
         .map_err(|e| format!("Could not save to Windows Credential Manager: {e}"))
 }
 
-/// Solo para el askpass y para pruebas: la interfaz no tiene comando que llame a esto.
+/// Only for the askpass and for tests: the UI has no command that calls this.
 pub(crate) fn get(key: &str) -> Option<String> {
     entry(key).ok()?.get_password().ok()
 }
@@ -82,7 +82,7 @@ pub fn secret_delete(key: String) -> Result<(), String> {
     delete(&key)
 }
 
-/// Copia un secreto de una clave a otra sin pasar por la interfaz.
+/// Copies a secret from one key to another without going through the UI.
 #[tauri::command]
 pub fn secret_copy(from: String, to: String) -> Result<(), String> {
     valid_key(&to)?;
@@ -92,8 +92,8 @@ pub fn secret_copy(from: String, to: String) -> Result<(), String> {
 
 // ---------- askpass ----------
 
-/// ¿Debe el askpass contestar a este prompt con el secreto de `key`? Solo contesta a lo que
-/// corresponde al tipo de secreto: nunca a «yes/no» de huella ni a códigos de 2 factores.
+/// Should the askpass answer this prompt with the secret of `key`? It only answers what matches
+/// the secret type: never a fingerprint «yes/no» nor 2-factor codes.
 pub fn prompt_matches(prompt: &str, key: &str) -> bool {
     let p = prompt.to_ascii_lowercase();
     if p.contains("yes/no") || p.contains("fingerprint") || p.contains("[y/n]") {
@@ -108,14 +108,14 @@ pub fn prompt_matches(prompt: &str, key: &str) -> bool {
     }
 }
 
-/// ¿Esta invocación es de ssh usando nuestro exe como SSH_ASKPASS?
+/// Is this an ssh invocation using our exe as SSH_ASKPASS?
 pub fn is_askpass_invocation(args: &[String]) -> bool {
     args.get(1).map(String::as_str) == Some("--askpass")
         || (args.len() == 2 && std::env::var_os(ENV_MODE).is_some_and(|v| v == "1"))
 }
 
-/// Cuerpo del askpass: imprime el secreto por stdout y devuelve el código de salida.
-/// Sin ventana, sin registros. Código 1 si no hay clave, no hay secreto o el prompt no encaja.
+/// Askpass body: prints the secret on stdout and returns the exit code.
+/// No window, no logging. Code 1 if there's no key, no secret, or the prompt doesn't match.
 pub fn run_askpass(args: &[String]) -> i32 {
     use std::io::Write;
     let prompt = if args.get(1).map(String::as_str) == Some("--askpass") {
@@ -141,13 +141,13 @@ pub fn run_askpass(args: &[String]) -> i32 {
     0
 }
 
-/// Variables de entorno para que un `ssh`/`ssh-keygen` hijo use este exe como askpass.
+/// Environment variables so a child `ssh`/`ssh-keygen` uses this exe as askpass.
 pub fn askpass_env(key: &str) -> Vec<(String, String)> {
     let exe = std::env::current_exe().unwrap_or_default();
     askpass_env_with(&exe, key)
 }
 
-/// Igual, con el exe explícito (las pruebas unitarias no corren dentro del exe real).
+/// Same, with an explicit exe (unit tests don't run inside the real exe).
 pub fn askpass_env_with(exe: &Path, key: &str) -> Vec<(String, String)> {
     let exe = exe.to_string_lossy().into_owned();
     vec![
@@ -158,12 +158,12 @@ pub fn askpass_env_with(exe: &Path, key: &str) -> Vec<(String, String)> {
     ]
 }
 
-// ---------- gestor de claves SSH ----------
+// ---------- SSH key manager ----------
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SshKeyInfo {
-    /// Nombre base del archivo (sin `.pub`).
+    /// Base file name (without `.pub`).
     pub name: String,
     pub pub_path: String,
     pub private_path: Option<String>,
@@ -172,9 +172,9 @@ pub struct SshKeyInfo {
     pub bits: Option<u32>,
     pub fingerprint: String,
     pub comment: String,
-    /// Clave PÚBLICA (se puede copiar y mostrar sin riesgo).
+    /// PUBLIC key (can be copied and shown safely).
     pub public_key: String,
-    /// ¿Hay una passphrase guardada en la bóveda para esta clave?
+    /// Is there a passphrase stored in the vault for this key?
     pub has_saved_passphrase: bool,
 }
 
@@ -186,7 +186,7 @@ pub(crate) fn ssh_dir() -> Result<PathBuf, String> {
     home().map(|h| h.join(".ssh")).ok_or_else(|| "Cannot locate the user folder".to_string())
 }
 
-/// Nombre de archivo de clave: letras, números, `.`, `_` y `-`; sin rutas.
+/// Key file name: letters, digits, `.`, `_` and `-`; no paths.
 pub fn valid_key_name(name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name.len() <= 64
@@ -222,7 +222,7 @@ pub(crate) fn friendly_type(t: &str) -> String {
     }
 }
 
-/// Salida de `ssh-keygen -lf`: «256 SHA256:abc... comentario (ED25519)».
+/// Output of `ssh-keygen -lf`: «256 SHA256:abc... comment (ED25519)».
 fn parse_lf(line: &str) -> (Option<u32>, String) {
     let mut it = line.split_whitespace();
     let bits = it.next().and_then(|b| b.parse().ok());
@@ -263,7 +263,7 @@ fn describe(pub_path: &Path, dir: &Path) -> Option<SshKeyInfo> {
     })
 }
 
-/// Lista las claves `*.pub` de una carpeta (nunca lee los archivos privados, solo comprueba que existen).
+/// Lists the `*.pub` keys of a folder (never reads the private files, only checks that they exist).
 pub fn list_in(dir: &Path) -> Vec<SshKeyInfo> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return vec![];
@@ -278,9 +278,9 @@ pub fn list_in(dir: &Path) -> Vec<SshKeyInfo> {
     v
 }
 
-/// Genera una clave ed25519 en `dir`. No sobrescribe nada. La passphrase NO va por la línea
-/// de comandos: se guarda en una entrada temporal de la bóveda y `ssh-keygen` la pide por
-/// SSH_ASKPASS (este mismo exe), así que no aparece en la lista de procesos.
+/// Generates an ed25519 key in `dir`. Overwrites nothing. The passphrase does NOT go on the command
+/// line: it is stored in a temporary vault entry and `ssh-keygen` asks for it via
+/// SSH_ASKPASS (this same exe), so it doesn't show up in the process list.
 pub fn generate_in(dir: &Path, name: &str, comment: &str, passphrase: Option<&str>) -> Result<SshKeyInfo, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     generate_with(&exe, dir, name, comment, passphrase)
@@ -319,7 +319,7 @@ pub fn generate_with(
             for (a, b) in askpass_env_with(askpass_exe, k) {
                 cmd.env(a, b);
             }
-            // El askpass de ssh-keygen se usa porque no hay terminal: stdin nulo.
+            // ssh-keygen's askpass is used because there is no terminal: null stdin.
             cmd.stdin(std::process::Stdio::null());
         }
         _ => {
@@ -349,7 +349,7 @@ pub async fn ssh_keys_list() -> Result<Vec<SshKeyInfo>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// `save_passphrase`: guarda la passphrase en la bóveda como `key:<nombre>:passphrase`.
+/// `save_passphrase`: stores the passphrase in the vault as `key:<name>:passphrase`.
 #[tauri::command]
 pub async fn ssh_keygen(
     name: String,
@@ -371,7 +371,7 @@ pub async fn ssh_keygen(
     .map_err(|e| e.to_string())?
 }
 
-/// Abre el Explorador con la clave seleccionada (sin shell).
+/// Opens Explorer with the key selected (no shell).
 #[tauri::command]
 pub fn ssh_key_reveal(name: String) -> Result<(), String> {
     valid_key_name(&name)?;
@@ -384,7 +384,7 @@ pub fn ssh_key_reveal(name: String) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // El nombre ya está validado (sin comillas ni separadores); la ruta es de ~/.ssh.
+        // The name is already validated (no quotes or separators); the path is under ~/.ssh.
         let arg = format!("/select,\"{}\"", target.to_string_lossy());
         Command::new("explorer.exe").raw_arg(arg).spawn().map(|_| ()).map_err(|e| e.to_string())
     }
@@ -394,7 +394,7 @@ pub fn ssh_key_reveal(name: String) -> Result<(), String> {
     }
 }
 
-/// Borra la passphrase guardada de una clave del gestor.
+/// Deletes the stored passphrase of a manager key.
 #[tauri::command]
 pub fn ssh_key_forget_passphrase(name: String) -> Result<(), String> {
     valid_key_name(&name)?;
@@ -411,43 +411,43 @@ mod tests {
     }
 
     #[test]
-    fn ida_y_vuelta_en_el_administrador_de_credenciales() {
+    fn round_trip_in_the_credential_manager() {
         let k = scratch("rt");
         assert!(!exists(&k));
         set(&k, "p@ss wörd ñ 123").unwrap();
         assert!(exists(&k));
         assert_eq!(get(&k).as_deref(), Some("p@ss wörd ñ 123"));
-        set(&k, "otra").unwrap(); // sobrescribir
-        assert_eq!(get(&k).as_deref(), Some("otra"));
+        set(&k, "other").unwrap(); // overwrite
+        assert_eq!(get(&k).as_deref(), Some("other"));
         delete(&k).unwrap();
         assert!(!exists(&k));
-        delete(&k).unwrap(); // borrar dos veces no falla
+        delete(&k).unwrap(); // deleting twice doesn't fail
     }
 
     #[test]
-    fn rechaza_nombres_y_valores_malos() {
+    fn rejects_bad_names_and_values() {
         assert!(set("", "x").is_err());
         assert!(set("a b", "x").is_err());
         assert!(set("../x", "x").is_err());
-        assert!(set("test:vacio", "").is_err());
-        assert!(set("test:largo", &"x".repeat(MAX_SECRET_CHARS + 1)).is_err());
-        assert!(!secret_exists("con espacio".into()));
+        assert!(set("test:empty", "").is_err());
+        assert!(set("test:long", &"x".repeat(MAX_SECRET_CHARS + 1)).is_err());
+        assert!(!secret_exists("with space".into()));
     }
 
     #[test]
-    fn copiar_secreto() {
+    fn copy_secret() {
         let a = scratch("ca");
         let b = scratch("cb");
-        set(&a, "valor").unwrap();
+        set(&a, "value").unwrap();
         secret_copy(a.clone(), b.clone()).unwrap();
-        assert_eq!(get(&b).as_deref(), Some("valor"));
+        assert_eq!(get(&b).as_deref(), Some("value"));
         delete(&a).unwrap();
         delete(&b).unwrap();
         assert!(secret_copy(a, b).is_err());
     }
 
     #[test]
-    fn el_askpass_solo_contesta_a_lo_suyo() {
+    fn the_askpass_only_answers_its_own_prompts() {
         let pw = "host:h1:password";
         let pp = "host:h1:passphrase";
         assert!(prompt_matches("user@10.0.0.1's password: ", pw));
@@ -456,14 +456,14 @@ mod tests {
         assert!(prompt_matches("Enter passphrase for key 'x': ", pp));
         assert!(prompt_matches("Enter same passphrase again: ", pp));
         assert!(!prompt_matches("user@h's password: ", pp));
-        // Preguntas de huella y 2FA nunca reciben el secreto.
+        // Fingerprint and 2FA questions never receive the secret.
         assert!(!prompt_matches("Are you sure you want to continue connecting (yes/no/[fingerprint])? ", pw));
         assert!(!prompt_matches("Verification code: ", pw));
-        assert!(!prompt_matches("password", "key:x:otra"));
+        assert!(!prompt_matches("password", "key:x:other"));
     }
 
     #[test]
-    fn detecta_la_invocacion_askpass() {
+    fn detects_the_askpass_invocation() {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(is_askpass_invocation(&a(&["orchestra", "--askpass"])));
         assert!(is_askpass_invocation(&a(&["orchestra", "--askpass", "pw: "])));
@@ -471,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn nombres_de_clave() {
+    fn key_names() {
         for ok in ["id_ed25519", "work-2025", "a.b_c"] {
             assert!(valid_key_name(ok).is_ok(), "{ok}");
         }
@@ -481,7 +481,7 @@ mod tests {
     }
 
     #[test]
-    fn parsea_ssh_keygen_lf() {
+    fn parses_ssh_keygen_lf() {
         let (b, f) = parse_lf("256 SHA256:AbC/123+x me@pc (ED25519)");
         assert_eq!(b, Some(256));
         assert_eq!(f, "SHA256:AbC/123+x");
@@ -496,59 +496,59 @@ mod tests {
         d
     }
 
-    /// El exe real (el de pruebas no sabe hacer de askpass). `cargo test` lo compila por los tests/.
+    /// The real exe (the test one can't act as askpass). `cargo test` builds it because of tests/.
     fn bin() -> PathBuf {
-        // Se busca hacia arriba desde el exe de pruebas: hasta Rust 1.99 vivía en target/debug/deps; desde la 1.100, más abajo
-        // (target/debug/build/orchestra/<hash>/…). El exe real sigue en target/debug.
+        // Searched upwards from the test exe: up to Rust 1.99 it lived in target/debug/deps; since 1.100, deeper
+        // (target/debug/build/orchestra/<hash>/…). The real exe is still in target/debug.
         let me = std::env::current_exe().unwrap();
         let p = me.ancestors().skip(1).map(|d| d.join("orchestra.exe")).find(|p| p.is_file());
-        p.unwrap_or_else(|| panic!("falta orchestra.exe encima de {me:?}: ejecuta `cargo test` completo (compila el exe real)"))
+        p.unwrap_or_else(|| panic!("orchestra.exe missing above {me:?}: run the full `cargo test` (it builds the real exe)"))
     }
 
     #[test]
-    fn genera_y_lista_claves_en_carpeta_temporal() {
+    fn generates_and_lists_keys_in_a_temp_folder() {
         let d = tmp_dir("gen");
-        // Sin passphrase.
-        let k = generate_with(&bin(), &d, "prueba_a", "orchestra-test", None).unwrap();
-        assert_eq!(k.name, "prueba_a");
+        // Without a passphrase.
+        let k = generate_with(&bin(), &d, "test_a", "orchestra-test", None).unwrap();
+        assert_eq!(k.name, "test_a");
         assert_eq!(k.key_type, "ED25519");
         assert_eq!(k.bits, Some(256));
         assert!(k.fingerprint.starts_with("SHA256:"), "{}", k.fingerprint);
         assert_eq!(k.comment, "orchestra-test");
         assert!(k.has_private);
         assert!(k.public_key.starts_with("ssh-ed25519 "));
-        // No sobrescribe.
-        let e = generate_with(&bin(), &d, "prueba_a", "x", None).unwrap_err();
+        // Doesn't overwrite.
+        let e = generate_with(&bin(), &d, "test_a", "x", None).unwrap_err();
         assert!(e.contains("already exists"), "{e}");
-        // Nombres peligrosos.
-        assert!(generate_with(&bin(), &d, "../fuera", "x", None).is_err());
-        assert!(!d.parent().unwrap().join("fuera").exists());
-        // Con passphrase: la clave privada queda cifrada (sin la passphrase no se puede leer).
-        let k2 = generate_with(&bin(), &d, "prueba_b", "con-pass", Some("s3cr3t-pass")).unwrap();
-        assert_eq!(k2.comment, "con-pass");
-        let priv_b = d.join("prueba_b");
-        let bad = Command::new("ssh-keygen").args(["-y", "-P", "mala", "-f"]).arg(&priv_b).output().unwrap();
-        assert!(!bad.status.success(), "la clave no está cifrada");
+        // Dangerous names.
+        assert!(generate_with(&bin(), &d, "../outside", "x", None).is_err());
+        assert!(!d.parent().unwrap().join("outside").exists());
+        // With a passphrase: the private key is encrypted (it can't be read without the passphrase).
+        let k2 = generate_with(&bin(), &d, "test_b", "with-pass", Some("s3cr3t-pass")).unwrap();
+        assert_eq!(k2.comment, "with-pass");
+        let priv_b = d.join("test_b");
+        let bad = Command::new("ssh-keygen").args(["-y", "-P", "wrong", "-f"]).arg(&priv_b).output().unwrap();
+        assert!(!bad.status.success(), "the key is not encrypted");
         let good = Command::new("ssh-keygen").args(["-y", "-P", "s3cr3t-pass", "-f"]).arg(&priv_b).output().unwrap();
-        assert!(good.status.success(), "no abre con la passphrase correcta: {}", String::from_utf8_lossy(&good.stderr));
-        // Listado: ordenado y con los dos pares; un .pub sin privada se marca.
-        std::fs::remove_file(d.join("prueba_a")).unwrap();
+        assert!(good.status.success(), "doesn't open with the right passphrase: {}", String::from_utf8_lossy(&good.stderr));
+        // Listing: sorted and with both pairs; a .pub without a private key is flagged.
+        std::fs::remove_file(d.join("test_a")).unwrap();
         let l = list_in(&d);
-        assert_eq!(l.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["prueba_a", "prueba_b"]);
+        assert_eq!(l.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["test_a", "test_b"]);
         assert!(!l[0].has_private && l[0].private_path.is_none());
         assert!(l[1].has_private);
-        // Un .pub corrupto se ignora.
-        std::fs::write(d.join("roto.pub"), "basura").unwrap();
+        // A corrupt .pub is ignored.
+        std::fs::write(d.join("broken.pub"), "garbage").unwrap();
         assert_eq!(list_in(&d).len(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// «Install on server»: ejecuta el panel que genera sshInstallKeySpec (JSON en
-    /// ORCHESTRA_E2E_INSTALL = ruta al archivo; contraseña en ORCHESTRA_E2E_PW) con askpass.
-    /// La comprobación del authorized_keys remoto la hace quien lanza la prueba.
+    /// «Install on server»: runs the pane generated by sshInstallKeySpec (JSON in
+    /// ORCHESTRA_E2E_INSTALL = path to the file; password in ORCHESTRA_E2E_PW) with askpass.
+    /// Whoever runs the test checks the remote authorized_keys.
     #[test]
     #[ignore]
-    fn ssh_e2e_instalar_clave() {
+    fn ssh_e2e_install_key() {
         use crate::pty::{spawn, Sink, SpawnSpec};
         use std::collections::HashMap;
         use std::sync::{mpsc, Arc};
@@ -594,7 +594,7 @@ mod tests {
             if t0.elapsed() > Duration::from_secs(40) {
                 s.kill();
                 let _ = delete(&key);
-                panic!("no terminó: {:?}", String::from_utf8_lossy(&sink.0.lock()));
+                panic!("did not finish: {:?}", String::from_utf8_lossy(&sink.0.lock()));
             }
             match rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(c) => break c,
@@ -605,19 +605,19 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         let _ = delete(&key);
         let out = String::from_utf8_lossy(&sink.0.lock()).into_owned();
-        println!("--- salida ---\n{out}");
+        println!("--- output ---\n{out}");
         assert_eq!(code, 0);
         assert!(out.contains("Key installed."), "{out}");
         assert!(!out.contains(&pw));
     }
 
-    /// Cierto de punta a punta: login SSH por contraseña a un sshd local, dentro de un ConPTY real
-    /// y con el exe de Orchestra como SSH_ASKPASS (copiado a una ruta CON ESPACIOS).
-    /// `cargo test -- --ignored ssh_e2e` con ORCHESTRA_E2E_SSH=puerto:usuario:contraseña
-    /// (y opcionalmente ORCHESTRA_E2E_SSHBIN=ruta de un ssh concreto).
+    /// Real end to end: SSH password login to a local sshd, inside a real ConPTY
+    /// and with the Orchestra exe as SSH_ASKPASS (copied to a path WITH SPACES).
+    /// `cargo test -- --ignored ssh_e2e` with ORCHESTRA_E2E_SSH=port:user:password
+    /// (and optionally ORCHESTRA_E2E_SSHBIN=path of a specific ssh).
     #[test]
     #[ignore]
-    fn ssh_e2e_login_por_contrasena_con_askpass() {
+    fn ssh_e2e_password_login_with_askpass() {
         use crate::pty::{spawn, Sink, SpawnSpec};
         use std::collections::HashMap;
         use std::sync::{mpsc, Arc};
@@ -629,28 +629,28 @@ mod tests {
                 self.0.lock().extend(b);
             }
         }
-        let cfg = std::env::var("ORCHESTRA_E2E_SSH").expect("falta ORCHESTRA_E2E_SSH=puerto:usuario:contraseña");
+        let cfg = std::env::var("ORCHESTRA_E2E_SSH").expect("missing ORCHESTRA_E2E_SSH=port:user:password");
         let mut it = cfg.splitn(3, ':');
         let (port, user, good_pw) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
         let ssh = std::env::var("ORCHESTRA_E2E_SSHBIN").unwrap_or_else(|_| "ssh".into());
 
-        // Exe real en una carpeta con espacios.
-        let dir = tmp_dir("e2e").join("carpeta con espacios");
+        // Real exe in a folder with spaces.
+        let dir = tmp_dir("e2e").join("folder with spaces");
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("orchestra.exe");
         std::fs::copy(bin(), &exe).unwrap();
-        // (ssh parte `-o Clave=valor` por espacios: known_hosts va en una ruta sin ellos.)
+        // (ssh splits `-o Key=value` on spaces: known_hosts goes in a path without them.)
         let known = dir.parent().unwrap().join("known_hosts");
 
         let run = |pw: &str, tag: &str| -> (i32, String) {
-            // Con ORCHESTRA_E2E_KEY=ruta de una clave privada con passphrase: login por clave y la
-            // «contraseña» es la passphrase (el askpass contesta al prompt «Enter passphrase for key»).
+            // With ORCHESTRA_E2E_KEY=path of a private key with a passphrase: key login and the
+            // «password» is the passphrase (the askpass answers the «Enter passphrase for key» prompt).
             let keyfile = std::env::var("ORCHESTRA_E2E_KEY").ok();
             let kind = if keyfile.is_some() { "passphrase" } else { "password" };
             let key = format!("test:e2e-{tag}-{}:{kind}", std::process::id());
             set(&key, pw).unwrap();
             let env: HashMap<String, String> = askpass_env_with(&exe, &key).into_iter().collect();
-            // Las mismas opciones que genera sshArgs() para un host con contraseña guardada.
+            // The same options sshArgs() generates for a host with a stored password.
             let dbg = std::env::var("ORCHESTRA_E2E_DEBUG").map(|_| "-vv").unwrap_or("-oLogLevel=INFO");
             let id_args: Vec<&str> = match &keyfile {
                 Some(f) => vec!["-i", f.as_str(), "-o", "IdentitiesOnly=yes", "-o", "PreferredAuthentications=publickey"],
@@ -680,7 +680,7 @@ mod tests {
             let t0 = std::time::Instant::now();
             let mut answered = 0;
             let code = loop {
-                // ConPTY pregunta la posición del cursor: se contesta como lo haría xterm.
+                // ConPTY asks for the cursor position: answered as xterm would.
                 let seen = String::from_utf8_lossy(&sink.0.lock()).matches("[6n").count();
                 while answered < seen {
                     let _ = s.write(b"\x1b[1;1R");
@@ -689,7 +689,7 @@ mod tests {
                 if t0.elapsed() > Duration::from_secs(40) {
                     s.kill();
                     let out = String::from_utf8_lossy(&sink.0.lock()).into_owned();
-                    panic!("ssh no terminó en 40 s; salida: {out:?}");
+                    panic!("ssh did not finish in 40 s; output: {out:?}");
                 }
                 match rx.recv_timeout(Duration::from_millis(200)) {
                     Ok(c) => break c,
@@ -704,18 +704,18 @@ mod tests {
         };
 
         let (code, out) = run(good_pw, "ok");
-        println!("--- salida con la contraseña buena ---\n{out}");
-        assert_eq!(code, 0, "ssh no terminó bien");
-        assert!(out.contains("LOGIN_OK_") && out.contains(user), "no hubo login: {out}");
-        assert!(!out.contains(good_pw), "la contraseña salió en pantalla");
-        assert!(!out.to_lowercase().contains("password:"), "ssh pidió la contraseña por la terminal");
+        println!("--- output with the right password ---\n{out}");
+        assert_eq!(code, 0, "ssh did not finish OK");
+        assert!(out.contains("LOGIN_OK_") && out.contains(user), "no login happened: {out}");
+        assert!(!out.contains(good_pw), "the password showed up on screen");
+        assert!(!out.to_lowercase().contains("password:"), "ssh asked for the password on the terminal");
 
-        let (code, out) = run("no-es-esta-1", "bad");
-        println!("--- salida con la contraseña mala ---\n{out}");
+        let (code, out) = run("not-this-one-1", "bad");
+        println!("--- output with the wrong password ---\n{out}");
         assert_ne!(code, 0);
         assert!(out.contains("Permission denied"), "{out}");
         assert!(!out.contains("LOGIN_OK_"));
-        assert_eq!(out.matches("Permission denied").count(), 1, "más de un intento: {out}");
+        assert_eq!(out.matches("Permission denied").count(), 1, "more than one attempt: {out}");
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }

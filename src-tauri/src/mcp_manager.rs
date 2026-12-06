@@ -1,20 +1,20 @@
-//! Gestor de MCP por cuenta. Este fichero: LECTURA (listar lo configurado y sondear un servidor bajo demanda).
-//! La escritura (F2: añadir, quitar, copiar, copia de seguridad y deshacer) está en `mcp_manager/write.rs`.
+//! Per-account MCP manager. This file: READING (list what's configured and probe a server on demand).
+//! Writing (F2: add, remove, copy, backup and undo) is in `mcp_manager/write.rs`.
 //!
-//! No confundir con `mcp.rs` (el servidor MCP propio de Orchestra).
+//! Not to be confused with `mcp.rs` (Orchestra's own MCP server).
 //!
-//! Qué se lee (aquí nunca se escribe nada):
-//! - Claude: `<CLAUDE_CONFIG_DIR>\.claude.json` (la cuenta por defecto, `%USERPROFILE%\.claude.json`):
-//!   `mcpServers` (ámbito user) y `projects[<ruta>].mcpServers` (ámbito local). No se usa `claude mcp list`
-//!   porque arranca todos los servidores.
-//! - Codex: `codex mcp list --json` con `CODEX_HOME` de la cuenta (no arranca servidores).
-//! - opencode: clave `mcp` de `%USERPROFILE%\.config\opencode\opencode.json(c)` (JSONC); es global.
+//! What is read (nothing is ever written here):
+//! - Claude: `<CLAUDE_CONFIG_DIR>\.claude.json` (the default account, `%USERPROFILE%\.claude.json`):
+//!   `mcpServers` (user scope) and `projects[<path>].mcpServers` (local scope). `claude mcp list` isn't used
+//!   because it starts every server.
+//! - Codex: `codex mcp list --json` with the account's `CODEX_HOME` (doesn't start servers).
+//! - opencode: the `mcp` key of `%USERPROFILE%\.config\opencode\opencode.json(c)` (JSONC); it's global.
 //!
-//! Secretos: los valores de env y cabeceras, los valores de la query de las URLs, la contraseña de la URL y los
-//! argumentos con pinta de clave se quedan en Rust. A la interfaz solo llegan los nombres y `•••`. La huella
-//! (`fingerprint`) se calcula con la definición real (los valores secretos entran como hash con clave aleatoria
-//! del proceso), así que es estable durante la ejecución de Orchestra y distingue «misma definición» de «distinta»
-//! sin permitir comprobar una clave por fuerza bruta fuera del proceso.
+//! Secrets: env and header values, URL query values, the URL password and key-looking
+//! arguments stay in Rust. Only the names and `•••` reach the UI. The fingerprint
+//! (`fingerprint`) is computed from the real definition (secret values go in as a hash with a random per-process
+//! key), so it is stable while Orchestra runs and tells «same definition» from «different»
+//! without allowing a key to be brute-forced outside the process.
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 mod tests;
 pub mod write;
 
-/// Lo que se muestra en lugar de un valor secreto.
+/// What is shown instead of a secret value.
 pub(crate) const MASK: &str = "•••";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const CODEX_TIMEOUT: Duration = Duration::from_secs(10);
@@ -43,9 +43,9 @@ fn home() -> Option<PathBuf> {
         .map(Into::into)
 }
 
-// ---------- tipos ----------
+// ---------- types ----------
 
-/// Definición real (con secretos). Nunca se serializa.
+/// Real definition (with secrets). Never serialized.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct RawDef {
     pub name: String,
@@ -57,53 +57,53 @@ pub(crate) struct RawDef {
     pub cwd: Option<String>,
     pub env: Vec<(String, String)>,
     pub headers: Vec<(String, String)>,
-    /// Variables que la herramienta pasa desde su propio entorno (Codex `env_vars`, `bearer_token_env_var`,
-    /// `env_http_headers`): solo nombres.
+    /// Variables the tool passes from its own environment (Codex `env_vars`, `bearer_token_env_var`,
+    /// `env_http_headers`): names only.
     pub env_passthrough: Vec<String>,
-    /// Cabeceras cuyo valor sale de una variable de entorno: (cabecera, variable). Codex.
+    /// Headers whose value comes from an environment variable: (header, variable). Codex.
     pub env_headers: Vec<(String, String)>,
     pub enabled: Option<bool>,
     /// "user" | "local" | "project" | "global" | "plugin" | "claudeai"
     pub scope: &'static str,
     pub project_path: Option<String>,
-    /// Tipo tal como lo escribe la herramienta ("stdio", "http", "streamable_http", "local", "remote"…).
+    /// Type as the tool writes it ("stdio", "http", "streamable_http", "local", "remote"…).
     pub raw_kind: String,
     /// Codex: `auth_status` de `codex mcp list` ("unsupported", "unknown", "o_auth", …).
     pub auth_status: Option<String>,
-    /// Proyectos en los que Claude lo tiene apagado (`projects[p].disabledMcpServers`), para ámbitos no locales.
+    /// Projects where Claude has it turned off (`projects[p].disabledMcpServers`), for non-local scopes.
     pub disabled_in: Vec<String>,
-    /// Quién lo gestiona si no es la config de la cuenta: `plugin:<id>` o `claude.ai`. Orchestra no lo edita.
+    /// Who manages it if it isn't the account config: `plugin:<id>` or `claude.ai`. Orchestra doesn't edit it.
     pub managed_by: Option<String>,
 }
 
-/// Definición para la interfaz: sin ningún valor secreto.
+/// Definition for the UI: without any secret value.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct McpDef {
     pub name: String,
     pub transport: &'static str,
     pub command: Option<String>,
-    /// Argumentos con los que parecen claves sustituidos por `•••` (o `--flag=•••`).
+    /// Arguments, with the key-looking ones replaced by `•••` (or `--flag=•••`).
     pub args: Vec<String>,
-    /// URL con los valores de la query y la contraseña sustituidos por `•••`.
+    /// URL with the query values and the password replaced by `•••`.
     pub url: Option<String>,
     pub cwd: Option<String>,
-    /// Nombres de las variables de entorno fijadas en la definición (su valor es siempre `•••`).
+    /// Names of the environment variables set in the definition (their value is always `•••`).
     pub env_keys: Vec<String>,
-    /// Nombres de las cabeceras HTTP fijadas (valor `•••`), incluidas las que salen de una variable.
+    /// Names of the set HTTP headers (value `•••`), including those that come from a variable.
     pub header_keys: Vec<String>,
-    /// Variables que la herramienta toma de su entorno (solo nombres).
+    /// Variables the tool takes from its environment (names only).
     pub env_passthrough: Vec<String>,
     pub enabled: Option<bool>,
     pub scope: &'static str,
     pub project_path: Option<String>,
     pub raw_kind: String,
     pub auth_status: Option<String>,
-    /// Proyectos en los que Claude lo tiene apagado aunque esté definido arriba (ámbito user/plugin/claude.ai).
+    /// Projects where Claude has it turned off even though it's defined above (user/plugin/claude.ai scope).
     pub disabled_in: Vec<String>,
-    /// `plugin:<id>` | `claude.ai` | null. Gestionado fuera de la config de la cuenta.
+    /// `plugin:<id>` | `claude.ai` | null. Managed outside the account config.
     pub managed_by: Option<String>,
-    /// Huella de la definición (16 hex). Misma huella = misma definición.
+    /// Fingerprint of the definition (16 hex). Same fingerprint = same definition.
     pub fingerprint: String,
 }
 
@@ -114,15 +114,15 @@ pub struct McpAccount {
     pub id: String,
     /// "claude" | "codex" | "opencode"
     pub provider: &'static str,
-    /// Carpeta de la cuenta (CLAUDE_CONFIG_DIR / CODEX_HOME); opencode: carpeta de la config.
+    /// Account folder (CLAUDE_CONFIG_DIR / CODEX_HOME); opencode: the config folder.
     pub dir: String,
     pub is_default: bool,
-    /// Email de la cuenta (solo Claude).
+    /// Account email (Claude only).
     pub label: Option<String>,
-    /// Fichero o comando del que sale la lista.
+    /// File or command the list comes from.
     pub source: String,
     pub servers: Vec<McpDef>,
-    /// Fallo de esta cuenta (fichero ilegible, codex no instalado, tiempo agotado…). El resto de cuentas sigue.
+    /// Failure of this account (unreadable file, codex not installed, timeout…). The other accounts carry on.
     pub error: Option<String>,
 }
 
@@ -134,9 +134,9 @@ pub enum ProbeResult {
         tools: usize,
         server_name: Option<String>,
         version: Option<String>,
-        /// Bytes del JSON compacto de todas las definiciones de herramientas (`tools/list`, todas las páginas).
+        /// Bytes of the compact JSON of all tool definitions (`tools/list`, all pages).
         tools_bytes: usize,
-        /// Estimación de tokens que cuestan esas definiciones en cada sesión: `tools_bytes / 4` (redondeo arriba).
+        /// Estimate of the tokens those definitions cost in each session: `tools_bytes / 4` (rounded up).
         tokens_est: usize,
     },
     NeedsAuth,
@@ -144,9 +144,9 @@ pub enum ProbeResult {
     Timeout,
 }
 
-// ---------- secretos y huella ----------
+// ---------- secrets and fingerprint ----------
 
-/// Clave aleatoria por proceso para el hash de los valores secretos.
+/// Random per-process key for hashing secret values.
 static HASH_KEY: LazyLock<std::collections::hash_map::RandomState> = LazyLock::new(Default::default);
 
 fn h64(parts: &[&str]) -> u64 {
@@ -165,7 +165,7 @@ fn secret_word(s: &str) -> bool {
         .any(|w| l.contains(w))
 }
 
-/// ¿Tiene pinta de clave por sí mismo? (prefijos conocidos o un bloque largo sin separadores de ruta).
+/// Does it look like a key by itself? (known prefixes or a long block without path separators).
 fn looks_like_token(s: &str) -> bool {
     let t = s.trim();
     let prefixes = ["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "xox", "glpat-", "AKIA", "AIza", "eyJ"];
@@ -179,8 +179,8 @@ fn looks_like_token(s: &str) -> bool {
         && t.chars().any(|c| c.is_ascii_alphabetic())
 }
 
-/// Índices de argumentos secretos: valor tras `--api-key`, `--token`… y argumentos que parecen claves.
-/// Devuelve los argumentos enmascarados.
+/// Indices of secret arguments: the value after `--api-key`, `--token`… and arguments that look like keys.
+/// Returns the masked arguments.
 pub(crate) fn mask_args(args: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
     let mut prev_flag_secret = false;
@@ -203,7 +203,7 @@ pub(crate) fn mask_args(args: &[String]) -> Vec<String> {
     out
 }
 
-/// URL sin secretos: valores de la query → `•••`, contraseña → `•••`, fragmento fuera.
+/// URL without secrets: query values → `•••`, password → `•••`, fragment dropped.
 pub(crate) fn mask_url(url: &str) -> String {
     let (no_frag, _) = url.split_once('#').unwrap_or((url, ""));
     let (base, query) = match no_frag.split_once('?') {
@@ -236,8 +236,8 @@ pub(crate) fn mask_url(url: &str) -> String {
     }
 }
 
-/// Huella: transporte, comando, argumentos, URL, cwd, nombres de env/cabeceras y hash de sus valores.
-/// No entran el nombre, el ámbito, `enabled` ni datos propios de cada herramienta.
+/// Fingerprint: transport, command, arguments, URL, cwd, env/header names and the hash of their values.
+/// The name, the scope, `enabled` and each tool's own data are not included.
 pub(crate) fn fingerprint(d: &RawDef) -> String {
     let mut parts: Vec<String> = vec![d.transport.to_string()];
     let norm_cmd = |c: &str| {
@@ -248,7 +248,7 @@ pub(crate) fn fingerprint(d: &RawDef) -> String {
             c
         }
     };
-    // Comando + argumentos como una sola lista (opencode los guarda juntos).
+    // Command + arguments as a single list (opencode stores them together).
     let mut cmdline: Vec<String> = Vec::new();
     if let Some(c) = &d.command {
         cmdline.push(norm_cmd(c));
@@ -301,8 +301,8 @@ pub(crate) fn to_public(d: &RawDef) -> McpDef {
     }
 }
 
-/// Quita de un texto (stderr, mensaje de error) los secretos conocidos y lo que tenga pinta de clave; una línea,
-/// truncada.
+/// Strips the known secrets and anything key-looking from a text (stderr, error message); one line,
+/// truncated.
 pub(crate) fn scrub_msg(text: &str, secrets: &[&str]) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     let mut s = line.to_string();
@@ -334,7 +334,7 @@ pub(crate) fn scrub_msg(text: &str, secrets: &[&str]) -> String {
     s
 }
 
-// ---------- lectura: Claude ----------
+// ---------- reading: Claude ----------
 
 fn str_of(v: &Value) -> Option<String> {
     v.as_str().map(str::to_string)
@@ -356,7 +356,7 @@ fn strings_of(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Una entrada de `mcpServers` de Claude (también vale para `.mcp.json`).
+/// A Claude `mcpServers` entry (also valid for `.mcp.json`).
 pub(crate) fn claude_entry(name: &str, v: &Value, scope: &'static str, project: Option<&str>) -> RawDef {
     let kind = v["type"].as_str().unwrap_or(if v.get("url").is_some() { "http" } else { "stdio" }).to_string();
     let transport = match kind.as_str() {
@@ -380,25 +380,25 @@ pub(crate) fn claude_entry(name: &str, v: &Value, scope: &'static str, project: 
     }
 }
 
-/// Lo que Claude guarda por proyecto en `.claude.json` sobre qué MCP están apagados o aprobados.
+/// What Claude stores per project in `.claude.json` about which MCPs are turned off or approved.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ClaudeProject {
-    /// `disabledMcpServers`: nombres (user, local, plugin o «claude.ai X») apagados en ese proyecto.
+    /// `disabledMcpServers`: names (user, local, plugin or «claude.ai X») turned off in that project.
     pub disabled: Vec<String>,
-    /// `enabledMcpjsonServers` / `disabledMcpjsonServers`: aprobación de los MCP de `.mcp.json`.
+    /// `enabledMcpjsonServers` / `disabledMcpjsonServers`: approval of the `.mcp.json` MCPs.
     pub mcpjson_on: Vec<String>,
     pub mcpjson_off: Vec<String>,
     pub mcpjson_all: bool,
 }
 
-/// `.claude.json` de una cuenta, ya leído.
+/// An account's `.claude.json`, already read.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ClaudeFile {
     pub defs: Vec<RawDef>,
     pub email: Option<String>,
-    /// Clave = ruta del proyecto tal como la escribe Claude.
+    /// Key = project path as Claude writes it.
     pub projects: Vec<(String, ClaudeProject)>,
-    /// `claudeAiMcpEverConnected`: conectores de claude.ai que se conectaron alguna vez (solo nombres).
+    /// `claudeAiMcpEverConnected`: claude.ai connectors that connected at some point (names only).
     pub connectors: Vec<String>,
 }
 
@@ -406,7 +406,7 @@ fn names_of(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
 
-/// Ruta comparable: barras `/`, sin barra final y (Windows) en minúsculas.
+/// Comparable path: `/` slashes, no trailing slash and (Windows) lowercase.
 pub(crate) fn norm_path(p: &str) -> String {
     let s = p.trim().replace('\\', "/");
     let s = s.trim_end_matches('/').to_string();
@@ -455,8 +455,8 @@ pub(crate) fn parse_claude_file(text: &str) -> Result<ClaudeFile, String> {
     Ok(out)
 }
 
-/// Lee el `.claude.json` (texto) de una cuenta: ámbito user y local por proyecto. `Err` = JSON malformado.
-#[cfg_attr(not(test), allow(dead_code))] // lo usan las pruebas
+/// Reads an account's `.claude.json` (text): user scope and local per project. `Err` = malformed JSON.
+#[cfg_attr(not(test), allow(dead_code))] // used by the tests
 pub(crate) fn parse_claude_json(text: &str) -> Result<(Vec<RawDef>, Option<String>), String> {
     let f = parse_claude_file(text)?;
     Ok((f.defs, f.email))
@@ -467,15 +467,15 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()
 }
 
-/// `mcpServers` de un JSON de MCP: `{ "mcpServers": {…} }` o el mapa directamente (formato de plugins).
+/// `mcpServers` of an MCP JSON: `{ "mcpServers": {…} }` or the map directly (plugin format).
 fn servers_map(v: &Value) -> Option<&serde_json::Map<String, Value>> {
     v["mcpServers"]
         .as_object()
         .or_else(|| v.as_object().filter(|m| m.values().all(|x| x.is_object() && (x.get("command").is_some() || x.get("url").is_some()))))
 }
 
-/// Aprobación de un MCP de `.mcp.json` en un proyecto: `Some(false)` rechazado, `Some(true)` aprobado, `None`
-/// Claude aún no ha preguntado. Mira `.claude.json` de la cuenta, `settings.json` de la cuenta y los del proyecto.
+/// Approval of a `.mcp.json` MCP in a project: `Some(false)` rejected, `Some(true)` approved, `None`
+/// Claude hasn't asked yet. Looks at the account's `.claude.json`, the account's `settings.json` and the project's.
 fn mcpjson_enabled(name: &str, st: Option<&ClaudeProject>, settings: &[Value]) -> Option<bool> {
     let n = name.to_string();
     let off = st.is_some_and(|p| p.mcpjson_off.contains(&n)) || settings.iter().any(|s| names_of(&s["disabledMcpjsonServers"]).contains(&n));
@@ -491,8 +491,8 @@ fn mcpjson_enabled(name: &str, st: Option<&ClaudeProject>, settings: &[Value]) -
     }
 }
 
-/// MCP de `.mcp.json` de los proyectos dados (ámbito project), con su aprobación en esta cuenta.
-/// Devuelve también los ficheros que no se pudieron leer.
+/// MCPs from the `.mcp.json` of the given projects (project scope), with their approval in this account.
+/// Also returns the files that couldn't be read.
 pub(crate) fn project_defs(cf: &ClaudeFile, account_settings: Option<&Value>, projects: &[String]) -> (Vec<RawDef>, Vec<String>) {
     let mut out = Vec::new();
     let mut errors = Vec::new();
@@ -529,8 +529,8 @@ pub(crate) fn project_defs(cf: &ClaudeFile, account_settings: Option<&Value>, pr
     (out, errors)
 }
 
-/// MCP que traen los plugins instalados de una cuenta (`plugins/installed_plugins.json` + `enabledPlugins` de
-/// `settings.json` + `mcpServers` de `.claude-plugin/plugin.json` o `.mcp.json` del plugin). No arranca nada.
+/// MCPs brought by an account's installed plugins (`plugins/installed_plugins.json` + `enabledPlugins` from
+/// `settings.json` + `mcpServers` from the plugin's `.claude-plugin/plugin.json` or `.mcp.json`). Starts nothing.
 pub(crate) fn plugin_defs(dir: &Path, account_settings: Option<&Value>) -> Vec<RawDef> {
     let Some(inst) = read_json(&dir.join("plugins").join("installed_plugins.json")) else {
         return vec![];
@@ -541,7 +541,7 @@ pub(crate) fn plugin_defs(dir: &Path, account_settings: Option<&Value>) -> Vec<R
     let mut out = Vec::new();
     for (id, entries) in plugins {
         let list = entries.as_array().cloned().unwrap_or_default();
-        // Primero la instalación de ámbito user; si no hay, la primera.
+        // First the user-scope install; if there's none, the first one.
         let Some(e) = list.iter().find(|e| e["scope"] == "user").or(list.first()) else {
             continue;
         };
@@ -567,7 +567,7 @@ pub(crate) fn plugin_defs(dir: &Path, account_settings: Option<&Value>) -> Vec<R
     out
 }
 
-/// Conectores de claude.ai vistos alguna vez en la cuenta (sin definición: los gestiona claude.ai).
+/// claude.ai connectors ever seen in the account (no definition: claude.ai manages them).
 fn connector_defs(cf: &ClaudeFile) -> Vec<RawDef> {
     cf.connectors
         .iter()
@@ -582,8 +582,8 @@ fn connector_defs(cf: &ClaudeFile) -> Vec<RawDef> {
         .collect()
 }
 
-/// Todas las definiciones de una cuenta de Claude: user, local, project (`.mcp.json` de `projects`), plugins y
-/// conectores, con `disabled_in` puesto. Sin `.claude.json` = solo plugins. Devuelve (defs, email, avisos).
+/// All definitions of a Claude account: user, local, project (`.mcp.json` of `projects`), plugins and
+/// connectors, with `disabled_in` set. Without `.claude.json` = plugins only. Returns (defs, email, warnings).
 pub(crate) fn claude_raws(dir: &Path, file: &Path, projects: &[String]) -> Result<(Vec<RawDef>, Option<String>, Vec<String>), String> {
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
@@ -603,12 +603,12 @@ pub(crate) fn claude_raws(dir: &Path, file: &Path, projects: &[String]) -> Resul
     Ok((defs, cf.email, errors))
 }
 
-/// Carpetas de cuenta de Claude: (`dir`, fichero `.claude.json`, por defecto). Igual que `accounts::scan`.
+/// Claude account folders: (`dir`, `.claude.json` file, is default). Same as `accounts::scan`.
 pub(crate) fn claude_dirs(home: &Path) -> Vec<(PathBuf, PathBuf, bool)> {
     let mut out = Vec::new();
     let default_dir = home.join(".claude");
     if default_dir.is_dir() {
-        // La carpeta por defecto guarda su .claude.json en el HOME, no dentro de .claude.
+        // The default folder keeps its .claude.json in HOME, not inside .claude.
         out.push((default_dir, home.join(".claude.json"), true));
     }
     if let Ok(rd) = std::fs::read_dir(home) {
@@ -652,9 +652,9 @@ fn claude_account(dir: &Path, file: &Path, is_default: bool, projects: &[String]
     (acc, raws)
 }
 
-// ---------- lectura: Codex ----------
+// ---------- reading: Codex ----------
 
-/// Salida de `codex mcp list --json` (codex 0.167.0: lista de `{name, enabled, transport:{type,…}, auth_status}`).
+/// Output of `codex mcp list --json` (codex 0.167.0: list of `{name, enabled, transport:{type,…}, auth_status}`).
 pub(crate) fn parse_codex_list(text: &str) -> Result<Vec<RawDef>, String> {
     let start = text.find('[').ok_or("codex mcp list: no JSON in the output")?;
     let mut it = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
@@ -704,7 +704,7 @@ pub(crate) fn parse_codex_list(text: &str) -> Result<Vec<RawDef>, String> {
     Ok(out)
 }
 
-/// Carpetas de Codex: `~/.codex` (por defecto) y `~/.codex-*` válidas.
+/// Codex folders: `~/.codex` (default) and valid `~/.codex-*`.
 pub(crate) fn codex_dirs(home: &Path) -> Vec<(PathBuf, bool)> {
     let mut out = Vec::new();
     if home.join(".codex").is_dir() {
@@ -771,9 +771,9 @@ fn codex_account(dir: &Path, is_default: bool) -> (McpAccount, Vec<RawDef>) {
     (acc, raws)
 }
 
-// ---------- lectura: opencode ----------
+// ---------- reading: opencode ----------
 
-/// JSONC → JSON: quita comentarios `//` y `/* */` (fuera de cadenas) y comas finales.
+/// JSONC → JSON: strips `//` and `/* */` comments (outside strings) and trailing commas.
 pub(crate) fn strip_jsonc(text: &str) -> String {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let c: Vec<char> = text.chars().collect();
@@ -815,8 +815,8 @@ pub(crate) fn strip_jsonc(text: &str) -> String {
                 out.push(' ');
             }
             ',' => {
-                // ¿Coma final? (solo espacios hasta `}` o `]`; los comentarios ya se habrán quitado en la salida
-                // si vienen después, así que se mira el texto de entrada saltando espacios y comentarios).
+                // Trailing comma? (only spaces up to `}` or `]`; comments will already have been stripped from the output
+                // if they come after, so the input text is checked skipping spaces and comments).
                 let mut j = i + 1;
                 loop {
                     while j < c.len() && c[j].is_whitespace() {
@@ -855,7 +855,7 @@ pub(crate) fn strip_jsonc(text: &str) -> String {
 pub(crate) fn parse_opencode(text: &str) -> Result<Vec<RawDef>, String> {
     let v: Value = serde_json::from_str(&strip_jsonc(text)).map_err(|e| format!("malformed opencode config (line {})", e.line()))?;
     let mut out = Vec::new();
-    // opencode 2.2.5 (`opencode mcp add`) escribe `mcp.servers.<name>`; también vale el formato clásico `mcp.<name>`.
+    // opencode 2.2.5 (`opencode mcp add`) writes `mcp.servers.<name>`; the classic `mcp.<name>` format is also valid.
     let mut entries: Vec<(&String, &Value)> = Vec::new();
     if let Some(m) = v["mcp"].as_object() {
         for (name, d) in m {
@@ -895,8 +895,8 @@ pub(crate) fn parse_opencode(text: &str) -> Result<Vec<RawDef>, String> {
     Ok(out)
 }
 
-/// Carpeta de la config de opencode: `XDG_CONFIG_HOME\opencode` si está definida (opencode la respeta también en
-/// Windows), si no `%USERPROFILE%\.config\opencode`.
+/// opencode config folder: `XDG_CONFIG_HOME\opencode` if set (opencode respects it on
+/// Windows too), otherwise `%USERPROFILE%\.config\opencode`.
 fn opencode_config_dir(home: &Path) -> PathBuf {
     match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         Some(x) => PathBuf::from(x).join("opencode"),
@@ -928,7 +928,7 @@ fn opencode_account(home: &Path) -> Option<(McpAccount, Vec<RawDef>)> {
         acc.source.push_str(&f.to_string_lossy());
         match std::fs::read_to_string(f).map_err(|_| "could not read the opencode config".to_string()).and_then(|t| parse_opencode(&t)) {
             Ok(mut d) => {
-                // Si están los dos, opencode mezcla; aquí el primero (jsonc) gana por nombre.
+                // If both exist, opencode merges; here the first (jsonc) wins by name.
                 d.retain(|x| !raws.iter().any(|r: &RawDef| r.name == x.name));
                 raws.extend(d);
             }
@@ -942,12 +942,12 @@ fn opencode_account(home: &Path) -> Option<(McpAccount, Vec<RawDef>)> {
     Some((acc, raws))
 }
 
-// ---------- listado ----------
+// ---------- listing ----------
 
-/// Todas las cuentas con sus definiciones reales (para la sonda) y públicas (para la interfaz).
+/// All accounts with their real definitions (for the probe) and public ones (for the UI).
 fn list_all(home: &Path, projects: &[String]) -> Vec<(McpAccount, Vec<RawDef>)> {
     let mut out: Vec<(McpAccount, Vec<RawDef>)> = claude_dirs(home).iter().map(|(d, f, def)| claude_account(d, f, *def, projects)).collect();
-    // Codex: un proceso por cuenta, en paralelo (cada uno hasta 10 s).
+    // Codex: one process per account, in parallel (each up to 10 s).
     let handles: Vec<_> = codex_dirs(home)
         .into_iter()
         .map(|(d, def)| std::thread::spawn(move || codex_account(&d, def)))
@@ -963,17 +963,17 @@ fn list_all(home: &Path, projects: &[String]) -> Vec<(McpAccount, Vec<RawDef>)> 
     out
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // lo usan las pruebas
+#[cfg_attr(not(test), allow(dead_code))] // used by the tests
 pub(crate) fn list_in(home: &Path) -> Vec<McpAccount> {
     list_with(home, &[])
 }
 
-/// Listado con los `.mcp.json` de los proyectos dados (carpetas de los paneles abiertos en Orchestra).
+/// Listing including the `.mcp.json` of the given projects (folders of the panes open in Orchestra).
 pub(crate) fn list_with(home: &Path, projects: &[String]) -> Vec<McpAccount> {
     list_all(home, projects).into_iter().map(|(a, _)| a).collect()
 }
 
-/// Ficheros de los que sale el listado (para el refresco por mtime). Codex: su `config.toml`.
+/// Files the listing comes from (for mtime-based refresh). Codex: its `config.toml`.
 pub(crate) fn watched_files(home: &Path, projects: &[String]) -> Vec<PathBuf> {
     let mut v = Vec::new();
     for (d, f, _) in claude_dirs(home) {
@@ -996,7 +996,7 @@ pub(crate) fn watched_files(home: &Path, projects: &[String]) -> Vec<PathBuf> {
     v
 }
 
-/// Firma barata (rutas + mtime + tamaño) de los ficheros vigilados: si cambia, hay que volver a listar.
+/// Cheap signature (paths + mtime + size) of the watched files: if it changes, list again.
 pub(crate) fn stamp_in(home: &Path, projects: &[String]) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for f in watched_files(home, projects) {
@@ -1025,9 +1025,9 @@ pub async fn mcpm_list(projects: Option<Vec<String>>) -> Result<Vec<McpAccount>,
     tauri::async_runtime::spawn_blocking(move || list_with(&home, &projects)).await.map_err(|e| e.to_string())
 }
 
-// ---------- sonda ----------
+// ---------- probe ----------
 
-/// Busca la definición real de un MCP en una cuenta y el entorno de esa cuenta.
+/// Finds the real definition of an MCP in an account and that account's environment.
 fn find_def(
     home: &Path,
     account_id: &str,
@@ -1081,7 +1081,7 @@ pub async fn mcpm_probe(account_id: String, scope: String, name: String, project
     .map_err(|e| e.to_string())?
 }
 
-/// Valores secretos de una definición (para quitarlos de los mensajes).
+/// Secret values of a definition (to strip them from messages).
 fn secret_values(d: &RawDef) -> Vec<String> {
     let mut v: Vec<String> = d.env.iter().chain(d.headers.iter()).map(|(_, x)| x.clone()).collect();
     for (_, var) in &d.env_headers {
@@ -1135,7 +1135,7 @@ fn is_auth_error(msg: &str) -> bool {
     ["unauthorized", "401", "403", "forbidden", "oauth", "authenticat", "invalid token", "invalid_token", "api key"].iter().any(|w| l.contains(w))
 }
 
-/// Error JSON-RPC → resultado.
+/// JSON-RPC error → result.
 fn rpc_error(v: &Value) -> ProbeResult {
     let msg = v["error"]["message"].as_str().unwrap_or("error").to_string();
     if is_auth_error(&msg) {
@@ -1145,8 +1145,8 @@ fn rpc_error(v: &Value) -> ProbeResult {
     }
 }
 
-/// Diálogo común: `initialize` → `notifications/initialized` → `tools/list` (con páginas). `rpc` envía un mensaje y,
-/// si lleva id, devuelve su respuesta.
+/// Common dialogue: `initialize` → `notifications/initialized` → `tools/list` (with pages). `rpc` sends a message and,
+/// if it has an id, returns its response.
 fn dialog(mut rpc: impl FnMut(&Value) -> Result<Option<Value>, ProbeResult>) -> ProbeResult {
     let init = match rpc(&init_request()) {
         Ok(Some(v)) => v,
@@ -1188,7 +1188,7 @@ fn dialog(mut rpc: impl FnMut(&Value) -> Result<Option<Value>, ProbeResult>) -> 
 
 // --- stdio ---
 
-/// Busca un comando sin ruta en PATH con PATHEXT (como haría cmd) para poder lanzar `npx` (un .cmd) directamente.
+/// Looks up a path-less command in PATH with PATHEXT (as cmd would) so `npx` (a .cmd) can be launched directly.
 pub(crate) fn resolve_command(cmd: &str, path: Option<&std::ffi::OsStr>, cwd: Option<&Path>) -> PathBuf {
     let p = Path::new(cmd);
     let exts: Vec<String> = std::env::var("PATHEXT")
@@ -1222,7 +1222,7 @@ pub(crate) fn resolve_command(cmd: &str, path: Option<&std::ffi::OsStr>, cwd: Op
 
 #[cfg(windows)]
 mod job {
-    //! Job Object con KILL_ON_JOB_CLOSE: al cerrarlo muere el árbol entero (npx → node → …).
+    //! Job Object with KILL_ON_JOB_CLOSE: closing it kills the whole tree (npx → node → …).
     use std::os::windows::io::AsRawHandle;
 
     type Handle = *mut core::ffi::c_void;
@@ -1274,11 +1274,11 @@ mod job {
     pub const CREATE_SUSPENDED: u32 = 0x0000_0004;
 
     pub struct Job(Handle);
-    // El handle solo se usa desde el hilo que hace la sonda; se mueve, no se comparte.
+    // The handle is only used from the thread doing the probe; it's moved, not shared.
     unsafe impl Send for Job {}
 
     impl Job {
-        /// Mete un hijo lanzado con CREATE_SUSPENDED en un job nuevo y lo reanuda.
+        /// Puts a child launched with CREATE_SUSPENDED into a new job and resumes it.
         pub fn adopt(child: &std::process::Child) -> Option<Job> {
             unsafe {
                 let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
@@ -1317,7 +1317,7 @@ fn probe_stdio(d: &RawDef, acc_env: &[(String, String)], timeout: Duration, secr
         return ProbeResult::Failed { msg: "no command".into() };
     };
     let cwd = d.cwd.as_deref().map(PathBuf::from).filter(|p| p.is_dir());
-    // PATH del entorno resultante (la definición puede cambiarlo).
+    // PATH of the resulting environment (the definition may change it).
     let path = d
         .env
         .iter()
@@ -1411,7 +1411,7 @@ fn probe_stdio(d: &RawDef, acc_env: &[(String, String)], timeout: Duration, secr
                 match rx.recv_timeout(left.min(Duration::from_millis(200))) {
                     Ok(v) if v.get("id") == Some(&id) && v.get("method").is_none() => return Ok(Some(v)),
                     Ok(v) => {
-                        // Petición del servidor (roots/list, sampling…): se contesta que no.
+                        // Request from the server (roots/list, sampling…): answered with no.
                         if let (Some(rid), Some(_)) = (v.get("id"), v.get("method")) {
                             let r = json!({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "not supported by the probe"}});
                             let _ = stdin.write_all(format!("{r}\n").as_bytes());
@@ -1435,7 +1435,7 @@ fn probe_stdio(d: &RawDef, acc_env: &[(String, String)], timeout: Duration, secr
     #[cfg(windows)]
     {
         if job.is_none() {
-            // Sin job (no debería pasar): se mata el árbol por PID.
+            // No job (shouldn't happen): kill the tree by PID.
             use std::os::windows::process::CommandExt;
             let _ = Command::new("taskkill")
                 .args(["/PID", &child.id().to_string(), "/T", "/F"])
@@ -1490,7 +1490,7 @@ fn net_error(e: &ureq::Error) -> ProbeResult {
     }
 }
 
-/// Lee eventos SSE (`data:`) de un cuerpo y devuelve el primero que sea la respuesta con ese id.
+/// Reads SSE events (`data:`) from a body and returns the first one that is the response with that id.
 fn sse_find(reader: impl Read, id: &Value) -> Option<Value> {
     let mut data = String::new();
     for line in BufReader::new(reader).lines() {
@@ -1566,7 +1566,7 @@ fn probe_http(d: &RawDef, timeout: Duration, _secrets: &[&str]) -> ProbeResult {
     dialog(rpc)
 }
 
-// --- sse (transporte antiguo: GET con eventos + POST al «endpoint») ---
+// --- sse (old transport: GET with events + POST to the «endpoint») ---
 
 fn join_url(base: &str, rel: &str) -> String {
     if rel.starts_with("http://") || rel.starts_with("https://") {
@@ -1603,7 +1603,7 @@ fn probe_sse(d: &RawDef, timeout: Duration, _secrets: &[&str]) -> ProbeResult {
     if !(200..300).contains(&status) {
         return ProbeResult::Failed { msg: format!("HTTP {status}") };
     }
-    // Hilo que lee eventos: (event, data).
+    // Thread that reads events: (event, data).
     let (tx, rx) = mpsc::channel::<(String, String)>();
     let body = resp.into_body();
     std::thread::spawn(move || {

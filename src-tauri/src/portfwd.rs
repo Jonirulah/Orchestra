@@ -1,14 +1,14 @@
-//! Reenvío de puertos por SSH (túneles `-L`, a lo VS Code): un servidor que arranca en el remoto en `localhost:3000`
-//! se abre en el navegador de aquí por `http://localhost:<puerto local>`.
+//! SSH port forwarding (`-L` tunnels, VS Code style): a server started on the remote at `localhost:3000`
+//! opens in the local browser at `http://localhost:<local port>`.
 //!
-//! Un proceso `ssh -N` POR TÚNEL (no uno por host con varios `-L`): con `ExitOnForwardFailure=yes` un puerto local ocupado
-//! tumbaría todos los del host; añadir o quitar uno no corta los demás; y si uno se cae, se recupera solo él. El coste es
-//! una autenticación más por túnel, que con clave o con la bóveda es invisible.
+//! One `ssh -N` process PER TUNNEL (not one per host with several `-L`): with `ExitOnForwardFailure=yes` one busy local
+//! port would take down all of the host's; adding or removing one doesn't cut the others; and if one drops, only it
+//! recovers. The cost is one more authentication per tunnel, which with a key or the vault is invisible.
 //!
-//! Seguridad: el extremo local SIEMPRE es `127.0.0.1` (nunca 0.0.0.0: nadie de la red entra por el túnel); los argumentos
-//! son un ARRAY (sin shell) y salen de `remote_metrics::base_args` (huella estricta, askpass de la bóveda sin secreto en
-//! argumentos ni en el entorno, salto `-J`), quitando solo `ClearAllForwardings=yes`, que borraría también nuestro `-L`.
-//! El destino remoto es `localhost`: así funciona tanto si el servidor escucha en 127.0.0.1 como solo en ::1 (Vite con Node ≥ 17).
+//! Security: the local end is ALWAYS `127.0.0.1` (never 0.0.0.0: nobody on the network gets in through the tunnel); the
+//! arguments are an ARRAY (no shell) and come from `remote_metrics::base_args` (strict fingerprint, vault askpass with no
+//! secret in arguments or environment, `-J` jump), removing only `ClearAllForwardings=yes`, which would also erase our `-L`.
+//! The remote target is `localhost`: that way it works whether the server listens on 127.0.0.1 or only on ::1 (Vite with Node ≥ 17).
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -22,22 +22,22 @@ use std::time::{Duration, Instant};
 
 use crate::remote_metrics::{base_args, build_env, classify, Dest, Kind};
 
-/// Cuántos puertos seguidos se prueban a partir del preferido antes de rendirse.
+/// How many consecutive ports are tried starting from the preferred one before giving up.
 pub const PORT_SPAN: u16 = 200;
-/// Tope del texto de error que se guarda de stderr.
+/// Cap on the error text kept from stderr.
 const MAX_ERR: usize = 2048;
 
-// ---------- lógica pura ----------
+// ---------- pure logic ----------
 
-/// Elige el puerto local: el preferido si está libre; si no, el siguiente libre (sin pasar de 65535 ni repetir uno
-/// que ya use otro túnel nuestro). Por debajo de 1024 se empieza igual (Windows no los reserva), pero nunca en 0.
+/// Picks the local port: the preferred one if free; otherwise the next free one (not past 65535 and not one
+/// already used by another of our tunnels). Below 1024 it starts the same (Windows doesn't reserve them), but never at 0.
 pub fn pick_port(pref: u16, taken: &HashSet<u16>, is_free: impl Fn(u16) -> bool) -> Option<u16> {
     let start = pref.max(1) as u32;
     (start..(start + PORT_SPAN as u32).min(65536)).map(|p| p as u16).find(|p| !taken.contains(p) && is_free(*p))
 }
 
-/// ¿Puerto local libre? Se mira 127.0.0.1 y también [::1]: el navegador prueba `localhost` por IPv6 primero y otro
-/// servidor local en [::1]:puerto se llevaría la petición.
+/// Is the local port free? Both 127.0.0.1 and [::1] are checked: the browser tries `localhost` over IPv6 first and another
+/// local server on [::1]:port would take the request.
 pub fn local_free(p: u16) -> bool {
     if TcpListener::bind(("127.0.0.1", p)).is_err() {
         return false;
@@ -48,15 +48,15 @@ pub fn local_free(p: u16) -> bool {
     }
 }
 
-/// ¿Alguien escucha ya en 127.0.0.1:p? (el ssh del túnel, una vez arriba).
+/// Is someone already listening on 127.0.0.1:p? (the tunnel's ssh, once up).
 fn local_bound(p: u16) -> bool {
     TcpListener::bind(("127.0.0.1", p)).is_err()
 }
 
-/// Argumentos de `ssh` para un túnel `127.0.0.1:local -> localhost:remote`. Array, sin shell.
+/// `ssh` arguments for a tunnel `127.0.0.1:local -> localhost:remote`. Array, no shell.
 pub fn tunnel_args(d: &Dest, local: u16, remote: u16) -> Vec<String> {
     let mut a = base_args(d);
-    // `ClearAllForwardings=yes` borra también los -L de la línea de órdenes: fuera.
+    // `ClearAllForwardings=yes` also erases the -L from the command line: drop it.
     if let Some(i) = a.windows(2).position(|w| w[0] == "-o" && w[1] == "ClearAllForwardings=yes") {
         a.drain(i..i + 2);
     }
@@ -74,30 +74,30 @@ pub fn tunnel_args(d: &Dest, local: u16, remote: u16) -> Vec<String> {
     a
 }
 
-/// ssh no pudo abrir el puerto local (otro programa lo cogió entre que lo elegimos y ssh lo abrió): se prueba otro.
+/// ssh couldn't open the local port (another program grabbed it between our pick and ssh opening it): try another.
 pub fn is_bind_failure(stderr: &str) -> bool {
     let e = stderr.to_ascii_lowercase();
     e.contains("cannot listen to port") || e.contains("could not request local forwarding") || e.contains("address already in use") || e.contains("bind [127.0.0.1]")
 }
 
-/// Espera antes del intento `n` (1 = primero): 1, 2, 4, 8, 16, 30, 30… (como `backoff` de reconnect.ts) con tope.
+/// Wait before attempt `n` (1 = first): 1, 2, 4, 8, 16, 30, 30… (like `backoff` in reconnect.ts), capped.
 pub fn backoff(n: u32, first: Duration, max: Duration) -> Duration {
     let k = n.max(1).min(16) - 1;
     first.saturating_mul(1u32 << k).min(max)
 }
 
-// ---------- estado ----------
+// ---------- state ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
-    /// Lanzando ssh / esperando a que abra el puerto local.
+    /// Launching ssh / waiting for it to open the local port.
     Connecting,
-    /// El puerto local escucha: el túnel funciona.
+    /// The local port is listening: the tunnel works.
     Up,
-    /// Se cayó por la red: se reintenta solo con espera.
+    /// Dropped due to the network: retried automatically with a delay.
     Down,
-    /// No se puede (huella, contraseña, sin puerto libre): no se reintenta.
+    /// Not possible (fingerprint, password, no free port): not retried.
     Error,
 }
 
@@ -110,11 +110,11 @@ pub struct Snap {
     pub local_port: u16,
     pub state: State,
     pub error: Option<String>,
-    /// Reintentos de la racha actual (0 = funcionando o primer intento).
+    /// Retries in the current streak (0 = working or first attempt).
     pub attempt: u32,
-    /// Segundos hasta el próximo intento (solo en `Down`).
+    /// Seconds until the next attempt (only in `Down`).
     pub retry_in: Option<u64>,
-    /// PID del ssh vivo (para las pruebas y el diagnóstico).
+    /// PID of the live ssh (for tests and diagnostics).
     pub pid: Option<u32>,
 }
 
@@ -124,17 +124,17 @@ pub struct FwdReq {
     #[serde(flatten)]
     pub dest: Dest,
     pub remote_port: u16,
-    /// Puerto local preferido (por defecto, el mismo que el remoto).
+    /// Preferred local port (by default, the same as the remote one).
     #[serde(default)]
     pub local_port: Option<u16>,
 }
 
-/// Identidad de un túnel: destino + puerto remoto (pedir dos veces el mismo devuelve el que ya hay).
+/// Identity of a tunnel: target + remote port (asking twice for the same one returns the existing one).
 pub fn tunnel_id(d: &Dest, remote: u16) -> String {
     format!("{}#{remote}", d.key())
 }
 
-/// Cómo se lanza ssh. El real es `ssh`; las pruebas ponen otro programa.
+/// How ssh is launched. The real one is `ssh`; tests use another program.
 pub trait Spawner: Send + Sync {
     fn spawn(&self, args: &[String], env: &[(String, String)]) -> std::io::Result<Child>;
 }
@@ -160,7 +160,7 @@ impl Spawner for SshSpawner {
 pub struct Cfg {
     pub first_delay: Duration,
     pub max_delay: Duration,
-    /// Cuánto se espera a que ssh abra el puerto local antes de darlo por fallido.
+    /// How long to wait for ssh to open the local port before considering it failed.
     pub up_timeout: Duration,
 }
 impl Default for Cfg {
@@ -203,7 +203,7 @@ impl Manager {
         self.tuns.lock().iter().filter(|(k, _)| k.as_str() != except).map(|(_, t)| t.snap.lock().local_port).filter(|p| *p != 0).collect()
     }
 
-    /// Crea el túnel (o devuelve el que ya existe para ese destino y puerto remoto) y empieza a vigilarlo.
+    /// Creates the tunnel (or returns the existing one for that target and remote port) and starts watching it.
     pub fn start(self: &Arc<Self>, req: FwdReq) -> Result<Snap, String> {
         req.dest.validate()?;
         if req.remote_port == 0 {
@@ -248,7 +248,7 @@ impl Manager {
         v
     }
 
-    /// Al salir de la app: para y MATA todos los ssh (nada de procesos huérfanos).
+    /// On app exit: stops and KILLS every ssh (no orphan processes).
     pub fn shutdown(&self) {
         let all: Vec<Arc<Tun>> = self.tuns.lock().drain().map(|(_, t)| t).collect();
         for t in all {
@@ -261,7 +261,7 @@ impl Manager {
         f(&mut t.snap.lock());
     }
 
-    /// Duerme `d` en trozos cortos; devuelve false si piden parar.
+    /// Sleeps `d` in short chunks; returns false if asked to stop.
     fn nap(t: &Tun, d: Duration, mut tick: impl FnMut(Duration)) -> bool {
         let end = Instant::now() + d;
         loop {
@@ -284,7 +284,7 @@ impl Manager {
         let mut attempt: u32 = 0;
         let env = build_env(&req.dest);
         while !t.stop.load(Ordering::SeqCst) {
-            // Puerto local: el de la última vez si sigue libre (la URL no cambia al reconectar); si no, el preferido o el siguiente.
+            // Local port: last time's if still free (the URL doesn't change on reconnect); otherwise the preferred or the next one.
             let id = t.snap.lock().id.clone();
             let mut taken = self.taken_ports(&id);
             taken.extend(avoid.iter().copied());
@@ -315,7 +315,7 @@ impl Manager {
                     return;
                 }
             };
-            // stderr en un hilo (no bloquea; con -N ssh casi no escribe).
+            // stderr on a thread (doesn't block; with -N ssh barely writes).
             let err_buf = Arc::new(Mutex::new(String::new()));
             let err_done = Arc::new(AtomicBool::new(false));
             if let Some(mut se) = child.stderr.take() {
@@ -343,7 +343,7 @@ impl Manager {
                 t.kill();
                 return;
             }
-            // Esperar a que el puerto local escuche (arriba) o a que ssh termine (fallo).
+            // Wait for the local port to listen (up) or for ssh to exit (failure).
             let t0 = Instant::now();
             let mut up = false;
             let code: Option<i32> = loop {
@@ -357,7 +357,7 @@ impl Manager {
                         Ok(None) => None,
                         Err(_) => Some(None),
                     },
-                    None => return, // lo mató stop()
+                    None => return, // stop() killed it
                 };
                 if let Some(c) = exited {
                     break c;
@@ -373,7 +373,7 @@ impl Manager {
                     });
                 }
                 if !up && t0.elapsed() > self.cfg.up_timeout {
-                    // Colgado sin abrir el puerto (pide contraseña sin bóveda, salto que no responde…).
+                    // Hung without opening the port (asks for a password without the vault, a jump host that doesn't answer…).
                     t.kill();
                     break None;
                 }
@@ -383,7 +383,7 @@ impl Manager {
             if t.stop.load(Ordering::SeqCst) {
                 return;
             }
-            // stderr completo (≤ 1 s) para saber por qué terminó.
+            // Full stderr (≤ 1 s) to know why it exited.
             let w = Instant::now();
             while !err_done.load(Ordering::SeqCst) && w.elapsed() < Duration::from_secs(1) {
                 std::thread::sleep(Duration::from_millis(20));
@@ -396,12 +396,12 @@ impl Manager {
                     None => "ssh did not open the port in time".into(),
                 };
             }
-            // Puerto cogido por otro: se evita. Si vuelve a estar libre (choque con nuestra propia sonda), se repite el mismo.
+            // Port taken by someone else: avoid it. If it becomes free again (clash with our own probe), the same one is retried.
             if is_bind_failure(&stderr) && !local_free(local) {
                 avoid.insert(local);
                 last_local = None;
             }
-            // Si llegó a funcionar, cualquier final es una caída (matado, red): se reintenta. Si no, solo los fallos de red.
+            // If it ever worked, any exit is a drop (killed, network): retry. If not, only network failures.
             if !up && !kind.retriable() && !(code.is_none() && stderr.trim().is_empty()) {
                 Self::set(&t, |s| {
                     s.state = State::Error;
@@ -427,7 +427,7 @@ impl Manager {
     }
 }
 
-// ---------- comandos ----------
+// ---------- commands ----------
 
 #[tauri::command(async)]
 pub fn pfwd_start(m: tauri::State<'_, Arc<Manager>>, req: FwdReq) -> Result<Snap, String> {

@@ -1,9 +1,9 @@
-//! Métricas locales para la barra de estado (CPU, RAM, disco, red, uptime, host).
+//! Local metrics for the status bar (CPU, RAM, disk, network, uptime, host).
 //!
-//! Todo se lee del sistema operativo con `sysinfo`; nada sale de la máquina. Un único `System`/`Networks`/`Disks`
-//! vive detrás de un Mutex y solo se refresca lo que hace falta. Las tasas (bytes/s) salen de la diferencia entre
-//! dos lecturas de los contadores acumulados y del tiempo REAL transcurrido, no del intervalo configurado.
-//! La primera muestra devuelve `ready: false` y tasas a cero (no hay con qué comparar).
+//! Everything is read from the OS with `sysinfo`; nothing leaves the machine. A single `System`/`Networks`/`Disks`
+//! lives behind a Mutex and only what is needed gets refreshed. Rates (bytes/s) come from the difference between
+//! two readings of the cumulative counters and the REAL elapsed time, not the configured interval.
+//! The first sample returns `ready: false` and zero rates (nothing to compare with).
 
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -13,7 +13,7 @@ use sysinfo::{DiskRefreshKind, Disks, Networks, System};
 
 use crate::history::{now_secs, Point, Ring};
 
-/// Contadores acumulados de disco y red (suma de todos los dispositivos que cuentan).
+/// Cumulative disk and network counters (sum of all devices that count).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counters {
     pub disk_read: u64,
@@ -25,7 +25,7 @@ pub struct Counters {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Metrics {
-    /// `false` en la primera muestra: las tasas y la CPU aún no tienen referencia.
+    /// `false` on the first sample: rates and CPU have no reference yet.
     pub ready: bool,
     pub cpu: f32,
     pub ram_used: u64,
@@ -40,8 +40,8 @@ pub struct Metrics {
     pub hostname: String,
 }
 
-/// Bytes por segundo entre dos lecturas de un contador acumulado.
-/// Tiempo no positivo o contador que baja (vuelta a cero, interfaz que desaparece) = 0, nunca un número enorme o negativo.
+/// Bytes per second between two readings of a cumulative counter.
+/// Non-positive time or a counter that goes down (wraparound, interface that disappears) = 0, never a huge or negative number.
 pub fn rate_per_sec(prev: u64, cur: u64, elapsed_secs: f64) -> f64 {
     if !(elapsed_secs > 0.0) || !elapsed_secs.is_finite() || cur < prev {
         return 0.0;
@@ -49,7 +49,7 @@ pub fn rate_per_sec(prev: u64, cur: u64, elapsed_secs: f64) -> f64 {
     (cur - prev) as f64 / elapsed_secs
 }
 
-/// ¿Esta interfaz de red cuenta? El bucle local (loopback) se excluye: no es tráfico de red.
+/// Does this network interface count? The loopback is excluded: it isn't network traffic.
 pub fn counts_iface(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     if n.contains("loopback") || n == "lo" {
@@ -64,7 +64,7 @@ pub fn counts_iface(name: &str) -> bool {
     true
 }
 
-/// Tasas entre dos lecturas.
+/// Rates between two readings.
 pub fn rates(prev: &Counters, cur: &Counters, elapsed_secs: f64) -> (f64, f64, f64, f64) {
     (
         rate_per_sec(prev.disk_read, cur.disk_read, elapsed_secs),
@@ -139,16 +139,16 @@ impl Sampler {
 
 static SAMPLER: Mutex<Option<Sampler>> = Mutex::new(None);
 
-// ---------- histórico de la última hora (panel de gráficas) ----------
+// ---------- last-hour history (charts panel) ----------
 
-/// Cada cuánto muestrea el hilo del histórico (s).
+/// How often the history thread samples (s).
 pub const HISTORY_STEP_SECS: u64 = 5;
 static HISTORY: Mutex<Ring> = Mutex::new(Ring::new());
-/// Generación del hilo del histórico: 0 = parado. `metrics_reset` la sube y el hilo vivo, al ver otra, termina.
+/// Generation of the history thread: 0 = stopped. `metrics_reset` bumps it and the live thread, seeing a different one, exits.
 static HIST_GEN: AtomicU64 = AtomicU64::new(0);
 static HIST_NEXT: AtomicU64 = AtomicU64::new(1);
 
-/// Punto del histórico a partir de una muestra local (sin swap configurada = `None`).
+/// History point from a local sample (no swap configured = `None`).
 pub fn point_of(m: &Metrics, t: u64) -> Point {
     Point {
         t,
@@ -164,15 +164,15 @@ pub fn point_of(m: &Metrics, t: u64) -> Point {
     }
 }
 
-/// Arranca (una sola vez) el hilo que muestrea cada `HISTORY_STEP_SECS` con el MISMO muestreador que la barra:
-/// las tasas usan el tiempo real entre lecturas, así que intercalar llamadas no las falsea. No refresca procesos.
+/// Starts (only once) the thread that samples every `HISTORY_STEP_SECS` with the SAME sampler as the bar:
+/// rates use the real time between readings, so interleaved calls don't skew them. Doesn't refresh processes.
 fn ensure_history() {
     if HIST_GEN.load(Ordering::SeqCst) != 0 {
         return;
     }
     let gen = HIST_NEXT.fetch_add(1, Ordering::SeqCst);
     if HIST_GEN.compare_exchange(0, gen, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-        return; // otro llegó antes
+        return; // someone else got here first
     }
     let _ = std::thread::Builder::new().name("metrics-history".into()).spawn(move || {
         let alive = || HIST_GEN.load(Ordering::SeqCst) == gen;
@@ -191,22 +191,22 @@ fn ensure_history() {
     });
 }
 
-/// Una muestra. `async` para que Tauri la ejecute en su pool y no en el hilo de la ventana.
+/// One sample. `async` so Tauri runs it on its pool and not on the window thread.
 #[tauri::command(async)]
 pub fn metrics_sample() -> Metrics {
     ensure_history();
     SAMPLER.lock().get_or_insert_with(Sampler::new).sample()
 }
 
-/// Puntos de la última hora (del más viejo al más nuevo). Arranca el histórico si no lo estaba.
+/// Points of the last hour (oldest to newest). Starts the history if it wasn't running.
 #[tauri::command(async)]
 pub fn metrics_history() -> Vec<Point> {
     ensure_history();
     HISTORY.lock().snapshot(now_secs())
 }
 
-/// Libera el muestreador (al apagar la barra): la siguiente muestra vuelve a empezar sin referencia.
-/// También para el hilo del histórico y lo vacía.
+/// Releases the sampler (when the bar is turned off): the next sample starts over without a reference.
+/// Also stops the history thread and clears it.
 #[tauri::command(async)]
 pub fn metrics_reset() {
     HIST_GEN.store(0, Ordering::SeqCst);
@@ -247,7 +247,7 @@ mod tests {
         assert!(counts_iface("Ethernet"));
         assert!(counts_iface("Wi-Fi"));
         assert!(counts_iface("eth0"));
-        assert!(counts_iface("local-area")); // empieza por «lo» pero no es loopback
+        assert!(counts_iface("local-area")); // starts with «lo» but isn't loopback
     }
 
     #[test]
@@ -258,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn punto_sin_swap_la_omite() {
+    fn point_without_swap_omits_it() {
         let m = Metrics { ready: true, cpu: 12.5, ram_used: 3, ram_total: 8, swap_used: 0, swap_total: 0, disk_read: 1.0, ..Default::default() };
         let p = point_of(&m, 77);
         assert_eq!((p.t, p.cpu, p.ram_used, p.ram_total), (77, 12.5, 3, 8));
@@ -268,28 +268,28 @@ mod tests {
         assert_eq!((p2.swap_used, p2.swap_total), (Some(1), Some(4)));
     }
 
-    /// El reinicio (barra apagada) para el hilo del histórico y lo vacía; el siguiente uso lo vuelve a arrancar.
+    /// The reset (bar turned off) stops the history thread and clears it; the next use starts it again.
     #[test]
-    fn reset_para_y_vacia_el_historico() {
+    fn reset_stops_and_clears_the_history() {
         ensure_history();
         let g1 = HIST_GEN.load(Ordering::SeqCst);
-        assert_ne!(g1, 0, "arranca perezoso");
+        assert_ne!(g1, 0, "starts lazily");
         ensure_history();
-        assert_eq!(HIST_GEN.load(Ordering::SeqCst), g1, "un solo hilo");
+        assert_eq!(HIST_GEN.load(Ordering::SeqCst), g1, "a single thread");
         HISTORY.lock().push(Point { t: now_secs(), ..Default::default() });
         assert_eq!(metrics_history().len(), 1);
         metrics_reset();
         assert_eq!(HIST_GEN.load(Ordering::SeqCst), 0);
         assert!(HISTORY.lock().snapshot(now_secs()).is_empty());
         std::thread::sleep(Duration::from_millis(400));
-        assert!(HISTORY.lock().snapshot(now_secs()).is_empty(), "el hilo viejo no vuelve a escribir");
+        assert!(HISTORY.lock().snapshot(now_secs()).is_empty(), "the old thread doesn't write again");
         let _ = metrics_history();
         let g2 = HIST_GEN.load(Ordering::SeqCst);
-        assert!(g2 != 0 && g2 != g1, "nuevo hilo, otra generación");
+        assert!(g2 != 0 && g2 != g1, "new thread, different generation");
         metrics_reset();
     }
 
-    /// Lectura real dos veces con 1 s de diferencia. `cargo test --bin orchestra real_sample -- --ignored --nocapture`
+    /// Real reading twice, 1 s apart. `cargo test --bin orchestra real_sample -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn real_sample() {

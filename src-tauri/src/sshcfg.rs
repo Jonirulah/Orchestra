@@ -1,6 +1,6 @@
-//! Lector mínimo de `~/.ssh/config`: devuelve los alias concretos (sin comodines)
-//! con los campos que la interfaz necesita para mostrarlos. La conexión real la hace
-//! siempre `ssh` del sistema, que ya sabe leer su propia configuración.
+//! Minimal `~/.ssh/config` reader: returns the concrete aliases (no wildcards)
+//! with the fields the UI needs to show them. The real connection is always made
+//! by the system `ssh`, which already knows how to read its own configuration.
 
 use serde::Serialize;
 
@@ -13,7 +13,7 @@ pub struct SshHost {
     pub port: Option<u16>,
     pub identity_file: Option<String>,
     pub proxy_jump: Option<String>,
-    /// ProxyCommand (se conserva solo para saber que el host no es alcanzable directamente: la insignia de latencia no lo mide).
+    /// ProxyCommand (kept only to know the host is not directly reachable: the latency badge doesn't measure it).
     pub proxy_command: Option<String>,
 }
 
@@ -83,9 +83,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parsea_alias_y_campos() {
+    fn parses_aliases_and_fields() {
         let cfg = r#"
-# comentario
+# comment
 Host *
     ServerAliveInterval 30
 
@@ -100,15 +100,15 @@ Host bastion
     HostName=bastion.example.com
     User ops
 
-Host *.interno !secreto
-    User nadie
+Host *.internal !secret
+    User nobody
 
-Match host algo
-    User ignorado
+Match host something
+    User ignored
 "#;
         let h = parse(cfg);
-        let nombres: Vec<_> = h.iter().map(|x| x.alias.as_str()).collect();
-        assert_eq!(nombres, ["prod", "web1", "web2", "bastion"]);
+        let names: Vec<_> = h.iter().map(|x| x.alias.as_str()).collect();
+        assert_eq!(names, ["prod", "web1", "web2", "bastion"]);
         assert_eq!(h[0].hostname.as_deref(), Some("10.0.0.5"));
         assert_eq!(h[0].port, Some(2222));
         assert_eq!(h[0].proxy_jump.as_deref(), Some("bastion"));
@@ -118,15 +118,15 @@ Match host algo
     }
 
     #[test]
-    fn proxycommand_se_conserva() {
-        let h = parse("Host viaprox\n    HostName 10.1.1.1\n    ProxyCommand nc -X 5 -x proxy:1080 %h %p\nHost directo\n    HostName 10.1.1.2\n");
+    fn proxycommand_is_kept() {
+        let h = parse("Host viaprox\n    HostName 10.1.1.1\n    ProxyCommand nc -X 5 -x proxy:1080 %h %p\nHost direct\n    HostName 10.1.1.2\n");
         assert_eq!(h[0].proxy_command.as_deref(), Some("nc -X 5 -x proxy:1080 %h %p"));
         assert_eq!(h[1].proxy_command, None);
     }
 
     #[test]
-    fn vacio() {
+    fn empty() {
         assert!(parse("").is_empty());
-        assert!(parse("# solo comentarios\n\n").is_empty());
+        assert!(parse("# only comments\n\n").is_empty());
     }
 }

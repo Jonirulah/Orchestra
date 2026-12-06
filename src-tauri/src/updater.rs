@@ -1,13 +1,13 @@
-//! Actualización automática desde las releases de GitHub (tauri-plugin-updater).
+//! Automatic updates from GitHub releases (tauri-plugin-updater).
 //!
-//! El frontend llama a `update_check` (al arrancar y cada 6 h) y, si el usuario acepta,
-//! a `update_install`, que descarga el instalador NSIS, verifica su firma minisign con la
-//! clave pública de tauri.conf.json y lo lanza en modo «passive». En Windows el plugin
-//! cierra Orchestra con `std::process::exit(0)` y el instalador la vuelve a abrir.
+//! The frontend calls `update_check` (at startup and every 6 h) and, if the user accepts,
+//! `update_install`, which downloads the NSIS installer, verifies its minisign signature with the
+//! public key in tauri.conf.json and launches it in «passive» mode. On Windows the plugin
+//! closes Orchestra with `std::process::exit(0)` and the installer reopens it.
 //!
-//! El endpoint es el de tauri.conf.json (GitHub). Solo en builds de depuración se puede
-//! cambiar con `ORCHESTRA_UPDATER_ENDPOINT`; las builds de prueba del ciclo completo lo
-//! cambian al compilar con `tauri build --config` (ver docs/dev-notes/actualizaciones.md).
+//! The endpoint is the one in tauri.conf.json (GitHub). Only in debug builds can it be
+//! changed with `ORCHESTRA_UPDATER_ENDPOINT`; the full-cycle test builds change it
+//! at compile time with `tauri build --config`.
 
 use std::path::Path;
 
@@ -17,7 +17,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-/// Actualización encontrada en la última comprobación, a la espera de que el usuario la acepte.
+/// Update found in the last check, waiting for the user to accept it.
 #[derive(Default)]
 pub struct Pending(Mutex<Option<Update>>);
 
@@ -34,22 +34,22 @@ pub struct UpdateInfo {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateEnv {
     pub current: String,
-    /// Exe suelto (portable): no se instala en el sitio, solo se ofrece la descarga.
+    /// Standalone exe (portable): it isn't installed in place, only the download is offered.
     pub portable: bool,
 }
 
-/// Progreso de la descarga que se manda al frontend por un `Channel`.
+/// Download progress sent to the frontend over a `Channel`.
 #[derive(Serialize, Clone)]
 #[serde(tag = "event", rename_all = "camelCase", content = "data")]
 pub enum Progress {
     Started { total: Option<u64> },
     Chunk { got: u64 },
-    /// Descargado y con la firma verificada; ahora se lanza el instalador.
+    /// Downloaded with the signature verified; now the installer is launched.
     Verified,
 }
 
-/// Instalado con el NSIS por usuario: el instalador deja `uninstall.exe` junto al exe.
-/// Un exe copiado a mano (el portable de la release) no lo tiene.
+/// Installed with the per-user NSIS: the installer leaves `uninstall.exe` next to the exe.
+/// An exe copied by hand (the release's portable one) doesn't have it.
 pub fn is_installed_layout(exe_dir: &Path) -> bool {
     exe_dir.join("uninstall.exe").is_file()
 }
@@ -61,11 +61,11 @@ fn is_portable() -> bool {
     }
 }
 
-/// Clasifica el error para que la interfaz pueda traducirlo: `signature:…`, `network:…` u otro.
+/// Classifies the error so the UI can translate it: `signature:…`, `network:…` or other.
 fn classify(e: &tauri_plugin_updater::Error) -> String {
     use tauri_plugin_updater::Error as E;
     match e {
-        // Firma mala, de otra clave, o firmada para otra versión (manifiesto manipulado para colar otra release).
+        // Bad signature, from another key, or signed for another version (manifest tampered with to sneak in another release).
         E::Minisign(_) | E::Base64(_) | E::SignatureUtf8(_) | E::SignedVersionMismatch { .. } | E::MissingSignedVersion => {
             format!("signature:{e}")
         }
@@ -77,7 +77,7 @@ fn classify(e: &tauri_plugin_updater::Error) -> String {
 fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
     #[allow(unused_mut)]
     let mut b = app.updater_builder();
-    // Solo en depuración: probar contra un latest.json local sin recompilar en release.
+    // Debug only: test against a local latest.json without recompiling in release.
     #[cfg(debug_assertions)]
     if let Ok(url) = std::env::var("ORCHESTRA_UPDATER_ENDPOINT") {
         let url = url.parse().map_err(|e| format!("ORCHESTRA_UPDATER_ENDPOINT: {e}"))?;
@@ -89,7 +89,7 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Lo mismo que hace `RunEvent::Exit`, que no llega a ejecutarse porque el plugin sale con `exit(0)`.
+/// The same as `RunEvent::Exit` does, which never runs because the plugin exits with `exit(0)`.
 fn shutdown_services(app: &AppHandle) {
     if let Some(m) = app.try_state::<crate::mcp::McpManager>() {
         m.shutdown();
@@ -104,7 +104,7 @@ pub fn update_env(app: AppHandle) -> UpdateEnv {
     UpdateEnv { current: app.package_info().version.to_string(), portable: is_portable() }
 }
 
-/// Busca una versión nueva. `None` = ya es la última.
+/// Looks for a new version. `None` = already the latest.
 #[tauri::command]
 pub async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result<Option<UpdateInfo>, String> {
     let found = updater(&app)?.check().await.map_err(|e| classify(&e))?;
@@ -112,15 +112,15 @@ pub async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result
         version: u.version.clone(),
         current: u.current_version.clone(),
         notes: u.body.clone().unwrap_or_default(),
-        // RFC 3339 tal cual viene en latest.json (lo entiende `new Date()` del frontend).
+        // RFC 3339 exactly as it comes in latest.json (the frontend's `new Date()` understands it).
         date: u.raw_json.get("pub_date").and_then(|d| d.as_str()).map(str::to_string),
     });
     *pending.0.lock() = found;
     Ok(info)
 }
 
-/// Descarga, verifica la firma e instala la versión encontrada por `update_check`.
-/// En Windows no vuelve: el instalador cierra y reabre Orchestra.
+/// Downloads, verifies the signature and installs the version found by `update_check`.
+/// On Windows it doesn't return: the installer closes and reopens Orchestra.
 #[tauri::command]
 pub async fn update_install(app: AppHandle, pending: State<'_, Pending>, on_event: Channel<Progress>) -> Result<(), String> {
     if is_portable() {
@@ -143,10 +143,10 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>, on_even
         )
         .await
         .map_err(|e| classify(&e))?;
-    // `download` solo devuelve los bytes si la firma es válida.
+    // `download` only returns the bytes if the signature is valid.
     let _ = on_event.send(Progress::Verified);
     update.install(bytes).map_err(|e| classify(&e))?;
-    // Fuera de Windows el plugin no sale solo: reinicio (tauri-plugin-process hace lo mismo).
+    // Outside Windows the plugin doesn't exit by itself: restart (tauri-plugin-process does the same).
     app.restart();
 }
 
@@ -155,7 +155,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn portable_sin_uninstall() {
+    fn portable_without_uninstall() {
         let dir = std::env::temp_dir().join(format!("orch-upd-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(!is_installed_layout(&dir));

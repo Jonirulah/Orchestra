@@ -1,19 +1,19 @@
-//! Renovar el inicio de sesión de una cuenta de Claude SIN tocar sus credenciales.
+//! Renew a Claude account's login WITHOUT touching its credentials.
 //!
-//! Cuando la consulta de uso encuentra el token caducado, se ejecuta `claude auth status --json` con la carpeta de esa
-//! cuenta: es Claude Code quien, al ver el token caducado, lo renueva con su propio token de refresco (lo mismo que pasa
-//! al abrir Claude en esa cuenta). Orchestra no lee el token de refresco, no escribe en la carpeta de la cuenta y no
-//! interpreta la salida del comando (ni la guarda): después solo vuelve a leer `expiresAt` como siempre.
+//! When the usage query finds the token expired, `claude auth status --json` runs with that account's folder:
+//! Claude Code itself, seeing the expired token, renews it with its own refresh token (the same as when you open
+//! Claude in that account). Orchestra does not read the refresh token, does not write into the account folder and does
+//! not interpret the command output (nor store it): afterwards it just re-reads `expiresAt` as always.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// `claude auth status` tarda < 1 s; el tope es por si se queda colgado (se mata el árbol).
+/// `claude auth status` takes < 1 s; the cap is in case it hangs (the process tree is killed).
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Entorno del `claude` hijo: (variables que se ponen, variables que se quitan).
-/// La cuenta de serie (`~/.claude`) va SIN `CLAUDE_CONFIG_DIR` (con ella Claude buscaría `.claude.json` dentro de la carpeta);
-/// las demás, con su carpeta tal cual la guarda Orchestra. Nunca se heredan las marcas de otra sesión de Claude.
+/// Environment of the child `claude`: (variables to set, variables to remove).
+/// The default account (`~/.claude`) runs WITHOUT `CLAUDE_CONFIG_DIR` (with it, Claude would look for `.claude.json` inside the folder);
+/// the others, with their folder exactly as Orchestra stores it. Markers from another Claude session are never inherited.
 pub(crate) fn child_env(dir: &str, is_default: bool, inherited: impl Iterator<Item = String>) -> (Vec<(String, String)>, Vec<String>) {
     let mut remove: Vec<String> = inherited.filter(|k| crate::pty::is_session_marker(k)).collect();
     let mut set = Vec::new();
@@ -30,7 +30,7 @@ fn default_dir() -> Option<PathBuf> {
     std::fs::canonicalize(PathBuf::from(home).join(".claude")).ok()
 }
 
-/// `true` si `dir` es la carpeta de serie `~/.claude` (comparando rutas canónicas).
+/// `true` if `dir` is the default folder `~/.claude` (comparing canonical paths).
 fn is_default_dir(dir: &str) -> bool {
     match (std::fs::canonicalize(Path::new(dir)), default_dir()) {
         (Ok(a), Some(b)) => a == b,
@@ -38,8 +38,8 @@ fn is_default_dir(dir: &str) -> bool {
     }
 }
 
-/// Pide a Claude Code que renueve el token de la cuenta de `dir` (ruta ya validada por `usage_query::read_token`).
-/// `true` si `claude` terminó bien; quien llama comprueba la nueva caducidad leyendo el fichero.
+/// Asks Claude Code to renew the token of the account in `dir` (path already validated by `usage_query::read_token`).
+/// `true` if `claude` finished OK; the caller checks the new expiry by reading the file.
 pub fn renew_with_claude(dir: &str) -> bool {
     let inherited = std::env::vars_os().filter_map(|(k, _)| k.into_string().ok());
     let (set, remove) = child_env(dir, is_default_dir(dir), inherited);
@@ -60,7 +60,7 @@ mod tests {
         assert_eq!(set, vec![("CLAUDE_CONFIG_DIR".to_string(), r"C:\Users\u\.claude-b".to_string())]);
         assert!(remove.contains(&"CLAUDECODE".to_string()));
         assert!(remove.contains(&"CLAUDE_CODE_SESSION_ID".to_string()));
-        assert!(!remove.contains(&"PATH".to_string()), "la configuración del usuario se respeta");
+        assert!(!remove.contains(&"PATH".to_string()), "the user's configuration is respected");
         assert!(!remove.contains(&"CLAUDE_CODE_USE_BEDROCK".to_string()));
         assert!(!remove.contains(&"CLAUDE_CONFIG_DIR".to_string()));
     }

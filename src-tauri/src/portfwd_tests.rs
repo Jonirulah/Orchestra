@@ -1,5 +1,5 @@
-// Pruebas del reenvío de puertos. Las de vigilancia usan un «ssh» falso (PowerShell que abre el puerto local del -L);
-// la prueba contra un servidor REAL está en `real_server` (ignorada: necesita ORCH_PFWD_TEST=usuario@host:puerto:clave).
+// Port forwarding tests. The watcher ones use a fake «ssh» (PowerShell that opens the -L local port);
+// the test against a REAL server is `real_server` (ignored: needs ORCH_PFWD_TEST=user@host:port:key).
 use super::*;
 use std::io::Write;
 use std::net::TcpStream;
@@ -18,9 +18,9 @@ fn args_bind_only_loopback_and_keep_security() {
     assert!(j.contains("StrictHostKeyChecking=yes"));
     assert!(j.contains("ServerAliveInterval="));
     assert!(j.contains("-J bastion"));
-    assert!(!j.contains("ClearAllForwardings"), "borraría el -L: {j}");
+    assert!(!j.contains("ClearAllForwardings"), "would erase the -L: {j}");
     assert!(!j.contains("0.0.0.0"));
-    // Todo lo nuestro va ANTES de `--` y el destino es lo último.
+    // Everything of ours goes BEFORE `--` and the target is last.
     let dd = a.iter().position(|x| x == "--").unwrap();
     assert!(a.iter().position(|x| x == "-L").unwrap() < dd);
     assert_eq!(a.last().unwrap(), "demo@example.org");
@@ -75,9 +75,9 @@ fn rejects_bad_requests() {
     assert!(m.list().is_empty());
 }
 
-// ---------- vigilancia con un ssh falso ----------
+// ---------- watching with a fake ssh ----------
 
-/// «ssh» falso: PowerShell que abre 127.0.0.1:<local del -L> (como haría ssh) o que sale con un error de ssh.
+/// Fake «ssh»: PowerShell that opens 127.0.0.1:<-L local port> (as ssh would) or exits with an ssh error.
 struct Fake {
     mode: &'static str,
 }
@@ -129,17 +129,17 @@ fn kill_pid(pid: u32) {
 #[test]
 fn supervise_up_down_up_and_shutdown() {
     let m = Manager::new(Arc::new(Fake { mode: "up" }), fast());
-    // Puerto preferido ocupado por otro programa: el túnel elige el siguiente libre.
+    // Preferred port taken by another program: the tunnel picks the next free one.
     let hold = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let busy = hold.local_addr().unwrap().port();
     let s0 = m.start(FwdReq { dest: dest(), remote_port: 3000, local_port: Some(busy) }).unwrap();
     let up = wait_for(&m, &s0.id, 20, |s| s.state == State::Up);
     assert_ne!(up.local_port, busy);
     let pid = up.pid.unwrap();
-    // Pedir el mismo túnel otra vez no crea otro.
+    // Asking for the same tunnel again doesn't create another one.
     assert_eq!(m.start(FwdReq { dest: dest(), remote_port: 3000, local_port: None }).unwrap().id, s0.id);
     assert_eq!(m.list().len(), 1);
-    // Muere el «ssh»: se marca caído y vuelve solo, en el MISMO puerto local (la URL no cambia).
+    // The «ssh» dies: it is marked down and comes back on its own, on the SAME local port (the URL doesn't change).
     kill_pid(pid);
     wait_for(&m, &s0.id, 10, |s| s.state != State::Up);
     let back = wait_for(&m, &s0.id, 20, |s| s.state == State::Up && s.pid != Some(pid));
@@ -148,7 +148,7 @@ fn supervise_up_down_up_and_shutdown() {
     m.shutdown();
     assert!(m.list().is_empty());
     std::thread::sleep(Duration::from_millis(300));
-    assert!(!pid_alive(pid2), "ssh huérfano tras shutdown");
+    assert!(!pid_alive(pid2), "orphan ssh after shutdown");
     assert!(local_free(up.local_port));
 }
 
@@ -164,12 +164,12 @@ fn supervise_network_retries_auth_stops() {
     let m = Manager::new(Arc::new(Fake { mode: "auth" }), fast());
     let s = m.start(FwdReq { dest: dest(), remote_port: 4000, local_port: None }).unwrap();
     let e = wait_for(&m, &s.id, 20, |s| s.state == State::Error);
-    assert_eq!(e.attempt, 0, "la contraseña mala no se reintenta");
+    assert_eq!(e.attempt, 0, "a bad password is not retried");
     std::thread::sleep(Duration::from_millis(800));
     assert_eq!(m.list()[0].state, State::Error);
 }
 
-// ---------- servidor real ----------
+// ---------- real server ----------
 
 fn http_get(port: u16) -> String {
     let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
@@ -180,7 +180,7 @@ fn http_get(port: u16) -> String {
     out
 }
 
-/// `ORCH_PFWD_TEST=usuario@host:puerto:ruta_clave`; en el remoto debe correr `python3 -m http.server 8765 --bind 127.0.0.1`.
+/// `ORCH_PFWD_TEST=user@host:port:key_path`; the remote must run `python3 -m http.server 8765 --bind 127.0.0.1`.
 #[test]
 #[ignore]
 fn real_server() {
@@ -194,48 +194,48 @@ fn real_server() {
     let t0 = Instant::now();
     let s = m.start(FwdReq { dest: d.clone(), remote_port: 8765, local_port: None }).unwrap();
     let up = wait_for(&m, &s.id, 30, |s| s.state == State::Up);
-    eprintln!("arriba en {:?}: 127.0.0.1:{} -> remoto 8765 (pid {:?})", t0.elapsed(), up.local_port, up.pid);
+    eprintln!("up in {:?}: 127.0.0.1:{} -> remote 8765 (pid {:?})", t0.elapsed(), up.local_port, up.pid);
     let r = http_get(up.local_port);
     eprintln!("GET 1: {}", r.lines().next().unwrap_or(""));
     assert!(r.starts_with("HTTP/1.0 200"), "{r}");
 
-    // Matar el ssh: caído y recuperado.
+    // Kill the ssh: down and recovered.
     let pid = up.pid.unwrap();
     let tk = Instant::now();
     kill_pid(pid);
     let down = wait_for(&m, &s.id, 10, |s| s.state != State::Up);
-    eprintln!("tras matar pid {pid}: {:?} en {:?}", down.state, tk.elapsed());
+    eprintln!("after killing pid {pid}: {:?} in {:?}", down.state, tk.elapsed());
     let back = wait_for(&m, &s.id, 30, |s| s.state == State::Up && s.pid != Some(pid));
-    eprintln!("recuperado en {:?} (intento {}, puerto {})", tk.elapsed(), down.attempt, back.local_port);
+    eprintln!("recovered in {:?} (attempt {}, port {})", tk.elapsed(), down.attempt, back.local_port);
     assert_eq!(back.local_port, up.local_port);
     assert!(http_get(back.local_port).starts_with("HTTP/1.0 200"));
 
-    // Puerto local ocupado por otro programa: elige el siguiente libre y funciona.
+    // Local port taken by another program: picks the next free one and works.
     m.stop(&s.id);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(!pid_alive(back.pid.unwrap()), "stop deja el ssh vivo");
+    assert!(!pid_alive(back.pid.unwrap()), "stop leaves the ssh alive");
     let hold = TcpListener::bind(("127.0.0.1", up.local_port)).unwrap();
     let s2 = m.start(FwdReq { dest: d.clone(), remote_port: 8765, local_port: None }).unwrap();
     let up2 = wait_for(&m, &s2.id, 30, |s| s.state == State::Up);
-    eprintln!("con {} ocupado -> local {}", up.local_port, up2.local_port);
+    eprintln!("with {} taken -> local {}", up.local_port, up2.local_port);
     assert_ne!(up2.local_port, up.local_port);
     assert!(http_get(up2.local_port).starts_with("HTTP/1.0 200"));
     drop(hold);
 
-    // Puerto remoto sin nadie: el túnel sube (ssh no lo sabe hasta conectar) pero la petición no llega a nada.
+    // Remote port with nobody: the tunnel comes up (ssh doesn't know until it connects) but the request goes nowhere.
     let s3 = m.start(FwdReq { dest: d.clone(), remote_port: 8799, local_port: None }).unwrap();
     let up3 = wait_for(&m, &s3.id, 30, |s| s.state == State::Up);
     let r3 = http_get(up3.local_port);
-    eprintln!("remoto 8799 sin servidor: respuesta de {} bytes", r3.len());
+    eprintln!("remote 8799 without a server: {}-byte response", r3.len());
     assert!(r3.is_empty());
 
-    // Salir: ningún ssh queda vivo.
+    // Exit: no ssh is left alive.
     let pids: Vec<u32> = m.list().iter().filter_map(|s| s.pid).collect();
     m.shutdown();
     std::thread::sleep(Duration::from_millis(500));
     for p in &pids {
-        assert!(!pid_alive(*p), "ssh {p} huérfano");
+        assert!(!pid_alive(*p), "orphan ssh {p}");
     }
-    eprintln!("shutdown: {} ssh cerrados, 0 vivos", pids.len());
+    eprintln!("shutdown: {} ssh closed, 0 alive", pids.len());
 }
 

@@ -1,8 +1,8 @@
-//! `net_ping`: tiempo de conexión TCP al puerto SSH de los hosts de los paneles del usuario (insignia de latencia).
+//! `net_ping`: TCP connect time to the SSH port of the hosts in the user's panes (latency badge).
 //!
-//! Solo abre la conexión y la cierra al instante: NO envía ni lee ningún byte, no hay banner, no hay autenticación.
-//! Los errores son genéricos ('timeout' | 'unreachable' | 'invalid'), nunca el texto del sistema operativo, y no se
-//! registra ningún host. Ver docs/SECURITY.md.
+//! It only opens the connection and closes it at once: it sends or reads NO bytes, no banner, no authentication.
+//! Errors are generic ('timeout' | 'unreachable' | 'invalid'), never the OS text, and no host
+//! is logged. See docs/SECURITY.md.
 
 use std::collections::VecDeque;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -12,16 +12,16 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-/// Máximo de objetivos por llamada (más = la llamada entera se rechaza).
+/// Max targets per call (more = the whole call is rejected).
 pub const MAX_TARGETS: usize = 32;
-/// Hilos en paralelo.
+/// Parallel threads.
 pub const MAX_THREADS: usize = 8;
-/// Tiempo máximo de cada conexión por defecto (el ajuste del usuario va de 1 a 10 s).
+/// Default max time for each connection (the user setting ranges from 1 to 10 s).
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 pub const MIN_TIMEOUT_MS: u64 = 500;
 pub const MAX_TIMEOUT_MS: u64 = 10_000;
 
-/// Tiempo pedido por la interfaz (ms), recortado a 0,5..10 s; sin valor = 2 s.
+/// Time requested by the UI (ms), clamped to 0.5..10 s; no value = 2 s.
 pub fn clamp_timeout(ms: Option<u64>) -> Duration {
     ms.map_or(CONNECT_TIMEOUT, |m| Duration::from_millis(m.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)))
 }
@@ -30,7 +30,7 @@ pub fn clamp_timeout(ms: Option<u64>) -> Duration {
 pub struct PingTarget {
     pub id: String,
     pub host: String,
-    /// i64 a propósito: un puerto 0, negativo o > 65535 sale como 'invalid' y no como error de deserialización.
+    /// i64 on purpose: a port that is 0, negative or > 65535 comes out as 'invalid' and not as a deserialization error.
     pub port: i64,
 }
 
@@ -41,7 +41,7 @@ pub struct PingResult {
     pub error: Option<&'static str>,
 }
 
-/// Host aceptable: no vacío, ≤ 255, sin espacios ni controles ni `/` ni `@`.
+/// Acceptable host: not empty, ≤ 255, no spaces, control chars, `/` or `@`.
 pub fn valid_host(h: &str) -> bool {
     !h.is_empty() && h.len() <= 255 && !h.chars().any(|c| c.is_whitespace() || c.is_control() || c == '/' || c == '@')
 }
@@ -50,7 +50,7 @@ pub fn valid_port(p: i64) -> bool {
     (1..=65535).contains(&p)
 }
 
-/// Mide una conexión TCP. Solo cuenta el `connect` (no la resolución de nombres). No escribe nada en el socket.
+/// Measures one TCP connection. Only the `connect` counts (not name resolution). Writes nothing to the socket.
 fn ping_one(host: &str, port: i64, timeout: Duration) -> Result<f64, &'static str> {
     if !valid_host(host) || !valid_port(port) {
         return Err("invalid");
@@ -65,7 +65,7 @@ fn ping_one(host: &str, port: i64, timeout: Duration) -> Result<f64, &'static st
         match TcpStream::connect_timeout(&a, timeout) {
             Ok(s) => {
                 let ms = t0.elapsed().as_secs_f64() * 1000.0;
-                drop(s); // se cierra sin enviar nada
+                drop(s); // closed without sending anything
                 return Ok(ms);
             }
             Err(e) => {
@@ -78,8 +78,8 @@ fn ping_one(host: &str, port: i64, timeout: Duration) -> Result<f64, &'static st
     Err(if timed_out { "timeout" } else { "unreachable" })
 }
 
-/// Todos los objetivos, en paralelo (≤ 8 hilos). Rechaza más de 32. Un objetivo que no responde a tiempo
-/// (p. ej. un DNS colgado) sale como 'timeout' sin retener la respuesta de los demás.
+/// All targets, in parallel (≤ 8 threads). Rejects more than 32. A target that doesn't answer in time
+/// (e.g. a hung DNS lookup) comes out as 'timeout' without holding up the others' response.
 pub fn ping_all(targets: Vec<PingTarget>, timeout: Duration) -> Result<Vec<PingResult>, String> {
     if targets.len() > MAX_TARGETS {
         return Err("too many targets".into());
@@ -101,7 +101,7 @@ pub fn ping_all(targets: Vec<PingTarget>, timeout: Duration) -> Result<Vec<PingR
         });
     }
     drop(tx);
-    // Tope total: tandas de CONNECT_TIMEOUT + 1 s de margen para la resolución de nombres.
+    // Total cap: batches of CONNECT_TIMEOUT + 1 s of margin for name resolution.
     let rounds = n.div_ceil(workers) as u32;
     let deadline = Instant::now() + timeout * rounds + Duration::from_secs(1);
     let mut out: Vec<Option<Result<f64, &'static str>>> = vec![None; n];
@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn closed_port_is_a_generic_error() {
-        // Se reserva un puerto y se libera: nadie escucha.
+        // Reserve a port and release it: nobody listens.
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port() as i64;
         let r = ping_all(vec![t("x", "127.0.0.1", port)], CONNECT_TIMEOUT).unwrap();
         assert_eq!(r[0].ms, None);
@@ -188,7 +188,7 @@ mod tests {
         let r = ping_all(ok, CONNECT_TIMEOUT).unwrap();
         assert_eq!(r.len(), MAX_TARGETS);
         assert!(r.iter().all(|x| x.ms.is_some()), "{r:?}");
-        // Mismo orden que la entrada.
+        // Same order as the input.
         assert!(r.iter().enumerate().all(|(i, x)| x.id == i.to_string()));
     }
 
@@ -200,13 +200,13 @@ mod tests {
             let (mut s, _) = l.accept().unwrap();
             s.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
             let mut buf = [0u8; 64];
-            // Ok(0) = el cliente cerró sin enviar nada. Un error de timeout = se quedó abierto (también falla el test).
+            // Ok(0) = the client closed without sending anything. A timeout error = it stayed open (the test fails too).
             s.read(&mut buf)
         });
         let r = ping_all(vec![t("w", "127.0.0.1", port)], CONNECT_TIMEOUT).unwrap();
         assert!(r[0].ms.is_some());
-        let n = srv.join().unwrap().expect("la conexión debe cerrarse limpiamente, no quedarse abierta");
-        assert_eq!(n, 0, "net_ping no debe enviar ningún byte");
+        let n = srv.join().unwrap().expect("the connection must close cleanly, not stay open");
+        assert_eq!(n, 0, "net_ping must not send any byte");
     }
 
     #[test]
@@ -230,10 +230,10 @@ mod tests {
         assert_eq!(clamp_timeout(Some(0)), Duration::from_millis(MIN_TIMEOUT_MS));
         assert_eq!(clamp_timeout(Some(1000)), Duration::from_secs(1));
         assert_eq!(clamp_timeout(Some(99_999_999)), Duration::from_millis(MAX_TIMEOUT_MS));
-        // Un destino que no responde (TEST-NET-1, no enrutable) termina dentro del tiempo pedido y con error genérico.
+        // A target that doesn't answer (TEST-NET-1, not routable) finishes within the requested time with a generic error.
         let t0 = Instant::now();
         let r = ping_all(vec![t("n", "192.0.2.1", 22)], Duration::from_millis(600)).unwrap();
-        assert!(t0.elapsed() < Duration::from_millis(3500), "tardó {:?}", t0.elapsed());
+        assert!(t0.elapsed() < Duration::from_millis(3500), "took {:?}", t0.elapsed());
         assert_eq!(r[0].ms, None);
         assert!(matches!(r[0].error, Some("timeout") | Some("unreachable")), "{:?}", r[0].error);
     }

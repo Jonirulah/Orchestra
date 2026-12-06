@@ -1,12 +1,12 @@
-//! Cuotas de uso (ventanas de 5 h y 7 d) de las suscripciones de Claude Code.
+//! Usage quotas (5 h and 7 d windows) of Claude Code subscriptions.
 //!
-//! Claude Code pasa a su statusline un JSON por stdin con `rate_limits.five_hour` y
-//! `rate_limits.seven_day` (`used_percentage`, `resets_at` en segundos epoch). Orchestra
-//! lanza sus Claude con `--settings <orchestra-settings.json>`, cuyo `statusLine` apunta a
-//! un script envoltorio (`orchestra-statusline.ps1`). Ese script guarda la cuota en
-//! `<datos>\quota\<cuenta>.json` y luego ejecuta el statusline original del usuario con el
-//! mismo stdin. Aquí solo se escriben esos dos ficheros y se LEE la carpeta `quota`.
-//! No se toca nada de `~/.claude*`.
+//! Claude Code passes its statusline a JSON on stdin with `rate_limits.five_hour` and
+//! `rate_limits.seven_day` (`used_percentage`, `resets_at` in epoch seconds). Orchestra
+//! launches its Claudes with `--settings <orchestra-settings.json>`, whose `statusLine` points to
+//! a wrapper script (`orchestra-statusline.ps1`). That script stores the quota in
+//! `<data>\quota\<account>.json` and then runs the user's original statusline with the
+//! same stdin. Here only those two files are written and the `quota` folder is READ.
+//! Nothing in `~/.claude*` is touched.
 
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
@@ -14,12 +14,12 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
-/// Envoltorio del statusline (PowerShell 5.1, solo ASCII). Se vigila en una prueba.
+/// Statusline wrapper (PowerShell 5.1, ASCII only). Checked by a test.
 const WRAPPER: &str = include_str!("orchestra-statusline.ps1");
 const WRAPPER_NAME: &str = "orchestra-statusline.ps1";
 const SETTINGS_NAME: &str = "orchestra-settings.json";
 
-/// Una ventana de cuota: `used` en 0..100, `resets_at` en segundos epoch.
+/// One quota window: `used` in 0..100, `resets_at` in epoch seconds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Window {
@@ -27,8 +27,8 @@ pub struct Window {
     pub resets_at: f64,
 }
 
-/// Un límite extra (p. ej. el semanal de un modelo) que solo conoce la consulta a Anthropic:
-/// `percent` en 0..100, `resets_at` en segundos epoch, `scope` = nombre del modelo, `active` = el que está corriendo.
+/// An extra limit (e.g. a model's weekly one) that only the Anthropic query knows about:
+/// `percent` in 0..100, `resets_at` in epoch seconds, `scope` = model name, `active` = the one currently running.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limit {
@@ -41,16 +41,16 @@ pub struct Limit {
     pub active: bool,
 }
 
-/// Máximo de límites extra que se guardan por cuenta y largo máximo de sus textos.
+/// Max extra limits stored per account and max length of their texts.
 pub const MAX_LIMITS: usize = 8;
 pub const MAX_LIMIT_TEXT: usize = 40;
 
-/// Quita caracteres de control y corta a `MAX_LIMIT_TEXT` caracteres.
+/// Strips control characters and cuts to `MAX_LIMIT_TEXT` characters.
 pub fn clean_text(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).take(MAX_LIMIT_TEXT).collect::<String>().trim().to_string()
 }
 
-/// Normaliza un límite: porcentaje a 0..100, instante a segundos, textos limpios. `None` si no sirve.
+/// Normalizes a limit: percentage to 0..100, instant to seconds, clean texts. `None` if unusable.
 fn clean_limit(l: Limit) -> Option<Limit> {
     let w = clean(l.percent, l.resets_at)?;
     let kind = clean_text(&l.kind);
@@ -61,7 +61,7 @@ fn clean_limit(l: Limit) -> Option<Limit> {
     Some(Limit { kind, percent: w.used, resets_at: w.resets_at, scope, active: l.active })
 }
 
-/// Contenido de `quota/<cuenta>.json`.
+/// Content of `quota/<account>.json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaFile {
@@ -69,10 +69,10 @@ pub struct QuotaFile {
     pub five_hour: Option<Window>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seven_day: Option<Window>,
-    /// Cuándo se guardó (segundos epoch).
+    /// When it was saved (epoch seconds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<f64>,
-    /// Límites extra (solo los escribe la consulta a Anthropic; el envoltorio de statusline los conserva).
+    /// Extra limits (only written by the Anthropic query; the statusline wrapper preserves them).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<Vec<Limit>>,
 }
@@ -100,7 +100,7 @@ fn number(v: &Value) -> Option<f64> {
     }
 }
 
-/// Normaliza una ventana: porcentaje a 0..100, instante a segundos (si llega en ms se divide).
+/// Normalizes a window: percentage to 0..100, instant to seconds (divided if it arrives in ms).
 fn clean(used: f64, resets: f64) -> Option<Window> {
     if !used.is_finite() || !resets.is_finite() || resets <= 0.0 {
         return None;
@@ -115,9 +115,9 @@ fn window_from_payload(v: Option<&Value>) -> Option<Window> {
     clean(number(v.get("used_percentage")?)?, number(v.get("resets_at")?)?)
 }
 
-/// (Solo pruebas: la lógica viva está en el .ps1; aquí queda como especificación ejecutable.)
-/// Lee el JSON que Claude Code pasa al statusline. `None` si no es JSON o no trae ninguna
-/// ventana de `rate_limits` (cuentas sin suscripción, o antes de la primera respuesta).
+/// (Tests only: the live logic is in the .ps1; here it remains as an executable specification.)
+/// Reads the JSON Claude Code passes to the statusline. `None` if it isn't JSON or carries no
+/// `rate_limits` window (accounts without a subscription, or before the first response).
 #[cfg(test)]
 pub fn parse_payload(text: &str, now: f64) -> Option<QuotaFile> {
     let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
@@ -135,7 +135,7 @@ pub fn parse_payload(text: &str, now: f64) -> Option<QuotaFile> {
     }
 }
 
-/// Lee todos los `*.json` de la carpeta de cuotas. Ignora los corruptos, los temporales y los vacíos.
+/// Reads every `*.json` in the quota folder. Ignores corrupt, temporary and empty ones.
 pub fn read_dir(dir: &Path) -> Vec<AccountQuota> {
     let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
     let mut out: Vec<AccountQuota> = rd
@@ -161,7 +161,7 @@ pub fn read_dir(dir: &Path) -> Vec<AccountQuota> {
     out
 }
 
-/// Escribe `content` solo si cambió (atómico). Devuelve `true` si escribió.
+/// Writes `content` only if it changed (atomic). Returns `true` if it wrote.
 pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<bool, String> {
     if std::fs::read_to_string(path).map(|s| s == content).unwrap_or(false) {
         return Ok(false);
@@ -172,10 +172,10 @@ pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<bool, Strin
     Ok(true)
 }
 
-/// Contenido de `orchestra-settings.json`: `statusLine` y, con «Saltar permisos (bypass)» encendido,
-/// `skipDangerousModePermissionPrompt` (Claude Code lo lee también de `--settings` para no enseñar el aviso
-/// «Yes, I accept / No, exit» de `--dangerously-skip-permissions`; probado con 2.1.331). Rutas con `/` (también
-/// las entiende el shell de Claude Code) y entre comillas por si hay espacios.
+/// Content of `orchestra-settings.json`: `statusLine` and, with «Bypass permissions» on,
+/// `skipDangerousModePermissionPrompt` (Claude Code also reads it from `--settings` so it doesn't show the
+/// «Yes, I accept / No, exit» warning of `--dangerously-skip-permissions`; tested with 2.1.331). Paths with `/` (Claude
+/// Code's shell understands them too) and quoted in case there are spaces.
 pub fn settings_json(wrapper: &Path, skip_bypass_prompt: bool) -> String {
     let w = wrapper.to_string_lossy().replace('\\', "/");
     let cmd = format!("powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{w}\"");
@@ -186,7 +186,7 @@ pub fn settings_json(wrapper: &Path, skip_bypass_prompt: bool) -> String {
     serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
 }
 
-/// Deja el envoltorio y los ajustes en `bin_dir` (idempotente). Devuelve la ruta de los ajustes.
+/// Puts the wrapper and the settings in `bin_dir` (idempotent). Returns the settings path.
 pub fn prepare_in(bin_dir: &Path, skip_bypass_prompt: bool) -> Result<PathBuf, String> {
     std::fs::create_dir_all(bin_dir).map_err(|e| e.to_string())?;
     let wrapper = bin_dir.join(WRAPPER_NAME);
@@ -200,15 +200,15 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     crate::store::base_dir(app)
 }
 
-/// Prepara el envoltorio y devuelve la ruta del `--settings` que hay que pasar a `claude`.
-/// `skip_bypass_prompt`: ajuste «Saltar permisos (bypass)» (sin él, como siempre).
+/// Prepares the wrapper and returns the `--settings` path to pass to `claude`.
+/// `skip_bypass_prompt`: the «Bypass permissions» setting (without it, as always).
 #[tauri::command]
 pub fn quota_prepare(app: AppHandle, skip_bypass_prompt: Option<bool>) -> Result<Prepared, String> {
     let p = prepare_in(&data_dir(&app)?.join("bin"), skip_bypass_prompt.unwrap_or(false))?;
     Ok(Prepared { settings_path: p.to_string_lossy().into_owned() })
 }
 
-/// Última cuota conocida de cada cuenta.
+/// Last known quota of each account.
 #[tauri::command]
 pub fn quota_read(app: AppHandle) -> Vec<AccountQuota> {
     match data_dir(&app) {
@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(q.seven_day, Some(Window { used: 100.0, resets_at: 1893888000.0 }));
         let neg = parse_payload(r#"{"rate_limits":{"five_hour":{"used_percentage":-5,"resets_at":1893456000}}}"#, 1.0).unwrap();
         assert_eq!(neg.five_hour.unwrap().used, 0.0);
-        // un instante imposible invalida la ventana
+        // an impossible instant invalidates the window
         assert!(parse_payload(r#"{"rate_limits":{"five_hour":{"used_percentage":5,"resets_at":0}}}"#, 1.0).is_none());
     }
 
@@ -314,18 +314,18 @@ mod tests {
         assert!(cmd.starts_with("powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""));
         assert!(cmd.ends_with("orchestra-statusline.ps1\""));
         assert!(!cmd.contains('\\'));
-        // segunda llamada: no reescribe nada
+        // second call: rewrites nothing
         assert!(!write_if_changed(&w, WRAPPER).unwrap());
         assert!(!write_if_changed(&s, &settings_json(&w, false)).unwrap());
-        assert!(v.get("skipDangerousModePermissionPrompt").is_none(), "sin bypass, como siempre");
+        assert!(v.get("skipDangerousModePermissionPrompt").is_none(), "without bypass, as always");
         let mtime = std::fs::metadata(&w).unwrap().modified().unwrap();
         prepare_in(&d, false).unwrap();
         assert_eq!(std::fs::metadata(&w).unwrap().modified().unwrap(), mtime);
-        // si cambia el contenido, sí
+        // if the content changes, it does
         std::fs::write(&w, "old").unwrap();
         prepare_in(&d, false).unwrap();
         assert_eq!(std::fs::read_to_string(&w).unwrap(), WRAPPER);
-        // con «Saltar permisos» encendido, los ajustes llevan además la clave del aviso; al apagarlo se quita
+        // with «Bypass permissions» on, the settings also carry the warning key; turning it off removes it
         prepare_in(&d, true).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&s).unwrap()).unwrap();
         assert_eq!(v["skipDangerousModePermissionPrompt"], true);
@@ -338,19 +338,19 @@ mod tests {
 
     #[test]
     fn wrapper_is_ascii_only() {
-        // PowerShell 5.1 lee los .ps1 sin BOM como ANSI: cualquier byte no ASCII se corrompería.
+        // PowerShell 5.1 reads BOM-less .ps1 files as ANSI: any non-ASCII byte would get corrupted.
         assert!(WRAPPER.is_ascii());
         assert!(WRAPPER.contains("rate_limits"));
     }
 
-    /// Ejecuta el envoltorio REAL (PowerShell) con `payload` en stdin, en carpetas temporales (sin tocar nada de ~/.claude*).
+    /// Runs the REAL wrapper (PowerShell) with `payload` on stdin, in temporary folders (touching nothing in ~/.claude*).
     #[cfg(windows)]
     fn run_wrapper(root: &Path, account: &str, payload: &str) {
         use std::io::Write as _;
         use std::process::{Command, Stdio};
         let bin = root.join("bin");
         prepare_in(&bin, false).unwrap();
-        let cfg = root.join("cfg"); // vacía: sin statusline original que ejecutar
+        let cfg = root.join("cfg"); // empty: no original statusline to run
         std::fs::create_dir_all(&cfg).unwrap();
         let mut child = Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
@@ -379,16 +379,16 @@ mod tests {
         let q = read_dir(&quota);
         assert_eq!(q.len(), 1);
         let q = &q[0].quota;
-        // la ventana la actualiza el envoltorio...
+        // the wrapper updates the window...
         assert_eq!(q.five_hour, Some(Window { used: 62.4, resets_at: 1893456000.0 }));
         assert_eq!(q.seven_day, Some(Window { used: 31.0, resets_at: 1893888000.0 }));
         assert!(q.at.unwrap() > 1.0e9);
-        // ...y los límites extra siguen igual
-        let l = q.limits.as_ref().expect("limits conservados");
+        // ...and the extra limits stay the same
+        let l = q.limits.as_ref().expect("limits preserved");
         assert_eq!(l.len(), 2);
         assert_eq!((l[0].kind.as_str(), l[0].percent, l[0].scope.as_deref(), l[0].active), ("weekly_scoped", 40.0, Some("Fáble"), true));
         assert_eq!((l[1].kind.as_str(), l[1].percent, l[1].scope.as_deref(), l[1].active), ("other", 5.5, None, false));
-        // una cuenta sin límites previos no los inventa
+        // an account without previous limits doesn't make them up
         run_wrapper(&root, "wn", FULL);
         let text = std::fs::read_to_string(quota.join("wn.json")).unwrap();
         assert!(!text.contains("limits"), "{text}");
@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(l.len(), MAX_LIMITS);
         assert_eq!(l[0].kind, "badkind");
         assert_eq!(l[0].percent, 100.0);
-        assert_eq!(l[0].resets_at, 1893888000.0); // llegó en ms
+        assert_eq!(l[0].resets_at, 1893888000.0); // arrived in ms
         assert_eq!(l[0].scope.as_ref().unwrap().chars().count(), MAX_LIMIT_TEXT);
         assert_eq!(l[1].kind, "k0");
         std::fs::remove_dir_all(&d).ok();
@@ -427,7 +427,7 @@ mod tests {
         let l = Limit { kind: "weekly_scoped".into(), percent: 40.0, resets_at: 5.0, scope: Some("Fable".into()), active: true };
         let q = QuotaFile { five_hour: None, seven_day: None, at: Some(1.0), limits: Some(vec![l]) };
         assert_eq!(serde_json::to_string(&q).unwrap(), r#"{"at":1.0,"limits":[{"kind":"weekly_scoped","percent":40.0,"resetsAt":5.0,"scope":"Fable","active":true}]}"#);
-        // un fichero antiguo (sin `limits`) sigue leyéndose igual
+        // an old file (without `limits`) still loads the same
         let old: QuotaFile = serde_json::from_str(r#"{"fiveHour":{"used":1,"resetsAt":2},"at":3}"#).unwrap();
         assert_eq!(old.limits, None);
     }

@@ -1,7 +1,7 @@
 use super::*;
 use std::net::TcpListener;
 
-/// Carpeta temporal propia de cada prueba.
+/// Each test's own temporary folder.
 fn tmp(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("orch-mcpm-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -55,7 +55,7 @@ fn claude_user_and_local() {
     let r = defs.iter().find(|d| d.name == "remote").unwrap();
     assert_eq!(r.transport, "http");
     assert_eq!(defs.iter().find(|d| d.name == "legacy").unwrap().transport, "sse");
-    // Sin "type": stdio.
+    // No "type": stdio.
     let p = defs.iter().find(|d| d.name == "plain").unwrap();
     assert_eq!((p.transport, p.raw_kind.as_str()), ("stdio", "stdio"));
     let u = defs.iter().find(|d| d.name == "unity").unwrap();
@@ -76,7 +76,7 @@ fn claude_accounts_in_a_home() {
     std::fs::write(home.join(".claude.json"), claude_json()).unwrap();
     std::fs::create_dir_all(home.join(".claude-work")).unwrap();
     std::fs::write(home.join(".claude-work").join(".claude.json"), "{ not json").unwrap();
-    std::fs::create_dir_all(home.join(".claude-new")).unwrap(); // sin .claude.json: ni MCP ni error
+    std::fs::create_dir_all(home.join(".claude-new")).unwrap(); // no .claude.json: neither MCP nor error
     let accs = list_in(&home);
     let claude: Vec<_> = accs.iter().filter(|a| a.provider == "claude").collect();
     assert_eq!(claude.len(), 3);
@@ -86,7 +86,7 @@ fn claude_accounts_in_a_home() {
     assert!(new.servers.is_empty() && new.error.is_none());
     let bad = claude.iter().find(|a| a.dir.ends_with(".claude-work")).unwrap();
     assert!(bad.error.as_deref().unwrap().contains("malformed"));
-    // Nada secreto en lo que va a la interfaz.
+    // Nothing secret in what goes to the UI.
     let out = serde_json::to_string(&accs).unwrap();
     for s in SECRETS {
         assert!(!out.contains(s), "secret {s} leaked: {out}");
@@ -94,7 +94,7 @@ fn claude_accounts_in_a_home() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-// ---------- enmascarado ----------
+// ---------- masking ----------
 
 #[test]
 fn masking_never_leaks() {
@@ -110,7 +110,7 @@ fn masking_never_leaks() {
     let r = pubs.iter().find(|d| d.name == "remote").unwrap();
     assert_eq!(r.url.as_deref(), Some(&*format!("https://u:{MASK}@mcp.example.com/mcp?key={MASK}&x={MASK}")));
     assert_eq!(r.header_keys, vec!["Authorization"]);
-    // Las rutas y los paquetes normales no se tocan.
+    // Paths and normal packages are left alone.
     assert_eq!(
         mask_args(&["C:\\Users\\x\\AppData\\Local\\server\\index.js".into(), "@modelcontextprotocol/server-filesystem".into()]),
         vec!["C:\\Users\\x\\AppData\\Local\\server\\index.js", "@modelcontextprotocol/server-filesystem"]
@@ -125,7 +125,7 @@ fn scrub_removes_secrets() {
     assert!(scrub_msg(&"x".repeat(500), &[]).chars().count() <= MSG_CAP + 1);
 }
 
-// ---------- huella ----------
+// ---------- fingerprint ----------
 
 #[test]
 fn fingerprint_same_and_different() {
@@ -133,27 +133,27 @@ fn fingerprint_same_and_different() {
     let f = defs.iter().find(|d| d.name == "files").unwrap().clone();
     let fp = fingerprint(&f);
     assert_eq!(fp.len(), 16);
-    assert_eq!(fp, fingerprint(&f), "estable");
-    // Otro nombre, ámbito o enabled: misma definición.
+    assert_eq!(fp, fingerprint(&f), "stable");
+    // Different name, scope or enabled: same definition.
     let mut g = f.clone();
     g.name = "other".into();
     g.scope = "local";
     g.enabled = Some(false);
     assert_eq!(fingerprint(&g), fp);
-    // Orden de env distinto: igual.
+    // Different env order: same.
     let mut a = f.clone();
     a.env = vec![("A".into(), "1".into()), ("B".into(), "2".into())];
     let mut b = f.clone();
     b.env = vec![("B".into(), "2".into()), ("A".into(), "1".into())];
     assert_eq!(fingerprint(&a), fingerprint(&b));
-    // Mismo nombre de variable con otro valor: distinta.
+    // Same variable name with another value: different.
     let mut c = f.clone();
     c.env = vec![("API_KEY".into(), "other".into())];
     assert_ne!(fingerprint(&c), fp);
     let mut d = f.clone();
     d.args.push("--verbose".into());
     assert_ne!(fingerprint(&d), fp);
-    // opencode guarda comando y argumentos juntos: misma huella que Claude con el comando aparte.
+    // opencode stores command and arguments together: same fingerprint as Claude with the command separate.
     let oc = parse_opencode(r#"{"mcp":{"files":{"type":"local","command":["npx","-y","@x/files","--api-key","argsecretABC","--token=eqflagsecretXYZ","sk-ant-abcdefghijklmnop"],"environment":{"API_KEY":"envsecretvalue123"}}}}"#).unwrap();
     assert_eq!(fingerprint(&oc[0]), fp);
 }
@@ -162,14 +162,14 @@ fn fingerprint_same_and_different() {
 
 #[test]
 fn opencode_jsonc() {
-    let text = "\u{feff}{\n  // comentario con \"comillas\"\n  \"$schema\": \"https://opencode.ai/config.json\",\n  /* bloque */\n  \"mcp\": {\n    \"unity\": { \"type\": \"remote\", \"url\": \"http://127.0.0.1:8080/mcp\", \"enabled\": true, },\n    \"fs\": { \"type\": \"local\", \"command\": [\"npx\", \"-y\", \"srv // no es comentario\"], \"environment\": {\"TOKEN\": \"envsecretvalue123\"}, \"enabled\": false, // fin\n    },\n  },\n}\n";
+    let text = "\u{feff}{\n  // comment with \"quotes\"\n  \"$schema\": \"https://opencode.ai/config.json\",\n  /* block */\n  \"mcp\": {\n    \"unity\": { \"type\": \"remote\", \"url\": \"http://127.0.0.1:8080/mcp\", \"enabled\": true, },\n    \"fs\": { \"type\": \"local\", \"command\": [\"npx\", \"-y\", \"srv // not a comment\"], \"environment\": {\"TOKEN\": \"envsecretvalue123\"}, \"enabled\": false, // end\n    },\n  },\n}\n";
     let defs = parse_opencode(text).unwrap();
     assert_eq!(defs.len(), 2);
     let u = defs.iter().find(|d| d.name == "unity").unwrap();
     assert_eq!((u.transport, u.scope, u.enabled, u.url.as_deref()), ("http", "global", Some(true), Some("http://127.0.0.1:8080/mcp")));
     let f = defs.iter().find(|d| d.name == "fs").unwrap();
     assert_eq!((f.transport, f.command.as_deref(), f.enabled), ("stdio", Some("npx"), Some(false)));
-    assert_eq!(f.args, vec!["-y", "srv // no es comentario"]);
+    assert_eq!(f.args, vec!["-y", "srv // not a comment"]);
     assert!(!serde_json::to_string(&to_public(f)).unwrap().contains("envsecretvalue123"));
     assert!(parse_opencode("{\"mcp\": ").is_err());
     assert!(parse_opencode("{}").unwrap().is_empty());
@@ -179,7 +179,7 @@ fn opencode_jsonc() {
 
 #[test]
 fn codex_real_fixture() {
-    // Salida real de `codex mcp list --json` (codex 0.167.0) con los valores sustituidos.
+    // Real output of `codex mcp list --json` (codex 0.167.0) with the values replaced.
     let text = include_str!("codex_list_fixture.json");
     let defs = parse_codex_list(text).unwrap();
     assert_eq!(defs.len(), 5);
@@ -193,7 +193,7 @@ fn codex_real_fixture() {
     assert_eq!((u.transport, u.raw_kind.as_str(), u.url.as_deref()), ("http", "streamable_http", Some("http://127.0.0.1:8080/mcp")));
     let out = serde_json::to_string(&defs.iter().map(to_public).collect::<Vec<_>>()).unwrap();
     assert!(!out.contains("SECRET_ENV") && !out.contains("SECRET_HDR"), "{out}");
-    // Con texto alrededor (stderr detrás) también se lee.
+    // It's also read with text around it (stderr after).
     assert_eq!(parse_codex_list(&format!("{text}\nWARNING: something\n")).unwrap().len(), 5);
     assert!(parse_codex_list("Error: no config").is_err());
 }
@@ -208,7 +208,7 @@ fn codex_headers_from_env() {
     assert!(!serde_json::to_string(&p).unwrap().contains("hdrsecretvalue456"));
 }
 
-// ---------- sonda stdio ----------
+// ---------- stdio probe ----------
 
 fn fake_def(mode: &str, pid_file: Option<&Path>) -> RawDef {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("mcp_manager").join("fake_mcp.ps1");
@@ -247,7 +247,7 @@ fn probe_stdio_ok_and_tree_killed() {
     let d = tmp("ok");
     let pid_file = d.join("pid.txt");
     let r = probe_def(&fake_def("ok", Some(&pid_file)), &[], Duration::from_secs(20));
-    // Coste: JSON compacto de las 3 herramientas, `[{"name":"a"},{"name":"b"},{"name":"c"}]` = 40 bytes → ≈10 tokens.
+    // Cost: compact JSON of the 3 tools, `[{"name":"a"},{"name":"b"},{"name":"c"}]` = 40 bytes → ≈10 tokens.
     assert_eq!(r, ProbeResult::Ok { tools: 3, server_name: Some("fake-mcp".into()), version: Some("1.2.3".into()), tools_bytes: 40, tokens_est: 10 });
     let pid = read_pid(&pid_file);
     std::thread::sleep(Duration::from_millis(300));
@@ -275,15 +275,15 @@ fn probe_stdio_failed_without_secret() {
     let ProbeResult::Failed { msg } = r else { panic!("{r:?}") };
     assert!(msg.contains("fatal: invalid configuration value"), "{msg}");
     assert!(!msg.contains("envsecretvalue123"), "{msg}");
-    // Comando que no existe.
+    // Command that doesn't exist.
     let mut d = fake_def("ok", None);
     d.command = Some("orchestra-no-such-command-xyz".into());
     assert!(matches!(probe_def(&d, &[], Duration::from_secs(5)), ProbeResult::Failed { .. }));
 }
 
-// ---------- sonda http ----------
+// ---------- http probe ----------
 
-/// Servidor HTTP mínimo: contesta cada POST con `answer(body)` → (status, content-type, cuerpo).
+/// Minimal HTTP server: answers each POST with `answer(body)` → (status, content-type, body).
 fn fake_http(answer: fn(&Value) -> (u16, &'static str, String)) -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://127.0.0.1:{}/mcp", l.local_addr().unwrap().port());
@@ -341,7 +341,7 @@ fn probe_http_ok_sse_and_auth() {
 
 // ---------- real ----------
 
-/// Lista las cuentas reales del usuario (solo lectura; no sondea).
+/// Lists the user's real accounts (read-only; doesn't probe).
 /// `cargo test --bin orchestra real_listing -- --ignored --nocapture`
 #[test]
 #[ignore]
@@ -349,8 +349,8 @@ fn real_listing() {
     let home = home().unwrap();
     let all = list_all(&home, &[]);
     let out = serde_json::to_string(&all.iter().map(|(a, _)| a).collect::<Vec<_>>()).unwrap();
-    // Texto que ya es público por otro campo (carpeta, comando, argumentos, cwd, nombres de variables…): si un valor
-    // de env coincide con él (p. ej. CODEX_HOME = la carpeta de la cuenta) no es una fuga, es una coincidencia.
+    // Text that is already public through another field (folder, command, arguments, cwd, variable names…): if an env
+    // value matches it (e.g. CODEX_HOME = the account folder) it isn't a leak, it's a coincidence.
     let mut public = String::new();
     for (acc, _) in &all {
         public.push_str(&format!("{}\n{}\n{}\n", acc.id, acc.dir, acc.source));
@@ -401,7 +401,7 @@ fn real_listing() {
     assert_eq!(leaked, 0);
 }
 
-/// La forma JSON que espera `src/lib/backend.ts` (McpProbeResult).
+/// The JSON shape `src/lib/backend.ts` expects (McpProbeResult).
 #[test]
 fn probe_result_json_shape() {
     let ok = ProbeResult::Ok { tools: 2, server_name: Some("s".into()), version: None, tools_bytes: 900, tokens_est: 225 };
@@ -414,9 +414,9 @@ fn probe_result_json_shape() {
     assert_eq!(serde_json::to_value(ProbeResult::Timeout).unwrap(), json!({"status": "timeout"}));
 }
 
-// ---------- coste en tokens de las herramientas ----------
+// ---------- token cost of the tools ----------
 
-/// Las definiciones de TODAS las páginas de `tools/list` cuentan (no solo la última), con su JSON compacto.
+/// The definitions of ALL `tools/list` pages count (not just the last), with their compact JSON.
 #[test]
 fn tools_cost_sums_all_pages() {
     let page1 = json!([{"name": "read_file", "description": "Read a file from disk", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}}]);
@@ -435,7 +435,7 @@ fn tools_cost_sums_all_pages() {
     });
     assert_eq!(r, ProbeResult::Ok { tools: 3, server_name: Some("fs".into()), version: None, tools_bytes: expected, tokens_est: expected.div_ceil(4) });
     assert!(expected > 200, "{expected}");
-    // Sin herramientas: coste 0.
+    // No tools: cost 0.
     let r = dialog(|m| {
         Ok(match m["method"].as_str() {
             Some("initialize") => Some(json!({"id": 1, "result": {}})),
@@ -446,10 +446,10 @@ fn tools_cost_sums_all_pages() {
     assert_eq!(r, ProbeResult::Ok { tools: 0, server_name: None, version: None, tools_bytes: 0, tokens_est: 0 });
 }
 
-// ---------- apagados, .mcp.json de proyecto, plugins y conectores ----------
+// ---------- turned off, project .mcp.json, plugins and connectors ----------
 
-/// Cuenta de Claude con un MCP de usuario apagado en un proyecto, un `.mcp.json` en dos proyectos abiertos
-/// (aprobado / rechazado / sin preguntar), un plugin con MCP y conectores de claude.ai.
+/// Claude account with a user MCP turned off in a project, a `.mcp.json` in two open projects
+/// (approved / rejected / not asked), a plugin with an MCP and claude.ai connectors.
 #[test]
 fn claude_disabled_project_plugins_connectors() {
     let home = tmp("proj");
@@ -459,7 +459,7 @@ fn claude_disabled_project_plugins_connectors() {
     let other = home.join("work").join("other");
     std::fs::create_dir_all(&app).unwrap();
     std::fs::create_dir_all(other.join(".claude")).unwrap();
-    let app_key = app.to_string_lossy().replace('\\', "/"); // Claude guarda rutas con «/»
+    let app_key = app.to_string_lossy().replace('\\', "/"); // Claude stores paths with «/»
     std::fs::write(
         acct.join(".claude.json"),
         json!({
@@ -484,9 +484,9 @@ fn claude_disabled_project_plugins_connectors() {
     .to_string();
     std::fs::write(app.join(".mcp.json"), &mcpjson).unwrap();
     std::fs::write(other.join(".mcp.json"), &mcpjson).unwrap();
-    // En «other» el proyecto aprueba todo desde su settings.local.json.
+    // In «other» the project approves everything from its settings.local.json.
     std::fs::write(other.join(".claude").join("settings.local.json"), r#"{"enableAllProjectMcpServers": true}"#).unwrap();
-    // Plugin con MCP (manifiesto) y plugin sin MCP.
+    // Plugin with an MCP (manifest) and plugin without an MCP.
     let pdir = acct.join("plugins").join("cache").join("sentry");
     std::fs::create_dir_all(pdir.join(".claude-plugin")).unwrap();
     std::fs::write(pdir.join(".claude-plugin").join("plugin.json"), r#"{"name":"sentry","mcpServers":{"sentry":{"type":"http","url":"https://mcp.sentry.dev/mcp"}}}"#).unwrap();
@@ -503,7 +503,7 @@ fn claude_disabled_project_plugins_connectors() {
     .unwrap();
     std::fs::write(acct.join("settings.json"), r#"{"enabledPlugins": {"sentry@dir": true}}"#).unwrap();
 
-    // Con la ruta escrita con «\» (como la da Windows a un panel) y repetida: se reconoce el proyecto y no se duplica.
+    // With the path written with «\» (as Windows gives it to a pane) and repeated: the project is recognized and not duplicated.
     let projects = vec![app.to_string_lossy().into_owned(), app.to_string_lossy().into_owned(), other.to_string_lossy().into_owned()];
     let accs = list_with(&home, &projects);
     let a = accs.iter().find(|a| a.dir.ends_with(".claude-work")).unwrap();
@@ -514,40 +514,40 @@ fn claude_disabled_project_plugins_connectors() {
             .find(|d| d.name == name && d.scope == scope && proj.is_none_or(|p| d.project_path.as_deref() == Some(&*p.to_string_lossy())))
             .unwrap_or_else(|| panic!("missing {name} {scope}"))
     };
-    // disabledMcpServers apaga el MCP de usuario en ese proyecto (y el conector).
+    // disabledMcpServers turns off the user MCP in that project (and the connector).
     let files = get("files", "user", None);
     assert_eq!(files.disabled_in, vec![app_key.clone()]);
     assert_eq!(get("claude.ai Miro", "claudeai", None).disabled_in, vec![app_key.clone()]);
     assert!(get("claude.ai Trello", "claudeai", None).disabled_in.is_empty());
     assert_eq!(get("claude.ai Trello", "claudeai", None).managed_by.as_deref(), Some("claude.ai"));
-    // .mcp.json: aprobado / rechazado / sin preguntar; en «other», todo aprobado por settings.local.json.
+    // .mcp.json: approved / rejected / not asked; in «other», everything approved by settings.local.json.
     assert_eq!(get("db", "project", Some(&app)).enabled, Some(true));
     assert_eq!(get("web", "project", Some(&app)).enabled, Some(false));
     assert_eq!(get("new", "project", Some(&app)).enabled, None);
     assert_eq!(get("new", "project", Some(&other)).enabled, Some(true));
     assert_eq!(a.servers.iter().filter(|d| d.scope == "project").count(), 6);
-    // Misma definición en dos proyectos = misma huella.
+    // Same definition in two projects = same fingerprint.
     assert_eq!(get("db", "project", Some(&app)).fingerprint, get("db", "project", Some(&other)).fingerprint);
-    // Plugin: solo el que trae MCP, encendido según enabledPlugins.
+    // Plugin: only the one that brings an MCP, enabled according to enabledPlugins.
     let plug: Vec<_> = a.servers.iter().filter(|d| d.scope == "plugin").collect();
     assert_eq!(plug.len(), 1);
     assert_eq!(plug[0].managed_by.as_deref(), Some("plugin:sentry@dir"));
     assert_eq!(plug[0].enabled, Some(true));
-    // Sin proyectos abiertos, no salen los de ámbito project.
+    // Without open projects, the project-scope ones don't show up.
     let accs0 = list_in(&home);
     assert!(accs0.iter().all(|a| a.servers.iter().all(|d| d.scope != "project")));
-    // La sonda encuentra el MCP de proyecto (aquí falla al arrancar `node n.js` o no: solo importa que lo encuentre).
+    // The probe finds the project MCP (here it may or may not fail to start `node n.js`: it only matters that it finds it).
     let id = format!("claude:{}", acct.to_string_lossy());
     let (d, env) = find_def(&home, &id, "project", "db", Some(&app.to_string_lossy())).unwrap();
     assert_eq!(d.command.as_deref(), Some("uvx"));
     assert_eq!(env[0].0, "CLAUDE_CONFIG_DIR");
     assert!(find_def(&home, &id, "project", "db", None).is_err());
-    // Nada secreto en lo que va a la interfaz.
+    // Nothing secret in what goes to the UI.
     let out = serde_json::to_string(&accs).unwrap();
     for s in SECRETS {
         assert!(!out.contains(s), "secret {s} leaked");
     }
-    // El refresco por mtime: la firma cambia al tocar el .mcp.json.
+    // mtime-based refresh: the signature changes when the .mcp.json is touched.
     let s1 = stamp_in(&home, &projects);
     assert_eq!(s1, stamp_in(&home, &projects));
     std::thread::sleep(Duration::from_millis(30));

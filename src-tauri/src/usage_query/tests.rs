@@ -1,6 +1,6 @@
-//! Pruebas de la consulta de uso. REGLAS: ninguna toca credenciales reales (todo son ficheros
-//! `.credentials.json` falsos en carpetas temporales) y ninguna sale a Internet: el destino
-//! de cada prueba es un servidor falso en 127.0.0.1. `USAGE_URL` solo se compara, nunca se usa.
+//! Usage query tests. RULES: none touches real credentials (they're all fake `.credentials.json`
+//! files in temporary folders) and none goes out to the Internet: the target
+//! of every test is a fake server on 127.0.0.1. `USAGE_URL` is only compared, never used.
 
 use super::*;
 use std::io::Write;
@@ -13,7 +13,7 @@ const TOKEN: &str = "sk-ant-oat01-CANARY-TOKEN-0123456789";
 const REFRESH: &str = "sk-ant-ort01-CANARY-REFRESH-9876543210";
 const FIVE: &str = r#"{"five_hour":{"utilization":62.4,"resets_at":"2027-01-15T10:00:00+00:00"},"seven_day":{"utilization":31,"resets_at":"2027-01-19T10:00:00Z"}}"#;
 
-// ---------- ayudas ----------
+// ---------- helpers ----------
 
 fn tmpdir(tag: &str) -> PathBuf {
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -26,7 +26,7 @@ fn creds_json(token: &str, expires_ms: f64) -> String {
     format!(r#"{{"claudeAiOauth":{{"accessToken":"{token}","refreshToken":"{REFRESH}","expiresAt":{expires_ms:.0},"scopes":["user:inference"]}}}}"#)
 }
 
-/// (carpeta de datos, carpeta de la cuenta) con credenciales FALSAS que caducan en `ttl` s.
+/// (data folder, account folder) with FAKE credentials that expire in `ttl` s.
 fn fixture(tag: &str, ttl: f64) -> (PathBuf, PathBuf) {
     let root = tmpdir(tag);
     let base = root.join("data");
@@ -45,7 +45,7 @@ fn env<'a>(base: &'a Path, url: &'a str) -> Env<'a> {
     Env { base, url, connect: Duration::from_secs(2), total: Duration::from_secs(3), spacing: Duration::ZERO, force: false, renewer: None }
 }
 
-/// Lee todos los ficheros bajo `dir` (texto) para buscar el token.
+/// Reads every file under `dir` (as text) to look for the token.
 fn all_text(dir: &Path) -> String {
     let mut out = String::new();
     if let Ok(rd) = std::fs::read_dir(dir) {
@@ -61,7 +61,7 @@ fn all_text(dir: &Path) -> String {
     out
 }
 
-/// El token (ni el de refresco) no aparece en el resultado (Debug y JSON) ni en los ficheros escritos.
+/// The token (nor the refresh one) doesn't appear in the result (Debug and JSON) nor in the written files.
 fn assert_clean(r: &UsageResult, base: &Path) {
     let dbg = format!("{r:?}");
     let js = serde_json::to_string(r).unwrap();
@@ -77,7 +77,7 @@ fn go(url: &str, base: &Path, acct: &AccountIn, tracker: &Tracker, now: f64) -> 
     r
 }
 
-// ---------- servidor falso (loopback) ----------
+// ---------- fake server (loopback) ----------
 
 #[derive(Clone)]
 struct Reply {
@@ -96,7 +96,7 @@ struct Fake {
     stop: Arc<AtomicBool>,
 }
 impl Fake {
-    /// Responde con `replies[i]` a la petición i (la última se repite).
+    /// Answers request i with `replies[i]` (the last one is repeated).
     fn start(replies: Vec<Reply>) -> Fake {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         l.set_nonblocking(true).unwrap();
@@ -149,7 +149,7 @@ impl Drop for Fake {
     }
 }
 
-// ---------- destino ----------
+// ---------- target ----------
 
 #[test]
 fn default_url_is_the_hardcoded_https_endpoint() {
@@ -165,9 +165,9 @@ fn loopback_override_accepted_everything_else_rejected() {
     }
     for bad in [
         "https://example.com/usage",
-        "https://127.0.0.1:8080/x", // https a loopback: no se admite (solo http plano local)
+        "https://127.0.0.1:8080/x", // https to loopback: not accepted (only plain local http)
         "http://example.com:80/x",
-        "http://127.0.0.1/x", // sin puerto
+        "http://127.0.0.1/x", // no port
         "http://127.0.0.1.evil.com:80/x",
         "http://127.0.0.1:80@evil.com/x",
         "http://evil.com:80@127.0.0.1:80/",
@@ -182,13 +182,13 @@ fn loopback_override_accepted_everything_else_rejected() {
         "127.0.0.1:80",
         "http://127.0.0.1:80/\nHost: evil",
     ] {
-        assert!(resolve_url(Some(bad)).is_err(), "{bad:?} debería rechazarse");
+        assert!(resolve_url(Some(bad)).is_err(), "{bad:?} should be rejected");
     }
 }
 
 #[test]
 fn non_loopback_destination_sends_nothing() {
-    // Aunque alguien construya un Env con un destino ajeno, http_get se niega (y no hay red de por medio).
+    // Even if someone builds an Env with a foreign target, http_get refuses (and there's no network involved).
     let (base, acct) = fixture("blocked", 3600.0);
     let spy = Fake::start(vec![reply(200, FIVE)]);
     let tr = Tracker::default();
@@ -198,7 +198,7 @@ fn non_loopback_destination_sends_nothing() {
     assert_eq!(spy.count(), 0);
 }
 
-// ---------- lector de la respuesta ----------
+// ---------- response reader ----------
 
 fn p(body: &str) -> Option<Parsed> {
     parse_usage(body.as_bytes(), NOW)
@@ -210,12 +210,12 @@ fn w(used: f64, resets_at: f64) -> Option<Window> {
 fn iso_parser_matches_known_epochs() {
     assert_eq!(parse_iso("1970-01-01T00:00:00Z"), Some(0.0));
     assert_eq!(parse_iso("2000-03-01T00:00:00Z"), Some(951_868_800.0));
-    assert_eq!(parse_iso("2024-02-29T12:30:45Z"), Some(1_709_209_845.0)); // bisiesto
+    assert_eq!(parse_iso("2024-02-29T12:30:45Z"), Some(1_709_209_845.0)); // leap year
     assert_eq!(parse_iso("2026-11-06T18:30:00.123456+00:00"), Some(1_793_989_800.0));
     assert_eq!(parse_iso("2026-11-06T20:30:00+02:00"), Some(1_793_989_800.0));
     assert_eq!(parse_iso("2026-11-06T20:30:00+0200"), Some(1_793_989_800.0));
     assert_eq!(parse_iso("2026-11-06T14:00:00-04:30"), Some(1_793_989_800.0));
-    assert_eq!(parse_iso("2026-11-06 18:30:00"), Some(1_793_989_800.0)); // sin zona = UTC
+    assert_eq!(parse_iso("2026-11-06 18:30:00"), Some(1_793_989_800.0)); // no zone = UTC
     assert_eq!(parse_iso("2026-11-06"), Some(1_793_923_200.0));
     for bad in ["", "garbage", "2026-13-01T00:00:00Z", "2026-11-06T25:00:00Z", "2026-11-06T10:00:00Zjunk", "2026-11-06T10:00:00+25:00", "2026/11/06", "20261106T100000Z", "2026-11-06T10"] {
         assert_eq!(parse_iso(bad), None, "{bad:?}");
@@ -237,20 +237,20 @@ fn flat_shape_with_iso_strings() {
 fn epoch_seconds_millis_and_numeric_strings() {
     let r = p(r#"{"five_hour":{"utilization":"12.5","resets_at":1800003600},"seven_day":{"utilization":3,"resets_at":"1800086400123"}}"#).unwrap();
     assert_eq!(r.five_hour, w(12.5, 1_800_003_600.0));
-    assert_eq!(r.seven_day, w(3.0, 1_800_086_400.0)); // ms en texto
+    assert_eq!(r.seven_day, w(3.0, 1_800_086_400.0)); // ms as a string
     let ms = p(r#"{"five_hour":{"utilization":1,"resets_at":1800003600999}}"#).unwrap();
     assert_eq!(ms.five_hour, w(1.0, 1_800_003_600.0));
 }
 
 #[test]
 fn utilization_is_a_percentage_fraction_fields_are_scaled() {
-    // `utilization` 0..100 siempre: 0,5 es 0,5 %, no 50 %.
+    // `utilization` is always 0..100: 0.5 is 0.5 %, not 50 %.
     assert_eq!(p(r#"{"five_hour":{"utilization":0.5,"resets_at":1800003600}}"#).unwrap().five_hour, w(0.5, 1_800_003_600.0));
     assert_eq!(p(r#"{"five_hour":{"utilization":1,"resets_at":1800003600}}"#).unwrap().five_hour, w(1.0, 1_800_003_600.0));
-    // Un campo con otro nombre sí es fracción.
+    // A field with another name is a fraction.
     assert_eq!(p(r#"{"five_hour":{"fraction":0.5,"resets_at":1800003600}}"#).unwrap().five_hour, w(50.0, 1_800_003_600.0));
     assert_eq!(p(r#"{"five_hour":{"ratio":"0.25","resets_at":1800003600}}"#).unwrap().five_hour, w(25.0, 1_800_003_600.0));
-    // Recorte.
+    // Clamping.
     assert_eq!(p(r#"{"five_hour":{"utilization":250,"resets_at":1800003600}}"#).unwrap().five_hour.unwrap().used, 100.0);
     assert_eq!(p(r#"{"five_hour":{"utilization":-4,"resets_at":1800003600}}"#).unwrap().five_hour.unwrap().used, 0.0);
     assert_eq!(p(r#"{"five_hour":{"used_percentage":40,"resets_at":1800003600}}"#).unwrap().five_hour.unwrap().used, 40.0);
@@ -261,7 +261,7 @@ fn null_windows_are_absent_and_unknown_keys_ignored() {
     let r = p(r#"{"five_hour":null,"seven_day":{"utilization":10,"resets_at":1800003600},"seven_day_opus":{"utilization":99,"resets_at":1800003600},"seven_day_sonnet":null,"extra_usage":{"is_enabled":false}}"#).unwrap();
     assert!(r.five_hour.is_none());
     assert_eq!(r.seven_day, w(10.0, 1_800_003_600.0));
-    // seven_day_opus no se confunde con seven_day
+    // seven_day_opus isn't confused with seven_day
     assert!(p(r#"{"seven_day_opus":{"utilization":99,"resets_at":1800003600}}"#).is_none());
     assert!(p(r#"{"five_hour":null,"seven_day":null}"#).is_none());
 }
@@ -269,17 +269,17 @@ fn null_windows_are_absent_and_unknown_keys_ignored() {
 #[test]
 fn missing_reset_zero_use_is_unstarted_window_nonzero_is_dropped() {
     let r = p(r#"{"five_hour":{"utilization":0.0,"resets_at":null},"seven_day":{"utilization":20,"resets_at":null}}"#).unwrap();
-    assert_eq!(r.five_hour, w(0.0, NOW)); // ya «renovada»: la interfaz la pinta al 0 %
+    assert_eq!(r.five_hour, w(0.0, NOW)); // already «renewed»: the UI draws it at 0 %
     assert!(r.seven_day.is_none());
 }
 
 #[test]
 fn limits_array_shapes() {
-    // lista con `name`
+    // list with `name`
     let a = p(r#"{"limits":[{"name":"five_hour","utilization":55,"resets_at":1800003600},{"name":"seven_day","utilization":12,"resets_at":"2027-01-15T10:00:00Z"},{"name":"seven_day_opus","utilization":99,"resets_at":1800003600}]}"#).unwrap();
     assert_eq!(a.five_hour, w(55.0, 1_800_003_600.0));
     assert_eq!(a.seven_day.unwrap().used, 12.0);
-    // lista con `type`, nombres alternativos y fracción
+    // list with `type`, alternative names and fraction
     let b = p(r#"{"limits":[{"type":"5h","fraction":0.4,"resets_at":1800003600},{"type":"Seven-Day","used_percentage":"7","reset_at":1800086400}]}"#).unwrap();
     assert_eq!(b.five_hour, w(40.0, 1_800_003_600.0));
     assert_eq!(b.seven_day, w(7.0, 1_800_086_400.0));
@@ -287,11 +287,11 @@ fn limits_array_shapes() {
     let c = p(r#"{"limits":{"five_hour":{"utilization":5,"resets_at":1800003600},"weekly":{"utilization":6,"resets_at":1800086400}}}"#).unwrap();
     assert_eq!(c.five_hour, w(5.0, 1_800_003_600.0));
     assert_eq!(c.seven_day, w(6.0, 1_800_086_400.0));
-    // el nivel superior manda sobre `limits`
+    // the top level wins over `limits`
     let d = p(r#"{"five_hour":{"utilization":1,"resets_at":1800003600},"limits":[{"name":"five_hour","utilization":99,"resets_at":1800003600},{"name":"seven_day","utilization":2,"resets_at":1800086400}]}"#).unwrap();
     assert_eq!(d.five_hour.unwrap().used, 1.0);
     assert_eq!(d.seven_day.unwrap().used, 2.0);
-    // elementos raros no rompen nada
+    // odd items don't break anything
     assert!(p(r#"{"limits":[1,null,"x",{"name":5},{"name":"five_hour"}]}"#).is_none());
     assert!(p(r#"{"limits":"nope"}"#).is_none());
 }
@@ -305,7 +305,7 @@ fn garbage_is_none() {
     assert!(parse_usage("\u{feff}{\"five_hour\":{\"utilization\":5,\"resets_at\":1800003600}}".as_bytes(), NOW).is_some());
 }
 
-// ---------- credenciales ----------
+// ---------- credentials ----------
 
 fn token_of(dir: &Path, now: f64) -> Result<String, Status> {
     read_token(&dir.to_string_lossy(), now).map(|s| s.expose().to_string()).map_err(|e| e.0)
@@ -331,7 +331,7 @@ fn expired_and_within_margin_are_expired_not_sent() {
     assert_eq!(token_of(&a, NOW), Err(Status::Expired));
     let (_, a) = fixture("cred-61", 61.0);
     assert!(token_of(&a, NOW).is_ok());
-    // expiresAt en segundos (no en ms) también se entiende
+    // expiresAt in seconds (not ms) is understood too
     let (_, a) = fixture("cred-secs", 3600.0);
     std::fs::write(a.join(CREDS_FILE), creds_json(TOKEN, NOW + 30.0)).unwrap();
     assert_eq!(token_of(&a, NOW), Err(Status::Expired));
@@ -363,7 +363,7 @@ fn missing_malformed_or_incomplete_credentials_are_nocreds() {
     std::fs::remove_file(&f).unwrap();
     assert_eq!(token_of(&a, NOW), Err(Status::Nocreds), "missing file");
     assert_eq!(token_of(&a.join("no-such-dir"), NOW), Err(Status::Nocreds));
-    // `.credentials.json` como carpeta
+    // `.credentials.json` as a folder
     std::fs::create_dir(&f).unwrap();
     assert_eq!(token_of(&a, NOW), Err(Status::Nocreds), "creds is a dir");
 }
@@ -380,11 +380,11 @@ fn huge_credentials_file_is_refused() {
 fn path_traversal_and_odd_dirs_are_refused() {
     let (_, a) = fixture("cred-trav", 3600.0);
     let root = a.parent().unwrap();
-    // `..` que SÍ resolvería a la carpeta buena: solo la regla léxica lo frena.
+    // `..` that WOULD resolve to the right folder: only the lexical rule stops it.
     std::fs::create_dir_all(root.join("zzz")).unwrap();
     let sneaky = root.join("zzz").join("..").join("acct");
     assert!(std::fs::canonicalize(&sneaky).is_ok());
-    assert_eq!(token_of(&sneaky, NOW), Err(Status::Nocreds), "con ..");
+    assert_eq!(token_of(&sneaky, NOW), Err(Status::Nocreds), "with ..");
     let s2 = format!("{}/..", a.to_string_lossy());
     assert_eq!(read_token(&s2, NOW).map(|_| ()).map_err(|e| e.0), Err(Status::Nocreds));
     for bad in ["", "relative/dir", ".", "..", "\0", &"a".repeat(2000)] {
@@ -419,13 +419,13 @@ fn credentials_symlink_pointing_outside_is_refused() {
     #[cfg(unix)]
     let made = std::os::unix::fs::symlink(outside.join("elsewhere.json"), &link);
     match made {
-        Ok(()) => assert_eq!(token_of(&a, NOW), Err(Status::Nocreds), "el enlace a otra carpeta no se sigue"),
-        // Sin privilegio para enlaces (Windows sin modo desarrollador): la lógica queda cubierta por `containment_requires...`.
-        Err(e) => eprintln!("NOTA: no se pudo crear el enlace simbólico ({e}); prueba cubierta solo por la de contención"),
+        Ok(()) => assert_eq!(token_of(&a, NOW), Err(Status::Nocreds), "the link to another folder is not followed"),
+        // No privilege for links (Windows without developer mode): the logic is covered by `containment_requires...`.
+        Err(e) => eprintln!("NOTE: could not create the symlink ({e}); covered only by the containment test"),
     }
 }
 
-// ---------- extremo a extremo con el servidor falso ----------
+// ---------- end to end with the fake server ----------
 
 #[test]
 fn ok_flat_shape_sends_exact_request_and_writes_quota() {
@@ -447,15 +447,15 @@ fn ok_flat_shape_sends_exact_request_and_writes_quota() {
     assert_eq!(hdr("anthropic-beta").as_deref(), Some("oauth-2025-04-20"));
     assert_eq!(hdr("user-agent").as_deref(), Some(format!("Orchestra/{}", env!("CARGO_PKG_VERSION")).as_str()));
     assert_eq!(hdr("accept").as_deref(), Some("application/json"));
-    assert!(!head.contains(REFRESH), "el token de refresco no sale jamás");
-    // Lo mismo que lee la interfaz con quota_read.
+    assert!(!head.contains(REFRESH), "the refresh token never goes out");
+    // The same the UI reads with quota_read.
     let q = crate::quota::read_dir(&base.join("quota"));
     assert_eq!(q.len(), 1);
     assert_eq!(q[0].account_id, "acc-1");
     assert_eq!(q[0].quota.five_hour.as_ref().unwrap().used, 62.4);
     assert_eq!(q[0].quota.seven_day.as_ref().unwrap().used, 31.0);
     assert_eq!(q[0].quota.at, Some(NOW));
-    // volcado crudo: solo el cuerpo
+    // raw dump: only the body
     let raw = std::fs::read_to_string(base.join("quota").join("acc-1.query-raw.txt")).unwrap();
     assert_eq!(raw, FIVE);
 }
@@ -471,9 +471,9 @@ fn merge_keeps_the_other_window_from_the_statusline() {
     assert!(r.seven_day.is_none());
     let q = crate::quota::read_dir(&base.join("quota"));
     assert_eq!(q[0].quota.five_hour, w(11.0, 1_800_003_600.0));
-    assert_eq!(q[0].quota.seven_day, w(40.0, 1_800_086_400.0), "la ventana de 7 d que no llegó se conserva");
+    assert_eq!(q[0].quota.seven_day, w(40.0, 1_800_086_400.0), "the 7 d window that didn't arrive is kept");
     assert_eq!(q[0].quota.at, Some(NOW));
-    // sin restos temporales
+    // no temporary leftovers
     let names: Vec<String> = std::fs::read_dir(base.join("quota")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert!(names.iter().all(|n| n.ends_with(".json") || n.ends_with(".query-raw.txt")), "{names:?}");
 }
@@ -495,10 +495,10 @@ fn expired_token_sends_zero_requests() {
         let r = go(&srv.url(), &base, &acct_in("z1", &acct), &Tracker::default(), NOW);
         assert_eq!(r.status, Status::Expired, "{tag}");
         assert!(r.five_hour.is_none());
-        assert!(!base.join("quota").exists(), "no se escribe nada");
+        assert!(!base.join("quota").exists(), "nothing is written");
     }
-    assert_eq!(srv.count(), 0, "caducado o a menos de 60 s: no llega NI UNA petición");
-    // Justo por encima del margen sí se envía.
+    assert_eq!(srv.count(), 0, "expired or under 60 s: NOT A SINGLE request arrives");
+    // Just above the margin it is sent.
     let (base, acct) = fixture("zero-61", 61.0);
     assert_eq!(go(&srv.url(), &base, &acct_in("z1", &acct), &Tracker::default(), NOW).status, Status::Ok);
     assert_eq!(srv.count(), 1);
@@ -522,7 +522,7 @@ fn traversal_dir_sends_zero_requests() {
     let sneaky = root.join("zzz").join("..").join("acct");
     let r = go(&srv.url(), &base, &acct_in("t1", &sneaky), &Tracker::default(), NOW);
     assert_eq!(r.status, Status::Nocreds);
-    assert_eq!(srv.count(), 0, "una carpeta con `..` no llega a abrirse");
+    assert_eq!(srv.count(), 0, "a folder with `..` never gets opened");
 }
 
 #[test]
@@ -533,7 +533,7 @@ fn http_errors_map_to_statuses() {
         let r = go(&srv.url(), &base, &acct_in("h1", &acct), &Tracker::default(), NOW);
         assert_eq!(r.status, want, "HTTP {code}");
         assert!(r.five_hour.is_none());
-        assert!(!base.join("quota").join("h1.json").exists(), "un error no escribe cuota");
+        assert!(!base.join("quota").join("h1.json").exists(), "an error doesn't write a quota");
     }
 }
 
@@ -562,14 +562,14 @@ fn garbage_bodies_are_generic_errors() {
 #[test]
 fn huge_body_is_capped_and_not_parsed() {
     let (base, acct) = fixture("e2e-huge", 3600.0);
-    // JSON válido de ~300 KB cuyo contenido útil está al final: con tope, el cuerpo queda cortado.
+    // Valid ~300 KB JSON whose useful content is at the end: with the cap, the body is cut.
     let body = format!(r#"{{"pad":"{}","five_hour":{{"utilization":5,"resets_at":1800003600}}}}"#, "x".repeat(300_000));
     let srv = Fake::start(vec![reply(200, &body)]);
     let r = go(&srv.url(), &base, &acct_in("big", &acct), &Tracker::default(), NOW);
     assert_eq!(r.status, Status::Error);
     assert_eq!(r.message.as_deref(), Some("response too large"));
     let raw = std::fs::read(base.join("quota").join("big.query-raw.txt")).unwrap();
-    assert!(raw.len() <= MAX_RAW, "volcado de {} bytes", raw.len());
+    assert!(raw.len() <= MAX_RAW, "dump of {} bytes", raw.len());
     assert!(!base.join("quota").join("big.json").exists());
 }
 
@@ -584,19 +584,19 @@ fn slow_response_times_out() {
     let t0 = std::time::Instant::now();
     let tr = Tracker::default();
     let (r, requested) = fetch_one(&e, &tr, &acct_in("s1", &acct), 5, NOW);
-    assert!(t0.elapsed() < Duration::from_millis(2500), "tardó {:?}", t0.elapsed());
+    assert!(t0.elapsed() < Duration::from_millis(2500), "took {:?}", t0.elapsed());
     assert!(requested);
     assert_eq!(r.status, Status::Error);
     assert_eq!(r.message.as_deref(), Some("network error or timeout"));
     assert_clean(&r, &base);
-    // y cuenta como fallo: espera antes de reintentar
+    // and it counts as a failure: wait before retrying
     assert!(tr.0.lock().unwrap().get("s1").unwrap().skip_until > NOW);
 }
 
 #[test]
 fn connection_refused_is_a_generic_error() {
     let (base, acct) = fixture("e2e-refused", 3600.0);
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // se cierra al salir de la línea
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // closed when the line ends
     let r = go(&format!("http://127.0.0.1:{port}/x"), &base, &acct_in("c1", &acct), &Tracker::default(), NOW);
     assert_eq!(r.status, Status::Error);
 }
@@ -612,7 +612,7 @@ fn redirects_are_never_followed() {
     assert_eq!(r.status, Status::Error);
     assert_eq!(r.message.as_deref(), Some("redirect not followed"));
     assert_eq!(srv.count(), 1);
-    assert_eq!(target.count(), 0, "el token no se reenvía a la URL de la redirección");
+    assert_eq!(target.count(), 0, "the token is not forwarded to the redirect URL");
     for code in [301, 303, 307, 308] {
         let mut rd = redirect.clone();
         rd.status = code;
@@ -633,10 +633,10 @@ fn per_account_floor_of_60_seconds() {
     assert_eq!(srv.count(), 1);
     let r2 = go(&srv.url(), &base, &a, &tr, NOW + 1.0);
     let r3 = go(&srv.url(), &base, &a, &tr, NOW + 59.0);
-    assert_eq!(srv.count(), 1, "dentro de 60 s no hay segunda petición");
+    assert_eq!(srv.count(), 1, "within 60 s there's no second request");
     assert_eq!(r1, r2);
     assert_eq!(r1, r3);
-    // otra cuenta no queda bloqueada por la primera
+    // another account isn't blocked by the first
     let (b2, a2) = fixture("floor2", 7200.0);
     assert_eq!(go(&srv.url(), &b2, &acct_in("f2", &a2), &tr, NOW + 2.0).status, Status::Ok);
     assert_eq!(srv.count(), 2);
@@ -654,16 +654,16 @@ fn rate_limit_backs_off_for_twice_the_interval_then_recovers() {
     let r = go(&srv.url(), &base, &a, &tr, NOW);
     assert_eq!(r.status, Status::RateLimited);
     assert_eq!(srv.count(), 1);
-    // intervalo 5 min -> espera 10 min (600 s)
+    // 5 min interval -> 10 min wait (600 s)
     let r = go(&srv.url(), &base, &a, &tr, NOW + 120.0);
-    assert_eq!(r.status, Status::RateLimited, "se devuelve el último estado");
+    assert_eq!(r.status, Status::RateLimited, "the last state is returned");
     assert_eq!(srv.count(), 1);
     go(&srv.url(), &base, &a, &tr, NOW + 599.0);
     assert_eq!(srv.count(), 1);
     let r = go(&srv.url(), &base, &a, &tr, NOW + 601.0);
     assert_eq!(r.status, Status::Ok);
     assert_eq!(srv.count(), 2);
-    // tras el éxito se olvida la espera
+    // after a success the wait is forgotten
     let st = tr.0.lock().unwrap();
     assert_eq!(st["b1"].fails, 0);
     assert_eq!(st["b1"].skip_until, 0.0);
@@ -689,7 +689,7 @@ fn server_errors_back_off_with_a_30_minute_cap() {
     assert_eq!(waits[2], 1800.0);
     assert!(waits.iter().all(|w| *w <= 1800.0), "{waits:?}");
     assert_eq!(srv.count(), 7);
-    // intervalo mínimo (2 min) -> primera espera 4 min
+    // minimum interval (2 min) -> first wait 4 min
     let tr2 = Tracker::default();
     let (b2, a2) = fixture("backoff500b", 360000.0);
     let (_, req) = fetch_one(&env(&b2, &srv.url()), &tr2, &acct_in("b6", &a2), 2, NOW);
@@ -747,27 +747,27 @@ fn result_serializes_camel_case_without_nulls() {
     }
 }
 
-// ---------- vigilancia del código fuente ----------
+// ---------- source code watch ----------
 
 #[test]
 fn source_has_no_printing_logging_or_refresh_code() {
     let src = include_str!("../usage_query.rs");
     for bad in ["println!", "eprintln!", "print!(", "eprint!(", "dbg!", "log::", "tracing::", "panic!", "unreachable!", "todo!", "unimplemented!"] {
-        assert!(!src.contains(bad), "usage_query.rs no debe contener {bad}");
+        assert!(!src.contains(bad), "usage_query.rs must not contain {bad}");
     }
     for bad in ["refreshToken", "refresh_token", "grant_type", "/oauth/token"] {
-        assert!(!src.contains(bad), "Orchestra nunca renueva tokens: {bad}");
+        assert!(!src.contains(bad), "Orchestra never renews tokens: {bad}");
     }
-    // El token solo se interpola en la cabecera Authorization.
+    // The token is only interpolated into the Authorization header.
     let uses: Vec<&str> = src.lines().filter(|l| l.contains("expose()")).collect();
-    assert_eq!(uses.len(), 2, "{uses:?}"); // la cabecera Authorization y la redacción del volcado
+    assert_eq!(uses.len(), 2, "{uses:?}"); // the Authorization header and the dump redaction
     assert!(uses.iter().any(|l| l.contains("Bearer")));
-    // Solo se llama a la red en un sitio.
+    // The network is called in only one place.
     assert_eq!(src.matches(".call()").count(), 1);
     assert_eq!(src.matches("https://").count(), src.lines().filter(|l| l.contains("https://")).count());
 }
 
-// ---------- forma REAL de la respuesta (vista una vez por el orquestador, cuenta Max 20x, 2026-11-06; valores sin datos personales) ----------
+// ---------- REAL response shape (seen once by the orchestrator, Max 20x account, 2026-11-06; values without personal data) ----------
 
 const REAL: &str = r#"{
   "five_hour": null,
@@ -793,9 +793,9 @@ fn lim(kind: &str, percent: f64, scope: Option<&str>, active: bool) -> Limit {
 fn real_shape_five_hour_null_is_absent_not_zero_and_scoped_limit_is_extra() {
     assert_eq!(parse_iso("2026-11-13T13:00:00Z"), Some(RESET_REAL));
     let r = p(REAL).unwrap();
-    assert!(r.five_hour.is_none(), "five_hour null = ventana ausente, no un 0 %");
+    assert!(r.five_hour.is_none(), "five_hour null = missing window, not 0 %");
     assert_eq!(r.seven_day, w(29.0, RESET_REAL));
-    // weekly_all es la ventana semanal general (ya viene arriba); weekly_scoped es un extra con el nombre del modelo
+    // weekly_all is the general weekly window (already at the top); weekly_scoped is an extra with the model name
     assert_eq!(r.limits, Some(vec![lim("weekly_scoped", 40.0, Some("Fable"), true)]));
 }
 
@@ -816,10 +816,10 @@ fn five_hour_can_come_from_limits_under_unknown_kind_names() {
         assert_eq!(r.five_hour, w(55.0, 1_800_003_600.0), "{kind}");
         assert_eq!(r.limits, Some(vec![]), "{kind}: no es un extra");
     }
-    // por `group`
+    // by `group`
     let r = p(r#"{"limits":[{"kind":"mystery","group":"five_hour","percent":9,"resets_at":1800003600,"scope":null}]}"#).unwrap();
     assert_eq!(r.five_hour, w(9.0, 1_800_003_600.0));
-    // con alcance de modelo nunca es la ventana general
+    // with a model scope it is never the general window
     let r = p(r#"{"limits":[{"kind":"session","percent":9,"resets_at":1800003600,"scope":{"model":{"display_name":"Fable"}},"is_active":true}]}"#).unwrap();
     assert!(r.five_hour.is_none());
     assert_eq!(r.limits.unwrap()[0].scope.as_deref(), Some("Fable"));
@@ -832,9 +832,9 @@ fn extras_are_capped_sanitized_and_inactive_by_default() {
         .collect();
     let r = p(&format!(r#"{{"limits":[{}]}}"#, items.join(","))).unwrap();
     let l = r.limits.unwrap();
-    assert_eq!(l.len(), 8, "máximo 8");
-    assert!(l.iter().all(|x| !x.active), "sin is_active no se asume activo");
-    // textos: sin caracteres de control y a 40 caracteres como mucho
+    assert_eq!(l.len(), 8, "max 8");
+    assert!(l.iter().all(|x| !x.active), "without is_active it isn't assumed active");
+    // texts: no control characters and at most 40 characters
     let long = "X".repeat(100);
     let r = p(&format!(r#"{{"limits":[{{"kind":"{long}","percent":1,"resets_at":1800003600,"scope":{{"surface":{{"name":"Bad\u0007Name\n{long}"}}}},"is_active":true}}]}}"#)).unwrap();
     let e = &r.limits.unwrap()[0];
@@ -842,10 +842,10 @@ fn extras_are_capped_sanitized_and_inactive_by_default() {
     let s = e.scope.as_deref().unwrap();
     assert!(s.chars().count() <= 40 && !s.chars().any(|c| c.is_control()), "{s:?}");
     assert!(s.starts_with("BadName"));
-    // límites con porcentaje o fecha imposibles se descartan
+    // limits with impossible percentages or dates are discarded
     let r = p(r#"{"five_hour":{"utilization":1,"resets_at":1800003600},"limits":[{"kind":"a","percent":"x","resets_at":1800003600},{"kind":"b","percent":50}]}"#).unwrap();
     assert_eq!(r.limits, Some(vec![]));
-    // mapa en vez de lista
+    // map instead of a list
     let r = p(r#"{"limits":{"weekly_scoped":{"percent":33,"resets_at":1800003600,"scope":{"model":{"display_name":"Fable"}},"is_active":true}}}"#).unwrap();
     assert_eq!(r.limits.unwrap()[0].percent, 33.0);
 }
@@ -875,16 +875,16 @@ fn query_keeps_existing_limits_when_the_answer_has_none_and_replaces_them_when_i
     let old = r#"{"fiveHour":{"used":90,"resetsAt":1800000500},"limits":[{"kind":"weekly_scoped","percent":77,"resetsAt":1794574800,"scope":"Old","active":true}],"at":5}"#;
     std::fs::write(base.join("quota").join("k1.json"), old).unwrap();
     let srv = Fake::start(vec![
-        reply(200, r#"{"seven_day":{"utilization":4,"resets_at":1800086400}}"#), // sin `limits`: se conservan
-        reply(200, REAL),                                                          // con `limits`: sustituyen
-        reply(200, r#"{"seven_day":{"utilization":4,"resets_at":1800086400},"limits":[]}"#), // vacíos: se borran
+        reply(200, r#"{"seven_day":{"utilization":4,"resets_at":1800086400}}"#), // no `limits`: kept
+        reply(200, REAL),                                                          // with `limits`: replaced
+        reply(200, r#"{"seven_day":{"utilization":4,"resets_at":1800086400},"limits":[]}"#), // empty: cleared
     ]);
     let tr = Tracker::default();
     let a = acct_in("k1", &acct);
     go(&srv.url(), &base, &a, &tr, NOW);
     let q = crate::quota::read_dir(&base.join("quota"));
     assert_eq!(q[0].quota.limits.as_ref().unwrap()[0].scope.as_deref(), Some("Old"));
-    assert_eq!(q[0].quota.five_hour, w(90.0, 1_800_000_500.0), "la ventana de 5 h del envoltorio también se conserva");
+    assert_eq!(q[0].quota.five_hour, w(90.0, 1_800_000_500.0), "the wrapper's 5 h window is kept too");
     go(&srv.url(), &base, &a, &tr, NOW + 61.0);
     let q = crate::quota::read_dir(&base.join("quota"));
     assert_eq!(q[0].quota.limits, Some(vec![lim("weekly_scoped", 40.0, Some("Fable"), true)]));
@@ -893,9 +893,9 @@ fn query_keeps_existing_limits_when_the_answer_has_none_and_replaces_them_when_i
     assert_eq!(q[0].quota.limits, None);
 }
 
-// ---------- renovar con Claude Code y consulta forzada (botón de refrescar) ----------
+// ---------- renewing with Claude Code and forced query (refresh button) ----------
 
-/// Renovador falso: cuenta las llamadas y, si `ok`, reescribe las credenciales FALSAS con 8 h de vida (como haría Claude Code).
+/// Fake renewer: counts the calls and, if `ok`, rewrites the FAKE credentials with 8 h of life (as Claude Code would).
 fn fake_renewer(calls: &std::cell::Cell<u32>, ok: bool) -> impl Fn(&str) -> bool + '_ {
     move |dir: &str| {
         calls.set(calls.get() + 1);
@@ -965,18 +965,18 @@ fn failed_renewal_sends_nothing_and_automatic_queries_wait_30_minutes() {
     assert!(res.message.as_deref().unwrap().contains("could not renew"));
     assert!(!requested);
     assert_eq!(calls.get(), 1);
-    // automática dentro de 30 min: no se vuelve a lanzar Claude
+    // automatic within 30 min: Claude isn't launched again
     assert_eq!(fetch_one(&auto, &tr, &a, 5, NOW + 300.0).0.status, Status::Expired);
     assert_eq!(calls.get(), 1);
-    // a mano (botón): sí
+    // by hand (button): yes
     let manual = Env { force: true, ..auto };
     assert_eq!(fetch_one(&manual, &tr, &a, 5, NOW + 301.0).0.status, Status::Expired);
     assert_eq!(calls.get(), 2);
-    // pasados 30 min desde el último fallo, la automática vuelve a probar
+    // 30 min after the last failure, the automatic one tries again
     let auto = Env { force: false, ..manual };
     fetch_one(&auto, &tr, &a, 5, NOW + 301.0 + 1801.0);
     assert_eq!(calls.get(), 3);
-    assert_eq!(srv.count(), 0, "con el token caducado no sale ninguna petición");
+    assert_eq!(srv.count(), 0, "with the token expired no request goes out");
 }
 
 #[test]
@@ -997,15 +997,15 @@ fn forced_query_has_a_10_second_floor_and_ignores_the_error_backoff() {
     assert_eq!(go(&srv.url(), &base, &a, &tr, NOW).status, Status::RateLimited);
     let url = srv.url();
     let forced = Env { force: true, ..env(&base, &url) };
-    // dentro de 10 s, ni a mano
+    // within 10 s, not even by hand
     assert_eq!(fetch_one(&forced, &tr, &a, 5, NOW + 5.0).0.status, Status::RateLimited);
     assert_eq!(srv.count(), 1);
-    // a los 11 s, a mano sí aunque la espera tras el 429 siga en marcha
+    // at 11 s, by hand yes even though the wait after the 429 is still running
     let (r, requested) = fetch_one(&forced, &tr, &a, 5, NOW + 11.0);
     assert!(requested);
     assert_eq!(r.status, Status::Ok);
     assert_eq!(srv.count(), 2);
-    // la automática sigue con su suelo de 60 s
+    // the automatic one keeps its 60 s floor
     go(&srv.url(), &base, &a, &tr, NOW + 30.0);
     assert_eq!(srv.count(), 2);
 }

@@ -1,23 +1,23 @@
-//! Consulta de uso OPCIONAL (apagada por defecto): pregunta a Anthropic por los límites de 5 h / 7 d
-//! de cada cuenta aunque no haya ninguna terminal abierta.
+//! OPTIONAL usage query (off by default): asks Anthropic for the 5 h / 7 d limits
+//! of each account even when no terminal is open.
 //!
-//! SEGURIDAD (leer `docs/SECURITY.md`, sección «Usage query (opt-in)»):
-//! - Este es el ÚNICO sitio donde Orchestra lee el token OAuth de Claude: de
-//!   `<carpeta de la cuenta>/.credentials.json` solo `claudeAiOauth.accessToken` y
-//!   `claudeAiOauth.expiresAt` (el resto, p. ej. el refresh token, ni se materializa).
-//! - El token vive en un `Secret` cuyo `Debug`/`Display` imprimen `***`. Nunca se devuelve al
-//!   frontend, no se escribe en disco, no entra en mensajes de error y no hay ninguna
-//!   macro de impresión ni de registro en este fichero (lo vigila una prueba que lee el propio código fuente).
-//! - Orchestra nunca renueva el token por su cuenta ni lee el de refresco: si caduca en menos de 60 s no se envía NADA
-//!   (`expired`). Si la renovación está permitida (`Env::renewer`), se le pide a Claude Code que lo renueve él
-//!   (`usage_renew`: `claude auth status` con la carpeta de la cuenta) y se vuelve a leer el fichero.
-//! - Un único destino fijo, `https://api.anthropic.com/api/oauth/usage`, con validación de
-//!   certificado (rustls). Sin redirecciones. Solo se admite otro destino si es loopback
-//!   `http://127.0.0.1:<puerto>/…` o `http://localhost:<puerto>/…` (pruebas; variable
-//!   `ORCHESTRA_USAGE_URL`, que se rechaza si no es loopback).
-//! - Solo lectura: un único GET.
+//! SECURITY (read `docs/SECURITY.md`, section «Usage query (opt-in)»):
+//! - This is the ONLY place where Orchestra reads Claude's OAuth token: from
+//!   `<account folder>/.credentials.json` only `claudeAiOauth.accessToken` and
+//!   `claudeAiOauth.expiresAt` (the rest, e.g. the refresh token, is never materialized).
+//! - The token lives in a `Secret` whose `Debug`/`Display` print `***`. It is never returned to the
+//!   frontend, never written to disk, never included in error messages, and there is no
+//!   print or logging macro in this file (a test that reads this very source code checks it).
+//! - Orchestra never renews the token on its own nor reads the refresh one: if it expires in less than 60 s NOTHING is
+//!   sent (`expired`). If renewal is allowed (`Env::renewer`), Claude Code is asked to renew it itself
+//!   (`usage_renew`: `claude auth status` with the account folder) and the file is read again.
+//! - A single fixed target, `https://api.anthropic.com/api/oauth/usage`, with certificate
+//!   validation (rustls). No redirects. Another target is only accepted if it's loopback
+//!   `http://127.0.0.1:<port>/…` or `http://localhost:<port>/…` (tests; the
+//!   `ORCHESTRA_USAGE_URL` variable, rejected if it isn't loopback).
+//! - Read-only: a single GET.
 //!
-//! La API no está documentada: el lector de la respuesta es tolerante (ver `parse_usage`).
+//! The API is undocumented: the response reader is tolerant (see `parse_usage`).
 
 use crate::quota::{Limit, QuotaFile, Window};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -28,29 +28,29 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-/// Destino fijo. No hay forma de cambiarlo salvo el desvío loopback de `resolve_url`.
+/// Fixed target. There's no way to change it except the loopback override in `resolve_url`.
 pub const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-/// Variable para desviar la consulta a un servidor loopback (pruebas). Se rechaza si no es loopback.
+/// Variable to redirect the query to a loopback server (tests). Rejected if it isn't loopback.
 pub const URL_ENV: &str = "ORCHESTRA_USAGE_URL";
 const BETA_HEADER: &str = "oauth-2025-04-20";
 const CREDS_FILE: &str = ".credentials.json";
 const MAX_BODY: u64 = 256 * 1024;
 const MAX_RAW: usize = 4096;
 const MAX_CREDS: u64 = 64 * 1024;
-/// Como mucho una petición por cuenta cada 60 s, aunque el frontend pida más.
+/// At most one request per account every 60 s, even if the frontend asks for more.
 const MIN_GAP_SEC: f64 = 60.0;
-/// Con el botón de refrescar (consulta forzada) el suelo baja a 10 s y se ignora la espera tras errores.
+/// With the refresh button (forced query) the floor drops to 10 s and the wait after errors is ignored.
 const FORCE_GAP_SEC: f64 = 10.0;
-/// Tras una renovación fallida, las consultas automáticas no vuelven a intentarlo en 30 min (el botón sí).
+/// After a failed renewal, automatic queries don't try again for 30 min (the button does).
 const RENEW_RETRY_SEC: f64 = 30.0 * 60.0;
-/// Si el token caduca antes de este margen no se envía nada.
+/// If the token expires before this margin, nothing is sent.
 const EXPIRY_MARGIN_SEC: f64 = 60.0;
 const MAX_BACKOFF_SEC: f64 = 30.0 * 60.0;
 const MAX_ACCOUNTS: usize = 32;
 
-// ---------- secreto ----------
+// ---------- secret ----------
 
-/// El token OAuth. `Debug` y `Display` no lo muestran nunca.
+/// The OAuth token. `Debug` and `Display` never show it.
 struct Secret(String);
 
 impl Secret {
@@ -74,7 +74,7 @@ impl<'de> Deserialize<'de> for Secret {
     }
 }
 
-// ---------- resultado ----------
+// ---------- result ----------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,9 +96,9 @@ pub struct UsageResult {
     pub five_hour: Option<Window>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seven_day: Option<Window>,
-    /// Cuándo se intentó (segundos epoch).
+    /// When it was attempted (epoch seconds).
     pub fetched_at: f64,
-    /// Texto genérico en inglés para el diagnóstico (nunca contiene datos de la respuesta ni el token).
+    /// Generic English text for diagnostics (never contains response data or the token).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -113,9 +113,9 @@ pub struct AccountIn {
     pub dir: String,
 }
 
-// ---------- destino ----------
+// ---------- target ----------
 
-/// `true` si `url` es `http://127.0.0.1:<puerto>[/…]` o `http://localhost:<puerto>[/…]`. Nada más.
+/// `true` if `url` is `http://127.0.0.1:<port>[/…]` or `http://localhost:<port>[/…]`. Nothing else.
 fn is_loopback_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("http://") else { return false };
     if url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
@@ -130,7 +130,7 @@ fn is_loopback_url(url: &str) -> bool {
     (host == "127.0.0.1" || host == "localhost") && !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Destino efectivo: el fijo, o el desvío SOLO si es loopback. `None`/vacío = el fijo.
+/// Effective target: the fixed one, or the override ONLY if it's loopback. `None`/empty = the fixed one.
 pub fn resolve_url(override_url: Option<&str>) -> Result<String, &'static str> {
     match override_url.map(str::trim).filter(|s| !s.is_empty()) {
         None => Ok(USAGE_URL.to_string()),
@@ -139,7 +139,7 @@ pub fn resolve_url(override_url: Option<&str>) -> Result<String, &'static str> {
     }
 }
 
-// ---------- credenciales ----------
+// ---------- credentials ----------
 
 #[derive(Deserialize)]
 struct CredsFile {
@@ -154,20 +154,20 @@ struct Oauth {
     expires_at: Option<Value>,
 }
 
-/// `fichero` debe vivir DIRECTAMENTE dentro de `dir` (ambos canónicos): así un `.credentials.json`
-/// que sea un enlace simbólico a otra carpeta no se sigue.
+/// `file` must live DIRECTLY inside `dir` (both canonical): that way a `.credentials.json`
+/// that is a symlink to another folder is not followed.
 fn contained(dir: &Path, file: &Path) -> bool {
     file.parent() == Some(dir) && file.file_name().is_some()
 }
 
-/// Lee el token de la cuenta. Errores: (estado, texto genérico). No contiene nunca el token.
+/// Reads the account's token. Errors: (state, generic text). Never contains the token.
 fn read_token(dir: &str, now: f64) -> Result<Secret, (Status, &'static str)> {
     const NO: (Status, &str) = (Status::Nocreds, "no usable sign-in found in this account folder");
     if dir.is_empty() || dir.len() > 1000 || dir.contains('\0') {
         return Err(NO);
     }
     let p = Path::new(dir);
-    // Sin `..` ni rutas relativas: la carpeta viene del frontend y no se interpreta.
+    // No `..` or relative paths: the folder comes from the frontend and isn't interpreted.
     if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(NO);
     }
@@ -189,7 +189,7 @@ fn read_token(dir: &str, now: f64) -> Result<Secret, (Status, &'static str)> {
     let creds: CredsFile = serde_json::from_slice(&buf).map_err(|_| NO)?;
     let oauth = creds.oauth.ok_or(NO)?;
     let token = oauth.access_token.ok_or(NO)?;
-    // Un token con saltos de línea o enorme no es un token: nunca llega a una cabecera.
+    // A token with line breaks or huge isn't a token: it never reaches a header.
     if token.0.is_empty() || token.0.len() > 4096 || token.0.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(NO);
     }
@@ -204,7 +204,7 @@ fn read_token(dir: &str, now: f64) -> Result<Secret, (Status, &'static str)> {
     Ok(token)
 }
 
-// ---------- lectura tolerante de la respuesta ----------
+// ---------- tolerant response reading ----------
 
 fn number(v: &Value) -> Option<f64> {
     let x = match v {
@@ -215,7 +215,7 @@ fn number(v: &Value) -> Option<f64> {
     x.is_finite().then_some(x)
 }
 
-/// Días desde 1970-01-01 de una fecha civil (algoritmo de Howard Hinnant).
+/// Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm).
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -225,7 +225,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
-/// ISO-8601 («2026-11-06T18:30:00Z», «…00.123456+00:00», «…+0200»; sin zona = UTC) a segundos epoch.
+/// ISO-8601 («2026-11-06T18:30:00Z», «…00.123456+00:00», «…+0200»; no zone = UTC) to epoch seconds.
 fn parse_iso(s: &str) -> Option<f64> {
     let s = s.trim();
     if !s.is_ascii() || s.len() < 10 {
@@ -272,7 +272,7 @@ fn parse_iso(s: &str) -> Option<f64> {
                 if i == st {
                     return None;
                 }
-                // la fracción se descarta (se trabaja en segundos enteros)
+                // the fraction is discarded (we work in whole seconds)
             }
         }
         match b.get(i) {
@@ -297,7 +297,7 @@ fn parse_iso(s: &str) -> Option<f64> {
     Some(secs)
 }
 
-/// Instante de reinicio en segundos epoch: ISO-8601, segundos, milisegundos o texto numérico.
+/// Reset instant in epoch seconds: ISO-8601, seconds, milliseconds or numeric text.
 fn parse_reset(v: &Value) -> Option<f64> {
     let x = match v {
         Value::Number(_) => number(v)?,
@@ -317,11 +317,11 @@ const PCT_KEYS: [&str; 5] = ["utilization", "used_percentage", "percent_used", "
 const FRACTION_KEYS: [&str; 3] = ["fraction", "used_fraction", "ratio"];
 const RESET_KEYS: [&str; 3] = ["resets_at", "reset_at", "resetsAt"];
 
-/// Una ventana. DECISIÓN sobre unidades: `utilization` (y `used_percentage`, `percent_used`,
-/// `percentage`) es SIEMPRE un porcentaje 0..100 (0,5 = 0,5 %). Solo los campos de nombre
-/// distinto `fraction` / `used_fraction` / `ratio` se toman como fracción 0..1 (x100).
-/// Un `resets_at` ausente/nulo con uso 0 significa «ventana sin empezar» (se guarda como ya
-/// renovada, `resets_at = now`); con uso > 0 la ventana no se puede mostrar y se descarta.
+/// A window. DECISION on units: `utilization` (and `used_percentage`, `percent_used`,
+/// `percentage`) is ALWAYS a 0..100 percentage (0.5 = 0.5 %). Only the differently named fields
+/// `fraction` / `used_fraction` / `ratio` are taken as a 0..1 fraction (x100).
+/// A missing/null `resets_at` with usage 0 means «window not started» (stored as already
+/// renewed, `resets_at = now`); with usage > 0 the window can't be shown and is discarded.
 fn window_from(v: &Value, now: f64) -> Option<Window> {
     let o = v.as_object()?;
     let used = PCT_KEYS
@@ -341,7 +341,7 @@ fn window_from(v: &Value, now: f64) -> Option<Window> {
 pub struct Parsed {
     pub five_hour: Option<Window>,
     pub seven_day: Option<Window>,
-    /// `Some` = la respuesta traía `limits` (aunque no hubiera extras): sustituye a los guardados.
+    /// `Some` = the response carried `limits` (even with no extras): replaces the stored ones.
     pub limits: Option<Vec<Limit>>,
 }
 
@@ -355,9 +355,9 @@ enum Slot {
     Seven,
 }
 
-/// ¿Es un límite de la ventana de 5 h o de la semanal «general»? Un límite con `scope` (un modelo) nunca lo es.
-/// Respuesta real vista una vez: `{"kind":"weekly_all","group":"weekly",…}` y `{"kind":"weekly_scoped",…,"scope":{…}}`;
-/// el nombre del límite de 5 h es desconocido, así que se acepta cualquier `kind`/`group` que contenga five / hour / session.
+/// Is it a limit of the 5 h window or of the «general» weekly one? A limit with a `scope` (a model) never is.
+/// Real response seen once: `{"kind":"weekly_all","group":"weekly",…}` and `{"kind":"weekly_scoped",…,"scope":{…}}`;
+/// the name of the 5 h limit is unknown, so any `kind`/`group` containing five / hour / session is accepted.
 fn slot_of(kind: &str, group: Option<&str>, scoped: bool) -> Option<Slot> {
     if scoped {
         return None;
@@ -375,7 +375,7 @@ fn slot_of(kind: &str, group: Option<&str>, scoped: bool) -> Option<Slot> {
     None
 }
 
-/// Nombre legible de un alcance: texto, o `{model:{display_name}}` / `{surface:{…}}` / `{display_name}` / `{name}`.
+/// Readable name of a scope: text, or `{model:{display_name}}` / `{surface:{…}}` / `{display_name}` / `{name}`.
 fn scope_name(v: &Value) -> Option<String> {
     let name = match v {
         Value::String(s) => s.clone(),
@@ -392,12 +392,12 @@ fn scope_name(v: &Value) -> Option<String> {
     (!c.is_empty()).then_some(c)
 }
 
-/// Lee la respuesta (API sin documentar). Forma real vista una vez (cuenta Max 20x, 2026-11-06): arriba `five_hour` (nulo si la
-/// ventana no está activa), `seven_day` = `{utilization, resets_at, …}` y `limits` = lista de
-/// `{kind, group, percent, resets_at, scope, is_active, …}`, más muchas claves que se ignoran. También se prueban otras formas:
-/// `limits` como mapa, nombres alternativos y fracciones. `five_hour: null` = ventana ausente (no un 0 %). Lo que no sea la
-/// ventana de 5 h ni la semanal general pasa a la lista de límites extra (máx. 8). `None` si no es JSON, no es un objeto o no
-/// trae ninguna ventana ni límite.
+/// Reads the response (undocumented API). Real shape seen once (Max 20x account, 2026-11-06): at the top `five_hour` (null if the
+/// window isn't active), `seven_day` = `{utilization, resets_at, …}` and `limits` = list of
+/// `{kind, group, percent, resets_at, scope, is_active, …}`, plus many keys that are ignored. Other shapes are tried too:
+/// `limits` as a map, alternative names and fractions. `five_hour: null` = missing window (not 0 %). Whatever isn't the
+/// 5 h window or the general weekly one goes to the list of extra limits (max. 8). `None` if it isn't JSON, isn't an object or
+/// carries no window or limit.
 pub fn parse_usage(body: &[u8], now: f64) -> Option<Parsed> {
     let text = std::str::from_utf8(body).ok()?;
     let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
@@ -457,9 +457,9 @@ pub fn parse_usage(body: &[u8], now: f64) -> Option<Parsed> {
 // ---------- red ----------
 
 enum HttpErr {
-    /// Destino no permitido: no se envía nada.
+    /// Target not allowed: nothing is sent.
     Blocked,
-    /// Fallo de red, de TLS o tiempo agotado (sin detalle: ureq no debe volcar nada).
+    /// Network or TLS failure, or timeout (no detail: ureq must not dump anything).
     Net,
 }
 struct HttpResp {
@@ -468,7 +468,7 @@ struct HttpResp {
     truncated: bool,
 }
 
-/// Un GET con el token. Solo a `USAGE_URL` o a un destino loopback; sin redirecciones.
+/// A GET with the token. Only to `USAGE_URL` or a loopback target; no redirects.
 fn http_get(url: &str, token: &Secret, connect: Duration, total: Duration) -> Result<HttpResp, HttpErr> {
     let loopback = is_loopback_url(url);
     if url != USAGE_URL && !loopback {
@@ -481,7 +481,7 @@ fn http_get(url: &str, token: &Secret, connect: Duration, total: Duration) -> Re
         .max_redirects_will_error(false)
         .http_status_as_error(false);
     if loopback {
-        cfg = cfg.proxy(None); // el tráfico local nunca pasa por un proxy
+        cfg = cfg.proxy(None); // local traffic never goes through a proxy
     }
     let agent: ureq::Agent = cfg.build().into();
     let mut resp = agent
@@ -500,7 +500,7 @@ fn http_get(url: &str, token: &Secret, connect: Duration, total: Duration) -> Re
     Ok(HttpResp { status, body, truncated })
 }
 
-// ---------- estado por cuenta ----------
+// ---------- per-account state ----------
 
 #[derive(Default)]
 struct AcctState {
@@ -508,11 +508,11 @@ struct AcctState {
     skip_until: f64,
     fails: u32,
     last: Option<UsageResult>,
-    /// Hasta cuándo no se reintenta sola una renovación que falló.
+    /// Until when a failed renewal isn't retried automatically.
     renew_retry_at: f64,
 }
 
-/// Estado en memoria de las consultas (suelo de 60 s y espera tras 429 / 5xx).
+/// In-memory state of the queries (60 s floor and wait after 429 / 5xx).
 #[derive(Default)]
 pub struct Tracker(Mutex<HashMap<String, AcctState>>);
 
@@ -523,12 +523,12 @@ pub struct Env<'a> {
     pub url: &'a str,
     pub connect: Duration,
     pub total: Duration,
-    /// Pausa entre cuentas (solo si la anterior hizo una petición).
+    /// Pause between accounts (only if the previous one made a request).
     pub spacing: Duration,
-    /// Consulta pedida a mano (botón de refrescar): suelo de 10 s y sin espera tras errores.
+    /// Query requested by hand (refresh button): 10 s floor and no wait after errors.
     pub force: bool,
-    /// Si el token caducó, cómo pedir a Claude Code que lo renueve (recibe la carpeta de la cuenta; `true` = terminó bien).
-    /// `None` = no se renueva.
+    /// If the token expired, how to ask Claude Code to renew it (receives the account folder; `true` = finished OK).
+    /// `None` = no renewal.
     pub renewer: Option<&'a dyn Fn(&str) -> bool>,
 }
 
@@ -536,7 +536,7 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 100 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Corta en un límite de carácter UTF-8.
+/// Cuts at a UTF-8 character boundary.
 fn clip(s: &str, max: usize) -> &str {
     let mut n = max.min(s.len());
     while !s.is_char_boundary(n) {
@@ -545,7 +545,7 @@ fn clip(s: &str, max: usize) -> &str {
     &s[..n]
 }
 
-/// Respuesta cruda saneada (solo el cuerpo, ≤ 4 KB, sin el token aunque el servidor lo repitiera).
+/// Sanitized raw response (only the body, ≤ 4 KB, without the token even if the server echoed it).
 fn sanitized_raw(body: &[u8], token: &Secret) -> String {
     let text = String::from_utf8_lossy(body);
     let text = text.replace(token.expose(), "***");
@@ -563,7 +563,7 @@ fn merge_and_save(base: &Path, id: &str, p: &Parsed, now: f64) -> Result<(), Str
     if p.seven_day.is_some() {
         q.seven_day = p.seven_day.clone();
     }
-    // `limits`: si la respuesta los trae, sustituyen a los guardados; si no, se conservan.
+    // `limits`: if the response carries them, they replace the stored ones; otherwise they're kept.
     if let Some(l) = &p.limits {
         q.limits = if l.is_empty() { None } else { Some(l.clone()) };
     }
@@ -579,13 +579,13 @@ fn save_raw(base: &Path, id: &str, text: &str) {
     }
 }
 
-/// Consulta UNA cuenta. Devuelve el resultado y si se hizo una petición de red.
+/// Queries ONE account. Returns the result and whether a network request was made.
 pub fn fetch_one(env: &Env, tracker: &Tracker, acct: &AccountIn, interval_min: u32, now: f64) -> (UsageResult, bool) {
     let id = acct.id.as_str();
     if !valid_id(id) {
         return (res("", Status::Error, now, Some("invalid account id")), false);
     }
-    // 1. Suelo de 60 s (10 s si es a mano) y espera: se devuelve lo último que se supo, sin tocar la red.
+    // 1. 60 s floor (10 s if by hand) and wait: returns the last known result, without touching the network.
     {
         let map = tracker.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(st) = map.get(id) {
@@ -597,7 +597,7 @@ pub fn fetch_one(env: &Env, tracker: &Tracker, acct: &AccountIn, interval_min: u
             }
         }
     }
-    // 2. Credenciales: si no sirven, no se envía nada. Caducadas: se pide a Claude Code que las renueve (si se permite).
+    // 2. Credentials: if they're unusable, nothing is sent. Expired: Claude Code is asked to renew them (if allowed).
     let token = match read_token(&acct.dir, now) {
         Ok(t) => t,
         Err((Status::Expired, msg)) => match renew(env, tracker, acct, now) {
@@ -606,7 +606,7 @@ pub fn fetch_one(env: &Env, tracker: &Tracker, acct: &AccountIn, interval_min: u
         },
         Err((status, msg)) => return (res(id, status, now, Some(msg)), false),
     };
-    // 3. Una única petición.
+    // 3. A single request.
     {
         let mut map = tracker.0.lock().unwrap_or_else(|e| e.into_inner());
         map.entry(id.to_string()).or_default().last_request = now;
@@ -664,8 +664,8 @@ pub fn fetch_one(env: &Env, tracker: &Tracker, acct: &AccountIn, interval_min: u
     (result, true)
 }
 
-/// Token caducado: pide a Claude Code que lo renueve y vuelve a leerlo. `Err(None)` = no se intentó (sin `renewer`);
-/// `Err(Some(texto))` = se intentó ahora (o hace menos de 30 min, en una consulta automática) y sigue caducado.
+/// Expired token: asks Claude Code to renew it and reads it again. `Err(None)` = not attempted (no `renewer`);
+/// `Err(Some(text))` = attempted now (or less than 30 min ago, in an automatic query) and still expired.
 fn renew(env: &Env, tracker: &Tracker, acct: &AccountIn, now: f64) -> Result<Secret, Option<&'static str>> {
     const FAILED: &str = "Claude Code could not renew the sign-in; open Claude in that account";
     let Some(renewer) = env.renewer else { return Err(None) };
@@ -683,7 +683,7 @@ fn renew(env: &Env, tracker: &Tracker, acct: &AccountIn, now: f64) -> Result<Sec
     token.ok_or(Some(FAILED))
 }
 
-/// Consulta varias cuentas, una tras otra.
+/// Queries several accounts, one after another.
 pub fn fetch_all(env: &Env, tracker: &Tracker, accounts: &[AccountIn], interval_min: u32, now: impl Fn() -> f64) -> Vec<UsageResult> {
     let mut out = Vec::new();
     let mut prev_requested = false;
@@ -702,9 +702,9 @@ fn unix_now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0).floor()
 }
 
-/// Pregunta a Anthropic por el uso de cada cuenta y lo guarda en `quota/<cuenta>.json`.
-/// Solo se llama desde la interfaz cuando el usuario lo ha activado (o pulsa «Probar ahora» / refrescar).
-/// `force` = pedido a mano (suelo de 10 s, sin espera tras errores); `renew` = si el token caducó, pedir a Claude Code que lo renueve.
+/// Asks Anthropic for each account's usage and stores it in `quota/<account>.json`.
+/// Only called from the UI when the user has enabled it (or presses «Test now» / refresh).
+/// `force` = requested by hand (10 s floor, no wait after errors); `renew` = if the token expired, ask Claude Code to renew it.
 #[tauri::command]
 pub async fn usage_fetch(
     app: tauri::AppHandle,

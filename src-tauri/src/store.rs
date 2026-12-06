@@ -1,16 +1,16 @@
-//! Persistencia del estado de la interfaz (JSON opaco para el backend).
+//! Persistence of the UI state (opaque JSON for the backend).
 
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
-/// Carpeta alternativa pedida con `ORCHESTRA_DATA_DIR` (pruebas aisladas, modo portátil). Vacía = sin cambio.
+/// Alternative folder requested with `ORCHESTRA_DATA_DIR` (isolated tests, portable mode). Empty = no change.
 fn override_dir(var: Option<std::ffi::OsString>) -> Option<PathBuf> {
     var.filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-/// Carpeta de datos de la app: `ORCHESTRA_DATA_DIR` si está definida, si no la de Windows
-/// (`%APPDATA%\dev.orchestra.app`). Todo (estado, cuotas, MCP, ayudantes) cuelga de aquí.
-/// Ojo: Tauri usa la API de Windows, así que cambiar la variable `APPDATA` NO aísla nada.
+/// App data folder: `ORCHESTRA_DATA_DIR` if set, otherwise the Windows one
+/// (`%APPDATA%\dev.orchestra.app`). Everything (state, quotas, MCP, helpers) hangs from here.
+/// Note: Tauri uses the Windows API, so changing the `APPDATA` variable does NOT isolate anything.
 pub fn base_dir(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(d) = override_dir(std::env::var_os("ORCHESTRA_DATA_DIR")) {
         return Ok(d);
@@ -37,19 +37,19 @@ pub fn save_state(app: AppHandle, json: String) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    // Escritura atómica: nunca queda un state.json a medias.
+    // Atomic write: a half-written state.json is never left behind.
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
-/// Carpeta donde se guarda el estado (`state.json`).
+/// Folder where the state is stored (`state.json`).
 #[tauri::command]
 pub fn data_dir(app: AppHandle) -> Result<String, String> {
     base_dir(&app).map(|d| d.to_string_lossy().into_owned())
 }
 
-/// Abre la carpeta de datos en el explorador de archivos (sin shell de por medio).
+/// Opens the data folder in the file explorer (no shell in between).
 #[tauri::command]
 pub fn open_data_dir(app: AppHandle) -> Result<(), String> {
     let dir = base_dir(&app)?;
@@ -61,12 +61,12 @@ pub fn open_data_dir(app: AppHandle) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// Forma comparable de una ruta de Windows: barras normales, sin barra final, sin distinguir mayúsculas.
+/// Comparable form of a Windows path: forward slashes, no trailing slash, case-insensitive.
 fn norm_dir(p: &str) -> String {
     p.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 
-/// ¿Es `dir` la carpeta de alguna de las cuentas del estado guardado (`accounts[].dir`)?
+/// Is `dir` the folder of one of the accounts in the saved state (`accounts[].dir`)?
 pub(crate) fn is_account_dir(state_json: &str, dir: &str) -> bool {
     let want = norm_dir(dir);
     if want.is_empty() {
@@ -79,8 +79,8 @@ pub(crate) fn is_account_dir(state_json: &str, dir: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Abre en el explorador de archivos la carpeta de una cuenta. Solo vale una carpeta que sea `dir` de una cuenta
-/// guardada (nada de rutas arbitrarias desde la interfaz) y que exista; sin shell de por medio.
+/// Opens an account's folder in the file explorer. Only a folder that is the `dir` of a saved account is accepted
+/// (no arbitrary paths from the UI) and it must exist; no shell in between.
 #[tauri::command]
 pub fn open_account_dir(app: AppHandle, dir: String) -> Result<(), String> {
     let state = std::fs::read_to_string(state_path(&app)?).map_err(|e| e.to_string())?;
@@ -105,21 +105,21 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn la_variable_vacia_o_ausente_no_cambia_nada() {
+    fn an_empty_or_missing_variable_changes_nothing() {
         assert_eq!(override_dir(None), None);
         assert_eq!(override_dir(Some(OsString::new())), None);
     }
 
     #[test]
-    fn una_ruta_definida_se_usa_tal_cual() {
-        let p = r"E:\tmp\orch aislado (1)";
+    fn a_set_path_is_used_as_is() {
+        let p = r"E:\tmp\orch isolated (1)";
         assert_eq!(override_dir(Some(OsString::from(p))), Some(PathBuf::from(p)));
     }
 
     const STATE: &str = r#"{"accounts":[{"id":"a","dir":"C:\\Users\\me\\.claude"},{"id":"b","dir":"C:\\Users\\me\\.codex-work\\"}]}"#;
 
     #[test]
-    fn solo_se_abre_la_carpeta_de_una_cuenta_guardada() {
+    fn only_a_saved_account_folder_is_opened() {
         assert!(is_account_dir(STATE, r"C:\Users\me\.claude"));
         assert!(is_account_dir(STATE, "c:/users/ME/.claude/"));
         assert!(is_account_dir(STATE, r"C:\Users\me\.codex-work"));
@@ -132,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn la_normalizacion_quita_barra_final_y_mayusculas() {
+    fn normalization_strips_trailing_slash_and_case() {
         assert_eq!(norm_dir(" C:/A/B/ "), r"c:\a\b");
     }
 }
