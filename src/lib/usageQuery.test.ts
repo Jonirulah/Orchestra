@@ -113,7 +113,7 @@ test('queryTargets: only signed-in accounts, only id and dir travel', () => {
   assert.deepEqual(queryTargets(accts, () => false), []);
 });
 
-// El token solo lo toca el backend de Rust: ningún fichero del frontend (ni sus pruebas) conoce los campos de las credenciales.
+// Only the Rust backend touches the token: no frontend file (nor its tests) knows the credential fields.
 test('the frontend never mentions the credentials file or its fields', () => {
   const root = join(import.meta.dirname, '..');
   const hits: string[] = [];

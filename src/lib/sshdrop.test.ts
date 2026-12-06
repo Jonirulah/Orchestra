@@ -5,7 +5,7 @@ import { setLocale } from './i18n.ts';
 
 const g = { cause: 'timeout' as const, attempt: 3, at: 5000, since: 1000 };
 
-test('sshLook: cada estado del panel', () => {
+test('sshLook: each pane state', () => {
   assert.equal(sshLook({ kind: 'shell', state: 'exited' }), 'none');
   assert.equal(sshLook({ kind: 'ssh', state: 'running' }), 'up');
   assert.equal(sshLook({ kind: 'ssh', state: 'starting' }), 'up');
@@ -18,7 +18,7 @@ test('sshLook: cada estado del panel', () => {
   assert.equal(sshLook({ kind: 'ssh', state: 'exited', gaveUp: g, down: { since: 1 } }), 'gaveup');
 });
 
-test('velo y punto: solo mientras está caído; «decidiendo» solo si ya venía caído', () => {
+test('veil and dot: only while down; "deciding" only if it was already down', () => {
   assert.equal(veiled('up', false), false);
   assert.equal(veiled('exited', false), false);
   assert.equal(veiled('deciding', false), false);
@@ -35,7 +35,7 @@ test('velo y punto: solo mientras está caído; «decidiendo» solo si ya venía
   assert.equal(worstDot([]), null);
 });
 
-test('countdownFrac va de 0 a 1 y no se sale', () => {
+test('countdownFrac goes from 0 to 1 and doesn\'t overflow', () => {
   const rc = { delaySec: 4, at: 10_000 };
   assert.equal(countdownFrac(rc, 6_000), 0);
   assert.equal(countdownFrac(rc, 8_000), 0.5);
@@ -55,7 +55,7 @@ test('fmtDowntime', () => {
   assert.equal(fmtDowntime(NaN), '0 s');
 });
 
-test('separador del terminal, en los dos idiomas', () => {
+test('terminal separator, in both languages', () => {
   const at = new Date(2026, 10, 7, 17, 42, 9).getTime();
   assert.equal(fmtClock(at), '17:42');
   setLocale('es');
@@ -64,7 +64,7 @@ test('separador del terminal, en los dos idiomas', () => {
   assert.equal(separatorText(at, 38_000), '── reconnected 17:42 · down 38 s ──');
 });
 
-test('dropCause: motivo legible a partir del final de la salida de ssh', () => {
+test('dropCause: readable motive from the end of ssh\'s output', () => {
   assert.equal(dropCause('user@h: Permission denied (publickey,password).', 'auth-failed'), 'auth');
   assert.equal(dropCause('', 'auth-failed'), 'auth');
   assert.equal(dropCause('Host key verification failed.', 'auth-failed'), 'hostkey');
@@ -78,7 +78,7 @@ test('dropCause: motivo legible a partir del final de la salida de ssh', () => {
   assert.equal(dropCause('Connection timed out', 'paused'), 'paused');
 });
 
-test('texto de la franja roja', () => {
+test('red strip text', () => {
   setLocale('es');
   assert.equal(gaveUpText(g), 'Reconexión abandonada tras 3 intentos: la red no responde (tiempo agotado)');
   setLocale('en');
