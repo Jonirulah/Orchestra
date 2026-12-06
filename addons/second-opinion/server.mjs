@@ -369,8 +369,8 @@ const BINARY = /\.(png|jpe?g|webp|gif|bmp|tga|exr|hdr|dds|ktx2?|psd|glb|gltf|fbx
 const SECRET = /(^|\/)(\.env[^/]*|[^/]*clave[^/]*|[^/]*secret[^/]*|[^/]*credential[^/]*|[^/]*\.(pem|key|pfx|p12)|id_rsa[^/]*)$/i;
 function projectFiles(c) {
   let list = null;
-  const g = spawnSync("git", ["-C", c, "ls-files", "-co", "--exclude-standard"], { encoding: "utf8", maxBuffer: 64 << 20, windowsHide: true });
-  if (g.status === 0 && g.stdout.trim()) list = g.stdout.split("\n").filter(Boolean);
+  const g = spawnSync("git", ["-C", c, "ls-files", "-z", "-co", "--exclude-standard"], { encoding: "utf8", maxBuffer: 64 << 20, windowsHide: true });
+  if (g.status === 0 && g.stdout.trim()) list = g.stdout.split("\0").filter(Boolean); // -z: accented names come unquoted
   else {
     list = [];
     const stack = [""];

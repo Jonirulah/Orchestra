@@ -558,6 +558,28 @@ test('agy with a folder: read-only search server as a workspace plugin of the te
   } finally { s.close(); fs.rmSync(top, { recursive: true, force: true }); }
 });
 
+test('agy search in a git repo: tracked and untracked files (accented names too), not the ignored ones', { skip: spawnSync('git', ['--version']).status !== 0 && 'git not installed' }, async () => {
+  const { top, repo } = searchRepo();
+  const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
+  fs.writeFileSync(path.join(repo, 'señal.js'), 'export const s = zorbleQuantize(1, 2);\n');
+  fs.writeFileSync(path.join(repo, 'ignored.js'), 'zorbleQuantize\n');
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'ignored.js\nlinkout\n');
+  assert.equal(git('init', '-q').status, 0);
+  git('add', 'src', 'señal.js', '.gitignore');
+  fs.writeFileSync(path.join(repo, 'untracked.js'), 'zorbleQuantize(3, 4);\n');
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(), SECOND_OPINION_AGY: FAKE, FAKE_AGY_SEARCH: JSON.stringify([['grep', { pattern: 'zorbleQuantize' }]]) });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'argon', question: 'x', include_session: false, folder: repo });
+    assert.ok(!r.isError, r.content[0].text);
+    const t = r.content[0].text;
+    assert.ok(t.includes('señal.js:1:'), 'accented name found (git ls-files -z)');
+    assert.ok(t.includes('untracked.js:1:'), 'untracked file found');
+    assert.ok(!t.includes('ignored.js'), 'ignored file not searched');
+    assert.ok(!t.includes('.env'), 'key file not searched');
+  } finally { s.close(); fs.rmSync(top, { recursive: true, force: true }); }
+});
+
 test('agy: a call_mcp_tool to any other MCP server still cuts the call off (even if the arguments name the search server)', async () => {
   const { top, repo } = searchRepo();
   const s = server({ SECOND_OPINION_DATA_DIR: dataDir(), SECOND_OPINION_AGY: FAKE, FAKE_AGY_FOREIGN_MCP: '1' });
