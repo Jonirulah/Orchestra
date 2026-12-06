@@ -1,15 +1,15 @@
-//! Addon «Second Opinion»: un servidor MCP (stdio, Node) que deja a un agente pedir opinión a modelos de otra familia
-//! (Gemini por Antigravity CLI, GPT por Codex CLI, OpenRouter, un servidor local) pasándoles la conversación.
+//! Addon "Second Opinion": an MCP server (stdio, Node) that lets an agent ask models from another family for an opinion
+//! (Gemini through Antigravity CLI, GPT through Codex CLI, OpenRouter, a local server), passing them the conversation.
 //!
-//! - El servidor es un solo .mjs empaquetado (scripts/build-second-opinion.mjs), incrustado en el exe como el ConPTY
-//!   (conpty_bundle.rs) y extraído a `<datos>/addons/second-opinion.mjs` al activarlo o al abrir la tarjeta.
-//! - Se registra como MCP `second-opinion` a nivel usuario en las cuentas que el usuario marque, con el gestor MCP
-//!   (mcp_manager::write) para Claude, Codex y opencode, y con `agy mcp add/remove` para Antigravity. Así funciona en
-//!   cualquier sesión de esa cuenta aunque Orchestra esté cerrado.
-//! - Solo se quita o se reemplaza una entrada que puso Orchestra: la marca es la variable SECOND_OPINION_DATA_DIR en su
-//!   `env`. Una `second-opinion` ajena se deja y se avisa.
-//! - Su configuración (modelos.json: modelos, cuentas de Google/Codex que usa, topes), el log y la caché de cuota
-//!   viven en `<datos>/addons/second-opinion/`, no junto al script. El servidor la relee en cada llamada.
+//! - The server is a single bundled .mjs (scripts/build-second-opinion.mjs), embedded in the exe like ConPTY
+//!   (conpty_bundle.rs) and extracted to `<data>/addons/second-opinion.mjs` when it is switched on or the card is opened.
+//! - It is registered as the user-level MCP server `second-opinion` in the accounts the user ticks, with the MCP manager
+//!   (mcp_manager::write) for Claude, Codex and opencode, and with `agy mcp add/remove` for Antigravity. So it works in
+//!   any session of that account even when Orchestra is closed.
+//! - Only an entry that Orchestra added is removed or replaced: the mark is the SECOND_OPINION_DATA_DIR variable in its
+//!   `env`. A foreign `second-opinion` is left alone and reported.
+//! - Its config (models.json: models, Google/Codex accounts it uses, limits), the log and the quota cache
+//!   live in `<data>/addons/second-opinion/`, not next to the script. The server reads it again on every call.
 
 use crate::mcp_manager::write::{self, Change, CliOp, DefInput, Env, Kv};
 use serde::Serialize;
@@ -21,17 +21,17 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub const MCP_NAME: &str = "second-opinion";
-/// Clave de OpenRouter en la bóveda (opcional).
+/// OpenRouter key in the vault (optional).
 pub const KEY_OPENROUTER: &str = "addon.second-opinion.openrouter";
-/// Variable que marca una entrada como puesta por Orchestra (y dice al servidor dónde están sus datos).
+/// Variable that marks an entry as added by Orchestra (and tells the server where its data is).
 const MARKER: &str = "SECOND_OPINION_DATA_DIR";
 const SCRIPT: &[u8] = include_bytes!("../addons/second-opinion.mjs");
-const TEMPLATE: &str = include_str!("../../addons/second-opinion/modelos.default.json");
+const TEMPLATE: &str = include_str!("../../addons/second-opinion/models.default.json");
 const AGY_TIMEOUT: Duration = Duration::from_secs(45);
-/// `agy usage` como mucho una vez por minuto y cuenta, salvo que se pida a mano.
+/// `agy usage` at most once a minute per account, unless asked by hand.
 const USAGE_EVERY: Duration = Duration::from_secs(60);
 
-// ---------- rutas y archivos ----------
+// ---------- paths and files ----------
 
 #[derive(Debug, Clone)]
 pub(crate) struct Paths {
@@ -46,15 +46,78 @@ pub(crate) fn paths(base: &Path) -> Paths {
 }
 
 fn config_file(p: &Paths) -> PathBuf {
+    p.data.join("models.json")
+}
+
+/// Config file of the first version (Spanish keys). Migrated to models.json and kept as `modelos.json.bak`.
+fn old_config_file(p: &Paths) -> PathBuf {
     p.data.join("modelos.json")
 }
 
-/// Extrae el script si falta o cambió (tras actualizar Orchestra) y copia la plantilla de modelos si no hay ninguna.
+/// Old Spanish config keys -> English ones, per section (compatibility list: do not translate these strings).
+const OLD_TOP: &[(&str, &str)] = &[("proveedores", "providers"), ("modelos", "models"), ("consejo_por_defecto", "panel_default"), ("max_tokens_salida", "max_output_tokens")];
+const OLD_PROVIDER: &[(&str, &str)] = &[("tipo", "type"), ("entrada", "input"), ("clave", "key"), ("razonamiento", "reasoning"), ("nota", "note")];
+const OLD_MODEL: &[(&str, &str)] = &[("proveedor", "provider"), ("nota", "note"), ("precio", "price")];
+const OLD_ACCOUNT: &[(&str, &str)] = &[("tipo", "type")];
+
+fn rename_keys(v: &mut Value, map: &[(&str, &str)]) -> bool {
+    let Some(o) = v.as_object_mut() else { return false };
+    let mut changed = false;
+    for (old, new) in map {
+        if let Some(x) = o.remove(*old) {
+            changed = true;
+            // The new key wins if both are there.
+            o.entry(new.to_string()).or_insert(x);
+        }
+    }
+    if o.get("input").and_then(Value::as_str) == Some("archivo") {
+        o.insert("input".into(), Value::String("file".into()));
+        changed = true;
+    }
+    changed
+}
+
+/// Translates a config written with the old Spanish keys (same mapping as the server's migrateConfig). Returns whether it changed.
+pub(crate) fn migrate_config(v: &mut Value) -> bool {
+    let mut changed = rename_keys(v, OLD_TOP);
+    for (section, map) in [("providers", OLD_PROVIDER), ("models", OLD_MODEL)] {
+        if let Some(o) = v.get_mut(section).and_then(Value::as_object_mut) {
+            for (_, item) in o.iter_mut() {
+                changed |= rename_keys(item, map);
+            }
+        }
+    }
+    if let Some(a) = v.get_mut("accounts").and_then(Value::as_array_mut) {
+        for item in a.iter_mut() {
+            changed |= rename_keys(item, OLD_ACCOUNT);
+        }
+    }
+    changed
+}
+
+/// models.json with English keys: from modelos.json (first version) if that is all there is, or rewritten in place if
+/// it still has old keys. Nothing is lost: unknown keys are kept and the old file stays as modelos.json.bak.
+fn migrate_files(p: &Paths) -> Result<(), String> {
+    let cfg = config_file(p);
+    let old = old_config_file(p);
+    let (src, from_old) = if cfg.exists() { (cfg.clone(), false) } else if old.exists() { (old.clone(), true) } else { return Ok(()) };
+    let Some(mut v) = std::fs::read_to_string(&src).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return Ok(()) };
+    if migrate_config(&mut v) || from_old {
+        write_atomic(&cfg, serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?.as_bytes())?;
+    }
+    if from_old {
+        let _ = std::fs::rename(&old, p.data.join("modelos.json.bak"));
+    }
+    Ok(())
+}
+
+/// Extracts the script if it is missing or changed (after updating Orchestra), copies the model template if there is none
 pub(crate) fn ensure_files(p: &Paths) -> Result<(), String> {
     std::fs::create_dir_all(&p.data).map_err(|e| format!("could not create {}: {e}", p.data.display()))?;
     if std::fs::read(&p.script).ok().as_deref() != Some(SCRIPT) {
         write_atomic(&p.script, SCRIPT)?;
     }
+    migrate_files(p)?;
     let cfg = config_file(p);
     if !cfg.exists() {
         write_atomic(&cfg, TEMPLATE.as_bytes())?;
@@ -68,9 +131,9 @@ fn write_atomic(f: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, f).map_err(|e| format!("could not write {}: {e}", f.display()))
 }
 
-// ---------- programas ----------
+// ---------- programs ----------
 
-/// Primer `<nombre>` de `names` en alguna carpeta de `path`.
+/// First `<name>` of `names` in some folder of `path`.
 pub(crate) fn find_on_path(path: Option<&OsStr>, names: &[&str]) -> Option<PathBuf> {
     let path = path?;
     std::env::split_paths(path).find_map(|d| names.iter().map(|n| d.join(n)).find(|f| f.is_file()))
@@ -80,7 +143,7 @@ pub(crate) fn find_node(path: Option<&OsStr>) -> Option<PathBuf> {
     find_on_path(path, &["node.exe", "node"])
 }
 
-/// Como el servidor (exeAgy): `%LOCALAPPDATA%\agy\bin`, `~\.local\bin` y PATH.
+/// Like the server (agyExe): `%LOCALAPPDATA%\agy\bin`, `~\.local\bin` and PATH.
 pub(crate) fn find_agy(path: Option<&OsStr>, local_app_data: Option<&Path>, home: &Path) -> Option<PathBuf> {
     let fixed = [local_app_data.map(|l| l.join("agy").join("bin").join("agy.exe")), Some(home.join(".local").join("bin").join("agy.exe"))];
     fixed.into_iter().flatten().find(|f| f.is_file()).or_else(|| find_on_path(path, &["agy.exe", "agy"]))
@@ -91,21 +154,21 @@ pub(crate) fn find_codex(path: Option<&OsStr>, local_app_data: Option<&Path>) ->
         .or_else(|| local_app_data.map(|l| l.join("Programs").join("OpenAI").join("Codex").join("bin").join("codex.exe")).filter(|f| f.is_file()))
 }
 
-// ---------- cuentas de Antigravity (Google) y de Codex ----------
+// ---------- Antigravity (Google) and Codex accounts ----------
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmAccount {
-    /// "default" o el nombre de la carpeta (sin el punto inicial).
+    /// "default" or the folder name (without the leading dot).
     pub id: String,
     pub label: String,
-    /// None = la cuenta por defecto (agy: la del llavero; Codex: ~/.codex).
+    /// None = the default account (agy: the keychain one; Codex: ~/.codex).
     pub dir: Option<String>,
-    /// Encontrada al escanear el home (si no, añadida a mano en la config).
+    /// Found when scanning home (otherwise, added by hand in the config).
     pub detected: bool,
 }
 
-/// ¿Es una carpeta de cuenta de agy? (lo que deja `agy` con USERPROFILE=<carpeta>).
+/// Is it an agy account folder? (what `agy` leaves with USERPROFILE=<folder>).
 pub(crate) fn agy_dir_valid(d: &Path) -> bool {
     d.join(".gemini").join("antigravity-cli").is_dir()
 }
@@ -121,8 +184,8 @@ pub(crate) fn account_id(dir: &Path) -> String {
     if id.is_empty() || id == "default" { format!("dir-{id}") } else { id }
 }
 
-/// Default + cada `~\.antigravity-<nombre>` con `.gemini\antigravity-cli\` (formato de las cuentas de Orchestra).
-/// No lee tokens: solo mira que exista la carpeta.
+/// Default + each `~\.antigravity-<name>` with `.gemini\antigravity-cli\` (format of Orchestra's accounts).
+/// Reads no tokens: it only checks that the folder exists.
 pub(crate) fn agy_accounts(home: &Path) -> Vec<LlmAccount> {
     let mut out = vec![LlmAccount { id: "default".into(), label: "Default".into(), dir: None, detected: true }];
     if let Ok(rd) = std::fs::read_dir(home) {
@@ -154,11 +217,11 @@ pub(crate) fn codex_accounts(home: &Path) -> Vec<LlmAccount> {
         .collect()
 }
 
-/// Cuentas añadidas a mano en la config (`accounts` con carpeta que no salió al escanear).
-fn manual_accounts(cfg: &Value, tipo: &str, detected: &[LlmAccount]) -> Vec<LlmAccount> {
+/// Accounts added by hand in the config (`accounts` with a folder that did not show up when scanning).
+fn manual_accounts(cfg: &Value, kind: &str, detected: &[LlmAccount]) -> Vec<LlmAccount> {
     let mut out = Vec::new();
     for a in cfg["accounts"].as_array().into_iter().flatten() {
-        if a["tipo"].as_str().unwrap_or("agy") != tipo {
+        if a["type"].as_str().unwrap_or("agy") != kind {
             continue;
         }
         let Some(dir) = a["dir"].as_str() else { continue };
@@ -175,8 +238,8 @@ fn manual_accounts(cfg: &Value, tipo: &str, detected: &[LlmAccount]) -> Vec<LlmA
     out
 }
 
-/// Entorno de una cuenta de agy: la Default sin variables; una carpeta con el formato de Orchestra.
-/// Si la carpeta de usuario del addon no es la del proceso (e2e aislado), la Default es esa carpeta, con tokens en archivo.
+/// Environment of an agy account: Default without variables; a folder with Orchestra's format.
+/// If the addon's user folder is not the process one (isolated e2e), Default is that folder, with tokens in a file.
 pub(crate) fn agy_env(dir: Option<&str>, home: &Path) -> Vec<(String, String)> {
     let proc_home = std::env::var_os("USERPROFILE").map(PathBuf::from);
     match dir {
@@ -190,12 +253,12 @@ pub(crate) fn agy_env(dir: Option<&str>, home: &Path) -> Vec<(String, String)> {
     }
 }
 
-/// Carpeta en la que agy guarda su config (la de mcp_config.json) para una cuenta.
+/// Folder where agy keeps its config (the mcp_config.json one) for an account.
 fn agy_home(dir: Option<&str>, home: &Path) -> PathBuf {
     dir.map(PathBuf::from).unwrap_or_else(|| home.to_path_buf())
 }
 
-// ---------- dónde está disponible (cuentas de agente) ----------
+// ---------- where it is available (agent accounts) ----------
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -215,7 +278,7 @@ fn is_ours(env: &[(String, String)]) -> bool {
     env.iter().any(|(k, _)| k == MARKER)
 }
 
-/// Sección `[mcp_servers.second-opinion]` (y sus subtablas) de un config.toml de Codex.
+/// `[mcp_servers.second-opinion]` section (and its subtables) of a Codex config.toml.
 pub(crate) fn codex_state(toml: &str) -> &'static str {
     let mut inside = false;
     let mut found = false;
@@ -239,7 +302,7 @@ pub(crate) fn codex_state(toml: &str) -> &'static str {
     }
 }
 
-/// `mcpServers.second-opinion` del mcp_config.json de agy.
+/// `mcpServers.second-opinion` of agy's mcp_config.json.
 pub(crate) fn agy_state(text: &str) -> &'static str {
     let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
     let e = &v["mcpServers"][MCP_NAME];
@@ -309,9 +372,9 @@ pub(crate) fn agent_targets(env: &Env, cfg: &Value, codex_installed: bool, openc
     out
 }
 
-// ---------- entrada que se registra ----------
+// ---------- entry that gets registered ----------
 
-/// Lo que se escribe en cada cuenta: `node <script>` con las rutas ya resueltas (Orchestra puede estar cerrado).
+/// What is written in each account: `node <script>` with the paths already resolved (Orchestra may be closed).
 pub(crate) fn def_for(t: &AgentTarget, p: &Paths, openrouter_key: Option<&str>) -> DefInput {
     let mut env = vec![
         Kv { key: MARKER.into(), value: p.data.to_string_lossy().into_owned() },
@@ -320,7 +383,7 @@ pub(crate) fn def_for(t: &AgentTarget, p: &Paths, openrouter_key: Option<&str>) 
     if t.provider != "claude" {
         env.push(Kv { key: "SECOND_OPINION_HOST".into(), value: t.provider.into() });
     }
-    // Codex no pasa todo su entorno a los MCP: el servidor necesita saber de qué CODEX_HOME leer la sesión.
+    // Codex does not pass its whole environment to MCP servers: the server needs to know which CODEX_HOME to read the session from.
     if t.provider == "codex" {
         env.push(Kv { key: "CODEX_HOME".into(), value: t.dir.clone() });
     }
@@ -359,7 +422,7 @@ pub struct RegResult {
     pub msg: String,
 }
 
-/// Lo que hay que hacer en una cuenta según lo que hay y lo pedido.
+/// What to do in an account given what is there and what was asked.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Action {
     Add,
@@ -374,7 +437,7 @@ pub(crate) fn decide(state: &str, on: bool) -> Action {
         ("ours", true) => Action::Replace,
         ("ours", false) => Action::Remove,
         ("off", false) => Action::Nothing("not registered"),
-        // Una «second-opinion» que no puso Orchestra: ni se pisa ni se quita.
+        // A "second-opinion" that Orchestra did not add: neither overwritten nor removed.
         _ => Action::Nothing("there is already a second-opinion entry that Orchestra did not add: left as it is"),
     }
 }
@@ -430,7 +493,7 @@ fn register_agy(ctx: &Ctx, t: &AgentTarget, def: &DefInput, action: Action) -> R
     };
     let dir = (!t.is_default).then_some(t.dir.as_str());
     let mut env = agy_env(dir, ctx.env.home);
-    // run_cli busca el programa en el PATH que se le da: la carpeta de agy primero.
+    // run_cli looks for the program in the PATH it is given: agy's folder first.
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = exe.parent().map(|p| vec![p.to_path_buf()]).unwrap_or_default();
     dirs.extend(std::env::split_paths(&path));
@@ -457,11 +520,11 @@ fn register_agy(ctx: &Ctx, t: &AgentTarget, def: &DefInput, action: Action) -> R
     }
 }
 
-// ---------- cuota y modelos de agy ----------
+// ---------- agy quota and models ----------
 
 static LAST_USAGE: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
-/// ¿Toca preguntar ya a `agy usage` por esta cuenta? (como mucho una vez por minuto salvo a mano).
+/// Is it time to ask `agy usage` for this account? (at most once a minute unless by hand).
 pub(crate) fn usage_due(id: &str, force: bool, now: Instant) -> bool {
     let mut g = LAST_USAGE.lock().unwrap_or_else(|e| e.into_inner());
     let m = g.get_or_insert_with(HashMap::new);
@@ -472,7 +535,7 @@ pub(crate) fn usage_due(id: &str, force: bool, now: Instant) -> bool {
     true
 }
 
-/// Del JSON de `agy usage --json` a { signedIn, buckets: { "<id>": { f, reset } } } (lo mismo que cachea el servidor).
+/// From the `agy usage --json` JSON to { signedIn, buckets: { "<id>": { f, reset } } } (the same the server caches).
 pub(crate) fn parse_usage(text: &str) -> Value {
     let start = text.find('{').unwrap_or(0);
     let mut de = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
@@ -499,7 +562,7 @@ fn run_agy(exe: &Path, args: &[&str], env: &[(String, String)]) -> Option<(bool,
     crate::providers::run_capture("agy", args, &e, AGY_TIMEOUT)
 }
 
-/// Pide la cuota y la guarda en la caché del servidor (`cuota.json`, clave `agy:<id>`), para que rote sin esperar.
+/// Asks for the quota and stores it in the server cache (`quota.json`, key `agy:<id>`), so that it rotates without waiting.
 fn usage_now(p: &Paths, exe: &Path, id: &str, dir: Option<&str>, home: &Path) -> Value {
     let r = run_agy(exe, &["usage", "--json"], &agy_env(dir, home));
     let v = match r {
@@ -507,7 +570,7 @@ fn usage_now(p: &Paths, exe: &Path, id: &str, dir: Option<&str>, home: &Path) ->
         None => serde_json::json!({ "signedIn": false, "buckets": {}, "error": "agy usage: timed out" }),
     };
     if v["signedIn"].as_bool() == Some(true) {
-        let f = p.data.join("cuota.json");
+        let f = p.data.join("quota.json");
         let mut cache: Value = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({}));
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         cache[format!("agy:{id}")] = serde_json::json!({ "t": t, "buckets": v["buckets"] });
@@ -516,7 +579,7 @@ fn usage_now(p: &Paths, exe: &Path, id: &str, dir: Option<&str>, home: &Path) ->
     v
 }
 
-/// `agy models`: líneas «<id>\t<nombre>».
+/// `agy models`: lines "<id>\t<name>".
 pub(crate) fn parse_models(text: &str) -> Vec<(String, String)> {
     text.lines()
         .filter_map(|l| {
@@ -527,10 +590,10 @@ pub(crate) fn parse_models(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-// ---------- comandos de Tauri ----------
+// ---------- Tauri commands ----------
 
-/// Carpeta de usuario en la que el addon busca y registra cuentas. `ORCHESTRA_SO_HOME` es solo para el e2e aislado:
-/// cambiar USERPROFILE al proceso entero deja a WebView2 sin puerto de depuración (CDP).
+/// User folder where the addon looks for and registers accounts. `ORCHESTRA_SO_HOME` is only for the isolated e2e:
+/// changing USERPROFILE for the whole process leaves WebView2 without a debugging port (CDP).
 fn home() -> Result<PathBuf, String> {
     std::env::var_os("ORCHESTRA_SO_HOME")
         .filter(|v| !v.is_empty())
@@ -545,7 +608,9 @@ fn local_app_data() -> Option<PathBuf> {
 }
 
 fn read_config(p: &Paths) -> Value {
-    std::fs::read_to_string(config_file(p)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::from_str(TEMPLATE).unwrap_or(Value::Null))
+    let mut v = std::fs::read_to_string(config_file(p)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::from_str(TEMPLATE).unwrap_or(Value::Null));
+    migrate_config(&mut v);
+    v
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -596,7 +661,7 @@ pub async fn so_status(app: tauri::AppHandle) -> Result<Status, String> {
     tauri::async_runtime::spawn_blocking(move || status_in(&base, &home)).await.map_err(|e| e.to_string())?
 }
 
-/// Registra (on) o quita (off) `second-opinion` en esas cuentas de agente.
+/// Registers (on) or removes (off) `second-opinion` in those agent accounts.
 #[tauri::command]
 pub async fn so_register(app: tauri::AppHandle, ids: Vec<String>, on: bool) -> Result<Vec<RegResult>, String> {
     let base = crate::store::base_dir(&app)?;
@@ -632,19 +697,20 @@ pub fn so_config_get(app: tauri::AppHandle) -> Result<String, String> {
     std::fs::read_to_string(config_file(&p)).map_err(|e| e.to_string())
 }
 
-/// Guarda la config que edita la tarjeta (la valida la interfaz; aquí solo que sea JSON con `modelos`).
+/// Saves the config the card edits (the UI validates it; here only that it is JSON with `models` and `providers`).
 #[tauri::command]
 pub fn so_config_set(app: tauri::AppHandle, text: String) -> Result<(), String> {
     let p = paths(&crate::store::base_dir(&app)?);
-    let v: Value = serde_json::from_str(&text).map_err(|e| format!("invalid JSON: {e}"))?;
-    if !v["modelos"].is_object() || !v["proveedores"].is_object() {
-        return Err("the config needs «modelos» and «proveedores»".into());
+    let mut v: Value = serde_json::from_str(&text).map_err(|e| format!("invalid JSON: {e}"))?;
+    migrate_config(&mut v);
+    if !v["models"].is_object() || !v["providers"].is_object() {
+        return Err("the config needs \"models\" and \"providers\"".into());
     }
     std::fs::create_dir_all(&p.data).map_err(|e| e.to_string())?;
     write_atomic(&config_file(&p), serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?.as_bytes())
 }
 
-/// Cuota de una cuenta de agy. `None` si se pidió hace menos de un minuto (y no es a mano).
+/// Quota of an agy account. `None` if it was asked less than a minute ago (and not by hand).
 #[tauri::command]
 pub async fn so_agy_usage(app: tauri::AppHandle, id: String, dir: Option<String>, force: bool) -> Result<Option<Value>, String> {
     let base = crate::store::base_dir(&app)?;
@@ -675,7 +741,7 @@ pub async fn so_agy_models(dir: Option<String>) -> Result<Vec<(String, String)>,
     .map_err(|e| e.to_string())?
 }
 
-/// ¿Vale esta carpeta como cuenta? kind = "agy" | "codex". Devuelve el id que tendría.
+/// Is this folder valid as an account? kind = "agy" | "codex". Returns the id it would have.
 #[tauri::command]
 pub fn so_check_dir(kind: String, dir: String) -> Result<String, String> {
     let d = Path::new(&dir);

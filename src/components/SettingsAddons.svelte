@@ -4,8 +4,8 @@
   import * as be from '../lib/backend.ts';
   import * as so from '../lib/secondopinionbe.ts';
   import {
-    accountRows, canActivate, configWithRows, effortApplies, EFFORTS, providerKind, quotaOf, registerPlan, rowsFromConfig, validate, withAccounts,
-    type AccountRow, type Issue, type ModelRow, type SoConfig, type SoStatus,
+    accountRows, canActivate, configWithRows, effortApplies, EFFORTS, providerKind, quotaOf, registerPlan, rowsFromConfig, validate, withAccounts, IMAGE_LIMITS,
+    type AccountRow, type ImageLimitKey, type Issue, type ModelRow, type SoConfig, type SoStatus,
   } from '../lib/secondopinion.ts';
 
   let st = $state<SoStatus | null>(null);
@@ -27,7 +27,7 @@
   const active = $derived(canActivate(st));
   const plan = $derived(st ? registerPlan(st.agents, wanted) : { on: [], off: [] });
   const anyOurs = $derived(!!st?.agents.some((a) => a.state === 'ours'));
-  const providers = $derived(cfg ? Object.keys(cfg.proveedores) : []);
+  const providers = $derived(cfg ? Object.keys(cfg.providers) : []);
   const enabledNames = $derived(rows.filter((r) => r.enabled).map((r) => r.name.trim()));
   const localProviders = $derived(cfg ? providers.filter((p) => providerKind(cfg!, p) === 'local') : []);
 
@@ -75,7 +75,7 @@
 
   async function apply() {
     if (!st) return;
-    // Primera vez que se enciende en alguna cuenta: aviso de privacidad antes.
+    // First time it is switched on in some account: privacy notice first.
     if (plan.on.length && !anyOurs && !confirming) { confirming = true; return; }
     confirming = false;
     busy = true;
@@ -125,17 +125,17 @@
 
   function setPanel(name: string, on: boolean) {
     if (!cfg) return;
-    const cur = new Set(cfg.consejo_por_defecto || []);
+    const cur = new Set(cfg.panel_default || []);
     if (on) cur.add(name); else cur.delete(name);
-    cfg = { ...cfg, consejo_por_defecto: rows.map((r) => r.name.trim()).filter((n) => cur.has(n)) };
+    cfg = { ...cfg, panel_default: rows.map((r) => r.name.trim()).filter((n) => cur.has(n)) };
   }
 
-  function setNum(k: 'max_kchars' | 'max_tokens_salida' | 'timeout_s', v: string) {
+  function setNum(k: 'max_kchars' | 'max_output_tokens' | 'timeout_s' | ImageLimitKey, v: string) {
     if (cfg) cfg = { ...cfg, [k]: Number(v) };
   }
 
   function setBase(p: string, v: string) {
-    if (cfg) cfg = { ...cfg, proveedores: { ...cfg.proveedores, [p]: { ...cfg.proveedores[p], base: v.trim() } } };
+    if (cfg) cfg = { ...cfg, providers: { ...cfg.providers, [p]: { ...cfg.providers[p], base: v.trim() } } };
   }
 
   async function save() {
@@ -154,7 +154,7 @@
     }
   }
 
-  /** La clave va en la entrada de cada cuenta: al cambiarla se reescriben las nuestras. */
+  /** The key goes in each account's entry: changing it rewrites ours. */
   async function rewriteOurs() {
     const ours = st?.agents.filter((a) => a.state === 'ours').map((a) => a.id) ?? [];
     if (ours.length) await so.soRegister(ours, true);
@@ -309,19 +309,22 @@
       <div class="lbl"><b>{t('addons.so.panel')}</b></div>
       <div class="so-chips">
         {#each enabledNames as n (n)}
-          <label><input type="checkbox" checked={(cfg.consejo_por_defecto || []).includes(n)} onchange={(e) => setPanel(n, e.currentTarget.checked)} /> {n}</label>
+          <label><input type="checkbox" checked={(cfg.panel_default || []).includes(n)} onchange={(e) => setPanel(n, e.currentTarget.checked)} /> {n}</label>
         {/each}
       </div>
     </div>
 
     <h5>{t('addons.so.limitsTitle')}</h5>
     <div class="s-row"><div class="lbl"><b>{t('addons.so.maxKchars')}</b></div><div class="ctl"><input type="number" min="10" max="2000" value={cfg.max_kchars ?? 320} onchange={(e) => setNum('max_kchars', e.currentTarget.value)} /></div></div>
-    <div class="s-row"><div class="lbl"><b>{t('addons.so.maxTokens')}</b></div><div class="ctl"><input type="number" min="256" max="200000" value={cfg.max_tokens_salida ?? 32000} onchange={(e) => setNum('max_tokens_salida', e.currentTarget.value)} /></div></div>
+    <div class="s-row"><div class="lbl"><b>{t('addons.so.maxTokens')}</b></div><div class="ctl"><input type="number" min="256" max="200000" value={cfg.max_output_tokens ?? 32000} onchange={(e) => setNum('max_output_tokens', e.currentTarget.value)} /></div></div>
     <div class="s-row"><div class="lbl"><b>{t('addons.so.timeout')}</b></div><div class="ctl"><input type="number" min="30" max="3600" value={cfg.timeout_s ?? 600} onchange={(e) => setNum('timeout_s', e.currentTarget.value)} /></div></div>
+    <div class="s-row"><div class="lbl"><b>{t('addons.so.imagesMax')}</b><small>{t('addons.so.imagesMaxHint')}</small></div><div class="ctl"><input type="number" min={IMAGE_LIMITS.images_max.lo} max={IMAGE_LIMITS.images_max.hi} value={cfg.images_max ?? IMAGE_LIMITS.images_max.def} onchange={(e) => setNum('images_max', e.currentTarget.value)} /></div></div>
+    <div class="s-row"><div class="lbl"><b>{t('addons.so.imagesMaxMb')}</b></div><div class="ctl"><input type="number" min={IMAGE_LIMITS.images_max_mb.lo} max={IMAGE_LIMITS.images_max_mb.hi} value={cfg.images_max_mb ?? IMAGE_LIMITS.images_max_mb.def} onchange={(e) => setNum('images_max_mb', e.currentTarget.value)} /></div></div>
+    <div class="s-row"><div class="lbl"><b>{t('addons.so.sessionImages')}</b><small>{t('addons.so.sessionImagesHint')}</small></div><div class="ctl"><input type="number" min={IMAGE_LIMITS.session_images.lo} max={IMAGE_LIMITS.session_images.hi} value={cfg.session_images ?? IMAGE_LIMITS.session_images.def} onchange={(e) => setNum('session_images', e.currentTarget.value)} /></div></div>
     {#each localProviders as p (p)}
       <div class="s-row">
         <div class="lbl"><b>{t('addons.so.localBase')} ({p})</b><small>{t('addons.so.localBaseHint')}</small></div>
-        <div class="ctl col"><input type="text" value={cfg.proveedores[p].base ?? ''} onchange={(e) => setBase(p, e.currentTarget.value)} /></div>
+        <div class="ctl col"><input type="text" value={cfg.providers[p].base ?? ''} onchange={(e) => setBase(p, e.currentTarget.value)} /></div>
       </div>
     {/each}
 

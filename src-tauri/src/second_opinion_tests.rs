@@ -13,7 +13,7 @@ fn read_json(f: &Path) -> Value {
     serde_json::from_str(&std::fs::read_to_string(f).unwrap_or_default()).unwrap_or(Value::Null)
 }
 
-/// Doble de `claude mcp add-json/remove` y de `agy mcp add/remove`: edita el fichero que editaría la herramienta.
+/// Double of `claude mcp add-json/remove` and `agy mcp add/remove`: edits the file the tool would edit.
 fn fake_cli(home: &Path) -> impl Fn(&CliOp) -> Result<(bool, String), String> + '_ {
     move |op: &CliOp| {
         let envv = |k: &str| op.env.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
@@ -62,9 +62,9 @@ fn finds_node_only_on_path() {
     std::fs::write(bin.join("node.exe"), b"").unwrap();
     let path = std::env::join_paths([d.join("nada"), bin.clone()]).unwrap();
     assert_eq!(find_node(Some(&path)), Some(bin.join("node.exe")));
-    // Sin node en el PATH (lo que ve la tarjeta para no dejar activar).
-    let sin = std::env::join_paths([d.join("nada")]).unwrap();
-    assert_eq!(find_node(Some(&sin)), None);
+    // Without node on PATH (what the card sees so it does not let you switch it on).
+    let none = std::env::join_paths([d.join("nothing")]).unwrap();
+    assert_eq!(find_node(Some(&none)), None);
     assert_eq!(find_node(None), None);
 }
 
@@ -90,18 +90,18 @@ fn scans_antigravity_accounts_without_reading_tokens() {
     assert_eq!(a[1].label, "work");
     assert!(agy_dir_valid(&home.join("otra")));
     assert!(!agy_dir_valid(&home.join(".antigravity-empty")));
-    // Una carpeta añadida a mano en la config sale como manual (y no repite las detectadas).
-    let dir = home.join("otra").to_string_lossy().into_owned();
+    // A folder added by hand in the config shows up as manual (and does not repeat the detected ones).
+    let dir = home.join("other").to_string_lossy().into_owned();
     let w = a[1].dir.clone().unwrap();
-    let cfg = json!({ "accounts": [{ "id": "otra", "label": "Otra", "dir": dir, "tipo": "agy" }, { "id": "w", "dir": w, "tipo": "agy" }, { "id": "c", "dir": dir, "tipo": "codex" }] });
+    let cfg = json!({ "accounts": [{ "id": "other", "label": "Other", "dir": dir, "type": "agy" }, { "id": "w", "dir": w, "type": "agy" }, { "id": "c", "dir": dir, "type": "codex" }] });
     let m = manual_accounts(&cfg, "agy", &a);
     assert_eq!(m.len(), 1);
-    assert_eq!((m[0].id.as_str(), m[0].detected), ("otra", false));
+    assert_eq!((m[0].id.as_str(), m[0].detected), ("other", false));
     assert_eq!(agy_env(Some("X:\\c"), &home)[2], ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_string(), "1".to_string()));
-    // La Default de la carpeta de usuario real: sin variables (llavero normal).
+    // Default in the real user folder: no variables (normal keychain).
     let real = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
     assert!(agy_env(None, &real).is_empty());
-    // Con otra carpeta de usuario (e2e aislado): la Default es esa carpeta, con tokens en archivo; nunca el llavero real.
+    // With another user folder (isolated e2e): Default is that folder, with tokens in a file; never the real keychain.
     let e = agy_env(None, &home);
     assert_eq!(e[0], ("USERPROFILE".to_string(), home.to_string_lossy().into_owned()));
     assert_eq!(e[2].1, "1");
@@ -142,8 +142,8 @@ fn entry_has_marker_host_and_key_only_if_set() {
     assert_eq!(args[i + 1..i + 3], ["--", "node"]);
 }
 
-/// Activar en dos cuentas de Claude: en la libre se escribe; en la que ya tiene una `second-opinion` ajena no se toca.
-/// Desactivar quita solo la nuestra. Las demás entradas siguen igual. Sin node: no se activa nada.
+/// Switching on in two Claude accounts: written in the free one; the one that already has a foreign `second-opinion` is not touched.
+/// Switching off removes only ours. The other entries stay the same. Without node: nothing is switched on.
 #[test]
 fn register_and_unregister_claude_only_ours() {
     let home = tmp("reg");
@@ -169,7 +169,7 @@ fn register_and_unregister_claude_only_ours() {
     let st = |id: &str, t: &[AgentTarget]| t.iter().find(|x| x.id == id).unwrap().state;
     assert_eq!((st(&ida, &targets), st(&idb, &targets)), ("off", "foreign"));
 
-    // Sin node en el PATH: nada.
+    // Without node on PATH: nothing.
     let no_node = Ctx { env: &env, paths: &p, node: false, key: None, agy_exe: None, backups: base.join("mcp-backups"), run: &counting };
     let r = register(&no_node, &targets, std::slice::from_ref(&ida), true);
     assert_eq!(r[0].status, "skipped");
@@ -198,7 +198,7 @@ fn register_and_unregister_claude_only_ours() {
     assert_eq!(jb["mcpServers"]["consejo"]["args"][0], "c.mjs");
 }
 
-/// Antigravity: `agy mcp add/remove` en el entorno de esa cuenta; no toca otras entradas (p. ej. unityMCP).
+/// Antigravity: `agy mcp add/remove` in that account's environment; other entries (e.g. unityMCP) are not touched.
 #[test]
 fn register_agy_account_by_cli() {
     let home = tmp("regagy");
@@ -243,14 +243,55 @@ fn files_extracted_and_user_config_kept() {
     let p = paths(&base);
     ensure_files(&p).unwrap();
     assert_eq!(std::fs::read(&p.script).unwrap(), SCRIPT);
-    std::fs::write(config_file(&p), "{\"mio\":1}").unwrap();
-    std::fs::write(&p.script, b"viejo").unwrap();
+    std::fs::write(config_file(&p), "{\"mine\":1}").unwrap();
+    std::fs::write(&p.script, b"old").unwrap();
     ensure_files(&p).unwrap();
     assert_eq!(std::fs::read(&p.script).unwrap(), SCRIPT, "stale script replaced");
-    assert_eq!(std::fs::read_to_string(config_file(&p)).unwrap(), "{\"mio\":1}", "user config not overwritten");
+    assert_eq!(std::fs::read_to_string(config_file(&p)).unwrap(), "{\"mine\":1}", "user config not overwritten");
     let t: Value = serde_json::from_str(TEMPLATE).unwrap();
     assert_eq!(t["accounts"][0]["id"], "default");
     assert!(!TEMPLATE.to_lowercase().contains("users\\"), "no personal paths in the template");
+    assert!(t["models"].is_object() && t["providers"].is_object() && t.get("modelos").is_none(), "template keys in English");
+}
+
+/// A config of the first version (modelos.json, Spanish keys) becomes models.json with English keys, losing nothing:
+/// unknown keys stay, the new key wins over an old duplicate, input "archivo" becomes "file", and the old file is kept as .bak.
+#[test]
+fn old_spanish_config_is_migrated_without_losing_anything() {
+    let base = tmp("migrate");
+    let p = paths(&base);
+    std::fs::create_dir_all(&p.data).unwrap();
+    let old = json!({
+        "proveedores": { "google": { "tipo": "agy", "entrada": "archivo", "nota": "n", "args": ["-x"] }, "or": { "base": "b", "clave": "K", "razonamiento": "openrouter" } },
+        "modelos": { "argon": { "proveedor": "google", "id": "a", "nota": "Argon", "enabled": false, "custom": 7 }, "q": { "proveedor": "or", "id": "q", "precio": [1, 2] } },
+        "accounts": [{ "id": "default", "dir": null, "enabled": true, "tipo": "codex" }],
+        "consejo_por_defecto": ["argon"], "max_tokens_salida": 999, "ask_default": "argon", "timeout_s": 30, "mine": { "keep": true }
+    });
+    std::fs::write(p.data.join("modelos.json"), old.to_string()).unwrap();
+    ensure_files(&p).unwrap();
+    let v = read_json(&config_file(&p));
+    assert_eq!(v["providers"]["google"], json!({ "type": "agy", "input": "file", "note": "n", "args": ["-x"] }));
+    assert_eq!(v["providers"]["or"], json!({ "base": "b", "key": "K", "reasoning": "openrouter" }));
+    assert_eq!(v["models"]["argon"], json!({ "provider": "google", "id": "a", "note": "Argon", "enabled": false, "custom": 7 }));
+    assert_eq!(v["models"]["q"]["price"], json!([1, 2]));
+    assert_eq!(v["accounts"][0]["type"], "codex");
+    assert_eq!((v["panel_default"].clone(), v["max_output_tokens"].clone(), v["ask_default"].clone(), v["timeout_s"].clone()), (json!(["argon"]), json!(999), json!("argon"), json!(30)));
+    assert_eq!(v["mine"], json!({ "keep": true }), "unknown keys are kept");
+    for k in ["proveedores", "modelos", "consejo_por_defecto", "max_tokens_salida"] {
+        assert!(v.get(k).is_none(), "{k} left behind");
+    }
+    assert!(!p.data.join("modelos.json").exists() && p.data.join("modelos.json.bak").exists(), "old file kept as .bak");
+    // models.json that still has old keys (written by an older card) is rewritten in place; the new key wins.
+    std::fs::write(config_file(&p), json!({ "providers": {}, "modelos": { "x": { "proveedor": "p" } }, "models": { "y": { "provider": "p" } } }).to_string()).unwrap();
+    ensure_files(&p).unwrap();
+    let v = read_json(&config_file(&p));
+    assert_eq!(v["models"], json!({ "y": { "provider": "p" } }));
+    assert!(v.get("modelos").is_none());
+    // An English config is not touched (byte for byte).
+    let en = "{\"providers\":{},\"models\":{}}";
+    std::fs::write(config_file(&p), en).unwrap();
+    ensure_files(&p).unwrap();
+    assert_eq!(std::fs::read_to_string(config_file(&p)).unwrap(), en);
 }
 
 #[test]
