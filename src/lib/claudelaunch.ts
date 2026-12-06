@@ -1,29 +1,29 @@
-// Opciones de arranque de Claude Code (Ajustes → Agentes): confianza de carpeta, bypass de permisos y topes de subagentes.
-// Módulo puro: se prueba con `node --test`.
+// Claude Code launch options (Settings → Agents): folder trust, permission bypass and subagent caps.
+// Pure module: tested with `node --test`.
 //
-// Todo se aplica AL LANZAR (terminals.ts → hooks `beforeSpawn` y `launchArgs`), nunca se hornea en `pane.spec`: un panel restaurado o
-// reiniciado toma los ajustes de ese momento (apagar el bypass lo quita también de los paneles guardados), y `withResume`,
-// `stripResume` y `freshAgentSpec` siguen viendo la orden de siempre.
+// Everything is applied WHEN LAUNCHING (terminals.ts → `beforeSpawn` and `launchArgs` hooks), never baked into `pane.spec`: a restored or
+// restarted pane takes the settings of that moment (turning off the bypass also removes it from saved panes), and `withResume`,
+// `stripResume` and `freshAgentSpec` keep seeing the usual command.
 
 import { type EnvRow, envMap } from './agentenv.ts';
 
-/** Flag de Claude Code para arrancar en «bypass permissions». */
+/** Claude Code flag to start in "bypass permissions". */
 export const BYPASS_FLAG = '--dangerously-skip-permissions';
-/** Tope de subagentes a la vez (Claude: entero ≥ 1; por defecto 20 en 2.1.331). */
+/** Cap of concurrent subagents (Claude: integer ≥ 1; default 20 in 2.1.331). */
 export const SUBAGENTS_CONCURRENT_ENV = 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS';
-/** Tope de subagentes por sesión. */
+/** Cap of subagents per session. */
 export const SUBAGENTS_SESSION_ENV = 'CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION';
 export const SUBAGENT_ENVS = [SUBAGENTS_CONCURRENT_ENV, SUBAGENTS_SESSION_ENV] as const;
 export type SubagentEnv = (typeof SUBAGENT_ENVS)[number];
-/** Tope de lo que se deja escribir (Claude no pone techo; esto solo evita números absurdos). */
+/** Cap on what can be typed (Claude sets no ceiling; this only avoids absurd numbers). */
 export const SUBAGENTS_MAX = 9999;
 
-/** La orden de un panel de Claude normal (claudeSpec): `& claude …` como último argumento de PowerShell. */
+/** The command of a normal Claude pane (claudeSpec): `& claude …` as the last PowerShell argument. */
 const CLAUDE_CMD = /^&\s*claude(?= |$)/;
 
 interface LaunchPane { kind: string; spec: { args?: string[] } }
 
-/** ¿Es un panel de Claude Code lanzado con claudeSpec? (no Codex, opencode, shells ni el panel de inicio de sesión MCP). */
+/** Is it a Claude Code pane launched with claudeSpec? (not Codex, opencode, shells or the MCP sign-in pane). */
 export function isClaudeLaunch(p: LaunchPane): boolean {
   if (p.kind !== 'agent') return false;
   const args = p.spec.args ?? [];
@@ -31,9 +31,9 @@ export function isClaudeLaunch(p: LaunchPane): boolean {
 }
 
 /**
- * Añade `--dangerously-skip-permissions` a la orden de un panel de Claude: tras `& claude` y su `--resume <id>`/`--continue`, antes
- * de `--settings` y de `--mcp-config` (variádico: tiene que ir el último). Devuelve una lista nueva; si no es Claude o ya
- * lo lleva, la misma orden.
+ * Adds `--dangerously-skip-permissions` to a Claude pane's command: after `& claude` and its `--resume <id>`/`--continue`, before
+ * `--settings` and `--mcp-config` (variadic: it has to go last). Returns a new list; if it isn't Claude or already
+ * has it, the same command.
  */
 export function withBypass(args: readonly string[]): string[] {
   const last = args[args.length - 1] ?? '';
@@ -42,16 +42,16 @@ export function withBypass(args: readonly string[]): string[] {
   return [...args.slice(0, -1), next];
 }
 
-/** Argumentos con los que se lanza de verdad un panel (los de siempre, más el bypass si está encendido y es Claude). */
+/** Arguments a pane is really launched with (the usual ones, plus the bypass if it's on and it's Claude). */
 export function launchArgs(p: LaunchPane, args: readonly string[], opts: { bypass: boolean }): string[] {
   return opts.bypass && isClaudeLaunch(p) ? withBypass(args) : [...args];
 }
 
-// ---------- subagentes: atajo sobre la lista global de variables ----------
+// ---------- subagents: shortcut over the global variable list ----------
 
 const norm = (k: string) => k.trim().toUpperCase();
 
-/** Texto válido para un tope: entero ≥ 1 (solo cifras, como lo lee Claude). null = no válido. '' = sin tope propio. */
+/** Valid text for a cap: integer ≥ 1 (digits only, as Claude reads it). null = invalid. '' = no own cap. */
 export function cleanSubagents(v: string): string | null {
   const s = v.trim();
   if (s === '') return '';
@@ -60,14 +60,14 @@ export function cleanSubagents(v: string): string | null {
   return n >= 1 && n <= SUBAGENTS_MAX ? String(n) : null;
 }
 
-/** Valor que se aplica ahora (el de la lista global) o '' si no hay. */
+/** Value applied now (the one in the global list) or '' if there is none. */
 export function subagentsValue(rows: readonly EnvRow[], key: SubagentEnv): string {
   return envMap(rows)[key] ?? '';
 }
 
 /**
- * Pone (reutilizando la fila que haya) o quita (valor vacío: fuera todas las filas con ese nombre) el tope. Un valor no válido
- * no cambia nada. Devuelve una lista nueva.
+ * Sets (reusing any existing row) or removes (empty value: all rows with that name out) the cap. An invalid value
+ * changes nothing. Returns a new list.
  */
 export function setSubagents(rows: readonly EnvRow[], key: SubagentEnv, value: string): EnvRow[] {
   const v = cleanSubagents(value);
