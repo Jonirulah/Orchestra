@@ -176,9 +176,12 @@ fn manual_accounts(cfg: &Value, tipo: &str, detected: &[LlmAccount]) -> Vec<LlmA
 }
 
 /// Entorno de una cuenta de agy: la Default sin variables; una carpeta con el formato de Orchestra.
+/// Si la carpeta de usuario del addon no es la del proceso (e2e aislado), la Default es esa carpeta, con tokens en archivo.
 pub(crate) fn agy_env(dir: Option<&str>, home: &Path) -> Vec<(String, String)> {
+    let proc_home = std::env::var_os("USERPROFILE").map(PathBuf::from);
     match dir {
-        None => vec![],
+        None if proc_home.as_deref() == Some(home) => vec![],
+        None => agy_env(Some(&home.to_string_lossy()), home),
         Some(d) => vec![
             ("USERPROFILE".into(), d.to_string()),
             ("HOME".into(), home.to_string_lossy().into_owned()),
@@ -526,8 +529,15 @@ pub(crate) fn parse_models(text: &str) -> Vec<(String, String)> {
 
 // ---------- comandos de Tauri ----------
 
+/// Carpeta de usuario en la que el addon busca y registra cuentas. `ORCHESTRA_SO_HOME` es solo para el e2e aislado:
+/// cambiar USERPROFILE al proceso entero deja a WebView2 sin puerto de depuración (CDP).
 fn home() -> Result<PathBuf, String> {
-    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).ok_or_else(|| "No user folder".into())
+    std::env::var_os("ORCHESTRA_SO_HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .ok_or_else(|| "No user folder".into())
 }
 
 fn local_app_data() -> Option<PathBuf> {

@@ -98,7 +98,13 @@ fn scans_antigravity_accounts_without_reading_tokens() {
     assert_eq!(m.len(), 1);
     assert_eq!((m[0].id.as_str(), m[0].detected), ("otra", false));
     assert_eq!(agy_env(Some("X:\\c"), &home)[2], ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_string(), "1".to_string()));
-    assert!(agy_env(None, &home).is_empty());
+    // La Default de la carpeta de usuario real: sin variables (llavero normal).
+    let real = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+    assert!(agy_env(None, &real).is_empty());
+    // Con otra carpeta de usuario (e2e aislado): la Default es esa carpeta, con tokens en archivo; nunca el llavero real.
+    let e = agy_env(None, &home);
+    assert_eq!(e[0], ("USERPROFILE".to_string(), home.to_string_lossy().into_owned()));
+    assert_eq!(e[2].1, "1");
 }
 
 #[test]

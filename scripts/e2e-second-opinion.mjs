@@ -1,5 +1,5 @@
 // HERRAMIENTA (rama addon-consejo): punta a punta del addon Second Opinion en un Orchestra AISLADO, manejado por CDP.
-// USERPROFILE/HOME = <work>/home (cuenta de prueba .claude-x con una entrada «consejo» y otra ajena que no se tocan),
+// ORCHESTRA_SO_HOME = <work>/home (cuenta de prueba .claude-x con una entrada «consejo» y otra ajena que no se tocan),
 // ORCHESTRA_DATA_DIR + WEBVIEW2_USER_DATA_FOLDER propios, todas las carpetas de agente reales en ignoredDirs y la
 // sincronización de temas apagada. Antes y después mira los archivos de config reales (~/.claude*, ~/.codex*,
 // ~/.gemini, ~/.antigravity*, ~/.opencode*) para comprobar que no se ha escrito en ninguno.
@@ -9,6 +9,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 const sinNode = args.includes('--sin-node');
@@ -44,10 +45,13 @@ const realDirs = fs.readdirSync(REAL, { withFileTypes: true }).filter((e) => e.i
 
 // ---- entorno de prueba ----
 fs.rmSync(work, { recursive: true, force: true });
-for (const d of ['home/.claude-x', 'data', 'wv']) fs.mkdirSync(P(d), { recursive: true });
+for (const d of ['home/.claude-x', 'home/.antigravity-prueba/.gemini/antigravity-cli', 'data', 'wv']) fs.mkdirSync(P(d), { recursive: true });
 const ACC = P('home', '.claude-x');
+const AGY = P('home', '.antigravity-prueba');
 const ajenas = { consejo: { type: 'stdio', command: 'node', args: ['C:/x/consejo/server.mjs'], env: {} }, otro: { type: 'stdio', command: 'cmd', args: ['/c', 'echo'], env: {} } };
-fs.writeFileSync(path.join(ACC, '.claude.json'), JSON.stringify({ mcpServers: ajenas }, null, 2));
+// La carpeta desde la que se lanza `claude mcp list` va como de confianza (si no, no comprueba los servidores).
+const confianza = Object.fromEntries([P('home'), P('home').replaceAll('\\', '/')].map((k) => [k, { hasTrustDialogAccepted: true }]));
+fs.writeFileSync(path.join(ACC, '.claude.json'), JSON.stringify({ mcpServers: ajenas, projects: confianza }, null, 2));
 const state = {
   version: 1, activeId: 'ws-e2e', hosts: [], accounts: [], ignoredDirs: realDirs, customThemes: [], savedWorkspaces: [],
   settings: { closeToTray: false, captureUsage: false, usageQuery: false, autoCompact: false, language: 'es', claudeThemes: false, claudeThemeSet: false, restoreClaudeSessions: false },
@@ -59,7 +63,9 @@ const env = {};
 for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|NO_COLOR|ORCHESTRA_|TERM$|WEBVIEW2_|SECOND_OPINION|CODEX_HOME)/i.test(k)) env[k] = v;
 const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
 if (sinNode) env[pathKey] = env[pathKey].split(';').filter((d) => d && !fs.existsSync(path.join(d, 'node.exe'))).join(';');
-Object.assign(env, { USERPROFILE: P('home'), HOME: P('home'), ORCHESTRA_DATA_DIR: P('data'), WEBVIEW2_USER_DATA_FOLDER: P('wv'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` });
+// ORCHESTRA_SO_HOME: carpeta de usuario del addon (cambiar USERPROFILE al proceso deja a WebView2 sin CDP); el resto de
+// Orchestra ve la real pero con todas las carpetas de agente en ignoredDirs. AGY_CLI_FORCE_FILE_TOKEN_STORAGE: nunca el llavero.
+Object.assign(env, { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ORCHESTRA_SO_HOME: P('home'), ORCHESTRA_DATA_DIR: P('data'), WEBVIEW2_USER_DATA_FOLDER: P('wv'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` });
 
 let app;
 const killApp = () => { try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* ya muerta */ } };
@@ -80,7 +86,13 @@ const waitEv = async (ev, expr, ms, what) => { const t0 = Date.now(); while (Dat
 const out = { ok: true, checks: [] };
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); out.checks.push({ name, ok, got, want }); if (!ok) out.ok = false; };
 const entradas = () => Object.keys(JSON.parse(fs.readFileSync(path.join(ACC, '.claude.json'), 'utf8')).mcpServers || {}).sort();
-const fila = `[...document.querySelectorAll('[data-testid=so-agents] li')].find((li) => li.textContent.includes('.claude-x'))`;
+const filaDe = (txt) => `[...document.querySelectorAll('[data-testid=so-agents] li')].find((li) => li.textContent.includes('${txt}'))`;
+const fila = filaDe('.claude-x');
+const filaAgy = filaDe('.antigravity-prueba');
+const donde = (exe) => execFileSync('where', [exe], { encoding: 'utf8' }).split(/\r?\n/)[0].trim();
+const AGY_EXE = donde('agy.exe'), CLAUDE_EXE = donde('claude.exe');
+const agyCli = (...a) => { try { return execFileSync(AGY_EXE, a, { env: { ...env, USERPROFILE: AGY }, cwd: work, encoding: 'utf8', timeout: 90000 }); } catch (e) { return `ERROR ${e.message}`; } };
+const agyFile = path.join(AGY, '.gemini', 'config', 'mcp_config.json');
 
 const antes = foto();
 let c;
@@ -94,6 +106,7 @@ try {
   await waitEv(ev, `!!document.querySelector('[data-testid=so-node]')`, 20000, 'tarjeta cargada');
   const nodeTxt = await ev(`document.querySelector('[data-testid=so-node]').textContent`);
   const cb = `${fila}?.querySelector('input[type=checkbox]')`;
+  const cbAgy = `${filaAgy}?.querySelector('input[type=checkbox]')`;
   if (sinNode) {
     check('sin node: requisito «no encontrado»', /no encontrado/.test(nodeTxt), true);
     check('sin node: aviso visible', !!(await ev(`!!document.querySelector('[data-testid=so-no-node]')`)), true);
@@ -104,7 +117,11 @@ try {
   } else {
     check('node encontrado', /encontrado:/.test(nodeTxt), true);
     check('apagado por defecto', entradas(), ['consejo', 'otro']);
+    check('cuenta agy de prueba en la lista', await ev(`!!${filaAgy}`), true);
+    check('Default de agy sin marcar', await ev(`[...document.querySelectorAll('[data-testid=so-agents] li')].filter((li) => li.querySelector('.so-prov')?.textContent === 'agy' && li.querySelector('b')?.textContent === 'Default').map((li) => li.querySelector('input').checked)`), [false]);
+    agyCli('mcp', 'add', 'otro-ajeno', '--', 'node', '-e', '0');
     await ev(`${cb}.click()`);
+    await ev(`${cbAgy}.click()`);
     await ev(`document.querySelector('[data-testid=so-apply]').click()`);
     check('aviso de privacidad antes de encender', !!(await waitEv(ev, `!!document.querySelector('[data-testid=so-confirm]')`, 5000, 'aviso')), true);
     await ev(`document.querySelector('[data-testid=so-confirm]').click()`);
@@ -115,14 +132,24 @@ try {
     const so = j['second-opinion'];
     check('entrada: node + script en la carpeta de datos', [so.command, so.args[0].startsWith(P('data'))], ['node', true]);
     check('entrada: marca y host', Object.keys(so.env).sort(), ['SECOND_OPINION_DATA_DIR', 'SECOND_OPINION_ORCHESTRA_DIR']);
-    const lista = execFileSync('claude', ['mcp', 'list'], { env: { ...env, CLAUDE_CONFIG_DIR: ACC }, cwd: P('home'), encoding: 'utf8', timeout: 120000, shell: true });
+    const lista = execFileSync(CLAUDE_EXE, ['mcp', 'list'], { env: { ...env, CLAUDE_CONFIG_DIR: ACC }, cwd: P('home'), encoding: 'utf8', timeout: 120000 });
     const linea = lista.split(/\r?\n/).find((l) => l.startsWith('second-opinion')) || '';
     out.claudeMcpList = linea;
     check('claude mcp list: second-opinion conectado', /connected/i.test(linea) && !/failed/i.test(linea), true);
+    await waitEv(ev, `${filaAgy}?.textContent.includes('registrado') && !${filaAgy}?.textContent.includes('sin registrar')`, 60000, 'agy registrado');
+    const al = agyCli('mcp', 'list');
+    out.agyMcpList = al.split(/\r?\n/).filter((l) => /second-opinion|otro-ajeno/.test(l));
+    check('agy mcp list: second-opinion y la ajena', [/second-opinion\s+stdio\s+enabled/.test(al), /otro-ajeno/.test(al)], [true, true]);
+    const ent = execFileSync(process.execPath, [fileURLToPath(new URL('./second-opinion-entrada.mjs', import.meta.url)), agyFile], { encoding: 'utf8', timeout: 60000 });
+    out.agyEntrada = ent.trim().split(/\r?\n/);
+    check('la entrada de agy arranca y responde (host agy)', /^CONECTA second-opinion/.test(ent) && /SECOND_OPINION_HOST/.test(ent), true);
     await ev(`${cb}.click()`);
+    await ev(`${cbAgy}.click()`);
     await ev(`document.querySelector('[data-testid=so-apply]').click()`);
     await waitEv(ev, `${fila}?.textContent.includes('sin registrar')`, 60000, 'quitado');
     check('al apagar: solo se quita la nuestra', entradas(), ['consejo', 'otro']);
+    await waitEv(ev, `${filaAgy}?.textContent.includes('sin registrar')`, 60000, 'agy quitado');
+    check('agy al apagar: solo queda la ajena', Object.keys(JSON.parse(fs.readFileSync(agyFile, 'utf8')).mcpServers || {}), ['otro-ajeno']);
     out.msg = await ev(`document.querySelector('[data-testid=so-msg]')?.textContent`);
   }
 } catch (e) { out.ok = false; out.error = String(e); }
