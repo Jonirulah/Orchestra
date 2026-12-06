@@ -53,7 +53,7 @@ pub struct Sub {
 #[serde(rename_all = "camelCase")]
 pub struct AgentInfo {
     pub pane_id: String,
-    /// "claude" | "codex" | "opencode"
+    /// "claude" | "codex" | "opencode" | "antigravity"
     pub agent: String,
     pub pid: u32,
     pub session_id: Option<String>,
@@ -614,10 +614,15 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf]) -> Opt
 
 /// Agentes sin sesión que observar (Codex, opencode): solo se detecta que corren, por el nombre del proceso.
 /// opencode instalado con npm: el `opencode.cmd` lanza `opencode.exe` (binario propio, sin node) bajo el shell del panel;
-/// Codex es `codex.exe` (y ayudantes `codex-*.exe`). Se mira el árbol completo del panel.
+/// Codex es `codex.exe` (y ayudantes `codex-*.exe`); Antigravity es `agy.exe` (nombre exacto: el prefijo «agy» es muy corto).
+/// Se mira el árbol completo del panel.
 pub(crate) fn detect_plain(tree: &[(u32, String)], pane_id: &str) -> Option<AgentInfo> {
-    for (agent, prefix) in [("codex", "codex"), ("opencode", "opencode")] {
-        if let Some((pid, _)) = tree.iter().find(|(_, n)| n.starts_with(prefix)) {
+    let matches = |agent: &str, n: &str| match agent {
+        "antigravity" => n.eq_ignore_ascii_case("agy.exe") || n.eq_ignore_ascii_case("agy"),
+        _ => n.starts_with(agent),
+    };
+    for agent in ["codex", "opencode", "antigravity"] {
+        if let Some((pid, _)) = tree.iter().find(|(_, n)| matches(agent, n)) {
             return Some(AgentInfo {
                 pane_id: pane_id.into(),
                 agent: agent.into(),
@@ -950,6 +955,15 @@ y luego los tests"}})),
         assert!(detect_plain(&[], "p5").is_none());
         // Un agente no se confunde con el otro.
         assert_eq!(detect_plain(&tree(&["pwsh.exe", "opencode.exe"]), "p6").unwrap().agent, "opencode");
+    }
+
+    #[test]
+    fn detecta_antigravity_por_agy_exe() {
+        let a = detect_plain(&tree(&["powershell.exe", "agy.exe"]), "p7").unwrap();
+        assert_eq!((a.agent.as_str(), a.pid, a.status.as_str()), ("antigravity", 101, "running"));
+        assert_eq!(detect_plain(&tree(&["powershell.exe", "conhost.exe", "AGY.EXE"]), "p8").unwrap().agent, "antigravity");
+        // Nombre exacto: otros programas que empiezan por «agy» no cuentan.
+        assert!(detect_plain(&tree(&["powershell.exe", "agyle.exe", "agy-helper-x.exe"]), "p9").is_none());
     }
 
     // ---------- claude_session_exists ----------

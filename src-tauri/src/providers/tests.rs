@@ -139,16 +139,16 @@ fn detection_uses_only_existence() {
     let home = tmp("home-d");
     let bin = tmp("bin-d");
     let path = std::env::join_paths([bin.as_path()]).unwrap();
-    let d = detect_in(Some(&home), Some(&path));
+    let d = detect_in(Some(&home), Some(&path), None);
     assert!(!d.codex_installed && !d.opencode_installed && d.codex_dir.is_none() && d.opencode_dir.is_none());
     std::fs::write(bin.join("codex.exe"), "").unwrap();
     std::fs::write(bin.join("opencode.cmd"), "").unwrap();
     std::fs::create_dir_all(home.join(".codex")).unwrap();
     std::fs::create_dir_all(home.join(".local").join("share").join("opencode")).unwrap();
-    let d = detect_in(Some(&home), Some(&path));
+    let d = detect_in(Some(&home), Some(&path), None);
     assert!(d.codex_installed && d.opencode_installed);
     assert!(d.codex_dir.is_some() && d.opencode_dir.is_some());
-    assert!(!detect_in(Some(&home), None).codex_installed);
+    assert!(!detect_in(Some(&home), None, None).codex_installed);
     cleanup(&home);
     cleanup(&bin);
 }
@@ -256,11 +256,174 @@ fn the_module_never_touches_credential_files() {
 mod tests;", "").replace("#[cfg(test)]
 mod tests;", "");
     assert!(prod.len() > 5000, "the scan must cover the whole production code");
-    for bad in ["auth.json", "read_to_string", "File::open", "println!", "eprintln!", "dbg!", "keyring"] {
+    for bad in ["auth.json", "oauth-token", "read_to_string", "File::open", "println!", "eprintln!", "dbg!", "keyring"] {
         assert!(!prod.contains(bad), "providers.rs no debe contener `{bad}`");
     }
     // Nada de escribir en carpetas reales de los proveedores: las únicas rutas escritas salen de `valid_account_dir`.
     for bad in ["\".config\"", "\".claude\"", "\".local\"/", "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR"] {
         assert!(!prod.contains(bad), "providers.rs no debe tocar `{bad}`");
     }
+}
+
+// ---------- Antigravity (agy) ----------
+
+/// JSON real de `agy usage --json` (forma medida con agy 1.5.25; cifras de ejemplo).
+const AGY_4: &str = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+ {"name":"Gemini Models","buckets":[
+  {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.75,"reset_time":"2026-12-13T02:05:42Z"},
+  {"id":"gemini-5h","window":"5h","remaining_fraction":0,"reset_time":"2026-12-06T18:00:00Z"}]},
+ {"name":"Claude and GPT models","buckets":[
+  {"id":"cg-weekly","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},
+  {"id":"cg-5h","window":"5h","remaining_fraction":0.4,"reset_time":"2026-12-06T20:30:00.123+01:00","token":"SECRET-XYZ"}]}]}}}"#;
+
+#[test]
+fn agy_usage_with_four_buckets() {
+    let s = parse_agy_usage(&format!("{AGY_4}\n\n"));
+    assert_eq!(s.status, "signedIn");
+    let b = s.buckets.unwrap();
+    assert_eq!(b.len(), 4);
+    assert_eq!((b[0].group.as_str(), b[0].window, b[0].remaining), ("Gemini Models", "weekly", 0.75));
+    assert_eq!(b[0].resets_at, 1_797_127_542); // 2026-12-13T02:05:42Z
+    assert_eq!((b[1].window, b[1].remaining), ("5h", 0.0));
+    assert_eq!((b[2].group.as_str(), b[2].resets_at), ("Claude and GPT models", 0), "1970 = sin ventana");
+    assert_eq!(b[3].resets_at, rfc3339_secs("2026-12-06T19:30:00Z").unwrap(), "el desfase +01:00 se aplica");
+    let json = serde_json::to_string(&b).unwrap();
+    assert!(!json.contains("SECRET") && !json.contains("gemini-5h"), "solo campos de la lista blanca: {json}");
+}
+
+#[test]
+fn agy_usage_with_one_bucket_and_odd_values() {
+    let one = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-13T02:05:42Z"}]}]}}}"#;
+    let s = parse_agy_usage(one);
+    assert_eq!((s.status, s.buckets.as_ref().map(Vec::len)), ("signedIn", Some(1)));
+    // Ventanas desconocidas, fracción fuera de rango o ausente: se descarta / se recorta.
+    let odd = r#"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"G<script>","buckets":[
+      {"window":"monthly","remaining_fraction":0.5},{"window":"5h","remaining_fraction":7},{"window":"weekly"},
+      {"window":"weekly","remaining_fraction":-1,"reset_time":"mañana"}]}]}}}"#;
+    let b = parse_agy_usage(odd).buckets.unwrap();
+    assert_eq!(b.len(), 2);
+    assert_eq!((b[0].group.as_str(), b[0].remaining, b[1].remaining, b[1].resets_at), ("Gscript", 1.0, 0.0, 0));
+    // Sesión iniciada sin barras: signedIn con lista vacía.
+    let none = r#"{"status":"SUCCESS","command":{"data":{"groups":[]}}}"#;
+    assert_eq!(parse_agy_usage(none).buckets, Some(vec![]));
+}
+
+#[test]
+fn agy_usage_not_signed_in_and_garbage() {
+    let s = parse_agy_usage("\nError: Please sign in to view account usage. Run `agy` to sign in.\n");
+    assert_eq!((s.status, s.buckets.is_none()), ("notSignedIn", true));
+    assert_eq!(parse_agy_usage("").status, "unknown");
+    assert_eq!(parse_agy_usage("garbage {not json}").status, "unknown");
+    assert_eq!(parse_agy_usage(r#"{"status":"ERROR","message":"boom"}"#).status, "unknown");
+    assert_eq!(parse_agy_usage(r#"{"status":"SUCCESS","command":{}}"#).status, "unknown");
+    // stdout con JSON + stderr con avisos (run_capture los junta): el JSON manda.
+    assert_eq!(parse_agy_usage(&format!("{AGY_4}\nwarning: something\n")).status, "signedIn");
+}
+
+#[test]
+fn rfc3339_parsing() {
+    assert_eq!(rfc3339_secs("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(rfc3339_secs("2000-02-29T12:00:00Z"), Some(951_825_600));
+    assert_eq!(rfc3339_secs("2026-12-13T03:05:42+01:00"), rfc3339_secs("2026-12-13T02:05:42Z"));
+    assert_eq!(rfc3339_secs("2026-12-13T02:05:42.999999Z"), rfc3339_secs("2026-12-13T02:05:42Z"));
+    for bad in ["", "2026-12-13", "2026-13-01T00:00:00Z", "2026-12-13T02:05:42", "x026-12-13T02:05:42Z", "2026-12-13T02:05:42.Z"] {
+        assert_eq!(rfc3339_secs(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn antigravity_dirs_and_env() {
+    let home = tmp("home-agy");
+    let ok = |name: &str| valid_account_dir("antigravity", home.join(name).to_str().unwrap(), &home);
+    assert!(ok(".antigravity-work").is_ok());
+    assert!(ok(".antigravity").is_err());
+    assert!(ok(".antigravity-").is_err());
+    assert!(ok(".gemini").is_err());
+    assert!(ok(".codex-work").is_err());
+    assert!(valid_account_dir("codex", home.join(".antigravity-x").to_str().unwrap(), &home).is_err());
+    assert!(valid_account_dir("antigravity", home.join("sub").join(".antigravity-x").to_str().unwrap(), &home).is_err());
+    assert!(check_status("antigravity", "C:\\Windows", false, &home).is_err(), "carpeta fuera de casa = error, sin ejecutar nada");
+
+    // prepare: solo la carpeta, sin subcarpetas ni config.
+    let d = home.join(".antigravity-work");
+    let r = prepare_in("antigravity", d.to_str().unwrap(), &home).unwrap();
+    assert_eq!(r, ProviderPrepared { created: true, wrote_config: false });
+    assert!(d.is_dir() && std::fs::read_dir(&d).unwrap().next().is_none());
+
+    // Entorno: USERPROFILE = carpeta, HOME = casa real, almacenamiento en fichero. La Default no lleva nada.
+    let env = agy_env(Some(&d), &home);
+    let get = |k: &str| env.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone());
+    assert_eq!(get("USERPROFILE"), Some(d.to_string_lossy().into_owned()));
+    assert_eq!(get("HOME"), Some(home.to_string_lossy().into_owned()));
+    assert_eq!(get(AGY_FILE_TOKEN_ENV).as_deref(), Some("1"));
+    assert!(agy_env(None, &home).is_empty());
+    cleanup(&home);
+}
+
+#[test]
+fn antigravity_detection() {
+    let home = tmp("home-agyd");
+    let bin = tmp("bin-agyd");
+    let lad = tmp("lad-agyd");
+    let path = std::env::join_paths([bin.as_path()]).unwrap();
+    let d = detect_in(Some(&home), Some(&path), Some(&lad));
+    assert!(!d.antigravity_installed && d.antigravity_exe.is_none() && d.antigravity_dir.is_none());
+    // Instalación por usuario (%LOCALAPPDATA%\agy\bin\agy.exe) sin PATH.
+    std::fs::create_dir_all(lad.join("agy").join("bin")).unwrap();
+    std::fs::write(lad.join("agy").join("bin").join("agy.exe"), "").unwrap();
+    let d = detect_in(Some(&home), Some(&path), Some(&lad));
+    assert!(d.antigravity_installed && d.antigravity_exe.as_deref().unwrap().ends_with("agy.exe"));
+    // El PATH gana.
+    std::fs::write(bin.join("agy.exe"), "").unwrap();
+    assert_eq!(agy_exe_in(Some(&path), Some(&lad)), Some(bin.join("agy.exe")));
+    // ~/.gemini solo cuenta si tiene antigravity-cli (Gemini CLI a secas usa ~/.gemini también).
+    std::fs::create_dir_all(home.join(".gemini")).unwrap();
+    assert!(detect_in(Some(&home), Some(&path), Some(&lad)).antigravity_dir.is_none());
+    std::fs::create_dir_all(home.join(".gemini").join("antigravity-cli")).unwrap();
+    let d = detect_in(Some(&home), Some(&path), Some(&lad));
+    assert_eq!(d.antigravity_dir, Some(home.join(".gemini").to_string_lossy().into_owned()));
+    cleanup(&home);
+    cleanup(&bin);
+    cleanup(&lad);
+}
+
+/// El entorno de la cuenta llega al proceso y `remove` quita lo heredado (se prueba con cmd.exe en lugar de agy).
+#[test]
+fn agy_env_reaches_the_process() {
+    let home = tmp("home-agye");
+    let d = home.join(".antigravity-e");
+    let cmd = PathBuf::from(std::env::var_os("ComSpec").unwrap_or_else(|| r"C:\Windows\System32\cmd.exe".into()));
+    let env = agy_env(Some(&d), &home);
+    let (_, text) = run_capture_exe(&cmd, &["/C", "echo", "%USERPROFILE%;%HOME%;%AGY_CLI_FORCE_FILE_TOKEN_STORAGE%"], &env, &[], Duration::from_secs(10)).unwrap();
+    assert!(text.contains(&format!("{};{};1", d.display(), home.display())), "{text:?}");
+    let (_, text) = run_capture_exe(&cmd, &["/C", "echo", "[%USERNAME%]"], &[], &["USERNAME".to_string()], Duration::from_secs(10)).unwrap();
+    assert!(text.contains("[%USERNAME%]"), "remove quita la variable heredada: {text:?}");
+    cleanup(&home);
+}
+
+/// Contra agy REAL (sin GUI, no gasta cuota). Se lanza a mano:
+/// `ORCH_AGY_SIGNED=<carpeta con sesión> cargo test --bin orchestra agy_real -- --ignored --nocapture`
+/// Comprueba: carpeta con sesión -> signedIn con barras; carpeta nueva vacía -> notSignedIn; Default (llavero) -> signedIn.
+#[test]
+#[ignore]
+fn agy_real() {
+    let exe = agy_exe().expect("agy.exe no encontrado");
+    let home = home().unwrap();
+    let show = |tag: &str, s: &ProviderStatus| {
+        let bars: Vec<String> = s.buckets.iter().flatten().map(|b| format!("{}/{} rem={} reset={}", b.group, b.window, b.remaining, b.resets_at)).collect();
+        println!("AGY_REAL {tag}: {} {bars:?}", s.status);
+    };
+    if let Some(dir) = std::env::var_os("ORCH_AGY_SIGNED") {
+        let s = agy_status_with(&exe, Some(Path::new(&dir)), &home);
+        show("cuenta", &s);
+        assert_eq!(s.status, "signedIn");
+    }
+    let empty = tmp("agy-empty");
+    let s = agy_status_with(&exe, Some(&empty), &home);
+    show("vacia", &s);
+    assert_eq!(s.status, "notSignedIn");
+    cleanup(&empty);
+    let s = agy_status_with(&exe, None, &home);
+    show("default", &s);
+    assert_eq!(s.status, "signedIn");
 }
