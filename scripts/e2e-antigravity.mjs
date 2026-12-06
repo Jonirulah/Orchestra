@@ -30,8 +30,11 @@ for (const d of ['bin', 'data', 'wv']) fs.mkdirSync(P(d), { recursive: true });
 const accounts = [];
 if (mode === 'fake') fs.copyFileSync(extra, P('bin', 'agy.exe'));
 else accounts.push({ id: 'acc-agy-def', name: 'Default Antigravity', dir: path.join(process.env.USERPROFILE, '.gemini'), isDefault: true, provider: 'antigravity', color: '#4f8df5' });
+// La instancia aislada usa tu USERPROFILE real: sin esto detectaría tus ~/.claude* y, con los ajustes por defecto, les
+// DEVOLVERÍA el tema de Claude (syncClaudeThemeOff escribe su settings.json; pasó el 2026-12-06 con 5 cuentas).
+const ignoredDirs = fs.readdirSync(home, { withFileTypes: true }).filter((d) => d.isDirectory() && /^\.claude(-|$)/i.test(d.name)).map((d) => path.join(home, d.name));
 const state = {
-  version: 1, activeId: 'ws-e2e', hosts: [], accounts, ignoredDirs: [], customThemes: [], savedWorkspaces: [],
+  version: 1, activeId: 'ws-e2e', hosts: [], accounts, ignoredDirs, customThemes: [], savedWorkspaces: [],
   settings: { scanIntervalSec: 1, closeToTray: false, captureUsage: false, usageQuery: false, autoCompact: false, language: 'en', restoreClaudeSessions: false },
   workspaces: [{ id: 'ws-e2e', name: 'E2E', cols: [1], rows: [1], panes: [] }],
 };
@@ -105,6 +108,17 @@ try {
     await waitFor(() => usageLines().filter((l) => l.includes('.antigravity-zzprueba')).length > before, 20000, 'refresco al salir agy');
     check('al salir agy se vuelve a preguntar la cuota', true, usageLines().filter((l) => l.includes('.antigravity-zzprueba')).length - before);
     check('«agy usage» de la cuenta va con su entorno', usageLines().filter((l) => l.includes('.antigravity-zzprueba')).every((l) => l.includes('AGY=1 ') && l.includes('HOME=' + home + ' ')), usageLines().at(-1));
+    const signed = await waitFor(async () => { const r = await ev(accountRows); return r.find((t) => t.includes('Zzprueba') && /Signed in/.test(t)); }, 10000, 'Zzprueba con sesión');
+    check('tras el login la cuenta sale «Signed in»', !!signed, signed);
+    // 3b) NEGATIVO: ya con sesión, abrir y cerrar agy otra vez antes de 60 s NO pregunta otra vez (máx. 1 automática/min).
+    const before2 = usageLines().filter((l) => l.includes('.antigravity-zzprueba')).length;
+    const nEnv = envFiles().length;
+    await waitFor(() => ev(clickText('button.item', /^Antigravity · Zzprueba/)), 10000, 'fila Zzprueba');
+    const e1b = await waitFor(() => envFiles().length > nEnv && envFiles().find((e) => e.pid !== e1.pid && e.USERPROFILE.endsWith('.antigravity-zzprueba')), 30000, 'agy del panel (2)');
+    await sleep(2500);
+    killPid(e1b.pid);
+    await sleep(6000);
+    check('NEGATIVO: con sesión, cerrar agy otra vez antes de 60 s no llama a «agy usage»', usageLines().filter((l) => l.includes('.antigravity-zzprueba')).length === before2, usageLines().filter((l) => l.includes('.antigravity-zzprueba')).length - before2);
     // 4) Cuenta Default: sin variables.
     await waitFor(() => ev(clickTitle('Add account')), 10000, 'botón Añadir cuenta (2)');
     await waitFor(() => ev(clickText('button[role=radio]', /^Antigravity$/)), 5000, 'opción Antigravity (2)');

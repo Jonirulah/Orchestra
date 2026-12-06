@@ -706,7 +706,9 @@ class AppState {
     }
     const gone = new Set([...this.agyPanes].filter(([pid]) => !now.has(pid)).map(([, acc]) => acc));
     this.agyPanes = now;
-    for (const id of gone) void this.refreshProviderStatus({ id, force: true });
+    // Sin sesión (acaba de iniciarla): enseguida. Con sesión: respeta el mínimo de 60 s (un agy que se relanza en bucle no
+    // puede pasar de una consulta automática por minuto).
+    for (const id of gone) void this.refreshProviderStatus({ id, force: this.providerStatus[id]?.status !== 'signedIn' });
   }
 
   /** Escribe `/compact` en los agentes Claude ociosos con la caché aún caliente mientras el usuario está ausente. */

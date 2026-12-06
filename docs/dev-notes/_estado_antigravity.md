@@ -38,6 +38,14 @@ Brief: E:\_cache\briefs\antigravity.md. Build: CARGO_TARGET_DIR=E:\_cache\orches
 - Docs: CHANGELOG [Unreleased], README/README.es (línea «sin publicar»), docs/SECURITY.md (sección Antigravity). Sin bump.
 - Exe: E:\Orchestra-release\dev\Orchestra-dev-antigravity.exe (release, custom-protocol, de 48eeeb6).
 
+## Incidente e2e (2026-12-06 07:40:58)
+- La 1.ª e2e `fake` corrió con el USERPROFILE real y estado nuevo: detectó las ~/.claude* y syncClaudeThemeOff DEVOLVIÓ el tema
+  (theme custom:orchestra-terminal -> "dark", borrando .orchestra-theme.json) en .claude, .claude-alpire, .claude-claude-supra,
+  .claude-ellisce y .claude-samchy. Revertirlo lo bloqueó el clasificador: queda para el usuario/padre (o el Orchestra instalado lo
+  vuelve a poner al sincronizar temas). Arreglado en el script: ignoredDirs = todas las ~/.claude*; re-ejecución sin tocar settings.json.
+- agyEnded ahora fuerza solo si la cuenta no tenía sesión (login); con sesión respeta 60 s. Prueba NEGATIVO en e2e: FALLA con el exe
+  de 48eeeb6 (1 llamada extra), debe PASAR con el nuevo. agy falso ahora dice «Please sign in» hasta que se ejecuta a secas.
+
 ## Sin probar
 - Iniciar sesión de verdad en una cuenta nueva con agy (no hay navegador). Cuenta con carpeta en la UI con agy real (solo vía cargo agy_real).
 
