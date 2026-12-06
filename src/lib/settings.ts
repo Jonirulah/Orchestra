@@ -19,7 +19,7 @@ import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
 
 /** Must match `version` in src-tauri/tauri.conf.json (a test watches it). */
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.5.1';
 
 export type CursorStyle = 'bar' | 'block' | 'underline';
 export type RightClick = 'smart' | 'paste' | 'none';
