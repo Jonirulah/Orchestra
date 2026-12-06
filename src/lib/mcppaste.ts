@@ -1,13 +1,13 @@
-// «Pegar del README» del gestor de MCP: entiende lo que suelen traer los README de los servidores MCP y lo convierte
-// en borradores del formulario. Módulo puro (sin Svelte ni Tauri). Lo que no entiende lo devuelve en `unknown`: no se
-// inventa nada. Formas:
-//   a) `claude mcp add [--transport http|sse] [-e K=V] [-H "K: V"] [-s …] name [--] cmd args…` / con URL
-//      y `claude mcp add-json name '{…}'`
+// "Paste from README" in the MCP manager: understands what MCP server READMEs usually contain and turns it
+// into form drafts. Pure module (no Svelte or Tauri). Whatever it doesn't understand is returned in `unknown`: nothing
+// is made up. Shapes:
+//   a) `claude mcp add [--transport http|sse] [-e K=V] [-H "K: V"] [-s …] name [--] cmd args…` / with a URL
+//      and `claude mcp add-json name '{…}'`
 //   b) `codex mcp add name [--env K=V]… [--] cmd args…` / `--url U [--bearer-token-env-var V]`
 //   c) JSON `{"mcpServers": {…}}` (Claude Desktop, Cursor), `{"servers": {…}}` / `{"mcp": {"servers": …}}` (VS Code),
-//      `{"mcp": {…}}` (opencode), un solo servidor `"name": {…}` o el objeto suelto `{ "command": … }`
-//   d) TOML `[mcp_servers.name]` de Codex (con sus subtablas `.env` / `.http_headers`)
-//   e) una línea suelta `npx -y paquete` / `uvx paquete` / `docker run …`
+//      `{"mcp": {…}}` (opencode), a single server `"name": {…}` or the bare object `{ "command": … }`
+//   d) Codex's TOML `[mcp_servers.name]` (with its `.env` / `.http_headers` subtables)
+//   e) a loose line `npx -y package` / `uvx package` / `docker run …`
 
 export type McpTransport = 'stdio' | 'http' | 'sse';
 export interface McpKv { key: string; value: string }
@@ -19,24 +19,24 @@ export interface McpDraft {
   url: string;
   env: McpKv[];
   headers: McpKv[];
-  /** Variable con el token (`Authorization: Bearer $VAR`). */
+  /** Variable holding the token (`Authorization: Bearer $VAR`). */
   bearerEnvVar: string;
 }
 export type PasteSource = 'claude' | 'codex' | 'json' | 'toml' | 'command';
 export type PasteWarning =
-  /** Ejecuta un paquete de terceros (npx/uvx/bunx/pnpm dlx/docker/pipx) con tu usuario. */
+  /** Runs a third-party package (npx/uvx/bunx/pnpm dlx/docker/pipx) as your user. */
   | { kind: 'thirdParty'; detail: string }
-  /** Un valor parece un hueco por rellenar (`YOUR_API_KEY`, `<token>`…). */
+  /** A value looks like a gap to fill in (`YOUR_API_KEY`, `<token>`…). */
   | { kind: 'placeholder'; detail: string }
-  /** Opción entendida pero que Orchestra no aplica (p. ej. `--scope project`: Orchestra escribe en user). */
+  /** Option understood but not applied by Orchestra (e.g. `--scope project`: Orchestra writes to user). */
   | { kind: 'ignored'; detail: string };
 export interface PasteResult {
   source: PasteSource | null;
   drafts: McpDraft[];
-  /** Trozos que no se entendieron (opciones, campos, líneas). Si no hay borradores, todo el texto. */
+  /** Pieces that weren't understood (options, fields, lines). If there are no drafts, the whole text. */
   unknown: string[];
   warnings: PasteWarning[];
-  /** `--scope` del comando pegado (Claude): el formulario lo pone en su selector de ámbito. `null` = no lo dice. */
+  /** `--scope` of the pasted command (Claude): the form puts it in its scope selector. `null` = it doesn't say. */
   scope: PasteScope | null;
 }
 export type PasteScope = 'user' | 'local' | 'project';
@@ -46,9 +46,9 @@ export function emptyDraft(): McpDraft {
   return { name: '', transport: 'stdio', command: '', args: [], url: '', env: [], headers: [], bearerEnvVar: '' };
 }
 
-// ---------- utilidades ----------
+// ---------- utilities ----------
 
-/** Parte una línea como lo haría un shell (comillas simples y dobles, `\` de continuación, `^` y `` ` `` de cmd/PowerShell). */
+/** Splits a line as a shell would (single and double quotes, `\` continuation, cmd/PowerShell `^` and `` ` ``). */
 export function shellSplit(text: string): string[] {
   const s = text
     .replace(/\\\r?\n/g, ' ')
@@ -85,7 +85,7 @@ const isPlaceholder = (v: string) => PLACEHOLDER.test(v.trim()) || /YOUR|<.+>/.t
 const RUNNERS = ['npx', 'uvx', 'bunx', 'pipx', 'docker', 'pnpm', 'yarn', 'deno'];
 const baseCmd = (c: string) => c.replace(/\\/g, '/').split('/').pop()!.replace(/\.(cmd|exe|bat)$/i, '').toLowerCase();
 
-/** Paquete que se descarga y ejecuta, si el comando es un lanzador (`npx -y pkg` → `pkg`). */
+/** Package that is downloaded and run, if the command is a launcher (`npx -y pkg` → `pkg`). */
 export function runnerPackage(command: string, args: string[]): string | null {
   const c = baseCmd(command);
   if (!RUNNERS.includes(c)) return null;
@@ -96,7 +96,7 @@ export function runnerPackage(command: string, args: string[]): string | null {
   }
   if (c === 'docker') {
     if (rest[0] !== 'run') return null;
-    // la imagen: primer argumento que no es opción ni valor de -e/-v/--name…
+    // the image: first argument that isn't an option or a value of -e/-v/--name…
     for (let i = 1; i < rest.length; i++) {
       const a = rest[i];
       if (/^-(e|v|p|w|-env|-volume|-name|-network|-mount|-user)$/.test(a)) { i++; continue; }
@@ -114,10 +114,10 @@ export function runnerPackage(command: string, args: string[]): string | null {
   return null;
 }
 
-/** Nombre corto a partir del paquete: `@modelcontextprotocol/server-github` → `github`, `@playwright/mcp@latest` → `playwright`. */
+/** Short name from the package: `@modelcontextprotocol/server-github` → `github`, `@playwright/mcp@latest` → `playwright`. */
 export function nameFromPackage(pkg: string): string {
   let p = pkg.replace(/^(npm|jsr):/, '');
-  p = p.replace(/(.)@[^/]*$/, '$1'); // versión
+  p = p.replace(/(.)@[^/]*$/, '$1'); // version
   const scoped = p.match(/^@([^/]+)\/(.+)$/);
   let n = scoped ? scoped[2] : p.split('/').pop()!.split(':')[0];
   if (scoped && /^(mcp|server|mcp-server)$/.test(n)) n = scoped[1];
@@ -144,7 +144,7 @@ function bearerVarOf(h: McpKv): string | null {
 
 function finish(r: PasteResult): PasteResult {
   for (const d of r.drafts) {
-    // Cabecera de token con variable → campo «token en variable» (Codex lo escribe con --bearer-token-env-var).
+    // Token header with a variable → "token in variable" field (Codex writes it with --bearer-token-env-var).
     const i = d.headers.findIndex((h) => bearerVarOf(h));
     if (i >= 0 && !d.bearerEnvVar) {
       d.bearerEnvVar = bearerVarOf(d.headers[i])!;
@@ -194,7 +194,7 @@ function parseClaude(tokens: string[], r: PasteResult): void {
   for (; i < tokens.length; i++) {
     const a = tokens[i];
     if (a === '--') { i++; break; }
-    // Nombre y comando: lo que sigue son argumentos del servidor. Tras una URL sí puede haber opciones (`-H …`).
+    // Name and command: what follows are server arguments. After a URL there can be options (`-H …`).
     if (pos.length >= 2 && !isUrl(pos[1])) break;
     const take = (flag: string): string | undefined => {
       if (a === flag) return tokens[++i];
@@ -254,7 +254,7 @@ function parseCodex(tokens: string[], r: PasteResult): void {
   for (; i < tokens.length; i++) {
     const a = tokens[i];
     if (a === '--') { i++; break; }
-    if (pos.length >= 1 && !a.startsWith('-')) break; // `codex mcp add name cmd args` (sin `--`)
+    if (pos.length >= 1 && !a.startsWith('-')) break; // `codex mcp add name cmd args` (without `--`)
     const take = (flag: string): string | undefined => {
       if (a === flag) return tokens[++i];
       if (a.startsWith(flag + '=')) return a.slice(flag.length + 1);
@@ -291,7 +291,7 @@ function parseCodex(tokens: string[], r: PasteResult): void {
 
 // ---------- c) JSON ----------
 
-/** Quita comentarios `//` y `/* *\/` y comas finales (fuera de cadenas). */
+/** Removes `//` and `/* *\/` comments and trailing commas (outside strings). */
 export function stripJsonc(text: string): string {
   let out = '';
   let inStr = false;
@@ -357,7 +357,7 @@ function parseJson(text: string, r: PasteResult): boolean {
   let v: unknown;
   const clean = stripJsonc(text.trim());
   try { v = JSON.parse(clean); } catch {
-    // Trozo de README sin las llaves de fuera: `"name": { … }` o `"mcpServers": { … }`.
+    // README snippet without the outer braces: `"name": { … }` or `"mcpServers": { … }`.
     try { v = JSON.parse(`{${clean.replace(/,\s*$/, '')}}`); } catch { return false; }
   }
   if (!isObj(v)) return false;
@@ -392,9 +392,9 @@ function parseJson(text: string, r: PasteResult): boolean {
   return true;
 }
 
-// ---------- d) TOML de Codex ----------
+// ---------- d) Codex TOML ----------
 
-/** Valor TOML sencillo: cadena "…" / '…', número, booleano, array de cadenas o tabla en línea `{ K = "v" }`. */
+/** Simple TOML value: string "…" / '…', number, boolean, array of strings or inline table `{ K = "v" }`. */
 function tomlValue(src: string): { v: unknown; ok: boolean } {
   const s = src.trim();
   let i = 0;
@@ -482,7 +482,7 @@ function parseToml(text: string, r: PasteResult): boolean {
     if (eq <= 0) { r.unknown.push(line.trim()); continue; }
     const k = line.slice(0, eq).trim().replace(/^"(.*)"$/, '$1');
     let raw = line.slice(eq + 1).replace(/\s+#[^"']*$/, '');
-    // Arrays en varias líneas.
+    // Multi-line arrays.
     let depth = (raw.match(/\[/g) ?? []).length - (raw.match(/\]/g) ?? []).length;
     while (depth > 0 && li + 1 < lines.length) {
       const next = lines[++li].replace(/\s+#[^"']*$/, '');
@@ -520,18 +520,18 @@ function parseToml(text: string, r: PasteResult): boolean {
   return true;
 }
 
-// ---------- entrada ----------
+// ---------- entry point ----------
 
-/** Analiza lo pegado. Nunca lanza. */
+/** Parses what was pasted. Never throws. */
 export function parsePasted(text: string): PasteResult {
   const r: PasteResult = { source: null, drafts: [], unknown: [], warnings: [], scope: null };
-  // Fuera las vallas de Markdown (```json … ```): se pega tal cual del README.
+  // Markdown fences out (```json … ```): it's pasted straight from the README.
   const t = text.replace(/^[ \t]*```.*$/gm, '').trim();
   if (!t) return r;
   if (/^[{"]/.test(t) && parseJson(t, r)) return finish(r);
   if (parseToml(t, r)) return finish(r);
-  // Línea de comandos: unir continuaciones (\ ^ `), quitar el prompt ($, >, PS C:\…>) y quedarse con la primera
-  // orden reconocible; las líneas de texto del README que vengan antes se saltan.
+  // Command line: join continuations (\ ^ `), strip the prompt ($, >, PS C:\…>) and keep the first
+  // recognizable command; README text lines that come before it are skipped.
   const lines = t.replace(/(\\|\^|`)\r?\n/g, ' ').split(/\r?\n(?![ \t])/).map((l) => l.replace(/^\s*(PS [^>]*>|\$|>)\s*/, ''));
   for (const line of lines) {
     const tokens = shellSplit(line);
@@ -547,7 +547,7 @@ export function parsePasted(text: string): PasteResult {
     } else continue;
     return finish(r);
   }
-  // Un bloque JSON después de texto («Add this to your config: { … }»).
+  // A JSON block after text ("Add this to your config: { … }").
   const brace = t.search(/^[ \t]*\{/m);
   if (brace > 0 && parseJson(t.slice(brace).trim(), r)) return finish(r);
   r.unknown.push(t.length > 200 ? t.slice(0, 200) + '…' : t);
