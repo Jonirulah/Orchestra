@@ -10,7 +10,7 @@ export default {
   'settings.keys.listLabel': 'Keys in ~/.ssh',
   'settings.keys.listHint': 'Public keys found next to your private keys. Private key files are never read or shown.',
   'settings.keys.loading': 'Reading ~/.ssh…',
-  // HTML estático y de confianza (se pinta con {@html}): solo la etiqueta <code>.
+  // Static, trusted HTML (painted with {@html}): only the <code> tag.
   'settings.keys.empty': 'No <code>*.pub</code> keys found. Generate one below.',
   'settings.keys.noPrivateTag': 'no private file',
   'settings.keys.noPrivateTitle': 'The matching private key file is not in ~/.ssh',

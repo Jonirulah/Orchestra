@@ -6,7 +6,7 @@ import { CLAUDE_DARK, CLAUDE_LIGHT } from './claudedefaults.ts';
 import { THEMES, THEME_IDS, themeOf } from './themes.ts';
 
 const rgb = (s: string) => parseColor(s)!;
-// Lo que acepta Claude (kee() en su binario): #rrggbb, #rgb, rgb(r,g,b), ansi256(n) o ansi:<nombre>.
+// What Claude accepts (kee() in its binary): #rrggbb, #rgb, rgb(r,g,b), ansi256(n) or ansi:<name>.
 const VALID = /^#[0-9a-f]{6}$/;
 const hue = ([r, g, b]: [number, number, number]) => {
   const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
@@ -48,7 +48,7 @@ test('accents are readable on the terminal background (≥ 3:1) and text on its 
     const t = themeOf(id), o = claudeThemeFor(id, t).overrides, bg = rgb(t.background);
     for (const k of accents) assert.ok(contrast(rgb(o[k]), bg) >= 3, `${id}.${k} ${o[k]} on ${t.background}: ${contrast(rgb(o[k]), bg).toFixed(2)}`);
     for (const k of ['userMessageBackground', 'diffAdded', 'diffRemoved', 'bashMessageBackgroundColor', 'memoryBackgroundColor']) {
-      const min = Math.min(4.5, 0.8 * contrast(rgb(t.foreground), bg)) - 0.01; // Solarized: su propio texto solo da 4.75:1
+      const min = Math.min(4.5, 0.8 * contrast(rgb(t.foreground), bg)) - 0.01; // Solarized: its own text only gives 4.75:1
       assert.ok(contrast(rgb(o.text), rgb(o[k])) >= min, `${id}: text on ${k} ${o[k]}: ${contrast(rgb(o.text), rgb(o[k])).toFixed(2)}`);
     }
   }
@@ -76,7 +76,7 @@ test('shimmer keys follow their base color, lighter', () => {
 
 test('slugs are file and theme-id safe', () => {
   assert.equal(claudeThemeSlug('dracula'), 'orchestra-dracula');
-  assert.equal(claudeThemeSlug('Mi Tema Ñ!'), 'orchestra-mi-tema');
+  assert.equal(claudeThemeSlug('My Theme Ñ!'), 'orchestra-my-theme');
 });
 
 test('theme files: one per built-in and custom theme, plus the one that follows the terminal', () => {
@@ -93,7 +93,7 @@ test('theme files: one per built-in and custom theme, plus the one that follows 
   assert.deepEqual(follow.overrides, dracula.overrides);
   assert.equal(dracula.name, 'Orchestra · Dracula');
   assert.equal(JSON.parse(files.find((f) => f.slug === 'orchestra-orchestra')!.json).name, 'Orchestra Dark');
-  // Si el tema elegido ya no existe, sigue a Orchestra Dark (como el terminal).
+  // If the chosen theme no longer exists, it follows Orchestra Dark (like the terminal).
   const gone = JSON.parse(claudeThemeFiles([], 'custom:borrado', 'x').find((f) => f.slug === FOLLOW_SLUG)!.json);
   assert.deepEqual(gone.overrides, JSON.parse(files.find((f) => f.slug === 'orchestra-orchestra')!.json).overrides);
 });
