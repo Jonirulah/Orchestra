@@ -1,8 +1,8 @@
-//! Gestión de pseudo-terminales (ConPTY en Windows) con búfer de reconexión.
+//! Pseudo-terminal management (ConPTY on Windows) with a reconnect buffer.
 //!
-//! Cada `Session` es dueña de un proceso hijo y de su PTY. La salida se guarda en un
-//! anillo (2 MiB) para poder reenganchar la interfaz sin perder lo ya pintado
-//! (recarga de la webview, mover un panel de sitio, etc.).
+//! Each `Session` owns a child process and its PTY. The output is kept in a
+//! ring (2 MiB) so the UI can reattach without losing what was already drawn
+//! (webview reload, moving a pane elsewhere, etc.).
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -39,7 +39,7 @@ pub struct SpawnSpec {
     pub rows: u16,
 }
 
-/// Destino de la salida del terminal (en la app real, un `Channel` de Tauri).
+/// Destination of the terminal output (in the real app, a Tauri `Channel`).
 pub trait Sink: Send + Sync {
     fn data(&self, bytes: Vec<u8>);
 }
@@ -56,13 +56,13 @@ pub struct Session {
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     out: Mutex<Out>,
     exit: Mutex<Option<i32>>,
-    /// Lo han reemplazado por otro proceso con el mismo id (relanzar, cambiar de cuenta): su salida y su fin ya no
-    /// le importan a nadie. Sin esto, el fin del proceso viejo marcaba como «terminado» al nuevo.
+    /// It was replaced by another process with the same id (relaunch, account switch): nobody cares about its output
+    /// or its exit anymore. Without this, the old process's exit marked the new one as «finished».
     superseded: AtomicBool,
 }
 
 impl Session {
-    /// Marca esta sesión como reemplazada: deja de enviar salida y no avisará de su fin.
+    /// Marks this session as superseded: stops sending output and won't report its exit.
     pub fn supersede(&self) {
         self.superseded.store(true, Ordering::SeqCst);
         self.out.lock().sink = None;
@@ -82,8 +82,8 @@ impl Session {
         }
     }
 
-    /// Engancha un destino: primero recibe el histórico del anillo y después lo vivo.
-    /// Todo ocurre bajo el mismo cerrojo que `push_out`, así que no hay huecos ni duplicados.
+    /// Attaches a destination: it first receives the ring's history and then the live output.
+    /// Everything happens under the same lock as `push_out`, so there are no gaps or duplicates.
     pub fn attach(&self, sink: Arc<dyn Sink>) {
         let mut o = self.out.lock();
         if !o.buf.is_empty() {
@@ -96,7 +96,7 @@ impl Session {
         o.sink = Some(sink);
     }
 
-    /// Últimos `max_bytes` bytes del anillo (para el servidor MCP; solo lectura).
+    /// Last `max_bytes` bytes of the ring (for the MCP server; read-only).
     pub fn tail_bytes(&self, max_bytes: usize) -> Vec<u8> {
         let o = self.out.lock();
         let skip = o.buf.len().saturating_sub(max_bytes);
@@ -124,7 +124,7 @@ impl Session {
         }
     }
 
-    /// Mata el proceso y todo su árbol (el shell puede tener hijos: ssh, claude, ...).
+    /// Kills the process and its whole tree (the shell may have children: ssh, claude, ...).
     pub fn kill(&self) {
         #[cfg(windows)]
         if let (Some(pid), None) = (self.pid, *self.exit.lock()) {
@@ -142,9 +142,9 @@ impl Session {
     }
 }
 
-/// Variables con las que Claude Code marca «esto corre dentro de otra sesión mía» (transcripción apagada, socket de
-/// mensajes, id de sesión…). Lista cerrada a propósito: el resto de `CLAUDE_*` / `CLAUDE_CODE_*` es configuración
-/// del usuario (Bedrock, límites de salida, carpeta de la cuenta…) y se respeta.
+/// Variables Claude Code uses to mark «this runs inside another session of mine» (transcript off, messaging
+/// socket, session id…). Closed list on purpose: the rest of `CLAUDE_*` / `CLAUDE_CODE_*` is user
+/// configuration (Bedrock, output limits, account folder…) and is respected.
 pub(crate) fn is_session_marker(name: &str) -> bool {
     matches!(
         name.to_ascii_uppercase().as_str(),
@@ -163,7 +163,7 @@ pub fn spawn(
     spec: SpawnSpec,
     on_exit: Box<dyn Fn(String, i32) + Send + Sync>,
 ) -> Result<Arc<Session>, String> {
-    // En las pruebas no corre main(): ORCHESTRA_CONPTY=bundled hace que toda la batería use el ConPTY incluido.
+    // main() doesn't run in tests: ORCHESTRA_CONPTY=bundled makes the whole suite use the bundled ConPTY.
     #[cfg(test)]
     crate::conpty_bundle::test_hook();
     let pair = native_pty_system()
@@ -180,7 +180,7 @@ pub fn spawn(
     if let Some(cwd) = spec.cwd.as_ref().filter(|c| !c.is_empty()) {
         cmd.cwd(cwd);
     }
-    // Si Orchestra se abrió desde una sesión de Claude Code, no heredes sus marcas: cada panel es una sesión nueva.
+    // If Orchestra was opened from a Claude Code session, don't inherit its markers: each pane is a new session.
     for (k, _) in std::env::vars_os() {
         if k.to_str().is_some_and(is_session_marker) {
             cmd.env_remove(&k);
@@ -193,9 +193,9 @@ pub fn spawn(
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
-    // Si el panel trae el NOMBRE de un secreto de la bóveda, este exe hace de SSH_ASKPASS.
-    // (La interfaz solo manda el nombre; el valor nunca pasa por el entorno.)
-    // (Si la petición ya trae su SSH_ASKPASS, p. ej. las pruebas, se respeta.)
+    // If the pane carries the NAME of a vault secret, this exe acts as SSH_ASKPASS.
+    // (The UI only sends the name; the value never goes through the environment.)
+    // (If the request already brings its own SSH_ASKPASS, e.g. tests, it is respected.)
     if let Some(key) = spec
         .env
         .get(crate::vault::ENV_KEY)
@@ -234,7 +234,7 @@ pub fn spawn(
         superseded: AtomicBool::new(false),
     });
 
-    // Hilo lector: PTY -> anillo -> destino.
+    // Reader thread: PTY -> ring -> destination.
     {
         let s = session.clone();
         let mut reader = reader;
@@ -252,7 +252,7 @@ pub fn spawn(
             .map_err(|e| e.to_string())?;
     }
 
-    // Hilo vigía: espera al hijo, deja drenar la salida y cierra el ConPTY.
+    // Watcher thread: waits for the child, lets the output drain and closes the ConPTY.
     {
         let s = session.clone();
         let id = spec.id.clone();
@@ -265,7 +265,7 @@ pub fn spawn(
                 };
                 std::thread::sleep(Duration::from_millis(250));
                 *s.exit.lock() = Some(code);
-                s.master.lock().take(); // cierra el pseudo-consola: el lector termina
+                s.master.lock().take(); // closes the pseudo-console: the reader exits
                 if !s.superseded.load(Ordering::SeqCst) {
                     on_exit(id, code);
                 }
@@ -315,8 +315,8 @@ mod tests {
     }
 
 
-    /// Hace de terminal: espera la consulta de cursor de ConPTY (ESC[6n) y la contesta.
-    fn responder_cursor(s: &Session, sink: &Collect) {
+    /// Acts as a terminal: waits for ConPTY's cursor query (ESC[6n) and answers it.
+    fn answer_cursor(s: &Session, sink: &Collect) {
         for _ in 0..100 {
             if String::from_utf8_lossy(&sink.0.lock()).contains("[6n") {
                 s.write(b"[1;1R").unwrap();
@@ -339,8 +339,8 @@ mod tests {
     }
 
     #[test]
-    fn un_proceso_reemplazado_no_avisa_de_su_fin_pero_uno_normal_si() {
-        // Normal: matar un proceso largo sí avisa.
+    fn a_superseded_process_does_not_report_its_exit_but_a_normal_one_does() {
+        // Normal: killing a long process does report.
         let (tx, rx) = mpsc::channel();
         let normal = spawn(
             spec(&["/c", "ping -n 30 127.0.0.1 >nul"]),
@@ -351,13 +351,13 @@ mod tests {
         .unwrap();
         let sink = Arc::new(Collect(Mutex::new(vec![])));
         normal.attach(sink.clone());
-        responder_cursor(&normal, &sink);
+        answer_cursor(&normal, &sink);
         normal.kill();
-        assert!(rx.recv_timeout(Duration::from_secs(15)).is_ok(), "el fin de un proceso normal debe avisarse");
+        assert!(rx.recv_timeout(Duration::from_secs(15)).is_ok(), "a normal process's exit must be reported");
 
-        // Reemplazado: no avisa (si lo hiciera, la interfaz marcaría como terminado al proceso nuevo).
+        // Superseded: doesn't report (if it did, the UI would mark the new process as finished).
         let (tx2, rx2) = mpsc::channel();
-        let viejo = spawn(
+        let old = spawn(
             spec(&["/c", "ping -n 30 127.0.0.1 >nul"]),
             Box::new(move |_id, code| {
                 let _ = tx2.send(code);
@@ -365,33 +365,33 @@ mod tests {
         )
         .unwrap();
         let sink2 = Arc::new(Collect(Mutex::new(vec![])));
-        viejo.attach(sink2.clone());
-        responder_cursor(&viejo, &sink2);
-        viejo.supersede();
-        viejo.kill();
+        old.attach(sink2.clone());
+        answer_cursor(&old, &sink2);
+        old.supersede();
+        old.kill();
         std::thread::sleep(Duration::from_secs(3));
-        assert!(rx2.try_recv().is_err(), "un proceso reemplazado no debe avisar de su fin");
-        assert_eq!(viejo.exit_code().is_some(), true, "pero sí debe haberse cerrado de verdad");
+        assert!(rx2.try_recv().is_err(), "a superseded process must not report its exit");
+        assert_eq!(old.exit_code().is_some(), true, "but it must really have closed");
     }
 
     #[test]
-    fn solo_las_marcas_de_sesion_se_reconocen() {
+    fn only_session_markers_are_recognized() {
         for n in ["CLAUDECODE", "claudecode", "CLAUDE_PID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_MESSAGING_TOKEN"] {
             assert!(is_session_marker(n), "{n}");
         }
-        // Configuración del usuario: no se toca.
+        // User configuration: left alone.
         for n in ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "ANTHROPIC_API_KEY", "NO_COLOR", "PATH"] {
             assert!(!is_session_marker(n), "{n}");
         }
     }
 
     #[test]
-    fn un_panel_nuevo_no_hereda_las_marcas_de_otra_sesion() {
-        std::env::set_var("CLAUDE_CODE_CHILD_SESSION", "canario-marca");
-        std::env::set_var("ORCH_TEST_CONFIG_USUARIO", "canario-config");
+    fn a_new_pane_does_not_inherit_another_sessions_markers() {
+        std::env::set_var("CLAUDE_CODE_CHILD_SESSION", "canary-marker");
+        std::env::set_var("ORCH_TEST_USER_CONFIG", "canary-config");
         let (tx, rx) = mpsc::channel();
         let s = spawn(
-            spec(&["/c", "echo M[%CLAUDE_CODE_CHILD_SESSION%] C[%ORCH_TEST_CONFIG_USUARIO%]"]),
+            spec(&["/c", "echo M[%CLAUDE_CODE_CHILD_SESSION%] C[%ORCH_TEST_USER_CONFIG%]"]),
             Box::new(move |_id, code| {
                 let _ = tx.send(code);
             }),
@@ -399,19 +399,19 @@ mod tests {
         .unwrap();
         let sink = Arc::new(Collect(Mutex::new(vec![])));
         s.attach(sink.clone());
-        responder_cursor(&s, &sink);
-        rx.recv_timeout(Duration::from_secs(15)).expect("no salió");
+        answer_cursor(&s, &sink);
+        rx.recv_timeout(Duration::from_secs(15)).expect("did not exit");
         let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
-        // cmd imprime «%VAR%» tal cual cuando la variable no existe.
-        assert!(!out.contains("canario-marca"), "la marca se heredó: {out:?}");
-        assert!(out.contains("C[canario-config]"), "la configuración del usuario se perdió: {out:?}");
+        // cmd prints «%VAR%» verbatim when the variable doesn't exist.
+        assert!(!out.contains("canary-marker"), "the marker was inherited: {out:?}");
+        assert!(out.contains("C[canary-config]"), "the user's configuration was lost: {out:?}");
     }
 
     #[test]
-    fn eco_y_codigo_de_salida() {
+    fn echo_and_exit_code() {
         let (tx, rx) = mpsc::channel();
         let s = spawn(
-            spec(&["/c", "echo hola-orchestra & exit 3"]),
+            spec(&["/c", "echo hello-orchestra & exit 3"]),
             Box::new(move |_id, code| {
                 let _ = tx.send(code);
             }),
@@ -419,15 +419,15 @@ mod tests {
         .unwrap();
         let sink = Arc::new(Collect(Mutex::new(vec![])));
         s.attach(sink.clone());
-        responder_cursor(&s, &sink);
-        let code = rx.recv_timeout(Duration::from_secs(15)).expect("no salió");
+        answer_cursor(&s, &sink);
+        let code = rx.recv_timeout(Duration::from_secs(15)).expect("did not exit");
         assert_eq!(code, 3);
         let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
-        assert!(out.contains("hola-orchestra"), "salida: {out:?}");
+        assert!(out.contains("hello-orchestra"), "output: {out:?}");
     }
 
     #[test]
-    fn interactivo_y_reenganche() {
+    fn interactive_and_reattach() {
         let (tx, rx) = mpsc::channel();
         let s = spawn(
             spec(&[]),
@@ -436,24 +436,24 @@ mod tests {
             }),
         )
         .unwrap();
-        let primer = Arc::new(Collect(Mutex::new(vec![])));
-        s.attach(primer.clone());
-        responder_cursor(&s, &primer);
-        s.write(b"echo marca-uno\r").unwrap();
+        let first = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(first.clone());
+        answer_cursor(&s, &first);
+        s.write(b"echo marker-one\r").unwrap();
         std::thread::sleep(Duration::from_millis(1500));
-        // Reenganche tardío: debe recibir el histórico completo y luego lo vivo.
+        // Late reattach: must receive the full history and then the live output.
         let sink = Arc::new(Collect(Mutex::new(vec![])));
         s.attach(sink.clone());
-        s.write(b"echo marca-dos\rexit\r").unwrap();
+        s.write(b"echo marker-two\rexit\r").unwrap();
         let r = rx.recv_timeout(Duration::from_secs(15));
         let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
-        assert!(r.is_ok(), "no salió; salida: {out:?}");
-        assert!(out.contains("marca-uno"), "falta histórico: {out:?}");
-        assert!(out.contains("marca-dos"), "falta lo vivo: {out:?}");
+        assert!(r.is_ok(), "did not exit; output: {out:?}");
+        assert!(out.contains("marker-one"), "history missing: {out:?}");
+        assert!(out.contains("marker-two"), "live output missing: {out:?}");
     }
 
     #[test]
-    fn kill_mata_el_arbol() {
+    fn kill_kills_the_tree() {
         let (tx, rx) = mpsc::channel();
         let s = spawn(
             spec(&[]),
@@ -464,6 +464,6 @@ mod tests {
         .unwrap();
         std::thread::sleep(Duration::from_millis(500));
         s.kill();
-        rx.recv_timeout(Duration::from_secs(15)).expect("no murió");
+        rx.recv_timeout(Duration::from_secs(15)).expect("did not die");
     }
 }

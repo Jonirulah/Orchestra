@@ -1,18 +1,18 @@
-//! Cuentas de Codex, opencode y Antigravity (crear carpeta, detectar y saber si hay sesión).
+//! Codex, opencode and Antigravity accounts (create the folder, detect, and know whether there's a session).
 //!
-//! Qué se lee y qué no (ver docs/SECURITY.md): NUNCA se abre el fichero de credenciales de ningún proveedor ni el
-//! llavero. El estado de sesión sale de los comandos del propio proveedor, ejecutados con el entorno de esa cuenta
-//! (`codex login status`, `opencode auth list --format json`, `agy usage --json`); de su salida solo se conserva un veredicto
-//! (`signedIn` / `notSignedIn` / `unknown`) y, como mucho, el método (ChatGPT / clave API) o un recuento. El texto de
-//! la salida se descarta; no se registra ni se devuelve. De `agy usage --json` se guardan además, tras lista blanca, las
-//! barras de cuota (grupo, ventana, fracción restante y hora de reinicio).
+//! What is read and what isn't (see docs/SECURITY.md): NO provider's credentials file nor the OS credential store is EVER
+//! opened. The session state comes from the provider's own commands, run with that account's environment
+//! (`codex login status`, `opencode auth list --format json`, `agy usage --json`); of their output only a verdict is kept
+//! (`signedIn` / `notSignedIn` / `unknown`) and, at most, the method (ChatGPT / API key) or a count. The output
+//! text is discarded; it is neither logged nor returned. From `agy usage --json` the quota bars are also kept, after an
+//! allowlist (group, window, remaining fraction and reset time).
 //!
-//! Dónde se escribe: solo en carpetas NUEVAS de cuenta (`~/.codex-<x>`, `~/.opencode-<x>`, `~/.antigravity-<x>`), nunca en
-//! `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode`, `~/.gemini` ni `~/.claude*`.
+//! Where it writes: only in NEW account folders (`~/.codex-<x>`, `~/.opencode-<x>`, `~/.antigravity-<x>`), never in
+//! `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode`, `~/.gemini` or `~/.claude*`.
 //!
-//! Antigravity (`agy`): una cuenta propia = `USERPROFILE=<carpeta>` + `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` en el proceso de
-//! agy (la sesión va a `<carpeta>\.gemini\antigravity-cli\...` y no al llavero compartido). `HOME` se deja en la carpeta real
-//! del usuario (git, bash y ssh de Git for Windows la siguen viendo). La «Default» no lleva ninguna variable (llavero).
+//! Antigravity (`agy`): a separate account = `USERPROFILE=<folder>` + `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` in the agy
+//! process (the session goes to `<folder>\.gemini\antigravity-cli\...` and not to the shared credential store). `HOME` stays at the
+//! user's real folder (git, bash and Git for Windows' ssh still see it). The «Default» one carries no variable (credential store).
 
 use serde::Serialize;
 use std::ffi::OsStr;
@@ -27,12 +27,12 @@ mod tests;
 const CODEX_PREFIX: &str = ".codex-";
 const OPENCODE_PREFIX: &str = ".opencode-";
 const ANTIGRAVITY_PREFIX: &str = ".antigravity-";
-/// Variable de agy que guarda la sesión en un fichero de SU USERPROFILE en vez del llavero de Windows.
+/// agy variable that stores the session in a file under ITS USERPROFILE instead of the Windows Credential Manager.
 pub(crate) const AGY_FILE_TOKEN_ENV: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
-/// Línea que se escribe en el config.toml de una carpeta de Codex NUEVA: la sesión vive en esa carpeta
-/// (fichero) y no en el llavero compartido de Windows.
+/// Line written into the config.toml of a NEW Codex folder: the session lives in that folder
+/// (file) and not in the shared Windows Credential Manager.
 const CODEX_CONFIG_LINE: &str = "cli_auth_credentials_store = \"file\"\n";
-/// Tope de lo que se lee de la salida de un comando de estado.
+/// Cap on how much of a status command's output is read.
 const OUTPUT_CAP: u64 = 64 * 1024;
 
 fn home() -> Option<PathBuf> {
@@ -41,31 +41,31 @@ fn home() -> Option<PathBuf> {
         .map(Into::into)
 }
 
-// ---------- detección ----------
+// ---------- detection ----------
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderDetect {
     pub codex_installed: bool,
-    /// `~/.codex` si existe (candidata a «Default Codex»).
+    /// `~/.codex` if it exists (candidate for «Default Codex»).
     pub codex_dir: Option<String>,
     pub opencode_installed: bool,
-    /// `~/.local/share/opencode` si existe.
+    /// `~/.local/share/opencode` if it exists.
     pub opencode_dir: Option<String>,
     pub antigravity_installed: bool,
-    /// Ruta absoluta de `agy.exe` (PATH o `%LOCALAPPDATA%\agy\bin\agy.exe`): la usan el panel y el comando de estado.
+    /// Absolute path of `agy.exe` (PATH or `%LOCALAPPDATA%\agy\bin\agy.exe`): used by the pane and the status command.
     pub antigravity_exe: Option<String>,
-    /// `~/.gemini` si existe `~/.gemini/antigravity-cli` (candidata a «Default Antigravity», la del llavero).
+    /// `~/.gemini` if `~/.gemini/antigravity-cli` exists (candidate for «Default Antigravity», the credential-store one).
     pub antigravity_dir: Option<String>,
 }
 
-/// ¿Hay algún `<nombre>` (con alguna de las extensiones) en alguna carpeta de `path`?
+/// Is there any `<name>` (with any of the extensions) in any folder of `path`?
 pub(crate) fn on_path(path: Option<&OsStr>, names: &[&str]) -> bool {
     let Some(path) = path else { return false };
     std::env::split_paths(path).any(|d| names.iter().any(|n| d.join(n).is_file()))
 }
 
-/// `agy.exe`: primero el PATH, si no la instalación por usuario (`%LOCALAPPDATA%\agy\bin\agy.exe`).
+/// `agy.exe`: first the PATH, otherwise the per-user install (`%LOCALAPPDATA%\agy\bin\agy.exe`).
 pub(crate) fn agy_exe_in(path: Option<&OsStr>, local_app_data: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = path {
         if let Some(p) = std::env::split_paths(path).map(|d| d.join("agy.exe")).find(|p| p.is_file()) {
@@ -104,14 +104,14 @@ pub fn provider_detect() -> ProviderDetect {
     detect_in(home().as_deref(), std::env::var_os("PATH").as_deref(), lad.as_deref())
 }
 
-// ---------- carpetas de cuenta ----------
+// ---------- account folders ----------
 
 fn norm(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()
 }
 
-/// Carpeta de cuenta aceptable: ruta absoluta sin `..`, hija directa de `home` y con el prefijo del proveedor
-/// (`.codex-x` / `.opencode-x` / `.antigravity-x`, solo letras, cifras, `.`, `_` y `-`). La interfaz fabrica el nombre; aquí se vuelve a comprobar.
+/// Acceptable account folder: absolute path without `..`, direct child of `home` and with the provider prefix
+/// (`.codex-x` / `.opencode-x` / `.antigravity-x`, only letters, digits, `.`, `_` and `-`). The UI builds the name; it is re-checked here.
 pub(crate) fn valid_account_dir(provider: &str, dir: &str, home: &Path) -> Result<PathBuf, String> {
     let prefix = match provider {
         "codex" => CODEX_PREFIX,
@@ -144,11 +144,11 @@ pub struct ProviderPrepared {
     pub wrote_config: bool,
 }
 
-/// Crea la carpeta de una cuenta nueva.
-/// - codex: si la carpeta era nueva o estaba vacía y no tiene `config.toml`, lo crea con `cli_auth_credentials_store = "file"`.
-///   Si ya tenía contenido no se toca nada.
-/// - opencode: crea `data/` y `state/` (XDG_DATA_HOME / XDG_STATE_HOME de esa cuenta).
-/// - antigravity: solo la carpeta (agy crea su `.gemini\` dentro al iniciar sesión). Nada de uniones ni enlaces dentro.
+/// Creates a new account's folder.
+/// - codex: if the folder was new or empty and has no `config.toml`, creates it with `cli_auth_credentials_store = "file"`.
+///   If it already had content, nothing is touched.
+/// - opencode: creates `data/` and `state/` (that account's XDG_DATA_HOME / XDG_STATE_HOME).
+/// - antigravity: only the folder (agy creates its `.gemini\` inside when signing in). No junctions or links inside.
 pub(crate) fn prepare_in(provider: &str, dir: &str, home: &Path) -> Result<ProviderPrepared, String> {
     let p = valid_account_dir(provider, dir, home)?;
     let existed = p.exists();
@@ -175,9 +175,9 @@ pub fn provider_prepare(provider: String, dir: String) -> Result<ProviderPrepare
     prepare_in(&provider, &dir, &home)
 }
 
-// ---------- estado de sesión ----------
+// ---------- session state ----------
 
-/// Veredicto de sesión. Nunca lleva texto de la salida del proveedor.
+/// Session verdict. Never carries text from the provider's output.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderStatus {
@@ -186,10 +186,10 @@ pub struct ProviderStatus {
     /// Codex: "chatgpt" | "apikey" | "other"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<&'static str>,
-    /// opencode: nº de integraciones con sesión.
+    /// opencode: number of integrations with a session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
-    /// Antigravity: barras de cuota de `agy usage --json` (lista blanca; ver `parse_agy_usage`).
+    /// Antigravity: quota bars from `agy usage --json` (allowlist; see `parse_agy_usage`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub buckets: Option<Vec<AgyBucket>>,
 }
@@ -200,24 +200,24 @@ impl ProviderStatus {
     }
 }
 
-/// Una barra de cuota de Antigravity. Solo estos campos salen del JSON de agy.
+/// An Antigravity quota bar. Only these fields come out of agy's JSON.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgyBucket {
-    /// Nombre del grupo («Gemini Models», «Claude and GPT models»), saneado y con tope.
+    /// Group name («Gemini Models», «Claude and GPT models»), sanitized and capped.
     pub group: String,
     /// "5h" | "weekly"
     pub window: &'static str,
     /// 0..=1
     pub remaining: f64,
-    /// Reinicio en segundos Unix; 0 = sin ventana (agy da 1970-01-01 si no hay uso).
+    /// Reset in Unix seconds; 0 = no window (agy gives 1970-01-01 if there's no usage).
     pub resets_at: i64,
 }
 
-/// Como mucho tantas barras por cuenta (2 grupos × 5 h / semanal hoy).
+/// At most this many bars per account (2 groups × 5 h / weekly today).
 const MAX_AGY_BUCKETS: usize = 8;
 
-/// Segundos Unix de una fecha RFC 3339 en UTC o con desfase (`2026-12-13T02:05:42Z`, `...42.5+01:00`). `None` si no lo es.
+/// Unix seconds of an RFC 3339 date in UTC or with an offset (`2026-12-13T02:05:42Z`, `...42.5+01:00`). `None` if it isn't one.
 pub(crate) fn rfc3339_secs(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 20 || b.len() > 40 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') || b[13] != b':' || b[16] != b':' {
@@ -250,7 +250,7 @@ pub(crate) fn rfc3339_secs(s: &str) -> Option<i64> {
         }
         _ => return None,
     };
-    // Días desde 1970-01-01 (algoritmo de Howard Hinnant, calendario gregoriano proléptico).
+    // Days since 1970-01-01 (Howard Hinnant's algorithm, proleptic Gregorian calendar).
     let (yy, mm) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
     let era = yy.div_euclid(400);
     let yoe = yy - era * 400;
@@ -260,7 +260,7 @@ pub(crate) fn rfc3339_secs(s: &str) -> Option<i64> {
     Some(days * 86_400 + h * 3600 + mi * 60 + se - off)
 }
 
-/// Nombre de grupo apto para enseñar: solo letras/cifras ASCII, espacio y `-._+/&`, máx. 40 caracteres.
+/// Group name fit for display: only ASCII letters/digits, space and `-._+/&`, max. 40 characters.
 fn clean_group(s: &str) -> Option<String> {
     let t: String = s
         .chars()
@@ -271,11 +271,11 @@ fn clean_group(s: &str) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// `agy usage --json` (stdout + stderr juntos, como los da `run_capture`).
-/// - Sin sesión agy escribe texto: `Error: Please sign in to view account usage…` -> `notSignedIn`.
-/// - Con sesión: `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":..,"buckets":[..]}]}}}` -> `signedIn`
-///   con las barras (lista blanca: grupo, ventana 5h/weekly, remaining_fraction, reset_time). Otros campos se ignoran.
-/// - Otro `status`, JSON sin esa forma o basura -> `unknown`. El código de salida no decide.
+/// `agy usage --json` (stdout + stderr together, as `run_capture` returns them).
+/// - Without a session agy writes text: `Error: Please sign in to view account usage…` -> `notSignedIn`.
+/// - With a session: `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":..,"buckets":[..]}]}}}` -> `signedIn`
+///   with the bars (allowlist: group, 5h/weekly window, remaining_fraction, reset_time). Other fields are ignored.
+/// - Another `status`, JSON without that shape, or garbage -> `unknown`. The exit code doesn't decide.
 pub(crate) fn parse_agy_usage(text: &str) -> ProviderStatus {
     let low = text.to_lowercase();
     let signin = low.contains("please sign in");
@@ -331,8 +331,8 @@ pub(crate) fn parse_codex_status(exit_ok: bool, text: &str) -> ProviderStatus {
     ProviderStatus::new("unknown")
 }
 
-/// `opencode auth list --format json`: `[]` sin sesión; una lista con elementos = hay sesión (solo se cuenta).
-/// Sin JSON, el aviso «No authenticated integrations» también vale como «sin sesión».
+/// `opencode auth list --format json`: `[]` without a session; a list with items = there is a session (only counted).
+/// Without JSON, the «No authenticated integrations» notice also counts as «no session».
 pub(crate) fn parse_opencode_list(exit_ok: bool, text: &str) -> ProviderStatus {
     if !exit_ok {
         return ProviderStatus::new("unknown");
@@ -354,8 +354,8 @@ pub(crate) fn parse_opencode_list(exit_ok: bool, text: &str) -> ProviderStatus {
     ProviderStatus::new("unknown")
 }
 
-/// Ejecuta un comando (por `cmd /C`, para encontrar también los `.cmd` de npm) con tope de tiempo y de salida.
-/// Devuelve (salió con éxito, stdout+stderr) o `None` si no arrancó o pasó el tiempo (el árbol del hijo se mata).
+/// Runs a command (via `cmd /C`, so npm's `.cmd` files are found too) with a time and output cap.
+/// Returns (exited successfully, stdout+stderr) or `None` if it didn't start or timed out (the child's tree is killed).
 pub(crate) fn run_capture(
     program: &str,
     args: &[&str],
@@ -365,7 +365,7 @@ pub(crate) fn run_capture(
     run_capture_env(program, args, env, &[], timeout)
 }
 
-/// Como `run_capture`, pero antes quita del entorno heredado las variables de `remove`.
+/// Like `run_capture`, but first removes the variables in `remove` from the inherited environment.
 pub(crate) fn run_capture_env(
     program: &str,
     args: &[&str],
@@ -378,7 +378,7 @@ pub(crate) fn run_capture_env(
     run_command(cmd, env, remove, timeout)
 }
 
-/// Ejecuta un `.exe` directamente (sin `cmd /C`: la ruta absoluta de agy puede llevar espacios).
+/// Runs an `.exe` directly (without `cmd /C`: agy's absolute path may contain spaces).
 pub(crate) fn run_capture_exe(
     exe: &Path,
     args: &[&str],
@@ -410,7 +410,7 @@ fn run_command(mut cmd: Command, env: &[(String, String)], remove: &[String], ti
             let mut buf = Vec::new();
             if let Some(mut r) = r {
                 let _ = (&mut r).take(OUTPUT_CAP).read_to_end(&mut buf);
-                // El resto se descarta leyendo (si no, un hijo muy hablador se queda bloqueado con la tubería llena).
+                // The rest is drained and discarded (otherwise a very chatty child blocks with the pipe full).
                 let _ = std::io::copy(&mut r, &mut std::io::sink());
             }
             buf
@@ -437,7 +437,7 @@ fn run_command(mut cmd: Command, env: &[(String, String)], remove: &[String], ti
     Some((status.success(), text))
 }
 
-/// Mata el árbol de un proceso que arrancamos nosotros (el `cmd` de `run_capture` y su hijo).
+/// Kills the tree of a process we started (the `cmd` of `run_capture` and its child).
 fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {
@@ -453,7 +453,7 @@ fn kill_tree(pid: u32) {
     let _ = pid;
 }
 
-/// Entorno y argumentos del comando de estado de una cuenta (el mismo entorno que usará su panel).
+/// Environment and arguments of an account's status command (the same environment its pane will use).
 pub(crate) fn status_command(
     provider: &str,
     dir: &str,
@@ -475,7 +475,7 @@ pub(crate) fn status_command(
                 let p = valid_account_dir("opencode", dir, home)?;
                 env.push(("XDG_DATA_HOME".to_string(), p.join("data").to_string_lossy().into_owned()));
                 env.push(("XDG_STATE_HOME".to_string(), p.join("state").to_string_lossy().into_owned()));
-                // Servidor privado: sin esto, opencode v2 habla con el servicio compartido y no respeta la carpeta.
+                // Private server: without this, opencode v2 talks to the shared service and ignores the folder.
                 args.push("--standalone");
             }
             Ok(("opencode", args, env))
@@ -484,8 +484,8 @@ pub(crate) fn status_command(
     }
 }
 
-/// Entorno de agy para una carpeta de cuenta (`None` = la «Default»: ninguna variable, sesión en el llavero).
-/// `HOME` va siempre explícito a la carpeta real: agy (Go) solo mira USERPROFILE, y lo que lance (git, bash) sigue en casa.
+/// agy environment for an account folder (`None` = the «Default»: no variable, session in the credential store).
+/// `HOME` always goes explicitly to the real folder: agy (Go) only looks at USERPROFILE, and what it launches (git, bash) stays at home.
 pub(crate) fn agy_env(account_dir: Option<&Path>, home: &Path) -> Vec<(String, String)> {
     match account_dir {
         None => Vec::new(),
@@ -500,8 +500,8 @@ pub(crate) fn agy_env(account_dir: Option<&Path>, home: &Path) -> Vec<(String, S
 pub(crate) const AGY_USAGE_ARGS: [&str; 2] = ["usage", "--json"];
 const AGY_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// `agy usage --json` con el entorno de una carpeta (o de la Default). No gasta cuota ni abre credenciales: es agy quien
-/// lee su propia sesión. En la Default se quita del entorno heredado la variable de fichero (por si Orchestra la tuviera).
+/// `agy usage --json` with a folder's environment (or the Default's). It spends no quota and opens no credentials: agy
+/// itself reads its own session. For the Default, the file variable is removed from the inherited environment (in case Orchestra had it).
 pub(crate) fn agy_status_with(exe: &Path, account_dir: Option<&Path>, home: &Path) -> ProviderStatus {
     let env = agy_env(account_dir, home);
     let remove = if account_dir.is_none() { vec![AGY_FILE_TOKEN_ENV.to_string()] } else { Vec::new() };

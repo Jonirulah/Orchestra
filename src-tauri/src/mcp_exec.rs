@@ -1,9 +1,9 @@
-//! Ejecución de un comando remoto para la herramienta MCP `run_command` (ver mcp.rs).
+//! Running a remote command for the MCP tool `run_command` (see mcp.rs).
 //!
-//! Un proceso `ssh` por llamada, sin terminal, sin shell local (argumentos en array), con la misma política que las
-//! métricas del servidor (`remote_metrics::base_args`): `StrictHostKeyChecking=yes` siempre, secreto solo por askpass de
-//! la bóveda (el entorno lleva el NOMBRE de la entrada, nunca el secreto). La salida se corta a un tope por flujo y el
-//! proceso se mata al vencer el plazo.
+//! One `ssh` process per call, no terminal, no local shell (arguments as an array), with the same policy as the
+//! server metrics (`remote_metrics::base_args`): always `StrictHostKeyChecking=yes`, secret only via the vault's
+//! askpass (the environment carries the entry NAME, never the secret). Output is capped per stream and the
+//! process is killed when the deadline expires.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 use crate::mcp::{CommandRunner, RunOutput, RunRequest};
 use crate::remote_metrics::{base_args, build_env};
 
-/// Tope de bytes que se conservan por flujo (stdout y stderr).
+/// Max bytes kept per stream (stdout and stderr).
 pub const MAX_STREAM: usize = 64 * 1024;
 
-/// Lee un flujo entero pero solo conserva los primeros `cap` bytes (el resto se descarta para no bloquear al hijo).
+/// Reads a whole stream but keeps only the first `cap` bytes (the rest is discarded so the child doesn't block).
 fn drain(mut r: impl Read + Send + 'static, cap: usize) -> std::thread::JoinHandle<(Vec<u8>, bool)> {
     std::thread::spawn(move || {
         let mut keep: Vec<u8> = Vec::new();
@@ -40,12 +40,12 @@ fn drain(mut r: impl Read + Send + 'static, cap: usize) -> std::thread::JoinHand
     })
 }
 
-/// Lanza `cmd` (ya construido), espera hasta `timeout` y devuelve lo recogido. Al vencer, mata el proceso.
+/// Launches `cmd` (already built), waits up to `timeout` and returns what was collected. On expiry, kills the process.
 pub fn run_process(cmd: Command, timeout: Duration, cap: usize) -> RunOutput {
     run_process_stdin(cmd, Stdio::null(), timeout, cap)
 }
 
-/// Igual que `run_process`, pero con la entrada estándar que se le dé (p. ej. un archivo que se sube por ssh).
+/// Same as `run_process`, but with the given standard input (e.g. a file uploaded over ssh).
 pub fn run_process_stdin(mut cmd: Command, stdin: Stdio, timeout: Duration, cap: usize) -> RunOutput {
     cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -93,7 +93,7 @@ pub fn run_process_stdin(mut cmd: Command, stdin: Stdio, timeout: Duration, cap:
     }
 }
 
-/// Lanzador real: `ssh` con los argumentos validados y el comando del agente como UN solo argumento.
+/// Real launcher: `ssh` with the validated arguments and the agent's command as ONE single argument.
 pub struct SshRunner;
 
 impl SshRunner {
@@ -152,9 +152,9 @@ mod tests {
     fn timeout_kills_the_process() {
         let t = Instant::now();
         let o = run_process(sh(if cfg!(windows) { "Start-Sleep -Seconds 60" } else { "sleep 60" }), Duration::from_millis(800), 1024);
-        assert!(o.timed_out, "debe marcar el vencimiento");
+        assert!(o.timed_out, "must flag the timeout");
         assert!(o.exit_code.is_none());
-        assert!(t.elapsed() < Duration::from_secs(20), "no esperó al proceso: {:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(20), "did not wait for the process: {:?}", t.elapsed());
     }
 
     #[test]
@@ -186,12 +186,12 @@ mod tests {
         let c = SshRunner::command_for(&req);
         let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.contains(&"StrictHostKeyChecking=yes".to_string()));
-        assert_eq!(args.last().unwrap(), "echo 'a b'; ls -l", "el comando va como un único argumento final");
+        assert_eq!(args.last().unwrap(), "echo 'a b'; ls -l", "the command goes as a single final argument");
         let dash = args.iter().position(|a| a == "--").unwrap();
         assert_eq!(args[dash + 1], "deploy@h.example.com");
         assert_eq!(args.len(), dash + 3);
         assert!(!args.iter().any(|a| a == "sh" || a == "-s"));
-        // El entorno solo lleva el NOMBRE de la entrada de la bóveda.
+        // The environment only carries the NAME of the vault entry.
         let envs: Vec<(String, String)> = c.get_envs().filter_map(|(k, v)| v.map(|v| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))).collect();
         assert!(envs.iter().any(|(k, v)| k == "ORCHESTRA_ASKPASS_KEY" && v == "host:h1:password"));
     }

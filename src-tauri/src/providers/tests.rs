@@ -1,7 +1,7 @@
 use super::*;
 use std::time::Instant;
 
-/// Carpeta temporal propia de cada prueba (se borra al final con `cleanup`).
+/// Each test's own temporary folder (deleted at the end with `cleanup`).
 fn tmp(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("orch-prov-unit-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -24,9 +24,9 @@ fn codex_status_parsing() {
     let s = parse_codex_status(true, "Logged in somehow");
     assert_eq!((s.status, s.method), ("signedIn", Some("other")));
     assert_eq!(parse_codex_status(false, "Not logged in\n").status, "notSignedIn");
-    // Un error de configuración no es «sin sesión»: es «no sé».
+    // A configuration error is not «no session»: it's «don't know».
     assert_eq!(parse_codex_status(false, "Error loading configuration: ...").status, "unknown");
-    // Exit 0 con texto desconocido tampoco se da por válido.
+    // Exit 0 with unknown text isn't taken as valid either.
     assert_eq!(parse_codex_status(true, "something else").status, "unknown");
     assert_eq!(parse_codex_status(true, "").status, "unknown");
 }
@@ -39,13 +39,13 @@ fn opencode_list_parsing() {
     assert_eq!((s.status, s.count), ("signedIn", Some(2)));
     assert_eq!(parse_opencode_list(true, "No authenticated integrations\n").status, "notSignedIn");
     assert_eq!(parse_opencode_list(false, "[{\"id\":1}]").status, "unknown", "exit != 0 = unknown");
-    assert_eq!(parse_opencode_list(true, "{\"a\":1}").status, "unknown", "no es una lista");
+    assert_eq!(parse_opencode_list(true, "{\"a\":1}").status, "unknown", "not a list");
     assert_eq!(parse_opencode_list(true, "garbage").status, "unknown");
 }
 
 #[test]
 fn the_verdict_never_carries_text() {
-    // Aunque la salida traiga algo que parezca una clave, el veredicto serializado solo tiene estos campos.
+    // Even if the output carries something that looks like a key, the serialized verdict only has these fields.
     let secret = "sk-proj-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     let s = parse_codex_status(true, &format!("Logged in using an API key - {secret}"));
     let j = serde_json::to_string(&s).unwrap();
@@ -57,7 +57,7 @@ fn the_verdict_never_carries_text() {
     assert_eq!(j, "{\"status\":\"signedIn\",\"count\":1}");
 }
 
-// ---------- carpetas ----------
+// ---------- folders ----------
 
 #[test]
 fn account_dir_validation() {
@@ -65,7 +65,7 @@ fn account_dir_validation() {
     let ok = |prov: &str, name: &str| valid_account_dir(prov, home.join(name).to_str().unwrap(), &home);
     assert!(ok("codex", ".codex-work").is_ok());
     assert!(ok("opencode", ".opencode-work.2_b").is_ok());
-    // Prefijo equivocado, el de siempre, vacío, o de otro proveedor.
+    // Wrong prefix, the usual one, empty, or from another provider.
     assert!(ok("codex", ".codex").is_err());
     assert!(ok("codex", ".codex-").is_err());
     assert!(ok("codex", ".opencode-work").is_err());
@@ -73,8 +73,8 @@ fn account_dir_validation() {
     assert!(ok("codex", ".claude-work").is_err());
     assert!(ok("codex", ".codex-a b").is_err());
     assert!(ok("codex", ".codex-a&b").is_err());
-    assert!(ok("claude", ".claude-x").is_err(), "proveedor no soportado aquí");
-    // Fuera de la carpeta de usuario, relativa, con `..`.
+    assert!(ok("claude", ".claude-x").is_err(), "provider not supported here");
+    // Outside the user folder, relative, with `..`.
     let other = tmp("other-v");
     assert!(valid_account_dir("codex", other.join(".codex-x").to_str().unwrap(), &home).is_err());
     assert!(valid_account_dir("codex", ".codex-x", &home).is_err());
@@ -94,13 +94,13 @@ fn codex_prepare_writes_config_only_into_a_new_or_empty_folder() {
     assert_eq!(r, ProviderPrepared { created: true, wrote_config: true });
     assert_eq!(std::fs::read_to_string(new.join("config.toml")).unwrap(), "cli_auth_credentials_store = \"file\"\n");
 
-    // Vacía y ya existente: también se escribe.
+    // Empty and already existing: it is written too.
     let empty = home.join(".codex-empty");
     std::fs::create_dir_all(&empty).unwrap();
     let r = prepare_in("codex", empty.to_str().unwrap(), &home).unwrap();
     assert_eq!(r, ProviderPrepared { created: false, wrote_config: true });
 
-    // Con contenido: no se toca NADA (ni se crea config.toml).
+    // With content: NOTHING is touched (config.toml isn't created either).
     let used = home.join(".codex-used");
     std::fs::create_dir_all(&used).unwrap();
     std::fs::write(used.join("history.jsonl"), "x").unwrap();
@@ -108,14 +108,14 @@ fn codex_prepare_writes_config_only_into_a_new_or_empty_folder() {
     assert_eq!(r, ProviderPrepared { created: false, wrote_config: false });
     assert!(!used.join("config.toml").exists());
 
-    // Con config.toml propio: se respeta.
+    // With its own config.toml: it is respected.
     let own = home.join(".codex-own");
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join("config.toml"), "model = \"x\"\n").unwrap();
     prepare_in("codex", own.to_str().unwrap(), &home).unwrap();
     assert_eq!(std::fs::read_to_string(own.join("config.toml")).unwrap(), "model = \"x\"\n");
 
-    // Rechaza carpetas que no son de cuenta y no crea nada fuera.
+    // Rejects folders that aren't account folders and creates nothing outside.
     assert!(prepare_in("codex", home.join(".codex").to_str().unwrap(), &home).is_err());
     assert!(!home.join(".codex").exists());
     cleanup(&home);
@@ -132,7 +132,7 @@ fn opencode_prepare_makes_data_and_state() {
     cleanup(&home);
 }
 
-// ---------- detección ----------
+// ---------- detection ----------
 
 #[test]
 fn detection_uses_only_existence() {
@@ -153,7 +153,7 @@ fn detection_uses_only_existence() {
     cleanup(&bin);
 }
 
-// ---------- entorno por proveedor y ejecución ----------
+// ---------- per-provider environment and execution ----------
 
 #[test]
 fn status_command_env_per_provider() {
@@ -162,7 +162,7 @@ fn status_command_env_per_provider() {
     let (p, a, env) = status_command("codex", c.to_str().unwrap(), false, &home).unwrap();
     assert_eq!((p, a), ("codex", vec!["login", "status"]));
     assert_eq!(env, vec![("CODEX_HOME".to_string(), c.to_string_lossy().into_owned())]);
-    // La Default no lleva variable ni valida la ruta.
+    // The Default carries no variable and doesn't validate the path.
     let (_, _, env) = status_command("codex", "", true, &home).unwrap();
     assert!(env.is_empty());
 
@@ -174,7 +174,7 @@ fn status_command_env_per_provider() {
     assert_eq!(keys, ["XDG_DATA_HOME", "XDG_STATE_HOME"]);
     assert!(env[0].1.ends_with("data") && env[1].1.ends_with("state"));
     let (_, a, env) = status_command("opencode", "", true, &home).unwrap();
-    assert!(env.is_empty() && !a.contains(&"--standalone"), "la Default usa el servicio de siempre");
+    assert!(env.is_empty() && !a.contains(&"--standalone"), "the Default uses the usual service");
     assert!(status_command("opencode", "C:\\Windows", false, &home).is_err());
     cleanup(&home);
 }
@@ -186,8 +186,8 @@ fn run_capture_passes_env_and_enforces_the_timeout() {
 
     let t0 = Instant::now();
     let r = run_capture("ping", &["-n", "20", "127.0.0.1"], &[], Duration::from_millis(400));
-    assert!(r.is_none(), "debe vencer el tiempo");
-    assert!(t0.elapsed() < Duration::from_secs(5), "tardó {:?}", t0.elapsed());
+    assert!(r.is_none(), "must time out");
+    assert!(t0.elapsed() < Duration::from_secs(5), "took {:?}", t0.elapsed());
 }
 
 #[test]
@@ -196,13 +196,13 @@ fn run_capture_caps_the_output() {
     let f = d.join("big.txt");
     std::fs::write(&f, "a".repeat(300 * 1024)).unwrap();
     let (_, text) = run_capture("type", &[f.to_str().unwrap()], &[], Duration::from_secs(10)).unwrap();
-    assert!(text.len() <= (OUTPUT_CAP as usize) + 8, "len {}", text.len()); // stderr vacío
+    assert!(text.len() <= (OUTPUT_CAP as usize) + 8, "len {}", text.len()); // empty stderr
     assert!(text.len() > 1000);
     cleanup(&d);
 }
 
-/// Un `codex.cmd` y un `opencode.cmd` falsos en el PATH del hijo, para recorrer `check_status` entero:
-/// solo dicen «con sesión» si ven el entorno que esa cuenta debe llevar.
+/// A fake `codex.cmd` and `opencode.cmd` in the child's PATH, to walk through all of `check_status`:
+/// they only say «signed in» if they see the environment that account must carry.
 #[test]
 fn check_status_end_to_end_with_fake_binaries() {
     let home = tmp("home-f");
@@ -225,7 +225,7 @@ fn check_status_end_to_end_with_fake_binaries() {
     env.push(("ORCH_EXPECT_HOME".into(), acc.to_string_lossy().into_owned()));
     let (ok, text) = run_capture(prog, &args, &env, Duration::from_secs(10)).unwrap();
     assert_eq!(parse_codex_status(ok, &text).status, "signedIn", "{text:?}");
-    // Otra carpeta = otra sesión: el mismo binario falso contesta «no».
+    // Another folder = another session: the same fake binary answers «no».
     env.retain(|(k, _)| k != "CODEX_HOME");
     env.push(("CODEX_HOME".into(), home.join(".codex-other").to_string_lossy().into_owned()));
     let (ok, text) = run_capture(prog, &args, &env, Duration::from_secs(10)).unwrap();
@@ -237,7 +237,7 @@ fn check_status_end_to_end_with_fake_binaries() {
     let (ok, text) = run_capture(prog, &args, &env, Duration::from_secs(10)).unwrap();
     let s = parse_opencode_list(ok, &text);
     assert_eq!((s.status, s.count), ("signedIn", Some(1)), "{text:?}");
-    // Sin --standalone (cuenta Default) el falso contesta lista vacía: demuestra que el flag viaja.
+    // Without --standalone (Default account) the fake answers an empty list: proves the flag gets through.
     let (prog, args, mut env) = status_command("opencode", "", true, &home).unwrap();
     env.push(("PATH".into(), path));
     let (ok, text) = run_capture(prog, &args, &env, Duration::from_secs(10)).unwrap();
@@ -246,28 +246,28 @@ fn check_status_end_to_end_with_fake_binaries() {
     cleanup(&bin);
 }
 
-// ---------- el módulo no lee secretos ----------
+// ---------- the module doesn't read secrets ----------
 
 #[test]
 fn the_module_never_touches_credential_files() {
-    // Todo el fichero salvo la declaración `mod tests;` (las pruebas viven en otro fichero).
+    // The whole file except the `mod tests;` declaration (the tests live in another file).
     let src = include_str!("../providers.rs");
     let prod = src.replace("#[cfg(test)]
 mod tests;", "").replace("#[cfg(test)]
 mod tests;", "");
     assert!(prod.len() > 5000, "the scan must cover the whole production code");
     for bad in ["auth.json", "oauth-token", "read_to_string", "File::open", "println!", "eprintln!", "dbg!", "keyring"] {
-        assert!(!prod.contains(bad), "providers.rs no debe contener `{bad}`");
+        assert!(!prod.contains(bad), "providers.rs must not contain `{bad}`");
     }
-    // Nada de escribir en carpetas reales de los proveedores: las únicas rutas escritas salen de `valid_account_dir`.
+    // No writing into the providers' real folders: the only written paths come from `valid_account_dir`.
     for bad in ["\".config\"", "\".claude\"", "\".local\"/", "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR"] {
-        assert!(!prod.contains(bad), "providers.rs no debe tocar `{bad}`");
+        assert!(!prod.contains(bad), "providers.rs must not touch `{bad}`");
     }
 }
 
 // ---------- Antigravity (agy) ----------
 
-/// JSON real de `agy usage --json` (forma medida con agy 1.5.25; cifras de ejemplo).
+/// Real JSON from `agy usage --json` (shape measured with agy 1.5.25; example figures).
 const AGY_4: &str = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
  {"name":"Gemini Models","buckets":[
   {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.75,"reset_time":"2026-12-13T02:05:42Z"},
@@ -285,10 +285,10 @@ fn agy_usage_with_four_buckets() {
     assert_eq!((b[0].group.as_str(), b[0].window, b[0].remaining), ("Gemini Models", "weekly", 0.75));
     assert_eq!(b[0].resets_at, 1_797_127_542); // 2026-12-13T02:05:42Z
     assert_eq!((b[1].window, b[1].remaining), ("5h", 0.0));
-    assert_eq!((b[2].group.as_str(), b[2].resets_at), ("Claude and GPT models", 0), "1970 = sin ventana");
-    assert_eq!(b[3].resets_at, rfc3339_secs("2026-12-06T19:30:00Z").unwrap(), "el desfase +01:00 se aplica");
+    assert_eq!((b[2].group.as_str(), b[2].resets_at), ("Claude and GPT models", 0), "1970 = no window");
+    assert_eq!(b[3].resets_at, rfc3339_secs("2026-12-06T19:30:00Z").unwrap(), "the +01:00 offset is applied");
     let json = serde_json::to_string(&b).unwrap();
-    assert!(!json.contains("SECRET") && !json.contains("gemini-5h"), "solo campos de la lista blanca: {json}");
+    assert!(!json.contains("SECRET") && !json.contains("gemini-5h"), "only allowlisted fields: {json}");
 }
 
 #[test]
@@ -296,14 +296,14 @@ fn agy_usage_with_one_bucket_and_odd_values() {
     let one = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-13T02:05:42Z"}]}]}}}"#;
     let s = parse_agy_usage(one);
     assert_eq!((s.status, s.buckets.as_ref().map(Vec::len)), ("signedIn", Some(1)));
-    // Ventanas desconocidas, fracción fuera de rango o ausente: se descarta / se recorta.
+    // Unknown windows, fraction out of range or missing: dropped / clamped.
     let odd = r#"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"G<script>","buckets":[
       {"window":"monthly","remaining_fraction":0.5},{"window":"5h","remaining_fraction":7},{"window":"weekly"},
-      {"window":"weekly","remaining_fraction":-1,"reset_time":"mañana"}]}]}}}"#;
+      {"window":"weekly","remaining_fraction":-1,"reset_time":"tomorrow"}]}]}}}"#;
     let b = parse_agy_usage(odd).buckets.unwrap();
     assert_eq!(b.len(), 2);
     assert_eq!((b[0].group.as_str(), b[0].remaining, b[1].remaining, b[1].resets_at), ("Gscript", 1.0, 0.0, 0));
-    // Sesión iniciada sin barras: signedIn con lista vacía.
+    // Signed in without bars: signedIn with an empty list.
     let none = r#"{"status":"SUCCESS","command":{"data":{"groups":[]}}}"#;
     assert_eq!(parse_agy_usage(none).buckets, Some(vec![]));
 }
@@ -316,7 +316,7 @@ fn agy_usage_not_signed_in_and_garbage() {
     assert_eq!(parse_agy_usage("garbage {not json}").status, "unknown");
     assert_eq!(parse_agy_usage(r#"{"status":"ERROR","message":"boom"}"#).status, "unknown");
     assert_eq!(parse_agy_usage(r#"{"status":"SUCCESS","command":{}}"#).status, "unknown");
-    // stdout con JSON + stderr con avisos (run_capture los junta): el JSON manda.
+    // stdout with JSON + stderr with warnings (run_capture merges them): the JSON wins.
     assert_eq!(parse_agy_usage(&format!("{AGY_4}\nwarning: something\n")).status, "signedIn");
 }
 
@@ -342,15 +342,15 @@ fn antigravity_dirs_and_env() {
     assert!(ok(".codex-work").is_err());
     assert!(valid_account_dir("codex", home.join(".antigravity-x").to_str().unwrap(), &home).is_err());
     assert!(valid_account_dir("antigravity", home.join("sub").join(".antigravity-x").to_str().unwrap(), &home).is_err());
-    assert!(check_status("antigravity", "C:\\Windows", false, &home).is_err(), "carpeta fuera de casa = error, sin ejecutar nada");
+    assert!(check_status("antigravity", "C:\\Windows", false, &home).is_err(), "folder outside home = error, nothing run");
 
-    // prepare: solo la carpeta, sin subcarpetas ni config.
+    // prepare: only the folder, no subfolders or config.
     let d = home.join(".antigravity-work");
     let r = prepare_in("antigravity", d.to_str().unwrap(), &home).unwrap();
     assert_eq!(r, ProviderPrepared { created: true, wrote_config: false });
     assert!(d.is_dir() && std::fs::read_dir(&d).unwrap().next().is_none());
 
-    // Entorno: USERPROFILE = carpeta, HOME = casa real, almacenamiento en fichero. La Default no lleva nada.
+    // Environment: USERPROFILE = folder, HOME = real home, file storage. The Default carries nothing.
     let env = agy_env(Some(&d), &home);
     let get = |k: &str| env.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone());
     assert_eq!(get("USERPROFILE"), Some(d.to_string_lossy().into_owned()));
@@ -368,15 +368,15 @@ fn antigravity_detection() {
     let path = std::env::join_paths([bin.as_path()]).unwrap();
     let d = detect_in(Some(&home), Some(&path), Some(&lad));
     assert!(!d.antigravity_installed && d.antigravity_exe.is_none() && d.antigravity_dir.is_none());
-    // Instalación por usuario (%LOCALAPPDATA%\agy\bin\agy.exe) sin PATH.
+    // Per-user install (%LOCALAPPDATA%\agy\bin\agy.exe) without PATH.
     std::fs::create_dir_all(lad.join("agy").join("bin")).unwrap();
     std::fs::write(lad.join("agy").join("bin").join("agy.exe"), "").unwrap();
     let d = detect_in(Some(&home), Some(&path), Some(&lad));
     assert!(d.antigravity_installed && d.antigravity_exe.as_deref().unwrap().ends_with("agy.exe"));
-    // El PATH gana.
+    // The PATH wins.
     std::fs::write(bin.join("agy.exe"), "").unwrap();
     assert_eq!(agy_exe_in(Some(&path), Some(&lad)), Some(bin.join("agy.exe")));
-    // ~/.gemini solo cuenta si tiene antigravity-cli (Gemini CLI a secas usa ~/.gemini también).
+    // ~/.gemini only counts if it has antigravity-cli (plain Gemini CLI uses ~/.gemini too).
     std::fs::create_dir_all(home.join(".gemini")).unwrap();
     assert!(detect_in(Some(&home), Some(&path), Some(&lad)).antigravity_dir.is_none());
     std::fs::create_dir_all(home.join(".gemini").join("antigravity-cli")).unwrap();
@@ -387,7 +387,7 @@ fn antigravity_detection() {
     cleanup(&lad);
 }
 
-/// El entorno de la cuenta llega al proceso y `remove` quita lo heredado (se prueba con cmd.exe en lugar de agy).
+/// The account environment reaches the process and `remove` strips what was inherited (tested with cmd.exe instead of agy).
 #[test]
 fn agy_env_reaches_the_process() {
     let home = tmp("home-agye");
@@ -397,17 +397,17 @@ fn agy_env_reaches_the_process() {
     let (_, text) = run_capture_exe(&cmd, &["/C", "echo", "%USERPROFILE%;%HOME%;%AGY_CLI_FORCE_FILE_TOKEN_STORAGE%"], &env, &[], Duration::from_secs(10)).unwrap();
     assert!(text.contains(&format!("{};{};1", d.display(), home.display())), "{text:?}");
     let (_, text) = run_capture_exe(&cmd, &["/C", "echo", "[%USERNAME%]"], &[], &["USERNAME".to_string()], Duration::from_secs(10)).unwrap();
-    assert!(text.contains("[%USERNAME%]"), "remove quita la variable heredada: {text:?}");
+    assert!(text.contains("[%USERNAME%]"), "remove strips the inherited variable: {text:?}");
     cleanup(&home);
 }
 
-/// Contra agy REAL (sin GUI, no gasta cuota). Se lanza a mano:
-/// `ORCH_AGY_SIGNED=<carpeta con sesión> cargo test --bin orchestra agy_real -- --ignored --nocapture`
-/// Comprueba: carpeta con sesión -> signedIn con barras; carpeta nueva vacía -> notSignedIn; Default (llavero) -> signedIn.
+/// Against REAL agy (no GUI, spends no quota). Run by hand:
+/// `ORCH_AGY_SIGNED=<folder with a session> cargo test --bin orchestra agy_real -- --ignored --nocapture`
+/// Checks: folder with a session -> signedIn with bars; new empty folder -> notSignedIn; Default (credential store) -> signedIn.
 #[test]
 #[ignore]
 fn agy_real() {
-    let exe = agy_exe().expect("agy.exe no encontrado");
+    let exe = agy_exe().expect("agy.exe not found");
     let home = home().unwrap();
     let show = |tag: &str, s: &ProviderStatus| {
         let bars: Vec<String> = s.buckets.iter().flatten().map(|b| format!("{}/{} rem={} reset={}", b.group, b.window, b.remaining, b.resets_at)).collect();
@@ -415,12 +415,12 @@ fn agy_real() {
     };
     if let Some(dir) = std::env::var_os("ORCH_AGY_SIGNED") {
         let s = agy_status_with(&exe, Some(Path::new(&dir)), &home);
-        show("cuenta", &s);
+        show("account", &s);
         assert_eq!(s.status, "signedIn");
     }
     let empty = tmp("agy-empty");
     let s = agy_status_with(&exe, Some(&empty), &home);
-    show("vacia", &s);
+    show("empty", &s);
     assert_eq!(s.status, "notSignedIn");
     cleanup(&empty);
     let s = agy_status_with(&exe, None, &home);
@@ -428,8 +428,8 @@ fn agy_real() {
     assert_eq!(s.status, "signedIn");
 }
 
-/// HERRAMIENTA (prueba e2e): entorno de un proceso vivo (p. ej. el agy de un panel). Solo nombres de la lista; no imprime
-/// nada más. `ORCH_ENV_PID=<pid> cargo test --bin orchestra env_of_pid -- --ignored --nocapture`
+/// TOOL (e2e test): environment of a live process (e.g. a pane's agy). Only names from the list; prints
+/// nothing else. `ORCH_ENV_PID=<pid> cargo test --bin orchestra env_of_pid -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn env_of_pid() {
@@ -438,7 +438,7 @@ fn env_of_pid() {
     let mut sys = System::new();
     let kind = ProcessRefreshKind::nothing().with_environ(UpdateKind::Always);
     sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from(pid)]), true, kind);
-    let p = sys.process(Pid::from(pid)).expect("no existe el proceso");
+    let p = sys.process(Pid::from(pid)).expect("the process doesn't exist");
     for kv in p.environ() {
         let kv = kv.to_string_lossy();
         let key = kv.split('=').next().unwrap_or("").to_ascii_uppercase();

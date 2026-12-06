@@ -1,4 +1,4 @@
-//! Detección de los shells instalados (PowerShell, cmd, Git Bash, WSL...).
+//! Detection of installed shells (PowerShell, cmd, Git Bash, WSL...).
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -41,7 +41,7 @@ fn wsl_distros() -> Vec<String> {
     if !out.status.success() {
         return vec![];
     }
-    // `wsl -l` escribe en UTF-16LE.
+    // `wsl -l` writes UTF-16LE.
     let units: Vec<u16> = out
         .stdout
         .chunks_exact(2)
