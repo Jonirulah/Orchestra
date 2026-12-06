@@ -133,7 +133,7 @@ test('sshHostKeyPolicy: default is the secure one; junk falls back; valid values
   for (const bad of ['yes', 'no', '', 'default', 1, null, true, {}, ['accept-new']]) {
     assert.equal(clampSettings({ sshHostKeyPolicy: bad }).sshHostKeyPolicy, 'confirm', String(bad));
   }
-  // Ajustes guardados por una versión sin el campo.
+  // Settings saved by a version without the field.
   const { sshHostKeyPolicy: _drop, ...old } = DEFAULTS;
   assert.equal(clampSettings(old).sshHostKeyPolicy, 'confirm');
 });
@@ -143,7 +143,7 @@ test('sshHostKeyPolicy: Reset section (SSH keys) restores it and touches nothing
   const r = resetSection(cur, 'sshkeys');
   assert.equal(r.sshHostKeyPolicy, 'confirm');
   assert.equal(r.fontSize, 20);
-  assert.ok(SECTION_KEYS.sshkeys.includes('sshHostKeyPolicy' as never)); // la sección SSH ahora también lleva la reconexión y la latencia (test más abajo)
+  assert.ok(SECTION_KEYS.sshkeys.includes('sshHostKeyPolicy' as never)); // the SSH section now also carries reconnection and latency (test further down)
   const imp = parseImport('{"sshHostKeyPolicy":"accept-new"}', DEFAULTS);
   assert.ok(imp.ok && imp.settings.sshHostKeyPolicy === 'accept-new');
   const bad = parseImport('{"sshHostKeyPolicy":"never"}', DEFAULTS);
@@ -261,18 +261,18 @@ test('usage query can never be switched on by importing settings JSON (it needs 
     assert.ok(!r.applied.includes('usageQuery'));
     assert.ok(r.ignored.includes('usageQuery'));
   }
-  // solo ese campo: no hay nada que aplicar
+  // only that field: there's nothing to apply
   assert.equal(parseImport('{"usageQuery":true}', cur).ok, false);
-  // y si ya estaba encendida, importar otra cosa no la apaga
+  // and if it was already on, importing something else doesn't turn it off
   const on = clampSettings({ usageQuery: true });
   const r2 = parseImport('{"fontSize":14}', on);
   assert.ok(r2.ok && r2.settings.usageQuery === true);
 });
 
-// ---------- SSH: reconexión automática e insignia de latencia ----------
+// ---------- SSH: automatic reconnection and latency badge ----------
 
 const NUM_RANGES: Record<string, [number, number, number]> = {
-  // clave: [mín, máx, por defecto]
+  // key: [min, max, default]
   sshReconnectMaxAttempts: [0, 50, 8],
   sshReconnectFirstDelaySec: [1, 60, 2],
   sshReconnectFactor: [1, 4, 2],
@@ -298,7 +298,7 @@ test('ssh connection settings: documented defaults', () => {
 
 test('ssh connection settings: every number is clamped to its range, junk falls back to the default, old states load with defaults', () => {
   for (const [k, [lo, hi, def]] of Object.entries(NUM_RANGES)) {
-    const get = (v: unknown) => (clampSettings({ [k]: v, ...(k === 'latencyBadMs' ? { latencyWarnMs: 1 } : {}) }) as unknown as Record<string, number>)[k]; // warn=1 para que la corrección warn<bad no se mezcle
+    const get = (v: unknown) => (clampSettings({ [k]: v, ...(k === 'latencyBadMs' ? { latencyWarnMs: 1 } : {}) }) as unknown as Record<string, number>)[k]; // warn=1 so the warn<bad correction doesn't get mixed in
     assert.equal(get(lo), lo, `${k} min`);
     assert.equal(get(hi), hi, `${k} max`);
     assert.equal(get(lo - 1000), lo, `${k} below`);
@@ -336,7 +336,7 @@ test('latency thresholds: bad is always above warn (corrected, never the other w
   assert.deepEqual([s.latencyWarnMs, s.latencyBadMs], [2000, 2001]);
   s = c(5000, 5000);
   assert.deepEqual([s.latencyWarnMs, s.latencyBadMs], [2000, 5000], 'warn is clamped to 2000 first, bad then fits');
-  // y es estable: volver a validar no cambia nada
+  // and it's stable: validating again changes nothing
   for (const x of [c(300, 200), c(100, 100), c(2000, 2)]) assert.deepEqual(clampSettings(x), x);
 });
 
@@ -363,7 +363,7 @@ test('ssh connection settings can be imported (and are validated on the way in)'
   }
 });
 
-// ---------- catálogo de temas: forma y legibilidad ----------
+// ---------- theme catalog: shape and readability ----------
 const lum = (hex: string): number => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -374,12 +374,12 @@ const contrast = (a: string, b: string): number => {
 };
 
 test('every built-in theme has valid colours, a unique id and label', () => {
-  assert.ok(THEME_IDS.length >= 20, `solo ${THEME_IDS.length} temas`);
+  assert.ok(THEME_IDS.length >= 20, `only ${THEME_IDS.length} themes`);
   const labels = new Set<string>();
   for (const id of THEME_IDS) {
     const { label, theme } = THEMES[id] as { label: string; theme: Record<string, string> };
     assert.match(id, /^[a-z0-9]+$/, `id raro: ${id}`);
-    assert.ok(label.length > 0 && !labels.has(label), `etiqueta repetida o vacía: ${id}`);
+    assert.ok(label.length > 0 && !labels.has(label), `repeated or empty label: ${id}`);
     labels.add(label);
     for (const k of ['background', 'foreground', 'cursor', 'cursorAccent', 'black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite']) {
       assert.match(theme[k], /^#[0-9a-f]{6}$/i, `${id}.${k} = ${theme[k]}`);
@@ -393,12 +393,12 @@ test('the text of every built-in theme is readable on its background (WCAG ≥ 4
     const t = THEMES[id].theme as Record<string, string>;
     const c = contrast(t.foreground, t.background);
     assert.ok(c >= (id === 'highcontrast' ? 15 : 4.5), `${id}: foreground/background ${c.toFixed(2)}`);
-    // El cursor tiene que verse sobre el fondo.
+    // The cursor has to be visible on the background.
     assert.ok(contrast(t.cursor, t.background) >= 2.5, `${id}: cursor ${contrast(t.cursor, t.background).toFixed(2)}`);
   }
 });
 
-test('ficha de agente: encendida por defecto y retardo acotado a 300-2000 ms', () => {
+test('agent card: on by default and delay clamped to 300-2000 ms', () => {
   assert.equal(DEFAULTS.agentCard, true);
   assert.equal(DEFAULTS.agentCardDelayMs, 600);
   assert.equal(clampSettings({ agentCardDelayMs: 50 }).agentCardDelayMs, 300);
@@ -427,7 +427,7 @@ test('claudeMdColors: hex #rrggbb (lowercased) or null per slot; anything else f
     { h1: null, bold: null, italic: null });
   assert.deepEqual(clampSettings({ claudeMdColors: 'nope' }).claudeMdColors, { h1: null, bold: null, italic: null });
   assert.deepEqual(clampSettings({ claudeMdColors: ['#ff0000'] }).claudeMdColors, { h1: null, bold: null, italic: null });
-  // Sección Terminal (restablecer) e importar.
+  // Terminal section (reset) and import.
   assert.ok((SECTION_KEYS.terminal as readonly string[]).includes('claudeMdColors'));
   const cur = clampSettings({ claudeMdColors: { h1: '#123456', bold: null, italic: null } });
   assert.deepEqual(resetSection(cur, 'terminal').claudeMdColors, { h1: null, bold: null, italic: null });

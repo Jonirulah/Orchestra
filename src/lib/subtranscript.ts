@@ -1,5 +1,5 @@
-// Visor de solo lectura de un subagente: reductor puro que junta los eventos que llegan del backend + ayudas de formato.
-// Todo lo que viene del transcript se trata como TEXTO (nunca HTML ni markdown); aquí no se interpreta nada.
+// Read-only viewer of a subagent: pure reducer that merges the events coming from the backend + formatting helpers.
+// Everything that comes from the transcript is treated as TEXT (never HTML or markdown); nothing is interpreted here.
 import type { SubChunk, SubEvent } from './backend.ts';
 
 export const MAX_EVENTS = 500;
@@ -8,17 +8,17 @@ export const RESULT_PREVIEW = 400;
 export interface Row extends SubEvent { key: number }
 export interface SubState {
   rows: Row[];
-  /** Desplazamiento en bytes que se devolvió en la última respuesta (null = aún no se ha cargado nada). */
+  /** Byte offset returned in the last response (null = nothing loaded yet). */
   offset: number | null;
   done: boolean;
-  /** Eventos antiguos descartados por el tope de memoria. */
+  /** Old events dropped by the memory cap. */
   dropped: number;
   seq: number;
 }
 
 export const emptyState = (): SubState => ({ rows: [], offset: null, done: false, dropped: 0, seq: 0 });
 
-/** Junta una respuesta: añade al final (máx. `max` en memoria). Si el desplazamiento retrocede (el fichero se rehízo), empieza de cero. */
+/** Merges a response: appends at the end (max `max` in memory). If the offset goes back (the file was rewritten), it starts from scratch. */
 export function mergeChunk(st: SubState, chunk: SubChunk, max = MAX_EVENTS): SubState {
   const reset = st.offset != null && chunk.nextOffset < st.offset;
   let rows = reset ? [] : st.rows;
@@ -38,11 +38,11 @@ export interface Item {
   tool?: string;
   summary?: string;
   ts?: string;
-  /** Resultado emparejado con la llamada (solo en `tool`). */
+  /** Result paired with the call (only in `tool`). */
   result?: { text: string; error: boolean };
 }
 
-/** Empareja cada resultado con su llamada (por id). Un resultado huérfano (su llamada ya se descartó) sale suelto. */
+/** Pairs each result with its call (by id). An orphan result (its call was already dropped) shows on its own. */
 export function buildItems(rows: Row[]): Item[] {
   const byId = new Map<string, Item>();
   const out: Item[] = [];
@@ -62,13 +62,13 @@ export function buildItems(rows: Row[]): Item[] {
   return out;
 }
 
-/** Primeros `n` caracteres de un resultado (colapsado) y si hay más. */
+/** First `n` characters of a result (collapsed) and whether there's more. */
 export function preview(text: string, n = RESULT_PREVIEW): { head: string; more: boolean } {
   const chars = Array.from(text);
   return chars.length > n ? { head: chars.slice(0, n).join(''), more: true } : { head: text, more: false };
 }
 
-/** Hora local HH:MM:SS de una fecha ISO ('' si no es válida). */
+/** Local time HH:MM:SS of an ISO date ('' if invalid). */
 export function fmtTime(ts?: string | null): string {
   if (!ts) return '';
   const d = new Date(ts);
@@ -77,12 +77,12 @@ export function fmtTime(ts?: string | null): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-/** ¿Está el scroll pegado al final (con un margen)? Si no, el usuario subió y no se le arrastra. */
+/** Is the scroll stuck to the bottom (with a margin)? If not, the user scrolled up and isn't dragged along. */
 export function atBottom(scrollTop: number, clientHeight: number, scrollHeight: number, slack = 24): boolean {
   return scrollHeight - (scrollTop + clientHeight) <= slack;
 }
 
-/** Cuánto esperar entre consultas: nada si el visor está cerrado o la ventana oculta; más lento cuando el subagente ya acabó. */
+/** How long to wait between queries: none if the viewer is closed or the window hidden; slower once the subagent has finished. */
 export function pollDelay(open: boolean, visible: boolean, done: boolean): number | null {
   if (!open || !visible) return null;
   return done ? 5000 : 1500;

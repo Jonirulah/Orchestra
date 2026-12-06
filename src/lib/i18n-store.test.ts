@@ -1,4 +1,4 @@
-// Textos de store.*, policy.*, model.* y dialogs.account.*: español distinto del inglés y comportamiento por idioma.
+// Texts of store.*, policy.*, model.* and dialogs.account.*: Spanish different from English and behaviour per language.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setLocale } from './i18n.ts';
@@ -12,10 +12,10 @@ import { parseImport, DEFAULTS } from './settings.ts';
 afterEach(() => setLocale('en'));
 
 const MINE = /^(store|policy|model|dialogs\.account)\./;
-// Iguales en los dos idiomas a propósito (nombres propios, símbolos o palabra idéntica).
+// The same in both languages on purpose (proper names, symbols or identical word).
 const SAME = new Set([
-  'policy.manualLabel',          // «Manual» se escribe igual
-  'store.toast.accountPicked',   // «Claude · {name} — {reason}»: solo nombres y datos
+  'policy.manualLabel',          // "Manual" is spelled the same
+  'store.toast.accountPicked',   // "Claude · {name} — {reason}": only names and data
 ]);
 
 test('store/policy/model/dialogs.account: Spanish differs from English (except the listed ones)', () => {
@@ -31,7 +31,7 @@ test('policy labels and hints: English by default, Spanish after setLocale, POLI
   assert.equal(POLICIES[1].label, 'Round-robin');
   assert.equal(policyHint('most-free'), 'The one that has used the least quota');
   setLocale('es');
-  assert.equal(POLICIES[1].label, 'Por turnos');       // getters: se resuelve al leer
+  assert.equal(POLICIES[1].label, 'Por turnos');       // getters: resolved when read
   assert.equal(policyLabel('reset-soonest'), 'Reinicio más próximo');
   assert.equal(policyHint('manual'), 'Eliges la cuenta en cada terminal');
 });
@@ -57,7 +57,7 @@ test('pickAccount reasons follow the language', () => {
 
 test('policy: durations, weekdays and window tooltips are localized', () => {
   const NOW = 1_000_000;
-  const d = new Date(2026, 0, 1, 14, 5); // jueves
+  const d = new Date(2026, 0, 1, 14, 5); // Thursday
   assert.equal(fmtWhen(d.getTime() / 1000), 'Thu 14:05');
   assert.equal(fmtDuration(0), 'now');
   assert.equal(windowView({ used: 3, resetsAt: NOW - 1 }, NOW)!.left, 'reset');
@@ -77,7 +77,7 @@ test('model: presets, default names and host-key messages', () => {
   assert.equal(displayName('Main'), 'Main');
   assert.equal(displayName('Workspace 3'), 'Workspace 3');
   assert.equal(displayName('Mi proyecto'), 'Mi proyecto');
-  assert.equal(hostKeyBlockedMsg('jump'), HOSTKEY_JUMP_MSG);   // el inglés del diccionario = constante de referencia
+  assert.equal(hostKeyBlockedMsg('jump'), HOSTKEY_JUMP_MSG);   // the dictionary's English = reference constant
   assert.equal(hostKeyBlockedMsg('alias'), HOSTKEY_ALIAS_MSG);
   setLocale('es');
   assert.equal(p('2x1').label, '2 × 1 (dos columnas)');
