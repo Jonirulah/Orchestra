@@ -16,8 +16,8 @@
   import SubagentDrawer from './components/SubagentDrawer.svelte';
   import FilesDrawer from './components/FilesDrawer.svelte';
   import PortForwards from './components/PortForwards.svelte';
-  import ConsumoView from './components/ConsumoView.svelte';
-  import ConsumoSession from './components/ConsumoSession.svelte';
+  import ConsumptionView from './components/ConsumptionView.svelte';
+  import ConsumptionSession from './components/ConsumptionSession.svelte';
 
   onMount(() => { void app.init(); });
 
@@ -41,7 +41,7 @@
 {#if app.ready}
   <!-- Changing the language remounts the whole UI (the xterms live outside, in terminals.ts, and PaneView detaches/reattaches them). -->
   {#key app.settings.language}
-  <div class="shell" class:drawer={!!(app.consumoPane || app.consumoPath)} style:grid-template-columns={app.settings.sidebarOpen && !app.mcpFold ? `${app.settings.sidebarWidth}px 5px 1fr` : '1fr'}>
+  <div class="shell" class:drawer={!!(app.consumptionPane || app.consumptionPath)} style:grid-template-columns={app.settings.sidebarOpen && !app.mcpFold ? `${app.settings.sidebarWidth}px 5px 1fr` : '1fr'}>
     {#if app.settings.sidebarOpen && !app.mcpFold}
       <Sidebar />
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -52,7 +52,7 @@
       <div class="area">
         {#key app.activeId}<Grid />{/key}
         <!-- MCP and Usage are layers over the same area: only one opens at a time (TopBar closes the other). -->
-        {#if app.mcpOpen}<McpView />{:else if app.consumoOpen}<ConsumoView />{/if}
+        {#if app.mcpOpen}<McpView />{:else if app.consumptionOpen}<ConsumptionView />{/if}
       </div>
     </main>
     {#if app.settings.statusBar}<StatusBar />{/if}
@@ -67,7 +67,7 @@
   <SubagentDrawer />
   <FilesDrawer />
   <PortForwards />
-  <ConsumoSession />
+  <ConsumptionSession />
   {#if app.toastMsg}<div class="toast">{app.toastMsg}</div>{/if}
   {/key}
 {:else}
@@ -78,10 +78,10 @@
   .shell { display: grid; height: 100%; grid-template-rows: minmax(0, 1fr) auto; }
   /* Session usage drawer open: the panes area shrinks instead of being covered (the header of the
      terminal being watched stays whole). Below 1200 px the drawer goes back on top (otherwise the terminal would be left at ~100 px). */
-  :global(:root) { --consumo-drawer: min(560px, 100vw); }
+  :global(:root) { --consumption-drawer: min(560px, 100vw); }
   @media (min-width: 1200px) {
-    :global(:root) { --consumo-drawer: clamp(380px, 40vw, 560px); }
-    .shell.drawer { padding-right: var(--consumo-drawer); }
+    :global(:root) { --consumption-drawer: clamp(380px, 40vw, 560px); }
+    .shell.drawer { padding-right: var(--consumption-drawer); }
   }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
   .area { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }

@@ -5,7 +5,7 @@ import {
   resizeTracks, neighbor, sshArgs, emptyHost, parseQuickConnect, equalTracks,
   normalizeHost, sshSpec, sshInstallKeySpec, activeSecretKey, hostSecretKey, exportHosts,
   hostFromSshConfig, newConfigEntries,
-  effectiveHostKeyPolicy, hostKeyAction, hostKeyViaJump, HOSTKEY_JUMP_MSG,
+  effectiveHostKeyPolicy, hostKeyAction, hostKeyViaJump, HOSTKEY_JUMP_MSG, slug, accountDir,
 } from './model.ts';
 import type { Pane, Workspace } from './model.ts';
 
@@ -293,4 +293,10 @@ test('fingerprint: ProxyJump detected and exact message', () => {
     HOSTKEY_JUMP_MSG,
     "This host is reached through a jump host, so its key can't be checked in advance. Set this host to 'Trust on first use' in its settings, or connect once without a saved password.",
   );
+});
+
+test('slug: folder name for new accounts (accents removed, English fallback)', () => {
+  assert.equal(slug('Mí Cuenta 2'), 'mi-cuenta-2');
+  assert.equal(slug('  ¡¿!!  '), 'account');
+  assert.equal(accountDir('claude', 'C:\\Users\\ana', '***'), 'C:\\Users\\ana\\.claude-account');
 });

@@ -100,12 +100,12 @@
   <span class="grow"></span>
 
   <UpdateChip />
-  <button class="btn" class:on={app.mcpOpen} aria-pressed={app.mcpOpen} title={t('mcp.view.openTitle')} onclick={() => { app.mcpOpen = !app.mcpOpen; if (app.mcpOpen) app.consumoOpen = false; }}>
+  <button class="btn" class:on={app.mcpOpen} aria-pressed={app.mcpOpen} title={t('mcp.view.openTitle')} onclick={() => { app.mcpOpen = !app.mcpOpen; if (app.mcpOpen) app.consumptionOpen = false; }}>
     <Icon name="layers" /> {t('mcp.view.title')}
   </button>
 
-  <button class="btn" class:on={app.consumoOpen} aria-pressed={app.consumoOpen} title={t('consumo.openTitle')} onclick={() => { app.consumoOpen = !app.consumoOpen; if (app.consumoOpen) app.mcpOpen = false; }}>
-    <Icon name="bars" /> {t('consumo.title')}
+  <button class="btn" class:on={app.consumptionOpen} aria-pressed={app.consumptionOpen} title={t('consumption.openTitle')} onclick={() => { app.consumptionOpen = !app.consumptionOpen; if (app.consumptionOpen) app.mcpOpen = false; }}>
+    <Icon name="bars" /> {t('consumption.title')}
   </button>
 
   <div class="picker-wrap">

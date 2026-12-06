@@ -40,7 +40,7 @@ import updater from './updater.ts';
 import attention from './attention.ts';
 import files from './files.ts';
 import ports from './ports.ts';
-import consumo from './consumo.ts';
+import consumption from './consumption.ts';
 import addons from './addons.ts';
 
 export const es: Record<Key, string> = {
@@ -84,6 +84,6 @@ export const es: Record<Key, string> = {
   ...attention,
   ...files,
   ...ports,
-  ...consumo,
+  ...consumption,
   ...addons,
 };

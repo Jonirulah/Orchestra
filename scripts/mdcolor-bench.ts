@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { MdColorizer, mdPalette } from '../src/lib/mdcolor.ts';
 import { themeOf } from '../src/lib/themes.ts';
 
-const raw = readFileSync(new URL('../docs/dev-notes/fixtures_claude/claude-2.1.322-orchestra-terminal.bin', import.meta.url));
+const raw = readFileSync(new URL('../src/lib/fixtures/claude/claude-2.1.322-orchestra-terminal.bin', import.meta.url));
 const reps = Math.ceil((10 * 1024 * 1024) / raw.length);
 const big = new Uint8Array(raw.length * reps);
 for (let i = 0; i < reps; i++) big.set(raw, i * raw.length);

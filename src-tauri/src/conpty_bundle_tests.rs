@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// Role of the relaunched process: "bundled", "system" or "child" (the program running INSIDE the PTY).
-const ROLE_VAR: &str = "ORCHESTRA_CONPTY_INTERNO";
+const ROLE_VAR: &str = "ORCHESTRA_CONPTY_INNER";
 
 // ---------- pure ----------
 
@@ -427,8 +427,8 @@ fn child_mouse() {
         assert_ne!(SetConsoleMode(conout.as_raw_handle() as _, out_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING), 0, "output mode");
     }
     // For the in-app smoke test: leaves a trace in a file and waits longer for the click (which is real there).
-    let log = std::env::var_os("ORCHESTRA_CONPTY_HIJO_LOG").map(PathBuf::from);
-    let wait = std::env::var("ORCHESTRA_CONPTY_HIJO_ESPERA").ok().and_then(|v| v.parse().ok()).unwrap_or(6u64);
+    let log = std::env::var_os("ORCHESTRA_CONPTY_CHILD_LOG").map(PathBuf::from);
+    let wait = std::env::var("ORCHESTRA_CONPTY_CHILD_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(6u64);
     let note = |line: String| {
         if let Some(p) = &log {
             let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
