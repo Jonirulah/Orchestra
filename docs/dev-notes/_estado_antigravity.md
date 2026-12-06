@@ -36,7 +36,7 @@ Brief: E:\_cache\briefs\antigravity.md. Build: CARGO_TARGET_DIR=E:\_cache\orches
     agy real (sysinfo, test #[ignore] env_of_pid): USERPROFILE/HOME reales, sin AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
   - Medido: con USERPROFILE cambiado al exe, WebView2 NO abre el puerto CDP; con la ventana oculta (SW_HIDE) los terminales no arrancan.
 - Docs: CHANGELOG [Unreleased], README/README.es (línea «sin publicar»), docs/SECURITY.md (sección Antigravity). Sin bump.
-- Exe: E:\Orchestra-release\dev\Orchestra-dev-antigravity.exe (release, custom-protocol, de 48eeeb6).
+- Exe: E:\Orchestra-release\dev\Orchestra-dev-antigravity.exe (release, custom-protocol, de b4d9e43).
 
 ## Incidente e2e (2026-12-06 07:40:58)
 - La 1.ª e2e `fake` corrió con el USERPROFILE real y estado nuevo: detectó las ~/.claude* y syncClaudeThemeOff DEVOLVIÓ el tema
@@ -44,7 +44,7 @@ Brief: E:\_cache\briefs\antigravity.md. Build: CARGO_TARGET_DIR=E:\_cache\orches
   .claude-ellisce y .claude-samchy. Revertirlo lo bloqueó el clasificador: queda para el usuario/padre (o el Orchestra instalado lo
   vuelve a poner al sincronizar temas). Arreglado en el script: ignoredDirs = todas las ~/.claude*; re-ejecución sin tocar settings.json.
 - agyEnded ahora fuerza solo si la cuenta no tenía sesión (login); con sesión respeta 60 s. Prueba NEGATIVO en e2e: FALLA con el exe
-  de 48eeeb6 (1 llamada extra), debe PASAR con el nuevo. agy falso ahora dice «Please sign in» hasta que se ejecuta a secas.
+  de 48eeeb6 (1 llamada extra) y PASA con el de b4d9e43 (0); e2e fake 15/15, settings.json de Claude sin tocar. agy falso ahora dice «Please sign in» hasta que se ejecuta a secas.
 
 ## Sin probar
 - Iniciar sesión de verdad en una cuenta nueva con agy (no hay navegador). Cuenta con carpeta en la UI con agy real (solo vía cargo agy_real).
