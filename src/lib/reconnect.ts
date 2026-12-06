@@ -1,29 +1,29 @@
-// Reconexión automática de los paneles SSH. Módulo puro (sin Svelte ni Tauri): se prueba con node --test.
-// Solo decide; el almacén programa el temporizador y reutiliza el camino de «Restart» (huella, bóveda, refreshSshSpec).
+// Automatic reconnection of SSH panes. Pure module (no Svelte or Tauri): tested with node --test.
+// It only decides; the store schedules the timer and reuses the "Restart" path (fingerprint, vault, refreshSshSpec).
 
-/** Qué códigos de salida disparan la reconexión: cualquiera ≠ 0, o solo 255 (los errores de conexión de ssh). */
+/** Which exit codes trigger reconnection: any ≠ 0, or only 255 (ssh connection errors). */
 export const RECONNECT_CODES = ['nonzero', '255'] as const;
 export type ReconnectCodes = (typeof RECONNECT_CODES)[number];
 
-/** Todo lo que se puede ajustar (Ajustes → SSH). Las funciones de abajo no llevan constantes propias: reciben esto. */
+/** Everything that can be adjusted (Settings → SSH). The functions below have no constants of their own: they receive this. */
 export interface ReconnectOpts {
-  /** Intentos máximos por racha; 0 = sin límite. */
+  /** Maximum attempts per streak; 0 = no limit. */
   maxAttempts: number;
-  /** Espera antes del primer intento (s). */
+  /** Wait before the first attempt (s). */
   firstDelaySec: number;
-  /** Cada espera es «factor» veces la anterior (1 = fija). */
+  /** Each wait is "factor" times the previous one (1 = fixed). */
   factor: number;
-  /** Tope de la espera (s). */
+  /** Wait cap (s). */
   maxDelaySec: number;
-  /** Segundos que debe haber durado la sesión (desde su primera salida) para que su caída cuente como «se cayó». */
+  /** Seconds the session must have lasted (since its first output) for its drop to count as "it dropped". */
   minUpSec: number;
   codes: ReconnectCodes;
 }
 
-/** Valores de serie (los mismos que `DEFAULTS` de settings.ts; una prueba lo vigila): esperas 2, 4, 8, 16, 30, 30, 30, 30. */
+/** Default values (the same as `DEFAULTS` in settings.ts; a test watches it): waits 2, 4, 8, 16, 30, 30, 30, 30. */
 export const DEFAULT_RECONNECT: ReconnectOpts = { maxAttempts: 8, firstDelaySec: 2, factor: 2, maxDelaySec: 30, minUpSec: 10, codes: 'nonzero' };
 
-/** Saca las opciones de los ajustes. */
+/** Extracts the options from the settings. */
 export function reconnectOptsOf(s: {
   sshReconnectMaxAttempts: number; sshReconnectFirstDelaySec: number; sshReconnectFactor: number;
   sshReconnectMaxDelaySec: number; sshReconnectMinUpSec: number; sshReconnectCodes: ReconnectCodes;
@@ -34,7 +34,7 @@ export function reconnectOptsOf(s: {
   };
 }
 
-/** Espera (s) antes del intento `attempt` (1 = primero): primera × factor^(n−1), con tope. Siempre ≥ 1 s. */
+/** Wait (s) before attempt `attempt` (1 = first): first × factor^(n−1), capped. Always ≥ 1 s. */
 export function backoff(attempt: number, o: ReconnectOpts = DEFAULT_RECONNECT): number {
   const n = Number.isFinite(attempt) ? Math.max(1, Math.floor(attempt)) : 1;
   const raw = o.firstDelaySec * Math.pow(o.factor, n - 1);
@@ -54,16 +54,16 @@ export type Reason =
 
 export interface DecideIn {
   kind: string;
-  /** Código de salida del proceso (undefined = desconocido). */
+  /** Process exit code (undefined = unknown). */
   code: number | undefined;
-  /** Segundos que duró la sesión desde su primera salida (o desde el lanzamiento si no hubo). */
+  /** Seconds the session lasted since its first output (or since launch if there was none). */
   upSec: number;
-  /** Lo pidió el usuario (cerrar, Restart, cambio de cuenta, Cancelar). */
+  /** The user asked for it (close, Restart, account change, Cancel). */
   userInitiated: boolean;
   enabled: boolean;
-  /** Reintentos ya hechos en esta racha (0 = la primera caída). */
+  /** Retries already made in this streak (0 = the first drop). */
   attempt: number;
-  /** El final de la salida de ssh dice «Permission denied», huella cambiada, etc.: reintentar no sirve. */
+  /** The end of ssh's output says "Permission denied", changed fingerprint, etc.: retrying is useless. */
   authFailed?: boolean;
 }
 
@@ -71,17 +71,17 @@ export interface Decision {
   reconnect: boolean;
   delaySec: number;
   reason: Reason;
-  /** Número de este intento (1..maxAttempts) si se reconecta; si no, el contador que llegó. */
+  /** Number of this attempt (1..maxAttempts) if it reconnects; otherwise, the counter that came in. */
   attempt: number;
 }
 
 /**
- * ¿Hay que reconectar?
- * - Solo SSH, con el ajuste encendido, con código ≠ 0 (un `exit` escrito por el usuario sale con 0; con `codes: '255'` solo 255) y sin que lo haya pedido el usuario.
- * - La primera caída exige que la sesión hubiera estado ≥ `minUpSec` activa: contraseña mala, host desconocido o conexión rechazada salen enseguida y no se repiten.
- * - Dentro de una racha (ya se está reintentando) un fallo rápido es lo normal (la red sigue caída): se sigue con el backoff hasta el tope.
- * - Una sesión que vuelve a durar ≥ `minUpSec` cierra la racha: el contador vuelve a 0.
- * - Tope de `maxAttempts` intentos (0 = sin tope); después el panel queda en el estado «terminado» de siempre.
+ * Should it reconnect?
+ * - SSH only, with the setting on, with code ≠ 0 (an `exit` typed by the user exits with 0; with `codes: '255'` only 255) and without the user asking for it.
+ * - The first drop requires the session to have been up ≥ `minUpSec`: wrong password, unknown host or refused connection exit right away and aren't repeated.
+ * - Within a streak (already retrying) a quick failure is normal (the network is still down): the backoff continues up to the cap.
+ * - A session that lasts ≥ `minUpSec` again closes the streak: the counter goes back to 0.
+ * - Cap of `maxAttempts` attempts (0 = no cap); after that the pane stays in the usual "ended" state.
  */
 export function decide(i: DecideIn, o: ReconnectOpts = DEFAULT_RECONNECT): Decision {
   const stop = (reason: Reason, attempt = i.attempt): Decision => ({ reconnect: false, delaySec: 0, reason, attempt });
@@ -98,10 +98,10 @@ export function decide(i: DecideIn, o: ReconnectOpts = DEFAULT_RECONNECT): Decis
   return { reconnect: true, delaySec: backoff(attempt + 1, o), reason: 'ok', attempt: attempt + 1 };
 }
 
-/** Finales de salida de ssh con los que reintentar es inútil (o peligroso: bloquear la cuenta). */
+/** ssh output endings for which retrying is useless (or dangerous: locking the account). */
 const FATAL = /Permission denied|Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED|Too many authentication failures|No more authentication methods/i;
 
-/** ¿Las últimas líneas de la terminal son un fallo de autenticación / de huella? */
+/** Are the terminal's last lines an authentication / fingerprint failure? */
 export function isAuthFailure(tail: string): boolean {
   return FATAL.test(tail);
 }

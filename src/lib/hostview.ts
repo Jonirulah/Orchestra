@@ -1,35 +1,35 @@
-// Vista de la lista de hosts SSH de la barra lateral: carpetas (campo `group`), orden manual o A-Z, plegado y reordenación.
-// Módulo puro (sin Svelte ni Tauri): se prueba con node --test. Nunca muta lo que recibe: devuelve copias.
+// View of the sidebar's SSH host list: folders (`group` field), manual or A-Z order, collapsing and reordering.
+// Pure module (no Svelte or Tauri): tested with node --test. Never mutates what it receives: returns copies.
 //
-// Modelo de datos (compatible con lo que ya hay guardado):
-// - El orden manual de los hosts ES el orden del array `hosts` (dentro de cada carpeta se respeta ese orden). Los hosts antiguos
-//   conservan así el orden que tienen hoy y la copia total / el export lo llevan sin cambiar el formato.
-// - El orden de las carpetas va aparte (`folders`, ajuste interno). Las carpetas que no estén en esa lista (todas, con datos
-//   antiguos) van detrás en orden alfabético: con la lista vacía se ve exactamente lo de antes. «Sin carpeta» va siempre al final.
-// - Una carpeta de la lista sin hosts se sigue enseñando (la creó «Nueva carpeta» o se vació al arrastrar) hasta que se borre.
+// Data model (compatible with what is already saved):
+// - The manual host order IS the order of the `hosts` array (within each folder that order is kept). Old hosts
+//   thus keep the order they have today, and the full backup / export carry it without changing the format.
+// - The folder order is separate (`folders`, internal setting). Folders not in that list (all of them, with old
+//   data) go after it in alphabetical order: with the list empty you see exactly what you saw before. "No folder" always goes last.
+// - A folder in the list with no hosts is still shown (created by "New folder" or emptied by dragging) until it is deleted.
 import type { Host } from './model.ts';
 
-/** Orden de la lista: el guardado (arrastrando) o por nombre. No hay «último uso»: no se guarda ese dato de los hosts. */
+/** List order: the saved one (by dragging) or by name. There is no "last used": that data isn't saved for hosts. */
 export type HostsSort = 'manual' | 'name';
 export const HOSTS_SORTS: readonly HostsSort[] = ['manual', 'name'];
 
-/** Clave de «sin carpeta». */
+/** Key for "no folder". */
 export const UNGROUPED = '';
 
-/** Topes de las listas guardadas en ajustes (nombres de carpeta). */
+/** Caps of the lists saved in settings (folder names). */
 export const MAX_FOLDERS = 200;
 export const MAX_FOLDER_NAME = 100;
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-/** Compara sin distinguir mayúsculas ni acentos («Álamo» = «alamo»), con números naturales («web2» < «web10»). */
+/** Compares ignoring case and accents ("Álamo" = "alamo"), with natural numbers ("web2" < "web10"). */
 export const compareNames = (a: string, b: string): number => collator.compare(a, b);
 
-/** Carpeta de un host ('' = sin carpeta). */
+/** A host's folder ('' = no folder). */
 export const folderOf = (h: Pick<Host, 'group'>): string => h.group?.trim() || UNGROUPED;
-/** Lo que se lee en la fila. */
+/** What is read on the row. */
 export const hostTitle = (h: Pick<Host, 'name' | 'host'>): string => h.name || h.host;
 
-/** Limpia una lista de nombres de carpeta leída de los ajustes: solo textos, sin espacios sobrantes, sin vacíos ni repetidos. */
+/** Cleans a list of folder names read from settings: strings only, no extra spaces, no empty or repeated ones. */
 export function cleanFolderList(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   const out: string[] = [];
@@ -42,41 +42,41 @@ export function cleanFolderList(v: unknown): string[] {
   return out;
 }
 
-/** Orden completo de las carpetas con nombre: las guardadas primero (en su orden) y luego las de los hosts que falten, A-Z. */
+/** Full order of named folders: the saved ones first (in their order) and then the missing ones from the hosts, A-Z. */
 export function folderOrder(hosts: readonly Host[], saved: readonly string[]): string[] {
   const out = cleanFolderList(saved);
   const extra = [...new Set(hosts.map(folderOf))].filter((g) => g !== UNGROUPED && !out.includes(g)).sort(compareNames);
   return [...out, ...extra];
 }
 
-/** Filtro de texto de la barra (ya en minúsculas): nombre, destino, usuario, carpeta o etiquetas. */
+/** Text filter of the bar (already lowercase): name, destination, user, folder or tags. */
 export function hostMatches(h: Host, q: string): boolean {
   if (!q) return true;
   return [h.name, h.host, h.user, h.group, ...h.tags].some((x) => x?.toLowerCase().includes(q));
 }
 
 export interface FolderView {
-  /** '' = sin carpeta. */
+  /** '' = no folder. */
   name: string;
-  /** Hosts visibles, ya en el orden de la vista. */
+  /** Visible hosts, already in view order. */
   hosts: Host[];
-  /** Cuántos hosts tiene la carpeta (sin filtro). */
+  /** How many hosts the folder has (unfiltered). */
   total: number;
-  /** Plegada (con filtro de texto nunca: se ven los resultados). */
+  /** Collapsed (never with a text filter: the results are shown). */
   collapsed: boolean;
 }
 
 export interface HostViewOpts {
   sort: HostsSort;
-  /** Orden guardado de carpetas (ajuste `hostFolders`). */
+  /** Saved folder order (`hostFolders` setting). */
   folders: readonly string[];
-  /** Carpetas plegadas (ajuste `hostFoldersCollapsed`). */
+  /** Collapsed folders (`hostFoldersCollapsed` setting). */
   collapsed: readonly string[];
-  /** Texto del filtro, ya recortado y en minúsculas. */
+  /** Filter text, already trimmed and lowercase. */
   text?: string;
 }
 
-/** Ordena una COPIA por nombre visible; los empates conservan el orden guardado. */
+/** Sorts a COPY by visible name; ties keep the saved order. */
 export function sortHosts(list: readonly Host[], sort: HostsSort): Host[] {
   const out = [...list];
   if (sort === 'manual') return out;
@@ -84,8 +84,8 @@ export function sortHosts(list: readonly Host[], sort: HostsSort): Host[] {
   return out.sort((a, b) => compareNames(hostTitle(a), hostTitle(b)) || idx.get(a)! - idx.get(b)!);
 }
 
-/** Carpetas a pintar, en orden. Sin texto: todas las carpetas con nombre (también vacías) y «sin carpeta» si tiene hosts.
- *  Con texto: solo las carpetas con algún resultado, desplegadas. */
+/** Folders to paint, in order. Without text: all named folders (empty ones too) and "no folder" if it has hosts.
+ *  With text: only folders with some result, expanded. */
 export function buildHostView(hosts: readonly Host[], o: HostViewOpts): FolderView[] {
   const q = o.text ?? '';
   const named = folderOrder(hosts, o.folders);
@@ -106,8 +106,8 @@ const withFolder = (h: Host, folder: string): Host => {
   return c;
 };
 
-/** Congela la vista actual como orden manual: hosts en el orden que se ven (carpeta a carpeta) y la lista de carpetas tal como se
- *  ve. Con orden manual no cambia nada visible; con A-Z deja guardado ese A-Z (para pasar a Manual sin que nada salte). */
+/** Freezes the current view as manual order: hosts in the order they're seen (folder by folder) and the folder list as it's
+ *  seen. With manual order nothing visible changes; with A-Z it saves that A-Z (to switch to Manual without anything jumping). */
 export function freezeOrder(hosts: readonly Host[], folders: readonly string[], sort: HostsSort): { hosts: Host[]; folders: string[] } {
   const named = folderOrder(hosts, folders);
   const order = sort === 'name' ? [...named].sort(compareNames) : named;
@@ -116,8 +116,8 @@ export function freezeOrder(hosts: readonly Host[], folders: readonly string[], 
   return { hosts: out, folders: order };
 }
 
-/** Mueve un host a `folder`, justo antes de `beforeId` (que debe estar en esa carpeta) o al final de la carpeta si es null.
- *  Cambia su carpeta si hace falta. Ids desconocidos: devuelve una copia sin cambios. */
+/** Moves a host to `folder`, right before `beforeId` (which must be in that folder) or to the end of the folder if null.
+ *  Changes its folder if needed. Unknown ids: returns an unchanged copy. */
 export function moveHost(hosts: readonly Host[], id: string, folder: string, beforeId: string | null): Host[] {
   const from = hosts.findIndex((h) => h.id === id);
   if (from < 0 || id === beforeId) return [...hosts];
@@ -125,7 +125,7 @@ export function moveHost(hosts: readonly Host[], id: string, folder: string, bef
   const rest = hosts.filter((h) => h.id !== id);
   let at = beforeId ? rest.findIndex((h) => h.id === beforeId && folderOf(h) === folderOf(moved)) : -1;
   if (at < 0) {
-    // al final de la carpeta: detrás de su último host (o al final de todo si está vacía)
+    // at the end of the folder: after its last host (or at the very end if it's empty)
     let last = -1;
     rest.forEach((h, i) => { if (folderOf(h) === folderOf(moved)) last = i; });
     at = last >= 0 ? last + 1 : rest.length;
@@ -134,8 +134,8 @@ export function moveHost(hosts: readonly Host[], id: string, folder: string, bef
   return rest;
 }
 
-/** Alt+↑ / Alt+↓ (o «Subir» / «Bajar»): un puesto arriba o abajo dentro de su carpeta. En el borde salta a la carpeta
- *  vecina (al final de la anterior o al principio de la siguiente). Trabaja sobre el orden manual. */
+/** Alt+↑ / Alt+↓ (or "Move up" / "Move down"): one place up or down within its folder. At the edge it jumps to the neighbouring
+ *  folder (to the end of the previous one or the start of the next). Works on the manual order. */
 export function stepHost(hosts: readonly Host[], folders: readonly string[], id: string, dir: -1 | 1): Host[] {
   const h = hosts.find((x) => x.id === id);
   if (!h) return [...hosts];
@@ -153,13 +153,13 @@ export function stepHost(hosts: readonly Host[], folders: readonly string[], id:
   return moveHost(hosts, id, target, first?.id ?? null);
 }
 
-/** ¿Se puede mover un puesto en esa dirección? (para desactivar «Subir» / «Bajar» en el menú). */
+/** Can it move one place in that direction? (to disable "Move up" / "Move down" in the menu). */
 export function canStepHost(hosts: readonly Host[], folders: readonly string[], id: string, dir: -1 | 1): boolean {
   const next = stepHost(hosts, folders, id, dir);
   return next.some((h, i) => h.id !== hosts[i]?.id || folderOf(h) !== folderOf(hosts[i]));
 }
 
-/** Mueve una carpeta antes de `before` (o al final si es null). Devuelve el orden completo de carpetas con nombre. */
+/** Moves a folder before `before` (or to the end if null). Returns the full order of named folders. */
 export function moveFolder(hosts: readonly Host[], folders: readonly string[], name: string, before: string | null): string[] {
   const order = folderOrder(hosts, folders);
   if (!order.includes(name) || name === before) return order;
@@ -169,7 +169,7 @@ export function moveFolder(hosts: readonly Host[], folders: readonly string[], n
   return rest;
 }
 
-/** Una carpeta un puesto arriba o abajo. */
+/** A folder one place up or down. */
 export function stepFolder(hosts: readonly Host[], folders: readonly string[], name: string, dir: -1 | 1): string[] {
   const order = folderOrder(hosts, folders);
   const i = order.indexOf(name);
@@ -179,7 +179,7 @@ export function stepFolder(hosts: readonly Host[], folders: readonly string[], n
   return order;
 }
 
-/** Nombre libre para una carpeta nueva: «base», «base 2», «base 3»… (sin distinguir mayúsculas ni acentos). */
+/** Free name for a new folder: "base", "base 2", "base 3"… (ignoring case and accents). */
 export function freeFolderName(hosts: readonly Host[], folders: readonly string[], base: string): string {
   const taken = folderOrder(hosts, folders);
   const used = (n: string) => taken.some((g) => compareNames(g, n) === 0);
@@ -187,7 +187,7 @@ export function freeFolderName(hosts: readonly Host[], folders: readonly string[
   for (let i = 2; ; i++) if (!used(`${base} ${i}`)) return `${base} ${i}`;
 }
 
-/** Añade una carpeta vacía al final. */
+/** Adds an empty folder at the end. */
 export function addFolder(hosts: readonly Host[], folders: readonly string[], name: string): string[] {
   const order = folderOrder(hosts, folders);
   const n = name.trim().slice(0, MAX_FOLDER_NAME);
@@ -196,8 +196,8 @@ export function addFolder(hosts: readonly Host[], folders: readonly string[], na
 
 export interface FolderState { hosts: Host[]; folders: string[]; collapsed: string[] }
 
-/** Renombra una carpeta (sus hosts cambian de `group`). Si el nombre nuevo ya existe, se juntan en esa (en su sitio).
- *  Nombre vacío o igual: sin cambios. */
+/** Renames a folder (its hosts change `group`). If the new name already exists, they're merged into that one (in its place).
+ *  Empty or same name: no changes. */
 export function renameFolder(hosts: readonly Host[], folders: readonly string[], collapsed: readonly string[], from: string, to: string): FolderState {
   const order = folderOrder(hosts, folders);
   const n = to.trim().slice(0, MAX_FOLDER_NAME);
@@ -210,7 +210,7 @@ export function renameFolder(hosts: readonly Host[], folders: readonly string[],
   };
 }
 
-/** Borra una carpeta: sus hosts pasan a «sin carpeta» (nunca se borran) y conservan su orden relativo. */
+/** Deletes a folder: its hosts move to "no folder" (they're never deleted) and keep their relative order. */
 export function deleteFolder(hosts: readonly Host[], folders: readonly string[], collapsed: readonly string[], name: string): FolderState {
   return {
     hosts: hosts.map((h) => (name && folderOf(h) === name ? withFolder(h, UNGROUPED) : h)),
@@ -219,7 +219,7 @@ export function deleteFolder(hosts: readonly Host[], folders: readonly string[],
   };
 }
 
-/** Pliega o despliega una carpeta. */
+/** Collapses or expands a folder. */
 export function toggleCollapsed(collapsed: readonly string[], name: string): string[] {
   return collapsed.includes(name) ? collapsed.filter((g) => g !== name) : [...collapsed, name];
 }
