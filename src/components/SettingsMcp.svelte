@@ -24,7 +24,7 @@
   }
 
   async function loadAudit() {
-    try { audit = await be.mcpAudit(50); } catch { /* sin backend: lista vacía */ }
+    try { audit = await be.mcpAudit(50); } catch { /* no backend: empty list */ }
   }
 
   onMount(() => {
@@ -66,7 +66,7 @@
     msg = { ok: true, text: t('settings.mcp.regenerated') };
   }
 
-  const shown = $derived(info?.url ? claudeAddCommand(info.url, '<token>') : ''); // i18n-ignore: marcador del comando, no se traduce
+  const shown = $derived(info?.url ? claudeAddCommand(info.url, '<token>') : ''); // i18n-ignore: command placeholder, not translated
   const when = (ts: string) => { const d = new Date(ts); return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString(); };
   const kb = (n: number) => (n ? (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`) : '–');
 </script>

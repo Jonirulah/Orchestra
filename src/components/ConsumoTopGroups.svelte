@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Bloques más caros AGRUPADOS POR ORIGEN (todas las lecturas de CLAUDE.md juntas, todos los `cargo test`…), con
-  // «% del total» del periodo o de la sesión: lo que explica de verdad del gasto. Cada origen se despliega y enseña
-  // sus bloques con la cuenta de cada uno (ConsumoTop). Mismo agrupado que el informe para la IA.
+  // Most expensive blocks GROUPED BY ORIGIN (all the CLAUDE.md reads together, all the `cargo test`s…), with
+  // «% of total» of the period or the session: what really explains the spend. Each origin expands and shows
+  // its blocks with each one's figure (ConsumoTop). Same grouping as the report for the AI.
   import type { ConsumoTopBlock, ConsumoOrigin } from '../lib/backend.ts';
   import { tick } from 'svelte';
   import { originGroups, originDomId, midPath, groupFill, groupOf, fmtTok, fmtUnit, fmtPct, fmtNum, shortPath, projectKeyOf, langOf, type Unit } from '../lib/consumo.ts';
@@ -13,13 +13,13 @@
     rows: TopRow[]; origins?: ConsumoOrigin[]; unit: Unit; total: number; home?: string; projectKey?: string; showWho?: boolean; limit?: number; pathMax?: number;
   } = $props();
   const lang = $derived(langOf(getLocale()));
-  // Filas = orígenes de Rust (las mismas cifras que citan los consejos y el informe).
+  // Rows = origins from Rust (the same figures the advice and the report cite).
   const groups = $derived(originGroups(origins, rows, unit, total));
   let more = $state(false);
   let open = $state<string | null>(null);
   const shown = $derived(more ? groups : groups.slice(0, limit));
   const origin = (g: (typeof groups)[number]) => shortPath(g.origin, projectKey || g.key.split('|')[1] || projectKeyOf(g.items[0]?.session), '', home);
-  // «Ver su fila» desde un consejo: abre el origen (y «ver más» si hace falta) y lo trae a la vista.
+  // «See its row» from an advice: opens the origin (and «see more» if needed) and brings it into view.
   $effect(() => {
     const go = async (e: Event) => {
       const key = (e as CustomEvent<string>).detail;
@@ -101,7 +101,7 @@
   .car { color: var(--muted); font-size: 10px; width: 10px; flex: none; }
   .ob i { width: 10px; height: 10px; border-radius: 2px; flex: none; }
   .tool { color: var(--text); flex: none; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* C11: la ruta en UNA línea, cortada por la mitad (midPath conserva el nombre); la completa en el tooltip. */
+  /* C11: the path on ONE line, cut in the middle (midPath keeps the name); the full one in the tooltip. */
   .det { color: var(--muted); font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 11px; white-space: nowrap; min-width: 0; }
   tr.sub td { background: var(--bg); padding: 6px 8px 10px 24px; }
   .subw { display: grid; gap: 6px; }

@@ -17,7 +17,7 @@
   --radius: 7px;
   --ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   color-scheme: dark;
-  /* Transparencia de la ventana (glass.ts): alfa de los fondos; 1 = opaca. Con alfa 1 estos colores son los de siempre. */
+  /* Window transparency (glass.ts): alpha of the backgrounds; 1 = opaque. With alpha 1 these colors are the usual ones. */
   --win-a: 1;
   --bg-g: color-mix(in srgb, var(--bg) calc(var(--win-a) * 100%), transparent);
   --panel-g: color-mix(in srgb, var(--panel) calc(var(--win-a) * 100%), transparent);
@@ -33,9 +33,9 @@ body {
   overflow: hidden;
   user-select: none;
 }
-/* Ventana translúcida: el body no pinta; cada zona pinta su fondo una sola vez con --*-g (ver glass.ts). */
+/* Translucent window: the body does not paint; each area paints its background only once with --*-g (see glass.ts). */
 html.glass, html.glass body { background: transparent; }
-/* xterm.css pinta el viewport de negro (#000) debajo del lienzo: con cristal se vería opaco. */
+/* xterm.css paints the viewport black (#000) under the canvas: with glass it would look opaque. */
 html.glass .xterm .xterm-viewport { background-color: transparent; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
@@ -94,7 +94,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); max-width: 70vw;
 }
 
-/* ---------- Diálogo de ajustes ---------- */
+/* ---------- Settings dialog ---------- */
 .settings-back { padding-top: 5vh; }
 .modal.settings {
   width: min(960px, 95vw); height: min(660px, 90vh); max-height: none; overflow: hidden;
@@ -146,7 +146,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .s-seg button:hover { color: var(--text); background: var(--raise); }
 .s-seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
-/* Barra de deslizar gruesa: pista de 10 px que se rellena hasta el valor (--pct lo pone Slider.svelte) y un tirador grande. */
+/* Thick slider: a 10 px track filled up to the value (--pct is set by Slider.svelte) and a big handle. */
 .s-slider { display: flex; align-items: center; gap: 14px; }
 .s-slider input[type='range'] { -webkit-appearance: none; appearance: none; width: 250px; height: 28px; padding: 0; margin: 0; background: none; border: 0; cursor: pointer; }
 .s-slider input[type='range']::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: linear-gradient(to right, var(--accent) 0, var(--accent) var(--pct, 0%), var(--border-strong) var(--pct, 0%), var(--border-strong) 100%); }
@@ -185,7 +185,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .s-mdcolors .hexv.auto { color: var(--muted); }
 .s-mdcolors .auto.on { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 
-/* Temas de color propios: importar, soltar archivos, exportar */
+/* Custom color themes: import, drop files, export */
 .s-themes { position: relative; }
 .s-themes.dragging .s-drop { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
 .s-themes .s-file { display: none; }

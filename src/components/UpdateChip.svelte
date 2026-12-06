@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Aviso de versión nueva en la barra superior y diálogo de actualización (lógica en updater.svelte.ts).
+  // New version notice in the top bar and update dialog (logic in updater.svelte.ts).
   import { onMount } from 'svelte';
   import { updater } from '../lib/updater.svelte.ts';
   import { parseNotes } from '../lib/updatecheck.ts';

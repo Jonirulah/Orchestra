@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Barras de cuota de una cuenta de Antigravity (`agy usage --json`): por grupo de modelos, 5 h y semanal, con lo USADO
-  // (1 − restante) y la cuenta atrás hasta el reinicio, con el mismo aspecto que las de Claude (UsageBars).
-  // Solo spans: se puede poner dentro de un <button>.
+  // Quota bars of an Antigravity account (`agy usage --json`): per model group, 5 h and weekly, with what is USED
+  // (1 − remaining) and the countdown to reset, with the same look as the Claude ones (UsageBars).
+  // Spans only: it can go inside a <button>.
   import { app } from '../lib/store.svelte.ts';
   import { agyBarRows } from '../lib/providers.ts';
 
@@ -24,7 +24,7 @@
 {/if}
 
 <style>
-  /* Como UsageBars, con la columna de la etiqueta más ancha («Claude/GPT 5h»). */
+  /* Like UsageBars, with a wider label column («Claude/GPT 5h»). */
   .usage { display: grid; grid-template-columns: minmax(14px, 70px) minmax(30px, 1fr) 26px 38px; column-gap: 5px; row-gap: 3px; margin-top: 3px; }
   .urow { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
   .ulbl { color: var(--muted); font-size: 9.5px; line-height: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

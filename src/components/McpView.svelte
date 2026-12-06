@@ -1,9 +1,9 @@
 <script lang="ts">
-  // Vista MCP (capa a pantalla completa sobre los paneles, como Consumo): qué MCP tiene configurados cada cuenta (Claude,
-  // Codex, opencode), «Probar», y añadir / aplicar a / quitar / igualar con vista previa (McpEditor) y «Deshacer».
-  // Maquetación: barra + tabla (cabecera y totales FUERA del área con scroll; un solo scroll vertical, sin scroll
-  // horizontal: las columnas se reparten el ancho) + panel lateral a toda la altura (detalle o editor; pie siempre visible).
-  // Los resultados de las sondas viven en memoria; nunca se guarda nada. Un solo estado por aparición (`defStatus`).
+  // MCP view (full-screen layer over the panes, like Usage): which MCPs each account has configured (Claude,
+  // Codex, opencode), «Test», and add / apply to / remove / match with a preview (McpEditor) and «Undo».
+  // Layout: bar + table (header and totals OUTSIDE the scrolling area; a single vertical scroll, no horizontal
+  // scroll: the columns share the width) + full-height side panel (detail or editor; footer always visible).
+  // Probe results live in memory; nothing is ever saved. A single status per occurrence (`defStatus`).
   import { onDestroy, onMount } from 'svelte';
   import { app } from '../lib/store.svelte.ts';
   import { mcpmList, mcpmProbe, mcpmStamp, mcpmUndo, mcpmUndoInfo } from '../lib/backend.ts';
@@ -23,35 +23,35 @@
   import { winPath } from '../lib/mcpcols.ts';
   import { agoParts, recallProbes } from '../lib/mcpprobememo.ts';
 
-  /** Lo que leyó el backend; las columnas salen de la barra lateral (`cols`). */
+  /** What the backend read; the columns come from the sidebar (`cols`). */
   let raw = $state<McpAccount[]>([]);
   let loading = $state(false);
   let loaded = $state(false);
   let loadError = $state<string | null>(null);
   let results = $state<Record<string, ProbeLike | undefined>>({});
-  /** Cuándo se probó cada cosa (para «probado hace X»). */
+  /** When each thing was tested (for «tested X ago»). */
   let probedAt = $state<Record<string, number>>({});
   let nowTick = $state(Date.now());
   $effect(() => { const iv = setInterval(() => (nowTick = Date.now()), 30_000); return () => clearInterval(iv); });
   const ago = (at: number) => { const p = agoParts(nowTick - at); return tk(`mcp.view.ago.${p.unit}`, { n: p.n }); };
-  /** Última prueba de toda la tabla (cabecera: «probado hace X»). */
+  /** Last test of the whole table (header: «tested X ago»). */
   const lastProbe = $derived(Math.max(0, ...Object.values(probedAt)));
   let probing = $state<Record<string, boolean>>({});
   let selected = $state<string | null>(null);
-  /** Tooltip propio (los `title` nativos tardan y no se ven con teclado). */
+  /** Custom tooltip (native `title`s are slow and are not shown with the keyboard). */
   let tip = $state<{ text: string; x: number; y: number; up: boolean } | null>(null);
   let editor = $state<EditorMode | null>(null);
-  /** Acción sobre un estado malo (Aprobar / Encender / Apagar / Iniciar sesión), en el panel lateral. */
+  /** Action on a bad status (Approve / Enable / Disable / Sign in), in the side panel. */
   let action = $state<StateAction | null>(null);
   let undoInfo = $state<McpUndoInfo | null>(null);
   let undoAsk = $state(false);
   let undoMsg = $state<{ ok: boolean; text: string } | null>(null);
   let legendOpen = $state(false);
   let moreOpen = $state(false);
-  /** «Probar todos» / «Probar» de una cuenta: lo que espera turno (las sondas van de 3 en 3) sale como «en cola». */
+  /** «Test all» / «Test» of one account: what is waiting its turn (probes run 3 at a time) shows as «queued». */
   let queued = $state<Record<string, boolean>>({});
 
-  // Carpetas de los paneles locales abiertos: su `.mcp.json` (ámbito project) entra en la tabla.
+  // Folders of the open local panes: their `.mcp.json` (project scope) goes into the table.
   const projects = $derived.by(() => {
     const out = new Set<string>();
     for (const w of app.workspaces) for (const p of w.panes) {
@@ -61,19 +61,19 @@
     }
     return [...out].sort();
   });
-  // Columnas = filas de cuenta de la barra lateral, mismo orden, siempre; sin datos → columna atenuada con el motivo.
+  // Columns = account rows of the sidebar, same order, always; no data → dimmed column with the reason.
   const cols = $derived<McpColumn[]>(sidebarColumns(raw,
     sidebarEntries(app.accounts, { sort: app.settings.accountsSort, group: app.settings.accountsGroup }, { quota: app.quota, now: app.nowSec }),
-    (a) => app.profileOf(a)?.loggedIn ?? false)); // igual que la barra: sin perfil = «sin sesión iniciada»
-  /** Las columnas con datos: las únicas que entran en copiar / quitar / igualar y en el formulario. */
+    (a) => app.profileOf(a)?.loggedIn ?? false)); // same as the sidebar: no profile = «not signed in»
+  /** The columns with data: the only ones that take part in copy / remove / match and in the form. */
   const accounts = $derived(cols.filter((c) => !c.unreadable));
   const rows = $derived(buildMcpRows(accounts));
   const sel = $derived(rows.find((r) => r.key === selected) ?? null);
   const anyBusy = $derived(Object.values(probing).some(Boolean));
   const probingCount = $derived(Object.values(probing).filter(Boolean).length);
   const panelOpen = $derived(!!editor || !!sel || !!action);
-  /** La acción que arregla un estado malo de una definición (null si no tiene). Encender: Claude por carpeta de proyecto y
-   *  opencode; Codex no tiene comando (la vista previa lo dice). */
+  /** The action that fixes a bad status of a definition (null if it has none). Enable: Claude per project folder and
+   *  opencode; Codex has no command (the preview says so). */
   function fixOf(a: McpAccount, d: McpDef): StateAction['kind'] | null {
     const st = defStatus(d, results[probeKey(a.id, d)]).status;
     if (st === 'pending') return 'approve';
@@ -104,7 +104,7 @@
       const [list, st] = await Promise.all([mcpmList(p), mcpmStamp(p)]);
       raw = list;
       stamp = st;
-      // Lo probado antes (también en otra apertura de la vista) vuelve si la definición no ha cambiado.
+      // What was tested before (also in another opening of the view) comes back if the definition has not changed.
       const mem = recallProbes(app.mcpProbeMemo, list);
       for (const [k, r] of Object.entries(mem.results)) if (!results[k] && !probing[k]) { results[k] = r; probedAt[k] = mem.at[k]; }
       loaded = true;
@@ -131,7 +131,7 @@
     selected = selected === key ? null : key;
     hideTip();
     if (!selected) return;
-    // Al abrir el detalle, la columna de la celda (o la primera que tiene el MCP) queda a la vista.
+    // When the detail opens, the cell's column (or the first one that has the MCP) is brought into view.
     const r = rows.find((x) => x.key === key);
     const id = colId ?? accounts.find((a) => r?.cells[a.id])?.id;
     if (id) afterLayout(() => scrollToCol(id));
@@ -147,20 +147,20 @@
     }
     await load();
   }
-  /** El resumen del registro de Deshacer viene del backend como «add brave-search»: se traduce. */
+  /** The Undo log summary comes from the backend as «add brave-search»: it is translated. */
   function undoText(summary: string): string {
     const m = /^(add|copy|make equal|remove) (.+)$/.exec(summary);
     if (!m) return summary;
     const k = ({ add: 'add', copy: 'copy', 'make equal': 'equal', remove: 'remove' } as const)[m[1] as 'add' | 'copy' | 'make equal' | 'remove'];
     return tk(`mcp.view.undoKind.${k}`, { name: m[2] });
   }
-  /** Sondeo ligero (mtime + tamaño de los ficheros leídos) mientras la vista está abierta. */
+  /** Light polling (mtime + size of the files read) while the view is open. */
   async function poll() {
     if (loading || document.visibilityState !== 'visible') return;
     try {
       const st = await mcpmStamp(projects);
       if (stamp && st !== stamp) await load();
-    } catch { /* el siguiente intento */ }
+    } catch { /* the next attempt */ }
   }
   onMount(() => {
     void load();
@@ -179,7 +179,7 @@
     else app.mcpOpen = false;
   }
 
-  /** Columna = cuenta de la barra lateral: mismo nombre visible (traducido) y mismo punto de color (mcpcols.ts). */
+  /** Column = sidebar account: same visible name (translated) and same color dot (mcpcols.ts). */
   const ident = (a: McpAccount) => columnIdentity(a, app.accounts, { defaultAccount: t('settings.mcp.servers.defaultAccount'), opencodeGlobal: t('settings.mcp.servers.opencodeGlobal') });
   const colName = (a: McpAccount) => ident(a).name;
   const accSub = (a: McpAccount) => a.label ?? winPath(a.dir).replace(/^[A-Za-z]:\\Users\\[^\\]+/i, '~');
@@ -210,7 +210,7 @@
   async function probeCell(a: McpAccount, defs: McpDef[]) {
     await Promise.all(defs.filter(shouldProbe).map((d) => probeOne(a, d)));
   }
-  /** «Probar» de una cuenta: de 3 en 3. Lo apagado y lo sin aprobar no se prueba: no entra en las sesiones. */
+  /** «Test» of one account: 3 at a time. What is disabled or not approved is not tested: it does not go into the sessions. */
   async function probeColumn(a: McpAccount) {
     const queue = a.servers.filter(shouldProbe);
     for (const d of queue) queued[probeKey(a.id, d)] = true;
@@ -250,7 +250,7 @@
       default: return tk(`settings.mcp.servers.st.${v.status}`);
     }
   }
-  /** Estado de una celda en dos piezas: icono (siempre) y texto (cae si no cabe). */
+  /** Status of a cell in two pieces: icon (always) and text (dropped if it does not fit). */
   function stParts(v: { status: StatusView['status'] | 'queued'; tools?: number }): { icon: string; text: string } {
     if (v.status === 'ok') return { icon: '✓', text: String(v.tools ?? 0) };
     const s = tk(`settings.mcp.servers.cell.${v.status}`);
@@ -258,7 +258,7 @@
     return i < 0 ? { icon: s, text: '' } : { icon: s.slice(0, i), text: s.slice(i + 1) };
   }
   const toneOf = (s: string) => ({ ok: 'ok', failed: 'bad', auth: 'warn', timeout: 'warn' } as Record<string, string>)[s] ?? 'dim';
-  /** Ámbitos de la leyenda: «global» (Codex / opencode) se llama y se pinta igual que «usuario» (una sola palabra). */
+  /** Legend scopes: «global» (Codex / opencode) is named and painted the same as «user» (a single word). */
   const LEGEND_SCOPES = ['user', 'local', 'project', 'plugin', 'claudeai'] as const;
   const SCOPE_ICON: Record<McpDef['scope'], string> = { user: 'user', local: 'folder', project: 'box', global: 'user', plugin: 'puzzle', claudeai: 'cloud' };
   const tone = (v: StatusView) => toneOf(v.status);
@@ -279,7 +279,7 @@
     if (off.length) lines.push(t('settings.mcp.servers.disabledIn', { paths: off.map(winPath).join(', ') }));
     return lines.join('\n');
   }
-  /** Tooltip del total: qué suma, qué queda fuera y por qué; dos ámbitos en la misma cuenta. */
+  /** Tooltip of the total: what it sums, what is left out and why; two scopes in the same account. */
   function totalTip(a: McpAccount): string {
     const b = totalBreakdown(rows, a.id, results);
     const c = columnTotal(rows, a.id, results);
@@ -299,13 +299,13 @@
     d.managedBy === 'claude.ai' ? t('settings.mcp.servers.managedClaudeAi') : t('settings.mcp.servers.managedPlugin', { plugin: (d.managedBy ?? '').replace(/^plugin:/, '') });
   const accountsOf = (v: McpVariant) => accounts.filter((a) => v.cells[a.id]);
 
-  /** Estado de la sesión (OAuth) que da la herramienta, traducido si se conoce. */
+  /** Session (OAuth) status given by the tool, translated if known. */
   function authLabel(s: string | null): string {
     if (!s) return '';
     const k = ({ signedIn: 'signedIn', o_auth: 'signedIn', oauth: 'signedIn', not_logged_in: 'signedOut', notLoggedIn: 'signedOut', unsupported: 'unsupported', bearer_token: 'bearer' } as Record<string, string>)[s];
     return k ? tk(`mcp.view.auth.${k}`) : s;
   }
-  /** Campos de una definición para el detalle (valor de texto; los secretos como •••). */
+  /** Fields of a definition for the detail (text value; secrets as •••). */
   function fieldsOf(d: McpDef): { label: string; value: string }[] {
     const f: [string, string][] = [
       [t('settings.mcp.servers.dTransport'), d.scope === 'claudeai' ? '' : d.transport + (d.rawKind && d.rawKind !== d.transport ? ` (${d.rawKind})` : '')],
@@ -320,17 +320,17 @@
     ];
     return f.filter(([, v]) => v).map(([label, value]) => ({ label, value }));
   }
-  /** Con qué versión se compara cada una para resaltar: la A con la B; las demás con la A. */
+  /** Which version each one is compared with for highlighting: A with B; the others with A. */
   const refOf = (r: McpRow, v: McpVariant) => (v === r.variants[0] ? r.variants[1] : r.variants[0]);
   function valueIn(d: McpDef, label: string): string {
     return fieldsOf(d).find((f) => f.label === label)?.value ?? '';
   }
   const onlyHidden = (r: McpRow) => r.variants.length > 1 && diffDefs(r.variants[0].def, r.variants[1].def).length === 1 && diffDefs(r.variants[0].def, r.variants[1].def)[0] === 'values';
-  // ---- Anchos (v7): UNA densidad por tabla (mcpmatrix.tableLayout): normal (icono + palabra del ámbito) si caben todas
-  // las columnas, compacta (solo icono del ámbito) si no, y si tampoco, las columnas que caben ENTERAS con flechas a
-  // los lados. Sin scroll horizontal: nada se ve a medias ni pasa por debajo de la columna de nombres.
+  // ---- Widths (v7): ONE density per table (mcpmatrix.tableLayout): normal (icon + scope word) if all the
+  // columns fit, compact (scope icon only) if not, and if that does not fit either, the columns that fit WHOLE with arrows on
+  // the sides. No horizontal scroll: nothing is half visible or slides under the names column.
   let cv: HTMLCanvasElement | undefined;
-  /** Ancho en px de un texto con la letra de la vista (12 px; `weight` 600 para lo resaltado), con un margen del 4 %. */
+  /** Width in px of a text in the view's font (12 px; `weight` 600 for highlighted text), with a 4 % margin. */
   function measure(s: string, px = 12, weight = 400): number {
     if (typeof document === 'undefined') return s.length * 7;
     cv ??= document.createElement('canvas');
@@ -340,7 +340,7 @@
     return Math.ceil(ctx.measureText(s).width * 1.04) + 1;
   }
   const m12 = (s: string) => measure(s, 12, 600);
-  /** Estado de una celda (texto largo y corto, con icono) — lo mismo que se pinta. */
+  /** Status of a cell (long and short text, with icon) — the same as what is painted. */
   function cellParts(r: McpRow, a: McpAccount, defs: McpDef[]): CellParts {
     const v = cellView(defs, a.id, results)!;
     const busy = defs.some((d) => probing[probeKey(a.id, d)]);
@@ -348,9 +348,9 @@
     const p = busy ? { icon: '', text: t('mcp.view.cell.probing') } : stParts(inQueue ? { status: 'queued' } : v);
     return { version: cellVersionLabel(r, defs), scope: defs.length > 1 ? tn('mcp.view.nScopes', defs.length) : abbr(defs[0].scope), status: p.text, statusIcon: !busy };
   }
-  /** Ancho útil de la tabla (ResizeObserver). */
+  /** Usable width of the table (ResizeObserver). */
   let gridW = $state(0);
-  /** Mínimo de cada columna en cada densidad: celda más ancha, cabecera (nombre, herramienta o motivo) y total. */
+  /** Minimum of each column in each density: widest cell, header (name, tool or reason) and total. */
   const colMins = $derived.by(() => {
     const out: Record<Density, number[]> = { normal: [], compact: [] };
     for (const a of cols) {
@@ -359,7 +359,7 @@
       const c = columnTotal(rows, a.id, results);
       const foot = c.probed ? measure(`≈ ${tok(c.tokens)}`, 12, 600) + (c.partial ? measure(t('settings.mcp.servers.totalPartial'), 11.5) + 18 : 0) : measure(t('settings.mcp.servers.totalNoNumber'));
       const head = 9 + 6 + measure(id.name, 13, 600) + (a.error ? 16 : 0);
-      // Subtítulo (herramienta, «sin MCP» o el motivo): siempre visible, la columna lo deja caber.
+      // Subtitle (tool, «no MCP» or the reason): always visible, the column makes room for it.
       const sub = a.unreadable ? measure(unreadableText(a), 11.5) : 21 + measure(a.servers.length ? id.tool : t('mcp.view.noMcp'), 11.5);
       const other = Math.max(head + 16, sub + 16, foot + 16, a.servers.length || a.unreadable ? 96 : 72);
       out.normal.push(columnMinWidth(cells, 'normal', m12, other));
@@ -367,20 +367,20 @@
     }
     return out;
   });
-  /** Columna de nombres: el nombre más largo con su chip de versiones, o la línea de transporte y coste. */
-  /** «Probar todos» no cambia de ancho al pasar a «Probando N…» (los botones de al lado no se mueven). */
+  /** Names column: the longest name with its versions chip, or the transport and cost line. */
+  /** «Test all» does not change width when it becomes «Testing N…» (the buttons next to it do not move). */
   const probeBtnW = $derived(Math.max(measure(t('settings.mcp.servers.probeAll'), 13), measure(t('mcp.view.probingN', { n: 99 }), 13)) + 13 + 6 + 26);
   const nameMin = $derived(Math.min(320, Math.max(150, measure(t('settings.mcp.servers.colServer'), 11.5, 600) + 30,
     measure(t('settings.mcp.servers.totalLabel').toUpperCase(), 11.5, 600) * 1.08 + 20, ...rows.map((r) => Math.max(
     measure(r.name, 13, 600) + (r.variants.length > 1 ? measure(tn('mcp.view.versions', r.variants.length), 11) + 20 : 0),
     measure(`${r.managed ? 'plugin' : r.def.transport} · ${t('settings.mcp.servers.costRow', { n: tok(rowTokens(r, results) ?? 0) })}`, 11.5)) + 18))));
-  // Columnas sin MCP (o sin datos) más estrechas; si ninguna tiene MCP, todas iguales (con fr < 1 en total la rejilla
-  // no llenaría el ancho).
+  // Columns without MCP (or without data) are narrower; if none has MCP, all equal (with fr < 1 in total the grid
+  // would not fill the width).
   const GUT = 28;
   let colStart = $state(0);
   const layout = $derived(tableLayout(gridW || 1e5, nameMin, colMins.normal, colMins.compact, colStart, GUT));
   const density = $derived(layout.density);
-  /** Columnas que se ven (enteras). */
+  /** Columns that are visible (whole). */
   const vcols = $derived(cols.slice(layout.start, layout.end));
   const moreL = $derived(layout.start > 0);
   const moreR = $derived(layout.end < cols.length);
@@ -390,21 +390,21 @@
     const mid = vcols.map((a, i) => `minmax(${W[layout.start + i] ?? 96}px, ${a.servers.length || !any ? 1 : 0.4}fr)`).join(' ') || '1fr';
     return `${nameMin}px ${moreL ? `${GUT}px ` : ''}${mid}${moreR ? ` ${GUT}px` : ''}`;
   });
-  /** Motivo de una columna sin datos («sin sesión: /login», «no se pudo leer»). */
+  /** Reason of a column without data («no session: /login», «could not be read»). */
   const unreadableText = (a: McpColumn) => (a.unreadable ? tk(`mcp.view.unreadable.${a.unreadable}`) : '');
 
   let grid = $state<HTMLDivElement | undefined>();
   let tblEl = $state<HTMLDivElement | undefined>();
   let tblH = $state(0);
-  /** Pone a la vista (entera) la columna `id`. */
+  /** Brings column `id` into view (whole). */
   function scrollToCol(id: string) {
     const idx = cols.findIndex((c) => c.id === id);
     if (idx < 0) return;
     colStart = windowFor(idx, layout, gridW || 1e5, nameMin, colMins.normal, colMins.compact, GUT);
   }
-  /** Tras el próximo pintado (el panel lateral cambia el ancho de la tabla). */
+  /** After the next paint (the side panel changes the table width). */
   const afterLayout = (f: () => void) => requestAnimationFrame(() => requestAnimationFrame(f));
-  /** Flechas: una columna a cada pulsación (la ventana siempre enseña columnas enteras). */
+  /** Arrows: one column per press (the window always shows whole columns). */
   const scrollBy = (dir: 1 | -1) => (colStart = dir > 0 ? Math.min(cols.length - 1, layout.start + 1) : Math.max(0, layout.start - 1));
   $effect(() => {
     if (!grid) return;
@@ -418,9 +418,9 @@
     ro.observe(tblEl);
     return () => ro.disconnect();
   });
-  /** Alto de fila: 44 px, y hasta 56 si sobra alto (la tabla ocupa la altura en vez de dejar un hueco debajo). */
+  /** Row height: 44 px, and up to 56 if there is spare height (the table takes the height instead of leaving a gap below). */
   const rowH = $derived(rows.length ? Math.max(44, Math.min(56, Math.floor((tblH - 20 - 48 - 38 - 34) / rows.length))) : 44);
-  // Columna de la cuenta bajo el ratón en la barra lateral: resaltada y a la vista.
+  // Column of the account under the mouse in the sidebar: highlighted and in view.
   const hoverCol = $derived.by(() => {
     const h = app.mcpHover;
     if (!h) return null;
@@ -428,8 +428,8 @@
     return cols.find((c) => ident(c).accounts.some((x) => x.id === h))?.id ?? null;
   });
   $effect(() => { const id = hoverCol; if (id) afterLayout(() => scrollToCol(id)); });
-  // Panel abierto y la tabla ya no cabe en densidad normal: se pliega la barra lateral de la app (no se guarda en los
-  // ajustes) y se vuelve a abrir al cerrar el panel o la vista.
+  // Panel open and the table no longer fits in normal density: the app sidebar is collapsed (not saved in the
+  // settings) and reopened when the panel or the view closes.
   let foldChecked = false;
   $effect(() => {
     if (!panelOpen) { foldChecked = false; app.mcpFold = false; return; }
@@ -497,7 +497,7 @@
     </div>
   </header>
   {#if legendOpen}
-    <!-- Leyenda: popover en 3 bloques (Estado / Ámbito / Versiones) con una celda de ejemplo; cada cosa una vez. -->
+    <!-- Legend: popover in 3 blocks (Status / Scope / Versions) with an example cell; each thing once. -->
     <div class="legend" role="dialog" aria-label={t('settings.mcp.servers.legend.title')}>
       <div class="lgx">
         <span class="lgh">{t('mcp.view.legend.example')}</span>
@@ -537,8 +537,8 @@
           <span>{t('settings.mcp.servers.noAccountsHint')}</span>
         </div>
       {:else if loaded}
-        <!-- Un solo scroll (los dos ejes): cabecera y totales fijos arriba/abajo, columna de nombres fija a la izquierda.
-             Una columna por cuenta de la barra lateral (mismo orden), también sin MCP o sin datos. -->
+        <!-- A single scroll (both axes): header and totals fixed top/bottom, names column fixed on the left.
+             One column per sidebar account (same order), also without MCP or without data. -->
         <div class="gwrap">
         <div class="grid" role="table" bind:this={grid} style:grid-template-columns={gridCols} style:--rh="{rowH}px" class:compact={density === 'compact'} style:grid-template-rows={`auto repeat(${rows.length || 1}, auto) auto`} onscroll={hideTip}>
           <div class="mx head" role="row">
@@ -632,7 +632,7 @@
               {#if moreR}<span class="td gut r" aria-hidden="true"></span>{/if}
             </div>
           {/each}
-          <!-- Totales justo debajo de la última fila (fijos abajo solo si la tabla es más alta que la vista). -->
+          <!-- Totals right below the last row (fixed at the bottom only if the table is taller than the view). -->
           <div class="mx foot" role="row">
             <span class="td nm hd" role="rowheader">{t('settings.mcp.servers.totalLabel')}</span>
             {#if moreL}<span class="td gut l" aria-hidden="true"></span>{/if}
@@ -762,7 +762,7 @@
   .ctl { display: flex; align-items: center; gap: 8px; flex: none; position: relative; }
   .sec { display: contents; }
   .more { display: none; }
-  /* Estrecho: el subtítulo se va y las acciones secundarias pasan al menú «…» (todo en una línea, × incluida). */
+  /* Narrow: the subtitle goes away and the secondary actions move to the «…» menu (all on one line, × included). */
   @media (max-width: 1700px) { .subt { display: none; } }
   @media (max-width: 1100px) {
     .more { display: inline-flex; }
@@ -784,28 +784,28 @@
   .warn { color: var(--warn); }
   .dim { color: var(--muted); }
 
-  /* Tabla + panel lateral a toda la altura. En ventanas estrechas el panel va encima de la tabla. */
+  /* Table + full-height side panel. In narrow windows the panel goes on top of the table. */
   .main { flex: 1; min-height: 0; display: flex; position: relative; }
   .tbl { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding: 10px 16px 10px; container-type: inline-size; }
   .side { flex: none; width: clamp(400px, 32vw, 620px); border-left: 1px solid var(--border-strong); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
   .side.wide { width: clamp(460px, 40vw, 760px); }
   .scrim { display: none; }
-  /* Ventana estrecha: el panel es una hoja superpuesta (con velo sobre la tabla), no una columna que la estruja. */
+  /* Narrow window: the panel is an overlay sheet (with a veil over the table), not a column that squeezes it. */
   @media (max-width: 1099px) {
     .side { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; box-shadow: -10px 0 24px rgba(0, 0, 0, 0.45); width: min(520px, calc(100% - 48px)); }
     .side.wide { width: min(620px, calc(100% - 48px)); }
     .scrim { display: block; position: absolute; inset: 0; z-index: 4; border: 0; padding: 0; border-radius: 0; background: rgba(0, 0, 0, 0.5); cursor: default; }
   }
 
-  /* Tabla: UNA caja con scroll en los dos ejes. Las filas son `display: contents` (sus celdas son de la rejilla): la
-     cabecera y los totales se quedan fijos arriba y abajo y la columna de nombres a la izquierda (position: sticky).
-     Altura de fila fija y todo en una línea: si no cabe, primero cae la palabra del ámbito (queda su icono) y luego el
-     texto del estado (queda su icono; el texto entero va en el aria-label y en el tooltip). */
+  /* Table: ONE box scrolling in both axes. Rows are `display: contents` (their cells belong to the grid): the
+     header and the totals stay fixed top and bottom and the names column on the left (position: sticky).
+     Fixed row height and everything on one line: if it does not fit, first the scope word drops (its icon stays) and then the
+     status text (its icon stays; the whole text goes in the aria-label and in the tooltip). */
   .gwrap { flex: 1 1 auto; min-height: 0; position: relative; display: flex; align-items: flex-start; }
-  /* La tabla mide lo que sus filas (los totales van justo debajo de la última); con más filas que alto, scroll vertical
-     con cabecera y totales fijos. Nunca scroll horizontal: las columnas que no caben se ocultan enteras. */
+  /* The table is as tall as its rows (totals go right below the last one); with more rows than height, vertical scroll
+     with fixed header and totals. Never horizontal scroll: the columns that do not fit are hidden whole. */
   .grid { flex: 1; min-width: 0; min-height: 0; max-height: 100%; overflow: hidden auto; display: grid; align-content: start; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
-  /* Hueco de la flecha a cada lado con columnas ocultas: rayado tenue (hay más) y la flecha en la cabecera. */
+  /* Arrow gap on each side with hidden columns: faint stripes (there is more) and the arrow in the header. */
   .td.gut { padding: 0; background: repeating-linear-gradient(90deg, var(--bg) 0 4px, color-mix(in srgb, var(--border) 45%, var(--bg)) 4px 5px); }
   .head > .td.gut { background: var(--panel); justify-content: center; }
   .foot > .td.gut { background: var(--panel); }
@@ -814,17 +814,17 @@
   .xhint:hover { color: var(--accent); }
     .td.emptyrow { grid-column: 1 / -1; height: auto; padding: 40px 16px; flex-direction: column; justify-content: center; gap: 8px; text-align: center; color: var(--muted); position: static; }
   .emptyrow b { color: var(--text); font-weight: 600; font-size: 14px; }
-  /* Columna sin datos (sin sesión / no se pudo leer): rayada y con el motivo en la cabecera. */
+  /* Column without data (no session / could not be read): striped and with the reason in the header. */
   .td.unr { background: repeating-linear-gradient(135deg, var(--bg) 0 7px, color-mix(in srgb, var(--border) 55%, var(--bg)) 7px 8px); }
   .head > .td.unr { background: var(--panel); }
   .acc.unr .anm { color: var(--muted); }
-  /* Columna de la cuenta bajo el ratón en la barra lateral. */
+  /* Column of the account under the mouse in the sidebar. */
   .td.hl { background: color-mix(in srgb, var(--info) 9%, var(--bg)); }
   .head > .td.hl, .foot > .td.hl { background: color-mix(in srgb, var(--info) 8%, var(--panel)); }
   .acc.hl { box-shadow: inset 0 -3px 0 var(--cc); }
   .mx { display: contents; }
   .td { box-sizing: border-box; min-width: 0; height: var(--rh, 44px); padding: 0 8px; display: flex; align-items: center; border-bottom: 1px solid var(--border); background: var(--bg); position: relative; }
-  /* Lo fijo es opaco y con sombra: al desplazar no se transparenta nada por debajo. */
+  /* Fixed parts are opaque and shadowed: nothing shows through from below when scrolling. */
   .head > .td { position: sticky; top: 0; z-index: 2; height: 48px; background: var(--panel); border-bottom-color: var(--border-strong); box-shadow: 0 3px 6px -2px rgba(0, 0, 0, 0.55); }
   .foot > .td { position: sticky; bottom: 0; z-index: 2; height: 38px; background: var(--panel); border-top: 1px solid var(--border-strong); border-bottom: 0; box-shadow: 0 -3px 6px -2px rgba(0, 0, 0, 0.55); }
   .td.nm { position: sticky; left: 0; z-index: 1; border-right: 1px solid var(--border); }
@@ -863,8 +863,8 @@
   .st.ok { color: var(--ok); font-weight: 600; }
   .st.warn { color: var(--warn); font-weight: 600; }
   .st.bad { color: var(--bad); font-weight: 600; }
-  /* Una sola línea siempre; qué cae si falta sitio lo decide cellFit (mcpmatrix): la palabra del ámbito y después el
-     estado se abrevia. El estado nunca se queda solo en icono. */
+  /* Always a single line; what drops when space is short is decided by cellFit (mcpmatrix): the scope word and then the
+     status is abbreviated. The status is never left as an icon only. */
   .vl { display: inline-block; font: 700 11px/16px 'Cascadia Mono', Consolas, monospace; min-width: 16px; text-align: center; border-radius: 4px; color: #10131a; }
   .vl.v0 { background: #6cb2ff; }
   .vl.v1 { background: #e08fd0; }
@@ -879,7 +879,7 @@
   .ago { color: var(--muted); font-size: 12px; white-space: nowrap; margin-right: 4px; }
   .retry { margin-left: 6px; padding: 0 6px; font-size: 11.5px; line-height: 16px; border-radius: 4px; border: 1px solid var(--border-strong); background: var(--raise); color: var(--text); }
   .fixb { margin-left: 6px; }
-  /* Botón de la celda: encima del borde derecho (no ocupa sitio), visible con el ratón o el foco. */
+  /* Cell button: over the right border (takes no space), visible on hover or focus. */
   .ico.hov { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); opacity: 0; background: var(--panel); border-color: var(--border-strong); }
   .cell:hover .ico.hov, .ico.hov:focus-visible, .cell:focus-within .ico.hov, .acc:hover .ico.hov, .ico.hov.busy { opacity: 1; }
   .foot .sum { color: var(--text); font-weight: 600; }
@@ -889,7 +889,7 @@
   .empty-box { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; gap: 8px; padding: 40px 16px; color: var(--muted); border: 1px dashed var(--border-strong); border-radius: var(--radius); }
   .empty-box b { color: var(--text); font-weight: 600; font-size: 14px; }
 
-  /* Panel lateral: cabecera, cuerpo con scroll y pie (último hijo, nunca encima de nada). */
+  /* Side panel: header, scrolling body and footer (last child, never on top of anything). */
   .sh { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
   .sh .grow { flex: 1; }
   .sn { font-size: 14px; }
@@ -899,7 +899,7 @@
   .vcard { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; background: var(--bg); display: grid; gap: 8px; }
   .vh { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
   .vh small { color: var(--muted); font-size: 11.5px; }
-  /* Etiqueta encima del valor: el comando tiene todo el ancho y no se parte dentro de una palabra. */
+  /* Label above the value: the command gets the whole width and does not break inside a word. */
   dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; }
   dd + dt { margin-top: 6px; }
   dt { color: var(--muted); font-size: 12px; }

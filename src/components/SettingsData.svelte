@@ -48,7 +48,7 @@
     };
     importText = '';
   }
-  // ---------- copia de seguridad completa ----------
+  // ---------- full backup ----------
   let bMsg = $state<{ ok: boolean; text: string } | null>(null);
   let bText = $state('');
   let parsed = $state<Extract<ParseBackupResult, { ok: true }> | null>(null);
@@ -117,7 +117,7 @@
     const sections = $state.snapshot(parsed.sections);
     const chosen = $state.snapshot(picks);
     const { state, report } = (mode === 'merge' ? mergeBackup : replaceFromBackup)(cur, sections, chosen);
-    // Reemplazar espacios de trabajo: sus terminales se cierran y las del archivo se lanzan al montarse (sin recargar la ventana).
+    // Replacing workspaces: their terminals close and the ones from the file are launched on mount (without reloading the window).
     const closing = mode === 'replace' && chosen.workspaces && sections.workspaces.length ? cur.workspaces.flatMap((w) => w.panes.map((p) => p.id)) : [];
     app.applyBackupState(state, closing);
     const skipped = report.hostsSkipped + report.accountsSkipped + report.themesSkipped + report.workspacesSkipped + report.savedSkipped;

@@ -13,7 +13,7 @@
   import SettingsUpdates from './SettingsUpdates.svelte';
 
   const s = $derived(app.settings);
-  // Los nombres de idioma se escriben en su propio idioma (así se reconocen aunque la interfaz esté en otro).
+  // Language names are written in their own language (so they are recognized even if the UI is in another one).
   const LANG_OPTIONS: { id: LanguageSetting; label: string }[] = [
     { id: 'en', label: t('settings.general.languageEn') },
     { id: 'es', label: t('settings.general.languageEs') },
@@ -25,7 +25,7 @@
     mica: t('settings.general.effectMica'),
   };
   const EFFECT_OPTIONS: { id: WindowEffect; label: string }[] = (['none', 'acrylic', 'mica'] as const).map((id) => ({ id, label: EFFECT_LABEL[id] }));
-  // Mica pedida pero la ventana se ha quedado con otra cosa (Windows 10): decirlo en vez de fallar en silencio.
+  // Mica requested but the window ended up with something else (Windows 10): say so instead of failing silently.
   const fallback = $derived(s.windowOpacity < 100 && s.windowEffect === 'mica' && app.windowEffectApplied !== null && app.windowEffectApplied !== 'mica'
     ? app.windowEffectApplied : null);
 </script>
@@ -40,7 +40,7 @@
   </div>
 </div>
 
-<!-- Actualizaciones automáticas (componente propio: SettingsUpdates.svelte) -->
+<!-- Automatic updates (own component: SettingsUpdates.svelte) -->
 <SettingsUpdates />
 
 <div class="s-row">
@@ -100,7 +100,7 @@
   </div>
 </div>
 
-<!-- Barra de estado inferior (componente propio: SettingsStatusBar.svelte) -->
+<!-- Bottom status bar (own component: SettingsStatusBar.svelte) -->
 <SettingsStatusBar />
 
 <style>

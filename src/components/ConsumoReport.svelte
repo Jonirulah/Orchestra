@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Diálogo «Copiar informe para tu IA»: genera el Markdown (consumo/informe.rs), enseña su tamaño en tokens antes de
-  // copiar y avisa si pasa de ~8k; nivel de detalle resumen/completo; copiar al portapapeles o guardar como .md.
+  // «Copy report for your AI» dialog: generates the Markdown (consumo/informe.rs), shows its size in tokens before
+  // copying and warns if it exceeds ~8k; summary/full detail level; copy to the clipboard or save as .md.
   import { onMount } from 'svelte';
   import { app } from '../lib/store.svelte.ts';
   import * as be from '../lib/backend.ts';

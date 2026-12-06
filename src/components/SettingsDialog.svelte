@@ -22,7 +22,7 @@
     { id: 'terminal', label: t('settings.dialog.tabTerminal'), icon: 'terminal', sub: t('settings.dialog.subTerminal') },
     { id: 'agents', label: t('settings.dialog.tabAgents'), icon: 'bot', sub: t('settings.dialog.subAgents') },
     { id: 'accounts', label: t('settings.dialog.tabAccounts'), icon: 'user', sub: t('settings.dialog.subAccounts') },
-    // Junto a Cuentas: sus columnas son las cuentas. Pestaña propia porque la tabla necesita todo el ancho del panel.
+    // Next to Accounts: its columns are the accounts. Own tab because the table needs the full width of the panel.
     { id: 'mcpservers', label: t('settings.dialog.tabMcpServers'), icon: 'layers', sub: t('settings.dialog.subMcpServers') },
     { id: 'sshkeys', label: t('settings.dialog.tabSshKeys'), icon: 'key', sub: t('settings.dialog.subSshKeys') },
     { id: 'mcp', label: t('settings.dialog.tabMcp'), icon: 'plug', sub: t('settings.dialog.subMcp') },
@@ -31,10 +31,10 @@
     { id: 'data', label: t('settings.dialog.tabData'), icon: 'database', sub: t('settings.dialog.subData') },
   ];
 
-  // La sección vive en el store: cambiar de idioma remonta el diálogo y debe seguir en la misma.
+  // The section lives in the store: changing the language remounts the dialog and it must stay on the same one.
   let tab = $state<Tab>(TABS.some((x) => x.id === app.settingsTab) ? (app.settingsTab as Tab) : 'general');
   $effect(() => { app.settingsTab = tab; });
-  /** Sube al reiniciar una sección: vuelve a montarla para que sus controles locales se reinicien. */
+  /** Bumped when a section is reset: remounts it so its local controls reset too. */
   let rev = $state(0);
   const cur = $derived(TABS.find((x) => x.id === tab)!);
   const resettable = $derived(tab === 'general' || tab === 'terminal' || tab === 'agents' || tab === 'accounts' || tab === 'sshkeys');

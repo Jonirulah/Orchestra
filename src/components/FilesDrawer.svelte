@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Cajón lateral del explorador de archivos por SFTP de un host guardado. Los nombres del servidor se pintan como texto
-  // (nunca como HTML). Las transferencias viven en files.svelte.ts y siguen aunque se cierre el cajón.
+  // Side drawer of the SFTP file explorer of a saved host. Server names are painted as text
+  // (never as HTML). Transfers live in files.svelte.ts and keep going even if the drawer is closed.
   import { tick, untrack } from 'svelte';
   import { fly } from 'svelte/transition';
   import { app } from '../lib/store.svelte.ts';
@@ -72,7 +72,7 @@
     }
   }
 
-  // Al abrir (o cambiar de host): empieza en la carpeta del panel si se conoce; si no, en el home remoto.
+  // On open (or host change): starts in the pane's folder if known; otherwise in the remote home.
   $effect(() => {
     const v = files.view;
     if (!v) return;
@@ -85,7 +85,7 @@
     return () => { files.onDrop = null; };
   });
 
-  // Recarga si acaba una subida a la carpeta que se ve.
+  // Reload if an upload to the folder being viewed finishes.
   $effect(() => {
     const c = files.changed;
     untrack(() => { if (c.n && view && c.hostId === view.hostId && c.dir === path) void load(path, true); });
@@ -184,7 +184,7 @@
     c?.resolve({ choice, all: clashAll });
   }
 
-  /** Sube rutas locales (archivos o carpetas) a la carpeta que se ve, preguntando si ya existe. */
+  /** Uploads local paths (files or folders) to the folder being viewed, asking if it already exists. */
   async function uploadPaths(paths: string[]) {
     const h = host;
     if (!h || !path || !paths.length) return;
@@ -210,7 +210,7 @@
 
   async function pickUpload() { const p = await sb.sftpPick(false); if (p.length) void uploadPaths(p); }
 
-  // ---------- arrastrar desde el Explorador ----------
+  // ---------- dragging from Explorer ----------
   const external = (ev: DragEvent) => { const ty = ev.dataTransfer?.types ?? []; return ty.includes('Files') && !ty.some((x) => x.startsWith('application/x-orchestra-')); };
   function onDragOver(ev: DragEvent) {
     if (!external(ev) || !path) return;
@@ -226,7 +226,7 @@
     ev.stopPropagation();
     const wv = (window as unknown as { chrome?: { webview?: { postMessageWithAdditionalObjects?(m: string, f: FileList): void } } }).chrome?.webview;
     if (wv?.postMessageWithAdditionalObjects) wv.postMessageWithAdditionalObjects(`orchestra-drop:${DROP_ID}`, ev.dataTransfer.files);
-    else if (!inTauri) void uploadPaths([...ev.dataTransfer.files].map((f) => `C:\\demo\\${f.name}`)); // demo del navegador
+    else if (!inTauri) void uploadPaths([...ev.dataTransfer.files].map((f) => `C:\\demo\\${f.name}`)); // browser demo
     else files.say(t('imagepaste.noDrop'), undefined, true);
   }
 
@@ -291,7 +291,7 @@
         <button class="tb" title={t('files.uploadTitle')} disabled={!path} onclick={pickUpload}><Icon name="upload" size={13} />{t('files.upload')}</button>
         <button class="ib" title={t('files.newFolder')} aria-label={t('files.newFolder')} disabled={!path} onclick={startNew}><Icon name="folderplus" size={13} /></button>
       </div>
-      <!-- Siempre visible (aunque no haya selección): si apareciera al seleccionar, la lista saltaría bajo el ratón. -->
+      <!-- Always visible (even with no selection): if it appeared on selecting, the list would jump under the mouse. -->
       <div class="selbar">
         <span class="cnt" class:none={!sel.length}>{sel.length === 1 ? t('files.selectedOne') : sel.length ? t('files.selected', { n: sel.length }) : t('files.noneSelected')}</span>
         <span class="sp"></span>

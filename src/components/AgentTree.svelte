@@ -18,28 +18,28 @@
   let armTimer = 0;
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
   onMount(() => {
-    // Con la ficha abierta, el reloj va por segundos (duraciones); si no, cada 5 s basta para la caché.
+    // With the card open, the clock ticks every second (durations); otherwise every 5 s is enough for the cache.
     const t = setInterval(() => { if (card || Date.now() / 1000 - now >= 5) now = Date.now() / 1000; }, 1000);
-    // Cualquier scroll (barra lateral incluida; el evento no burbujea, por eso en captura) deja la fila en otro sitio.
+    // Any scroll (sidebar included; the event does not bubble, hence capture) moves the row somewhere else.
     const onScroll = () => { if (card) hideCard(); };
     window.addEventListener('scroll', onScroll, true);
-    // Esc en captura: la terminal enfocada (xterm) se queda la tecla y no la deja burbujear.
+    // Esc in capture: the focused terminal (xterm) keeps the key and does not let it bubble.
     window.addEventListener('keydown', onKey, true);
     return () => { clearInterval(t); clearTimeout(armTimer); clearTimeout(openTimer); clearTimeout(closeTimer); window.removeEventListener('scroll', onScroll, true); window.removeEventListener('keydown', onKey, true); };
   });
 
-  // ---------- ficha flotante (AgentCard) ----------
-  /** Desde cuándo está cada agente en su estado: se actualiza con cada escaneo, aunque la ficha esté cerrada. */
+  // ---------- floating card (AgentCard) ----------
+  /** Since when each agent has been in its status: updated on every scan, even with the card closed. */
   let marks = $state<Record<string, StatusMark>>({});
   $effect(() => {
     const list = app.agents;
     marks = trackStatus(untrack(() => marks), list, Date.now() / 1000);
   });
-  /** Ficha abierta: panel del agente y rectángulo de su fila. Solo una a la vez. */
+  /** Open card: the agent's pane and the rectangle of its row. Only one at a time. */
   let card = $state<{ id: string; top: number; bottom: number; sideRight: number } | null>(null);
   let openTimer = 0;
   let closeTimer = 0;
-  /** Tras Esc no se vuelve a abrir la del mismo agente hasta que el ratón salga de él. */
+  /** After Esc the card of the same agent does not reopen until the mouse leaves it. */
   let dismissed: string | null = null;
   const CLOSE_GRACE_MS = 150;
 
@@ -53,7 +53,7 @@
     if (!app.settings.agentCard || !rowEl || dismissed === id) return;
     if (card?.id === id) return;
     clearTimeout(openTimer);
-    // Si ya hay otra ficha abierta, se cambia al momento (no hace falta volver a esperar).
+    // If another card is already open, switch at once (no need to wait again).
     if (card) { show(id, rowEl); return; }
     openTimer = window.setTimeout(() => show(id, rowEl), app.settings.agentCardDelayMs);
   }
@@ -64,7 +64,7 @@
     closeTimer = window.setTimeout(() => (card = null), CLOSE_GRACE_MS);
   }
   function hideCard() { clearTimeout(openTimer); clearTimeout(closeTimer); card = null; }
-  /** Teclado: al enfocar la fila con Tab se abre en el acto. */
+  /** Keyboard: focusing the row with Tab opens it right away. */
   function focusAgent(e: FocusEvent, id: string, rowEl: HTMLElement | null) {
     const tgt = e.target as HTMLElement;
     if (!app.settings.agentCard || !rowEl || !tgt.matches(':focus-visible')) return;
@@ -72,16 +72,16 @@
     show(id, rowEl);
   }
   function onKey(e: KeyboardEvent) {
-    // Se la queda: con la ficha abierta, Esc solo la cierra (en la terminal de Claude, Esc interrumpiría al agente).
+    // Keep it: with the card open, Esc only closes it (in Claude's terminal, Esc would interrupt the agent).
     if (e.key === 'Escape' && card) { e.preventDefault(); e.stopPropagation(); dismissed = card.id; hideCard(); }
   }
   const rows: Record<string, HTMLElement> = {};
-  // Si el agente desaparece o se apaga el ajuste, la ficha se va.
+  // If the agent disappears or the setting is turned off, the card goes away.
   $effect(() => {
     if (card && (!app.settings.agentCard || !app.agents.some((a) => a.paneId === card?.id))) card = null;
   });
 
-  /** Cierra el panel del agente; con «confirmClose» hace falta un segundo clic (igual que el botón del panel). */
+  /** Closes the agent's pane; with «confirmClose» a second click is needed (same as the pane button). */
   function closeAgent(id: string) {
     if (armedId === id || !app.settings.confirmClose) { armedId = null; app.closePane(id); return; }
     armedId = id;
@@ -96,10 +96,10 @@
   /** New input = fresh input + cache writes (what you actually pay full price for). */
   const fresh = (t: Tokens) => t.input + t.cacheCreate;
 
-  /** Texto del estado del agente (si el estado no tiene clave, se muestra tal cual). */
+  /** Text of the agent status (if the status has no key, it is shown as is). */
   const statusLabel = (s: string) => { const r = tk(`agents.status.${s}`); return r.startsWith('agents.status.') ? s : r; };
 
-  /** Caché de prompt: cuánto le queda antes de enfriarse y qué costaría reescribirla. */
+  /** Prompt cache: how long it has left before going cold and what rewriting it would cost. */
   function cache(a: AgentInfo) {
     if (!a.lastRequestAt || a.agent !== 'claude') return null;
     const left = a.cacheTtl - (now - a.lastRequestAt);
@@ -150,7 +150,7 @@
             {#if c}<span class="cache {c.cls}" title={app.settings.agentCard ? undefined : t('agents.cache.ttlTitle', { min: a.cacheTtl / 60 })}>{c.text}</span>{/if}
           </div>
 
-          <!-- Los tokens del agente principal (contexto, ↑ entrada, ↓ salida) están en la cabecera de su panel. -->
+          <!-- The main agent's tokens (context, ↑ input, ↓ output) are in its pane header. -->
           {#if a.subTokens?.requests}
             <div class="tok sub" title={app.settings.agentCard ? undefined : t('agents.subTokens.title', { requests: a.subTokens.requests, fresh: k(fresh(a.subTokens)), cached: k(a.subTokens.cacheRead) })}>
               <span>{t('agents.subTokens.label')}</span>
@@ -225,9 +225,9 @@ ${t('agents.sub.openTitle')}`}>
   .xbtn:hover { color: var(--bad); background: var(--raise); }
   .xbtn.armed { background: var(--bad); color: #1a0a0b; font-weight: 600; }
   .st { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
-  /* El aro va en un ::after que solo anima transform y opacity: lo mueve el compositor. Con box-shadow animado, cada agente
-     ocupado obligaba a recalcular estilo y repintar en el hilo principal a la frecuencia del monitor (medido a 240 Hz con
-     6 agentes: hilo principal 27-34 % → 9-14 %; docs/dev-notes/_estado_lag-render.md). */
+  /* The ring goes in an ::after that only animates transform and opacity: the compositor moves it. With an animated box-shadow, every
+     busy agent forced a restyle and repaint on the main thread at the monitor's refresh rate (measured at 240 Hz with
+     6 agents: main thread 27-34 % → 9-14 %). */
   .st.busy { position: relative; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
   .st.busy::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); opacity: 0; pointer-events: none; animation: ring 1.6s ease-out infinite; }
   @keyframes ring { 0% { transform: scale(1); opacity: 0.55; } 100% { transform: scale(2.55); opacity: 0; } }

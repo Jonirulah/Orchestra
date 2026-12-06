@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Coste por día (o por hora, hoy): columnas APILADAS por los mismos grupos y colores que «Adónde va» (de abajo
-  // arriba en el orden de la barra), desde una sola línea base, marcas Y redondas, tooltip por columna con el desglose.
-  // El día (u hora) en curso va rayado y rotulado «parcial»: aún no ha terminado.
+  // Cost per day (or per hour, today): columns STACKED by the same groups and colors as «Where it goes» (from bottom
+  // to top in the bar's order), from a single baseline, round Y ticks, per-column tooltip with the breakdown.
+  // The current day (or hour) is striped and labelled «partial»: it has not finished yet.
   import { fmtUnit as fmtUnit0, fmtPct, groupFill, niceTicks, langOf, type Day, type Group, type Unit } from '../lib/consumo.ts';
   import { t, tk, tn, getLocale } from '../lib/i18n.ts';
 
@@ -12,11 +12,11 @@
   const ticks = $derived(niceTicks(Math.max(0, ...days.map((d) => d[unit]))));
   const top = $derived(ticks[ticks.length - 1] || 1);
   const ui = $derived(unit === 'usd' ? 1 : 0);
-  /** Grupos presentes en algún día, en el orden de la barra. */
+  /** Groups present on any day, in the bar's order. */
   const groups = $derived(order.filter((g) => days.some((d) => (d.g?.[g]?.[ui] ?? 0) > 0)));
   let hover = $state<number | null>(null);
 
-  /** Día de la semana + número en el orden del idioma: EN «Sun 1», ES «dom 1»; 30 días: EN «Nov 1», ES «1 nov». */
+  /** Weekday + number in the language's order: EN «Sun 1», ES «dom 1»; 30 days: EN «Nov 1», ES «1 nov». */
   function dayLabel(dt: Date, long: boolean): string {
     if (long) return dt.toLocaleDateString(loc, { day: 'numeric', month: 'short' }).replace('.', '');
     const wd = dt.toLocaleDateString(loc, { weekday: 'short' }).replace('.', '');
@@ -33,7 +33,7 @@
     return hourly ? `${dayLabel(dt, false)} ${String(dt.getHours()).padStart(2, '0')}:00`
       : dt.toLocaleDateString(loc, { weekday: 'long', day: 'numeric', month: 'long' });
   }
-  // Total del periodo y media por día (u hora) COMPLETOS: el día en curso no baja la media.
+  // Total of the period and average per COMPLETE day (or hour): the current day does not lower the average.
   const sum = $derived(days.reduce((a, d) => a + d[unit], 0));
   const done = $derived(days.filter((d) => !d.partial));
   const mean = $derived(done.length ? done.reduce((a, d) => a + d[unit], 0) / done.length : sum / Math.max(1, days.length));

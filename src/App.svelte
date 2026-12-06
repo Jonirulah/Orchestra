@@ -32,14 +32,14 @@
   }
 </script>
 
-<!-- Dentro de un terminal los atajos los resuelve xterm (attachCustomKeyEventHandler); aquí solo el resto. -->
+<!-- Inside a terminal the shortcuts are handled by xterm (attachCustomKeyEventHandler); here only the rest. -->
 <svelte:window onkeydown={(e) => {
   if ((e.target as HTMLElement)?.closest?.('.xterm')) return;
   if (app.ready && app.handleShortcut(e)) e.preventDefault();
 }} />
 
 {#if app.ready}
-  <!-- Cambiar de idioma remonta toda la interfaz (los xterm viven fuera, en terminals.ts, y PaneView los descuelga/cuelga). -->
+  <!-- Changing the language remounts the whole UI (the xterms live outside, in terminals.ts, and PaneView detaches/reattaches them). -->
   {#key app.settings.language}
   <div class="shell" class:drawer={!!(app.consumoPane || app.consumoPath)} style:grid-template-columns={app.settings.sidebarOpen && !app.mcpFold ? `${app.settings.sidebarWidth}px 5px 1fr` : '1fr'}>
     {#if app.settings.sidebarOpen && !app.mcpFold}
@@ -51,7 +51,7 @@
       <TopBar />
       <div class="area">
         {#key app.activeId}<Grid />{/key}
-        <!-- MCP y Consumo son capas sobre la misma zona: se abre una sola (TopBar cierra la otra). -->
+        <!-- MCP and Usage are layers over the same area: only one opens at a time (TopBar closes the other). -->
         {#if app.mcpOpen}<McpView />{:else if app.consumoOpen}<ConsumoView />{/if}
       </div>
     </main>
@@ -76,8 +76,8 @@
 
 <style>
   .shell { display: grid; height: 100%; grid-template-rows: minmax(0, 1fr) auto; }
-  /* Cajón de consumo de sesión abierto: el área de paneles se encoge en vez de quedar tapada (la cabecera del
-     terminal que se mira sigue entera). Por debajo de 1200 px el cajón vuelve a ir por encima (si no, el terminal quedaría en ~100 px). */
+  /* Session usage drawer open: the panes area shrinks instead of being covered (the header of the
+     terminal being watched stays whole). Below 1200 px the drawer goes back on top (otherwise the terminal would be left at ~100 px). */
   :global(:root) { --consumo-drawer: min(560px, 100vw); }
   @media (min-width: 1200px) {
     :global(:root) { --consumo-drawer: clamp(380px, 40vw, 560px); }

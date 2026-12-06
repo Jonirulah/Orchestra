@@ -65,7 +65,7 @@
     if (t.includes('application/x-orchestra-pane') || t.includes('application/x-orchestra-open')) e.preventDefault();
   }
 
-  /** Clic derecho en una celda vacía o en un hueco entre paneles. Sobre un panel (su terminal tiene su propio menú) no hace nada. */
+  /** Right click on an empty cell or a gap between panes. Over a pane (its terminal has its own menu) it does nothing. */
   function bgMenu(ev: MouseEvent) {
     const el = ev.target as HTMLElement;
     const cellEl = el.closest?.<HTMLElement>('.empty');

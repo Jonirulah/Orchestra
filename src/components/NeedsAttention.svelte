@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Bloque «Necesitan atención» de la barra lateral: una fila por agente que espera respuesta (la lógica está en attention.ts).
+  // «Needs attention» block of the sidebar: one row per agent waiting for an answer (the logic is in attention.ts).
   import { app } from '../lib/store.svelte.ts';
   import { fmtSince, waitRows } from '../lib/attention.ts';
   import { t } from '../lib/i18n.ts';
@@ -18,7 +18,7 @@
     <div class="na-h">
       <Icon name="bell" size={12} />
       <span class="na-t">{t('attention.block.title', { n: rows.length })}</span>
-      <kbd>Ctrl+Shift+A</kbd> <!-- i18n-ignore: combinación de teclas -->
+      <kbd>Ctrl+Shift+A</kbd> <!-- i18n-ignore: key combination -->
     </div>
     {#each rows as r (r.paneId)}
       <button class="na-row" onclick={() => app.focusPane(r.paneId)} title={t('attention.block.rowTitle')}>

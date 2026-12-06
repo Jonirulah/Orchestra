@@ -18,7 +18,7 @@
   const s = $derived(app.settings);
   type NumKey = keyof typeof LIMITS & keyof Settings;
   interface NumRow { key: NumKey; label: string; hint: string; unit: string; step?: number; digits?: number }
-  /** Reconexión automática: números ajustables (se enseñan con el ajuste encendido). */
+  /** Automatic reconnection: adjustable numbers (shown with the setting on). */
   const reconnectRows: NumRow[] = $derived([
     { key: 'sshReconnectMaxAttempts', label: t('settings.keys.reconnectAttemptsLabel'), hint: t('settings.keys.reconnectAttemptsHint'), unit: '' },
     { key: 'sshReconnectFirstDelaySec', label: t('settings.keys.reconnectFirstLabel'), hint: t('settings.keys.reconnectFirstHint'), unit: ' s' },
@@ -47,10 +47,10 @@
   let keys = $state<be.SshKeyInfo[]>([]);
   let loading = $state(true);
   let msg = $state<{ ok: boolean; text: string } | null>(null);
-  /** Host elegido para «Install on server», por clave. */
+  /** Host chosen for «Install on server», per key. */
   let target = $state<Record<string, string>>({});
 
-  // Formulario «Generate»
+  // «Generate» form
   let name = $state('');
   let comment = $state('');
   let pass = $state('');

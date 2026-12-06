@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Marca de Orchestra: el hexágono ámbar con el cursor del terminal (el mismo dibujo que el icono de la aplicación).
+  // Orchestra mark: the amber hexagon with the terminal cursor (the same drawing as the application icon).
   let { size = 36 }: { size?: number } = $props();
 </script>
 

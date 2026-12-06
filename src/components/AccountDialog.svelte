@@ -6,7 +6,7 @@
   import { t } from '../lib/i18n.ts';
   import Seg from './Seg.svelte';
 
-  // Frases con marcado: {dir}, {login}, {line} y {flag} se pintan como <code>; **...** como negrita (ver locales/en/dialogs.ts).
+  // Sentences with markup: {dir}, {login}, {line} and {flag} are painted as <code>; **...** as bold (see locales/en/dialogs.ts).
   const SPLIT = '\u0001';
   const hintFolder = t('dialogs.account.hintFolder', { dir: SPLIT }).split(SPLIT);
   const hintShared = t('dialogs.account.hintShared').split('**');
@@ -26,7 +26,7 @@
   let useDefault = $state(false);
   let busy = $state(false);
   let error = $state('');
-  /** Cuenta de Codex/opencode/Antigravity ya creada: el diálogo pasa a ofrecer «Iniciar sesión». */
+  /** Codex/opencode/Antigravity account already created: the dialog switches to offering «Sign in». */
   let created = $state<Account | null>(null);
 
   const isClaude = $derived(provider === 'claude');

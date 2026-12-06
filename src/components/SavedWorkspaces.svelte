@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Lista de espacios guardados (botón junto al «+» de la barra de pestañas): abrir, renombrar, sobrescribir y borrar.
-  // Borrar y sobrescribir piden confirmación en la propia fila (nunca confirm() del navegador).
+  // List of saved workspaces (button next to the «+» of the tab bar): open, rename, overwrite and delete.
+  // Delete and overwrite ask for confirmation in the row itself (never the browser's confirm()).
   import { app } from '../lib/store.svelte.ts';
   import { filterSaved } from '../lib/savedws.ts';
   import { displayName } from '../lib/model.ts';
@@ -20,7 +20,7 @@
 
   let left = $state(0);
   function toggle(e: MouseEvent) {
-    // La lista va en `fixed`: la fila de pestañas tiene scroll horizontal y la recortaría.
+    // The list is `fixed`: the tab row scrolls horizontally and would clip it.
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     left = Math.max(8, Math.min(r.left, window.innerWidth - 368));
     open = !open;
@@ -30,7 +30,7 @@
   function openOne(id: string) { app.openSavedWorkspace(id); close(); }
   function finishRename(id: string, value: string) {
     const r = app.renameSavedWorkspace(id, value);
-    if (r.ok || r.reason === 'empty' || r.reason === 'missing') { renaming = null; renameErr = ''; return; } // vacío = se queda el de antes
+    if (r.ok || r.reason === 'empty' || r.reason === 'missing') { renaming = null; renameErr = ''; return; } // empty = the previous one stays
     renameErr = t('topbar.saved.nameTaken');
   }
   function confirmAsk() {

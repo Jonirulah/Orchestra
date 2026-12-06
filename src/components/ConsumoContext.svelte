@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Tamaño del contexto por petición del hilo principal, con marcas de compactación y de caché reescrita.
-  // Cruceta: el puntero solo tiene que estar cerca en X; el tooltip dice la petición, la hora y el suceso si lo hay.
+  // Context size per request of the main thread, with compaction and cache-rewrite marks.
+  // Crosshair: the pointer only needs to be close in X; the tooltip gives the request, the time and the event if any.
   import { fmtTok as fmtTok0, fmtGap as fmtGap0, linePath, nearestIndex, niceTicks, langOf, type Marker } from '../lib/consumo.ts';
   import { t, tk, getLocale } from '../lib/i18n.ts';
 
@@ -12,7 +12,7 @@
   const lang = $derived(langOf(getLocale()));
   const fmtTok = (n: number) => fmtTok0(n, lang);
   const fmtGap = (n: number) => fmtGap0(n, lang);
-  /** Marcas de tiempo intermedias: 5 repartidas (inicio, 3 en medio, fin). */
+  /** Intermediate time marks: 5 spread out (start, 3 in the middle, end). */
   const xticks = $derived(line.length ? [0, 0.25, 0.5, 0.75, 1].map((f) => t0 + f * span) : []);
   const ticks = $derived(niceTicks(Math.max(0, ...line.map((p) => p.ctx))));
   const top = $derived(ticks[ticks.length - 1] || 1);
@@ -21,7 +21,7 @@
   const span = $derived(Math.max(1, (line[line.length - 1]?.ts ?? 0) - t0));
   const x = (ts: number) => ((ts - t0) / span) * w;
   const y = (v: number) => H - (v / top) * H;
-  /** Marca de cada petición (por índice), para el tooltip. */
+  /** Mark of each request (by index), for the tooltip. */
   const byReq = $derived(new Map(markers.map((m) => [m.event.req, m])));
   const hm = $derived(hover != null ? byReq.get(hover) : undefined);
 

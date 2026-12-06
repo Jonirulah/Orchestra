@@ -26,15 +26,15 @@
     check: '<polyline points="4 12.5 9.5 18 20 6.5"/>',
     key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2"/><path d="M17 6l3 3"/><path d="M14 9l2 2"/>',
     plug: '<path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0Z"/><path d="M12 18v4"/>',
-    // Enchufe tachado: conexión SSH caída.
+    // Crossed-out plug: SSH connection down.
     unplug: '<path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0Z"/><path d="M12 18v4"/><line x1="3" y1="3" x2="21" y2="21"/>',
-    // Campana: agente que espera respuesta.
+    // Bell: agent waiting for an answer.
     bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
     keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
     database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
     sort: '<path d="M7 4v16"/><polyline points="3 16 7 20 11 16"/><line x1="15" y1="6" x2="21" y2="6"/><line x1="15" y1="11" x2="19" y2="11"/><line x1="15" y1="16" x2="17" y2="16"/>',
     chart: '<polyline points="3 17 8 11 12 14 17 7 21 10"/><line x1="3" y1="21" x2="21" y2="21"/>',
-    // Explorador de archivos (SFTP).
+    // File explorer (SFTP).
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
     file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><polyline points="14 3 14 8 19 8"/>',
     up: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/>',
@@ -47,7 +47,7 @@
     external: '<path d="M14 4h6v6"/><line x1="20" y1="4" x2="11" y2="13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
     pin: '<path d="M9 4h6l-1 6 3 3v2H7v-2l3-3Z"/><line x1="12" y1="15" x2="12" y2="21"/>',
     tunnel: '<path d="M4 20V11a8 8 0 0 1 16 0v9"/><path d="M9 20v-6a3 3 0 0 1 6 0v6"/><line x1="2" y1="20" x2="22" y2="20"/>',
-    // Ámbitos de un MCP (vista MCP): carpeta = local, caja = proyecto (.mcp.json), globo = global, pieza = plugin, nube = claude.ai.
+    // MCP scopes (MCP view): folder = local, box = project (.mcp.json), globe = global, piece = plugin, cloud = claude.ai.
     box: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><line x1="12" y1="13" x2="12" y2="21"/>',
     globe: '<circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z"/>',
     puzzle: '<path d="M10 3h4v3a2 2 0 1 0 4 0V6h3v5h-2a2 2 0 1 0 0 4h2v6h-5v-2a2 2 0 1 0-4 0v2H3v-6h2a2 2 0 1 0 0-4H3V6h7z"/>',

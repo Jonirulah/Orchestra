@@ -18,7 +18,7 @@
   let customRows = $state(2);
 
   const ws = $derived(app.active);
-  // Agentes que esperan por pestaña y punto de caída SSH de los paneles de OTRAS pestañas (attention.ts / sshdrop.ts).
+  // Agents waiting per tab and SSH drop dot of the panes in OTHER tabs (attention.ts / sshdrop.ts).
   const waitPerWs = $derived(waitingPerWs(app.workspaces, app.waitingIds));
   const sshDotWs = (w: Workspace) => (w.id === app.activeId ? null : worstDot(w.panes.map((p) => app.sshDotOf(p))));
 
@@ -32,7 +32,7 @@
   }
   function focusOnMount(el: HTMLInputElement) { el.focus(); el.select(); }
 
-  // ---------- menú de la pestaña ----------
+  // ---------- tab menu ----------
   function tabMenu(id: string): MenuItem[] {
     const many = app.workspaces.length > 1;
     return [
@@ -48,7 +48,7 @@
     if (e.key === 'F2') { e.preventDefault(); editing = id; }
   }
 
-  // ---------- guardar espacio ----------
+  // ---------- save workspace ----------
   let savingFor = $state<string | null>(null);
   let saveName = $state('');
   let conflict = $state<string | null>(null);

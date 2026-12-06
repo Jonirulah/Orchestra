@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Cajón lateral de solo lectura con la transcripción en vivo de un subagente. Todo el texto se pinta como nodos de texto
-  // (nunca como HTML); el backend manda solo ids y eventos ya reducidos.
+  // Read-only side drawer with the live transcript of a subagent. All text is painted as text nodes
+  // (never as HTML); the backend sends only ids and already reduced events.
   import { tick, untrack } from 'svelte';
   import { fly } from 'svelte/transition';
   import { app } from '../lib/store.svelte.ts';
@@ -24,7 +24,7 @@
   const items = $derived(buildItems(st.rows));
   const running = $derived(sub ? sub.state === 'running' : !st.done);
 
-  // Consulta cada 1,5 s mientras el cajón está abierto y la ventana visible; al volver a verse, consulta de inmediato.
+  // Polls every 1.5 s while the drawer is open and the window visible; when it becomes visible again, polls right away.
   $effect(() => {
     const v = app.subagentView;
     if (!v) return;
@@ -57,7 +57,7 @@
     return () => { alive = false; clearTimeout(timer); document.removeEventListener('visibilitychange', onVis); };
   });
 
-  // Auto-scroll al final mientras «seguir» esté activo.
+  // Auto-scroll to the end while «follow» is on.
   $effect(() => {
     void st.rows.length;
     if (!follow || !listEl) return;
@@ -73,7 +73,7 @@
 
   function onWindowKey(e: KeyboardEvent) {
     if (e.key !== 'Escape' || !app.subagentView) return;
-    // Esc dentro de un terminal es del programa que corre en él; y los diálogos abiertos tienen prioridad.
+    // Esc inside a terminal belongs to the program running in it; and open dialogs take priority.
     if ((e.target as HTMLElement)?.closest?.('.xterm')) return;
     if (app.settingsOpen || app.hostDialog || app.accountDialog || app.paletteOpen || app.hostKeyPrompt) return;
     e.preventDefault();

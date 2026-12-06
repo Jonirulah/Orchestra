@@ -21,10 +21,10 @@
 
   let { onclose }: { onclose: () => void } = $props();
 
-  // Al abrir Ajustes → Cuentas se pregunta (como mucho cada 30 s por cuenta) si Codex / opencode tienen sesión.
+  // On opening Settings → Accounts it asks (at most every 30 s per account) whether Codex / opencode are signed in.
   onMount(() => { void app.refreshProviderStatus(); });
   const hasOther = $derived(app.accounts.some((a) => providerOf(a) !== 'claude'));
-  // Mismo orden y agrupación que la barra lateral; el filtro por proveedor NO se aplica aquí (esta pantalla gestiona todas las cuentas).
+  // Same order and grouping as the sidebar; the provider filter is NOT applied here (this screen manages all accounts).
   const sections = $derived(buildAccountView(
     app.accounts,
     { filter: 'all', sort: app.settings.accountsSort, group: app.settings.accountsGroup },
@@ -58,7 +58,7 @@
     app.open({ kind: 'account', accountId: id, login });
     onclose();
   }
-  // «Probar ahora»: una consulta de esa cuenta, con el resultado a la vista.
+  // «Test now»: one query for that account, with the result in view.
   let testing = $state<string | null>(null);
   let tested = $state<Record<string, UsageResult | undefined>>({});
   async function testNow(id: string) {
@@ -71,7 +71,7 @@
     }
   }
   const pct = (w?: { used: number }) => (w ? t('settings.usage.testPct', { pct: Math.round(w.used) }) : t('settings.usage.testNoData'));
-  /** Menú contextual de la cabecera de la tarjeta: lo mismo que en la barra lateral; «Rename» enfoca el campo del nombre. */
+  /** Context menu of the card header: same as in the sidebar; «Rename» focuses the name field. */
   function cardMenu(a: Account, head: HTMLElement) {
     const sig = providerOf(a) !== 'claude';
     return accountMenuFor(a, () => { const el = head.querySelector<HTMLInputElement>('input.name'); el?.focus(); el?.select(); }, {

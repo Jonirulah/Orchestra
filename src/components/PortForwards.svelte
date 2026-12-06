@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Reenvío de puertos: mantiene los túneles al día con los paneles (sync), enseña el aviso de «puerto detectado» y el
-  // diálogo «Reenviar un puerto…». La lista de cada host está en PortsChip.svelte (cabecera del panel SSH).
+  // Port forwarding: keeps the tunnels in sync with the panes (sync), shows the «port detected» notice and the
+  // «Forward a port…» dialog. Each host's list is in PortsChip.svelte (SSH pane header).
   import { app } from '../lib/store.svelte.ts';
   import { forwards } from '../lib/forwards.svelte.ts';
   import { parsePort } from '../lib/portdetect.ts';
@@ -9,7 +9,7 @@
 
   $effect(() => { forwards.sync(app.workspaces, app.hosts, app.live); });
 
-  // ---------- diálogo ----------
+  // ---------- dialog ----------
   let remote = $state('');
   let local = $state('');
   let save = $state(false);

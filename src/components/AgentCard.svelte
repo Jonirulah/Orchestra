@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Ficha flotante de un agente: se abre desde AgentTree al dejar el ratón sobre la fila (o al enfocarla con el teclado).
-  // Va colgada de <body> (acción `portal`) para que ningún transform de la barra lateral le cambie el `position: fixed`.
+  // Floating card of an agent: opened from AgentTree when the mouse rests on the row (or when it is focused with the keyboard).
+  // Attached to <body> (`portal` action) so that no transform of the sidebar changes its `position: fixed`.
   import type { AgentInfo, Tokens } from '../lib/backend.ts';
   import { t } from '../lib/i18n.ts';
   import { tokK } from '../lib/tokfmt.ts';
@@ -12,16 +12,16 @@
 
   interface Props {
     a: AgentInfo;
-    /** Título que enseña la fila (el del panel o el nombre del producto). */
+    /** Title shown by the row (the pane's or the product name). */
     label: string;
-    /** Rectángulo de la fila y borde derecho de la barra lateral (coordenadas de la ventana). */
+    /** Rectangle of the row and right edge of the sidebar (window coordinates). */
     anchor: { top: number; bottom: number };
     sideRight: number;
     account?: { name: string; color: string };
     cache: { cls: string; text: string } | null;
     branch?: string;
     mark?: StatusMark;
-    /** Umbral de tokens del auto-compact en inactividad (si está encendido). */
+    /** Token threshold of auto-compact on inactivity (if it is on). */
     compactAt: number | null;
     statusText: string;
     now: number;
@@ -47,7 +47,7 @@
   const bar = $derived(ctxBar(a.ctxTokens, win, compactAt));
   const prompt = $derived(clampPrompt(a.lastPrompt));
   const model = $derived(prettyModel(a.model));
-  /** El nombre del panel solo si no es ya el título (la fila de la barra lateral enseña el del panel). */
+  /** The pane name only if it is not already the title (the sidebar row shows the pane's). */
   const showPane = $derived(!!a.title && label !== a.title);
   const since = $derived(mark && mark.status === a.status && mark.since ? fmtDuration(now - mark.since) : null);
   const started = $derived(a.startedAt ? fmtDuration(now - a.startedAt) : null);
