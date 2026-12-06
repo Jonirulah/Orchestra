@@ -1,13 +1,13 @@
-//! Motor de consejos (C4). PURO: recibe los hechos de los ficheros del periodo (o de una sesión) y devuelve
-//! consejos ordenados por ahorro estimado. Sin E/S, sin Tauri: se prueba con hechos construidos.
+//! Tips engine (C4). PURE: takes the facts of the period's files (or of one session) and returns
+//! tips sorted by estimated saving. No I/O, no Tauri: tested with hand-built facts.
 //!
-//! Por qué en Rust y no en TS: la misma lista tiene que salir en la interfaz, en el informe Markdown y en la
-//! herramienta MCP `usage_report` (que vive en el backend). Un solo motor, una sola cifra. Los textos van en
-//! inglés y español aquí mismo (`Lang`), porque el informe y el MCP no pasan por el i18n de la interfaz.
+//! Why in Rust and not in TS: the same list has to show up in the UI, in the Markdown report and in the
+//! MCP tool `usage_report` (which lives in the backend). One engine, one number. The texts are in
+//! English and Spanish right here (`Lang`), because the report and the MCP do not go through the UI's i18n.
 //!
-//! Unidades: `usd` a precio de API (para comparar entre modelos); `eq` = tokens de entrada equivalentes. El
-//! denominador de TODOS los porcentajes es UNO: `Facts::total_usd()` (Σ del coste de los ficheros del periodo).
-//! Todo ahorro es una ESTIMACIÓN y así se rotula.
+//! Units: `usd` at API price (to compare across models); `eq` = equivalent input tokens. The
+//! denominator of ALL percentages is ONE: `Facts::total_usd()` (Σ of the cost of the period's files).
+//! Every saving is an ESTIMATE and is labelled as such.
 
 use std::collections::{HashMap, HashSet};
 
@@ -38,7 +38,7 @@ impl Lang {
     }
 }
 
-/// Un bloque grande (≥ 400 tokens) de un fichero, con su coste real.
+/// A large block (≥ 400 tokens) of a file, with its real cost.
 #[derive(Debug, Clone, Default)]
 pub struct FactBlock {
     pub cat: Cat,
@@ -52,15 +52,15 @@ pub struct FactBlock {
     pub rereads: u32,
 }
 
-/// Hechos de un fichero (hilo principal o subagente).
+/// Facts of a file (main thread or subagent).
 #[derive(Debug, Clone, Default)]
 pub struct FileFacts {
-    /// Ruta del transcript (clave; en el informe nunca sale entera).
+    /// Transcript path (key; the report never shows it whole).
     pub session: String,
     pub project: String,
-    /// None = hilo principal.
+    /// None = main thread.
     pub agent: Option<String>,
-    /// Modelo con más peticiones.
+    /// Model with the most requests.
     pub model: String,
     pub requests: u64,
     pub base: u64,
@@ -74,15 +74,15 @@ pub struct FileFacts {
     pub blocks: Vec<FactBlock>,
     pub output: u64,
     pub thinking: u64,
-    /// Coste de GENERAR (sin escrituras ni relecturas posteriores) la salida visible y el thinking de las peticiones
-    /// del periodo: (eq, usd). La partida «Salida»/«Razonamiento» = esto + lo que cuesta tenerlo en el contexto.
+    /// Cost of GENERATING (without later writes or rereads) the visible output and the thinking of the period's
+    /// requests: (eq, usd). The "Output"/"Reasoning" item = this + what it costs to keep it in the context.
     pub gen_out: (f64, f64),
     pub gen_think: (f64, f64),
-    /// Evento y su sobrecoste en USD.
+    /// Event and its extra cost in USD.
     pub events: Vec<(Event, f64)>,
-    /// Partes visibles de la base: (etiqueta, tokens ≈ caracteres/4).
+    /// Visible parts of the base: (label, tokens ≈ characters/4).
     pub base_parts: Vec<(String, u64)>,
-    /// Por petición: (contexto, eq, usd).
+    /// Per request: (context, eq, usd).
     pub reqs: Vec<(u64, f64, f64)>,
     pub user_turns: Vec<u32>,
     pub perms: Vec<(String, u64)>,
@@ -92,7 +92,7 @@ impl FileFacts {
     pub fn cat(&self, c: Cat) -> CatAgg {
         self.cats.iter().find(|x| x.cat == c).cloned().unwrap_or(CatAgg { cat: c, ..Default::default() })
     }
-    /// Llamadas a herramientas (todas las categorías de herramienta, grandes y pequeñas).
+    /// Tool calls (all tool categories, large and small).
     pub fn tool_calls(&self) -> u64 {
         self.cats.iter().filter(|c| matches!(c.cat, Cat::Read | Cat::Bash | Cat::Search | Cat::Mcp | Cat::OtherTool)).map(|c| c.count).sum()
     }
@@ -101,14 +101,14 @@ impl FileFacts {
 #[derive(Debug, Clone, Default)]
 pub struct Facts {
     pub files: Vec<FileFacts>,
-    /// Bytes de todo el historial en disco (todas las fechas), si se midió.
+    /// Bytes of the whole history on disk (all dates), if measured.
     pub history_bytes: Option<u64>,
-    /// Hechos de UNA sesión (los textos dicen «de la sesión»).
+    /// Facts of ONE session (the texts say "of the session").
     pub session: bool,
 }
 
 impl Facts {
-    /// EL denominador de todos los porcentajes.
+    /// THE denominator of all percentages.
     pub fn total_usd(&self) -> f64 {
         self.files.iter().map(|f| f.usd).sum()
     }
@@ -117,56 +117,56 @@ impl Facts {
     }
 }
 
-/// Umbrales (todos ajustables; serde con valores por defecto para aceptar objetos parciales).
+/// Thresholds (all adjustable; serde with defaults to accept partial objects).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Umbrales {
-    /// 1. Salida de Bash mayor que esto (tokens) sin filtrar.
+    /// 1. Bash output larger than this (tokens) unfiltered.
     pub bash_tokens: u64,
-    /// Lo que quedaría tras filtrar (tokens).
+    /// What would remain after filtering (tokens).
     pub bash_keep: u64,
-    /// 2. Read mayor que esto (bytes ≈ caracteres).
+    /// 2. Read larger than this (bytes ≈ characters).
     pub read_bytes: u64,
-    /// Lo que costaría leer solo un rango (tokens).
+    /// What reading just a range would cost (tokens).
     pub read_keep: u64,
-    /// 2. Mismo fichero leído al menos estas veces en la sesión.
+    /// 2. Same file read at least this many times in the session.
     pub reread_times: u64,
-    /// 3. Imágenes en el hilo principal por sesión.
+    /// 3. Images in the main thread per session.
     pub images_main: u64,
-    /// 4. Subagente reanudado con más de este contexto.
+    /// 4. Subagent resumed with more than this context.
     pub resume_context: u64,
-    /// 4. Fork (o subagente) cuya base heredada pasa de esto.
+    /// 4. Fork (or subagent) whose inherited base exceeds this.
     pub fork_context: u64,
-    /// Contexto de un subagente nuevo con el estado (tokens).
+    /// Context of a new subagent with the state (tokens).
     pub fresh_context: u64,
-    /// 5. Subagente mecánico: al menos estas llamadas a herramientas…
+    /// 5. Mechanical subagent: at least this many tool calls…
     pub mech_tool_calls: u64,
-    /// …y menos de estos tokens de salida (sin thinking) por petición.
+    /// …and fewer than this many output tokens (no thinking) per request.
     pub mech_output_per_req: u64,
-    /// 8. Sesión con contexto mayor que esto.
+    /// 8. Session with a context larger than this.
     pub long_context: u64,
-    /// 8. O con más peticiones que esto.
+    /// 8. Or with more requests than this.
     pub long_requests: u64,
-    /// 9. Thinking / salida visible por encima de esto…
+    /// 9. Thinking / visible output above this…
     pub thinking_ratio: f64,
-    /// …con al menos estos tokens de thinking.
+    /// …with at least this many thinking tokens.
     pub thinking_min: u64,
-    /// 6. Recordatorio/skill inyectado de más de esto (tokens).
+    /// 6. Injected reminder/skill larger than this (tokens).
     pub skill_tokens: u64,
-    /// 10. Historial en disco (GB).
+    /// 10. History on disk (GB).
     pub disk_gb: f64,
-    /// Casos por regla como mucho.
+    /// Max cases per rule.
     pub per_rule: usize,
-    /// C11 «después» de la base fija y de las skills: cada parte recortable o skill entera queda en un índice de
-    /// esto (tokens).
+    /// C11 "after" for the fixed base and the skills: each trimmable part or whole skill ends up in an index of
+    /// this size (tokens).
     pub index_keep: u64,
-    /// C11 «después» de salida y razonamiento (SUPUESTOS, no medidos; ver `rule_gen`): razonamiento que se quita con
-    /// effort low (trabajo mecánico) / medium (el resto), y salida visible que se quita pidiendo respuestas ≤ 20 líneas.
+    /// C11 "after" for output and reasoning (ASSUMPTIONS, not measured; see `rule_gen`): reasoning removed with
+    /// effort low (mechanical work) / medium (the rest), and visible output removed by asking for answers ≤ 20 lines.
     pub think_cut_low: f64,
     pub think_cut_medium: f64,
     pub out_cut: f64,
-    /// C11 «después» de las cachés rotas por prefijo: fracción que se puede evitar (SUPUESTO: parte de los cambios de
-    /// prefijo, p. ej. un MCP que se reconecta solo, no dependen de quien trabaja).
+    /// C11 "after" for caches broken by prefix: fraction that can be avoided (ASSUMPTION: some prefix changes,
+    /// e.g. an MCP that reconnects on its own, do not depend on whoever works).
     pub prefix_avoidable: f64,
 }
 
@@ -224,16 +224,16 @@ pub enum Regla {
     CacheExpired,
     CachePrefix,
     LongSession,
-    /// Ya no se emite (C9: va dentro de `Output`, salida + razonamiento); se queda por los ids guardados.
+    /// No longer emitted (C9: it is inside `Output`, output + reasoning); kept for the saved ids.
     #[allow(dead_code)]
     Thinking,
-    /// Respuestas largas (salida visible) en los agentes que más escriben.
+    /// Long answers (visible output) in the agents that write the most.
     Output,
     Disk,
 }
 
-/// Prueba de un consejo: dónde mirar. `session` es la ruta del transcript (la interfaz la abre; el informe no la
-/// muestra); `label` es una descripción ya abreviada por quien la pinta.
+/// Evidence for a tip: where to look. `session` is the transcript path (the UI opens it; the report does not
+/// show it); `label` is a description already shortened by whoever renders it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Prueba {
@@ -247,7 +247,7 @@ pub struct Prueba {
     pub tokens: u64,
     pub rereads: u32,
     pub usd: f64,
-    /// C10: etiqueta traducible en la interfaz (`consumo.adv.ev.<label_id>` con `lp`); `label` queda para el informe.
+    /// C10: label translatable in the UI (`consumo.adv.ev.<label_id>` with `lp`); `label` stays for the report.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub label_id: Option<String>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty", default)]
@@ -257,7 +257,7 @@ pub struct Prueba {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Consejo {
-    /// Estable: regla + caso (se usa para «Ya lo sé»).
+    /// Stable: rule + case (used for "I already know").
     pub id: String,
     pub rule: Regla,
     pub severity: Gravedad,
@@ -265,62 +265,62 @@ pub struct Consejo {
     pub why: String,
     pub action: String,
     pub evidence: Vec<Prueba>,
-    /// Ahorro estimado.
+    /// Estimated saving.
     pub save_eq: f64,
     pub save_usd: f64,
-    /// Sobre `Facts::total_usd()` (0..1).
+    /// Over `Facts::total_usd()` (0..1).
     pub save_pct: f64,
-    /// Tarjeta de la pantalla de la que sale el consejo: `cat:<categoría>` (reparto por categoría) o
-    /// `event:<expired|prefixChanged>` (sucesos). None = sin tarjeta propia (se compara con el total).
+    /// Screen card the tip comes from: `cat:<category>` (split by category) or
+    /// `event:<expired|prefixChanged>` (events). None = no card of its own (compared with the total).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub card: Option<String>,
-    /// Cifras de esa tarjeta, calculadas de los MISMOS hechos del periodo/sesión: coste USD y eq, y nº de veces o
-    /// bloques. El ahorro nunca pasa de `card_usd`.
+    /// Figures of that card, computed from the SAME facts of the period/session: cost USD and eq, and number of times or
+    /// blocks. The saving never exceeds `card_usd`.
     #[serde(default)]
     pub card_usd: f64,
     #[serde(default)]
     pub card_eq: f64,
     #[serde(default)]
     pub card_n: u64,
-    /// Parámetros con nombre de las cifras que cita el texto (para comprobarlos y traducirlos en la interfaz).
+    /// Named parameters of the figures the text quotes (to check them and translate them in the UI).
     #[serde(default)]
     pub nums: std::collections::BTreeMap<String, f64>,
-    /// Origen o partida que cita el consejo (C9): clave de `Origen::key` («read|<proyecto>|<ruta>», «bash|cargo
-    /// test», «reminder|<skill>», «image|<sesión>»), «gen|<quién>|<modelo>» (salida y razonamiento), la tarjeta
-    /// («cat:base», «event:expired») o «who|<tipo>». El ahorro nunca pasa de `origin_usd`/`origin_eq`, y la suma de
-    /// los ahorros de los consejos con el mismo origen tampoco (el segundo descuenta lo del primero).
+    /// Origin or item the tip quotes (C9): key of `Origen::key` ("read|<project>|<path>", "bash|cargo
+    /// test", "reminder|<skill>", "image|<session>"), "gen|<who>|<model>" (output and reasoning), the card
+    /// ("cat:base", "event:expired") or "who|<type>". The saving never exceeds `origin_usd`/`origin_eq`, and neither does the sum of
+    /// the savings of the tips with the same origin (the second one discounts what the first took).
     #[serde(default)]
     pub origin: String,
-    /// Lo que se enseña del origen (ruta completa, comando normalizado, skill, «obrero · Opus 5.5»…).
+    /// What is shown of the origin (full path, normalized command, skill, "worker · Opus 5.5"…).
     #[serde(default)]
     pub origin_label: String,
     #[serde(default)]
     pub origin_usd: f64,
     #[serde(default)]
     pub origin_eq: f64,
-    /// Veces y tokens del origen: = la fila de «Bloques más caros» cuando el origen es un bloque.
+    /// Count and tokens of the origin: = the "Most expensive blocks" row when the origin is a block.
     #[serde(default)]
     pub origin_n: u64,
     #[serde(default)]
     pub origin_t: u64,
-    /// Total del periodo/sesión (el «de Y» de «calculado sobre X de Y»).
+    /// Total of the period/session (the "of Y" in "computed over X of Y").
     #[serde(default)]
     pub total_usd: f64,
     #[serde(default)]
     pub total_eq: f64,
-    /// true = consejo de una sesión (los textos dicen «de la sesión», no «del periodo»).
+    /// true = tip for one session (the texts say "of the session", not "of the period").
     #[serde(default)]
     pub session: bool,
-    /// C10: el texto por clave de i18n. La interfaz traduce `consumo.adv.<text_id>.<title|why|action>` (con
-    /// `<Variante>` si `params` trae `titleV`/`whyV`/`actionV`) con `params`: nombres tal cual, `…Tok` tokens,
-    /// `…Pct` fracción, `…Dec` un decimal, número = entero, «@x» = fragmento `consumo.adv.frag.x`. `title`, `why` y
-    /// `action` siguen en el idioma pedido (informe y respaldo).
+    /// C10: the text by i18n key. The UI translates `consumo.adv.<text_id>.<title|why|action>` (with
+    /// `<Variant>` if `params` has `titleV`/`whyV`/`actionV`) with `params`: names as they are, `…Tok` tokens,
+    /// `…Pct` fraction, `…Dec` one decimal, number = integer, "@x" = fragment `consumo.adv.frag.x`. `title`, `why` and
+    /// `action` stay in the requested language (report and fallback).
     #[serde(default)]
     pub text_id: String,
     #[serde(default)]
     pub params: std::collections::BTreeMap<String, Value>,
-    /// C11: coste que QUEDARÍA del origen tras aplicar la acción (= origen − ahorro), con la suposición que lo modela:
-    /// `consumo.adv.assume.<assume>` con `assume_p` (mismas convenciones que `params`).
+    /// C11: cost that WOULD REMAIN of the origin after applying the action (= origin − saving), with the assumption that models it:
+    /// `consumo.adv.assume.<assume>` with `assume_p` (same conventions as `params`).
     #[serde(default)]
     pub after_usd: f64,
     #[serde(default)]
@@ -329,16 +329,16 @@ pub struct Consejo {
     pub assume: String,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub assume_p: std::collections::BTreeMap<String, Value>,
-    /// C11: de qué partes del coste sale el ahorro (para el «ahorro total si aplicas todo» sin doble conteo). No se
-    /// manda a la interfaz: la cifra sale ya hecha en el informe (`total_saving`).
+    /// C11: which parts of the cost the saving comes from (for the "total saving if you apply everything" without double counting). Not
+    /// sent to the UI: the figure arrives ready-made in the report (`total_saving`).
     #[serde(skip)]
     pub cells: Vec<Cell>,
 }
 
-/// C11: una parte del ahorro de un consejo: fichero (índice en `Facts::files`), partida (`Cat` en camelCase o «*» =
-/// todas las del fichero) y cuánto. `frac` = la acción REDUCE esa partida en una fracción (se compone con otras:
-/// modelo más barato, sesión más corta, caché…); si no, el ahorro es de bloques concretos de esa partida (bloques de
-/// orígenes distintos no se solapan y se suman).
+/// C11: one part of a tip's saving: file (index into `Facts::files`), item (`Cat` in camelCase or "*" =
+/// all of the file's) and how much. `frac` = the action REDUCES that item by a fraction (it composes with others:
+/// cheaper model, shorter session, cache…); otherwise the saving is from specific blocks of that item (blocks of
+/// different origins do not overlap and are added up).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Cell {
     pub file: usize,
@@ -348,9 +348,9 @@ pub struct Cell {
     pub frac: bool,
 }
 
-/// C11: ahorro total si se aplican TODOS los consejos, sin contar dos veces el mismo coste: en cada fichero y partida,
-/// los ahorros de bloques se suman (son bloques distintos) y las reducciones en fracción se componen
-/// (1 − Π(1 − fᵢ)) sobre lo que queda. Siempre ≤ Σ ahorros y ≤ total. Devuelve (usd, eq).
+/// C11: total saving if ALL the tips are applied, without counting the same cost twice: in each file and item,
+/// block savings are added (they are different blocks) and fractional reductions are composed
+/// (1 − Π(1 − fᵢ)) over what is left. Always ≤ Σ savings and ≤ total. Returns (usd, eq).
 pub fn total_saving(facts: &Facts, advice: &[Consejo]) -> (f64, f64) {
     let cat_name = |c: Cat| serde_json::to_value(c).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
     let mut out = (0.0, 0.0);
@@ -387,18 +387,18 @@ pub fn total_saving(facts: &Facts, advice: &[Consejo]) -> (f64, f64) {
     out
 }
 
-/// Un origen de bloques: LA agregación que usan los consejos, «Bloques más caros» (pantalla) y el informe.
-/// Read se agrupa por proyecto + ruta COMPLETA (dos `store.svelte.ts` de proyectos distintos son dos orígenes);
-/// Bash por comando normalizado (`command_key`); skills/recordatorios por nombre; imágenes por sesión; el resto por
-/// herramienta. Cuenta TODOS los bloques grandes (≥ 400 tokens) del periodo, no solo los del top.
+/// A block origin: THE aggregation used by the tips, "Most expensive blocks" (screen) and the report.
+/// Read is grouped by project + FULL path (two `store.svelte.ts` from different projects are two origins);
+/// Bash by normalized command (`command_key`); skills/reminders by name; images by session; the rest by
+/// tool. It counts ALL the large blocks (≥ 400 tokens) of the period, not only those in the top list.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Origen {
     pub key: String,
     pub cat: Cat,
-    /// Ruta completa (Read, sin anonimizar: la anonimiza quien la pinta), comando normalizado, skill o herramienta.
+    /// Full path (Read, not anonymized: whoever renders it anonymizes it), normalized command, skill or tool.
     pub label: String,
-    /// Carpeta del proyecto (Read; vacío en el resto).
+    /// Project folder (Read; empty for the rest).
     #[serde(default)]
     pub project: String,
     pub n: u64,
@@ -407,7 +407,7 @@ pub struct Origen {
     pub usd: f64,
 }
 
-/// Clave y etiqueta del origen de un bloque (ver `Origen`).
+/// Key and label of a block's origin (see `Origen`).
 pub fn origin_of(f: &FileFacts, b: &FactBlock) -> (String, String) {
     let what = b.detail.clone().or_else(|| b.tool.clone()).unwrap_or_default();
     match b.cat {
@@ -426,7 +426,7 @@ pub fn origin_of(f: &FileFacts, b: &FactBlock) -> (String, String) {
     }
 }
 
-/// Todos los orígenes del conjunto, ordenados por coste (USD) de mayor a menor.
+/// All the origins of the set, sorted by cost (USD) from highest to lowest.
 pub fn origins(facts: &Facts) -> Vec<Origen> {
     let mut m: HashMap<String, Origen> = HashMap::new();
     for f in &facts.files {
@@ -450,7 +450,7 @@ pub fn origins(facts: &Facts) -> Vec<Origen> {
     v
 }
 
-/// Añade a la lista de la pantalla los orígenes que cita algún consejo y no estaban (cada consejo enlaza a su fila).
+/// Adds to the screen list the origins that some tip quotes and were missing (each tip links to its row).
 pub fn cover_origins(shown: &mut Vec<Origen>, facts: &Facts, advice: &[Consejo]) {
     let block_origin = |k: &str| ["read|", "bash|", "image|", "reminder|"].iter().any(|p| k.starts_with(p));
     let missing: HashSet<&str> = advice.iter().map(|a| a.origin.as_str()).filter(|k| block_origin(k) && !shown.iter().any(|o| o.key == *k)).collect();
@@ -461,7 +461,7 @@ pub fn cover_origins(shown: &mut Vec<Origen>, facts: &Facts, advice: &[Consejo])
     shown.sort_by(|a, b| b.usd.total_cmp(&a.usd).then(a.key.cmp(&b.key)));
 }
 
-/// Los orígenes que se mandan a la pantalla: los `n` más caros en USD y en eq (la vista ordena por su unidad).
+/// The origins sent to the screen: the `n` most expensive in USD and in eq (the view sorts by its unit).
 pub fn top_origins(facts: &Facts, n: usize) -> Vec<Origen> {
     let all = origins(facts);
     let mut by_eq: Vec<&Origen> = all.iter().collect();
@@ -470,7 +470,7 @@ pub fn top_origins(facts: &Facts, n: usize) -> Vec<Origen> {
     all.iter().filter(|o| keep.contains(o.key.as_str())).cloned().collect()
 }
 
-/// Cifra de una tarjeta calculada de los hechos: (usd, eq, n). `cat:<camelCase>` o `event:<tipo>`.
+/// Figure of a card computed from the facts: (usd, eq, n). `cat:<camelCase>` or `event:<type>`.
 pub fn card_value(facts: &Facts, card: &str) -> (f64, f64, u64) {
     let (mut usd, mut eq, mut n) = (0.0, 0.0, 0u64);
     if let Some(list) = card.strip_prefix("cat:") {
@@ -496,7 +496,7 @@ pub fn card_value(facts: &Facts, card: &str) -> (f64, f64, u64) {
     (usd, eq, n)
 }
 
-/// Tipo de suceso con la misma clave que `ScanReport::event_cost`.
+/// Event type with the same key as `ScanReport::event_cost`.
 pub fn event_kind(e: &Event) -> &'static str {
     match (e.kind, &e.cause) {
         (EventKind::Compaction, _) => "compaction",
@@ -507,7 +507,7 @@ pub fn event_kind(e: &Event) -> &'static str {
     }
 }
 
-/// Tarjeta de cada regla.
+/// Card of each rule.
 fn card_of(rule: Regla) -> Option<&'static str> {
     Some(match rule {
         Regla::BashOutput => "cat:bash",
@@ -522,7 +522,7 @@ fn card_of(rule: Regla) -> Option<&'static str> {
     })
 }
 
-// ───────────────────────────── utilidades ─────────────────────────────
+// ───────────────────────────── helpers ─────────────────────────────
 
 fn fnv(s: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -546,19 +546,19 @@ pub fn fmt_tok(n: f64) -> String {
     }
 }
 
-/// Coma decimal en los textos en español («18.0 %» → «18,0 %», «2.3M» → «2,3M»): solo un punto entre dos cifras.
+/// Decimal comma in the Spanish texts ("18.0 %" → "18,0 %", "2.3M" → "2,3M"): only a dot between two digits.
 fn es_decimals(s: &str) -> String {
     let c: Vec<char> = s.chars().collect();
     (0..c.len()).map(|i| if c[i] == '.' && i > 0 && i + 1 < c.len() && c[i - 1].is_ascii_digit() && c[i + 1].is_ascii_digit() { ',' } else { c[i] }).collect()
 }
 
-/// Porcentaje a un decimal (como en la pantalla).
+/// Percentage with one decimal (as on screen).
 pub fn fmt_pct(p: f64) -> String {
     format!("{:.1} %", p * 100.0)
 }
 
-/// Partes de un total redondeadas a décimas de punto que suman exactamente 100,0 (método del mayor resto).
-/// Devuelve fracciones (0..1). Total cero → todo cero.
+/// Parts of a total rounded to tenths of a point that add up to exactly 100.0 (largest remainder method).
+/// Returns fractions (0..1). Zero total → all zero.
 pub fn round_shares(xs: &[f64]) -> Vec<f64> {
     let total: f64 = xs.iter().map(|x| x.max(0.0)).sum();
     if total <= 0.0 {
@@ -583,18 +583,18 @@ fn who_label(f: &FileFacts) -> String {
     f.agent.clone().unwrap_or_else(|| "main".into())
 }
 
-/// Quién, para un texto: el tipo de agente o «hilo principal» (nunca «main» en un texto).
+/// Who, for a text: the agent type or "main thread" (never "main" in a text).
 pub fn who_text(lang: Lang, who: &str) -> String {
     if who == "main" { lang.pick("main thread", "hilo principal").into() } else { who.into() }
 }
 
-/// Plural sencillo: «1 fichero» / «3 ficheros».
+/// Simple plural: "1 file" / "3 files".
 pub fn pl(lang: Lang, n: u64, en: (&str, &str), es: (&str, &str)) -> String {
     let (one, other) = if lang == Lang::Es { es } else { en };
     format!("{n} {}", if n == 1 { one } else { other })
 }
 
-/// ¿El comando ya filtra su salida?
+/// Does the command already filter its output?
 fn filtered(cmd: &str) -> bool {
     let c = cmd.to_ascii_lowercase();
     ["| grep", "|grep", "| tail", "|tail", "| head", "|head", "| wc", "| rg", "| select-object", "| select-string", "| findstr", "-first ", "-last ", "--quiet", " -q "]
@@ -602,8 +602,8 @@ fn filtered(cmd: &str) -> bool {
         .any(|p| c.contains(p))
 }
 
-/// Clave de agrupación de un comando: quita `cd x &&`, variables `A=b` delante, rutas (se queda el nombre)
-/// y se queda con las dos primeras palabras («cargo test», «npm run», «runbench.sh»).
+/// Grouping key of a command: drops `cd x &&`, leading `A=b` variables, paths (keeps the name)
+/// and keeps the first two words ("cargo test", "npm run", "runbench.sh").
 pub fn command_key(cmd: &str) -> String {
     let mut s = cmd.trim();
     loop {
@@ -655,7 +655,7 @@ impl Ctx<'_> {
     fn push(&mut self, rule: Regla, case: &str, save_usd: f64, save_eq: Option<f64>, title: String, why: String, action: String, evidence: Vec<Prueba>) {
         let card = card_of(rule);
         let (card_usd, card_eq, card_n) = card.map(|k| card_value(self.facts, k)).unwrap_or((self.total_usd, self.total_usd * self.eq_per_usd, 0));
-        // El ahorro nunca pasa del coste de su partida.
+        // The saving never exceeds the cost of its item.
         let ratio = if save_usd > card_usd && save_usd > 0.0 { card_usd / save_usd } else { 1.0 };
         let save_usd = save_usd * ratio;
         let save_eq = save_eq.map(|e| e * ratio);
@@ -696,7 +696,7 @@ impl Ctx<'_> {
             cells: Vec::new(),
         });
     }
-    /// Pone el origen del último consejo y recorta su ahorro a lo que cuesta ese origen.
+    /// Sets the origin of the last tip and trims its saving to what that origin costs.
     fn at(&mut self, key: &str, label: &str, usd: f64, eq: f64, n: u64, t: u64) {
         if let Some(c) = self.out.last_mut() {
             c.origin = key.into();
@@ -709,7 +709,7 @@ impl Ctx<'_> {
             c.save_pct = if self.total_usd > 0.0 { c.save_usd / self.total_usd } else { 0.0 };
         }
     }
-    /// «en el periodo» / «en la sesión».
+    /// "in the period" / "in the session".
     fn scope_in(&self) -> &'static str {
         match (self.lang, self.facts.session) {
             (Lang::En, false) => "in the period",
@@ -718,7 +718,7 @@ impl Ctx<'_> {
             (Lang::Es, true) => "en la sesión",
         }
     }
-    /// Texto según el ámbito: «del periodo» o «de la sesión».
+    /// Text by scope: "of the period" or "of the session".
     fn scope(&self) -> &'static str {
         match (self.lang, self.facts.session) {
             (Lang::En, false) => "of the period",
@@ -727,7 +727,7 @@ impl Ctx<'_> {
             (Lang::Es, true) => "de la sesión",
         }
     }
-    /// Clave de i18n y parámetros del texto del último consejo (la interfaz lo traduce).
+    /// i18n key and parameters of the last tip's text (the UI translates it).
     fn tx(&mut self, id: &str, p: Value) {
         if let Some(c) = self.out.last_mut() {
             c.text_id = id.into();
@@ -736,11 +736,11 @@ impl Ctx<'_> {
             }
         }
     }
-    /// «@inPeriod» / «@ofSession»…: fragmento del ámbito para `params`.
+    /// "@inPeriod" / "@ofSession"…: scope fragment for `params`.
     fn scope_frag(&self, of: bool) -> String {
         format!("@{}{}", if of { "of" } else { "in" }, if self.facts.session { "Session" } else { "Period" })
     }
-    /// Apunta una cifra citada en el texto del último consejo.
+    /// Records a figure quoted in the last tip's text.
     fn num(&mut self, k: &str, v: f64) {
         if let Some(c) = self.out.last_mut() {
             c.nums.insert(k.into(), v);
@@ -749,7 +749,7 @@ impl Ctx<'_> {
     fn l<'a>(&self, en: &'a str, es: &'a str) -> &'a str {
         self.lang.pick(en, es)
     }
-    /// C11: suposición que modela el «después» del último consejo.
+    /// C11: assumption that models the "after" of the last tip.
     fn assume(&mut self, id: &str, p: Value) {
         if let Some(c) = self.out.last_mut() {
             c.assume = id.into();
@@ -758,7 +758,7 @@ impl Ctx<'_> {
             }
         }
     }
-    /// C11: partes del ahorro del último consejo (ver `Cell`).
+    /// C11: parts of the last tip's saving (see `Cell`).
     fn cells(&mut self, cells: Vec<Cell>) {
         if let Some(c) = self.out.last_mut() {
             c.cells = cells;
@@ -766,7 +766,7 @@ impl Ctx<'_> {
     }
 }
 
-/// C11: el ahorro de un fichero entero repartido como fracción de todas sus partidas.
+/// C11: the saving of a whole file spread as a fraction of all its items.
 fn whole(fi: usize, usd: f64, eq: f64) -> Vec<Cell> {
     vec![Cell { file: fi, part: "*".into(), usd, eq, frac: true }]
 }
@@ -776,7 +776,7 @@ fn cell(fi: usize, cat: Cat, usd: f64, eq: f64, frac: bool) -> Cell {
     Cell { file: fi, part, usd, eq, frac }
 }
 
-/// C11: modelo más barato para el trabajo mecánico (el de la misma generación un escalón por debajo).
+/// C11: cheaper model for mechanical work (the same generation, one step down).
 pub fn cheaper_model(model: &str) -> &'static str {
     let m = model.to_ascii_lowercase();
     if m.contains("opus-5") || m.contains("fable") || m.contains("mythos") {
@@ -786,19 +786,19 @@ pub fn cheaper_model(model: &str) -> &'static str {
     }
 }
 
-/// C11: reglas cuyo ahorro puede pasar del 90 % de su origen porque quitarlo casi todo es real:
-/// - Bash: una salida de 100 k recortada a 3 k deja el 3 %; lo que se quita es log que nadie lee.
-/// - Read: una relectura en la misma sesión se quita entera (el contenido ya está en el contexto).
-/// - Reanudar/fork: un agente nuevo con un brief de ~40 k no arrastra los cientos de k del viejo.
-/// - Imágenes: con 4 por sesión, 40 imágenes dejan el 10 %.
-/// - Cachés caducadas: el origen es SOLO el sobrecoste de reescribir en frío y el «después» es la alternativa
-///   modelada (leer en caliente + reescribir el resumen, con la fracción medida en las compactaciones, C8); con
-///   resúmenes pequeños, la alternativa cuesta menos del 10 % del sobrecoste.
+/// C11: rules whose saving can exceed 90 % of their origin because removing almost all of it is real:
+/// - Bash: a 100 k output trimmed to 3 k leaves 3 %; what goes is log nobody reads.
+/// - Read: a reread in the same session goes entirely (the content is already in the context).
+/// - Resume/fork: a new agent with a ~40 k brief does not drag the old one's hundreds of k.
+/// - Images: with 4 per session, 40 images leave 10 %.
+/// - Expired caches: the origin is ONLY the extra cost of rewriting cold and the "after" is the modelled
+///   alternative (read warm + rewrite the summary, with the fraction measured on compactions, C8); with
+///   small summaries, the alternative costs less than 10 % of the extra cost.
 pub fn may_exceed_90(rule: Regla) -> bool {
     matches!(rule, Regla::BashOutput | Regla::BigRead | Regla::Reread | Regla::Resume | Regla::Fork | Regla::Images | Regla::CacheExpired)
 }
 
-/// Recorta el ahorro (usd y eq, en la misma proporción) a un tope.
+/// Caps the saving (usd and eq, in the same proportion).
 fn cap(c: &mut Consejo, usd: f64, eq: f64) {
     let ru = if c.save_usd > usd.max(0.0) && c.save_usd > 0.0 { usd.max(0.0) / c.save_usd } else { 1.0 };
     let re = if c.save_eq > eq.max(0.0) && c.save_eq > 0.0 { eq.max(0.0) / c.save_eq } else { 1.0 };
@@ -811,9 +811,9 @@ fn ev(f: &FileFacts, req: Option<u32>, label: String, tokens: u64, rereads: u32,
     Prueba { session: Some(f.session.clone()), req, who: Some(who_label(f)), label, tokens, rereads, usd, ..Default::default() }
 }
 
-// ───────────────────────────── reglas ─────────────────────────────
+// ───────────────────────────── rules ─────────────────────────────
 
-/// Consejos del periodo/sesión, sin los descartados, ordenados por ahorro (USD) de mayor a menor.
+/// Tips of the period/session, without the dismissed ones, sorted by saving (USD) from highest to lowest.
 pub fn advise(facts: &Facts, u: &Umbrales, lang: Lang, dismissed: &HashSet<String>) -> Vec<Consejo> {
     let total_usd = facts.total_usd();
     let eq_per_usd = if total_usd > 0.0 { facts.total_eq() / total_usd } else { 0.0 };
@@ -831,8 +831,8 @@ pub fn advise(facts: &Facts, u: &Umbrales, lang: Lang, dismissed: &HashSet<Strin
     rule_disk(facts, &mut c);
     let mut out = c.out;
     out.sort_by(|a, b| b.save_usd.total_cmp(&a.save_usd).then(a.id.cmp(&b.id)));
-    // Sin dobles cuentas: los consejos que citan el mismo origen o la misma tarjeta no suman más que ese origen o
-    // esa tarjeta, y todos juntos no pasan del total. Por orden de ahorro: el segundo descuenta lo del primero.
+    // No double counting: the tips that quote the same origin or the same card do not add up to more than that origin or
+    // that card, and all together do not exceed the total. In saving order: the second one discounts what the first took.
     let total_eq = facts.total_eq();
     let mut used: HashMap<String, (f64, f64)> = HashMap::new();
     let mut used_t = (0.0, 0.0);
@@ -860,7 +860,7 @@ pub fn advise(facts: &Facts, u: &Umbrales, lang: Lang, dismissed: &HashSet<Strin
         used_t.1 += x.save_eq;
     }
     for x in out.iter_mut() {
-        // C11: lo que queda del origen tras aplicarlo, y las partes del ahorro escaladas a lo que quedó tras los topes.
+        // C11: what remains of the origin after applying it, and the saving parts scaled to what was left after the caps.
         x.after_usd = (x.origin_usd - x.save_usd).max(0.0);
         x.after_eq = (x.origin_eq - x.save_eq).max(0.0);
         let (cu, ce) = x.cells.iter().fold((0.0, 0.0), |a, c| (a.0 + c.usd, a.1 + c.eq));
@@ -874,17 +874,17 @@ pub fn advise(facts: &Facts, u: &Umbrales, lang: Lang, dismissed: &HashSet<Strin
     out
 }
 
-/// Orígenes de una categoría, por clave.
+/// Origins of a category, by key.
 fn origins_of(facts: &Facts, cat: Cat) -> HashMap<String, Origen> {
     origins(facts).into_iter().filter(|o| o.cat == cat).map(|o| (o.key.clone(), o)).collect()
 }
 
-/// 1. Salidas de Bash grandes sin filtrar, por ORIGEN (comando normalizado, = fila de «Bloques más caros»).
+/// 1. Large unfiltered Bash outputs, by ORIGIN (normalized command, = row of "Most expensive blocks").
 fn rule_bash(facts: &Facts, c: &mut Ctx) {
     let u = c.u;
     let all = origins_of(facts, Cat::Bash);
-    // origen → (ahorro usd, ahorro eq, nº, tokens, ejemplos, partes)
-    // «Después» (C11): cada salida de más de `bash_tokens` recortada a `bash_keep` tokens: su coste × min(t, N)/t.
+    // origin → (saving usd, saving eq, count, tokens, examples, parts)
+    // "After" (C11): each output larger than `bash_tokens` trimmed to `bash_keep` tokens: its cost × min(t, N)/t.
     let mut groups: HashMap<String, (f64, f64, u64, u64, Vec<Prueba>, Vec<Cell>)> = HashMap::new();
     for (fi, f) in facts.files.iter().enumerate() {
         for b in f.blocks.iter().filter(|b| b.cat == Cat::Bash && b.t > u.bash_tokens) {
@@ -909,7 +909,7 @@ fn rule_bash(facts: &Facts, c: &mut Ctx) {
         let key = o.label.clone();
         exs.sort_by(|a, b| b.usd.total_cmp(&a.usd));
         exs.truncate(3);
-        // cat/sed/head/Get-Content: es leer ficheros por Bash, no un log.
+        // cat/sed/head/Get-Content: this is reading files through Bash, not a log.
         let reads = matches!(key.split(' ').next().unwrap_or(""), "cat" | "sed" | "head" | "type" | "less" | "more" | "Get-Content" | "gc" | "awk" | "nl");
         let lim = fmt_tok(u.bash_tokens as f64);
         let (rn, rt) = (o.n, fmt_tok(o.t as f64));
@@ -946,16 +946,16 @@ fn rule_bash(facts: &Facts, c: &mut Ctx) {
     }
 }
 
-/// 2. Read por ORIGEN (proyecto + ruta completa, = fila de «Bloques más caros»). Un solo consejo por fichero que
-/// junta «leído entero» y «leído varias veces en una sesión» sin contar dos veces un bloque: una relectura en la
-/// misma sesión ahorra el bloque entero; la lectura que se queda, si es grande, ahorra lo que pasa de un rango.
+/// 2. Read by ORIGIN (project + full path, = row of "Most expensive blocks"). A single tip per file that
+/// combines "read whole" and "read several times in one session" without counting a block twice: a reread in the
+/// same session saves the whole block; the read that stays, if large, saves what exceeds a range.
 fn rule_reads(facts: &Facts, c: &mut Ctx) {
     let u = c.u;
     let all = origins_of(facts, Cat::Read);
-    // origen → (ahorro usd, ahorro eq, enteras grandes, repetidas, ejemplos, partes)
-    // «Después» (C11): en cada sesión, una sola lectura (la PRIMERA, la más cara: es la que se relee más veces) y, si
-    // el fichero pasa de `read_bytes`, por rango de ~`read_keep` tokens; las repetidas (≥ `reread_times` en la
-    // sesión) se quitan enteras; el resto se queda como está.
+    // origin → (saving usd, saving eq, large whole reads, repeated, examples, parts)
+    // "After" (C11): in each session, a single read (the FIRST, the most expensive: it is the one reread the most) and, if
+    // the file exceeds `read_bytes`, by a range of ~`read_keep` tokens; the repeated ones (≥ `reread_times` in the
+    // session) go entirely; the rest stays as it is.
     let mut g: HashMap<String, (f64, f64, u64, u64, Vec<Prueba>, Vec<Cell>)> = HashMap::new();
     for (fi, f) in facts.files.iter().enumerate() {
         let mut per: HashMap<String, Vec<&FactBlock>> = HashMap::new();
@@ -1029,7 +1029,7 @@ fn rule_reads(facts: &Facts, c: &mut Ctx) {
     }
 }
 
-/// 3. Muchas imágenes en el hilo principal.
+/// 3. Many images in the main thread.
 fn rule_images(facts: &Facts, c: &mut Ctx) {
     let u = c.u;
     let images = origins_of(facts, Cat::Image);
@@ -1073,13 +1073,13 @@ fn rule_images(facts: &Facts, c: &mut Ctx) {
     }
 }
 
-/// 4. Subagente reanudado con contexto enorme y forks que heredan un contexto grande.
+/// 4. Subagent resumed with a huge context and forks that inherit a large context.
 fn rule_resume_fork(facts: &Facts, c: &mut Ctx) {
     let u = c.u;
     let mut resumes: Vec<(f64, f64, &FileFacts, u64, u32, usize)> = Vec::new();
     let mut forks: Vec<(f64, f64, &FileFacts, usize)> = Vec::new();
     for (fi, f) in facts.files.iter().enumerate().filter(|f| f.1.agent.is_some()) {
-        // Primer mensaje escrito (no el encargo) que llega con el contexto por encima del umbral.
+        // First typed message (not the task) that arrives with the context above the threshold.
         let hit = f.user_turns.iter().skip(1).copied().find(|&k| {
             let prev = (k as usize).checked_sub(1).and_then(|i| f.reqs.get(i)).map(|r| r.0).unwrap_or(0);
             prev > u.resume_context
@@ -1148,11 +1148,11 @@ fn rule_resume_fork(facts: &Facts, c: &mut Ctx) {
     }
 }
 
-/// 5. Subagentes de trabajo mecánico en un modelo caro (Opus): muchas herramientas y poca salida.
+/// 5. Mechanical-work subagents on an expensive model (Opus): many tools and little output.
 fn rule_mech(facts: &Facts, c: &mut Ctx) {
     let u = c.u;
-    // «Después» (C11): el mismo trabajo a precios del modelo más barato (`cheaper_model`): coste × entrada barata /
-    // entrada cara (las partidas de contexto dominan: herramientas y relecturas).
+    // "After" (C11): the same work at the cheaper model's prices (`cheaper_model`): cost × cheap input /
+    // expensive input (the context items dominate: tools and rereads).
     let mut groups: HashMap<String, (f64, u64, u64, u64, Vec<Prueba>, Vec<Cell>)> = HashMap::new();
     let mut cheap_name = String::new();
     for (fi, f) in facts.files.iter().enumerate().filter(|f| f.1.agent.is_some() && f.1.model.contains("opus") && f.1.requests > 0) {
@@ -1208,8 +1208,8 @@ fn rule_mech(facts: &Facts, c: &mut Ctx) {
     }
 }
 
-/// Desglose de la base fija del conjunto: (etiqueta, tokens medios, ficheros, coste usd, coste eq).
-/// La parte no visible en el transcript (sistema, herramientas, MCP) va como «system+tools».
+/// Breakdown of the fixed base of the set: (label, average tokens, files, cost usd, cost eq).
+/// The part not visible in the transcript (system, tools, MCP) goes as "system+tools".
 pub fn base_breakdown(facts: &Facts) -> Vec<(String, u64, u64, f64, f64)> {
     let mut m: HashMap<String, (u64, u64, f64, f64)> = HashMap::new();
     for f in facts.files.iter().filter(|f| f.base > 0) {
@@ -1236,13 +1236,13 @@ pub fn base_breakdown(facts: &Facts) -> Vec<(String, u64, u64, f64, f64)> {
     v
 }
 
-/// Partes de la base que se pueden recortar (memoria, listados, instrucciones) frente a las que no (sistema,
-/// herramientas, el encargo).
+/// Parts of the base that can be trimmed (memory, listings, instructions) versus those that cannot (system,
+/// tools, the task).
 fn trimmable(label: &str) -> bool {
     !matches!(label, "system+tools" | "user" | "base")
 }
 
-/// 6. Base fija alta: cuánto cuesta lo que se inyecta siempre × nº de sesiones y subagentes.
+/// 6. High fixed base: how much what is always injected costs × number of sessions and subagents.
 fn rule_base(facts: &Facts, c: &mut Ctx) {
     let parts = base_breakdown(facts);
     let base_usd: f64 = facts.files.iter().map(|f| f.cat(Cat::Base).usd).sum();
@@ -1250,8 +1250,8 @@ fn rule_base(facts: &Facts, c: &mut Ctx) {
     if n == 0 || base_usd <= 0.0 || base_usd < 0.10 * c.total_usd {
         return;
     }
-    // «Después» (C11): cada parte recortable de más de `index_keep` tokens queda en un índice de `index_keep`
-    // (CLAUDE.md/MEMORY.md con enlaces, listados de skills y agentes cortos); el resto de la base no cambia.
+    // "After" (C11): each trimmable part larger than `index_keep` tokens ends up in an index of `index_keep`
+    // (CLAUDE.md/MEMORY.md with links, short skill and agent listings); the rest of the base does not change.
     let keep = c.u.index_keep;
     let cut: Vec<_> = parts.iter().filter(|p| trimmable(&p.0) && p.1 > keep).take(4).collect();
     let frac = |t: u64| 1.0 - (keep as f64 / t.max(1) as f64).min(1.0);
@@ -1260,7 +1260,7 @@ fn rule_base(facts: &Facts, c: &mut Ctx) {
     if cut.is_empty() {
         return;
     }
-    // Partes por fichero: el ahorro de la base en proporción a la base de cada fichero.
+    // Parts per file: the base saving in proportion to each file's base.
     let base_eq: f64 = facts.files.iter().map(|f| f.cat(Cat::Base).eq).sum();
     let cells: Vec<Cell> = facts
         .files
@@ -1272,8 +1272,8 @@ fn rule_base(facts: &Facts, c: &mut Ctx) {
             cell(fi, Cat::Base, usd * b.usd / base_usd, if base_eq > 0.0 { eq * b.eq / base_eq } else { 0.0 }, false)
         })
         .collect();
-    // Las mismas medias que la tarjeta «Base fija» (ScanReport::base_mean_main/sub): ficheros con peticiones en el
-    // periodo, hilo principal y subagentes por separado.
+    // The same averages as the "Fixed base" card (ScanReport::base_mean_main/sub): files with requests in the
+    // period, main thread and subagents separately.
     let mean_of = |sub: bool| {
         let v: Vec<u64> = facts.files.iter().filter(|f| f.requests > 0 && f.agent.is_some() == sub).map(|f| f.base).collect();
         (if v.is_empty() { 0 } else { v.iter().sum::<u64>() / v.len() as u64 }, v.len() as u64)
@@ -1308,11 +1308,11 @@ fn rule_base(facts: &Facts, c: &mut Ctx) {
     c.cells(cells);
 }
 
-/// 6b. Skills y recordatorios grandes inyectados enteros a mitad de sesión.
+/// 6b. Large skills and reminders injected whole mid-session.
 fn rule_skills(facts: &Facts, c: &mut Ctx) {
     let u = c.u;
-    // «Después» (C11): la skill entera pasa a un índice de `index_keep` tokens (lo demás, en archivos por tema que se
-    // leen cuando hacen falta).
+    // "After" (C11): the whole skill becomes an index of `index_keep` tokens (the rest, in per-topic files that are
+    // read when needed).
     let mut groups: HashMap<String, (f64, f64, u64, u64, Vec<Prueba>, Vec<Cell>)> = HashMap::new();
     for (fi, f) in facts.files.iter().enumerate() {
         for b in f.blocks.iter().filter(|b| b.cat == Cat::Reminder && b.t > u.skill_tokens) {
@@ -1357,8 +1357,8 @@ fn rule_skills(facts: &Facts, c: &mut Ctx) {
     }
 }
 
-/// Fracción del contexto que queda tras compactar (tokens después / antes), medida en las compactaciones del
-/// periodo; sin compactaciones, `POST_COMPACT_DEFAULT`. Devuelve (fracción, compactaciones medidas).
+/// Fraction of the context that remains after compacting (tokens after / before), measured on the period's
+/// compactions; without compactions, `POST_COMPACT_DEFAULT`. Returns (fraction, compactions measured).
 pub fn post_compact_ratio(facts: &Facts) -> (f64, u64) {
     let (mut pre, mut post, mut n) = (0u64, 0u64, 0u64);
     for f in &facts.files {
@@ -1372,9 +1372,9 @@ pub fn post_compact_ratio(facts: &Facts) -> (f64, u64) {
 }
 pub const POST_COMPACT_DEFAULT: f64 = 0.35;
 
-/// Ahorro realista (en eq) de UNA caché caducada: el sobrecoste de reescribir en frío (`cost_eq` = U·(w − r))
-/// MENOS lo que costaría la alternativa, compactar antes de la pausa: leer en caliente el contexto (U·r) y
-/// volver a escribir tras la pausa solo el resumen (post·U·w). `r_eq` = lectura de caché / entrada del modelo.
+/// Realistic saving (in eq) of ONE expired cache: the extra cost of rewriting cold (`cost_eq` = U·(w − r))
+/// MINUS what the alternative would cost, compacting before the pause: reading the context warm (U·r) and
+/// rewriting only the summary after the pause (post·U·w). `r_eq` = cache read / model input.
 pub fn expired_saving(tokens: u64, cost_eq: f64, r_eq: f64, post: f64) -> f64 {
     if tokens == 0 || cost_eq <= 0.0 {
         return 0.0;
@@ -1384,11 +1384,11 @@ pub fn expired_saving(tokens: u64, cost_eq: f64, r_eq: f64, post: f64) -> f64 {
     (cost_eq - (u * r_eq + post * u * w)).max(0.0)
 }
 
-/// 7. Cachés caducadas y rotas por prefijo cambiado.
+/// 7. Expired caches and caches broken by a changed prefix.
 fn rule_cache(facts: &Facts, c: &mut Ctx) {
     let mut exp: (f64, f64, u64, Vec<Prueba>) = Default::default();
     let mut pre: (f64, f64, u64, Vec<Prueba>) = Default::default();
-    // Caducadas: ahorro realista (eq, usd) y sobrecoste entero (usd), para rotularlo.
+    // Expired: realistic saving (eq, usd) and whole extra cost (usd), to label it.
     let (post, n_comp) = post_compact_ratio(facts);
     let (mut exp_save_eq, mut exp_save_usd) = (0.0, 0.0);
     let mut model: u64 = 0;
@@ -1475,7 +1475,7 @@ fn rule_cache(facts: &Facts, c: &mut Ctx) {
             )
         };
         let case = if rule == Regla::CacheExpired { "expired" } else { "prefix" };
-        // «Después» (C11) de las rotas por prefijo: queda la parte que no se puede evitar (`prefix_avoidable`).
+        // "After" (C11) for those broken by prefix: the part that cannot be avoided remains (`prefix_avoidable`).
         let (save_usd, save_eq) = if rule == Regla::CacheExpired { (exp_save_usd, exp_save_eq) } else { (usd * avoid, eq * avoid) };
         c.push(rule, case, save_usd, Some(save_eq), title, why, action, exs);
         if rule == Regla::CacheExpired {
@@ -1497,7 +1497,7 @@ fn rule_cache(facts: &Facts, c: &mut Ctx) {
     }
 }
 
-/// 8. Sesiones con contexto enorme o muchísimas peticiones.
+/// 8. Sessions with a huge context or very many requests.
 fn rule_long(facts: &Facts, c: &mut Ctx) {
     let u = c.u;
     let mut v: Vec<(f64, f64, &FileFacts, usize)> = Vec::new();
@@ -1538,7 +1538,7 @@ fn rule_long(facts: &Facts, c: &mut Ctx) {
     }
 }
 
-/// «claude-opus-5-5» → «Opus 5.5» (para los textos).
+/// "claude-opus-5-5" → "Opus 5.5" (for the texts).
 pub fn model_name(m: &str) -> String {
     let s = m.strip_prefix("claude-").unwrap_or(m);
     let mut it = s.split('-').filter(|p| !(p.len() >= 8 && p.chars().all(|c| c.is_ascii_digit())));
@@ -1552,10 +1552,10 @@ pub fn model_name(m: &str) -> String {
     name
 }
 
-/// 9. Salida y razonamiento (lo que GENERA el modelo, ≈ un tercio del gasto), por tipo de agente y modelo. El coste
-/// citado es su parte de las partidas «Salida» + «Razonamiento» de la misma vista (generar + tenerlo en el contexto
-/// después), y dice cuánto es generar y cuánto relecturas. Ahorro: razonamiento a la mitad si el trabajo es
-/// mecánico (o piensa ≥ `thinking_ratio`× lo que escribe), un cuarto si no; salida visible un tercio más corta.
+/// 9. Output and reasoning (what the model GENERATES, ≈ a third of the spend), by agent type and model. The quoted
+/// cost is its share of the "Output" + "Reasoning" items of the same view (generating + keeping it in the context
+/// afterwards), and it says how much is generation and how much rereads. Saving: reasoning halved if the work is
+/// mechanical (or it thinks ≥ `thinking_ratio`× what it writes), a quarter if not; visible output a third shorter.
 fn rule_gen(facts: &Facts, c: &mut Ctx) {
     #[derive(Default)]
     struct G {
@@ -1582,15 +1582,15 @@ fn rule_gen(facts: &Facts, c: &mut Ctx) {
         g.o.1 += o.eq;
         g.th.0 += th.usd;
         g.th.1 += th.eq;
-        // Generar no puede pasar de la partida (borde del periodo: la salida entra en la petición siguiente).
+        // Generation cannot exceed the item (period edge: the output enters the next request).
         g.gen.0 += (f.gen_out.1 + f.gen_think.1).min(o.usd + th.usd);
         g.gen.1 += (f.gen_out.0 + f.gen_think.0).min(o.eq + th.eq);
         let vis = f.output.saturating_sub(f.thinking);
         g.out_t += vis;
         g.th_t += f.thinking;
         g.n += 1;
-        // Mecánico = la MISMA definición que `rule_mech` (muchas herramientas y poca salida por petición) o un tipo de
-        // agente mecánico; C11: antes bastaban 12 herramientas y casi todo «obrero» salía mecánico.
+        // Mechanical = the SAME definition as `rule_mech` (many tools and little output per request) or a mechanical
+        // agent type; C11: it used to take just 12 tools and almost every "obrero" came out mechanical.
         let out_per = vis / f.requests.max(1);
         if (f.agent.is_some() && f.tool_calls() >= u.mech_tool_calls && out_per < u.mech_output_per_req) || matches!(f.agent.as_deref(), Some("peon") | Some("Explore")) {
             g.mech += 1;
@@ -1610,15 +1610,15 @@ fn rule_gen(facts: &Facts, c: &mut Ctx) {
         if c.total_usd <= 0.0 || usd < 0.03 * c.total_usd {
             continue;
         }
-        // El hilo principal no tiene definición de agente: su consejo es bajar el esfuerzo de la sesión y delegar.
+        // The main thread has no agent definition: its tip is to lower the session effort and delegate.
         let main = who == "main";
         let mech = !main && g.mech * 2 >= g.n;
         let heavy = g.th_t as f64 >= u.thinking_ratio * g.out_t.max(1) as f64 && g.th_t >= u.thinking_min;
         let opus = model.contains("opus");
-        // «Después» (C11). SUPUESTOS (no medidos; ajustables en Umbrales): effort low quita `think_cut_low` del
-        // razonamiento (mecánico o que piensa ≥ `thinking_ratio`× lo que escribe), medium `think_cut_medium`; pedir
-        // respuestas ≤ 20 líneas quita `out_cut` de la salida visible. Mecánico en Opus: además, todo a precio de
-        // salida del modelo más barato (`cheaper_model`, tabla `price`): Opus 5.5 → Sonnet 5.5 = 10/20 $/M.
+        // "After" (C11). ASSUMPTIONS (not measured; adjustable in Umbrales): effort low removes `think_cut_low` of the
+        // reasoning (mechanical, or thinking ≥ `thinking_ratio`× what it writes), medium `think_cut_medium`; asking for
+        // answers ≤ 20 lines removes `out_cut` of the visible output. Mechanical on Opus: also, everything at the
+        // cheaper model's output price (`cheaper_model`, `price` table): Opus 5.5 → Sonnet 5.5 = $10/20 per M.
         let th_cut = if mech || heavy { u.think_cut_low } else { u.think_cut_medium };
         let pr = if mech && opus { price(cheaper_model(&model), 0).output / price(&model, 0).output } else { 1.0 };
         let keep_th = (1.0 - th_cut) * pr;
@@ -1668,7 +1668,7 @@ fn rule_gen(facts: &Facts, c: &mut Ctx) {
         c.push(Regla::Output, &key, su, Some(se), title, why, action, g.exs);
         c.at(&key, &format!("{who} · {mn}"), usd, eq, n, g.out_t + g.th_t);
         if let Some(x) = c.out.last_mut() {
-            // «Opus 5.5» es un nombre, no un decimal.
+            // "Opus 5.5" is a name, not a decimal.
             x.title = x.title.replace(&es_decimals(&mn), &mn);
         }
         c.num("outT", g.out_t as f64);
@@ -1686,7 +1686,7 @@ fn rule_gen(facts: &Facts, c: &mut Ctx) {
     }
 }
 
-/// 10. Historial en disco grande.
+/// 10. Large history on disk.
 fn rule_disk(facts: &Facts, c: &mut Ctx) {
     let Some(b) = facts.history_bytes else { return };
     let gb = b as f64 / 1e9;
