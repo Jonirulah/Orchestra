@@ -1,21 +1,21 @@
-// Barra de estado: ayudas puras (formato, orden y validación de elementos, niveles, recorte por ancho).
-// Sin Svelte ni Tauri: se prueba con node --test. No importa settings.ts (settings.ts importa este módulo).
+// Status bar: pure helpers (formatting, item order and validation, levels, cutting by width).
+// No Svelte or Tauri: tested with node --test. Doesn't import settings.ts (settings.ts imports this module).
 
-/** Elementos que siguen al panel con foco de la pestaña activa (no miden el equipo). */
+/** Items that follow the focused pane of the active tab (they don't measure the machine). */
 export const CONTEXT_IDS = ['pane', 'target', 'branch', 'latency', 'account', 'agentState'] as const;
 export const ITEM_IDS = ['hostname', 'cpu', 'ram', 'disk', 'net', 'uptime', 'agents', 'usage', ...CONTEXT_IDS] as const;
-/** Métricas del equipo LOCAL: con un panel SSH enfocado no son las del servidor (la ayuda lo avisa). */
+/** LOCAL machine metrics: with a focused SSH pane they aren't the server's (the help says so). */
 export const LOCAL_METRIC_IDS = ['cpu', 'ram', 'disk', 'net', 'uptime'] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 export const DEFAULT_ITEMS: readonly ItemId[] = ['hostname', 'cpu', 'ram', 'net', 'uptime'];
-/** Segundos entre muestras. */
+/** Seconds between samples. */
 export const INTERVAL_LIMITS = [1, 10] as const;
 export const DEFAULT_INTERVAL = 2;
-/** Segundos entre líneas de las métricas del SERVIDOR (conexión SSH aparte): 2–10, por defecto 3. */
+/** Seconds between lines of the SERVER metrics (separate SSH connection): 2–10, default 3. */
 export const RM_INTERVAL_LIMITS = [2, 10] as const;
 export const DEFAULT_RM_INTERVAL = 3;
 
-/** Lo que devuelve `metrics_sample` (Rust). Tasas en bytes/s; tamaños en bytes. */
+/** What `metrics_sample` (Rust) returns. Rates in bytes/s; sizes in bytes. */
 export interface Metrics {
   ready: boolean;
   cpu: number;
@@ -32,8 +32,8 @@ export const isContextItem = (id: ItemId): boolean => (CONTEXT_IDS as readonly s
 export const isItemId = (v: unknown): v is ItemId => typeof v === 'string' && (ITEM_IDS as readonly string[]).includes(v);
 
 /**
- * Lista de elementos válida: se quitan los desconocidos y los repetidos (gana el primero) y se conserva el orden.
- * Algo que no es una lista cae a los de por defecto; una lista vacía es válida (el usuario los apagó todos).
+ * Valid item list: unknown and repeated ones are removed (the first one wins) and the order is kept.
+ * Something that isn't a list falls back to the defaults; an empty list is valid (the user turned them all off).
  */
 export function cleanItems(v: unknown): ItemId[] {
   if (!Array.isArray(v)) return [...DEFAULT_ITEMS];
@@ -52,7 +52,7 @@ export function cleanRmInterval(v: unknown): number {
   return Math.min(RM_INTERVAL_LIMITS[1], Math.max(RM_INTERVAL_LIMITS[0], Math.round(v)));
 }
 
-/** Mueve `id` una posición (−1 = antes, +1 = después). Fuera de rango o ausente: igual. */
+/** Moves `id` one position (−1 = earlier, +1 = later). Out of range or absent: unchanged. */
 export function moveItem(list: readonly ItemId[], id: ItemId, dir: -1 | 1): ItemId[] {
   const i = list.indexOf(id);
   const j = i + dir;
@@ -62,18 +62,18 @@ export function moveItem(list: readonly ItemId[], id: ItemId, dir: -1 | 1): Item
   return out;
 }
 
-/** Enciende (al final) o apaga un elemento. */
+/** Turns an item on (at the end) or off. */
 export function toggleItem(list: readonly ItemId[], id: ItemId, on: boolean): ItemId[] {
   const has = list.includes(id);
   if (on) return has ? [...list] : [...list, id];
   return list.filter((x) => x !== id);
 }
 
-// ---------- formato ----------
+// ---------- formatting ----------
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
-/** «1.5 GB». Tamaños (RAM). */
+/** "1.5 GB". Sizes (RAM). */
 export function fmtBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) n = 0;
   let u = 0;
@@ -82,14 +82,14 @@ export function fmtBytes(n: number): string {
 }
 
 /**
- * Tasa en bytes/s con unidad compacta y precisión fija (cabe en un hueco de ancho fijo): «0 B/s», «12 KB/s», «3.4 MB/s».
+ * Rate in bytes/s with a compact unit and fixed precision (fits a fixed-width slot): "0 B/s", "12 KB/s", "3.4 MB/s".
  */
 export function fmtRate(bps: number): string {
   if (!Number.isFinite(bps) || bps < 0) bps = 0;
   return `${fmtBytes(bps)}/s`;
 }
 
-/** «12m», «5h 03m», «2d 5h». */
+/** "12m", "5h 03m", "2d 5h". */
 export function fmtUptime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) sec = 0;
   sec = Math.floor(sec);
@@ -101,7 +101,7 @@ export function fmtUptime(sec: number): string {
   return `${m}m`;
 }
 
-/** Porcentaje entero 0–100 («7%»). */
+/** Integer percentage 0–100 ("7%"). */
 export function fmtPct(p: number): string {
   if (!Number.isFinite(p)) p = 0;
   return `${Math.round(Math.min(100, Math.max(0, p)))}%`;
@@ -112,13 +112,13 @@ export function pctOf(used: number, total: number): number {
   return Math.min(100, Math.max(0, (used / total) * 100));
 }
 
-// ---------- niveles ----------
+// ---------- levels ----------
 
 export type Level = 'ok' | 'warn' | 'bad';
 export const WARN_AT = 85;
 export const BAD_AT = 95;
 
-/** > 85 % aviso, > 95 % malo (estrictamente por encima). */
+/** > 85 % warn, > 95 % bad (strictly above). */
 export function levelFor(pct: number): Level {
   if (!Number.isFinite(pct)) return 'ok';
   if (pct > BAD_AT) return 'bad';
@@ -126,16 +126,16 @@ export function levelFor(pct: number): Level {
   return 'ok';
 }
 
-// ---------- ancho ----------
+// ---------- width ----------
 
-/** Ancho fijo (px) de cada hueco: la barra no baila cuando cambian los números. */
+/** Fixed width (px) of each slot: the bar doesn't jump when the numbers change. */
 export const SLOT_PX: Record<ItemId, number> = {
   hostname: 132, cpu: 82, ram: 128, disk: 180, net: 180, uptime: 92, agents: 100, usage: 112,
   pane: 150, target: 220, branch: 230, latency: 84, account: 130, agentState: 150,
 };
 export const SEP_PX = 1 + 2 * 10;
 
-/** Elementos que caben en `width` px: se quitan por la derecha. Si ni el primero cabe, ninguno. */
+/** Items that fit in `width` px: removed from the right. If not even the first fits, none. */
 export function fitItems(items: readonly ItemId[], width: number): ItemId[] {
   const out: ItemId[] = [];
   let used = 0;
@@ -148,9 +148,9 @@ export function fitItems(items: readonly ItemId[], width: number): ItemId[] {
   return out;
 }
 
-// ---------- uso de Claude ----------
+// ---------- Claude usage ----------
 
-/** El mayor de los dos porcentajes (5 h / 7 d) ya calculados, con cuál es. `null` si no hay ninguno. */
+/** The larger of the two percentages (5 h / 7 d) already computed, and which one it is. `null` if there are none. */
 export function topUsage(five: number | null | undefined, seven: number | null | undefined): { pct: number; window: '5h' | '7d' } | null {
   const f = typeof five === 'number' && Number.isFinite(five) ? five : null;
   const s = typeof seven === 'number' && Number.isFinite(seven) ? seven : null;
@@ -159,27 +159,27 @@ export function topUsage(five: number | null | undefined, seven: number | null |
   return { pct: s, window: '7d' };
 }
 
-/** Contadores de agentes: trabajando (busy) y esperando (waiting). */
+/** Agent counters: working (busy) and waiting. */
 export function countAgents(list: readonly { status: string }[]): { working: number; waiting: number } {
   let working = 0, waiting = 0;
   for (const a of list) { if (a.status === 'busy') working++; else if (a.status === 'waiting') waiting++; }
   return { working, waiting };
 }
 
-// ---------- por pestaña ----------
+// ---------- per tab ----------
 
-/** Lista propia de una pestaña: `undefined` si no hay (ausente o no es una lista); si la hay, se limpia como la global. */
+/** A tab's own list: `undefined` if there is none (absent or not a list); if there is, it's cleaned like the global one. */
 export function cleanOverride(v: unknown): ItemId[] | undefined {
   return Array.isArray(v) ? cleanItems(v) : undefined;
 }
 
-/** Lo que el panel con foco dice de sí mismo: tipo (null = ninguno) y si está en un repositorio git. */
+/** What the focused pane says about itself: kind (null = none) and whether it's in a git repository. */
 export interface FocusCtx { kind: 'shell' | 'ssh' | 'agent' | null; repo?: boolean }
 
 export const ADAPT_SSH: readonly ItemId[] = ['target', 'latency', 'cpu', 'ram', 'net'];
 export const ADAPT_REPO: readonly ItemId[] = ['branch', 'cpu', 'ram', 'net', 'uptime'];
 
-/** Juego «inteligente» según el panel: SSH → destino y latencia; local con repo → rama. Otro caso: `null` (sigue la lista global). */
+/** "Smart" set depending on the pane: SSH → destination and latency; local with repo → branch. Otherwise: `null` (follows the global list). */
 export function adaptedItems(ctx: FocusCtx | null | undefined): ItemId[] | null {
   if (!ctx) return null;
   if (ctx.kind === 'ssh') return [...ADAPT_SSH];
@@ -188,8 +188,8 @@ export function adaptedItems(ctx: FocusCtx | null | undefined): ItemId[] | null 
 }
 
 /**
- * Elementos de la barra para una pestaña: su lista propia si la tiene; si no, la adaptada al panel (solo con `statusBarAdapt`);
- * si no, la global. Siempre una copia: no se muta nada de lo recibido.
+ * Bar items for a tab: its own list if it has one; otherwise the one adapted to the pane (only with `statusBarAdapt`);
+ * otherwise the global one. Always a copy: nothing received is mutated.
  */
 export function itemsFor(
   ws: { statusBarItems?: unknown } | null | undefined,
@@ -202,7 +202,7 @@ export function itemsFor(
   return [...s.statusBarItems];
 }
 
-/** Marcar/desmarcar un elemento: edita la lista de la pestaña si la tiene, si no la global. Devuelve dónde y la lista nueva. */
+/** Check/uncheck an item: edits the tab's list if it has one, otherwise the global one. Returns where and the new list. */
 export function toggleFor(
   ws: { statusBarItems?: unknown } | null | undefined, globalItems: readonly ItemId[], id: ItemId, on: boolean,
 ): { scope: 'tab' | 'global'; list: ItemId[] } {
@@ -210,7 +210,7 @@ export function toggleFor(
   return own ? { scope: 'tab', list: toggleItem(own, id, on) } : { scope: 'global', list: toggleItem(globalItems, id, on) };
 }
 
-/** Mover un elemento dentro de la lista que esté en uso (la de la pestaña o la global). */
+/** Moves an item within the list in use (the tab's or the global one). */
 export function moveFor(
   ws: { statusBarItems?: unknown } | null | undefined, globalItems: readonly ItemId[], id: ItemId, dir: -1 | 1,
 ): { scope: 'tab' | 'global'; list: ItemId[] } {
@@ -218,16 +218,16 @@ export function moveFor(
   return own ? { scope: 'tab', list: moveItem(own, id, dir) } : { scope: 'global', list: moveItem(globalItems, id, dir) };
 }
 
-/** «Personalizar para esta pestaña»: copia de la lista que se estaba viendo. */
+/** "Customize for this tab": copy of the list that was being shown. */
 export const customizeList = (shown: readonly ItemId[]): ItemId[] => cleanItems([...shown]);
 
-// ---------- destino SSH ----------
+// ---------- SSH destination ----------
 
 interface SshPaneLike { kind: string; ref?: string; spec: { program: string; args: string[] } }
 interface SshHostLike { id: string; host: string; user?: string; port?: number }
 interface SshCfgLike { alias: string; hostname?: string; port?: number }
 
-/** «usuario@host:puerto» de un panel SSH, sacado de lo que la app ya sabe (host guardado, alias de ~/.ssh/config o argumentos). `null` si no es SSH. */
+/** "user@host:port" of an SSH pane, taken from what the app already knows (saved host, ~/.ssh/config alias or arguments). `null` if it isn't SSH. */
 export function sshTarget(pane: SshPaneLike, hosts: readonly SshHostLike[], cfg: readonly SshCfgLike[]): string | null {
   if (pane.kind !== 'ssh') return null;
   const ref = pane.ref;
@@ -249,25 +249,25 @@ export function sshTarget(pane: SshPaneLike, hosts: readonly SshHostLike[], cfg:
   return `${last}:${port}`;
 }
 
-// ---------- métricas del servidor (SSH) ----------
+// ---------- server metrics (SSH) ----------
 
-/** Muestra del servidor (`rmetrics_sample`, Rust): como `Metrics` más núcleos y carga. */
+/** Server sample (`rmetrics_sample`, Rust): like `Metrics` plus cores and load. */
 export interface RemoteSample extends Metrics { cores: number; load: number }
-/** Estado del monitor de un host. `none` = no hay monitor. */
+/** State of a host's monitor. `none` = there is no monitor. */
 export type RemoteState = 'none' | 'connecting' | 'ok' | 'unavailable' | 'stale';
 export type RemoteFailKind = 'hostkey' | 'auth' | 'unsupported' | 'network' | 'other';
 export interface RemoteSnap { state: RemoteState; reason?: string | null; kind?: RemoteFailKind | string | null; sample?: RemoteSample | null; ageMs?: number | null }
 
-/** De dónde salen CPU/RAM/disco/red/uptime/hostname de la barra. */
+/** Where the bar's CPU/RAM/disk/network/uptime/hostname come from. */
 export type MetricSource =
   | { kind: 'local' }
   | { kind: 'remote'; sample: RemoteSample }
   | { kind: 'remote-pending'; state: RemoteState; failKind: string | null; reason: string | null };
 
 /**
- * Fuente de las métricas: las del servidor solo si el panel con foco es SSH de un host con «métricas del servidor» encendidas.
- * Con el monitor sin datos (conectando, caído, desfasado) NO se vuelve al equipo local —sería engañoso—: se enseña un marcador.
- * No muta nada de lo recibido.
+ * Metrics source: the server's only if the focused pane is SSH to a host with "server metrics" on.
+ * With the monitor lacking data (connecting, down, stale) it does NOT fall back to the local machine —that would be misleading—: a placeholder is shown.
+ * Mutates nothing it receives.
  */
 export function metricSource(remoteOn: boolean, snap: RemoteSnap | null | undefined): MetricSource {
   if (!remoteOn) return { kind: 'local' };
@@ -276,7 +276,7 @@ export function metricSource(remoteOn: boolean, snap: RemoteSnap | null | undefi
   return { kind: 'remote-pending', state: state === 'ok' ? 'connecting' : state, failKind: typeof snap?.kind === 'string' ? snap.kind : null, reason: snap?.reason ?? null };
 }
 
-/** Elementos de métricas que cambian de fuente con un panel SSH enfocado. */
+/** Metric items that change source with a focused SSH pane. */
 export const REMOTE_CAPABLE: readonly ItemId[] = ['hostname', 'cpu', 'ram', 'disk', 'net', 'uptime'];
-/** Ancho (px) de la marca «ssh» que precede al primer elemento de servidor. */
+/** Width (px) of the "ssh" mark preceding the first server item. */
 export const SRV_PX = 30;
