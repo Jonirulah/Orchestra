@@ -4,10 +4,10 @@
 import type { McpAccount, McpDef } from './backend.ts';
 
 export interface DemoAccount {
-  provider: 'claude' | 'codex' | 'opencode';
+  provider: 'claude' | 'codex' | 'opencode' | 'antigravity';
   dir: string;
   isDefault: boolean;
-  /** Codex / opencode: nombre y color con que se crean en la barra lateral (Claude: los pone `syncAccounts`). */
+  /** Codex / opencode / Antigravity: nombre y color con que se crean en la barra lateral (Claude: los pone `syncAccounts`). */
   name?: string;
   color?: string;
   email?: string;
@@ -36,6 +36,7 @@ export function demoAccounts(q: URLSearchParams | null = demoQuery()): DemoAccou
   list.push({ provider: 'codex', dir: 'C:/Users/demo/.codex-work', isDefault: false, name: 'Work', color: '#ff9f6b' });
   if (many) list.push({ provider: 'codex', dir: 'C:/Users/demo/.codex-personal', isDefault: false, name: 'personal', color: '#5fd4d4' });
   list.push({ provider: 'opencode', dir: 'C:/Users/demo/.opencode-side', isDefault: false, name: 'Side', color: '#c58af9' });
+  list.push({ provider: 'antigravity', dir: 'C:/Users/demo/.antigravity-lab', isDefault: false, name: 'Lab', color: '#4f8df5' });
   return list;
 }
 /** Carpeta del Codex por defecto (lanzador «Codex (ChatGPT)» de la barra lateral). */
@@ -87,7 +88,7 @@ export function demoMcpBase(q: URLSearchParams | null = demoQuery()): McpAccount
   }
   const accs: McpAccount[] = [];
   for (const a of demoAccounts(q)) {
-    if (a.provider === 'opencode') continue;
+    if (a.provider === 'opencode' || a.provider === 'antigravity') continue; // opencode: una global al final; Antigravity: sin MCP
     const id = `${a.provider}:${a.dir}`;
     accs.push({ id, provider: a.provider, dir: a.dir, isDefault: a.isDefault, label: a.email ?? null, source: src(a.provider, a.dir), servers: servers[id] ?? [], error: null });
   }

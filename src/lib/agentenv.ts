@@ -3,7 +3,8 @@
 // Se calculan AL LANZAR el proceso (terminals.ts → hook `spawnEnv`), nunca se guardan en `pane.spec.env`: así un panel restaurado o
 // reiniciado toma los ajustes de ese momento (quitar una variable la quita también de los paneles guardados).
 // Orden: global < cuenta < las que pone Orchestra en el spec (CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_*, ORCHESTRA_ACCOUNT), que además son
-// reservadas: una fila propia con ese nombre se avisa y no se aplica.
+// reservadas: una fila propia con ese nombre se avisa y no se aplica. USERPROFILE y AGY_CLI_FORCE_FILE_TOKEN_STORAGE también lo son:
+// aíslan las cuentas de Antigravity (solo alrededor de `agy`) y una fila propia rompería el perfil de PowerShell o la cuenta Default.
 
 export interface EnvRow { key: string; value: string }
 
@@ -11,7 +12,7 @@ export type EnvIssue = 'invalid' | 'duplicate' | 'reserved';
 
 export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Las que pone Orchestra para aislar cada cuenta: no se dejan pisar. */
-export const RESERVED_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'ORCHESTRA_ACCOUNT'] as const;
+export const RESERVED_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'ORCHESTRA_ACCOUNT', 'USERPROFILE', 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE'] as const;
 /** El atajo de Ajustes: «Modo código experimental de Claude Code». */
 export const CODE_MODE_ENV = 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE';
 

@@ -151,7 +151,7 @@ export interface AccountsViewMenuCtx {
 
 /** Menú del botón de ordenar/agrupar de la sección Cuentas: «Ordenar por» (submenú), «Agrupar por proveedor» y «Mostrar: …». */
 export function accountsViewMenu(c: AccountsViewMenuCtx): MenuItem[] {
-  const provs: Provider[] = ['claude', 'codex', 'opencode'];
+  const provs: Provider[] = ['claude', 'codex', 'opencode', 'antigravity'];
   return tidy([
     {
       id: 'sort',

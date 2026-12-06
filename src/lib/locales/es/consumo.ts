@@ -7,6 +7,7 @@ export default {
   'consumo.provider.claude': 'Claude',
   'consumo.provider.codex': 'Codex',
   'consumo.provider.opencode': 'opencode',
+  'consumo.provider.antigravity': 'Antigravity',
   'consumo.providerSoon': 'Aún sin analizar',
   'consumo.period.1': 'Hoy',
   'consumo.period.7': '7 días',

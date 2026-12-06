@@ -67,10 +67,10 @@ test('filter: a provider that no longer has accounts behaves as All', () => {
 });
 
 test('providerCounts counts every provider and treats a missing provider as claude', () => {
-  assert.deepEqual(providerCounts(ALL), { claude: 3, codex: 2, opencode: 1 });
+  assert.deepEqual(providerCounts(ALL), { claude: 3, codex: 2, opencode: 1, antigravity: 0 });
   const legacy = { id: 'z', name: 'old', dir: 'C:/z', isDefault: false, color: '#fff' } as unknown as Account;
-  assert.deepEqual(providerCounts([legacy]), { claude: 1, codex: 0, opencode: 0 });
-  assert.deepEqual(providerCounts([]), { claude: 0, codex: 0, opencode: 0 });
+  assert.deepEqual(providerCounts([legacy]), { claude: 1, codex: 0, opencode: 0, antigravity: 0 });
+  assert.deepEqual(providerCounts([]), { claude: 0, codex: 0, opencode: 0, antigravity: 0 });
 });
 
 // ---------- agrupar ----------
@@ -210,7 +210,9 @@ test('every sort keeps all accounts exactly once', () => {
     const secs = buildAccountView(ALL, opts({ sort, group, filter }), ctx());
     const got = flat(secs);
     assert.equal(new Set(got).size, got.length, `${sort}/${group}/${filter} duplicates`);
-    const expected = ALL.filter((a) => filter === 'all' || a.provider === filter).map((a) => a.id).sort();
+    // Un proveedor sin cuentas (aquí Antigravity) cae a «todas» (effectiveFilter).
+    const eff = effectiveFilter(filter, ALL);
+    const expected = ALL.filter((a) => eff === 'all' || a.provider === eff).map((a) => a.id).sort();
     assert.deepEqual([...got].sort(), expected, `${sort}/${group}/${filter}`);
   }
 });
@@ -311,7 +313,7 @@ function menuCtx(over: Partial<Parameters<typeof accountsViewMenu>[0]> = {}) {
   const log: string[] = [];
   const c = {
     filter: 'all' as AccountsFilter, sort: 'manual' as AccountsSort, group: true,
-    counts: { claude: 3, codex: 2, opencode: 0 },
+    counts: { claude: 3, codex: 2, opencode: 0, antigravity: 0 },
     setSort: (s: AccountsSort) => log.push(`sort:${s}`),
     setGroup: (g: boolean) => log.push(`group:${g}`),
     setFilter: (f: AccountsFilter) => log.push(`filter:${f}`),
@@ -346,11 +348,11 @@ test('menu: Group by provider is checkable and toggles to the opposite value', (
 test('menu: Show items are radios; providers without accounts are disabled; separators sit between the three blocks', () => {
   const { items, log } = menuCtx({ filter: 'codex' });
   const show = items.filter((i) => i.id.startsWith('show:'));
-  assert.deepEqual(show.map((i) => i.id), ['show:all', 'show:claude', 'show:codex', 'show:opencode']);
-  assert.deepEqual(show.map((i) => i.checked), [false, false, true, false]);
-  assert.deepEqual(show.map((i) => !!i.disabled), [false, false, false, true]); // opencode: 0 cuentas
+  assert.deepEqual(show.map((i) => i.id), ['show:all', 'show:claude', 'show:codex', 'show:opencode', 'show:antigravity']);
+  assert.deepEqual(show.map((i) => i.checked), [false, false, true, false, false]);
+  assert.deepEqual(show.map((i) => !!i.disabled), [false, false, false, true, true]); // opencode y Antigravity: 0 cuentas
   show.find((i) => i.id === 'show:claude')!.run!();
   assert.deepEqual(log, ['filter:claude']);
-  assert.deepEqual(items.map((i) => !!i.separator), [false, true, false, true, false, false, false, false]);
+  assert.deepEqual(items.map((i) => !!i.separator), [false, true, false, true, false, false, false, false, false]);
   assert.ok(show[2].label.includes('ChatGPT'));
 });

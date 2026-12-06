@@ -10,8 +10,8 @@ import { tk, tn, getLocale } from './i18n.ts';
 import type { ConsumoEvidence } from './backend.ts';
 
 /** De dónde salen los datos. Hoy solo hay analizador de Claude; codex/opencode llegarán después (ver investigación). */
-export type ConsumoProvider = 'claude' | 'codex' | 'opencode';
-export const CONSUMO_PROVIDERS: readonly ConsumoProvider[] = ['claude', 'codex', 'opencode'];
+export type ConsumoProvider = 'claude' | 'codex' | 'opencode' | 'antigravity';
+export const CONSUMO_PROVIDERS: readonly ConsumoProvider[] = ['claude', 'codex', 'opencode', 'antigravity'];
 /** Proveedores con analizador construido. */
 export const CONSUMO_READY: readonly ConsumoProvider[] = ['claude'];
 

@@ -11,7 +11,7 @@ export type AccountsFilter = 'all' | Provider;
 /** Orden dentro de cada grupo (o de la lista plana). `free` y `reset` solo tienen sentido para Claude (única con cuota). */
 export type AccountsSort = 'manual' | 'name' | 'free' | 'reset';
 
-export const ACCOUNTS_FILTERS: readonly AccountsFilter[] = ['all', 'claude', 'codex', 'opencode'];
+export const ACCOUNTS_FILTERS: readonly AccountsFilter[] = ['all', 'claude', 'codex', 'opencode', 'antigravity'];
 export const ACCOUNTS_SORTS: readonly AccountsSort[] = ['manual', 'name', 'free', 'reset'];
 
 /** Filas sueltas que no son una cuenta: `auto` = «Claude · auto»; `codex` = el lanzador «Codex (ChatGPT)» (solo sin cuenta Default de Codex). */
@@ -45,11 +45,12 @@ export interface Section {
 }
 
 export const providerGroupKey = (p: Provider): Key =>
-  p === 'codex' ? 'sidebar.accounts.group.codex' : p === 'opencode' ? 'sidebar.accounts.group.opencode' : 'sidebar.accounts.group.claude';
+  p === 'codex' ? 'sidebar.accounts.group.codex' : p === 'opencode' ? 'sidebar.accounts.group.opencode'
+    : p === 'antigravity' ? 'sidebar.accounts.group.antigravity' : 'sidebar.accounts.group.claude';
 
 /** Cuántas cuentas hay de cada proveedor (sin filtros de ningún tipo). */
 export function providerCounts(accounts: readonly Account[]): Record<Provider, number> {
-  const n: Record<Provider, number> = { claude: 0, codex: 0, opencode: 0 };
+  const n: Record<Provider, number> = { claude: 0, codex: 0, opencode: 0, antigravity: 0 };
   for (const a of accounts) n[providerOf(a)]++;
   return n;
 }

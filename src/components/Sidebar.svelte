@@ -8,6 +8,7 @@
   import AgentTree from './AgentTree.svelte';
   import NeedsAttention from './NeedsAttention.svelte';
   import UsageBars from './UsageBars.svelte';
+  import AgyBars from './AgyBars.svelte';
   import { POLICIES } from '../lib/policy.ts';
   import { PROVIDERS, accountTitle, providerOf } from '../lib/model.ts';
   import { buildAccountView, effectiveFilter, providerCounts } from '../lib/accountview.ts';
@@ -297,7 +298,7 @@
     <div class="sec">
       <button class="sec-h" onclick={() => toggle('ag')}><span class="chev" class:closed={collapsed.ag}><Icon name="down" size={12} /></span> {t('sidebar.accounts.title')}</button>
       <span class="sshbtns">
-        {#if app.claudeAccounts.length}
+        {#if app.claudeAccounts.length || app.agyAccounts.length}
           <button class="iconbtn" class:spin={app.usageRefreshing} disabled={app.usageRefreshing}
             title={app.usageRefreshing ? t('sidebar.accounts.refreshing') : t('sidebar.accounts.refreshTitle')}
             aria-label={t('sidebar.accounts.refreshTitle')} onclick={() => void app.refreshUsage()}><Icon name="refresh" /></button>
@@ -340,6 +341,7 @@
               <UsageBars accountId={a.id} />
             {:else}
               <span class="sub">{app.providerStatus[a.id] ? statusLabel(app.providerStatus[a.id]) : t('sidebar.accounts.unchecked')}</span>
+              {#if providerOf(a) === 'antigravity'}<AgyBars accountId={a.id} />{/if}
             {/if}
           </span>
         </button>

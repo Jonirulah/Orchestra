@@ -12,6 +12,7 @@
   import { isMenuKey } from '../lib/ctxmenu.ts';
   import { accountMenuFor } from '../lib/ctxaccount.ts';
   import UsageBars from './UsageBars.svelte';
+  import AgyBars from './AgyBars.svelte';
   import { buildAccountView } from '../lib/accountview.ts';
   import type { AccountsSort } from '../lib/accountview.ts';
   import Seg from './Seg.svelte';
@@ -129,6 +130,7 @@
       {/if}
     </div>
     {#if prov === 'claude'}<div style="max-width: 340px"><UsageBars accountId={a.id} /></div>{/if}
+    {#if prov === 'antigravity'}<div style="max-width: 340px"><AgyBars accountId={a.id} /></div>{/if}
     {#if prov === 'claude' && app.settings.usageQuery}
       {@const q = app.usageStatus[a.id]}
       {@const r = tested[a.id]}

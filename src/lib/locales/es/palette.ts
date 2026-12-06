@@ -3,7 +3,7 @@ export default {
   'palette.empty': 'Sin coincidencias',
   'palette.layout': 'Distribución {cols} × {rows}',
   'palette.newHost': 'Nuevo host SSH…',
-  'palette.addAccount': 'Añadir cuenta (Claude, Codex, opencode)…',
+  'palette.addAccount': 'Añadir cuenta (Claude, Codex, opencode, Antigravity)…',
   'palette.newWorkspace': 'Nuevo espacio de trabajo',
   'palette.equalize': 'Igualar tamaños de los paneles',
   'palette.settings': 'Ajustes…',

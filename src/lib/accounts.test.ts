@@ -190,3 +190,43 @@ test('the settings screen shows no usage bars or usage query for non-Claude acco
   const i = side.indexOf("{#if providerOf(a) === 'claude'}");
   assert.ok(i > 0 && side.indexOf('<UsageBars', i) > i && side.indexOf('{:else}', i) > side.indexOf('<UsageBars', i), 'UsageBars only in the Claude branch');
 });
+
+// ---------- Antigravity ----------
+
+import { agyCommand, agyEnv, AGY_FILE_TOKEN_ENV } from './model.ts';
+
+test('Antigravity: label, folder and environment (USERPROFILE only around agy, HOME explicit, Default = nothing)', () => {
+  assert.equal(providerLabel('antigravity'), 'Antigravity');
+  assert.equal(providerOf({ provider: 'antigravity' }), 'antigravity');
+  assert.equal(accountDir('antigravity', 'C:\\Users\\u', 'Lab 2'), 'C:\\Users\\u\\.antigravity-lab-2');
+  const acc = { id: 'g1', name: 'Lab', dir: 'C:\\Users\\u\\.antigravity-lab', isDefault: false, provider: 'antigravity' as const, color: '#fff' };
+  // El panel: HOME = carpeta real (la madre de la cuenta) y la cuenta; NUNCA USERPROFILE (rompería $PROFILE de PowerShell).
+  assert.deepEqual(providerEnv(acc), { ORCHESTRA_ACCOUNT: 'g1', HOME: 'C:\\Users\\u' });
+  assert.deepEqual(agyEnv(acc), { USERPROFILE: 'C:\\Users\\u\\.antigravity-lab', [AGY_FILE_TOKEN_ENV]: '1' });
+  const def = { ...acc, id: 'g0', dir: 'C:\\Users\\u\\.gemini', isDefault: true };
+  assert.deepEqual(providerEnv(def), { ORCHESTRA_ACCOUNT: 'g0' });
+  assert.deepEqual(agyEnv(def), {});
+  assert.deepEqual(agyEnv({ ...acc, provider: 'codex' }), {}, 'solo Antigravity');
+});
+
+test('Antigravity: the pane runs agy with the account variables scoped to agy and restores them', () => {
+  const acc = { id: 'g1', name: "O'Lab", dir: "C:\\Users\\u\\.antigravity-o'lab", isDefault: false, provider: 'antigravity' as const, color: '#fff' };
+  const spec = providerSpec(acc, { cwd: 'C:\\w', agyExe: 'C:\\Program Files\\agy\\agy.exe' });
+  assert.equal(spec.program, 'powershell.exe');
+  assert.deepEqual(spec.args.slice(0, 3), ['-NoLogo', '-NoExit', '-Command']);
+  const cmd = spec.args[3];
+  assert.ok(cmd.includes("$env:USERPROFILE = 'C:\\Users\\u\\.antigravity-o''lab'"), cmd);
+  assert.ok(cmd.includes(`$env:${AGY_FILE_TOKEN_ENV} = '1'`));
+  assert.ok(cmd.includes("try { & 'C:\\Program Files\\agy\\agy.exe' } finally { $env:USERPROFILE = $__orchUp;"), cmd);
+  assert.ok(cmd.includes(`Remove-Item Env:${AGY_FILE_TOKEN_ENV}`));
+  assert.equal(spec.env?.USERPROFILE, undefined);
+  assert.equal(spec.env?.HOME, 'C:\\Users\\u');
+  // Default: agy a secas, sin variables.
+  const def = providerSpec({ ...acc, isDefault: true, dir: 'C:\\Users\\u\\.gemini' }, { agyExe: 'C:\\a\\agy.exe' });
+  assert.equal(def.args[3], "& 'C:\\a\\agy.exe'");
+  assert.deepEqual(def.env, { ORCHESTRA_ACCOUNT: 'g1' });
+  // Sin ruta detectada: agy del PATH o la instalación por usuario.
+  assert.match(agyCommand({ ...acc, isDefault: true }), /Get-Command agy .*LOCALAPPDATA\\agy\\bin\\agy\.exe/);
+  // Login = el mismo agy, con marca (ver restorableSpec).
+  assert.ok(providerSpec(acc, { login: true }).args[3].startsWith('$__orchAgyLogin = 1; '));
+});

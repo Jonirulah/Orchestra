@@ -75,3 +75,75 @@ test('un panel de «Sign in» vuelve como PowerShell normal y no repite el login
   const ssh = { program: 'ssh', args: ['-p', '22', 'host'] };
   assert.deepEqual(restorableSpec(ssh), ssh);
 });
+
+// ---------- Antigravity ----------
+
+import { agyBarRows, cleanBuckets, shortGroup, AGY_MIN_GAP_MS } from './providers.ts';
+
+test('Antigravity: toProviderEntry keeps whitelisted buckets only when signed in', () => {
+  const raw = {
+    status: 'signedIn', token: 'ya29.SECRET',
+    buckets: [
+      { group: 'Gemini Models', window: 'weekly', remaining: 0.75, resetsAt: 1_797_127_542, id: 'gemini-weekly', extra: 'x' },
+      { group: 'Gemini Models', window: '5h', remaining: 0, resetsAt: 1_796_540_742 },
+      { group: 'Claude and GPT models', window: 'weekly', remaining: 1, resetsAt: 0 },
+      { group: 'Claude and GPT models', window: '5h', remaining: 1.7, resetsAt: -5 },
+      { group: 'Bad', window: 'monthly', remaining: 0.5, resetsAt: 1 },
+      { group: '<b>', window: '5h', remaining: 'half', resetsAt: 1 },
+    ],
+  };
+  const e = toProviderEntry(raw, 5);
+  assert.equal(e.buckets?.length, 4);
+  assert.deepEqual(e.buckets?.[3], { group: 'Claude and GPT models', window: '5h', remaining: 1, resetsAt: 0 });
+  assert.ok(!JSON.stringify(e).includes('SECRET') && !JSON.stringify(e).includes('gemini-weekly'));
+  assert.equal(toProviderEntry({ status: 'notSignedIn', buckets: raw.buckets }, 5).buckets, undefined, 'sin sesión no hay barras');
+  assert.equal(cleanBuckets('nope'), undefined);
+  assert.equal(cleanBuckets(Array.from({ length: 20 }, () => ({ group: 'G', window: '5h', remaining: 0.5, resetsAt: 0 })))?.length, 8);
+});
+
+test('Antigravity: bars show USED (1 - remaining) per group, 5h before weekly, with the reset countdown', () => {
+  setLocale('en');
+  const now = 1_000_000;
+  const e: ProviderEntry = {
+    status: 'signedIn', at: 0, buckets: [
+      { group: 'Gemini Models', window: 'weekly', remaining: 0.75, resetsAt: now + 3 * 86400 },
+      { group: 'Gemini Models', window: '5h', remaining: 0, resetsAt: now + 3600 },
+      { group: 'Claude and GPT models', window: 'weekly', remaining: 1, resetsAt: 0 },
+      { group: 'Claude and GPT models', window: '5h', remaining: 0.4, resetsAt: now - 10 },
+    ],
+  };
+  const rows = agyBarRows(e, now);
+  assert.deepEqual(rows.map((r) => r.label), ['Gemini 5h', 'Gemini 7d', 'Claude/GPT 5h', 'Claude/GPT 7d']);
+  assert.deepEqual(rows.map((r) => Math.round(r.v.pct)), [100, 25, 0, 0]);
+  assert.deepEqual(rows.map((r) => r.v.level), ['bad', 'ok', 'ok', 'ok']);
+  assert.ok(rows[0].v.left.length > 0, 'cuenta atrás');
+  assert.equal(rows[2].v.expired, true, 'reinicio ya pasado = ventana renovada');
+  assert.equal(rows[3].v.left, '', 'sin ventana (1970) no hay cuenta atrás');
+  assert.ok(rows[3].v.tip.includes('Claude and GPT models'));
+  assert.deepEqual(agyBarRows({ status: 'notSignedIn', at: 0 }, now), []);
+  assert.deepEqual(agyBarRows(undefined, now), []);
+  assert.equal(shortGroup('Gemini Models'), 'Gemini');
+  assert.equal(shortGroup('Claude and GPT models'), 'Claude/GPT');
+});
+
+test('Antigravity: automatic checks at most once a minute per account', () => {
+  assert.ok(AGY_MIN_GAP_MS >= 60_000);
+  const e: ProviderEntry = { status: 'signedIn', at: 0 };
+  assert.equal(shouldRefresh(e, 59_000, false, AGY_MIN_GAP_MS), false);
+  assert.equal(shouldRefresh(e, 60_000, false, AGY_MIN_GAP_MS), true);
+  assert.equal(shouldRefresh(e, 1_000, true, AGY_MIN_GAP_MS), true, 'a mano siempre');
+  // El almacén usa ese mínimo para Antigravity.
+  const src = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
+  assert.match(src, /providerOf\(a\) === 'antigravity' \? AGY_MIN_GAP_MS : STATUS_MIN_GAP_MS/);
+});
+
+test('Antigravity: the sign-in pane is restored as a plain PowerShell (no second OAuth); the agent pane stays', async () => {
+  const { restorableSpec, providerSpec } = await import('./model.ts');
+  const a = { id: 'g', name: 'Lab', color: '#fff', dir: 'C:\\Users\\u\\.antigravity-lab', isDefault: false, provider: 'antigravity' } as Account;
+  const login = providerSpec(a, { login: true, agyExe: 'C:\\Users\\u\\AppData\\Local\\agy\\bin\\agy.exe' });
+  const back = restorableSpec(login);
+  assert.deepEqual(back.args, ['-NoLogo']);
+  assert.deepEqual(back.env, login.env);
+  const normal = providerSpec(a);
+  assert.deepEqual(restorableSpec(normal), normal);
+});

@@ -17,22 +17,27 @@
   const ocFolder = t('dialogs.account.opencodeHintFolder', { dir: SPLIT }).split(SPLIT);
   const ocIsolation = t('dialogs.account.opencodeHintIsolation', { flag: SPLIT }).split(SPLIT);
   const ocLogin = t('dialogs.account.opencodeHintLogin', { login: SPLIT }).split(SPLIT);
+  const agyFolder = t('dialogs.account.agyHintFolder', { dir: SPLIT }).split(SPLIT);
+  const agyStore = t('dialogs.account.agyHintStore', { var: SPLIT }).split(SPLIT);
+  const agyLogin = t('dialogs.account.agyHintLogin', { login: SPLIT }).split(SPLIT);
 
   let provider = $state<Provider>('claude');
   let name = $state('');
   let useDefault = $state(false);
   let busy = $state(false);
   let error = $state('');
-  /** Cuenta de Codex/opencode ya creada: el diálogo pasa a ofrecer «Iniciar sesión». */
+  /** Cuenta de Codex/opencode/Antigravity ya creada: el diálogo pasa a ofrecer «Iniciar sesión». */
   let created = $state<Account | null>(null);
 
   const isClaude = $derived(provider === 'claude');
   const dir = $derived(accountDir(provider, app.home, name || 'name'));
   const defaultTaken = $derived(!isClaude && useDefault && app.hasDefaultAccount(provider));
-  const defaultName = $derived(provider === 'codex' ? t('dialogs.account.defaultNameCodex') : t('dialogs.account.defaultNameOpencode'));
+  const defaultName = $derived(provider === 'codex' ? t('dialogs.account.defaultNameCodex')
+    : provider === 'antigravity' ? t('dialogs.account.defaultNameAntigravity') : t('dialogs.account.defaultNameOpencode'));
   const finalName = $derived(name.trim() || (useDefault ? defaultName : ''));
   const clash = $derived(!(useDefault && !isClaude) && app.accounts.some((a) => a.dir.toLowerCase() === dir.toLowerCase()));
-  const installed = $derived(provider === 'codex' ? app.providers?.codexInstalled : provider === 'opencode' ? app.providers?.opencodeInstalled : true);
+  const installed = $derived(provider === 'codex' ? app.providers?.codexInstalled : provider === 'opencode' ? app.providers?.opencodeInstalled
+    : provider === 'antigravity' ? app.providers?.antigravityInstalled : true);
   const options = $derived(ADDABLE.map((p) => ({ id: p, label: p === 'codex' ? 'Codex (ChatGPT)' : providerLabel(p) }))); // i18n-ignore: product names
 
   function pick(p: Provider) { provider = p; useDefault = false; error = ''; }
@@ -46,7 +51,7 @@
         await app.addAccount(name);
         app.accountDialog = false;
       } else {
-        created = await app.addProviderAccount(provider as 'codex' | 'opencode', finalName, { useDefault });
+        created = await app.addProviderAccount(provider as Exclude<Provider, 'claude'>, finalName, { useDefault });
       }
     } catch (e) {
       error = String(e);
@@ -81,10 +86,10 @@
         {#if !isClaude}
           <label class="chk">
             <input type="checkbox" bind:checked={useDefault} disabled={app.hasDefaultAccount(provider)} />
-            {provider === 'codex' ? t('dialogs.account.codexUseDefault') : t('dialogs.account.opencodeUseDefault')}
+            {provider === 'codex' ? t('dialogs.account.codexUseDefault') : provider === 'antigravity' ? t('dialogs.account.agyUseDefault') : t('dialogs.account.opencodeUseDefault')}
           </label>
           {#if useDefault}
-            <p class="hint">{provider === 'codex' ? t('dialogs.account.codexUseDefaultHint') : t('dialogs.account.opencodeUseDefaultHint')}</p>
+            <p class="hint">{provider === 'codex' ? t('dialogs.account.codexUseDefaultHint') : provider === 'antigravity' ? t('dialogs.account.agyUseDefaultHint') : t('dialogs.account.opencodeUseDefaultHint')}</p>
           {/if}
         {/if}
         <label class="field"><span>{t('dialogs.account.nameLabel')}</span><input bind:value={name} placeholder={useDefault && !isClaude ? defaultName : t('dialogs.account.namePlaceholder')} onkeydown={(e) => e.key === 'Enter' && create()} /></label>
@@ -103,6 +108,11 @@
           <p class="hint">{ocFolder[0]}<code>{dir}</code>{ocFolder[1]}</p>
           <p class="hint">{ocIsolation[0]}<code>--standalone</code>{ocIsolation[1]}<!-- i18n-ignore: CLI flag --></p>
           <p class="hint">{ocLogin[0]}<code>opencode auth login</code>{ocLogin[1]}<!-- i18n-ignore: command name --></p>
+        {:else if provider === 'antigravity' && !useDefault}
+          <p class="hint">{agyFolder[0]}<code>{dir}</code>{agyFolder[1]}</p>
+          <p class="hint">{agyStore[0]}<code>AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1</code>{agyStore[1]}<!-- i18n-ignore: env var --></p>
+          <p class="hint">{agyLogin[0]}<code>agy</code>{agyLogin[1]}<!-- i18n-ignore: command name --></p>
+          <p class="hint">{t('dialogs.account.agyHintLimits')}</p>
         {/if}
         {#if !isClaude && installed === false}<p class="hint" style="color:var(--warn)">{t('dialogs.account.notInstalled')}</p>{/if}
         {#if clash}<p class="hint" style="color:var(--bad)">{t('dialogs.account.clash')}</p>{/if}

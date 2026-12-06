@@ -321,8 +321,8 @@ export async function claudeProfiles(): Promise<ClaudeProfile[]> {
   if (!inTauri) return demoAccounts().filter((a) => a.provider === 'claude').map((a) => ({ dir: a.dir, isDefault: a.isDefault, loggedIn: true, email: a.email, plan: a.plan }));
   return invoke('claude_profiles');
 }
-/** Solo modo demo (navegador): cuentas de Codex y opencode inventadas para ver la barra lateral agrupada por proveedor. En la app real, vacío. */
-export function demoProviderAccounts(): { name: string; dir: string; provider: 'codex' | 'opencode'; color: string }[] {
+/** Solo modo demo (navegador): cuentas de Codex, opencode y Antigravity inventadas para ver la barra lateral agrupada por proveedor. En la app real, vacío. */
+export function demoProviderAccounts(): { name: string; dir: string; provider: 'codex' | 'opencode' | 'antigravity'; color: string }[] {
   if (inTauri) return [];
   return demoAccounts().flatMap((a) => (a.provider !== 'claude' && a.name && a.color ? [{ name: a.name, dir: a.dir, provider: a.provider, color: a.color }] : []));
 }
@@ -412,27 +412,42 @@ export async function prepareClaudeDir(dir: string): Promise<void> {
   if (inTauri) await invoke('prepare_claude_dir', { dir });
 }
 
-/** Qué se sabe de las instalaciones de Codex y opencode (solo existencia de carpetas y del programa; no se lee nada dentro). */
+/** Qué se sabe de las instalaciones de Codex, opencode y Antigravity (solo existencia de carpetas y del programa; no se lee nada dentro). */
 export interface ProviderDetect {
   codexInstalled: boolean; codexDir?: string;
   opencodeInstalled: boolean; opencodeDir?: string;
+  /** `antigravityExe`: ruta absoluta de agy.exe (PATH o %LOCALAPPDATA%gyin); `antigravityDir`: ~/.gemini si tiene antigravity-cli. */
+  antigravityInstalled: boolean; antigravityExe?: string; antigravityDir?: string;
 }
 export async function providerDetect(): Promise<ProviderDetect> {
-  if (!inTauri) return { codexInstalled: !demoQuery()?.has('mcpnone'), codexDir: DEMO_CODEX_DEFAULT, opencodeInstalled: true, opencodeDir: 'C:/Users/demo/.local/share/opencode' };
+  if (!inTauri) return { codexInstalled: !demoQuery()?.has('mcpnone'), codexDir: DEMO_CODEX_DEFAULT, opencodeInstalled: true, opencodeDir: 'C:/Users/demo/.local/share/opencode', antigravityInstalled: true, antigravityDir: 'C:/Users/demo/.gemini' };
   return invoke<ProviderDetect>('provider_detect');
 }
-/** Crea la carpeta de una cuenta de Codex u opencode (solo dentro de tu carpeta de usuario y con el prefijo esperado).
+/** Crea la carpeta de una cuenta de Codex, opencode o Antigravity (solo dentro de tu carpeta de usuario y con el prefijo esperado).
  *  Codex: si la carpeta es nueva, escribe en SU config.toml la línea cli_auth_credentials_store = "file". */
 export interface ProviderPrepared { created: boolean; wroteConfig: boolean }
-export async function providerPrepare(provider: 'codex' | 'opencode', dir: string): Promise<ProviderPrepared> {
+export async function providerPrepare(provider: 'codex' | 'opencode' | 'antigravity', dir: string): Promise<ProviderPrepared> {
   if (!inTauri) return { created: true, wroteConfig: provider === 'codex' };
   return invoke<ProviderPrepared>('provider_prepare', { provider, dir });
 }
-/** Estado de la sesión de una cuenta, sin leer secretos: "codex login status" / "opencode auth list" con el entorno de esa cuenta.
- *  El backend devuelve solo el veredicto (nunca la salida del comando). */
+/** Estado de la sesión de una cuenta, sin leer secretos: "codex login status" / "opencode auth list" / "agy usage --json" con el
+ *  entorno de esa cuenta. El backend devuelve solo el veredicto (nunca la salida del comando) y, de Antigravity, las barras de cuota. */
 export type ProviderLoginStatus = 'signedIn' | 'notSignedIn' | 'unknown';
-export interface ProviderStatus { status: ProviderLoginStatus; /** chatgpt | apikey | other (Codex) */ method?: string; /** nº de integraciones (opencode) */ count?: number }
-export async function providerStatus(provider: 'codex' | 'opencode', dir: string, isDefault: boolean): Promise<ProviderStatus> {
+export interface ProviderStatus {
+  status: ProviderLoginStatus; /** chatgpt | apikey | other (Codex) */ method?: string; /** nº de integraciones (opencode) */ count?: number;
+  /** Antigravity: grupo, ventana, fracción restante y reinicio (segundos epoch; 0 = sin ventana). */
+  buckets?: { group: string; window: '5h' | 'weekly'; remaining: number; resetsAt: number }[];
+}
+export async function providerStatus(provider: 'codex' | 'opencode' | 'antigravity', dir: string, isDefault: boolean): Promise<ProviderStatus> {
+  if (!inTauri && provider === 'antigravity') {
+    const now = Math.floor(Date.now() / 1000);
+    return { status: 'signedIn', buckets: [
+      { group: 'Gemini Models', window: '5h', remaining: 0.35, resetsAt: now + 2 * 3600 + 900 },
+      { group: 'Gemini Models', window: 'weekly', remaining: 0.75, resetsAt: now + 5 * 86400 },
+      { group: 'Claude and GPT models', window: '5h', remaining: 1, resetsAt: 0 },
+      { group: 'Claude and GPT models', window: 'weekly', remaining: 0.9, resetsAt: now + 6 * 86400 },
+    ] };
+  }
   if (!inTauri) return { status: provider === 'codex' ? 'signedIn' : 'notSignedIn', method: provider === 'codex' ? 'chatgpt' : undefined, count: provider === 'opencode' ? 0 : undefined };
   return invoke<ProviderStatus>('provider_status', { provider, dir, isDefault });
 }
@@ -737,7 +752,7 @@ export interface AgentTodo { content: string; status: string; activeForm?: strin
 export interface AgentSub { id: string; kind: string; description: string; state: 'running' | 'done'; background: boolean }
 export interface Tokens { input: number; output: number; cacheRead: number; cacheCreate: number; thinking: number; requests: number }
 export interface AgentInfo {
-  paneId: string; agent: 'claude' | 'codex' | 'opencode'; pid: number;
+  paneId: string; agent: 'claude' | 'codex' | 'opencode' | 'antigravity'; pid: number;
   sessionId?: string; name?: string; title?: string; cwd?: string;
   status: 'busy' | 'idle' | 'waiting' | 'running' | 'shell' | 'new';
   configDir?: string; current?: string; ctxTokens: number;

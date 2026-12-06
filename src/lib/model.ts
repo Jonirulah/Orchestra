@@ -508,14 +508,15 @@ export function parseQuickConnect(text: string): Partial<Host> | null {
 // ---------- Cuentas de agentes ----------
 
 /** Quién es el agente de una cuenta. Solo las de Claude entran en la política automática, el uso y los límites. */
-export type Provider = 'claude' | 'codex' | 'opencode';
-export const PROVIDERS: readonly Provider[] = ['claude', 'codex', 'opencode'];
+export type Provider = 'claude' | 'codex' | 'opencode' | 'antigravity';
+export const PROVIDERS: readonly Provider[] = ['claude', 'codex', 'opencode', 'antigravity'];
 
 /**
  * Una cuenta de agente = una carpeta aislada por proveedor:
  *  - claude: CLAUDE_CONFIG_DIR (`~/.claude` o `~/.claude-*`);
  *  - codex: CODEX_HOME (`~/.codex` o `~/.codex-*`);
- *  - opencode: carpeta raíz `~/.opencode-*` con `data/` (XDG_DATA_HOME) y `state/` (XDG_STATE_HOME), o los datos compartidos.
+ *  - opencode: carpeta raíz `~/.opencode-*` con `data/` (XDG_DATA_HOME) y `state/` (XDG_STATE_HOME), o los datos compartidos;
+ *  - antigravity: `~/.antigravity-*` hace de USERPROFILE de `agy` (sesión en fichero dentro), o `~/.gemini` (sesión en el llavero).
  * `isDefault` = la carpeta de siempre del usuario (sin variable de entorno).
  */
 export interface Account {
@@ -532,12 +533,12 @@ export interface Account {
 
 /** Nombre del producto (no se traduce). */
 export function providerLabel(p: Provider): string {
-  return p === 'codex' ? 'Codex' : p === 'opencode' ? 'opencode' : 'Claude';
+  return p === 'codex' ? 'Codex' : p === 'opencode' ? 'opencode' : p === 'antigravity' ? 'Antigravity' : 'Claude';
 }
 
 /** Proveedor de una cuenta guardada (por si llega algo sin normalizar). */
 export const providerOf = (a: { provider?: unknown } | undefined): Provider =>
-  a && (a.provider === 'codex' || a.provider === 'opencode') ? a.provider : 'claude';
+  a && (a.provider === 'codex' || a.provider === 'opencode' || a.provider === 'antigravity') ? a.provider : 'claude';
 
 /** Estado guardado -> cuentas válidas. Las antiguas (sin `provider`) son de Claude y se cargan tal cual. */
 export function normalizeAccounts(raw: unknown): Account[] {
@@ -669,7 +670,7 @@ export function codexSpec(opts: { cwd?: string } = {}): PaneSpec {
 
 const joinWin = (dir: string, name: string): string => `${dir.replace(/[\\/]+$/, '')}\\${name}`;
 
-/** Carpeta sugerida de una cuenta nueva: `~\.claude-x`, `~\.codex-x`, `~\.opencode-x`. */
+/** Carpeta sugerida de una cuenta nueva: `~\.claude-x`, `~\.codex-x`, `~\.opencode-x`, `~\.antigravity-x`. */
 export function accountDir(provider: Provider, home: string, name: string): string {
   return joinWin(home, `.${provider}-${slug(name)}`);
 }
@@ -679,6 +680,8 @@ export function accountDir(provider: Provider, home: string, name: string): stri
  *  - codex: `CODEX_HOME` = carpeta de la cuenta (la «Default» usa el ~/.codex de siempre, sin variable);
  *  - opencode: `XDG_DATA_HOME` = `<raíz>\data` y `XDG_STATE_HOME` = `<raíz>\state` (auth.json y la base de datos viven en
  *    `<XDG_DATA_HOME>\opencode`); la configuración (`~/.config/opencode`) y la caché se comparten. La «Default» no cambia nada.
+ *  - antigravity: `HOME` = la carpeta real del usuario (la que contiene `~\.antigravity-x`), explícito. USERPROFILE y
+ *    AGY_CLI_FORCE_FILE_TOKEN_STORAGE NO van aquí sino solo alrededor de `agy` (ver `agyEnv` y `providerSpec`).
  */
 export function providerEnv(acc: Pick<Account, 'id' | 'dir' | 'isDefault' | 'provider'>): Record<string, string> {
   const env: Record<string, string> = { ORCHESTRA_ACCOUNT: acc.id };
@@ -686,8 +689,48 @@ export function providerEnv(acc: Pick<Account, 'id' | 'dir' | 'isDefault' | 'pro
   if (acc.isDefault) return env;
   if (p === 'claude') env.CLAUDE_CONFIG_DIR = acc.dir;
   else if (p === 'codex') env.CODEX_HOME = acc.dir;
+  else if (p === 'antigravity') env.HOME = parentWin(acc.dir);
   else { env.XDG_DATA_HOME = joinWin(acc.dir, 'data'); env.XDG_STATE_HOME = joinWin(acc.dir, 'state'); }
   return env;
+}
+
+/** Carpeta madre de una ruta de Windows (`C:\Users\x\.antigravity-a` -> `C:\Users\x`). */
+function parentWin(dir: string): string {
+  const d = dir.replace(/\//g, '\\').replace(/\\+$/, '');
+  const i = d.lastIndexOf('\\');
+  return i > 0 ? d.slice(0, i) : d;
+}
+
+/** Variable de agy: la sesión va a un fichero dentro de SU USERPROFILE y no al llavero de Windows. */
+export const AGY_FILE_TOKEN_ENV = 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE';
+
+/**
+ * Lo que aísla una cuenta de Antigravity, SOLO para el proceso `agy`: `USERPROFILE` = carpeta de la cuenta y la sesión en
+ * fichero. No va en el entorno del panel: con otro USERPROFILE, PowerShell 5.1 se queda sin `$PROFILE` ni Documentos
+ * (medido), y el perfil del usuario no se cargaría. La «Default» (llavero) no lleva nada.
+ */
+export function agyEnv(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>): Record<string, string> {
+  if (acc.isDefault || providerOf(acc) !== 'antigravity') return {};
+  return { USERPROFILE: acc.dir, [AGY_FILE_TOKEN_ENV]: '1' };
+}
+
+/** Marca del panel de «Iniciar sesión» de Antigravity (`agy` a secas es a la vez agente y login): ver `restorableSpec`. */
+const AGY_LOGIN_MARK = '$__orchAgyLogin = 1; ';
+
+/**
+ * Orden de PowerShell que lanza `agy` (ruta absoluta detectada, o `agy` del PATH) con el entorno de la cuenta solo durante
+ * agy: se guarda el USERPROFILE del panel, se pone el de la cuenta y al salir (también con Ctrl+C) se restaura.
+ */
+export function agyCommand(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>, opts: { exe?: string; login?: boolean } = {}): string {
+  // Sin ruta detectada (p. ej. al restaurar antes de detectar): `agy` del PATH o la instalación por usuario.
+  const run = opts.exe ? `& ${psq(opts.exe)}`
+    : `& $(if (Get-Command agy -ErrorAction Ignore) { 'agy' } else { "$env:LOCALAPPDATA\\agy\\bin\\agy.exe" })`;
+  const env = agyEnv(acc);
+  const body = env.USERPROFILE
+    ? `$__orchUp = $env:USERPROFILE; $env:USERPROFILE = ${psq(env.USERPROFILE)}; $env:${AGY_FILE_TOKEN_ENV} = '1'; ` +
+      `try { ${run} } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:${AGY_FILE_TOKEN_ENV} -ErrorAction Ignore }`
+    : run;
+  return (opts.login ? AGY_LOGIN_MARK : '') + body;
 }
 
 /**
@@ -696,9 +739,13 @@ export function providerEnv(acc: Pick<Account, 'id' | 'dir' | 'isDefault' | 'pro
  * opencode v2 comparte un servicio en segundo plano entre procesos: con otra carpeta de datos NO aísla, por eso las cuentas
  * propias lanzan `--standalone` (servidor privado). La «Default» usa el servicio de siempre.
  */
-export function providerSpec(acc: Account, opts: { cwd?: string; login?: boolean } = {}): PaneSpec {
+export function providerSpec(acc: Account, opts: { cwd?: string; login?: boolean; agyExe?: string } = {}): PaneSpec {
   const p = providerOf(acc);
   if (p === 'claude') return claudeSpec(acc, { cwd: opts.cwd });
+  if (p === 'antigravity') {
+    // Antigravity: `agy` a secas es el agente y, sin sesión, abre el inicio de sesión en el navegador.
+    return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', agyCommand(acc, { exe: opts.agyExe, login: opts.login })], cwd: opts.cwd, env: providerEnv(acc) };
+  }
   const standalone = p === 'opencode' && !acc.isDefault ? ' --standalone' : '';
   const cmd = p === 'codex'
     ? (opts.login ? '& codex login' : '& codex')
@@ -713,7 +760,7 @@ export function providerSpec(acc: Account, opts: { cwd?: string; login?: boolean
  */
 export function restorableSpec(spec: PaneSpec): PaneSpec {
   const last = spec.args?.[spec.args.length - 1] ?? '';
-  if (spec.program === 'powershell.exe' && /^&\s*(codex\s+login|opencode\s+auth\s+login)\b/.test(last)) {
+  if (spec.program === 'powershell.exe' && (/^&\s*(codex\s+login|opencode\s+auth\s+login)\b/.test(last) || last.startsWith(AGY_LOGIN_MARK))) {
     return { ...spec, args: ['-NoLogo'] };
   }
   return spec;

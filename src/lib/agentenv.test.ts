@@ -152,3 +152,15 @@ test('copia de seguridad: ida y vuelta de la lista global y la de cuenta, sin la
   assert.deepEqual(r2.sections.settings?.agentEnv, [{ key: 'X', value: 'y' }]);
   assert.deepEqual(exportableEnv(undefined), []);
 });
+
+test('Antigravity: USERPROFILE and AGY_CLI_FORCE_FILE_TOKEN_STORAGE are reserved (an own row would break the PowerShell profile or the Default account)', () => {
+  assert.ok(RESERVED_ENV.includes('USERPROFILE' as never) && RESERVED_ENV.includes('AGY_CLI_FORCE_FILE_TOKEN_STORAGE' as never));
+  assert.deepEqual(envIssues([{ key: 'userprofile', value: 'C:/x' }, { key: 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE', value: '1' }, { key: 'HOME', value: 'C:/h' }]), ['reserved', 'reserved', null]);
+  // Un panel de Antigravity recibe la lista global, su HOME real y nunca USERPROFILE (ni aunque la lista lo intente).
+  const g = acc('g1', 'antigravity');
+  const env = spawnEnv(pane(providerSpec(g), g.id), rows(['FOO', 'global'], ['USERPROFILE', 'C:/pisado'], ['HOME', 'C:/otra']), [g])!;
+  assert.equal(env.FOO, 'global');
+  assert.equal(env.USERPROFILE, undefined);
+  assert.equal(env.HOME, 'C:\\Users\\me', 'el HOME del spec gana a la lista');
+  assert.equal(env.ORCHESTRA_ACCOUNT, 'g1');
+});

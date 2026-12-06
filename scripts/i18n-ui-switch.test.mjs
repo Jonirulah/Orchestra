@@ -18,7 +18,7 @@ const SAME = new Set([
   'grid.empty.auto', // «auto»
   'pane.badgeWithSub', // «{status} · {n} sub»
   'agents.ctx', // «ctx {n}»
-  'sidebar.accounts.chip.claude', 'sidebar.accounts.chip.codex', 'sidebar.accounts.chip.opencode', // nombres de producto
+  'sidebar.accounts.chip.claude', 'sidebar.accounts.chip.codex', 'sidebar.accounts.chip.opencode', 'sidebar.accounts.chip.antigravity', 'sidebar.accounts.group.antigravity', // nombres de producto
   'sidebar.accounts.group.claude', 'sidebar.accounts.group.codex', 'sidebar.accounts.group.opencode', // nombres de producto
   'sidebar.accounts.groupHead', // «{label} ({n})»
 ]);

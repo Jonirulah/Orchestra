@@ -43,12 +43,12 @@ export interface McpSnapshot {
 const ACCESS: readonly AgentAccess[] = ['none', 'read', 'ask', 'full'];
 
 /** `providers`: proveedor de cada cuenta por id (el `ref` de un panel de agente). El servidor MCP solo conoce shell/claude/codex:
- *  los paneles de opencode salen como `shell` (terminal local, solo lectura y bajo el mismo ajuste). */
+ *  los paneles de opencode y Antigravity salen como `shell` (terminal local, solo lectura y bajo el mismo ajuste). */
 export function paneKind(p: Pick<Pane, 'kind' | 'ref'>, providers: Readonly<Record<string, Provider>> = {}): McpPaneKind {
   if (p.kind === 'ssh') return 'ssh';
   if (p.kind === 'agent') {
     const prov = p.ref === 'codex' ? 'codex' : (p.ref ? providers[p.ref] : undefined) ?? 'claude';
-    return prov === 'codex' ? 'codex' : prov === 'opencode' ? 'shell' : 'claude';
+    return prov === 'codex' ? 'codex' : prov === 'claude' ? 'claude' : 'shell';
   }
   return 'shell';
 }

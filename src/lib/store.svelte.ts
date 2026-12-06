@@ -17,7 +17,7 @@ import { claudeAccountName, displayName, hostKeyBlockedMsg } from './model.ts';
 import { fmtDuration, nextAlert, pickAccount } from './policy.ts';
 import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
-import { checkable, shouldRefresh, toProviderEntry } from './providers.ts';
+import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, checkable, shouldRefresh, toProviderEntry } from './providers.ts';
 import type { ProviderEntry } from './providers.ts';
 import { clampIntervalMin, queryTargets, toEntry } from './usageQuery.ts';
 import type { QueryEntry, UsageResult } from './usageQuery.ts';
@@ -307,6 +307,7 @@ class AppState {
     this.armScan();
     this.armQuota();
     this.armUsageQuery();
+    this.armAgyQuota();
     this.syncMcp();
     this.ready = true;
   }
@@ -493,6 +494,11 @@ class AppState {
     if (this.usageRefreshing) return;
     this.usageRefreshing = true;
     try {
+      // Antigravity: su cuota sale de `agy usage` (no de la consulta a Anthropic); a mano, sin mínimo.
+      if (this.agyAccounts.length) {
+        await this.refreshProviderStatus({ provider: 'antigravity', force: true });
+        if (!this.claudeAccounts.length) return;
+      }
       try { this.profiles = await be.claudeProfiles(); } catch { /* se queda con lo que había */ }
       if (!this.settings.usageQuery) {
         await this.pollQuota();
@@ -637,6 +643,9 @@ class AppState {
   }
 
   private prevStatus = new Map<string, string>();
+  /** Paneles donde corría `agy` en el último escaneo -> su cuenta (al salir agy o cerrar el panel se refresca su sesión). */
+  private agyPanes = new Map<string, string>();
+  private agyTimer: number | undefined;
   /** Desde cuándo espera cada agente (id de panel → ms), para el bloque «Necesitan atención». */
   waitSince = $state<Record<string, number>>({});
 
@@ -656,7 +665,7 @@ class AppState {
 
   private async pollOnce(): Promise<void> {
     const ids = this.workspaces.flatMap((w) => w.panes.map((p) => p.id)).filter((id) => this.live[id]?.state === 'running');
-    if (!ids.length) { this.agents = []; this.subagentView = null; this.waitSince = {}; return; }
+    if (!ids.length) { this.agents = []; this.subagentView = null; this.waitSince = {}; this.agyEnded([]); return; }
     try {
       const found = await be.agentScan(ids, this.claudeAccounts.map((a) => a.dir));
       let needsYou = false, finished = false;
@@ -676,12 +685,28 @@ class AppState {
       if (snd !== 'none') playSound(snd, this.settings.soundVolume / 100);
       if (firstWaiting) this.alertOutside(firstWaiting);
       this.agents = found;
+      this.agyEnded(found);
       this.waitSince = trackWaiting(this.waitSince, found.filter((a) => a.status === 'waiting').map((a) => a.paneId), Date.now()).since;
       // El visor de un subagente se cierra si su agente ya no existe.
       if (this.subagentView && !found.some((a) => a.paneId === this.subagentView!.paneId)) this.subagentView = null;
       this.trackSessions(found, ids);
       await this.autoCompactCheck(found);
     } catch { /* el escáner falla en silencio: no debe tumbar la interfaz */ }
+  }
+
+  /** Antigravity: si `agy` dejó de correr en un panel de cuenta (salió, p. ej. tras el inicio de sesión, o se cerró el panel),
+   *  se vuelve a preguntar a agy por esa cuenta: así el estado y las barras se ponen al día sin pulsar «Comprobar». */
+  private agyEnded(found: be.AgentInfo[]): void {
+    const now = new Map<string, string>();
+    for (const a of found) {
+      if (a.agent !== 'antigravity') continue;
+      const pane = this.paneById(a.paneId);
+      const accId = pane?.spec.env?.ORCHESTRA_ACCOUNT ?? pane?.ref;
+      if (accId && this.accountById(accId)) now.set(a.paneId, accId);
+    }
+    const gone = new Set([...this.agyPanes].filter(([pid]) => !now.has(pid)).map(([, acc]) => acc));
+    this.agyPanes = now;
+    for (const id of gone) void this.refreshProviderStatus({ id, force: true });
   }
 
   /** Escribe `/compact` en los agentes Claude ociosos con la caché aún caliente mientras el usuario está ausente. */
@@ -916,11 +941,12 @@ class AppState {
    * sin tocarla; si no, una carpeta nueva `~.codex-<nombre>` / `~.opencode-<nombre>` (Codex: con `cli_auth_credentials_store = "file"`
    * en SU config.toml). No abre nada: el diálogo ofrece «Iniciar sesión» después.
    */
-  async addProviderAccount(provider: 'codex' | 'opencode', name: string, opts: { useDefault?: boolean } = {}): Promise<Account> {
+  async addProviderAccount(provider: Exclude<Provider, 'claude'>, name: string, opts: { useDefault?: boolean } = {}): Promise<Account> {
     const useDefault = !!opts.useDefault && !this.hasDefaultAccount(provider);
     let dir: string;
     if (useDefault) {
-      dir = (provider === 'codex' ? this.providers?.codexDir : this.providers?.opencodeDir)
+      dir = provider === 'antigravity' ? this.providers?.antigravityDir ?? this.home + '\\.gemini'
+        : (provider === 'codex' ? this.providers?.codexDir : this.providers?.opencodeDir)
         ?? (provider === 'codex' ? this.home + '\\.codex' : this.home + '\\.local\\share\\opencode');
     } else {
       dir = accountDir(provider, this.home, name);
@@ -946,14 +972,17 @@ class AppState {
    * Pregunta al proveedor si hay sesión (codex login status / opencode auth list, con el entorno de la cuenta).
    * Solo guarda el veredicto. Sin `force` respeta un mínimo de 30 s por cuenta. En paralelo no se lanzan más de uno a la vez.
    */
-  async refreshProviderStatus(opts: { id?: string; force?: boolean } = {}): Promise<void> {
+  async refreshProviderStatus(opts: { id?: string; force?: boolean; provider?: Provider; gapMs?: number } = {}): Promise<void> {
     const now = Date.now();
+    // Antigravity va a la red (`agy usage`): como mucho una consulta automática por minuto y cuenta.
+    const gap = (a: Account) => Math.max(opts.gapMs ?? 0, providerOf(a) === 'antigravity' ? AGY_MIN_GAP_MS : STATUS_MIN_GAP_MS);
     const todo = checkable(this.accounts).filter((a) =>
-      (!opts.id || a.id === opts.id) && !this.statusChecking[a.id] && shouldRefresh(this.providerStatus[a.id], now, !!opts.force));
+      (!opts.id || a.id === opts.id) && (!opts.provider || providerOf(a) === opts.provider)
+      && !this.statusChecking[a.id] && shouldRefresh(this.providerStatus[a.id], now, !!opts.force, gap(a)));
     for (const a of todo) {
       this.statusChecking[a.id] = true;
       try {
-        const raw = await be.providerStatus(providerOf(a) as 'codex' | 'opencode', a.dir, a.isDefault);
+        const raw = await be.providerStatus(providerOf(a) as Exclude<Provider, 'claude'>, a.dir, a.isDefault);
         if (this.accountById(a.id)) this.providerStatus[a.id] = toProviderEntry(raw, Date.now());
       } catch {
         if (this.accountById(a.id)) this.providerStatus[a.id] = toProviderEntry(null, Date.now());
@@ -961,6 +990,23 @@ class AppState {
         delete this.statusChecking[a.id];
       }
     }
+  }
+
+  get agyAccounts(): Account[] { return this.accounts.filter((a) => providerOf(a) === 'antigravity'); }
+
+  /**
+   * Cuota de las cuentas de Antigravity: una pasada al arrancar y luego cada minuto se mira qué cuenta lleva más del
+   * intervalo de la consulta de uso (`usageQueryMin`, el mismo ritmo que las barras de Claude) sin refrescar. Nunca más de
+   * una consulta automática por minuto y cuenta (`AGY_MIN_GAP_MS`); a mano (Comprobar / refrescar) no hay mínimo.
+   */
+  armAgyQuota(): void {
+    window.clearInterval(this.agyTimer);
+    const tick = () => {
+      if (!this.agyAccounts.length) return;
+      void this.refreshProviderStatus({ provider: 'antigravity', gapMs: clampIntervalMin(this.settings.usageQueryMin) * 60_000 });
+    };
+    tick();
+    this.agyTimer = window.setInterval(tick, 60_000);
   }
 
   /** Abre Claude con la cuenta que dicte la política elegida. */
@@ -1091,7 +1137,7 @@ class AppState {
         if (providerOf(acc) === 'claude') return this.build({ kind: 'claude', accountId: acc.id, cwd: req.cwd });
         const title = req.login ? t('store.pane.signIn', { name: accountTitle(acc) }) : accountTitle(acc);
         return this.basePane('agent', 'bot', title, acc.id,
-          providerSpec(acc, { cwd: req.cwd ?? (this.settings.agentCwd || this.home || undefined), login: req.login }));
+          providerSpec(acc, { cwd: req.cwd ?? (this.settings.agentCwd || this.home || undefined), login: req.login, agyExe: this.providers?.antigravityExe }));
       }
       case 'mcplogin': {
         const acc = req.accountId ? this.accountById(req.accountId) ?? null : null;
@@ -1372,7 +1418,7 @@ class AppState {
       if (!acc) { p.spec = SW.freshAgentSpec(p.spec); continue; }
       p.spec = providerOf(acc) === 'claude'
         ? claudeSpec(acc, { cwd: p.spec.cwd, settingsPath: this.usageSettings || undefined, mcpConfig: this.mcpConfigPath })
-        : providerSpec(acc, { cwd: p.spec.cwd });
+        : providerSpec(acc, { cwd: p.spec.cwd, agyExe: this.providers?.antigravityExe });
     }
   }
   /** Abre un guardado en una pestaña nueva (ids nuevos; el guardado no cambia). */

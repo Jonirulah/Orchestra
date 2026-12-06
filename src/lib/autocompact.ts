@@ -7,7 +7,7 @@
 export const SAFETY_MIN = 3;
 
 export interface CompactAgent {
-  agent: 'claude' | 'codex' | 'opencode';
+  agent: 'claude' | 'codex' | 'opencode' | 'antigravity';
   status: string;
   sessionId?: string;
   ctxTokens: number;

@@ -70,7 +70,8 @@ export function sidebarEntries(appAccounts: readonly Account[], opts: { sort: Vi
   const hasDefaultCodex = appAccounts.some((a) => providerOf(a) === 'codex' && a.isDefault);
   const out: SidebarEntry[] = [];
   for (const s of buildAccountView(appAccounts, { filter: 'all', sort: opts.sort, group: opts.group }, { ...ctx, hasDefaultCodex })) {
-    for (const a of s.accounts) out.push({ kind: 'account', account: a });
+    // Antigravity: el gestor MCP aún no lee la configuración de agy, así que sus cuentas no tienen columna.
+    for (const a of s.accounts) if (providerOf(a) !== 'antigravity') out.push({ kind: 'account', account: a });
     for (const r of s.specialRows) if (r === 'codex') out.push({ kind: 'codexLauncher' });
   }
   return out;
@@ -97,6 +98,7 @@ export function sidebarColumns(list: readonly McpAccount[], entries: readonly Si
     }
     const a = e.account;
     const p = providerOf(a);
+    if (p === 'antigravity') continue; // no llegan (sidebarEntries las quita); para el tipo
     const m = p === 'opencode' ? list.find((x) => x.provider === 'opencode') : list.find((x) => x.provider === p && norm(x.dir) === norm(a.dir));
     if (m) { if (!used.has(m.id)) { used.add(m.id); out.push(m); } continue; }
     if (p === 'opencode' && out.some((c) => c.provider === 'opencode')) continue; // ya tiene su columna (compartida)
