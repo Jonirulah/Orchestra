@@ -1,44 +1,44 @@
-// Vista de la lista de cuentas (barra lateral y Ajustes → Cuentas): filtrar por proveedor, agrupar y ordenar.
-// Módulo puro (sin Svelte ni Tauri): se prueba con node --test. No muta nunca la lista que recibe (`app.accounts` queda como está).
+// View of the account list (sidebar and Settings → Accounts): filter by provider, group and sort.
+// Pure module (no Svelte or Tauri): tested with node --test. Never mutates the list it receives (`app.accounts` stays as is).
 import { PROVIDERS, accountTitle, providerOf } from './model.ts';
 import type { Account, Provider } from './model.ts';
 import { nextReset, pressure } from './policy.ts';
 import type { Quota } from './policy.ts';
 import type { Key } from './i18n.ts';
 
-/** Qué proveedor se enseña: todos o uno. */
+/** Which provider is shown: all or one. */
 export type AccountsFilter = 'all' | Provider;
-/** Orden dentro de cada grupo (o de la lista plana). `free` y `reset` solo tienen sentido para Claude (única con cuota). */
+/** Order within each group (or the flat list). `free` and `reset` only make sense for Claude (the only one with quota). */
 export type AccountsSort = 'manual' | 'name' | 'free' | 'reset';
 
 export const ACCOUNTS_FILTERS: readonly AccountsFilter[] = ['all', 'claude', 'codex', 'opencode', 'antigravity'];
 export const ACCOUNTS_SORTS: readonly AccountsSort[] = ['manual', 'name', 'free', 'reset'];
 
-/** Filas sueltas que no son una cuenta: `auto` = «Claude · auto»; `codex` = el lanzador «Codex (ChatGPT)» (solo sin cuenta Default de Codex). */
+/** Loose rows that aren't an account: `auto` = "Claude · auto"; `codex` = the "Codex (ChatGPT)" launcher (only without a Default Codex account). */
 export type SpecialRow = 'auto' | 'codex';
 
 export interface ViewOpts { filter: AccountsFilter; sort: AccountsSort; group: boolean }
 
 export interface ViewCtx {
   quota: Record<string, Quota | undefined>;
-  /** Segundos epoch. */
+  /** Epoch seconds. */
   now: number;
-  /** Texto del filtro global de la barra (ya sin espacios; se compara en minúsculas). Vacío = sin filtro. */
+  /** Text of the bar's global filter (already trimmed; compared in lowercase). Empty = no filter. */
   text?: string;
-  /** Email del perfil de la cuenta, si lo hay (el filtro de texto también lo mira). */
+  /** Email of the account's profile, if any (the text filter looks at it too). */
   emailOf?: (a: Account) => string | undefined;
-  /** Hay una cuenta «Default» de Codex: entonces sobra el lanzador suelto. */
+  /** There is a "Default" Codex account: then the loose launcher is redundant. */
   hasDefaultCodex: boolean;
-  /** Mostrar las filas sueltas (la barra las lleva; Ajustes no). Por defecto sí. */
+  /** Show the loose rows (the sidebar has them; Settings doesn't). Yes by default. */
   specialRows?: boolean;
 }
 
 export interface Section {
-  /** `null` = lista plana (agrupar apagado). */
+  /** `null` = flat list (grouping off). */
   provider: Provider | null;
-  /** Clave del título del grupo (`null` en la lista plana). */
+  /** Key of the group title (`null` in the flat list). */
   labelKey: Key | null;
-  /** ¿Se pinta el encabezado? Solo con agrupación efectiva: ≥ 2 proveedores con cuentas y más de una sección visible. */
+  /** Is the heading painted? Only with effective grouping: ≥ 2 providers with accounts and more than one visible section. */
   heading: boolean;
   accounts: Account[];
   specialRows: SpecialRow[];
@@ -48,20 +48,20 @@ export const providerGroupKey = (p: Provider): Key =>
   p === 'codex' ? 'sidebar.accounts.group.codex' : p === 'opencode' ? 'sidebar.accounts.group.opencode'
     : p === 'antigravity' ? 'sidebar.accounts.group.antigravity' : 'sidebar.accounts.group.claude';
 
-/** Cuántas cuentas hay de cada proveedor (sin filtros de ningún tipo). */
+/** How many accounts each provider has (no filters of any kind). */
 export function providerCounts(accounts: readonly Account[]): Record<Provider, number> {
   const n: Record<Provider, number> = { claude: 0, codex: 0, opencode: 0, antigravity: 0 };
   for (const a of accounts) n[providerOf(a)]++;
   return n;
 }
 
-/** El filtro guardado, o `all` si ese proveedor ya no tiene ninguna cuenta (o el valor no es válido). */
+/** The saved filter, or `all` if that provider no longer has any account (or the value isn't valid). */
 export function effectiveFilter(filter: AccountsFilter, accounts: readonly Account[]): AccountsFilter {
   if (filter === 'all' || !PROVIDERS.includes(filter)) return 'all';
   return providerCounts(accounts)[filter] > 0 ? filter : 'all';
 }
 
-/** Filtro de texto de la barra: nombre, email o proveedor contienen el texto (sin mayúsculas). */
+/** The bar's text filter: name, email or provider contain the text (case-insensitive). */
 export function matchesText(a: Account, text: string, email?: string): boolean {
   const q = text.trim().toLowerCase();
   if (!q) return true;
@@ -70,14 +70,14 @@ export function matchesText(a: Account, text: string, email?: string): boolean {
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-/** Ordena una COPIA. Estable: los empates (y lo que no tiene dato) conservan el orden de entrada. */
+/** Sorts a COPY. Stable: ties (and whatever has no data) keep the input order. */
 export function sortAccounts(list: readonly Account[], sort: AccountsSort, ctx: Pick<ViewCtx, 'quota' | 'now'>): Account[] {
   const idx = new Map(list.map((a, i) => [a, i] as const));
   const byIdx = (a: Account, b: Account) => idx.get(a)! - idx.get(b)!;
   const out = [...list];
   if (sort === 'manual') return out;
   if (sort === 'name') return out.sort((a, b) => collator.compare(accountTitle(a), accountTitle(b)) || byIdx(a, b));
-  // free / reset: solo Claude con dato entra en el orden; el resto (otros proveedores o sin dato) va al final tal como estaba.
+  // free / reset: only Claude with data takes part in the order; the rest (other providers or no data) goes last as it was.
   const key = (a: Account): number => {
     if (providerOf(a) !== 'claude') return Infinity;
     const q = ctx.quota[a.id];
@@ -86,12 +86,12 @@ export function sortAccounts(list: readonly Account[], sort: AccountsSort, ctx: 
   const k = new Map(list.map((a) => [a, key(a)] as const));
   return out.sort((a, b) => {
     const ka = k.get(a)!, kb = k.get(b)!;
-    if (ka === kb) return byIdx(a, b); // incluye Infinity === Infinity
+    if (ka === kb) return byIdx(a, b); // includes Infinity === Infinity
     return ka < kb ? -1 : 1;
   });
 }
 
-/** Secciones a pintar. Las cuentas llegan en su orden guardado y NO se modifican. */
+/** Sections to paint. Accounts arrive in their saved order and are NOT modified. */
 export function buildAccountView(accounts: readonly Account[], opts: ViewOpts, ctx: ViewCtx): Section[] {
   const filter = effectiveFilter(opts.filter, accounts);
   const text = ctx.text ?? '';
@@ -114,10 +114,10 @@ export function buildAccountView(accounts: readonly Account[], opts: ViewOpts, c
   for (const p of PROVIDERS) {
     const mine = shown.filter((a) => providerOf(a) === p);
     const rows = rowsFor(p);
-    if (!mine.length && !rows.length) continue; // nada que enseñar: sin grupo vacío
+    if (!mine.length && !rows.length) continue; // nothing to show: no empty group
     sections.push({ provider: p, labelKey: providerGroupKey(p), heading: false, accounts: sortAccounts(mine, opts.sort, ctx), specialRows: rows });
   }
-  // Encabezados solo si de verdad hay varios proveedores con cuentas y se ven varios grupos (con uno solo sobran).
+  // Headings only if there really are several providers with accounts and several groups are shown (with only one they're redundant).
   const providersWithAccounts = PROVIDERS.filter((p) => providerCounts(accounts)[p] > 0).length;
   if (providersWithAccounts >= 2 && sections.length >= 2) for (const s of sections) s.heading = true;
   return sections;
