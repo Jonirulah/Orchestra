@@ -70,16 +70,22 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
 - **Métricas del servidor** opcionales en la barra de estado (CPU, RAM, disco, red y tiempo en marcha del *servidor*), leídas por una
   segunda conexión SSH pequeña; por host, desactivadas por defecto, solo servidores Linux.
 
-**Agentes de IA (Claude, Codex, opencode)**
-- Cuentas para los tres agentes. Claude: un `CLAUDE_CONFIG_DIR` por suscripción (historial, agentes, skills y plugins se comparten
+**Agentes de IA (Claude, Codex, opencode, Antigravity)**
+- Cuentas para los cuatro agentes. Claude: un `CLAUDE_CONFIG_DIR` por suscripción (historial, agentes, skills y plugins se comparten
   con enlaces de carpeta). Codex: un `CODEX_HOME` cada una (dos funcionan a la vez). opencode: una carpeta de datos cada una. Las
   cuentas de la barra lateral se pueden **filtrar, agrupar por proveedor y ordenar**.
-- *Sin publicar:* cuentas de **Antigravity CLI (`agy`)**: una carpeta `~\.antigravity-<nombre>` cada una (la sesión es un fichero
+- Cuentas de **Antigravity CLI (`agy`)**: una carpeta `~\.antigravity-<nombre>` cada una (la sesión es un fichero
   dentro), o tu sesión de siempre en `~/.gemini`; barras de cuota por grupo de modelos (5 h y semanal) con `agy usage`. Límites: las
   órdenes que lance el agente también ven la carpeta de la cuenta como su `USERPROFILE`, y
   `%APPDATA%\antigravity\credential-user-scope` lo comparten todas las cuentas.
 - Elige o cambia la cuenta por terminal; al cambiar, se relanza la conversación del panel con la otra cuenta.
 - Las conversaciones de Claude **se retoman tras reiniciar** (`claude --resume <id>`).
+- **Opciones de arranque de Claude**: no preguntar la confianza de la carpeta, arrancar saltando permisos y limitar los
+  subagentes (todo opcional).
+- **Addon Second Opinion** (Ajustes → Addons, apagado por defecto): tus agentes piden opinión a modelos de otra familia (Gemini
+  con Antigravity, GPT con Codex, Claude, OpenRouter o un servidor local) con la conversación, archivos, una carpeta del proyecto
+  en solo lectura e imágenes como contexto. Eliges en qué cuentas de agente está, qué cuentas usa (cambia de cuenta si una se
+  queda sin cuota) y qué modelos ofrece. Necesita Node.js. La tarjeta explica qué se envía y a dónde.
 - **Barras de uso** (ventanas de 5 horas y 7 días, tiempo hasta el reinicio) tomadas de la línea de estado de Claude Code, y una
   consulta a Anthropic **opcional** que funciona incluso sin ningún terminal abierto.
 - **Árbol de agentes activos** con estado, tareas, subagentes y tokens por sesión (hilo principal y subagentes por separado); clic

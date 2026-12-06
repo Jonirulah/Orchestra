@@ -68,15 +68,20 @@ xterm.js: an executable of about 15 MB, no Electron.
 - Optional **server metrics** in the status bar (CPU, RAM, disk, network, uptime of the *server*), read over a second small SSH
   connection; per host, off by default, Linux servers only.
 
-**AI agents (Claude, Codex, opencode)**
-- Accounts for the three agents. Claude: one `CLAUDE_CONFIG_DIR` per subscription (history, agents, skills and plugins are shared via
+**AI agents (Claude, Codex, opencode, Antigravity)**
+- Accounts for the four agents. Claude: one `CLAUDE_CONFIG_DIR` per subscription (history, agents, skills and plugins are shared via
   folder links). Codex: one `CODEX_HOME` each (two run side by side). opencode: one data folder each. Sidebar accounts can be
   **filtered, grouped by provider and sorted**.
-- *Unreleased:* **Antigravity CLI (`agy`)** accounts: one folder `~\.antigravity-<name>` each (its sign-in is a file inside), or
+- **Antigravity CLI (`agy`)** accounts: one folder `~\.antigravity-<name>` each (its sign-in is a file inside), or
   your existing `~/.gemini` sign-in; quota bars per model group (5 h and weekly) from `agy usage`. Limits: commands the agent runs
   also see the account folder as their `USERPROFILE`, and `%APPDATA%\antigravity\credential-user-scope` is shared by all accounts.
 - Pick or change the account per terminal; switching relaunches the pane's conversation with the other account.
 - Claude conversations **resume after a restart** (`claude --resume <id>`).
+- **Claude startup options**: skip the folder-trust prompt, start in bypass-permissions mode, and cap subagents (all optional).
+- **Second Opinion addon** (Settings → Addons, off by default): lets your agents ask models of another family (Gemini through
+  Antigravity, GPT through Codex, Claude, OpenRouter or a local server) for an opinion with the session transcript, files, a
+  read-only project folder and images as context. Pick the agent accounts where it is available, which accounts it uses (it
+  rotates when one runs out of quota) and which models it offers. Needs Node.js. The card explains what is sent where.
 - **Usage bars** (5-hour and 7-day windows, time to reset) captured from Claude Code's status line, and an optional, **opt-in**
   query to Anthropic that works even with no terminal open.
 - **Active-agents tree** with status, tasks, subagents and tokens per session (main thread and subagents separately); click to

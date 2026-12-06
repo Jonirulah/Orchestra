@@ -5,6 +5,10 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06
+
+A big one: Antigravity accounts, the Second Opinion addon, Claude startup options, and the whole codebase now in English.
+
 ### Added
 - **Antigravity CLI (`agy`) accounts**: a fourth provider next to Claude, Codex and opencode. A new account is a folder
   `~\.antigravity-<name>`; its terminals start `agy` with that folder as `USERPROFILE` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so
@@ -25,6 +29,20 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   lists the images that would be sent. Claude models are offered as well (`claude -p`, read-only, with account rotation), with a
   note that the same family shares more blind spots. Everything the addon sends and logs is in English (answers follow the
   language of the question); a config with the earlier Spanish keys is migrated without losing anything.
+- **Claude startup options** (Settings → Agents): *Don't ask to trust the folder* (Orchestra marks the pane's folder as trusted in
+  that account before launching, so the yes/no prompt no longer appears every time), *Bypass permissions* (adds
+  `--dangerously-skip-permissions` when the pane starts, without the warning screen; off by default) and *Subagents at once* /
+  *Subagents per session* (shortcuts for `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and `CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION`).
+  The two switches are never imported from a backup.
+
+### Changed
+- **The codebase is in English**: comments, test names, log and error messages, scripts and docs (`docs/DISENO.md` is now
+  `docs/DESIGN.md`). The Spanish UI translation and `README.es.md` stay. Internal work notes left the repository.
+- The consumption view's internals were renamed (`consumo` → `consumption`). Your data is migrated on first start: the list of
+  dismissed advice and the index folder keep working. If you go back to 0.4.8 afterwards it rebuilds its index and shows the
+  dismissed advice again.
+- Settings → Terminal: the *Themes for Claude Code* hints are one line; the full explanation is in the tooltip.
+- New account folders get `account` as the fallback name instead of `cuenta` (existing accounts keep their folders).
 
 ## [0.4.8] - 2026-11-24
 
