@@ -5,6 +5,14 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+### Added
+- **Second Opinion: advisors search the code.** With a project folder the advisors can also **search the code**, not only open files: the Antigravity models get two read-only
+  tools, `grep` (regular expression over the file contents, optionally under a path or for a glob) and `glob` (files by path
+  pattern), from a small search server that the addon starts for each call (the same script, confined to the folder: no ignored,
+  binary or key files, no links out of it, capped output, linear-time regular expressions, at most 40 searches). Only those two
+  tools are allowed; writing, commands, URLs and any other MCP tool stay blocked. Claude keeps Read/Grep/Glob and Codex is told it
+  can search with read-only commands in its sandbox.
+
 ## [0.5.0] - 2026-12-06
 
 A big one: Antigravity accounts, the Second Opinion addon, Claude startup options, and the whole codebase now in English.

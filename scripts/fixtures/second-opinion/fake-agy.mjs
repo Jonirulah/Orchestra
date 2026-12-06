@@ -3,8 +3,13 @@
 // Name with "exhausted": `usage` gives 0 % in the 5-hour window. With "quota-fails": usage is fine, but the call fails on quota.
 // Images: for every --add-dir folder called "images" it "opens" each file with read_file (a tool step in stream-json, like
 // the real agy) and logs what was in it (name, size, first bytes), so the tests can check what reached it.
+// Plugins: like the real agy, it reads the workspace plugins of its cwd (.agents/plugins/*/mcp_config.json) and logs them
+// with the --settings file. FAKE_AGY_SEARCH = JSON list of [tool, arguments]: it launches the plugin's MCP server, makes
+// those calls (with a call_mcp_tool step each, like agy) and puts the outputs in the answer. FAKE_AGY_FOREIGN_MCP=1: it
+// shows a call_mcp_tool step for another server and waits (the server under test must cut it off).
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 const up = process.env.USERPROFILE || '';
 const account = up.includes('so-account-') ? path.basename(up) : process.env.FAKE_AGY_DEFAULT || 'default';
 const args = process.argv.slice(2);
@@ -25,10 +30,43 @@ if (args[0] === 'usage') {
   process.exit(0);
 }
 process.stdin.on('data', (d) => (input += d));
-process.stdin.on('end', () => {
+const pluginsDir = path.join(process.cwd(), '.agents', 'plugins');
+const plugins = fs.existsSync(pluginsDir) ? fs.readdirSync(pluginsDir).map((name) => ({ name, manifest: JSON.parse(fs.readFileSync(path.join(pluginsDir, name, 'plugin.json'), 'utf8')), mcp: JSON.parse(fs.readFileSync(path.join(pluginsDir, name, 'mcp_config.json'), 'utf8')) })) : [];
+const settingsArg = args.includes('--settings') ? args[args.indexOf('--settings') + 1] : null;
+const settings = settingsArg && fs.existsSync(settingsArg) ? JSON.parse(fs.readFileSync(settingsArg, 'utf8')) : null;
+// Minimal MCP client over stdio for the plugin's server.
+async function mcpCalls(cfg, calls) {
+  const p = spawn(cfg.command, cfg.args, { stdio: ['pipe', 'pipe', 'ignore'] });
+  let buf = '', id = 0;
+  const wait = new Map();
+  p.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); wait.get(m.id)?.(m); } });
+  const rq = (method, params) => new Promise((ok) => { const n = ++id; wait.set(n, ok); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n'); });
+  await rq('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-agy', version: '1' } });
+  p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  const out = [];
+  for (const [tool, a] of calls) { const r = await rq('tools/call', { name: tool, arguments: a }); out.push(r.result.content[0].text); }
+  const exited = new Promise((ok) => p.on('exit', ok));
+  p.stdin.end(); // the server must leave on its own when the pipe closes
+  const code = await Promise.race([exited, new Promise((ok) => setTimeout(() => ok('still running'), 3000))]);
+  if (code === 'still running') p.kill();
+  return { out, exit: code };
+}
+process.stdin.on('end', async () => {
   let content = '';
   try { content = JSON.parse(input.split('\n')[0]).message.content; } catch {}
-  logLine({ content });
+  logLine({ content, plugins, settings, cwd: process.cwd() });
+  if (process.env.FAKE_AGY_FOREIGN_MCP) {
+    console.log(JSON.stringify({ event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { Arguments: { ServerName: plugins[0] ? plugins[0].name + '_search' : 'x' }, ServerName: 'other_server', ToolName: 'grep' } } } }));
+    await new Promise((ok) => setTimeout(ok, 20_000));
+  }
+  let searched = '';
+  if (process.env.FAKE_AGY_SEARCH && plugins[0]) {
+    const srv = plugins[0].name + '_search';
+    const calls = JSON.parse(process.env.FAKE_AGY_SEARCH);
+    for (const [tool, a] of calls) for (const state of ['ACTIVE', 'DONE']) console.log(JSON.stringify({ event: 'step_update', step_update: { state, step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { Arguments: a, ServerName: srv, ToolName: tool } } } }));
+    const r = await mcpCalls(plugins[0].mcp.mcpServers.search, calls);
+    searched = `\nsearch server exit: ${r.exit}\n` + r.out.map((o, i) => `--- ${calls[i][0]} ---\n${o}`).join('\n');
+  }
   if (account.includes('quota-fails')) {
     console.log(JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'RESOURCE_EXHAUSTED: You have hit your 5-hour limit' } }));
     process.exit(1);
@@ -38,5 +76,5 @@ process.stdin.on('end', () => {
     console.log(JSON.stringify({ event: 'step', state: 'DONE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: im.path } } }));
   }
   const m = args.includes('--model') ? args[args.indexOf('--model') + 1] : '?';
-  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `answer from ${account} with ${m} (${input.length} bytes, saw ${images.length} images)`, usage: { input_tokens: 10, output_tokens: 5 } } }));
+  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `answer from ${account} with ${m} (${input.length} bytes, saw ${images.length} images)${searched}`, usage: { input_tokens: 10, output_tokens: 5 } } }));
 });
