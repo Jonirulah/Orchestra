@@ -1,17 +1,17 @@
-// «Qué agente te espera»: a cuál saltar con Ctrl+Shift+A, qué filas enseña el bloque «Necesitan atención» y cuántos
-// esperan en cada pestaña. Módulo puro (sin Svelte ni Tauri): se prueba con node --test.
+// "Which agent is waiting for you": which one to jump to with Ctrl+Shift+A, which rows the "Need attention" block shows and how many
+// are waiting in each tab. Pure module (no Svelte or Tauri): tested with node --test.
 
 export interface WsLike { id: string; panes: { id: string; parked?: boolean }[] }
 
-/** Paneles en el orden en que se recorren: pestaña a pestaña, y dentro de cada una en su orden. */
+/** Panes in the order they're walked: tab by tab, and within each one in its order. */
 export function paneOrder(workspaces: WsLike[]): { paneId: string; wsId: string }[] {
   return workspaces.flatMap((w) => w.panes.map((p) => ({ paneId: p.id, wsId: w.id })));
 }
 
 /**
- * Siguiente agente en espera a partir del panel con foco, rotando: el primero que espera DESPUÉS del actual en el orden
- * global (pestañas incluidas) y, al llegar al final, vuelta al principio. Si el actual es el único que espera, él mismo.
- * null = ninguno espera.
+ * Next waiting agent from the focused pane, rotating: the first one waiting AFTER the current one in the
+ * global order (tabs included) and, on reaching the end, back to the start. If the current one is the only one waiting, itself.
+ * null = none is waiting.
  */
 export function nextWaiting(order: { paneId: string }[], waiting: ReadonlySet<string>, current: string | undefined): string | null {
   const ids = order.map((o) => o.paneId).filter((id) => waiting.has(id));
@@ -25,7 +25,7 @@ export function nextWaiting(order: { paneId: string }[], waiting: ReadonlySet<st
   return ids[0];
 }
 
-/** Cuántos agentes esperan dentro de cada pestaña (solo las que tienen alguno). */
+/** How many agents are waiting within each tab (only the tabs that have some). */
 export function waitingPerWs(workspaces: WsLike[], waiting: ReadonlySet<string>): Record<string, number> {
   const out: Record<string, number> = {};
   for (const w of workspaces) {
@@ -37,7 +37,7 @@ export function waitingPerWs(workspaces: WsLike[], waiting: ReadonlySet<string>)
 
 export interface WaitRow { paneId: string; title: string; asks: string; sinceSec: number }
 
-/** Filas del bloque «Necesitan atención»: el que más lleva esperando, primero. */
+/** Rows of the "Need attention" block: the one waiting longest, first. */
 export function waitRows(
   agents: { paneId: string; status: string; title?: string; name?: string; waitingFor?: string }[],
   since: Readonly<Record<string, number>>,
@@ -55,7 +55,7 @@ export function waitRows(
     .sort((x, y) => y.sinceSec - x.sinceSec || x.title.localeCompare(y.title));
 }
 
-/** «Desde hace cuánto», compacto: «45 s», «3 min», «2 h»; vacío si acaba de empezar (menos de 5 s). */
+/** "For how long", compact: "45 s", "3 min", "2 h"; empty if it just started (less than 5 s). */
 export function fmtSince(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   if (s < 5) return '';
@@ -65,8 +65,8 @@ export function fmtSince(sec: number): string {
 }
 
 /**
- * Actualiza «desde cuándo espera» con un escaneo nuevo: conserva el instante de los que ya esperaban, apunta `now` para
- * los que acaban de empezar y olvida a los que ya no esperan. Devuelve el mapa nuevo y los que han empezado a esperar.
+ * Updates "waiting since" with a new scan: keeps the instant of those already waiting, records `now` for
+ * those that just started and forgets those no longer waiting. Returns the new map and those that started waiting.
  */
 export function trackWaiting(prev: Readonly<Record<string, number>>, waitingNow: string[], now: number): { since: Record<string, number>; started: string[] } {
   const since: Record<string, number> = {};
@@ -78,7 +78,7 @@ export function trackWaiting(prev: Readonly<Record<string, number>>, waitingNow:
   return { since, started };
 }
 
-/** ¿Hay que llamar la atención fuera de la ventana? Solo si la ventana no está delante. */
+/** Should attention be called outside the window? Only if the window isn't in front. */
 export function alertPlan(focused: boolean, notifySetting: boolean): { flash: boolean; notify: boolean } {
   return { flash: !focused, notify: !focused && notifySetting };
 }
