@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Tabla de los bloques más caros: herramienta, ruta o comando abreviado (~ y <proyecto>, cortado por el medio
-  // conservando el fichero; la ruta entera en el tooltip), quién, tokens, relecturas y coste real con su fórmula.
+  // Table of the most expensive blocks: tool, path or abbreviated command (~ and <project>, cut in the middle
+  // keeping the file; the whole path in the tooltip), who, tokens, rereads and real cost with its formula.
   import type { ConsumoTopBlock } from '../lib/backend.ts';
   import {
     groupFill, groupOf, fmtTok, fmtUnit, fmtUsd, fmtNum, fmtWeight, costFormula, shortPath, midPath, projectKeyOf, whoType, langOf, type Unit,
@@ -25,7 +25,7 @@
     const w = b.whoType !== undefined ? b.whoType : whoType(b.who);
     return w ?? t('consumo.row.main');
   }
-  /** Fórmula con los pesos reales: reproduce el número de la columna. */
+  /** Formula with the real weights: reproduces the number in the column. */
   function formula(b: TopRow): string {
     const f = costFormula(b);
     const lines = [t('consumo.top.formula', {

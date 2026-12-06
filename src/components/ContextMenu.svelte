@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Menú contextual único de la app (montado una vez en App.svelte). Quien lo quiere abrir llama a ctxmenu.openFromEvent(...).
+  // The app's single context menu (mounted once in App.svelte). Whoever wants to open it calls ctxmenu.openFromEvent(...).
   import { tick, untrack } from 'svelte';
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
   import { CONFIRM_MS, activate, clampPosition, firstEnabled, isEnabled, moveActive, placeSubmenu } from '../lib/ctxmenu.ts';
@@ -26,8 +26,8 @@
   const focusItem = (el: HTMLElement | undefined, i: number) => q(el, i)?.focus({ preventScroll: true });
   const gutter = (items: MenuItem[]) => items.some((i) => i.swatch || i.checked !== undefined);
 
-  // Cada apertura nueva (seq) reinicia el estado y coloca el menú dentro de la ventana.
-  // Se mide primero en (0,0) y oculto: un elemento fixed pegado al borde se encogería y daría un ancho falso.
+  // Each new opening (seq) resets the state and places the menu inside the window.
+  // It is measured first at (0,0) and hidden: a fixed element stuck to the edge would shrink and give a false width.
   $effect(() => {
     const cur = m;
     if (!cur) return;
@@ -39,7 +39,7 @@
       if (!rootEl || ctxmenu.current !== cur) return;
       const r = rootEl.getBoundingClientRect();
       pos = clampPosition(cur.x, cur.y, r.width, r.height, window.innerWidth, window.innerHeight);
-      await tick(); // el foco no entra en un elemento con visibility:hidden: hay que esperar a que se pinte visible
+      await tick(); // focus does not enter an element with visibility:hidden: wait until it is painted visible
       if (ctxmenu.current !== cur) return;
       if (cur.keyboard && active >= 0) focusItem(rootEl, active); else rootEl.focus({ preventScroll: true });
     });
@@ -55,13 +55,13 @@
 
   const inside = (t: EventTarget | null) => !!t && t instanceof Node && (!!rootEl?.contains(t) || !!subEl?.contains(t));
 
-  // Cierres: clic fuera, otro clic derecho, scroll / rueda, perder el foco la ventana, cambiar de tamaño.
+  // Closing: click outside, another right click, scroll / wheel, the window losing focus, resize.
   $effect(() => {
     if (!m) return;
     const o = { capture: true } as const;
     const onDown = (e: Event) => { if (!inside(e.target)) close(false); };
     const onCtx = (e: Event) => { if (inside(e.target)) e.preventDefault(); else ctxmenu.close(); };
-    // El terminal hace scroll solo al llegar salida: eso no cierra el menú (la rueda sí).
+    // The terminal scrolls by itself when output arrives: that does not close the menu (the wheel does).
     const onScroll = (e: Event) => {
       const el = e.target as Element | null;
       if (inside(el) || el?.closest?.('.xterm')) return;
@@ -157,7 +157,7 @@
       case 'Tab': close(true); swallow(); return;
       default:
         if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
-          // Escribir la inicial salta al siguiente elemento que empiece por ella.
+          // Typing the initial jumps to the next item that starts with it.
           swallow();
           const ch = e.key.toLowerCase();
           const n = items.length;
@@ -166,7 +166,7 @@
             if (isEnabled(items[j]) && items[j].label.toLowerCase().startsWith(ch)) { set(j); break; }
           }
         } else if (!['Shift', 'Control', 'Alt', 'Meta', 'ContextMenu'].includes(e.key)) {
-          close(false); // un atajo cualquiera: se cierra el menú y la tecla sigue su camino
+          close(false); // any other shortcut: the menu closes and the key goes on its way
         }
     }
   }
@@ -179,7 +179,7 @@
     const it = m?.items[i];
     if (it?.children?.length && isEnabled(it)) openSub(i, false);
     else if (subIdx !== null) {
-      // Un pequeño retardo: así se puede cruzar en diagonal de la fila al submenú sin que se cierre.
+      // A small delay: so you can cross diagonally from the row to the submenu without it closing.
       clearTimeout(subTimer);
       subTimer = window.setTimeout(() => closeSub(false), 220);
     }

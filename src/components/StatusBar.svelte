@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Barra de estado al pie de la ventana: métricas del equipo en vivo (CPU, RAM, disco, red, uptime, host) más agentes y uso de Claude.
-  // Solo se monta con `statusBar` encendido; muestrea mientras la ventana está visible (ver docs/ARCHITECTURE.md). Nada sale de la máquina.
+  // Status bar at the bottom of the window: live machine metrics (CPU, RAM, disk, network, uptime, host) plus agents and Claude usage.
+  // Only mounted with `statusBar` on; samples while the window is visible (see docs/ARCHITECTURE.md). Nothing leaves the machine.
   import { onMount } from 'svelte';
   import { app } from '../lib/store.svelte.ts';
   import { t, tk } from '../lib/i18n.ts';
@@ -21,7 +21,7 @@
   import MetricsHistory from './MetricsHistory.svelte';
   import type { HistSource } from '../lib/history.ts';
 
-  /** En la vista previa de Ajustes: sin tope de ancho de rejilla ni reinicio del muestreador compartido. */
+  /** In the Settings preview: no grid width cap and no restart of the shared sampler. */
   let { preview = false }: { preview?: boolean } = $props();
 
   let m = $state<Metrics | null>(null);
@@ -29,7 +29,7 @@
 
   const s = $derived(app.settings);
 
-  // ---- panel con foco de la pestaña activa: de él salen los elementos de contexto y la adaptación ----
+  // ---- focused pane of the active tab: the context items and the adaptation come from it ----
   const ws = $derived(app.active);
   const fp = $derived(ws?.panes.find((p) => p.id === ws.focusId && !p.parked) ?? ws?.panes.find((p) => !p.parked));
   const g = $derived(fp && fp.kind !== 'ssh' ? gitState.byPane[fp.id] : null);
@@ -37,11 +37,11 @@
   const hasOwn = $derived(Array.isArray(ws?.statusBarItems));
   const wantsGit = $derived(s.statusBarAdapt || s.statusBarItems.includes('branch') || !!ws?.statusBarItems?.includes('branch'));
   const needsMetrics = $derived(items.some((i) => (LOCAL_METRIC_IDS as readonly string[]).includes(i) || i === 'hostname' || i === 'target'));
-  /** Cambia con la pestaña o el foco: los elementos de contexto se vuelven a montar y entran con un fundido. */
+  /** Changes with the tab or the focus: the context items are remounted and fade in. */
   const ctxKey = $derived(`${ws?.id}:${fp?.id ?? ''}`);
   const fadeMs = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 120;
 
-  // Git del panel con foco si el chip de las cabeceras está apagado (con él encendido ya lo mantiene GitChip).
+  // Git of the focused pane if the header chip is off (with it on, GitChip already keeps it).
   $effect(() => {
     if (!wantsGit || s.gitChip || !fp || fp.kind === 'ssh') return;
     const live = app.live[fp.id];
@@ -54,13 +54,13 @@
     return () => clearInterval(iv);
   });
 
-  // ---- muestreo: solo con la ventana visible y solo si algún elemento lo necesita ----
+  // ---- sampling: only with the window visible and only if some item needs it ----
   let timer: ReturnType<typeof setInterval> | undefined;
   let busy = false;
   async function sample() {
     if (busy) return;
     busy = true;
-    try { m = await metricsSample(); } catch { /* sin datos: la barra enseña guiones */ } finally { busy = false; }
+    try { m = await metricsSample(); } catch { /* no data: the bar shows dashes */ } finally { busy = false; }
   }
   function stop() { if (timer !== undefined) { clearInterval(timer); timer = undefined; } }
   function start(sec: number) {
@@ -79,13 +79,13 @@
   });
   onMount(() => () => { stop(); if (!preview) { metricsReset(); rmc.stopAll(); } });
 
-  // ---- métricas del servidor (SSH): un monitor por host mientras haya algún panel SSH vivo de él, sea cual sea la pestaña ----
+  // ---- server metrics (SSH): one monitor per host while there is any live SSH pane of it, whatever the tab ----
   const rmc = new RmController({ start: rmetricsStart, stop: rmetricsStop });
   const want = $derived(preview ? new Map() : desiredMonitors(app.workspaces, app.hosts, app.live, s.remoteMetricsInterval));
   $effect(() => { rmc.sync(want); });
   const fh = $derived(fp ? hostOfPane(fp, app.hosts) : undefined);
   const fReq = $derived(fh && !preview && app.live[fp!.id]?.state !== 'exited' ? rmReq(fh, s.remoteMetricsInterval) : null);
-  /** Cambia solo al pasar a otro destino: moverse entre paneles del mismo host reutiliza la última muestra sin reconectar. */
+  /** Changes only when moving to another target: moving between panes of the same host reuses the last sample without reconnecting. */
   const fKey = $derived(fReq ? rmKey(fReq) : null);
   let snap = $state<RemoteSnap | null>(null);
   $effect(() => {
@@ -95,7 +95,7 @@
     const poll = async () => {
       if (busyR || document.hidden) return;
       busyR = true;
-      try { snap = await rmetricsSample(key); } catch { /* sin datos: marcador */ } finally { busyR = false; }
+      try { snap = await rmetricsSample(key); } catch { /* no data: placeholder */ } finally { busyR = false; }
     };
     void poll();
     const iv = window.setInterval(() => void poll(), 1000);
@@ -109,7 +109,7 @@
   });
   const source = $derived(metricSource(!!fKey, snap));
 
-  // ---- uso de Claude: la cuenta del panel enfocado, si no la última usada, si no la primera con datos ----
+  // ---- Claude usage: the focused pane's account, otherwise the last used, otherwise the first with data ----
   const normDir = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const usageAcc = $derived.by(() => {
     const accs = app.claudeAccounts;
@@ -125,7 +125,7 @@
   const agStatus = (st: string) => { const k = tk(`agents.status.${st}`); return k.startsWith('agents.status.') ? st : k; };
   const localNote = $derived(fp?.kind === 'ssh' && source.kind === 'local' ? `\n${t('statusbar.tip.localNote')}` : '');
   const srvHost = $derived(source.kind === 'remote' ? source.sample.hostname || fh?.host || '' : fh?.host ?? '');
-  /** Mensaje del marcador cuando el monitor no tiene datos (nunca ceros falsos). */
+  /** Placeholder message when the monitor has no data (never fake zeros). */
   function pendingTip(): string {
     if (source.kind !== 'remote-pending') return '';
     if (source.state === 'stale') return t('statusbar.remote.stale');
@@ -139,7 +139,7 @@
     return t('statusbar.remote.other', { reason });
   }
 
-  /** Elementos que siguen al panel con foco. `null` = no hay nada que enseñar (se oculta el hueco). */
+  /** Items that follow the focused pane. `null` = nothing to show (the slot is hidden). */
   function buildContext(id: ItemId): Row | null {
     if (!fp) return null;
     const base = { id, label: label(id), key: `${id}@${ctxKey}` };
@@ -236,18 +236,18 @@
   }
   const built = $derived(items.map(build).filter((r): r is Row => r !== null));
   const firstSrv = $derived(source.kind === 'local' ? null : built.find((r) => (REMOTE_CAPABLE as readonly string[]).includes(r.id))?.id ?? null);
-  /** Ancho (px) del botón de la gráfica junto al nombre del host (18 + 4 de margen). */
+  /** Width (px) of the chart button next to the host name (18 + 4 of margin). */
   const HIST_PX = 22;
   const histPx = $derived(built.some((r) => r.id === 'hostname') ? HIST_PX : 0);
   const rows = $derived(built.slice(0, fitItems(built.map((r) => r.id), Math.max(0, width - 20 - (firstSrv ? SRV_PX : 0) - histPx)).length));
 
-  // ---- histórico de la última hora: botón junto al nombre del host y panel flotante (MetricsHistory) ----
+  // ---- last-hour history: button next to the host name and floating panel (MetricsHistory) ----
   let histOpen = $state(false);
   let histBtn = $state<HTMLButtonElement>();
-  /** Misma lógica que la barra: servidor si el panel SSH enfocado tiene métricas remotas; si no, este equipo. */
+  /** Same logic as the bar: server if the focused SSH pane has remote metrics; otherwise this machine. */
   const histSrc = $derived<HistSource>(source.kind === 'remote' && fKey ? { kind: 'remote', key: fKey, host: srvHost } : { kind: 'local' });
 
-  // ---- menú contextual: marcar/desmarcar elementos ----
+  // ---- context menu: check/uncheck items ----
   function toggle(id: ItemId) {
     const r = toggleFor(app.active, app.settings.statusBarItems, id, !items.includes(id));
     if (r.scope === 'tab') app.setTabStatusItems(r.list); else app.setting('statusBarItems', r.list);

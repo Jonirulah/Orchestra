@@ -14,14 +14,14 @@
 
   const s = $derived(app.settings);
 
-  // ▶ se salta el anti-spam: es el usuario quien lo pide.
+  // ▶ skips the anti-spam: it is the user asking for it.
   const preview = (id: SoundId) => playSound(id, s.soundVolume / 100, true);
   const soundRows = $derived([
     { key: 'soundAttention', label: t('settings.agents.soundAttentionLabel'), hint: t('settings.agents.soundAttentionHint') },
     { key: 'soundDone', label: t('settings.agents.soundDoneLabel'), hint: t('settings.agents.soundDoneHint') },
   ] as const);
 
-  // Topes de subagentes: atajo sobre la lista global de variables (una sola fuente de verdad). Lo que no es un entero ≥ 1 no se guarda.
+  // Subagent caps: a shortcut over the global variables list (a single source of truth). Anything that is not an integer ≥ 1 is not saved.
   const subagentRows = $derived([
     { key: SUBAGENTS_CONCURRENT_ENV, label: t('settings.agents.subagentsLabel'), hint: t('settings.agents.subagentsHint') },
     { key: SUBAGENTS_SESSION_ENV, label: t('settings.agents.subagentsSessionLabel'), hint: t('settings.agents.subagentsSessionHint') },
@@ -34,7 +34,7 @@
     app.setSubagents(key, v);
   }
 
-  // Encender la consulta pide una confirmación explícita (lee el token de cada cuenta). Apagarla es inmediato.
+  // Turning the query on asks for an explicit confirmation (it reads each account's token). Turning it off is immediate.
   let confirming = $state(false);
   function toggleUsageQuery(v: boolean) {
     if (!v) { confirming = false; app.setting('usageQuery', false); return; }
@@ -45,7 +45,7 @@
     app.setting('usageQuery', true);
   }
 
-  // Auto-compact: último motivo de cada agente Claude en marcha, en palabras.
+  // Auto-compact: latest reason of each running Claude agent, in words.
   const claudeAgents = $derived(app.agents.filter((a) => a.agent === 'claude'));
   function compactWhy(a: (typeof app.agents)[number]): string {
     const r = app.compactReasons[a.paneId] ?? (s.autoCompact ? 'needs-idle-check' : 'disabled');

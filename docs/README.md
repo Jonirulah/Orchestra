@@ -19,16 +19,14 @@ Start with the [README](../README.md) ([en español](../README.es.md)). The rest
 | [i18n.md](i18n.md) | Internationalization: how dictionaries work, adding a string or a language, naming and writing rules, checks. |
 | [../SECURITY.md](../SECURITY.md) | How to report a vulnerability. |
 
-## Internal working notes (Spanish)
+## Design notes
 
-These files are the maintainer's own working notes. They are kept for history and are **not** documentation: they are written in
-Spanish, may describe superseded intermediate states, and mention local paths and test machines. For how things work, read
-[ARCHITECTURE.md](ARCHITECTURE.md) instead.
+The original design notes, kept for history. They are **not** reference documentation: they may describe superseded
+intermediate states. For how things work, read [ARCHITECTURE.md](ARCHITECTURE.md) instead.
 
 | Document | What it is |
 |---|---|
-| [DISENO.md](DISENO.md) | Original design decisions and roadmap (Spanish). |
-| [dev-notes/](dev-notes/) | One status file per feature, written while building it: what was done, how it was verified, what was pending (Spanish). Index in [dev-notes/README.md](dev-notes/README.md). |
+| [DESIGN.md](DESIGN.md) | Original design decisions and roadmap. |
 
 ## Screenshots
 

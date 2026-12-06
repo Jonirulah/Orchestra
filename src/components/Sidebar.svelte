@@ -28,7 +28,7 @@
   let quick = $state('');
   let armedClose = $state<string | null>(null);
   let closeTimer = 0;
-  /** Cierra un panel de segundo plano; con «confirmar al cerrar» hace falta un segundo clic (igual que en el resto de botones de cierre). */
+  /** Closes a background pane; with «confirm on close» a second click is needed (same as the other close buttons). */
   function closeParked(id: string) {
     if (armedClose === id || !app.settings.confirmClose) { armedClose = null; app.closePane(id); return; }
     armedClose = id;
@@ -36,34 +36,34 @@
     closeTimer = window.setTimeout(() => (armedClose = null), 2200);
   }
   let collapsed = $state<Record<string, boolean>>({});
-  /** Duración de una animación; 0 si el sistema pide reducir el movimiento. */
+  /** Duration of an animation; 0 if the system asks for reduced motion. */
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
 
   const q = $derived(app.filter.trim().toLowerCase());
   const match = (...s: (string | undefined)[]) => !q || s.some((x) => x?.toLowerCase().includes(q));
 
-  // Hosts por carpetas, con el orden elegido (hostview.ts, puro). Con texto en el filtro solo salen las carpetas con resultados.
+  // Hosts by folder, in the chosen order (hostview.ts, pure). With text in the filter only folders with results show up.
   const hostView = $derived(buildHostView(app.hosts, {
     sort: app.settings.hostsSort, folders: app.settings.hostFolders, collapsed: app.settings.hostFoldersCollapsed, text: q,
   }));
   const anyHost = $derived(hostView.some((f) => f.hosts.length || f.name));
-  /** Carpetas con nombre en el orden en que se ven (para Subir/Bajar y para soltar carpetas). */
+  /** Named folders in the order they are shown (for Move up/Move down and for dropping folders). */
   const shownFolders = $derived(hostView.filter((f) => f.name).map((f) => f.name));
-  /** «Sin carpeta» lleva cabecera solo si hay carpetas con nombre (si no, la lista es plana como antes). */
+  /** «No folder» gets a header only if there are named folders (otherwise the list is flat as before). */
   const hasNamed = $derived(shownFolders.length > 0);
   const cfgHosts = $derived(app.sshConfig.filter((h) => match(h.alias, h.hostname, h.user)));
-  // Vista de las cuentas: filtro por proveedor + agrupar + orden (accountview.ts, puro). `app.accounts` no se toca.
+  // Accounts view: provider filter + grouping + order (accountview.ts, pure). `app.accounts` is not touched.
   const counts = $derived(providerCounts(app.accounts));
   const provList = $derived(PROVIDERS.filter((p) => counts[p] > 0));
   const filterEff = $derived(effectiveFilter(app.settings.accountsFilter, app.accounts));
-  /** Con la vista MCP abierta, la cuenta bajo el ratón / el foco resalta su columna. */
+  /** With the MCP view open, the account under the mouse / focus highlights its column. */
   const mcpHover = (id: string | null) => { if (app.mcpOpen || id === null) app.mcpHover = id; };
   const sections = $derived(buildAccountView(
     app.accounts,
     { filter: app.settings.accountsFilter, sort: app.settings.accountsSort, group: app.settings.accountsGroup },
     { quota: app.quota, now: app.nowSec, text: q, emailOf: (a) => app.profileOf(a)?.email, hasDefaultCodex: app.hasDefaultAccount('codex') },
   ));
-  /** El botón se resalta cuando la vista no es la de siempre (orden o filtro cambiados). */
+  /** The button is highlighted when the view is not the default one (order or filter changed). */
   const viewCustom = $derived(app.settings.accountsSort !== 'manual' || filterEff !== 'all');
   const setFilter = (f: AccountsFilter) => app.setting('accountsFilter', f);
   function openViewMenu(ev: MouseEvent) {
@@ -74,7 +74,7 @@
       setFilter,
     }));
   }
-  /** Qué se abre al pulsar o arrastrar una cuenta: las de Claude como siempre (con su reanudación), el resto por proveedor. */
+  /** What opens when an account is clicked or dragged: Claude ones as always (with their resume), the rest per provider. */
   const reqOf = (a: Account): OpenReq => (providerOf(a) === 'claude' ? { kind: 'claude', accountId: a.id } : { kind: 'account', accountId: a.id });
   const shells = $derived(app.shells.filter((s) => match(s.name)));
   const parked = $derived(app.active.panes.filter((p) => p.parked));
@@ -91,7 +91,7 @@
   }
   const toggle = (k: string) => (collapsed[k] = !collapsed[k]);
 
-  // Menú de la sección SSH: orden, nueva carpeta, importar / exportar
+  // SSH section menu: order, new folder, import / export
   const importable = $derived(
     app.sshConfig.filter((c) => !app.hosts.some((h) => h.name.toLowerCase() === c.alias.toLowerCase())).length,
   );
@@ -106,11 +106,11 @@
     }));
   }
 
-  // ---------- hosts: carpetas, arrastrar y teclado ----------
-  /** Con texto en el filtro no se reordena (la lista está recortada): arrastrar solo abre en la rejilla. */
+  // ---------- hosts: folders, dragging and keyboard ----------
+  /** With text in the filter there is no reordering (the list is trimmed): dragging only opens in the grid. */
   const reorderable = $derived(!q);
   type Drag = { kind: 'host'; id: string } | { kind: 'folder'; name: string };
-  /** Dónde caerá: `mark` = fila o cabecera que pinta la raya; `after` = raya debajo (si no, encima). */
+  /** Where it will land: `mark` = row or header that paints the line; `after` = line below (otherwise above). */
   type Drop = { kind: 'host'; folder: string; beforeId: string | null; mark: string; after: boolean }
     | { kind: 'folder'; before: string | null; mark: string; after: boolean };
   let drag = $state<Drag | null>(null);
@@ -118,7 +118,7 @@
   const lowerHalf = (ev: DragEvent) => { const r = (ev.currentTarget as HTMLElement).getBoundingClientRect(); return ev.clientY > r.top + r.height / 2; };
 
   function hostDragStart(ev: DragEvent, h: Host) {
-    dragStart(ev, { kind: 'host', id: h.id }); // sigue sirviendo para abrirlo en la rejilla
+    dragStart(ev, { kind: 'host', id: h.id }); // still used to open it in the grid
     if (!reorderable || !ev.dataTransfer) return;
     ev.dataTransfer.setData('application/x-orchestra-host', h.id);
     ev.dataTransfer.effectAllowed = 'copyMove';
@@ -133,12 +133,12 @@
   function dragEnd() { drag = null; drop = null; }
   const accept = (ev: DragEvent) => { ev.preventDefault(); if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move'; };
 
-  /** Una carpeta arrastrada cae antes de `before` (null = al final); la raya se pinta encima de esa cabecera (o al final). */
+  /** A dragged folder lands before `before` (null = at the end); the line is painted above that header (or at the end). */
   function folderDropBefore(before: string | null) {
     drop = { kind: 'folder', before, mark: before !== null ? `f:${before}` : hostView.some((f) => !f.name) ? 'f:' : 'f:end', after: false };
   }
   const nextFolder = (name: string): string | null => shownFolders[shownFolders.indexOf(name) + 1] ?? null;
-  /** Sobre un host: el arrastrado cae antes (mitad de arriba) o después (mitad de abajo). Una carpeta sobre el cuerpo de otra cae detrás de esta. */
+  /** Over a host: the dragged one lands before (top half) or after (bottom half). A folder over another's body lands after it. */
   function overHost(ev: DragEvent, folder: string, list: Host[], i: number) {
     if (drag?.kind === 'folder') { accept(ev); folderDropBefore(folder ? nextFolder(folder) : null); return; }
     if (drag?.kind !== 'host') return;
@@ -146,7 +146,7 @@
     const after = lowerHalf(ev);
     drop = { kind: 'host', folder, beforeId: after ? (list[i + 1]?.id ?? null) : list[i].id, mark: list[i].id, after };
   }
-  /** Sobre la cabecera de una carpeta: un host cae al final de esa carpeta; una carpeta, antes o después de esta. */
+  /** Over a folder header: a host lands at the end of that folder; a folder, before or after it. */
   function overFolder(ev: DragEvent, name: string) {
     if (!drag) return;
     accept(ev);
@@ -162,7 +162,7 @@
     if (d.kind === 'host' && to.kind === 'host') app.moveHostTo(d.id, to.folder, to.beforeId);
     else if (d.kind === 'folder' && to.kind === 'folder') app.moveHostFolder(d.name, to.before);
   }
-  /** Al salir de la lista no se marca ningún sitio. */
+  /** On leaving the list no spot is marked. */
   function leaveList(ev: DragEvent) {
     const to = ev.relatedTarget as Node | null;
     if (!to || !(ev.currentTarget as HTMLElement).contains(to)) drop = null;
@@ -174,7 +174,7 @@
   const folderSel = (name: string) => `[data-folder="${CSS.escape(name)}"]`;
   function stepHost(h: Host, dir: -1 | 1) { app.stepHost(h.id, dir); void refocus(hostSel(h.id)); }
   function stepFolder(name: string, dir: -1 | 1) { app.stepHostFolder(name, dir); void refocus(folderSel(name)); }
-  /** Con A-Z, Subir/Bajar primero congela ese orden (siempre hay algo que hacer); con Manual, solo si no está en el extremo. */
+  /** With A-Z, Move up/Move down first freezes that order (there is always something to do); with Manual, only if not at the edge. */
   const canStep = (h: Host, dir: -1 | 1) => app.settings.hostsSort !== 'manual' || canStepHost(app.hosts, app.settings.hostFolders, h.id, dir);
   const editHost = (h: Host) => (app.hostDialog = { ...h, tags: [...h.tags] });
 
@@ -221,7 +221,7 @@
     } else if (ev.key === 'F2') { ev.preventDefault(); startFolderRename(name); }
     else if (isMenuKey(ev)) { ev.preventDefault(); ctxmenu.openBelow(ev.currentTarget as HTMLElement, folderMenuFor(name, c)); }
   }
-  // Renombrar una carpeta en el sitio (como las cuentas: Enter guarda, Esc cancela).
+  // Rename a folder in place (like accounts: Enter saves, Esc cancels).
   let renamingFolder = $state<string | null>(null);
   let folderRenameCancelled = false;
   function startFolderRename(name: string) { folderRenameCancelled = false; renamingFolder = name; }
@@ -233,7 +233,7 @@
     void refocus(folderSel(folderRenameCancelled ? name : v.trim() || name));
   }
 
-  // ---------- menú contextual ----------
+  // ---------- context menu ----------
   let renaming = $state<string | null>(null);
   let renameCancelled = false;
   function startRename(id: string) { renameCancelled = false; renaming = id; }
@@ -255,7 +255,7 @@
     if (isMenuKey(ev)) { ev.preventDefault(); ctxmenu.openBelow(ev.currentTarget as HTMLElement, accountMenuFor(a, () => startRename(a.id), { renameHint: 'F2' })); }
     else if (ev.key === 'F2') { ev.preventDefault(); startRename(a.id); }
   }
-  /** Clic derecho en un hueco de la barra (no sobre una fila, un botón ni un campo). */
+  /** Right click on an empty spot of the sidebar (not on a row, a button or a field). */
   function sideCtx(ev: MouseEvent) {
     if ((ev.target as Element).closest?.('button, input, a, .item-wrap')) return;
     ctxmenu.openFromEvent(ev, sidebarMenu({
@@ -284,9 +284,9 @@
   </div>
 
   <div class="scroll">
-    <!-- NECESITAN ATENCIÓN (solo si algún agente espera) -->
+    <!-- NEEDS ATTENTION (only if some agent is waiting) -->
     <NeedsAttention />
-    <!-- AGENTES ACTIVOS -->
+    <!-- ACTIVE AGENTS -->
     {#if app.agents.length}
       <div class="sec">
         <button class="sec-h" onclick={() => toggle('act')}><span class="chev" class:closed={collapsed.act}><Icon name="down" size={12} /></span> {t('sidebar.activeAgents', { n: app.agents.length })}</button>
@@ -294,7 +294,7 @@
       {#if !collapsed.act}<div class="collapse" transition:slide={{ duration: dur(180) }}><AgentTree /></div>{/if}
     {/if}
 
-    <!-- CUENTAS -->
+    <!-- ACCOUNTS -->
     <div class="sec">
       <button class="sec-h" onclick={() => toggle('ag')}><span class="chev" class:closed={collapsed.ag}><Icon name="down" size={12} /></span> {t('sidebar.accounts.title')}</button>
       <span class="sshbtns">
@@ -353,7 +353,7 @@
             <span class="ico" style="color:var(--accent)"><Icon name="swap" /></span>
             <span class="txt"><span class="name">{t('sidebar.accounts.auto')}</span><span class="sub">{POLICIES.find((p) => p.id === app.settings.accountPolicy)?.label}</span></span>
           </button>
-          {:else}<!-- el lanzador suelto de siempre; con una cuenta «Default Codex» sobra (buildAccountView ya lo omite) -->
+          {:else}<!-- the usual loose launcher; with a «Default Codex» account it is redundant (buildAccountView already omits it) -->
           <button class="item" draggable="true" ondragstart={(e) => dragStart(e, { kind: 'codex' })} onclick={() => app.open({ kind: 'codex' })}
             onmouseenter={() => mcpHover('codex-launcher')} onmouseleave={() => mcpHover(null)} onfocus={() => mcpHover('codex-launcher')} onblur={() => mcpHover(null)}>
             <span class="dot" style:background="#10a37f"></span>
@@ -396,7 +396,7 @@
           </button>
           {/if}
         {:else if hasNamed}
-          <!-- «Sin carpeta»: cabecera fija (no se pliega ni se mueve); sirve para soltar hosts y para mandar una carpeta al final -->
+          <!-- «No folder»: fixed header (does not collapse or move); used to drop hosts and to send a folder to the end -->
           <div class="fold none" class:drop-into={drag?.kind === 'host' && drop?.mark === 'f:'} class:drop-before={drag?.kind === 'folder' && drop?.mark === 'f:'}
             ondragover={(e) => overFolder(e, UNGROUPED)}>
             <span class="fname">{t('sidebar.ssh.folder.none')}</span><span class="fcount">{f.total}</span>
@@ -426,7 +426,7 @@
       {/each}
       {#if drag?.kind === 'folder' && drop?.mark === 'f:end'}<div class="endmark"></div>{/if}
       {#if drag?.kind === 'host' && hasNamed && !hostView.some((f) => !f.name)}
-        <!-- mientras se arrastra: sitio para sacar un host de su carpeta aunque «Sin carpeta» esté vacía -->
+        <!-- while dragging: a spot to take a host out of its folder even if «No folder» is empty -->
         <div class="fold none" class:drop-into={drop?.mark === 'f:'} ondragover={(e) => overFolder(e, UNGROUPED)}>
           <span class="fname">{t('sidebar.ssh.folder.none')}</span><span class="fcount">0</span>
         </div>
@@ -445,7 +445,7 @@
      </div>
     {/if}
 
-    <!-- LOCALES -->
+    <!-- LOCAL -->
     <div class="sec">
       <button class="sec-h" onclick={() => toggle('loc')}><span class="chev" class:closed={collapsed.loc}><Icon name="down" size={12} /></span> {t('sidebar.local.title')}</button>
     </div>
@@ -460,7 +460,7 @@
      </div>
     {/if}
 
-    <!-- SEGUNDO PLANO -->
+    <!-- BACKGROUND -->
     {#if parked.length}
       <div class="sec"><span class="sec-h"><Icon name="layers" size={12} /> {t('sidebar.background.title', { n: parked.length })}</span></div>
       {#each parked as p (p.id)}
@@ -479,14 +479,14 @@
 </aside>
 
 <style>
-  /* min-height: 0 en el contenedor y en la zona con scroll: sin él, un hijo flex no se encoge por debajo de su contenido y la lista
-     se corta en vez de hacer scroll cuando hay muchos agentes o subagentes. */
+  /* min-height: 0 on the container and on the scrolling area: without it a flex child does not shrink below its content and the list
+     gets cut instead of scrolling when there are many agents or subagents. */
   :global(html.glass) .side { background: var(--panel-g); }
   .side { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
   .brand { display: flex; align-items: center; gap: 9px; padding: 11px 12px 8px; font-size: 14px; letter-spacing: 0.02em; }
   .brandlogo { display: grid; }
   .collapse { overflow: hidden; }
-  /* El chevron gira en vez de cambiar de icono. */
+  /* The chevron rotates instead of changing icon. */
   .chev { display: inline-grid; transition: transform 0.18s ease; }
   .chev.closed { transform: rotate(-90deg); }
   .sec-h { cursor: pointer; transition: color 0.12s; }
@@ -506,7 +506,7 @@
   .item-wrap .closebtn:hover { color: var(--bad); }
   .item-wrap .closebtn.armed { opacity: 1; background: var(--bad); color: #1a0a0b; font-weight: 600; }
   .item { position: relative; display: flex; align-items: center; gap: 9px; width: calc(100% - 12px); margin: 1px 6px; padding: 5px 8px; border-radius: 6px; text-align: left; transition: background 0.12s, transform 0.12s; }
-  /* Barrita de acento que crece desde el centro al pasar el ratón. */
+  /* Small accent bar that grows from the center on hover. */
   .item::before { content: ''; position: absolute; left: 0; top: 18%; bottom: 18%; width: 3px; border-radius: 2px; background: var(--accent); transform: scaleY(0); transition: transform 0.16s ease; }
   .item:hover { background: var(--raise); transform: translateX(2px); }
   .item:hover::before { transform: scaleY(1); }
@@ -526,7 +526,7 @@
   .item.renaming:hover { background: none; }
   .rn { flex: 1; min-width: 0; font-size: 12.5px; padding: 3px 6px; }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Conexión SSH caída en algún panel de este host (ámbar = reconectando, rojo = se rindió). */
+  /* SSH connection down in some pane of this host (amber = reconnecting, red = gave up). */
   .hdot { display: inline-grid; place-items: center; width: 15px; height: 15px; margin-left: 5px; border-radius: 50%; vertical-align: -3px; }
   .hdot.amber { color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent); }
   .hdot.red { color: var(--bad); background: color-mix(in srgb, var(--bad) 18%, transparent); }
@@ -538,14 +538,14 @@
   .iconbtn:disabled { cursor: default; }
   @keyframes orch-acc-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .iconbtn.spin :global(svg) { animation: none; } }
-  /* Chips de filtro por proveedor: pastillas pequeñas, mismo tamaño que .grp / .sub. */
+  /* Provider filter chips: small pills, same size as .grp / .sub. */
   .chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 12px 5px; }
   .chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--muted); font-size: 10.5px; line-height: 1.6; transition: background 0.14s, color 0.14s, border-color 0.14s; }
   .chip:hover { color: var(--text); background: var(--raise); }
   .chip.on { color: var(--text); background: var(--accent-soft); border-color: var(--accent); }
   .chip .n { opacity: 0.65; font-variant-numeric: tabular-nums; }
   .chip:focus-visible, .iconbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  /* Carpetas de hosts: cabecera con chevron, nombre y contador; el cuerpo va un poco sangrado. */
+  /* Host folders: header with chevron, name and counter; the body is slightly indented. */
   .fold { position: relative; display: flex; align-items: center; gap: 5px; width: calc(100% - 12px); margin: 3px 6px 0; padding: 4px 8px 3px 6px; border-radius: 5px;
     color: var(--faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; text-align: left; transition: background 0.12s, color 0.12s; }
   button.fold { cursor: pointer; }
@@ -558,7 +558,7 @@
   .fold.cfg { text-transform: none; letter-spacing: 0.02em; }
   .fold.renaming { text-transform: none; letter-spacing: 0; }
   .foldbody.indent { margin-left: 8px; }
-  /* Indicador de dónde caerá: raya de acento entre filas; la carpeta de destino se resalta entera. */
+  /* Drop indicator: accent line between rows; the target folder is highlighted whole. */
   .item-wrap.drop-before::after, .item-wrap.drop-after::after, .fold.drop-before::after, .endmark {
     content: ''; position: absolute; left: 10px; right: 10px; height: 2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); pointer-events: none; }
   .item-wrap.drop-before::after, .fold.drop-before::after { top: -2px; }

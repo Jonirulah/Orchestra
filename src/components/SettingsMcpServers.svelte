@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Ajustes → MCP de tus cuentas: solo un resumen y el enlace a la vista MCP a pantalla completa (McpView.svelte).
-  // La tabla no cabe en el modal de Ajustes con varias cuentas: vive en su propia vista.
+  // Settings → MCP of your accounts: only a summary and the link to the full-screen MCP view (McpView.svelte).
+  // The table does not fit in the Settings modal with several accounts: it lives in its own view.
   import { onMount } from 'svelte';
   import { app } from '../lib/store.svelte.ts';
   import { mcpmList } from '../lib/backend.ts';

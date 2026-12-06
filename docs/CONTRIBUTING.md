@@ -53,13 +53,13 @@ area, and say so in the PR. If `cargo test` fails because `orchestra.exe` is run
 ## Code conventions
 
 - **Files:** UTF-8 without BOM, **LF** line endings. Do not commit Latin-1 or CRLF files (set `git config core.autocrlf input` on
-  Windows). Spanish text in comments must be valid UTF-8.
+  Windows). Non-ASCII text (such as the Spanish dictionaries) must be valid UTF-8.
 - **Where logic goes:** pure logic (settings, policies, parsers, formatting, decisions) lives in `src/lib/*.ts`, with no Svelte and no
   Tauri imports, so it can be tested with `node --test` and no DOM. Components stay thin. The Rust backend stays thin as well: it
   owns processes and files, the frontend owns the state.
 - **Strings and i18n:** no hard-coded user-visible text. Every string is a key in `src/lib/locales/en/<area>.ts` **and**
   `src/lib/locales/es/<area>.ts` with identical `{vars}`. Key shape `area.component.thing`; no string concatenation; no plurals
-  inside keys. Details: [i18n.md](i18n.md). Documentation is in English; code comments may be in Spanish or English.
+  inside keys. Details: [i18n.md](i18n.md). Documentation and code comments are in English.
 - **Settings:** new settings go through `src/lib/settings.ts` (type, default, validation and clamping). Imported data is untrusted.
 - **Tests:** write tests with a *planted-bug mindset*: a test that cannot fail proves nothing. For anything security-relevant, plant
   the bug (break the check on purpose), confirm that the test fails, then restore the code. Cover the negative case (what must *not*

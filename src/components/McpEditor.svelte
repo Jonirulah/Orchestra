@@ -1,8 +1,8 @@
 <script lang="ts">
-  // Gestor de MCP: añadir (formulario + «Pegar del README»), aplicar a otras cuentas, quitar de cuentas e igualar.
-  // Siempre en tres pasos: editar → vista previa (comando exacto por cuenta, secretos como •••) → aplicar y resultado.
-  // Nada se ejecuta sin pulsar «Aplicar». Los valores de las cuentas nunca llegan aquí: copiar/igualar manda a Rust
-  // solo la referencia de la cuenta origen.
+  // MCP manager: add (form + «Paste from README»), apply to other accounts, remove from accounts and match.
+  // Always in three steps: edit → preview (exact command per account, secrets as •••) → apply and result.
+  // Nothing runs without pressing «Apply». Account values never reach this file: copy/match sends Rust
+  // only the reference of the source account.
   import { mcpmApply, mcpmPlan, mcpmReveal } from '../lib/backend.ts';
   import type { McpAccount, McpApplyResult, McpChange, McpPlanStep } from '../lib/backend.ts';
   import { canApply, copyChange, emptyForm, formatPlanLine, formFromDraft, formToDef, isReadmePlaceholder, lingering, placeholderFields, previewEntries, relistCheck, resultSummary, rowSource, shownErrors, validateForm } from '../lib/mcpform.ts';
@@ -24,17 +24,17 @@
   interface Props {
     mode: EditorMode;
     accounts: McpAccount[];
-    /** Filas de la tabla (letras de las versiones en la vista previa). */
+    /** Table rows (version letters in the preview). */
     rows: McpRow[];
     colName: (a: McpAccount) => string;
-    /** Tras aplicar: volver a listar y devolver las cuentas nuevas (para comprobar que aparece). */
+    /** After applying: list again and return the new accounts (to check that it shows up). */
     reload: () => Promise<McpAccount[]>;
-    /** Carpetas de los paneles abiertos (para los ámbitos local y proyecto). */
+    /** Folders of the open panes (for the local and project scopes). */
     projects: string[];
-    /** «Probar ahora» tras aplicar. */
+    /** «Test now» after applying. */
     probeNow: (accountId: string, name: string) => Promise<ProbeLike | null>;
     onclose: () => void;
-    /** Cuenta a la que llevar la tabla (la primera que falló al aplicar). */
+    /** Account to bring the table to (the first one that failed when applying). */
     onfocus?: (accountId: string) => void;
   }
   let { mode, accounts, rows, colName, reload, projects, probeNow, onclose, onfocus }: Props = $props();
@@ -50,10 +50,10 @@
   let pastedPick = $state(0);
   let showPaste = $state(true);
   let tried = $state(false);
-  /** Campos de los que el usuario ya ha salido: sus errores se enseñan (nunca al abrir). */
+  /** Fields the user has already left: their errors are shown (never on open). */
   let touched = $state<Partial<Record<McpFormError, boolean>>>({});
   const touch = (k: McpFormError) => () => { touched[k] = true; };
-  /** Resultado de «Probar ahora» por cuenta. */
+  /** Result of «Test now» per account. */
   let tested = $state<Record<string, ProbeLike | 'busy' | null>>({});
   let step = $state<'edit' | 'preview' | 'result'>('edit');
   let plan = $state<McpPlanStep[]>([]);
@@ -61,7 +61,7 @@
   let err = $state<string | null>(null);
   let result = $state<McpApplyResult | null>(null);
   let check = $state<Record<string, boolean>>({});
-  /** Quitar / Igualar: incluir también las copias del ámbito local (Claude) que seguirían activas en su carpeta. */
+  /** Remove / Match: also include the local-scope copies (Claude) that would stay active in their folder. */
   let includeLocal = $state(false);
 
   const errors = $derived(mode.kind === 'add' ? validateForm(form, targets) : targets.length ? [] : ['targets' as const]);
@@ -130,7 +130,7 @@
     }
   }
 
-  /** Letra de la versión con la que se trabaja (null si la fila no tiene versiones). */
+  /** Letter of the version being worked on (null if the row has no versions). */
   const letter = $derived(mode.kind === 'add' ? null : ((mode.row as Partial<McpVariant>).letter || null));
   const title = $derived(
     mode.kind === 'add' ? t('settings.mcp.edit.titleAdd')
@@ -138,13 +138,13 @@
       : mode.replace ? t('mcp.view.ed.titleEqualize', { name: mode.row.name, l: letter ?? 'A' })
       : letter ? t('mcp.view.ed.titleCopyV', { name: mode.row.name, l: letter }) : t('settings.mcp.edit.titleCopy', { name: mode.row.name }),
   );
-  /** Vista previa fiel: una entrada por cuenta (también las que no cambian, en Igualar). */
+  /** Faithful preview: one entry per account (also the ones that do not change, in Match). */
   const entries = $derived.by(() => {
     const c = change();
     return c ? previewEntries(c, plan, accounts, rows, mode.kind === 'add' ? undefined : mode.row) : [];
   });
   const scopeName = (s: string | null) => (s ? tk(`settings.mcp.servers.scope.${s}`) : '');
-  /** Lo que seguirá activo tras el cambio (copias local / proyecto) y las del ámbito local que se pueden incluir. */
+  /** What will stay active after the change (local / project copies) and the local-scope ones that can be included. */
   const lingers = $derived.by(() => { const c = change(); return c && mode.kind !== 'add' ? lingering(c, accounts, rows, mode.row, includeLocal) : []; });
   const localAvail = $derived.by(() => { const c = change(); return c && mode.kind !== 'add' ? lingering({ ...c, includeLocal: false } as McpChange, accounts, rows, mode.row, false).filter((l) => l.removable) : []; });
   const lingerText = (l: Linger) => { const a = accById(l.accountId); return t(l.letter ? 'mcp.view.lg.staysV' : 'mcp.view.lg.stays', { account: a ? colName(a) : l.accountId, l: l.letter ?? '', path: winPath(l.path), scope: scopeName(l.scope) }); };
@@ -152,14 +152,14 @@
     includeLocal = !includeLocal;
     if (step === 'preview') await preview();
   }
-  /** Igualar / Aplicar a: de qué cuenta sale el valor de cada secreto (nunca se ve aquí). */
+  /** Match / Apply to: which account each secret's value comes from (never shown here). */
   const secretSrc = $derived.by(() => {
     if (mode.kind !== 'copy') return null;
     const src = rowSource(mode.row, accounts);
     const a = src ? accById(src.accountId) : undefined;
     return src && a ? { account: colName(a), keys: [...src.def.envKeys, ...src.def.headerKeys] } : null;
   });
-  /** Vista previa agrupada: el cambio una vez y, debajo, las cuentas (fichero y comando plegado) a las que se aplica. */
+  /** Grouped preview: the change once and, below it, the accounts (file and folded command) it applies to. */
   const groups = $derived.by(() => {
     const out: { kind: PreviewEntry['kind']; text: string; json: string | null; entries: PreviewEntry[] }[] = [];
     for (const e of entries) {
@@ -171,7 +171,7 @@
     }
     return out;
   });
-  /** El aviso «parece un hueco del README» se va en cuanto el campo tiene un valor real. */
+  /** The «looks like a README placeholder» warning goes away as soon as the field has a real value. */
   const stillWarn = (w: PasteResult['warnings'][number]) => w.kind !== 'placeholder'
     || form.env.some((e) => e.key.trim() === w.detail && isReadmePlaceholder(e.value))
     || form.headers.some((h) => h.key.trim() === w.detail && isReadmePlaceholder(h.value.replace(/^Bearer\s+/i, '')))
@@ -188,7 +188,7 @@
     }
   }
   const failedIds = $derived(result ? result.steps.filter((r) => r.status === 'failed').map((r) => r.accountId) : []);
-  /** «Reintentar»: vuelve a aplicar solo en las cuentas que fallaron y junta el resultado. */
+  /** «Retry»: applies again only on the accounts that failed and merges the result. */
   async function retry() {
     const c = change();
     if (!c || !result) return;
@@ -210,7 +210,7 @@
   const fileOf = (id: string) => plan.find((p) => p.accountId === id)?.file ?? '';
   const fieldErr = (k: McpFormError) => shown.includes(k);
 
-  /** Mensajes conocidos de Rust (bloqueos, notas, salida de la CLI) -> frase traducida. El texto crudo va en «Ver detalle». */
+  /** Known Rust messages (blocks, notes, CLI output) -> translated sentence. The raw text goes in «Show details». */
   function known(msg: string | null | undefined): string | null {
     const m = msg ?? '';
     if (!m) return null;
@@ -231,7 +231,7 @@
     return null;
   }
   const scopeOf = (id: string) => (mode.kind === 'add' && form.scope !== 'user' ? form.scope : accById(id)?.provider === 'opencode' ? 'global' : 'user');
-  /** Frase del resultado de un paso, traducida (la salida cruda de la CLI va en «Ver detalle»). */
+  /** Sentence for a step's result, translated (the raw CLI output goes in «Show details»). */
   function resultText(r: McpApplyResult['steps'][number]): string {
     const act = plan.find((p) => p.accountId === r.accountId)?.action ?? 'add';
     if (r.status === 'ok') return tk(`settings.mcp.edit.done.${act === 'skip' ? 'add' : act}`, { scope: tk(`settings.mcp.servers.scopeShort.${scopeOf(r.accountId)}`) });
@@ -253,7 +253,7 @@
   }
 </script>
 
-<!-- Columna flex: cabecera, cuerpo con scroll y pie (último hijo: nunca tapa campos). -->
+<!-- Flex column: header, scrolling body and footer (last child: never covers fields). -->
 {#snippet cmdLine(l: string)}
   {@const f = formatPlanLine(l)}
   <pre class="cmdl">{#each f.head.split(' ') as w, i (i)}{#if i}{' '}{/if}<span class="w">{w}</span>{/each}{#if f.json}<span class="json">{f.json}</span>{/if}{f.tail}</pre>
@@ -278,7 +278,7 @@
       {@const d = mode.row.def}
       <p class="src"><code>{d.url ?? [d.command, ...d.args].join(' ')}</code>{#if d.envKeys.length || d.headerKeys.length}<code>{[...d.envKeys, ...d.headerKeys].map((k) => `${k}=•••`).join(' ')}</code>{/if}</p>
     {/if}
-    <!-- Cuentas destino lo primero: se ven sin desplazar. -->
+    <!-- Target accounts first: visible without scrolling. -->
     <div class="targets">
       <span class="lbl">{mode.kind === 'remove' ? t('settings.mcp.edit.targetsRemove') : t('settings.mcp.edit.targets')}</span>
       <div class="tl">
@@ -288,7 +288,7 @@
       </div>
       {#if fieldErr('targets')}<small class="bad">{t('settings.mcp.edit.err.targets')}</small>{/if}
       {#if mode.kind === 'add'}
-        <!-- Aparte de la rejilla de cuentas: es una opción del cambio, no una cuenta más. -->
+        <!-- Apart from the accounts grid: it is an option of the change, not one more account. -->
         <div class="repl"><label class="tg"><input type="checkbox" bind:checked={replace} /><span>{t('settings.mcp.edit.replace')}</span></label></div>
       {/if}
       {#if mode.kind === 'copy'}<p class="note">{t('settings.mcp.edit.copyNote')}</p>{/if}
@@ -433,8 +433,8 @@
       {#each result.steps as r (r.accountId)}
         <li class="k-{r.status}">
           <div class="ph"><b>{accName(r.accountId)}</b>
-            <!-- Un solo estado principal (hecho / falló; «hecho» que luego no aparece en la lista cuenta como fallo) y,
-                 debajo, uno de prueba. -->
+            <!-- A single main status (done / failed; a «done» that then does not appear in the list counts as a failure) and,
+                 below it, a test one. -->
             {#if r.status === 'ok' && check[r.accountId] === false}
               <span class="act blocked" title={t('settings.mcp.edit.checkBad')}>{t('settings.mcp.edit.checkBad')}</span>
             {:else}
@@ -470,7 +470,7 @@
     {#if step !== 'edit' && (lingers.length || (step === 'preview' && localAvail.length))}
       <div class="linger" role="status">
         {#if lingers.length}
-          <!-- El detalle va en la tarjeta de cada cuenta; aquí solo el resumen (sin repetir la frase). -->
+          <!-- The detail goes in each account's card; here only the summary (without repeating the sentence). -->
           <p class="warn"><b>{t('mcp.view.lg.partial')}</b> {tn('mcp.view.lg.partialN', new Set(lingers.map((l) => l.accountId)).size)}</p>
         {/if}
         {#if step === 'preview' && localAvail.length}
@@ -553,8 +553,8 @@
   .act { white-space: nowrap; font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border-strong); color: var(--muted); }
   .act.add, .act.replace { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
   .act.remove, .act.blocked { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
-  /* Comandos: siempre con salto de línea, sin scroll horizontal. Cada palabra va entera si cabe (no se parte en los
-     guiones); si no cabe en la línea, se parte donde haga falta. El JSON va formateado. */
+  /* Commands: always wrapping, no horizontal scroll. Each word stays whole if it fits (not broken at
+     hyphens); if it does not fit on the line, it breaks wherever needed. The JSON is formatted. */
   pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 'Cascadia Mono', Consolas, monospace; color: var(--text); user-select: text; }
   .cmdl { padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
   .cmdl .w { display: inline-block; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; vertical-align: top; }

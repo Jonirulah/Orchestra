@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Cajón lateral con el consumo de la sesión de Claude de un panel: reparto por categoría, contexto en el tiempo con
-  // compactaciones y cachés rotas, top 10, base fija y principal frente a subagentes. Se lee el .jsonl al abrir.
+  // Side drawer with the usage of a pane's Claude session: breakdown by category, context over time with
+  // compactions and broken caches, top 10, fixed base and main thread versus subagents. The .jsonl is read on open.
   import { tick } from 'svelte';
   import { fly } from 'svelte/transition';
   import { app } from '../lib/store.svelte.ts';
@@ -25,7 +25,7 @@
   let panel = $state<HTMLElement>();
 
   const paneId = $derived(app.consumoPane);
-  /** Abierto por ruta (prueba de un consejo de la vista global) en vez de por panel. */
+  /** Opened by path (evidence of an advice in the global view) instead of by pane. */
   const byPath = $derived(app.consumoPane ? null : app.consumoPath);
   const openKey = $derived(paneId ?? byPath);
   const agent = $derived(paneId ? app.agentOf(paneId) : undefined);
@@ -70,13 +70,13 @@
   const lang = $derived(langOf(getLocale()));
   const fmtTok = (n: number) => fmtTok0(n, lang);
   const fmtUnit = (n: number, u: Unit) => fmtUnit0(n, u, lang);
-  /** Nombre de una parte de la base fija: traducido si es una clave conocida (skill_listing, user…), si no tal cual. */
+  /** Name of a part of the fixed base: translated if it is a known key (skill_listing, user…), otherwise as is. */
   function baseLabel(k: string): string {
     const id = k === 'system+tools' ? 'systemTools' : k.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
     const v = tk(`consumo.base.${id}`);
     return v === `consumo.base.${id}` ? k : v;
   }
-  /** Título: proyecto · fecha de la sesión (y el título del panel, si lo hay). */
+  /** Title: project · session date (and the pane title, if any). */
   const heading = $derived.by(() => {
     if (!model || !report) return agent?.title ?? agent?.name ?? '';
     const d = new Date(model.firstTs * 1000).toLocaleString(lang === 'es' ? 'es-ES' : 'en-US', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -84,7 +84,7 @@
     return t('consumo.session.of', { project: p === '~' ? t('consumo.homeLabel') : p, date: d });
   });
   const usdTotal = $derived(report ? sessionModel(report, 'usd', provider).total : 0);
-  /** Un solo denominador: hilo principal + cada tipo de subagente suman el 100 % de la sesión. */
+  /** A single denominator: main thread + each subagent type add up to 100 % of the session. */
   const splitRows = $derived(model ? [
     { key: 'main', eq: unit === 'eq' ? model.mainCost : 0, usd: unit === 'usd' ? model.mainCost : 0, requests: 1, pct: model.mainPct },
     ...model.subTypes,

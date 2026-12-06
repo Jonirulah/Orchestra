@@ -8,7 +8,7 @@ import { FILES, bumpContents, currentVersion } from './bump-version.mjs';
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const real = () => Object.fromEntries(FILES.map((f) => [f, readFileSync(join(ROOT, f), 'utf8')]));
 
-test('bumpContents sobre los archivos reales: cambia solo la versión de Orchestra en cada sitio', () => {
+test('bumpContents on the real files: changes only the Orchestra version in each place', () => {
   const before = real();
   const oldV = currentVersion(before['package.json']);
   const after = bumpContents(before, oldV, '9.8.7');
@@ -27,22 +27,22 @@ test('bumpContents sobre los archivos reales: cambia solo la versión de Orchest
     assert.ok(!after[r].includes(`Orchestra_${oldV}_x64-setup.exe`));
     assert.match(after[r], /^Orchestra 9\.8\.7 \(/m);
   }
-  // Nada más cambia: mismas líneas salvo las de la versión.
+  // Nothing else changes: same lines except the version ones.
   for (const f of FILES) {
     const a = before[f].split('\n'), b = after[f].split('\n');
     assert.equal(a.length, b.length, f);
     const changed = a.filter((l, i) => l !== b[i]);
-    assert.ok(changed.length >= 1 && changed.length <= 4, `${f}: ${changed.length} líneas cambiadas`);
-    for (const l of changed) assert.ok(l.includes(oldV), `${f}: cambió una línea sin la versión: ${l}`);
+    assert.ok(changed.length >= 1 && changed.length <= 4, `${f}: ${changed.length} lines changed`);
+    for (const l of changed) assert.ok(l.includes(oldV), `${f}: changed a line without the version: ${l}`);
   }
 });
 
-test('bumpContents falla si un patrón no está (no deja la versión a medias)', () => {
+test('bumpContents fails if a pattern is missing (never leaves a half-bumped version)', () => {
   const c = real();
   const oldV = currentVersion(c['package.json']);
-  assert.throws(() => bumpContents({ ...c, 'src/lib/settings.ts': '// sin versión' }, oldV, '9.8.7'), /settings\.ts/);
-  assert.throws(() => bumpContents(c, oldV, oldV), /ya es/);
-  assert.throws(() => bumpContents(c, oldV, 'v1'), /no válida/);
-  const { 'README.md': _, ...sinReadme } = c;
-  assert.throws(() => bumpContents(sinReadme, oldV, '9.8.7'), /falta README\.md/);
+  assert.throws(() => bumpContents({ ...c, 'src/lib/settings.ts': '// no version' }, oldV, '9.8.7'), /settings\.ts/);
+  assert.throws(() => bumpContents(c, oldV, oldV), /already/);
+  assert.throws(() => bumpContents(c, oldV, 'v1'), /invalid version/);
+  const { 'README.md': _, ...withoutReadme } = c;
+  assert.throws(() => bumpContents(withoutReadme, oldV, '9.8.7'), /missing README\.md/);
 });

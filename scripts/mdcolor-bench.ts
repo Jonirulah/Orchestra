@@ -1,5 +1,5 @@
-// Mide el reescritor del markdown (src/lib/mdcolor.ts) con ≥ 10 MB de salida real de Claude repetida, en trozos como los
-// del PTY. Uso: node scripts/mdcolor-bench.ts
+// Benchmarks the markdown rewriter (src/lib/mdcolor.ts) with ≥ 10 MB of real, repeated Claude output, in chunks like the
+// PTY ones. Usage: node scripts/mdcolor-bench.ts
 import { readFileSync } from 'node:fs';
 import { MdColorizer, mdPalette } from '../src/lib/mdcolor.ts';
 import { themeOf } from '../src/lib/themes.ts';
@@ -21,5 +21,5 @@ for (const chunk of [4096, 65536]) {
   }
   runs.sort((a, b) => a - b);
   const ms = runs[3];
-  console.log(`trozos de ${chunk} B: ${(big.length / 1048576).toFixed(1)} MB en ${ms.toFixed(1)} ms (mediana de 7) = ${(big.length / 1048576 / (ms / 1000)).toFixed(0)} MB/s; salida +${(((out - big.length) / big.length) * 100).toFixed(2)} %`);
+  console.log(`${chunk} B chunks: ${(big.length / 1048576).toFixed(1)} MB in ${ms.toFixed(1)} ms (median of 7) = ${(big.length / 1048576 / (ms / 1000)).toFixed(0)} MB/s; output +${(((out - big.length) / big.length) * 100).toFixed(2)} %`);
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Lista NOMBRE = valor de variables de entorno propias (Ajustes → Agentes y cada cuenta). Cada fila dice si no se aplica y por qué.
+  // NAME = value list of custom environment variables (Settings → Agents and each account). Each row says if it is not applied and why.
   import { envIssues } from '../lib/agentenv.ts';
   import type { EnvRow } from '../lib/agentenv.ts';
   import { t, tk } from '../lib/i18n.ts';
@@ -10,7 +10,7 @@
   const copy = () => rows.map((r) => ({ key: r.key, value: r.value }));
   function edit(i: number, field: 'key' | 'value', v: string) {
     const next = copy();
-    // Pegar «NOMBRE=valor» en el nombre lo reparte entre las dos casillas.
+    // Pasting «NAME=value» in the name splits it between the two boxes.
     const eq = field === 'key' ? v.indexOf('=') : -1;
     next[i] = eq >= 0 ? { key: v.slice(0, eq).trim(), value: v.slice(eq + 1) } : { ...next[i], [field]: v };
     onchange(next);

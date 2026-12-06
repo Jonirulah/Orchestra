@@ -8,17 +8,17 @@
   import { folderOrder } from '../lib/hostview.ts';
 
   let h = $state<Host>({ ...app.hostDialog!, tags: [...app.hostDialog!.tags] });
-  /** Carpetas que ya existen (en el orden de la barra), para proponerlas en el campo «Carpeta». */
+  /** Folders that already exist (in the sidebar order), to suggest them in the «Folder» field. */
   const folders = folderOrder(app.hosts, app.settings.hostFolders);
   let tagsText = $state(h.tags.join(', '));
   const exists = $derived(app.hosts.some((x) => x.id === h.id));
   const valid = $derived(h.host.trim().length > 0);
 
-  // ---- acceso (contraseña / clave): la interfaz solo ESCRIBE secretos, jamás los lee ----
+  // ---- access (password / key): the UI only WRITES secrets, never reads them ----
   let keys = $state<be.SshKeyInfo[]>([]);
-  let newSecret = $state('');          // lo que se está tecleando; se envía a la bóveda al guardar
-  let clearSaved = $state(false);      // «Clear saved secret» pulsado: se borra al guardar
-  let usePickedPass = $state(false);   // copiar la passphrase guardada de la clave elegida
+  let newSecret = $state('');          // what is being typed; sent to the vault on save
+  let clearSaved = $state(false);      // «Clear saved secret» pressed: deleted on save
+  let usePickedPass = $state(false);   // copy the saved passphrase of the chosen key
   let busy = $state(false);
   let error = $state('');
   const kind = $derived(h.authMethod === 'password' ? 'password' : 'passphrase');
@@ -31,11 +31,11 @@
   function pickKey(path: string) { h.identityFile = path || undefined; usePickedPass = false; }
   function clearSecret() { clearSaved = true; newSecret = ''; usePickedPass = false; }
 
-  /** Aplica los cambios de secretos en la bóveda y actualiza las banderas. */
+  /** Applies the secret changes in the vault and updates the flags. */
   async function syncSecrets(): Promise<void> {
     const pwKey = hostSecretKey(h.id, 'password');
     const ppKey = hostSecretKey(h.id, 'passphrase');
-    // Un método que ya no se usa no deja secretos huérfanos.
+    // A method that is no longer used leaves no orphan secrets.
     if (h.authMethod !== 'password' && h.hasPassword) { await be.secretDelete(pwKey); h.hasPassword = false; }
     if (h.authMethod !== 'key' && h.hasPassphrase) { await be.secretDelete(ppKey); h.hasPassphrase = false; }
     if (h.authMethod === 'agent') return;

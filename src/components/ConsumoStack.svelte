@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Barra apilada por grupo de categoría + leyenda con % y valor (la leyenda hace de tabla: nada queda solo en el tooltip).
-  // Dos ejes que no se mezclan: el tramo de CONTEXTO (lo que entra, por origen) y el de lo GENERADO (salida y
-  // razonamiento), rotulados sobre la barra; la leyenda va en dos listas en el mismo orden que la barra.
+  // Bar stacked by category group + legend with % and value (the legend works as a table: nothing is left only in the tooltip).
+  // Two axes that do not mix: the CONTEXT segment (what goes in, by origin) and the GENERATED one (output and
+  // reasoning), labelled over the bar; the legend goes in two lists in the same order as the bar.
   import type { ConsumoCatAgg } from '../lib/backend.ts';
   import { groupFill, otherCats, sectionOf, fmtUnit as fmtUnit0, fmtPct, fmtTok as fmtTok0, langOf, type Slice, type Unit, type Section } from '../lib/consumo.ts';
   import { t, tk, getLocale } from '../lib/i18n.ts';

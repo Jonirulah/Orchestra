@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Acción sobre un estado malo de una celda (v7): Aprobar (.mcp.json), Encender / Apagar, Iniciar sesión. Igual que el
-  // resto de cambios: vista previa con el fichero y lo que se escribe exactamente, aplicar, resultado y «Deshacer».
+  // Action on a bad status of a cell (v7): Approve (.mcp.json), Enable / Disable, Sign in. Same as the
+  // other changes: preview with the file and exactly what is written, apply, result and «Undo».
   import { mcpmApply, mcpmPlan } from '../lib/backend.ts';
   import type { McpAccount, McpApplyResult, McpChange, McpDef, McpPlanStep } from '../lib/backend.ts';
   import { winPath } from '../lib/mcpcols.ts';
@@ -12,12 +12,12 @@
     colName: (a: McpAccount) => string;
     toolName: string;
     reload: () => Promise<McpAccount[]>;
-    /** Iniciar sesión: abre un terminal de Orchestra con la cuenta y el comando (`cmd`, el que se enseña). */
+    /** Sign in: opens an Orchestra terminal with the account and the command (`cmd`, the one shown). */
     onlogin: (cmd: string) => void;
     onclose: () => void;
   }
   let { action, colName, toolName, reload, onlogin, onclose }: Props = $props();
-  // El panel se vuelve a montar con cada acción ({#key} en la vista): leer la acción una vez es lo que se quiere.
+  // The panel is remounted with each action ({#key} in the view): reading the action once is what we want.
   // svelte-ignore state_referenced_locally
   const { kind, account: a, def: d } = action;
 
@@ -31,7 +31,7 @@
     kind === 'approve' ? { kind: 'approve', accountId: a.id, name: d.name, projectPath: d.projectPath ?? '' }
       : kind === 'on' || kind === 'off' ? { kind: 'setEnabled', accountId: a.id, name: d.name, scope: d.scope, projectPath: d.projectPath ?? (d.disabledIn[0] ?? null), on: kind === 'on' }
       : null;
-  /** Comando exacto del inicio de sesión de ese MCP con esa herramienta. */
+  /** Exact sign-in command of that MCP with that tool. */
   const loginCmd = a.provider === 'codex' ? `codex mcp login ${d.name}` : a.provider === 'opencode' ? `opencode mcp auth ${d.name}` : 'claude';
   const where = d.projectPath ? winPath(d.projectPath) : '';
 

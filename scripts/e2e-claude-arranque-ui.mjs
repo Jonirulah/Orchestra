@@ -1,13 +1,13 @@
-// HERRAMIENTA (rama claude-arranque): maneja Ajustes → Agentes en una instancia AISLADA de Orchestra (sin paneles) con entrada real
-// por CDP (clics de ratón y teclado) y comprueba lo que se guarda en state.json y en orchestra-settings.json. Saca una captura.
-// La ventana se lleva fuera de las pantallas (x = -4000) para no tapar nada. No lanza Claude.
-// Uso: node scripts/e2e-claude-arranque-ui.mjs <orchestra.exe> <carpeta de trabajo>
+// TOOL (claude-arranque branch): drives Settings → Agents in an ISOLATED Orchestra instance (no panes) with real input
+// over CDP (mouse clicks and keyboard) and checks what is saved in state.json and in orchestra-settings.json. Takes a screenshot.
+// The window is moved off the screens (x = -4000) so it covers nothing. It does not launch Claude.
+// Usage: node scripts/e2e-claude-arranque-ui.mjs <orchestra.exe> <work folder>
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const [exe, work] = process.argv.slice(2);
-if (!exe || !work) { console.error('uso: e2e-claude-arranque-ui.mjs <exe> <workdir>'); process.exit(2); }
+if (!exe || !work) { console.error('usage: e2e-claude-arranque-ui.mjs <exe> <workdir>'); process.exit(2); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
 fs.rmSync(work, { recursive: true, force: true });
@@ -29,7 +29,7 @@ const app = spawn(exe, [], { env, stdio: 'ignore' });
 try {
   let t;
   for (let i = 0; i < 60 && !t; i++) { try { t = (await (await fetch('http://127.0.0.1:9349/json')).json()).find((x) => x.type === 'page'); } catch { await sleep(500); } }
-  if (!t) throw new Error('sin CDP');
+  if (!t) throw new Error('no CDP');
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener('open', r, { once: true }));
   let n = 0; const pend = new Map();
@@ -43,13 +43,13 @@ try {
   await sleep(800);
   const key = async (k, code, vk, modifiers = 0) => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, modifiers }); };
   const center = (sel) => ev('(() => { const e = ' + sel + '; if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()');
-  const click = async (sel) => { const c = await center(sel); if (!c) throw new Error('no está: ' + sel); for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: c[0], y: c[1], button: 'left', clickCount: 1 }); await sleep(300); };
+  const click = async (sel) => { const c = await center(sel); if (!c) throw new Error('not found: ' + sel); for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: c[0], y: c[1], button: 'left', clickCount: 1 }); await sleep(300); };
   await key(',', 'Comma', 188, 2); // Ctrl+,
   await sleep(600);
   await click('[...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Agents"))');
   const sw = (l) => 'document.querySelector(\'button[role=switch][aria-label="' + l + '"]\')';
   const TRUST = 'Don’t ask to trust the folder';
-  check('interruptores apagados al abrir', [await ev(sw(TRUST) + '?.getAttribute("aria-checked")'), await ev(sw('Bypass permissions') + '?.getAttribute("aria-checked")')], ['false', 'false']);
+  check('switches off on open', [await ev(sw(TRUST) + '?.getAttribute("aria-checked")'), await ev(sw('Bypass permissions') + '?.getAttribute("aria-checked")')], ['false', 'false']);
   await click(sw(TRUST));
   await click(sw('Bypass permissions'));
   const inp = 'document.querySelector(\'input.num[aria-label="Subagents at once"]\')';
@@ -59,21 +59,21 @@ try {
   let s = saved();
   check('state.json: claudeTrustFolder', s.claudeTrustFolder, true);
   check('state.json: claudeBypass', s.claudeBypass, true);
-  check('state.json: agentEnv con el tope 7', s.agentEnv, [{ key: 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', value: '7' }]);
-  check('orchestra-settings.json con skipDangerousModePermissionPrompt', flags().skipDangerousModePermissionPrompt, true);
+  check('state.json: agentEnv with the cap 7', s.agentEnv, [{ key: 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', value: '7' }]);
+  check('orchestra-settings.json with skipDangerousModePermissionPrompt', flags().skipDangerousModePermissionPrompt, true);
   await type('abc');
   await sleep(1200);
-  check('«abc»: aviso visible', await ev(inp + '.getAttribute("aria-invalid") + " | " + (document.querySelector("small.bad")?.textContent ?? "")'), 'true | Whole number from 1 to 9999');
-  check('«abc»: no se guarda (sigue 7)', saved().agentEnv, [{ key: 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', value: '7' }]);
+  check('«abc»: warning visible', await ev(inp + '.getAttribute("aria-invalid") + " | " + (document.querySelector("small.bad")?.textContent ?? "")'), 'true | Whole number from 1 to 9999');
+  check('«abc»: not saved (still 7)', saved().agentEnv, [{ key: 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', value: '7' }]);
   const shot = await send('Page.captureScreenshot', { format: 'png' });
-  fs.writeFileSync(P('ajustes-agentes.png'), Buffer.from(shot.result.data, 'base64'));
+  fs.writeFileSync(P('settings-agents.png'), Buffer.from(shot.result.data, 'base64'));
   await type('');
   await click(sw('Bypass permissions'));
   await sleep(1500);
   s = saved();
-  check('vaciar el número quita la fila', s.agentEnv, []);
-  check('bypass apagado otra vez', s.claudeBypass, false);
-  check('orchestra-settings.json sin skipDangerousModePermissionPrompt', flags().skipDangerousModePermissionPrompt, undefined);
+  check('emptying the number removes the row', s.agentEnv, []);
+  check('bypass off again', s.claudeBypass, false);
+  check('orchestra-settings.json without skipDangerousModePermissionPrompt', flags().skipDangerousModePermissionPrompt, undefined);
   ws.close();
 } catch (e) { out.ok = false; out.error = String(e); }
 finally { try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* */ } console.log(JSON.stringify(out, null, 1)); }

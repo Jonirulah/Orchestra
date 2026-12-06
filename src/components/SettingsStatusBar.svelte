@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Tarjeta «Status bar» de Ajustes → General: encender, elegir y ordenar elementos, intervalo y vista previa en vivo.
+  // «Status bar» card of Settings → General: turn on, choose and order items, interval and live preview.
   import { app } from '../lib/store.svelte.ts';
   import { t, tk } from '../lib/i18n.ts';
   import { ITEM_IDS, INTERVAL_LIMITS, RM_INTERVAL_LIMITS, itemsFor, moveFor, toggleFor } from '../lib/statusbar.ts';
@@ -11,8 +11,8 @@
 
   const s = $derived(app.settings);
   const name = (id: ItemId) => tk(`statusbar.item.${id}`);
-  // Primero los elegidos (en su orden), luego los apagados en el orden de siempre.
-  // Con la pestaña activa con lista propia se edita esa; si no, la global.
+  // Chosen ones first (in their order), then the disabled ones in the default order.
+  // If the active tab has its own list, that one is edited; otherwise the global one.
   const own = $derived(Array.isArray(app.active?.statusBarItems));
   const list = $derived(itemsFor(own ? app.active : null, s));
   const ordered = $derived<ItemId[]>([...list, ...ITEM_IDS.filter((i) => !list.includes(i))]);
@@ -21,7 +21,7 @@
   function move(id: ItemId, dir: -1 | 1) {
     setItems(moveFor(app.active, s.statusBarItems, id, dir));
     lastFocus = `${id}:${dir < 0 ? 'up' : 'down'}`;
-    // El botón se vuelve a pintar en otra fila: se devuelve el foco al mismo para seguir con el teclado.
+    // The button is repainted in another row: focus goes back to it so the keyboard can carry on.
     queueMicrotask(() => queueMicrotask(() => (document.querySelector(`[data-sbk="${lastFocus}"]:not(:disabled)`) as HTMLElement | null)?.focus()));
   }
 </script>

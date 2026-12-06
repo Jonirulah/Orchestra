@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Barras finas con la cuenta atrás hasta el reinicio: 5 h (solo si hay dato), 7 d y una fila por cada límite semanal de un
-  // modelo (p. ej. Fable) que traiga la consulta a Anthropic, con el nombre del modelo.
-  // Solo spans: se puede poner dentro de un <button>.
+  // Thin bars with the countdown to reset: 5 h (only if there is data), 7 d and one row for each weekly limit of a
+  // model (e.g. Fable) returned by the Anthropic query, with the model name.
+  // Spans only: it can go inside a <button>.
   import { app } from '../lib/store.svelte.ts';
   import { usageViews } from '../lib/policy.ts';
   import { t } from '../lib/i18n.ts';
@@ -19,7 +19,7 @@
         ].filter((r) => r.v)
       : [],
   );
-  // Si la consulta a Anthropic dice «token caducado» y los datos son viejos, el tooltip lo avisa (las filas no cambian de tamaño).
+  // If the Anthropic query says «token expired» and the data is stale, the tooltip says so (the rows do not change size).
   const stale = $derived(staleTip(app.quota[accountId]?.at, app.usageStatus[accountId], app.nowSec));
   const waiting = $derived(!views && app.capturingUsage && app.hasLiveClaude(accountId));
 </script>
@@ -43,7 +43,7 @@
 {/if}
 
 <style>
-  /* Columnas compartidas (subgrid): las barras empiezan en el mismo sitio aunque la etiqueta de un modelo sea más larga. */
+  /* Shared columns (subgrid): the bars start at the same spot even if a model's label is longer. */
   .usage { display: grid; grid-template-columns: minmax(14px, 44px) minmax(30px, 1fr) 26px 38px; column-gap: 5px; row-gap: 3px; margin-top: 3px; }
   .urow { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
   .urow.stale { opacity: 0.75; }

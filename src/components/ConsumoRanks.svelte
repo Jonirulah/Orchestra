@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Lista ordenada con barra horizontal (una sola serie: un color, sin leyenda; el valor va en la punta).
+  // Sorted list with a horizontal bar (a single series: one color, no legend; the value goes at the tip).
   import { fmtUnit as fmtUnit0, fmtPct, langOf, type Row, type Unit } from '../lib/consumo.ts';
   import { getLocale } from '../lib/i18n.ts';
 
@@ -7,7 +7,7 @@
   const lang = $derived(langOf(getLocale()));
   const fmtUnit = (n: number, u: Unit) => fmtUnit0(n, u, lang);
   const comma = $derived(getLocale() === 'es');
-  // Con `scaleMax` una lista sangrada usa la misma escala que la lista de arriba.
+  // With `scaleMax` an indented list uses the same scale as the list above.
   const max = $derived(scaleMax ?? Math.max(0, ...rows.map((r) => r[unit])));
 </script>
 
@@ -30,7 +30,7 @@
   .ranks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   li { display: grid; gap: 3px; min-width: 0; }
   .hd { display: flex; align-items: baseline; gap: 8px; font-size: 12px; min-width: 0; }
-  /* El nombre no se corta: si no cabe, pasa a la línea siguiente. */
+  /* The name is not cut: if it does not fit, it wraps to the next line. */
   .lb { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
   .vl { color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pc { color: var(--faint); font-variant-numeric: tabular-nums; min-width: 46px; text-align: right; white-space: nowrap; }

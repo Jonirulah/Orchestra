@@ -17,8 +17,8 @@
   import SettingsGit from './SettingsGit.svelte';
 
   const s = $derived(app.settings);
-  // Todas las instaladas en el sistema (Rust) más las de siempre: monoespaciadas arriba, cada una en su tipografía; luego
-  // las demás instaladas, las instaladas con Orchestra abierto (hay que reiniciarlo) y las de siempre sin instalar.
+  // All the fonts installed on the system (Rust) plus the usual ones: monospaced first, each in its own typeface; then
+  // the other installed ones, the ones installed while Orchestra was open (it needs a restart) and the usual ones not installed.
   let systemFonts = $state<InstalledFont[]>([]);
   listFonts().then((f) => { systemFonts = f; }).catch(() => {});
   const groups = $derived(groupFonts(systemFonts, FONT_PRESETS, isFontInstalled, isMonospaced));
@@ -27,21 +27,21 @@
   const fontNeedsRestart = $derived(groups.restart.some((f) => f.toLowerCase() === currentFont.toLowerCase()));
   const fontMissingNow = $derived(!!s.fontFamily && !fontNeedsRestart && !isFontInstalled(currentFont));
 
-  // «Custom…» sale si la fuente no está en la lista; una vez elegida (o escribiendo en ella) se queda aunque el texto
-  // coincida con una fuente de la lista.
+  // «Custom…» shows up if the font is not in the list; once chosen (or while typing in it) it stays even if the text
+  // matches a font in the list.
   let custom = $state(false);
   let customText = $state(app.settings.fontFamily);
   const fontChoice = $derived(custom || !listed.has(s.fontFamily.toLowerCase()) ? 'custom' : s.fontFamily);
   const entries = $derived(allThemes(app.customThemes));
   const builtin = $derived(entries.filter((e) => !e.custom));
   const customEntries = $derived(entries.filter((e) => e.custom));
-  // Si el tema elegido ya no existe, se muestra (y se usa) Orchestra Dark.
+  // If the chosen theme no longer exists, Orchestra Dark is shown (and used).
   const themeId = $derived(hasTheme(s.theme, app.customThemes) ? s.theme : DEFAULT_THEME);
   const th = $derived(resolveTheme(s.theme, app.customThemes));
   const current = $derived(app.customThemes.find((d) => d.id === themeId));
 
-  // ---------- colores del markdown de Claude ----------
-  // Automático = la paleta del tema (mdPalette); el propio lo sustituye. Cambiarlo repinta al momento lo ya escrito.
+  // ---------- Claude markdown colors ----------
+  // Automatic = the theme palette (mdPalette); the custom one replaces it. Changing it repaints what is already written at once.
   const mdAuto = $derived(mdPalette(th));
   const mdEff = $derived(mdPalette(th, s.claudeMdColors));
   const mdOwnAny = $derived(MD_COLOR_KEYS.some((k) => s.claudeMdColors[k]));
@@ -51,7 +51,7 @@
     app.setting('claudeMdColors', { ...s.claudeMdColors, [k]: v });
   }
 
-  // ---------- importar / exportar temas ----------
+  // ---------- import / export themes ----------
   let msg = $state<{ ok: boolean; text: string; details: string[] } | null>(null);
   let pasteOpen = $state(false);
   let pasted = $state('');
@@ -93,7 +93,7 @@
 
   function onPick(e: Event & { currentTarget: HTMLInputElement }) {
     const files = Array.from(e.currentTarget.files ?? []);
-    e.currentTarget.value = ''; // permite volver a elegir el mismo archivo
+    e.currentTarget.value = ''; // allows choosing the same file again
     if (files.length) void importFiles(files);
   }
 
@@ -157,7 +157,7 @@
     app.deleteCustomTheme(current.id);
     msg = { ok: true, text: t('settings.terminal.deleted'), details: [] };
   }
-  // Al cambiar de tema se cancelan el renombrado y la confirmación pendientes.
+  // Changing theme cancels the pending rename and confirmation.
   $effect(() => { void themeId; renaming = false; delArmed = false; });
 
   function pickFont(v: string) {

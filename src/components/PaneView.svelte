@@ -28,12 +28,12 @@
   const acc = $derived(pane.kind === 'agent' ? app.accountById(pane.ref) : undefined);
   const exited = $derived(live?.state === 'exited');
   const ag = $derived(app.agentOf(pane.id));
-  /** Texto del estado del agente (si el estado no tiene clave, se muestra tal cual). */
+  /** Text of the agent status (if the status has no key, it is shown as is). */
   const agStatus = (s: string) => { const r = tk(`agents.status.${s}`); return r.startsWith('agents.status.') ? s : r; };
-  /** Contexto y tokens de la sesión, junto al estado del agente en la cabecera («289k · ↑4.7M ↓1.5M»). */
+  /** Session context and tokens, next to the agent status in the header («289k · ↑4.7M ↓1.5M»). */
   const toks = $derived(ag ? tokSummary(ag.ctxTokens ?? 0, (ag.tokens?.input ?? 0) + (ag.tokens?.cacheCreate ?? 0), ag.tokens?.output ?? 0) : '');
   const bell = $derived(live?.bell && Date.now() - live.bell < 2500);
-  /** SSH que aún no ha escrito nada: está resolviendo, conectando o negociando. Al llegar un aviso o una contraseña ya hay salida. */
+  /** SSH that has not written anything yet: it is resolving, connecting or negotiating. Once a prompt or a password arrives there is output. */
   const connecting = $derived(pane.kind === 'ssh' && live?.state !== 'exited' && !live?.output);
   let clock = $state(Date.now());
   $effect(() => {
@@ -44,11 +44,11 @@
   });
   const slow = $derived(connecting && !!live?.startedAt && clock - live.startedAt > 8000);
 
-  // Insignia de latencia (tiempo de conexión TCP al puerto SSH) y reconexión automática: la lógica está en sshconn.ts.
+  // Latency badge (TCP connect time to the SSH port) and automatic reconnection: the logic lives in sshconn.ts.
   const badge = $derived(app.conn.view(pane));
   const rc = $derived(app.sshState.reconnecting[pane.id]);
   const flashing = $derived(!!app.sshState.flash[pane.id]);
-  // Aspecto de la caída (sshdrop.ts): velo sobre el terminal, punto ámbar/rojo en la cabecera y franja con el motivo.
+  // Look of the drop (sshdrop.ts): veil over the terminal, amber/red dot in the header and a strip with the reason.
   const down = $derived(app.sshState.down[pane.id]);
   const gaveUp = $derived(app.sshState.gaveUp[pane.id]);
   const look = $derived(app.sshLookOf(pane));
@@ -77,7 +77,7 @@
   onMount(() => {
     const isNew = T.ensure(pane);
     T.mount(pane.id, host);
-    // Un panel de Claude que se monta tarde (pestaña sin abrir desde el arranque) revisa antes su --resume: otro panel pudo tomar esa sesión.
+    // A Claude pane mounted late (tab not opened since startup) re-checks its --resume first: another pane may have taken that session.
     if (isNew) requestAnimationFrame(() => requestAnimationFrame(() => void app.prepareLaunch(pane.id).then(() => T.launch($state.snapshot(pane) as Pane))));
     const ro = new ResizeObserver(() => T.fitNow(pane.id));
     ro.observe(host);
@@ -238,8 +238,8 @@
   .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 3px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; position: relative; }
   .pane.focused { border-color: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent); }
   .pane.bell .head { background: var(--accent-soft); }
-  /* Cristal: el panel no pinta (su cabecera y su cuerpo sí, una vez cada uno) y su margen lo cubre una sombra
-     sin desenfoque del color de fondo; esquinas rectas para que esas sombras encajen sin huecos entre paneles. */
+  /* Glass: the pane does not paint (its header and body do, once each) and its margin is covered by a shadow
+     without blur in the background color; square corners so those shadows fit without gaps between panes. */
   :global(html.glass) .pane { background: transparent; border-radius: 0; box-shadow: 0 0 0 3px var(--bg-g); }
   :global(html.glass) .pane.focused { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent), 0 0 0 3px var(--bg-g); }
   :global(html.glass) .head { background: var(--panel-g); }
@@ -255,7 +255,7 @@
   .grow { flex: 1; }
   .agb { font-size: 10.5px; padding: 0 7px; border-radius: 9px; background: var(--raise); color: var(--ok); white-space: nowrap; }
   .agtok { font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-  /* Insignia de latencia: mismo peso visual que .agtok, con un punto del color del nivel. */
+  /* Latency badge: same visual weight as .agtok, with a dot in the level color. */
   .lat { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; cursor: default; }
   .lat .ld { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
   .lat.ok .ld { background: var(--ok); }
@@ -272,13 +272,13 @@
   .dead-bar .rtext small { color: var(--muted); font-size: 11px; }
   .dead-bar .ricon { display: grid; color: var(--warn); flex: none; }
   .dead-bar.gaveup .ricon { color: var(--bad); }
-  /* Barra fina de la cuenta atrás, pegada al borde de arriba de la franja. */
+  /* Thin countdown bar, stuck to the top edge of the strip. */
   .dead-bar .prog { position: absolute; left: 0; top: -1px; height: 2px; background: var(--warn); transition: width 0.25s linear; }
-  /* transform (y no left): la anima el compositor sin recalcular estilo en cada fotograma. 30 % de ancho: -100 %..333 % de sí misma. */
+  /* transform (not left): the compositor animates it without restyling every frame. 30 % width: -100 %..333 % of itself. */
   .dead-bar .prog.indet { width: 30%; animation: orch-indet 1.2s ease-in-out infinite; }
   @keyframes orch-indet { 0% { transform: translateX(-100%); } 100% { transform: translateX(333.4%); } }
   @media (prefers-reduced-motion: reduce) { .dead-bar .prog { transition: none; } .dead-bar .prog.indet { animation: none; transform: none; left: 0; width: 100%; opacity: 0.5; } }
-  /* Velo sobre el terminal congelado: atenúa sin tapar la franja (z 4) y deja seleccionar y copiar. */
+  /* Veil over the frozen terminal: dims without covering the strip (z 4) and still allows selecting and copying. */
   .veil { position: absolute; inset: 0; z-index: 2; pointer-events: none; background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: grayscale(0.7); }
   .state.amber { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 25%, transparent); }
   .state.red { background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 25%, transparent); }
@@ -305,7 +305,7 @@
   .search { position: absolute; top: 6px; right: 14px; z-index: 5; display: flex; align-items: center; gap: 2px; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 8px; padding: 4px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }
   .search input { width: 190px; padding: 3px 7px; }
   .dead-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: rgba(239, 107, 115, 0.12); border-top: 1px solid rgba(239, 107, 115, 0.4); color: #ffc2c6; backdrop-filter: blur(3px); }
-  /* No intercepta el ratón ni el teclado: si ssh pide algo, llega salida y el aviso desaparece. */
+  /* Does not intercept the mouse or the keyboard: if ssh asks for something, output arrives and the notice disappears. */
   .connecting { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; pointer-events: none; color: var(--muted); font-size: 12.5px; text-align: center; padding: 0 24px; }
   .connecting .ctext { color: var(--text); }
   .connecting .cslow { font-size: 11.5px; max-width: 360px; }

@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Vista global de Consumo: capa sobre la zona de paneles (los terminales siguen montados debajo). Al abrir se escanea
-  // con el índice (solo se lee lo que cambió); el botón vuelve a escanear con progreso y se puede cancelar.
-  // Orden: coste del periodo (Δ %) + adónde va + consejos → repartos → bloques caros por origen. Un solo total para todo.
+  // Global Usage view: a layer over the panes area (the terminals stay mounted below). On open it scans
+  // with the index (only what changed is read); the button rescans with progress and can be cancelled.
+  // Order: cost of the period (Δ %) + where it goes + advice → breakdowns → expensive blocks by origin. A single total for everything.
   import { onMount } from 'svelte';
   import { app } from '../lib/store.svelte.ts';
   import * as be from '../lib/backend.ts';
@@ -41,7 +41,7 @@
     scanning = true; err = ''; progress = null;
     try {
       const n = Math.floor(Date.now() / 1000);
-      // El periodo empieza en la medianoche local: así las columnas por día suman el total.
+      // The period starts at local midnight: that way the per-day columns add up to the total.
       const r = await be.consumoScan(period, undefined, (done, total) => (progress = { done, total }), app.adviceOpts(), periodSince(period, n));
       now = n;
       if (r) report = r;
@@ -69,7 +69,7 @@
   const other = (r: Row, f: (r: Row) => string) => (r.key ? f(r) : t('consumo.row.other', { n: r.other ?? 0 }));
   const reqs = (r: Row) => tn('consumo.row.requests', r.requests);
   const model2 = (k: string) => modelName(k);
-  /** «~» solo no dice nada: «~ (carpeta personal)». */
+  /** «~» alone says nothing: «~ (home folder)». */
   const projLabel = (k: string) => { const l = projectLabel(k, home); return l === '~' ? t('consumo.homeLabel') : l; };
   const big = (n: number) => fmtUnit(n, unit, lang);
   const unitName = $derived(unit === 'usd' ? t('consumo.usdNote') : t('consumo.unitShort'));
@@ -124,7 +124,7 @@ ${t('consumo.diag')}: ${t('consumo.indexed', { files: fmtNum(report.files, lang)
     {/if}
     {#if report?.cancelled}<div class="msg warn">{t('consumo.cancelled')}</div>{/if}
     {#if model && model.requests === 0 && !scanning && !err}
-      <!-- Vacío: un mensaje con qué hacer, no un tablero de ceros. -->
+      <!-- Empty: a message with what to do, not a board of zeros. -->
       <div class="emptyst" role="status">
         <Icon name="bars" size={22} />
         <b>{t('consumo.empty')}</b>
@@ -132,7 +132,7 @@ ${t('consumo.diag')}: ${t('consumo.indexed', { files: fmtNum(report.files, lang)
         {#if period !== 30}<button class="btn" onclick={() => setPeriod(30)}>{t('consumo.emptyTry30')}</button>{/if}
       </div>
     {:else if model && !err}
-      <!-- 1. Lo principal: cuánto, adónde va y qué hacer. -->
+      <!-- 1. The main thing: how much, where it goes and what to do. -->
       <div class="hero">
         <div class="card cost">
           <span class="kl">{t('consumo.kpi.cost')}</span>
@@ -176,7 +176,7 @@ ${t('consumo.diag')}: ${t('consumo.indexed', { files: fmtNum(report.files, lang)
         {/if}
       </div>
 
-      <!-- 2. Repartos (todos sobre el mismo total). -->
+      <!-- 2. Breakdowns (all over the same total). -->
       <div class="cards">
         <div class="card full">
           <h3>{period === 1 ? t('consumo.sec.hourly') : t('consumo.sec.daily')} <small>{unitName}</small></h3>
@@ -223,19 +223,19 @@ ${t('consumo.diag')}: ${t('consumo.indexed', { files: fmtNum(report.files, lang)
           </div>
         </div>
       </div>
-      <!-- 3. Lo más caro, agrupado por origen y con % del total; cada origen se despliega con sus bloques. -->
+      <!-- 3. The most expensive, grouped by origin and with % of the total; each origin expands with its blocks. -->
       <div class="card">
         <h3>{t('consumo.sec.topGrouped')} <small>{t('consumo.sec.topGroupedHint')}</small></h3>
         <ConsumoTopGroups rows={model.top} origins={report?.origins} {unit} total={model.total} {home} limit={10} />
       </div>
-      <!-- Diagnóstico del escaneo (ficheros, ms): fuera de la vista, en el tooltip del botón «Escanear». -->
+      <!-- Scan diagnostics (files, ms): out of the view, in the tooltip of the «Scan» button. -->
     {/if}
   </div>
 </section>
 {#if reportOpen}<ConsumoReport days={period} onclose={() => (reportOpen = false)} />{/if}
 
 <style>
-  /* Texto de Consumo con contraste ≥ 4,5:1 sobre panel, fondo y tooltips (el --faint global da 2,4:1). */
+  /* Usage text with contrast ≥ 4.5:1 over panel, background and tooltips (the global --faint gives 2.4:1). */
   .cv { --muted: #9aa1ab; --faint: #858d98; position: absolute; inset: 0; z-index: 20; background: var(--bg); display: flex; flex-direction: column; min-height: 0; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
   .ttl { display: flex; align-items: baseline; gap: 10px; color: var(--info); min-width: 0; flex-wrap: wrap; }
@@ -289,7 +289,7 @@ ${t('consumo.diag')}: ${t('consumo.indexed', { files: fmtNum(report.files, lang)
   .raw { font-size: 11px; color: var(--muted); max-width: 100%; }
   .raw summary { cursor: pointer; }
   .raw code { display: block; margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
-  /* Por el ancho de la propia vista (con el cajón abierto la vista se estrecha aunque la ventana no). */
+  /* Based on the width of the view itself (with the drawer open the view narrows even if the window does not). */
   .body { container-type: inline-size; }
   @container (max-width: 1150px) { .hero { grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); } .hero .advice { grid-column: 1 / -1; } }
   @container (max-width: 1000px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

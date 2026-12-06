@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Consejos del motor (consumo/consejos.rs): gravedad, ahorro estimado, por qué, qué hacer y la prueba (abre la sesión).
-  // «Ocultar» quita ese caso al momento y para siempre (se guarda en el estado de Orchestra).
+  // Advice from the engine (consumo/consejos.rs): severity, estimated saving, why, what to do and the evidence (opens the session).
+  // «Hide» removes that case at once and for good (saved in Orchestra's state).
   import type { ConsumoAdvice } from '../lib/backend.ts';
   import { app } from '../lib/store.svelte.ts';
   import { t, tk, getLocale } from '../lib/i18n.ts';
@@ -11,15 +11,15 @@
   let all = $state(false);
   let open = $state<string | null>(null);
   const loc = $derived(getLocale());
-  // C11: en el orden de la unidad de la pantalla (eq o USD).
+  // C11: in the screen unit's order (eq or USD).
   const list = $derived(sortAdvice(visibleAdvice(advice, app.consumoDismissed), unit));
   const shown = $derived(all ? list : list.slice(0, limit));
   const pct = (p: number) => fmtPct(p, loc === 'es');
   const label = (s: string, session?: string) => shortPath(s, projectKey || projectKeyOf(session), '', home);
   const lang = $derived(langOf(loc));
-  /** Fila de «Bloques más caros» del origen (si la tiene). */
+  /** «Most expensive blocks» row of the origin (if it has one). */
   const hasRow = (a: ConsumoAdvice) => /^(read|bash|image|reminder)\|/.test(a.origin ?? '');
-  /** Nombre del origen o la partida que cita el consejo, en el idioma de la interfaz. */
+  /** Name of the origin or the item the advice cites, in the UI language. */
   function originName(a: ConsumoAdvice): string {
     const o = a.origin ?? '';
     if (o.startsWith('cat:')) return o.slice(4).split(',').map((c) => tk(`consumo.cat.${c}`)).join(' + ');
@@ -34,9 +34,9 @@
     if (!o) return t('consumo.advice.wholeTotal');
     return a.originLabel ?? o;
   }
-  /** Cifra en la unidad de la pantalla, con «eq» si es eq. */
+  /** Figure in the screen unit, with «eq» if it is eq. */
   const amt = (usd: number, eq: number) => unit === 'usd' ? fmtUsd(usd, lang) : `${fmtTok(eq, lang)} eq`;
-  /** C11: «de 2,8 M → ~0,9 M en «cargo test» (total 53,6 M del periodo), suponiendo salidas recortadas a 3 k». */
+  /** C11: «from 2.8 M → ~0.9 M in «cargo test» (total 53.6 M for the period), assuming outputs trimmed to 3 k». */
   const basis = (a: ConsumoAdvice) => {
     const before = unit === 'usd' ? (a.originUsd ?? 0) : (a.originEq ?? 0);
     const after = unit === 'usd' ? (a.afterUsd ?? before - a.saveUsd) : (a.afterEq ?? before - a.saveEq);
@@ -49,7 +49,7 @@
       assume: adviceAssume(a),
     }).replace(/, $/, '');
   };
-  /** Ahorro de todos sin doble conteo (Rust `total_saving`); solo si la lista es la misma que la que lo calculó. */
+  /** Saving of all of them without double counting (Rust `total_saving`); only if the list is the same one that computed it. */
   const totalAll = $derived.by(() => {
     if (!total || !advice?.length || list.length !== advice.length) return null;
     const v = unit === 'usd' ? total[0] : total[1];
@@ -82,7 +82,7 @@
           <button type="button" class="btn ghost sm" title={t('consumo.advice.dismissTitle')} onclick={() => app.dismissAdvice(a.id)}>{t('consumo.advice.dismiss')}</button>
         </div>
         {#if open !== a.id}
-          <!-- «Qué hacer» siempre a la vista, en una línea; entero al desplegar (y en el tooltip). -->
+          <!-- «What to do» always visible, on one line; whole when expanded (and in the tooltip). -->
           <div class="do"><b>{t('consumo.advice.action')}:</b> {adviceText(a, 'action')}</div>
           {#if a.severity !== 'info' && a.totalEq}
             <div class="bas">{basis(a)}{#if hasRow(a)} · <button type="button" class="lnk" onclick={() => goRow(a)}>{t('consumo.advice.goRow')}</button>{/if}</div>
@@ -145,7 +145,7 @@
   .save { flex: none; font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
   .save small { color: var(--faint); font-size: 10px; }
   .btn.sm { font-size: 11px; padding: 1px 7px; flex: none; }
-  /* «Qué hacer» entero, siempre (pasa de línea; nunca «…»). */
+  /* «What to do» whole, always (wraps; never «…»). */
   .do { margin: 3px 0 0 0; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; min-width: 0; line-height: 1.4; }
   .bas { margin: 2px 0 0 0; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .do b { color: var(--text); font-weight: 600; }
@@ -154,8 +154,8 @@
   .det b { color: var(--text); font-weight: 600; }
   .evh { font-size: 10.5px; color: var(--faint); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 2px; }
   .ev { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
-  /* La ruta entera, sin cortar el nombre: si no cabe, la meta pasa debajo. */
-  /* Prueba | cifras | «Abrir esta sesión»: el enlace siempre en la misma columna, a la derecha. */
+  /* The whole path, without cutting the name: if it does not fit, the meta goes below. */
+  /* Evidence | figures | «Open this session»: the link always in the same column, on the right. */
   .ev li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: 2px 10px; min-width: 0; }
   .ev code { font-size: 11px; color: var(--text); overflow-wrap: anywhere; min-width: 0; flex: 0 1 auto; }
   .meta { font-size: 11px; color: var(--faint); flex: none; font-variant-numeric: tabular-nums; }

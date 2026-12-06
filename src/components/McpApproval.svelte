@@ -2,7 +2,7 @@
   import { app } from '../lib/store.svelte.ts';
   import { t } from '../lib/i18n.ts';
 
-  // El más antiguo primero. Sin botón de cerrar ni Escape que apruebe: Escape y clic fuera DENIEGAN.
+  // Oldest first. No close button and no Escape that approves: Escape and clicking outside DENY.
   const r = $derived(app.mcpApprovals[0]);
   const more = $derived(app.mcpApprovals.length - 1);
 

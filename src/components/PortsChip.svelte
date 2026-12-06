@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Chip «⇄ 2» en la cabecera de un panel SSH de un host guardado: abre la lista de reenvíos de ese host (remoto → local,
-  // estado, abrir, copiar URL, guardar en el host, parar) y «Reenviar un puerto…».
+  // «⇄ 2» chip in the header of an SSH pane of a saved host: opens the list of forwards of that host (remote → local,
+  // status, open, copy URL, save to the host, stop) and «Forward a port…».
   import { app } from '../lib/store.svelte.ts';
   import { forwards } from '../lib/forwards.svelte.ts';
   import { hostOfPane } from '../lib/remotemetrics.ts';
@@ -46,7 +46,7 @@
           {@const saved = forwards.isSaved(s)}
           <div class="row" data-testid="port-row">
             <span class="dot {look}" title={s.error ?? ''}></span>
-            <span class="map"><b>{s.remotePort}</b><i>→</i><span class="loc">localhost:{s.localPort || '…'}</span><!-- i18n-ignore: dirección --></span>
+            <span class="map"><b>{s.remotePort}</b><i>→</i><span class="loc">localhost:{s.localPort || '…'}</span><!-- i18n-ignore: address --></span>
             <span class="st {look}" title={s.error ?? ''}>{stateText(s)}</span>
             <span class="acts">
               <button class="ib" title={t('ports.list.open')} aria-label={t('ports.list.open')} disabled={look === 'bad'} onclick={() => forwards.open(s)}><Icon name="external" size={13} /></button>

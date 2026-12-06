@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Panel flotante con el histórico de la última hora (CPU, RAM + swap, red, disco) encima de la barra de estado.
-  // Fuente: el equipo local o, con un panel SSH enfocado que tiene métricas remotas, el servidor. Se refresca cada 5 s
-  // mientras está abierto. Se cierra con Esc, clic fuera o el botón que lo abrió. SVG a mano, sin librerías.
+  // Floating panel with the last-hour history (CPU, RAM + swap, network, disk) above the status bar.
+  // Source: the local machine or, with a focused SSH pane that has remote metrics, the server. Refreshes every 5 s
+  // while open. Closes with Esc, a click outside or the button that opened it. Hand-made SVG, no libraries.
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { t } from '../lib/i18n.ts';
@@ -24,7 +24,7 @@
   let panel = $state<HTMLElement>();
   let hoverT = $state<number | null>(null);
 
-  // ---- datos: al abrir y cada REFRESH_MS; una respuesta vieja (de otra fuente) se descarta ----
+  // ---- data: on open and every REFRESH_MS; a stale response (from another source) is discarded ----
   const srcKey = $derived(src.kind === 'remote' ? `r:${src.key}` : 'local');
   $effect(() => {
     const key = srcKey;
@@ -46,7 +46,7 @@
     return () => { alive = false; clearInterval(iv); };
   });
 
-  // ---- posición: encima de la barra, alineado con el botón, sin salirse de la ventana ----
+  // ---- position: above the bar, aligned with the button, without leaving the window ----
   let pos = $state({ left: 8, bottom: 32 });
   function place() {
     if (!anchor) return;
@@ -73,7 +73,7 @@
     };
   });
 
-  // ---- escalas y series ----
+  // ---- scales and series ----
   const dom = $derived(timeDomain(pts));
   const view = $derived(pts.filter((p) => p.t >= dom.t0));
   const gap = $derived(gapOf(stepOf(view)));
@@ -115,7 +115,7 @@
     paths: c.series.map((s) => ({ ...s, st: stats(s.vals), ...seriesPaths(segments(view, (i) => s.vals[i], gap), box(c.yMax)) })),
   })));
 
-  // ---- cursor: un solo instante para todas las gráficas ----
+  // ---- cursor: a single instant for all the charts ----
   const hi = $derived(hoverT === null ? -1 : nearestIndex(view, hoverT));
   const hp = $derived(hi >= 0 ? view[hi] : null);
   const hx = $derived(hp ? xOf(hp.t, box(1)) : 0);
@@ -123,7 +123,7 @@
     const r = (e.currentTarget as SVGElement).getBoundingClientRect();
     hoverT = tAtX(e.clientX - r.left, box(1));
   }
-  /** Valor que enseña la cabecera de una serie: el del cursor o el último. */
+  /** Value shown in a series header: the cursor's or the latest. */
   const shown = (s: { vals: (number | null)[]; st: { cur: number } | null }): number | null => (hi >= 0 ? s.vals[hi] : (s.st?.cur ?? null));
   const ramGB = $derived.by(() => {
     const p = hp ?? view[view.length - 1];

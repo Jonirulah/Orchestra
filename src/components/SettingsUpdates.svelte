@@ -1,12 +1,12 @@
 <script lang="ts">
-  // Ajustes → General: actualizaciones (lógica en updater.svelte.ts).
+  // Settings → General: updates (logic in updater.svelte.ts).
   import { app } from '../lib/store.svelte.ts';
   import { updater } from '../lib/updater.svelte.ts';
   import { t, tk } from '../lib/i18n.ts';
   import Toggle from './Toggle.svelte';
 
   const u = updater;
-  // El resultado solo se enseña tras pulsar «Buscar ahora» (el automático avisa con el chip).
+  // The result is only shown after pressing «Check now» (the automatic check notifies with the chip).
   let asked = $state(false);
   function checkNow() { asked = true; void u.check(true); }
 </script>
