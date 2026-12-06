@@ -3,6 +3,18 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- **Antigravity CLI (`agy`) accounts**: a fourth provider next to Claude, Codex and opencode. A new account is a folder
+  `~\.antigravity-<name>`; its terminals start `agy` with that folder as `USERPROFILE` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so
+  each account keeps its own sign-in in a file inside its folder (only around the `agy` call: the shell keeps your real profile).
+  "Use my existing sign-in" makes a default account on `~/.gemini` that sets nothing. The sidebar and Settings → Accounts show the
+  sign-in state and quota bars per model group (5 h and weekly, used share and time to reset) from `agy usage --json`, at most once
+  a minute per account in the background, when an `agy` pane exits, and on *Check sign-in*. Running `agy` panes count as agents.
+- Known limits: commands that the agent runs from an `agy` account also see the account folder as their `USERPROFILE`; and `agy`
+  keeps one shared file in `%APPDATA%\antigravity\credential-user-scope` for all accounts, which Orchestra leaves alone.
+
 ## [0.4.8] - 2026-11-24
 
 ### Fixed

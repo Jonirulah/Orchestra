@@ -74,6 +74,10 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
 - Cuentas para los tres agentes. Claude: un `CLAUDE_CONFIG_DIR` por suscripción (historial, agentes, skills y plugins se comparten
   con enlaces de carpeta). Codex: un `CODEX_HOME` cada una (dos funcionan a la vez). opencode: una carpeta de datos cada una. Las
   cuentas de la barra lateral se pueden **filtrar, agrupar por proveedor y ordenar**.
+- *Sin publicar:* cuentas de **Antigravity CLI (`agy`)**: una carpeta `~\.antigravity-<nombre>` cada una (la sesión es un fichero
+  dentro), o tu sesión de siempre en `~/.gemini`; barras de cuota por grupo de modelos (5 h y semanal) con `agy usage`. Límites: las
+  órdenes que lance el agente también ven la carpeta de la cuenta como su `USERPROFILE`, y
+  `%APPDATA%\antigravity\credential-user-scope` lo comparten todas las cuentas.
 - Elige o cambia la cuenta por terminal; al cambiar, se relanza la conversación del panel con la otra cuenta.
 - Las conversaciones de Claude **se retoman tras reiniciar** (`claude --resume <id>`).
 - **Barras de uso** (ventanas de 5 horas y 7 días, tiempo hasta el reinicio) tomadas de la línea de estado de Claude Code, y una

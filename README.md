@@ -72,6 +72,9 @@ xterm.js: an executable of about 15 MB, no Electron.
 - Accounts for the three agents. Claude: one `CLAUDE_CONFIG_DIR` per subscription (history, agents, skills and plugins are shared via
   folder links). Codex: one `CODEX_HOME` each (two run side by side). opencode: one data folder each. Sidebar accounts can be
   **filtered, grouped by provider and sorted**.
+- *Unreleased:* **Antigravity CLI (`agy`)** accounts: one folder `~\.antigravity-<name>` each (its sign-in is a file inside), or
+  your existing `~/.gemini` sign-in; quota bars per model group (5 h and weekly) from `agy usage`. Limits: commands the agent runs
+  also see the account folder as their `USERPROFILE`, and `%APPDATA%\antigravity\credential-user-scope` is shared by all accounts.
 - Pick or change the account per terminal; switching relaunches the pane's conversation with the other account.
 - Claude conversations **resume after a restart** (`claude --resume <id>`).
 - **Usage bars** (5-hour and 7-day windows, time to reset) captured from Claude Code's status line, and an optional, **opt-in**

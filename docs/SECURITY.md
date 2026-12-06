@@ -162,6 +162,22 @@ so the sign-in is a file inside the account folder instead of an entry in the sh
 Environment variables are set **per pane** (the PTY spec), never on the Orchestra process. Choosing "use my existing folder" creates a
 *default* account that sets no folder variable at all.
 
+### Antigravity (`agy`) accounts (unreleased)
+
+`agy` only looks at `USERPROFILE`, so an account is a folder `~\.antigravity-<name>` that `agy` sees as its user folder, plus
+`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so the sign-in is a file inside that folder instead of an entry in the Windows credential store.
+These two variables are set by the pane's PowerShell command **only around the `agy` call** (and restored after it), so the shell
+keeps your real profile; the pane itself gets `HOME` (your real user folder) and `ORCHESTRA_ACCOUNT`. The "default" Antigravity
+account (`~/.gemini`, credential store) sets none of them. Orchestra only creates the new folder (same direct-child / prefix checks as
+above, nothing else inside it) and never opens the token file, the credential store or `%APPDATA%\antigravity`.
+
+Status and quota come from one command, `agy usage --json`, run with that account's environment: at start-up, then at most once per
+minute per account in the background (your *usage refresh* interval), when an `agy` pane of that account exits, and when you press
+*Check sign-in* or refresh. Output is capped at 64 KB, the command has a 20 s timeout (process tree killed), "please sign in" means
+not signed in, and only an allow-list of fields is kept: model group name, window (`5h` / `weekly`), remaining fraction and reset time
+(at most 8 buckets). Known limits: commands that the agent runs also see the account folder as their `USERPROFILE`, and `agy` keeps a
+shared file in `%APPDATA%\antigravity\credential-user-scope` for every account (Orchestra does not touch it).
+
 ## The status line wrapper
 
 Only Claude terminals launched by Orchestra get `--settings <wrapper>`. The wrapper copies the `rate_limits` block to disk and

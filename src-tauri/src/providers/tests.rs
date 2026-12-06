@@ -427,3 +427,24 @@ fn agy_real() {
     show("default", &s);
     assert_eq!(s.status, "signedIn");
 }
+
+/// HERRAMIENTA (prueba e2e): entorno de un proceso vivo (p. ej. el agy de un panel). Solo nombres de la lista; no imprime
+/// nada más. `ORCH_ENV_PID=<pid> cargo test --bin orchestra env_of_pid -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn env_of_pid() {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let pid: usize = std::env::var("ORCH_ENV_PID").expect("ORCH_ENV_PID").parse().unwrap();
+    let mut sys = System::new();
+    let kind = ProcessRefreshKind::nothing().with_environ(UpdateKind::Always);
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from(pid)]), true, kind);
+    let p = sys.process(Pid::from(pid)).expect("no existe el proceso");
+    for kv in p.environ() {
+        let kv = kv.to_string_lossy();
+        let key = kv.split('=').next().unwrap_or("").to_ascii_uppercase();
+        if ["USERPROFILE", "HOME", AGY_FILE_TOKEN_ENV, "ORCHESTRA_ACCOUNT"].contains(&key.as_str()) {
+            println!("ENV_OF_PID {kv}");
+        }
+    }
+    println!("ENV_OF_PID name={}", p.name().to_string_lossy());
+}

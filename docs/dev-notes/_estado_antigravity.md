@@ -4,15 +4,44 @@ Brief: E:\_cache\briefs\antigravity.md. Build: CARGO_TARGET_DIR=E:\_cache\orches
 
 ## Decisiones
 - USERPROFILE cambiado en el proceso de powershell ROMPE el perfil: medido `USERPROFILE=E:\_cache\agy-tmp\vacia powershell -Command '$PROFILE'`
-  -> `$PROFILE` vacío y `GetFolderPath(MyDocuments)` vacío (el perfil del usuario no se cargaría; `$HOME` pasa a la carpeta).
-  Por eso el panel NO lleva USERPROFILE en su entorno: el -Command pone `$env:USERPROFILE` y `$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE`
-  solo alrededor de `& agy` (try/finally los restaura). El panel sí lleva HOME (real) y ORCHESTRA_ACCOUNT.
+  -> `$PROFILE` vacío y `GetFolderPath(MyDocuments)` vacío. Por eso el panel NO lleva USERPROFILE: el -Command pone
+  `$env:USERPROFILE` y `$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE` solo alrededor de `& agy` (try/finally los restaura).
+  El entorno del panel lleva HOME (real, = carpeta madre de la cuenta) y ORCHESTRA_ACCOUNT. Default: nada.
 - Estado + cuota en UNA llamada: `agy usage --json` (provider_status de antigravity devuelve veredicto + buckets en lista blanca).
+- Ruta de agy resuelta en provider_detect (PATH, luego %LOCALAPPDATA%\agy\bin\agy.exe) y usada por panel y estado; sin ruta,
+  el -Command la resuelve igual en PowerShell.
+- Refresco: al arrancar + tic de 60 s que refresca la cuenta que lleve > clampIntervalMin(usageQueryMin) sin consultar; mínimo
+  automático 60 s/cuenta (AGY_MIN_GAP_MS); a mano (Comprobar, botón refrescar de la barra) sin mínimo; y al dejar de correr
+  agy.exe en un panel de la cuenta (agyEnded en pollOnce).
+- MCP: cuentas Antigravity fuera de sidebarEntries (sin columna); mcpsync.paneKind -> 'shell'. Consumo: pestaña «Antigravity» desactivada («pronto»), como Codex/opencode.
 
-## Hecho
-(nada aún)
+## Hecho (commits 47c5b0b backend, 48eeeb6 front, + docs/e2e)
+- Backend providers.rs: detect (agy exe + ~/.gemini si tiene antigravity-cli), valid_account_dir/prepare `.antigravity-x`,
+  agy_env, agy_status_with, parse_agy_usage (+rfc3339_secs), run_capture_exe. agents.rs detect_plain: agy.exe exacto.
+- Front: Provider 'antigravity' en model/providers/accountview/ctxitems/AgentTree/autocompact/consumo/demodata/backend;
+  AccountDialog (textos + límites), SettingsAccounts y Sidebar con AgyBars.svelte; RESERVED_ENV + USERPROFILE/AGY_*.
+- Comprobado contra agy REAL (test #[ignore] agy_real, ORCH_AGY_SIGNED=E:\_cache\agy-prueba\cuenta2):
+  cuenta2 signedIn [Gemini weekly rem=1]; carpeta vacía notSignedIn; Default signedIn [Gemini weekly 0.7496, Gemini 5h 0,
+  Claude/GPT weekly 1 (sin ventana), Claude/GPT 5h 1].
+- npm test 819/819; svelte-check 0/0; i18n:check OK.
 
-## Pendiente
-Todo el brief (fases: backend Rust, front, tests, comprobación real, CDP, build).
+- Final: npm test 819/819; svelte-check 0 err/0 warn (308 archivos); i18n:check OK; cargo test --bin orchestra 422 ok/0 fallos/39 ign.
+  (vault::genera_y_lista... falla si el exe debug no está compilado: `cargo build` antes; no es de esta rama.)
+- E2E en exe aislado (scripts/e2e-antigravity.mjs, HERRAMIENTA; ventana oculta y movida a -20000,-20000 con
+  E:\_cachegy-e2e-tools\winpos.exe, ORCH_E2E_OFFSCREEN): 
+  - `fake` (agy FALSO E:\_cachegy-e2e-toolsgy.exe, vuelca su entorno): 13/13 checks. Crear «Zzprueba» desde el diálogo crea
+    ~\.antigravity-zzprueba (borrada al final); login agy con USERPROFILE=carpeta, HOME=casa, AGY=1, sin args; al matar agy se
+    repite `agy usage`; Default sin AGY ni USERPROFILE de cuenta; barras «Gemini 5h 60% / 7d 10%» en la barra lateral.
+  - `real` (agy REAL, Default): 5/5. Barras «Gemini 5h 100% 23m · Gemini 7d 25% 6d 19h · Claude/GPT 5h 0% · 7d 0%»; entorno del
+    agy real (sysinfo, test #[ignore] env_of_pid): USERPROFILE/HOME reales, sin AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
+  - Medido: con USERPROFILE cambiado al exe, WebView2 NO abre el puerto CDP; con la ventana oculta (SW_HIDE) los terminales no arrancan.
+- Docs: CHANGELOG [Unreleased], README/README.es (línea «sin publicar»), docs/SECURITY.md (sección Antigravity). Sin bump.
+- Exe: E:\Orchestra-release\dev\Orchestra-dev-antigravity.exe (release, custom-protocol, de 48eeeb6).
+
+## Sin probar
+- Iniciar sesión de verdad en una cuenta nueva con agy (no hay navegador). Cuenta con carpeta en la UI con agy real (solo vía cargo agy_real).
 
 ## Archivos tocados
+src-tauri/src/{providers.rs,providers/tests.rs,agents.rs}; src/lib/{model,providers,store.svelte,backend,accountview,agentenv,
+mcpcols,mcpsync,ctxitems,autocompact,consumo,demodata}.ts + tests; src/components/{AccountDialog,SettingsAccounts,Sidebar,
+AgentTree,AgyBars(nuevo)}.svelte; locales en/es (dialogs, sidebar, consumo, palette, providers); scripts/i18n-ui-switch.test.mjs.
