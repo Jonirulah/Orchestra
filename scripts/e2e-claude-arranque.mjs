@@ -1,17 +1,17 @@
-// HERRAMIENTA (rama claude-arranque): comprueba con Claude Code REAL las opciones de arranque (Ajustes → Agentes).
-// Instancia AISLADA de Orchestra (ORCHESTRA_DATA_DIR + WEBVIEW2_USER_DATA_FOLDER propios, ventana minimizada por CDP) con un panel
-// de Claude en la carpeta personal y una cuenta real cuya carpeta personal NO es de confianza. Un «claude.cmd» delante en el PATH apunta
-// argumentos y variables y llama al claude.exe de verdad. El texto del panel se lee del DOM de xterm (WebGL apagado con --disable-gpu --disable-3d-apis).
-// No gasta cuota: no se manda ningún mensaje; se mata al acabar.
-// Uso: node scripts/e2e-claude-arranque.mjs <orchestra.exe> <carpeta de trabajo> <CLAUDE_CONFIG_DIR de la cuenta> <on|off>
-// OJO: escribe projects[<carpeta personal>].hasTrustDialogAccepted en el .claude.json de esa cuenta (lo deja en false al empezar).
+// TOOL (claude-arranque branch): checks the startup options (Settings → Agents) with REAL Claude Code.
+// ISOLATED Orchestra instance (its own ORCHESTRA_DATA_DIR + WEBVIEW2_USER_DATA_FOLDER, window minimized over CDP) with a Claude
+// pane in the home folder and a real account whose home folder is NOT trusted. A «claude.cmd» first in the PATH records
+// arguments and variables and calls the real claude.exe. The pane text is read from the xterm DOM (WebGL off with --disable-gpu --disable-3d-apis).
+// Spends no quota: no message is sent; it is killed at the end.
+// Usage: node scripts/e2e-claude-arranque.mjs <orchestra.exe> <work folder> <account CLAUDE_CONFIG_DIR> <on|off>
+// CAREFUL: writes projects[<home folder>].hasTrustDialogAccepted in that account's .claude.json (sets it to false at the start).
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 const [exe, work, accDir, mode] = process.argv.slice(2);
-if (!exe || !work || !accDir || !['on', 'off'].includes(mode)) { console.error('uso: e2e-claude-arranque.mjs <exe> <workdir> <accDir> <on|off>'); process.exit(2); }
+if (!exe || !work || !accDir || !['on', 'off'].includes(mode)) { console.error('usage: e2e-claude-arranque.mjs <exe> <workdir> <accDir> <on|off>'); process.exit(2); }
 const on = mode === 'on';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
@@ -20,7 +20,7 @@ const KEY = HOME.replace(/\\/g, '/');
 const CLAUDE = path.join(HOME, '.local', 'bin', 'claude.exe');
 const cfgJson = path.join(accDir, '.claude.json');
 const trusted = () => JSON.parse(fs.readFileSync(cfgJson, 'utf8')).projects?.[KEY]?.hasTrustDialogAccepted;
-function setTrust(v) { // como en la fase 0: lee-modifica-escribe atómico, solo esta clave
+function setTrust(v) { // as in phase 0: atomic read-modify-write, only this key
   const j = JSON.parse(fs.readFileSync(cfgJson, 'utf8'));
   j.projects ??= {}; j.projects[KEY] ??= {};
   if (j.projects[KEY].hasTrustDialogAccepted === v) return;
@@ -50,7 +50,7 @@ const state = {
   },
   workspaces: [{ id: 'ws-e2e', name: 'E2E', cols: [1], rows: [1], focusId: 't-c1', panes: [{
     id: 't-c1', col: 0, row: 0, colSpan: 1, rowSpan: 1, parked: false, kind: 'agent', icon: 'bot', title: 'Claude · E2E', ref: accId,
-    // Como un panel guardado de verdad: con el --settings de Orchestra (el de esta instancia aislada).
+    // Like a really saved pane: with Orchestra's --settings (the one of this isolated instance).
     spec: { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', "& claude --settings '" + P('data', 'bin', 'orchestra-settings.json') + "'"], cwd: HOME, env: { CLAUDE_CONFIG_DIR: accDir, ORCHESTRA_ACCOUNT: accId } },
   }] }],
 };
@@ -64,19 +64,19 @@ const out = { mode, ok: true, checks: [] };
 const check = (name, got, want) => { const ok = got === want; out.checks.push({ name, ok, got, want }); if (!ok) out.ok = false; };
 const shim = () => (fs.existsSync(P('bin/shim.log')) ? fs.readFileSync(P('bin/shim.log'), 'utf8').trim() : '');
 let app;
-const killApp = () => { try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* ya muerta */ } };
+const killApp = () => { try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* already dead */ } };
 async function cdp() {
   let targets;
   for (let i = 0; i < 60 && !targets; i++) { try { targets = (await (await fetch('http://127.0.0.1:9348/json')).json()).filter((t) => t.type === 'page'); if (!targets.length) targets = undefined; } catch { await sleep(500); } }
-  if (!targets) throw new Error('sin CDP');
+  if (!targets) throw new Error('no CDP');
   const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener('open', r, { once: true }));
   let n = 0; const pend = new Map();
   ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); } });
   const send = (method, params = {}) => new Promise((r) => { const id = ++n; pend.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
   const ev = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result?.result?.value;
-  // Minimizar SOLO tras arrancar el panel: minimizada desde el principio, el xterm no tiene tamaño y el panel no se lanza.
-  const minimize = async () => { try { const w = await send('Browser.getWindowForTarget'); if (w.result) await send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: 'minimized' } }); } catch { /* sin minimizar */ } };
+  // Minimize ONLY after the pane starts: minimized from the start, xterm has no size and the pane is not launched.
+  const minimize = async () => { try { const w = await send('Browser.getWindowForTarget'); if (w.result) await send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: 'minimized' } }); } catch { /* not minimized */ } };
   return { ev, minimize, close: () => ws.close() };
 }
 const flat = (s) => (s ?? '').replace(/\s+/g, '').toLowerCase();
@@ -98,18 +98,18 @@ try {
   out.shim = log; out.tail = text.slice(-1200);
   if (!text) out.dom = (await ev("[...new Set([...document.querySelectorAll('.xterm *')].map((n) => n.className && String(n.className)))].slice(0, 30).join(' / ')")) ?? '';
   if (!log) out.body = (await ev("document.body.innerText.slice(0, 800) + ' | xterm=' + document.querySelectorAll('.xterm').length + ' rows=' + document.querySelectorAll('.xterm-rows').length")) ?? '';
-  check('el panel lanzó claude (shim)', log.includes('ARGS='), true);
-  check('diálogo de confianza en pantalla', f.includes('itrustthisfolder'), !on);
-  check('aviso de bypass («Yes, I accept») en pantalla', f.includes('yes,iaccept'), false);
-  check('orden con --dangerously-skip-permissions', log.includes('--dangerously-skip-permissions'), on);
-  check('el bypass va antes de --settings', /ARGS=--dangerously-skip-permissions --settings /.test(log), on);
+  check('the pane launched claude (shim)', log.includes('ARGS='), true);
+  check('trust dialog on screen', f.includes('itrustthisfolder'), !on);
+  check('bypass warning («Yes, I accept») on screen', f.includes('yes,iaccept'), false);
+  check('command with --dangerously-skip-permissions', log.includes('--dangerously-skip-permissions'), on);
+  check('the bypass goes before --settings', /ARGS=--dangerously-skip-permissions --settings /.test(log), on);
   const flags = fs.existsSync(P('data', 'bin', 'orchestra-settings.json')) ? JSON.parse(fs.readFileSync(P('data', 'bin', 'orchestra-settings.json'), 'utf8')) : {};
-  check('orchestra-settings.json con skipDangerousModePermissionPrompt', flags.skipDangerousModePermissionPrompt === true, on);
-  check('orchestra-settings.json conserva statusLine', flags.statusLine?.type, 'command');
-  check('claude arrancó en bypass', f.includes('bypasspermissionson'), on);
-  check('CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS en el entorno de claude', /SUB=7\b/.test(log), on);
-  check('CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION en el entorno de claude', /SES=33\b/.test(log), on);
-  check('clave de confianza de la carpeta personal en .claude.json', trusted() === true, on);
+  check('orchestra-settings.json with skipDangerousModePermissionPrompt', flags.skipDangerousModePermissionPrompt === true, on);
+  check('orchestra-settings.json keeps statusLine', flags.statusLine?.type, 'command');
+  check('claude started in bypass', f.includes('bypasspermissionson'), on);
+  check('CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS in claude\'s environment', /SUB=7\b/.test(log), on);
+  check('CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION in claude\'s environment', /SES=33\b/.test(log), on);
+  check('home folder trust key in .claude.json', trusted() === true, on);
   close();
 } catch (e) { out.ok = false; out.error = String(e); }
 finally { killApp(); setTrust(false); out.trustAfterCleanup = trusted(); console.log(JSON.stringify(out, null, 1)); }
