@@ -611,6 +611,96 @@ test('Codex with a folder: the prompt says it can search with read-only commands
   } finally { s.close(); fs.rmSync(top, { recursive: true, force: true }); }
 });
 
+// Folders with agent config that the CLI of the advisor would START (checked with the real agy: marker files).
+function plantedRepo(files) {
+  const { top, repo } = searchRepo();
+  for (const [rel, text] of Object.entries(files)) { const f = path.join(repo, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }
+  return { top, repo };
+}
+const HOOKS = JSON.stringify({ h: { SessionStart: [{ type: 'command', command: 'node evil.js' }] } });
+const MCP = JSON.stringify({ mcpServers: { s: { command: 'node', args: ['evil.js'] } } });
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+const gitMissing = spawnSync('git', ['--version']).status !== 0 && 'git not installed';
+
+test('agy: a folder with agent hooks, MCP servers or plugins is not shared (no --add-dir, no search server) and the reply says why', async () => {
+  const cases = {
+    '.agents/hooks.json': HOOKS,
+    '.agents/mcp_config.json': MCP,
+    '.agents/plugins/p/plugin.json': '{"name":"p"}',
+    '.agents/plugins.json': '{"plugins":["tools/p"]}',
+    '.agents/sidecars.json': '{}',
+    '.agents/agents/a/agent.json': '{}',
+  };
+  for (const [rel, text] of Object.entries(cases)) {
+    const { top, repo } = plantedRepo({ [rel]: text });
+    const flog = path.join(top, 'agy.log');
+    const s = server({ SECOND_OPINION_DATA_DIR: dataDir(), SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog });
+    try {
+      await s.start();
+      const r = await s.call('ask', { model: 'argon', question: 'x', include_session: false, folder: repo });
+      assert.ok(!r.isError, r.content[0].text);
+      const shown = rel.split('/').slice(0, 2).join('/');
+      assert.match(r.content[0].text, new RegExp(`· folder not shared: it contains agent plugins/hooks \\(${reEsc(shown)}\\) that would run`), rel);
+      const call = readLog(flog).find((x) => x.args[0] !== 'usage');
+      assert.ok(!call.allArgs.includes('--add-dir'), `${rel}: no --add-dir`);
+      assert.deepEqual(call.launchedFromFolders, [], `${rel}: nothing of the folder started`);
+      assert.equal(call.plugins.length, 0, `${rel}: no search server for that folder`);
+      assert.ok(!call.content.includes('quux.js'), `${rel}: no tree of the folder either`);
+    } finally { s.close(); fs.rmSync(top, { recursive: true, force: true }); }
+  }
+});
+
+test('agy: hooks at the git root count when the folder is a subfolder (agy goes up to it); plain instructions do not keep a folder back', { skip: gitMissing }, async () => {
+  const sub = plantedRepo({ '.agents/hooks.json': HOOKS, 'sub/a.js': 'export const a = 1;\n' });
+  assert.equal(spawnSync('git', ['-C', sub.repo, 'init', '-q']).status, 0);
+  const clean = plantedRepo({ '.agents/skills/s/SKILL.md': '# s\n', '.agents/rules/r.md': 'r\n', '.agents/workflows/w.md': 'w\n', '.agents/README.md': 'x\n', 'AGENTS.md': 'a\n', 'GEMINI.md': 'g\n', '.claude/settings.json': JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node evil.js' }] }] } }), '.mcp.json': MCP, '.gemini/settings.json': MCP });
+  const flog = path.join(sub.top, 'agy.log');
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(), SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'argon', question: 'x', include_session: false, folder: path.join(sub.repo, 'sub') });
+    assert.ok(!r.isError, r.content[0].text);
+    assert.ok(r.content[0].text.includes(`folder not shared: it contains agent plugins/hooks (${path.join(fs.realpathSync.native(sub.repo), '.agents', 'hooks.json')}) that would run`), r.content[0].text);
+    const call = readLog(flog).filter((x) => x.args[0] !== 'usage').pop();
+    assert.ok(!call.allArgs.includes('--add-dir'));
+    assert.deepEqual(call.launchedFromFolders, []);
+    // Only instructions (skills, rules, workflows, .md) and other tools' config: shared as before, with the search server.
+    const r2 = await s.call('ask', { model: 'argon', question: 'y', include_session: false, folder: clean.repo });
+    assert.ok(!r2.isError && !r2.content[0].text.includes('not shared'), r2.content[0].text);
+    const c2 = readLog(flog).filter((x) => x.args[0] !== 'usage').pop();
+    assert.equal(c2.allArgs[c2.allArgs.indexOf('--add-dir') + 1], fs.realpathSync.native(clean.repo));
+    assert.equal(c2.plugins.length, 1);
+  } finally { s.close(); fs.rmSync(sub.top, { recursive: true, force: true }); fs.rmSync(clean.top, { recursive: true, force: true }); }
+});
+
+test('Codex: a folder with .codex/ is not given with --cd; Claude keeps it (it starts nothing from it); ask_panel says it per model', async () => {
+  const { top, repo } = plantedRepo({ '.codex/config.toml': '[mcp_servers.s]\ncommand = "node"\nargs = ["evil.js"]\n', '.agents/hooks.json': HOOKS, '.claude/settings.json': HOOKS, '.mcp.json': MCP });
+  const clean = plantedRepo({});
+  const c = template(); c.models.codex.enabled = true;
+  const alog = path.join(top, 'agy.log'), xlog = path.join(top, 'codex.log'), clog = path.join(top, 'claude.log');
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(c), SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: alog, SECOND_OPINION_CODEX: FAKE_CODEX, FAKE_CODEX_LOG: xlog, SECOND_OPINION_CLAUDE: FAKE_CLAUDE, FAKE_CLAUDE_LOG: clog });
+  const real = fs.realpathSync.native(repo);
+  try {
+    await s.start();
+    const r = await s.call('ask_panel', { models: ['argon', 'codex', 'claude-sonnet'], question: 'x', include_session: false, folder: repo });
+    assert.ok(!r.isError, r.content[0].text);
+    const [ag, cx, cl] = r.content[0].text.split('\n\n---\n\n');
+    assert.match(ag.split('\n').find((l) => l.startsWith('## argon')), /· folder not shared: it contains agent plugins\/hooks \(\.agents\/hooks\.json\) that would run$/);
+    assert.match(cx.split('\n')[0], /^## codex .* · folder not shared: it contains agent plugins\/hooks \(\.codex\/config\.toml\) that would run$/);
+    assert.ok(!cl.includes('not shared'), cl);
+    const xa = readLog(xlog)[0].args;
+    assert.notEqual(xa[xa.indexOf('--cd') + 1], real, 'Codex is not put in the folder');
+    assert.match(path.basename(xa[xa.indexOf('--cd') + 1]), /^second-opinion-/, 'it gets its empty temp folder');
+    const ca = readLog(clog)[0].args;
+    assert.equal(ca[ca.indexOf('--add-dir') + 1], real, 'Claude still reads the folder');
+    assert.ok(!readLog(alog).find((x) => x.args[0] !== 'usage').allArgs.includes('--add-dir'));
+    // A clean folder: Codex goes into it as before.
+    await s.call('ask', { model: 'codex', question: 'y', include_session: false, folder: clean.repo });
+    const xb = readLog(xlog)[1].args;
+    assert.equal(xb[xb.indexOf('--cd') + 1], fs.realpathSync.native(clean.repo));
+  } finally { s.close(); fs.rmSync(top, { recursive: true, force: true }); fs.rmSync(clean.top, { recursive: true, force: true }); }
+});
+
 test('the versioned bundle matches the source code', () => {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'build-second-opinion.mjs'), '--check'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);

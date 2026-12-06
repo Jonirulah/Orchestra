@@ -32,6 +32,14 @@ if (args[0] === 'usage') {
 process.stdin.on('data', (d) => (input += d));
 const pluginsDir = path.join(process.cwd(), '.agents', 'plugins');
 const plugins = fs.existsSync(pluginsDir) ? fs.readdirSync(pluginsDir).map((name) => ({ name, manifest: JSON.parse(fs.readFileSync(path.join(pluginsDir, name, 'plugin.json'), 'utf8')), mcp: JSON.parse(fs.readFileSync(path.join(pluginsDir, name, 'mcp_config.json'), 'utf8')) })) : [];
+// What the real agy 1.5.25 would START from the --add-dir folders (measured with marker files): .agents/hooks.json,
+// .agents/mcp_config.json and .agents/plugins/*, in the folder and in every folder above it up to its git root.
+const launchedFromFolders = addDirs.filter((d) => path.basename(d) !== 'images').flatMap((d) => {
+  const up = [];
+  for (let x = path.resolve(d); ; x = path.dirname(x)) { up.push(x); if (fs.existsSync(path.join(x, '.git')) || path.dirname(x) === x) break; }
+  if (!fs.existsSync(path.join(up.at(-1), '.git'))) up.splice(1); // without git it does not go up
+  return up.flatMap((x) => ['hooks.json', 'mcp_config.json', 'plugins'].map((n) => path.join(x, '.agents', n)).filter((f) => fs.existsSync(f)));
+});
 const settingsArg = args.includes('--settings') ? args[args.indexOf('--settings') + 1] : null;
 const settings = settingsArg && fs.existsSync(settingsArg) ? JSON.parse(fs.readFileSync(settingsArg, 'utf8')) : null;
 // Minimal MCP client over stdio for the plugin's server.
@@ -54,7 +62,7 @@ async function mcpCalls(cfg, calls) {
 process.stdin.on('end', async () => {
   let content = '';
   try { content = JSON.parse(input.split('\n')[0]).message.content; } catch {}
-  logLine({ content, plugins, settings, cwd: process.cwd() });
+  logLine({ content, plugins, settings, cwd: process.cwd(), launchedFromFolders });
   if (process.env.FAKE_AGY_FOREIGN_MCP) {
     console.log(JSON.stringify({ event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { Arguments: { ServerName: plugins[0] ? plugins[0].name + '_search' : 'x' }, ServerName: 'other_server', ToolName: 'grep' } } } }));
     await new Promise((ok) => setTimeout(ok, 20_000));

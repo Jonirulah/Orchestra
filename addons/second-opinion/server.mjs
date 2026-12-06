@@ -343,6 +343,41 @@ function gitRoot(from) {
     if (path.dirname(d) === d) return null;
   }
 }
+// Agent config in the folder that would START processes. agy (checked 12-06, 1.5.25, marker files) loads and launches,
+// from .agents/ of the --add-dir folder and of every folder above it up to its git root (not below it, and not above it
+// without git): the MCP servers of mcp_config.json, the commands of hooks.json and the plugins of plugins/ (their MCP
+// servers and hooks). Also in headless mode and in folders that are not trusted; the deny rules only stop the model
+// from calling tools, not the processes from starting, and no setting of one session turns it off (pluginControls is
+// an admin setting; trustedWorkspaces does not gate it). So such a folder is not given to agy at all. In .agents/ only
+// plain instructions pass (skills, rules, workflows, .md files): anything else, known or not, keeps the folder back.
+// Codex (NOT TESTED, not installed here): it reads project config from .codex/ (config.toml can declare MCP servers)
+// from the folder up to the repo root, so a .codex/ with anything in it keeps the folder back too.
+// Claude Code starts nothing from an --add-dir folder (.claude/settings.json hooks, .mcp.json: checked, even without
+// --safe-mode), so it keeps the folder.
+const AGENTS_TEXT_ONLY = new Set(["skills", "rules", "workflows", "skills.json", "rules.json", "workflows.json", "teamwork"]);
+function upToRepoRoot(folder) {
+  const g = gitRoot(folder), out = [];
+  for (let d = path.resolve(folder); ; d = path.dirname(d)) {
+    out.push(d);
+    if (!g || norm(d) === norm(g) || path.dirname(d) === d) return out;
+  }
+}
+/** Paths in the folder (or above it, up to its repo root) that the CLI of this provider type would run; [] = safe to share. */
+function folderRunsCode(folder, type) {
+  if (type !== "agy" && type !== "codex") return [];
+  const found = [];
+  for (const d of upToRepoRoot(folder)) {
+    const dir = path.join(d, type === "agy" ? ".agents" : ".codex");
+    let ents; try { ents = fs.readdirSync(dir); } catch { continue; }
+    for (const e of ents) if (type === "codex" || !(AGENTS_TEXT_ONLY.has(e.toLowerCase()) || /\.md$/i.test(e))) found.push(path.join(dir, e));
+  }
+  return found;
+}
+function folderNotShared(folder, found) {
+  const rel = found.map((f) => { const r = path.relative(folder, f); return r && !r.startsWith("..") && !path.isAbsolute(r) ? r.replace(/\\/g, "/") : f; });
+  return `folder not shared: it contains agent plugins/hooks (${rel.slice(0, 5).join(", ")}${rel.length > 5 ? `, +${rel.length - 5} more` : ""}) that would run`;
+}
+
 // folder: explicit path, "" / "no" for none, or not passed = git repo of the session's directory.
 function resolveFolder(param, sessionCwd) {
   if (param !== undefined) {
@@ -963,7 +998,7 @@ async function withRotation(cfg, mod, prov, fn) {
 const DEPTH = process.env.SECOND_OPINION_DEPTH;
 const DEPTH_ERROR = "refused: this second-opinion server runs inside a model that is already giving a second opinion (SECOND_OPINION_DEPTH is set), so it does not call out again";
 
-async function askOne(name, user, effort, folder, images = []) {
+async function askOne(name, user, effort, folder, images = [], folderNote = null) {
   if (DEPTH) throw new Error(DEPTH_ERROR);
   const cfg = loadConfig();
   const mod = cfg.models[name];
@@ -986,14 +1021,14 @@ async function askOne(name, user, effort, folder, images = []) {
   const sec = (Date.now() - t0) / 1000;
   try {
     fs.mkdirSync(DATA, { recursive: true });
-    fs.appendFileSync(path.join(DATA, "second-opinion.log.jsonl"), JSON.stringify({ t: new Date().toISOString(), model: name, id: mod.id, account, skipped: r?.skipped?.length ? r.skipped : undefined, host: HOST || undefined, sec, folder: folder || undefined, note: r?.note, chars: user.length, images: images.length || undefined, images_note: imagesNote || undefined, input_tokens: r?.input, output_tokens: r?.output, cost: r?.cost, error }) + "\n");
+    fs.appendFileSync(path.join(DATA, "second-opinion.log.jsonl"), JSON.stringify({ t: new Date().toISOString(), model: name, id: mod.id, account, skipped: r?.skipped?.length ? r.skipped : undefined, host: HOST || undefined, sec, folder: folder || undefined, folder_note: folderNote || undefined, note: r?.note, chars: user.length, images: images.length || undefined, images_note: imagesNote || undefined, input_tokens: r?.input, output_tokens: r?.output, cost: r?.cost, error }) + "\n");
   } catch {}
   if (error) throw new Error(error);
   const fmt = (n) => (n == null ? "?" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
   const cost = r.note || (r.cost == null ? "cost ?" : `$${r.cost.toFixed(4)}`);
   const via = account && account !== "default" ? ` · account ${account}` : "";
   const img = imagesNote ? ` · ${imagesNote}` : images.length && prov.type !== "agy" && prov.type !== "claude" ? ` · ${images.length} image${images.length === 1 ? "" : "s"} attached` : "";
-  return `## ${name} (${mod.id}) — ${sec.toFixed(1)} s · ${fmt(r.input)}→${fmt(r.output)} tokens · ${cost}${via}${img}\n\n${r.text}`;
+  return `## ${name} (${mod.id}) — ${sec.toFixed(1)} s · ${fmt(r.input)}→${fmt(r.output)} tokens · ${cost}${via}${img}${folderNote ? ` · ${folderNote}` : ""}\n\n${r.text}`;
 }
 
 // Session of the calling agent: Claude (sessions/<ppid>.json), Codex (rollout in the account's CODEX_HOME).
@@ -1014,7 +1049,11 @@ function prepareInput({ question, files, include_session, session_id, max_kchars
   const canRead = type === "agy" || type === "codex" || type === "claude"; // the ones that can read the folder on their own
   const noHost = hostWithoutSession();
   if (noHost) include_session = false;
-  const rf = canRead ? resolveFolder(folderParam, include_session === false ? null : hostSession(session_id)?.cwd) /* subagent: no folder unless it passes one (the session would be the main thread's) */ : { folder: null, info: folderParam ? "folder ignored (this model has no tools)" : "" };
+  let rf = canRead ? resolveFolder(folderParam, include_session === false ? null : hostSession(session_id)?.cwd) /* subagent: no folder unless it passes one (the session would be the main thread's) */ : { folder: null, info: folderParam ? "folder ignored (this model has no tools)" : "" };
+  // A folder whose agent config this CLI would run (see folderRunsCode) is not given to it: it answers without it.
+  let folderNote = null;
+  const runs = rf.folder ? folderRunsCode(rf.folder, type) : [];
+  if (runs.length) { folderNote = folderNotShared(rf.folder, runs); rf = { folder: null, info: "" }; }
   const tree = rf.folder ? folderTree(rf.folder) : "";
   const cap = (max_kchars || cfg.models[modelName]?.max_kchars || cfg.max_kchars || 320) * 1000;
   let sessionText = null, sessionImages = [], info = noHost ? `no transcript (${noHost})` : "no transcript";
@@ -1038,7 +1077,7 @@ function prepareInput({ question, files, include_session, session_id, max_kchars
   const fileText = files?.length ? readFiles(files) : "";
   if (rf.info) info += ` · ${rf.info}`;
   const { images, notes } = prepareImages(cfg, imagePaths || [], sessionImages, session_images);
-  return { user: buildPrompt({ question, session: sessionText, files: fileText, tree, folder: rf.folder, images }), info, folder: rf.folder, images, imageNotes: notes };
+  return { user: buildPrompt({ question, session: sessionText, files: fileText, tree, folder: rf.folder, images }), info, folder: rf.folder, folderNote, images, imageNotes: notes };
 }
 
 // Which images go (empty if there are none and nothing was left out: so, without images, the output does not change).
@@ -1089,10 +1128,10 @@ server.registerTool("ask", {
 }, async (a) => {
   const model = a.model || defaultModel();
   if (!model || !loadConfig().models[model]) return { isError: true, content: [{ type: "text", text: `unknown or disabled model "${a.model || ""}". Enabled: ${Object.keys(loadConfig().models).join(", ") || "none"}` }] };
-  const { user, info, folder, images, imageNotes } = prepareInput(a, model);
-  if (a.dry_run) return { content: [{ type: "text", text: `${info}${imageSummary(images, imageNotes, true)}\nTotal to send: ${user.length} characters\n\n--- start ---\n${user.slice(0, 1500)}\n…\n--- end ---\n${user.slice(-2500)}` }] };
+  const { user, info, folder, folderNote, images, imageNotes } = prepareInput(a, model);
+  if (a.dry_run) return { content: [{ type: "text", text: `${info}${folderNote ? ` · ${folderNote}` : ""}${imageSummary(images, imageNotes, true)}\nTotal to send: ${user.length} characters\n\n--- start ---\n${user.slice(0, 1500)}\n…\n--- end ---\n${user.slice(-2500)}` }] };
   try {
-    return { content: [{ type: "text", text: `(${info}${imageSummary(images, imageNotes)})\n\n` + (await askOne(model, user, a.effort, folder, images)) }] };
+    return { content: [{ type: "text", text: `(${info}${imageSummary(images, imageNotes)})\n\n` + (await askOne(model, user, a.effort, folder, images, folderNote)) }] };
   } catch (e) {
     return { isError: true, content: [{ type: "text", text: `${model}: ${e.message}` }] };
   }
@@ -1107,8 +1146,8 @@ server.registerTool("ask_panel", {
   const list = (a.models?.length ? a.models : c.panel_default).filter((m) => c.models[m]);
   if (!list.length) return { isError: true, content: [{ type: "text", text: "no enabled models in the panel" }] };
   const prepared = list.map((m) => ({ m, ...prepareInput(a, m) }));
-  if (a.dry_run) return { content: [{ type: "text", text: prepared.map((p) => `${p.m}: ${p.info}, ${p.user.length} characters`).join("\n") + imageSummary(prepared[0].images, prepared[0].imageNotes, true) }] };
-  const res = await Promise.allSettled(prepared.map((p) => askOne(p.m, p.user, a.effort, p.folder, p.images)));
+  if (a.dry_run) return { content: [{ type: "text", text: prepared.map((p) => `${p.m}: ${p.info}${p.folderNote ? ` · ${p.folderNote}` : ""}, ${p.user.length} characters`).join("\n") + imageSummary(prepared[0].images, prepared[0].imageNotes, true) }] };
+  const res = await Promise.allSettled(prepared.map((p) => askOne(p.m, p.user, a.effort, p.folder, p.images, p.folderNote)));
   const txt = res.map((r, i) => (r.status === "fulfilled" ? r.value : `## ${list[i]} — FAILED\n${r.reason?.message || r.reason}`)).join("\n\n---\n\n");
   return { content: [{ type: "text", text: `(${prepared[0].info}${imageSummary(prepared[0].images, prepared[0].imageNotes)})\n\n${txt}` }], isError: res.every((r) => r.status === "rejected") };
 });
