@@ -4,21 +4,21 @@ use crate::consumo::{CatAgg, ScanReport, TopBlock};
 use std::collections::HashSet;
 
 fn env() -> Entorno {
-    Entorno { home: "C:\\Users\\Ana Pérez".into(), users: vec!["anaperez".into()], accounts: 2, mcp_servers: vec!["orchestra".into(), "github".into()] }
+    Entorno { home: "C:\\Users\\Ana P\u{e9}rez".into(), users: vec!["anaperez".into()], accounts: 2, mcp_servers: vec!["orchestra".into(), "github".into()] }
 }
 
 fn cat(c: Cat, usd: f64) -> CatAgg {
     CatAgg { cat: c, count: 3, t: 1000, eq: usd * 1e5, usd }
 }
 
-/// Sesiones con rutas, correos y secretos sembrados en todo lo que puede llegar al informe.
+/// Sessions with paths, emails and secrets seeded into everything that can reach the report.
 fn seeded() -> (Facts, ScanReport) {
     let key = "E--work-secretproj";
     let bad_cmd = "cd E:\\work\\secretproj && curl -H \"Authorization: Bearer abcDEF1234567890abcdef1234567890XYZ\" https://x.io --user ana@example.com token=hunter2hunter2";
-    let read = "C:\\Users\\Ana Pérez\\Documents\\notes.md";
+    let read = "C:\\Users\\Ana P\u{e9}rez\\Documents\\notes.md";
     let read2 = "/c/Users/anaperez/.ssh/config";
     let mk = |name: &str, agent: Option<&str>, usd: f64| FileFacts {
-        session: format!("C:\\Users\\Ana Pérez\\.claude\\projects\\{key}\\{name}.jsonl"),
+        session: format!("C:\\Users\\Ana P\u{e9}rez\\.claude\\projects\\{key}\\{name}.jsonl"),
         project: key.into(),
         agent: agent.map(String::from),
         model: if agent.is_some() { "claude-sonnet-5-5".into() } else { "claude-opus-5-5".into() },
@@ -85,18 +85,18 @@ fn report(detail: Detalle, l: Lang) -> String {
 }
 
 #[test]
-fn el_informe_no_filtra_rutas_nombres_correos_ni_secretos() {
+fn the_report_leaks_no_paths_names_emails_or_secrets() {
     for l in [Lang::En, Lang::Es] {
         for d in [Detalle::Summary, Detalle::Full] {
             let md = report(d, l);
             let low = md.to_lowercase();
-            for bad in ["ana pérez", "anaperez", "users\\", "users/", "secretproj", "ana@example.com", "abcdef1234567890", "hunter2", ".jsonl", "e:\\work"] {
-                assert!(!low.contains(bad), "{l:?} {d:?}: se cuela «{bad}»\n{md}");
+            for bad in ["ana p\u{e9}rez", "anaperez", "users\\", "users/", "secretproj", "ana@example.com", "abcdef1234567890", "hunter2", ".jsonl", "e:\\work"] {
+                assert!(!low.contains(bad), "{l:?} {d:?}: \"{bad}\" leaks through\n{md}");
             }
-            // Lo tapado se ve tapado y lo útil sigue ahí.
+            // What is masked shows as masked and what is useful is still there.
             if d == Detalle::Full {
                 for good in ["<proyecto>", "<secret>", "<email>", "~", "curl", "notes.md", "nested_memory", "bypassPermissions", "orchestra, github"] {
-                    assert!(md.contains(good), "{l:?}: falta «{good}»\n{md}");
+                    assert!(md.contains(good), "{l:?}: missing \"{good}\"\n{md}");
                 }
             }
         }
@@ -104,9 +104,9 @@ fn el_informe_no_filtra_rutas_nombres_correos_ni_secretos() {
 }
 
 #[test]
-fn anon_tapa_cada_forma() {
+fn anon_masks_every_form() {
     let e = env();
-    assert_eq!(anon("C:/Users/Ana Pérez/x.md", "", &e, 99), "~/x.md");
+    assert_eq!(anon("C:/Users/Ana P\u{e9}rez/x.md", "", &e, 99), "~/x.md");
     assert_eq!(anon("cat /c/Users/bob/.bashrc", "", &e, 99), "cat ~/.bashrc");
     assert_eq!(anon("ls /home/bob/x", "", &e, 99), "ls ~/x");
     assert_eq!(anon("cd /e/work/secretproj && make", "E--work-secretproj", &e, 99), "cd <proyecto> && make");
@@ -115,15 +115,15 @@ fn anon_tapa_cada_forma() {
     assert_eq!(anon("x sk-ant-api03-AAAAAAAAAAAAAAAAAAAA y", "", &e, 99), "x <secret> y");
     assert_eq!(anon("mail bob.smith@corp.example.org", "", &e, 99), "mail <email>");
     assert_eq!(anon("a | b", "", &e, 99), "a ¦ b");
-    assert_eq!(anon("cd /e/Other_wt/menu && sed -n 1,9p D:\\Big\\_estado\\fr\\hoja.md", "", &e, 99), "cd <dir> && sed -n 1,9p …/fr/hoja.md");
+    assert_eq!(anon("cd /e/Other_wt/menu && sed -n 1,9p D:\\Big\\_estado\\fr\\sheet.md", "", &e, 99), "cd <dir> && sed -n 1,9p …/fr/sheet.md");
     assert_eq!(anon("curl -H \"Authorization: Bearer abc.def-ghi\" x", "", &e, 99), "curl -H \"Authorization: Bearer <secret>\" x");
     assert!(anon("cargo test --bin orchestra", "", &e, 99) == "cargo test --bin orchestra");
-    assert_eq!(project_label("C--Users-Ana-P-rez-app", &Entorno { home: "C:\\Users\\Ana Pérez".into(), ..Default::default() }), "~/app");
+    assert_eq!(project_label("C--Users-Ana-P-rez-app", &Entorno { home: "C:\\Users\\Ana P\u{e9}rez".into(), ..Default::default() }), "~/app");
 }
 
-/// Parte las filas de la tabla que sigue a un título y suma su columna de %.
+/// Splits the rows of the table that follows a heading and adds up its % column.
 fn pct_sum(md: &str, heading: &str, col: usize) -> f64 {
-    let start = md.find(heading).unwrap_or_else(|| panic!("falta {heading}"));
+    let start = md.find(heading).unwrap_or_else(|| panic!("missing {heading}"));
     md[start..]
         .lines()
         .skip(3)
@@ -133,24 +133,24 @@ fn pct_sum(md: &str, heading: &str, col: usize) -> f64 {
 }
 
 #[test]
-fn un_solo_total_las_partes_suman_el_total() {
+fn a_single_total_the_parts_add_up_to_the_total() {
     let md = report(Detalle::Full, Lang::En);
     for h in ["## Cost by category", "## Main thread and subagents", "## By model", "## By project", "## Cost per day"] {
         let s = pct_sum(&md, h, 1);
         assert!((s - 100.0).abs() < 0.05, "{h}: Σ % = {s}\n{md}");
     }
-    // Todas las tablas: mismas columnas en cada fila que en la cabecera y los «%» cierran en 100,0.
+    // All tables: the same columns in every row as in the header, and the "%" columns close at 100.0.
     for (d, l) in [(Detalle::Full, Lang::En), (Detalle::Summary, Lang::Es), (Detalle::Full, Lang::Es)] {
         check_tables(&report(d, l)).unwrap();
     }
-    assert!(check_tables("| a | b |\n|---|--:|\n| x | 1 | 2 |").is_err(), "fila con columnas de más");
-    assert!(check_tables("| a | % |\n|---|--:|\n| x | 60.0 % |\n| y | 38.4 % |").is_err(), "no cierra en 100");
-    // El total de arriba es Σ de los ficheros.
+    assert!(check_tables("| a | b |\n|---|--:|\n| x | 1 | 2 |").is_err(), "row with too many columns");
+    assert!(check_tables("| a | % |\n|---|--:|\n| x | 60.0 % |\n| y | 38.4 % |").is_err(), "does not close at 100");
+    // The total at the top is Σ of the files.
     assert!(md.contains("10.0 M eq · ≈ 100.00 USD") && md.contains("Requests: 60 · main sessions: 1 · subagents: 2"), "{md}");
 }
 
 #[test]
-fn instrucciones_en_el_idioma_y_resumen_mas_corto() {
+fn instructions_in_the_language_and_shorter_summary() {
     let es = report(Detalle::Summary, Lang::Es);
     assert!(es.starts_with("# Informe de consumo de Claude Code\n\nEstás revisando"));
     assert!(es.contains("CLAUDE.md") && es.contains("ahorra ≈"));
@@ -166,14 +166,14 @@ fn instrucciones_en_el_idioma_y_resumen_mas_corto() {
 
 #[test]
 #[ignore]
-fn ver_informe_sembrado() {
+fn show_seeded_report() {
     println!("{}", report(Detalle::Full, Lang::Es));
 }
 
-/// Un comando cortado a 80 caracteres a media ruta no deja el trozo («…/Marke»); un final de ruta cortado por delante
-/// pierde el primer trozo (podría ser parte del usuario).
+/// A command cut at 80 characters mid-path does not leave the fragment ("…/Marke"); a path ending cut at the front
+/// loses its first fragment (it could be part of the user name).
 #[test]
-fn recorte_no_deja_trozos_de_ruta() {
+fn trimming_leaves_no_path_fragments() {
     assert_eq!(drop_cut_paths("cd /d/Marke…"), "cd …");
     assert_eq!(drop_cut_paths("git -C \"D:\\Marke…"), "git -C \"…");
     assert_eq!(drop_cut_paths("…ser\\MarketDashboard\\src\\x.rs"), "…\\MarketDashboard\\src\\x.rs");
@@ -184,7 +184,7 @@ fn recorte_no_deja_trozos_de_ruta() {
 }
 
 #[test]
-fn c11_anon_una_sola_barra() {
+fn c11_anon_a_single_slash() {
     let e = Entorno { home: r"C:\Users\ana".into(), ..Default::default() };
     assert_eq!(anon(r"C:\\Users\\ana\\code\\src\\x.ts", "", &e, 99), r"~\code\src\x.ts");
     assert_eq!(anon("curl https://example.com//a", "", &e, 99), "curl https://example.com/a");

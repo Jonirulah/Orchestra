@@ -1,8 +1,8 @@
-//! Fuentes instaladas (DirectWrite), para la lista de fuentes del terminal en Ajustes.
+//! Installed fonts (DirectWrite), for the terminal font list in Settings.
 //!
-//! El WebView2 solo ve las fuentes que había cuando arrancó su proceso: una fuente instalada con Orchestra abierto no se
-//! puede usar hasta cerrarlo del todo (Salir en la bandeja) y abrirlo otra vez. Por eso se apuntan los nombres al arrancar
-//! y las que aparezcan después se marcan como `new_since_start`.
+//! WebView2 only sees the fonts that existed when its process started: a font installed while Orchestra is open
+//! cannot be used until Orchestra is fully closed (Quit in the tray) and opened again. So the names are recorded at startup
+//! and the ones that show up later are flagged as `new_since_start`.
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -13,13 +13,13 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct FontFamily {
     pub name: String,
-    /// Instalada después de arrancar Orchestra: el WebView aún no la ve.
+    /// Installed after Orchestra started: the WebView does not see it yet.
     pub new_since_start: bool,
 }
 
 static AT_START: OnceLock<HashSet<String>> = OnceLock::new();
 
-/// Al arrancar, en un hilo aparte: los nombres que ve ahora el sistema son los que verá el WebView.
+/// At startup, on a separate thread: the names the system sees now are the ones the WebView will see.
 pub fn snapshot_at_start() {
     std::thread::spawn(|| {
         let names = families(false).into_iter().map(|n| n.to_lowercase()).collect();
@@ -27,8 +27,8 @@ pub fn snapshot_at_start() {
     });
 }
 
-/// Todas las familias instaladas ahora mismo, por orden alfabético y sin repetir. Si es monoespaciada lo mide la página
-/// (`IsMonospacedFont` de DirectWrite falla: dice que no a Asterisk Mono y que sí a JetBrainsMono Nerd Font Propo).
+/// All families installed right now, sorted alphabetically and without duplicates. Whether it is monospaced is measured
+/// by the page (DirectWrite's `IsMonospacedFont` is wrong: it says no to Asterisk Mono and yes to JetBrainsMono Nerd Font Propo).
 pub fn list() -> Vec<FontFamily> {
     mark(families(true), AT_START.get())
 }
@@ -36,7 +36,7 @@ pub fn list() -> Vec<FontFamily> {
 fn mark(found: Vec<String>, at_start: Option<&HashSet<String>>) -> Vec<FontFamily> {
     let mut out: Vec<FontFamily> = found
         .into_iter()
-        .filter(|n| !n.is_empty() && !n.starts_with('@')) // las «@Fuente» son las de texto vertical
+        .filter(|n| !n.is_empty() && !n.starts_with('@')) // "@Font" names are the vertical-text ones
         .map(|name| {
             let new_since_start = at_start.is_some_and(|s| !s.contains(&name.to_lowercase()));
             FontFamily { name, new_since_start }
@@ -54,7 +54,7 @@ fn families(check_updates: bool) -> Vec<String> {
     unsafe {
         let Ok(factory) = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) else { return out };
         let mut coll: Option<IDWriteFontCollection> = None;
-        // check_updates: sin esto, el sistema devuelve la lista que tenía en caché este proceso (la del arranque).
+        // check_updates: without it, the system returns the list this process cached (the one from startup).
         if factory.GetSystemFontCollection(&mut coll, check_updates).is_err() {
             return out;
         }
@@ -68,7 +68,7 @@ fn families(check_updates: bool) -> Vec<String> {
     out
 }
 
-/// El nombre en inglés (es el que entiende CSS) o, si no hay, el primero.
+/// The English name (the one CSS understands) or, if there is none, the first one.
 #[cfg(windows)]
 unsafe fn english_name(names: &windows::Win32::Graphics::DirectWrite::IDWriteLocalizedStrings) -> Option<String> {
     unsafe {
@@ -114,22 +114,22 @@ mod tests {
         assert!(!got[0].new_since_start);
     }
 
-    /// Para mirar a mano qué ve DirectWrite: `cargo test --bin orchestra print_installed_fonts -- --ignored --nocapture`.
+    /// To check by hand what DirectWrite sees: `cargo test --bin orchestra print_installed_fonts -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn print_installed_fonts() {
         for f in list() {
-            println!("{}{}", f.name, if f.new_since_start { "  [nueva]" } else { "" });
+            println!("{}{}", f.name, if f.new_since_start { "  [new]" } else { "" });
         }
     }
 
-    /// En Windows siempre están Consolas y Arial.
+    /// Consolas and Arial are always present on Windows.
     #[cfg(windows)]
     #[test]
     fn real_system_fonts() {
         let all = list();
         for n in ["Consolas", "Arial"] {
-            assert!(all.iter().any(|f| f.name.eq_ignore_ascii_case(n)), "falta {n}");
+            assert!(all.iter().any(|f| f.name.eq_ignore_ascii_case(n)), "missing {n}");
         }
     }
 }

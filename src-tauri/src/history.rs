@@ -1,26 +1,26 @@
-//! Histórico corto de métricas (última hora) para el panel de gráficas de la barra de estado.
+//! Short metrics history (last hour) for the charts panel of the status bar.
 //!
-//! Un anillo de puntos con poda por TIEMPO (más de `MAX_AGE_SECS` fuera) y por NÚMERO (`MAX_POINTS`), y un hueco
-//! mínimo entre puntos (`MIN_GAP_SECS`) para que un muestreo más rápido no llene el tope antes de la hora.
-//! Lo usan el muestreador local (metrics.rs) y cada monitor remoto (remote_metrics.rs). Todo en memoria: nada se guarda.
+//! A ring of points pruned by TIME (older than `MAX_AGE_SECS` goes) and by COUNT (`MAX_POINTS`), with a minimum
+//! gap between points (`MIN_GAP_SECS`) so faster sampling does not fill the cap before the hour is up.
+//! Used by the local sampler (metrics.rs) and by each remote monitor (remote_metrics.rs). All in memory: nothing is saved.
 
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Ventana del histórico: una hora.
+/// History window: one hour.
 pub const MAX_AGE_SECS: u64 = 3600;
-/// Hueco mínimo entre dos puntos guardados (s). Con muestras cada 5 s se guardan todas; cada 2-3 s, una de cada dos.
+/// Minimum gap between two stored points (s). With samples every 5 s all are kept; every 2-3 s, one in two.
 pub const MIN_GAP_SECS: u64 = 4;
-/// Tope de puntos: una hora a un punto cada `MIN_GAP_SECS`.
+/// Point cap: one hour at one point every `MIN_GAP_SECS`.
 pub const MAX_POINTS: usize = (MAX_AGE_SECS / MIN_GAP_SECS) as usize;
 
-/// Un punto del histórico. `swap*` y `disk*` son `None` cuando la fuente no los da (sin swap, sin datos de disco):
-/// la gráfica los omite en vez de pintar ceros falsos.
+/// One history point. `swap*` and `disk*` are `None` when the source does not provide them (no swap, no disk data):
+/// the chart skips them instead of drawing fake zeros.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Point {
-    /// Segundos Unix.
+    /// Unix seconds.
     pub t: u64,
     pub cpu: f64,
     pub ram_used: u64,
@@ -33,7 +33,7 @@ pub struct Point {
     pub disk_write: Option<f64>,
 }
 
-/// Segundos Unix de ahora (0 si el reloj está antes de 1970).
+/// Unix seconds now (0 if the clock is before 1970).
 pub fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -48,8 +48,8 @@ impl Ring {
         Ring { pts: VecDeque::new() }
     }
 
-    /// Añade un punto (si respeta el hueco mínimo) y poda lo viejo respecto a su marca de tiempo.
-    /// Devuelve `true` si se guardó. Un reloj que va hacia atrás descarta los puntos «del futuro».
+    /// Adds a point (if it respects the minimum gap) and prunes old points relative to its timestamp.
+    /// Returns `true` if it was stored. A clock going backwards drops the points "from the future".
     pub fn push(&mut self, p: Point) -> bool {
         while self.pts.back().map(|b| b.t > p.t).unwrap_or(false) {
             self.pts.pop_back();
@@ -68,7 +68,7 @@ impl Ring {
         true
     }
 
-    /// Quita los puntos de hace más de una hora respecto a `now`.
+    /// Removes points older than one hour relative to `now`.
     pub fn prune(&mut self, now: u64) {
         while self.pts.front().map(|f| f.t.saturating_add(MAX_AGE_SECS) < now).unwrap_or(false) {
             self.pts.pop_front();
@@ -84,7 +84,7 @@ impl Ring {
         self.pts.len()
     }
 
-    /// Copia de los puntos de la última hora respecto a `now`, del más viejo al más nuevo.
+    /// Copy of the points from the last hour relative to `now`, oldest to newest.
     pub fn snapshot(&self, now: u64) -> Vec<Point> {
         self.pts.iter().filter(|p| p.t.saturating_add(MAX_AGE_SECS) >= now).cloned().collect()
     }
@@ -99,25 +99,25 @@ mod tests {
     }
 
     #[test]
-    fn poda_por_tiempo() {
+    fn prunes_by_time() {
         let mut r = Ring::new();
         for i in 0..10 {
-            assert!(r.push(pt(1000 + i * 600))); // uno cada 10 min: 0..90 min
+            assert!(r.push(pt(1000 + i * 600))); // one every 10 min: 0..90 min
         }
-        // el último está en 1000+5400; solo quedan los de la última hora (>= 1000+1800)
+        // the last one is at 1000+5400; only the last hour remains (>= 1000+1800)
         let s = r.snapshot(1000 + 5400);
         assert_eq!(s.first().unwrap().t, 1000 + 1800);
         assert_eq!(s.len(), 7);
         assert_eq!(r.len(), 7);
-        // vista más tarde, sin puntos nuevos: la instantánea también filtra
+        // viewed later, with no new points: the snapshot also filters
         assert_eq!(r.snapshot(1000 + 5400 + 3600 + 1).len(), 0);
     }
 
     #[test]
-    fn tope_de_puntos_y_hueco_minimo() {
+    fn point_cap_and_minimum_gap() {
         let mut r = Ring::new();
         assert!(r.push(pt(100)));
-        assert!(!r.push(pt(101)), "demasiado pronto");
+        assert!(!r.push(pt(101)), "too soon");
         assert!(!r.push(pt(103)));
         assert!(r.push(pt(104)));
         let mut t = 104;
@@ -131,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn reloj_hacia_atras_no_deja_puntos_del_futuro() {
+    fn clock_going_backwards_leaves_no_future_points() {
         let mut r = Ring::new();
         r.push(pt(1000));
         r.push(pt(1005));
@@ -142,18 +142,18 @@ mod tests {
     }
 
     #[test]
-    fn vaciar() {
+    fn clear_empties() {
         let mut r = Ring::new();
         r.push(pt(10));
         r.push(pt(20));
         r.clear();
         assert_eq!(r.len(), 0);
         assert!(r.snapshot(20).is_empty());
-        assert!(r.push(pt(21)), "tras vaciar no hay hueco mínimo que respetar");
+        assert!(r.push(pt(21)), "after clearing there is no minimum gap to respect");
     }
 
     #[test]
-    fn serializa_en_camel_case_y_none_como_null() {
+    fn serializes_camel_case_and_none_as_null() {
         let p = Point { t: 5, swap_used: None, disk_read: Some(2.0), ..Default::default() };
         let j = serde_json::to_string(&p).unwrap();
         assert!(j.contains("\"ramUsed\":0") && j.contains("\"swapUsed\":null") && j.contains("\"diskRead\":2.0"), "{j}");

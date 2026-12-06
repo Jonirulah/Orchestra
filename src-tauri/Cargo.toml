@@ -22,13 +22,13 @@ getrandom = "0.3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
 png = "0.18"
-# SHA-256 del ConPTY incluido antes de cargarlo (conpty_bundle.rs). Ya venía en el árbol.
+# SHA-256 of the bundled ConPTY before loading it (conpty_bundle.rs). It was already in the tree.
 sha2 = "0.10"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-# Notificación de Windows cuando un agente pasa a esperarte y la ventana no está delante.
+# Windows notification when an agent starts waiting for you and the window is not in front.
 tauri-plugin-notification = "2"
-# Diálogo nativo de «Subir…» del explorador SFTP (se llama desde Rust: sin permisos en la página).
+# Native "Upload…" dialog of the SFTP explorer (called from Rust: no permissions in the page).
 tauri-plugin-dialog = "2"
 
 [profile.dev]
@@ -41,10 +41,10 @@ lto = "thin"
 strip = true
 codegen-units = 4
 
-# Arrastrar archivos desde el Explorador: rutas de los ICoreWebView2File (clipimg.rs). Mismas versiones que wry.
+# Dragging files from Explorer: paths of the ICoreWebView2File (clipimg.rs). Same versions as wry.
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
 windows = { version = "0.62", features = ["Win32_System_Com", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi"] }
-# Transparencia de la ventana: Acrílico y Mica (glass.rs). Ya venía en el árbol por tauri.
+# Window transparency: Acrylic and Mica (glass.rs). It was already in the tree through tauri.
 window-vibrancy = "0.8"

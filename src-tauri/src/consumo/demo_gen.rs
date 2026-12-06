@@ -1,7 +1,7 @@
-//! Transcripts sintéticos para el modo demo y para las pruebas de coherencia: sesiones con subagentes, lecturas,
-//! Bash, skills, imágenes, pausas que caducan la caché y compactaciones, repartidas en los últimos `days` días.
-//! El demo de la interfaz (src/lib/fixtures/consumo_demo.json) sale de aquí pasando por el MISMO código que los
-//! datos reales (scan_period, session_with_facts, advise, informe::markdown).
+//! Synthetic transcripts for demo mode and for the coherence tests: sessions with subagents, reads,
+//! Bash, skills, images, pauses that expire the cache, and compactions, spread over the last `days` days.
+//! The UI demo (src/lib/fixtures/consumo_demo.json) comes from here through the SAME code as the
+//! real data (scan_period, session_with_facts, advise, informe::markdown).
 use super::*;
 use serde_json::json;
 
@@ -34,7 +34,7 @@ pub fn iso(ts: u64) -> String {
     format!("{}T{:02}:{:02}:{:02}Z", informe::day_of(ts), s / 3600, (s / 60) % 60, s % 60)
 }
 
-/// Simulador de un fichero: lleva el contexto y escribe líneas con usage coherente (1 token ≈ 4 caracteres).
+/// Simulator for one file: keeps the context and writes lines with consistent usage (1 token ≈ 4 characters).
 pub struct Sim {
     pub lines: Vec<String>,
     pub ts: u64,
@@ -47,7 +47,7 @@ pub struct Sim {
 }
 
 impl Sim {
-    /// `hidden`: tokens de sistema + herramientas que el transcript no muestra.
+    /// `hidden`: system + tool tokens the transcript does not show.
     pub fn new(ts: u64, model: &str, hidden: u64) -> Sim {
         Sim { lines: Vec::new(), ts, model: model.into(), ctx: 0, pending: 0, last_req: 0, n: 0, hidden }
     }
@@ -75,12 +75,12 @@ impl Sim {
         self.ts += 20;
     }
     pub fn attach(&mut self, kind: &str, chars: usize) {
-        // Como Claude Code: una skill cargada llega como `invoked_skills` con su nombre.
+        // Like Claude Code: a loaded skill arrives as `invoked_skills` with its name.
         let att = if kind == "skill" { json!({"type":"invoked_skills","skills":[{"name":"guia-de-estilo"}]}) } else { json!({"type":kind}) };
         self.lines.push(json!({"type":"attachment","timestamp":iso(self.ts),"attachment":att,"rendered":[{"content":"a".repeat(chars)}]}).to_string());
         self.pending += chars as u64 / 4;
     }
-    /// Llamada a una herramienta y su resultado (`imgs` imágenes además del texto).
+    /// Call to a tool and its result (`imgs` images besides the text).
     pub fn call(&mut self, name: &str, input: Value, chars: usize, imgs: usize, out: u64, dt: u64) {
         let id = format!("tu{}", self.lines.len());
         self.asst(json!([{"type":"tool_use","id":id,"name":name,"input":input}]), out);
@@ -137,7 +137,7 @@ const SUBS: &[(&str, &str, f64)] = &[
     ("peon", "claude-haiku-5-5", 1.5),
 ];
 
-/// Pasos de trabajo de un fichero (hilo principal o subagente).
+/// Work steps of one file (main thread or subagent).
 fn work(s: &mut Sim, r: &mut Rng, steps: u64, out_base: u64, main: bool, project_dir: &str) {
     for i in 0..steps {
         let x = r.next();
@@ -163,7 +163,7 @@ fn work(s: &mut Sim, r: &mut Rng, steps: u64, out_base: u64, main: bool, project
             s.user(r.int(200, 1200) as usize);
             s.say(out);
         } else if x < 0.86 && main {
-            // Pausa larga: la caché de 1 h caduca.
+            // Long pause: the 1 h cache expires.
             s.ts += r.int(65, 160) * 60;
             s.user(300);
             s.say(out);
@@ -176,8 +176,8 @@ fn work(s: &mut Sim, r: &mut Rng, steps: u64, out_base: u64, main: bool, project
     }
 }
 
-/// Escribe la cuenta sintética bajo `dir` (`<dir>/.claude/projects/...`). Sesiones entre `now - days` y `now`.
-/// Devuelve (carpeta de la cuenta, ruta de la sesión más rica del último día).
+/// Writes the synthetic account under `dir` (`<dir>/.claude/projects/...`). Sessions between `now - days` and `now`.
+/// Returns (account folder, path of the richest session of the last day).
 pub fn cuenta_demo(dir: &Path, now: u64, days: u64, seed: u64) -> (PathBuf, PathBuf) {
     let acc = dir.join(".claude");
     let mut r = Rng::new(seed);
@@ -192,7 +192,7 @@ pub fn cuenta_demo(dir: &Path, now: u64, days: u64, seed: u64) -> (PathBuf, Path
             let pdir = acc.join("projects").join(proj);
             std::fs::create_dir_all(&pdir).unwrap();
             let id = format!("{:08x}-1111-4222-8333-{:012x}", seed as u32, k);
-            // Hoy: sesiones que acaban antes de ahora.
+            // Today: sessions that end before now.
             let start = if d == 0 { now.saturating_sub((3 - j) * 3 * 3600 + 3600) } else { day0 + 7 * 3600 + j * 4 * 3600 + r.int(0, 3600) };
             let project_dir = format!("C:\\Users\\demo\\code\\{}", proj.trim_start_matches("C--Users-demo-").replace("C--Users-demo", ""));
             let mut s = Sim::new(start, "claude-opus-5-5", 18_000);

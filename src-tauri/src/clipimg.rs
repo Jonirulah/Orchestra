@@ -1,12 +1,12 @@
-//! Pegar imágenes en los terminales (ver src/lib/imagepaste.ts).
+//! Pasting images into terminals (see src/lib/imagepaste.ts).
 //!
-//! - `clipboard_image_info`: ¿hay una imagen en el portapapeles? (y su tamaño). Lo usan los paneles de Claude Code, que
-//!   leen ellos mismos el portapapeles con su atajo (Alt+V en Windows).
-//! - `clipboard_image_to_file`: guarda la imagen del portapapeles en PNG en `<caché>/paste/img-AAAAMMDD-HHMMSS-xxxx.png`
-//!   y devuelve la ruta, que el frontend pega en el panel (Codex, opencode, shells).
-//! - `ssh_upload_image`: sube un archivo de imagen al remoto (`~/.cache/orchestra-paste/`) por ssh con los mismos
-//!   argumentos y el mismo askpass de la bóveda que las métricas del servidor; el archivo entra por stdin a `cat`.
-//! - Al arrancar se borran las imágenes guardadas de más de 24 h.
+//! - `clipboard_image_info`: is there an image on the clipboard? (and its size). Used by Claude Code panes, which
+//!   read the clipboard themselves with their shortcut (Alt+V on Windows).
+//! - `clipboard_image_to_file`: saves the clipboard image as PNG in `<cache>/paste/img-YYYYMMDD-HHMMSS-xxxx.png`
+//!   and returns the path, which the frontend pastes into the pane (Codex, opencode, shells).
+//! - `ssh_upload_image`: uploads an image file to the remote (`~/.cache/orchestra-paste/`) over ssh with the same
+//!   arguments and the same vault askpass as the server metrics; the file goes through stdin to `cat`.
+//! - At startup, saved images older than 24 h are deleted.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,17 +16,17 @@ use tauri::{AppHandle, Manager};
 
 use crate::remote_metrics::{base_args, build_env, Dest};
 
-/// Tope del PNG guardado (y del archivo que se sube por SSH).
+/// Size cap of the saved PNG (and of the file uploaded over SSH).
 pub const MAX_BYTES: u64 = 25 * 1024 * 1024;
-/// Tope de píxeles antes de codificar (evita reservar gigas con un portapapeles absurdo).
+/// Pixel cap before encoding (avoids reserving gigabytes for an absurd clipboard).
 pub const MAX_PIXELS: u64 = 100_000_000;
-/// Antigüedad a partir de la cual se borran las imágenes guardadas.
+/// Age after which saved images are deleted.
 pub const MAX_AGE: Duration = Duration::from_secs(24 * 3600);
-/// Prefijo de los archivos propios (la limpieza solo toca estos).
+/// Prefix of our own files (cleanup only touches these).
 const PREFIX: &str = "img-";
-/// Carpeta remota (relativa al HOME) donde se suben las imágenes.
+/// Remote folder (relative to HOME) where images are uploaded.
 pub const REMOTE_DIR: &str = ".cache/orchestra-paste";
-/// Extensiones que se aceptan como imagen al arrastrar o subir.
+/// Extensions accepted as images when dragging or uploading.
 pub const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -45,9 +45,9 @@ pub struct Saved {
     pub bytes: u64,
 }
 
-// ---------- nombres y fechas (puro) ----------
+// ---------- names and dates (pure) ----------
 
-/// Fecha civil (UTC) de unos segundos desde 1970: (año, mes, día, hora, minuto, segundo). Algoritmo de H. Hinnant.
+/// Civil date (UTC) from seconds since 1970: (year, month, day, hour, minute, second). H. Hinnant's algorithm.
 fn civil(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
@@ -63,7 +63,7 @@ fn civil(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
     (y, m, d, (rem / 3600) as u32, ((rem % 3600) / 60) as u32, (rem % 60) as u32)
 }
 
-/// `img-AAAAMMDD-HHMMSS-xxxx.<ext>` (hora UTC; `xxxx` = 4 hexadecimales al azar para no pisar dos del mismo segundo).
+/// `img-YYYYMMDD-HHMMSS-xxxx.<ext>` (UTC time; `xxxx` = 4 random hex digits so two in the same second don't collide).
 pub fn file_name(secs: u64, rand: u16, ext: &str) -> String {
     let (y, mo, d, h, mi, s) = civil(secs);
     format!("{PREFIX}{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}-{rand:04x}.{ext}")
@@ -79,15 +79,15 @@ fn rand16() -> u16 {
     u16::from_le_bytes(b)
 }
 
-/// Extensión de imagen admitida (en minúsculas) de una ruta, o `None`.
+/// Supported image extension (lowercase) of a path, or `None`.
 pub fn image_ext(path: &str) -> Option<String> {
     let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
     IMAGE_EXTS.contains(&ext.as_str()).then_some(ext)
 }
 
-// ---------- guardado (puro sobre una carpeta) ----------
+// ---------- saving (pure over a folder) ----------
 
-/// Codifica RGBA8 en PNG.
+/// Encodes RGBA8 as PNG.
 pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {
@@ -101,8 +101,8 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Strin
     Ok(out)
 }
 
-/// Guarda una imagen RGBA como PNG en `dir` con nombre propio. Falla (sin escribir nada) si los datos no cuadran o si el
-/// PNG pasa de `max_bytes`. El error de tamaño empieza por `too-large:` seguido de los bytes, para que la interfaz lo traduzca.
+/// Saves an RGBA image as PNG in `dir` with our own name. Fails (writing nothing) if the data does not add up or if the
+/// PNG exceeds `max_bytes`. The size error starts with `too-large:` followed by the bytes, so the UI can translate it.
 pub fn save_rgba(dir: &Path, width: u32, height: u32, rgba: &[u8], max_bytes: u64, secs: u64, rand: u16) -> Result<Saved, String> {
     if width == 0 || height == 0 {
         return Err("empty image".into());
@@ -120,14 +120,14 @@ pub fn save_rgba(dir: &Path, width: u32, height: u32, rgba: &[u8], max_bytes: u6
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(file_name(secs, rand, "png"));
-    // Escritura atómica: el agente nunca ve un PNG a medias.
+    // Atomic write: the agent never sees a half-written PNG.
     let tmp = path.with_extension("png.tmp");
     std::fs::write(&tmp, &png).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
     Ok(Saved { path: path.to_string_lossy().into_owned(), width, height, bytes: png.len() as u64 })
 }
 
-/// Borra de `dir` los archivos propios (`img-*`) modificados hace más de `max_age`. Devuelve cuántos borró.
+/// Deletes from `dir` our own files (`img-*`) modified more than `max_age` ago. Returns how many it deleted.
 pub fn cleanup(dir: &Path, now: SystemTime, max_age: Duration) -> usize {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     let mut n = 0;
@@ -149,7 +149,7 @@ pub fn cleanup(dir: &Path, now: SystemTime, max_age: Duration) -> usize {
     n
 }
 
-/// Carpeta de las imágenes pegadas: `<ORCHESTRA_DATA_DIR>/cache/paste` en modo aislado; si no, la caché de la app
+/// Folder of pasted images: `<ORCHESTRA_DATA_DIR>/cache/paste` in isolated mode; otherwise the app cache
 /// (`%LOCALAPPDATA%\dev.orchestra.app\paste`).
 pub fn paste_dir(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(d) = std::env::var_os("ORCHESTRA_DATA_DIR").filter(|v| !v.is_empty()) {
@@ -158,7 +158,7 @@ pub fn paste_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_cache_dir().map(|d| d.join("paste")).map_err(|e| e.to_string())
 }
 
-/// Limpieza al arrancar (en otro hilo: no retrasa la ventana).
+/// Cleanup at startup (on another thread: it does not delay the window).
 pub fn cleanup_on_start(app: &AppHandle) {
     if let Ok(dir) = paste_dir(app) {
         std::thread::spawn(move || {
@@ -167,7 +167,7 @@ pub fn cleanup_on_start(app: &AppHandle) {
     }
 }
 
-// ---------- portapapeles ----------
+// ---------- clipboard ----------
 
 fn read_clipboard_image() -> Option<arboard::ImageData<'static>> {
     let mut cb = arboard::Clipboard::new().ok()?;
@@ -179,15 +179,15 @@ pub fn clipboard_image_info() -> Option<ImgInfo> {
     read_clipboard_image().map(|i| ImgInfo { width: i.width as u32, height: i.height as u32 })
 }
 
-/// Copia texto al portapapeles del sistema (copiar del terminal y demás «Copiar» de la app). Se hace desde Rust y no
-/// con `navigator.clipboard.writeText`, que depende del foco del documento de WebView2 y cuyos fallos se perdían.
+/// Copies text to the system clipboard (copying from the terminal and the other "Copy" actions in the app). Done from Rust
+/// and not with `navigator.clipboard.writeText`, which depends on the WebView2 document focus and whose failures got lost.
 #[tauri::command(async)]
 pub fn clipboard_write_text(text: String) -> Result<(), String> {
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     cb.set_text(text).map_err(|e| e.to_string())
 }
 
-/// `Ok(None)` si el portapapeles no trae imagen.
+/// `Ok(None)` if the clipboard holds no image.
 #[tauri::command(async)]
 pub fn clipboard_image_to_file(app: AppHandle) -> Result<Option<Saved>, String> {
     let Some(img) = read_clipboard_image() else { return Ok(None) };
@@ -195,10 +195,10 @@ pub fn clipboard_image_to_file(app: AppHandle) -> Result<Option<Saved>, String> 
     save_rgba(&dir, img.width as u32, img.height as u32, &img.bytes, MAX_BYTES, now_secs(), rand16()).map(Some)
 }
 
-// ---------- subida por SSH ----------
+// ---------- upload over SSH ----------
 
-/// Orden remota: limpia las de más de 24 h, crea la carpeta, escribe stdin en el archivo y devuelve su ruta absoluta.
-/// `name` ya viene saneado (solo `[A-Za-z0-9._-]`), así que no hace falta citarlo. Vale en sh, bash, zsh y fish ≥ 3.
+/// Remote command: cleans files older than 24 h, creates the folder, writes stdin to the file and returns its absolute path.
+/// `name` is already sanitized (only `[A-Za-z0-9._-]`), so it needs no quoting. Works in sh, bash, zsh and fish ≥ 3.
 pub fn remote_upload_cmd(name: &str) -> String {
     format!(
         "find ~/{REMOTE_DIR} -name '{PREFIX}*' -mmin +1440 -delete 2>/dev/null; \
@@ -210,7 +210,7 @@ fn safe_name(n: &str) -> bool {
     !n.is_empty() && !n.starts_with('-') && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// Orden `ssh` completa (sin secretos: el askpass va por el entorno con el NOMBRE de la entrada de la bóveda).
+/// Full `ssh` command (no secrets: the askpass goes through the environment with the NAME of the vault entry).
 pub fn upload_command(dest: &Dest, name: &str) -> std::process::Command {
     let mut a = base_args(dest);
     a.push(remote_upload_cmd(name));
@@ -222,7 +222,7 @@ pub fn upload_command(dest: &Dest, name: &str) -> std::process::Command {
     c
 }
 
-/// Sube `path` (imagen local de hasta 25 MB) a `~/.cache/orchestra-paste/` del host y devuelve la ruta remota.
+/// Uploads `path` (a local image of up to 25 MB) to the host's `~/.cache/orchestra-paste/` and returns the remote path.
 #[tauri::command(async)]
 pub fn ssh_upload_image(dest: Dest, path: String) -> Result<String, String> {
     dest.validate()?;
@@ -249,14 +249,14 @@ pub fn ssh_upload_image(dest: Dest, path: String) -> Result<String, String> {
     Ok(remote)
 }
 
-// ---------- arrastrar archivos desde el Explorador ----------
+// ---------- dragging files from Explorer ----------
 //
-// Con `dragDropEnabled: false` (necesario para el arrastre interno HTML5 en Windows) Tauri no da las rutas de lo que se
-// suelta. WebView2 sí: la página llama a `chrome.webview.postMessageWithAdditionalObjects(msg, files)` y aquí llegan los
-// `ICoreWebView2File` con su ruta. Se emite el evento `orchestra-file-drop` con `{ pane, paths }`.
-// El mensaje TIENE que ser una cadena: el manejador IPC de wry va primero y, con un objeto, devuelve error y WebView2 ya
-// no llama a los siguientes (medido). Con la cadena `orchestra-drop:<id>` wry se la pasa a Tauri, que no la entiende y
-// solo deja un console.error inofensivo; luego llega aquí.
+// With `dragDropEnabled: false` (needed for internal HTML5 drag on Windows) Tauri does not give the paths of what is
+// dropped. WebView2 does: the page calls `chrome.webview.postMessageWithAdditionalObjects(msg, files)` and the
+// `ICoreWebView2File` objects arrive here with their path. The `orchestra-file-drop` event is emitted with `{ pane, paths }`.
+// The message MUST be a string: wry's IPC handler runs first and, with an object, returns an error and WebView2 then
+// does not call the next ones (measured). With the string `orchestra-drop:<id>` wry passes it to Tauri, which does not
+// understand it and only leaves a harmless console.error; then it arrives here.
 
 #[derive(Serialize, Clone)]
 struct DropPaths {
@@ -264,7 +264,7 @@ struct DropPaths {
     paths: Vec<String>,
 }
 
-/// `orchestra-drop:<id del panel>` -> id (puro, para probarlo).
+/// `orchestra-drop:<pane id>` -> id (pure, so it can be tested).
 pub fn drop_pane_of(msg: &str) -> Option<String> {
     let id = msg.strip_prefix("orchestra-drop:")?;
     (!id.is_empty() && id.len() <= 128).then(|| id.to_string())
@@ -320,7 +320,7 @@ pub fn install_drop_bridge(app: &AppHandle) {
 #[cfg(not(windows))]
 pub fn install_drop_bridge(_app: &AppHandle) {}
 
-/// PWSTR reservada por WebView2 -> String (y se libera).
+/// PWSTR allocated by WebView2 -> String (and freed).
 #[cfg(windows)]
 unsafe fn take_pwstr(p: windows_core::PWSTR) -> String {
     if p.is_null() {
@@ -331,7 +331,7 @@ unsafe fn take_pwstr(p: windows_core::PWSTR) -> String {
     s
 }
 
-// ---------- pruebas ----------
+// ---------- tests ----------
 
 #[cfg(test)]
 mod tests {
@@ -353,7 +353,7 @@ mod tests {
         // 2026-10-31 13:45:09 UTC
         assert_eq!(file_name(1_793_454_309, 0x0a1b, "png"), "img-20261031-134509-0a1b.png");
         assert_eq!(file_name(0, 0, "jpg"), "img-19700101-000000-0000.jpg");
-        // 29 de febrero de un bisiesto
+        // 29 February of a leap year
         assert_eq!(file_name(951_782_400, 0xffff, "png"), "img-20000229-000000-ffff.png");
         assert!(safe_name(&file_name(1_793_454_309, 7, "png")));
     }
@@ -373,7 +373,7 @@ mod tests {
         let info = r.next_frame(&mut buf).unwrap();
         assert_eq!((info.width, info.height), (37, 21));
         assert_eq!(&buf[..info.buffer_size()], &rgba(37, 21)[..]);
-        // sin restos del guardado atómico
+        // no leftovers from the atomic save
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -398,14 +398,14 @@ mod tests {
         let other = d.join("notes.txt");
         std::fs::write(&own, b"x").unwrap();
         std::fs::write(&other, b"x").unwrap();
-        // Recién creados: nada que borrar.
+        // Just created: nothing to delete.
         assert_eq!(cleanup(&d, SystemTime::now(), MAX_AGE), 0);
-        // «Ahora» dentro de 25 h: el propio sí, el ajeno no.
+        // "Now" 25 h later: ours goes, the foreign one stays.
         let later = SystemTime::now() + Duration::from_secs(25 * 3600);
         assert_eq!(cleanup(&d, later, MAX_AGE), 1);
         assert!(!own.exists());
         assert!(other.exists());
-        assert_eq!(cleanup(&d.join("no-existe"), later, MAX_AGE), 0);
+        assert_eq!(cleanup(&d.join("does-not-exist"), later, MAX_AGE), 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -426,12 +426,12 @@ mod tests {
         assert!(args.iter().any(|a| a == "RemoteCommand=none"));
         let target = args.iter().position(|a| a == "me@srv.example.com").unwrap();
         assert_eq!(args[target - 1], "--");
-        assert_eq!(args.len(), target + 2, "la orden remota es UN solo argumento al final");
+        assert_eq!(args.len(), target + 2, "the remote command is ONE single argument at the end");
         let remote = &args[target + 1];
         assert!(remote.contains("cat > ~/.cache/orchestra-paste/img-20261031-134509-0001.png"));
         assert!(remote.contains("\"$HOME/.cache/orchestra-paste/img-20261031-134509-0001.png\""));
         assert!(!args.iter().any(|a| a.contains("password") && a != "host:h1:password"));
-        assert!(!args.iter().any(|a| a == "host:h1:password"), "el nombre del secreto va por el entorno");
+        assert!(!args.iter().any(|a| a == "host:h1:password"), "the secret name goes through the environment");
         let envs: Vec<(String, String)> = c.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()).unwrap_or_default())).collect();
         assert!(envs.iter().any(|(k, v)| k == "ORCHESTRA_ASKPASS_KEY" && v == "host:h1:password"));
     }
@@ -445,8 +445,8 @@ mod tests {
         assert_eq!(drop_pane_of(&format!("orchestra-drop:{}", "x".repeat(200))), None);
     }
 
-    /// Prueba manual con el portapapeles REAL: guarda lo que hubiera (texto o imagen), pone una imagen de 123×45 con
-    /// PowerShell (System.Windows.Forms.Clipboard.SetImage), la lee como lo hace el comando y lo restaura al final.
+    /// Manual test with the REAL clipboard: saves whatever was there (text or image), sets a 123×45 image with
+    /// PowerShell (System.Windows.Forms.Clipboard.SetImage), reads it the way the command does and restores it at the end.
     /// `cargo test --bin orchestra clipboard_real -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -463,14 +463,14 @@ mod tests {
         let st = std::process::Command::new("powershell.exe").args(["-NoProfile", "-STA", "-Command", ps]).status().unwrap();
         assert!(st.success());
         let img = read_clipboard_image();
-        // Restaurar SIEMPRE antes de comprobar nada.
+        // ALWAYS restore before checking anything.
         let mut cb = arboard::Clipboard::new().unwrap();
         match (&saved_img, &saved_text) {
             (Some(i), _) => { let _ = cb.set_image(i.clone()); }
             (None, Some(t)) => { let _ = cb.set_text(t.clone()); }
             _ => { let _ = cb.clear(); }
         }
-        let img = img.expect("no se leyó la imagen del portapapeles");
+        let img = img.expect("could not read the image from the clipboard");
         let d = tmpdir("real");
         let s = save_rgba(&d, img.width as u32, img.height as u32, &img.bytes, MAX_BYTES, now_secs(), rand16()).unwrap();
         println!("PNG {} {}x{} {} bytes", s.path, s.width, s.height, s.bytes);
@@ -481,8 +481,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Prueba manual con el portapapeles REAL: copia texto con acentos y emoji por el comando, lo lee con PowerShell
-    /// (Get-Clipboard) y restaura lo que hubiera. `cargo test --bin orchestra clipboard_real_text -- --ignored --nocapture`
+    /// Manual test with the REAL clipboard: copies text with accents and emoji through the command, reads it with PowerShell
+    /// (Get-Clipboard) and restores whatever was there. `cargo test --bin orchestra clipboard_real_text -- --ignored --nocapture`
     #[test]
     #[ignore]
     #[cfg(windows)]
@@ -491,13 +491,13 @@ mod tests {
         let saved_text = cb.get_text().ok();
         let saved_img = cb.get_image().ok().map(|i| i.to_owned_img());
         drop(cb);
-        let want = "copia ñandú 😀\nlínea 2";
+        let want = "copy \u{f1}and\u{fa} 😀\nl\u{ed}ne 2";
         let r = clipboard_write_text(want.to_string());
         let out = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-STA", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw"])
             .output()
             .unwrap();
-        // Restaurar SIEMPRE antes de comprobar nada.
+        // ALWAYS restore before checking anything.
         let mut cb = arboard::Clipboard::new().unwrap();
         match (&saved_img, &saved_text) {
             (Some(i), _) => { let _ = cb.set_image(i.clone()); }
@@ -506,7 +506,7 @@ mod tests {
         }
         r.unwrap();
         let got = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
-        println!("leído: {got:?}");
+        println!("read: {got:?}");
         assert_eq!(got.trim_end_matches('\n'), want);
     }
 }

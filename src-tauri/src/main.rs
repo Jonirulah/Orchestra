@@ -55,7 +55,7 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-/// Textos por defecto (inglés) del menú de la bandeja; el frontend los cambia con `set_tray_labels`.
+/// Default (English) labels of the tray menu; the frontend changes them with `set_tray_labels`.
 const TRAY_SHOW: &str = "Show Orchestra";
 const TRAY_QUIT: &str = "Quit (closes all terminals)";
 
@@ -65,7 +65,7 @@ fn tray_menu(app: &AppHandle, show: &str, quit: &str) -> tauri::Result<Menu<taur
     Menu::with_items(app, &[&show, &quit])
 }
 
-/// Cambia los textos del menú de la bandeja (idioma de la interfaz). Los ids de los items no cambian.
+/// Changes the tray menu labels (UI language). Item ids do not change.
 #[tauri::command]
 fn set_tray_labels(app: AppHandle, show: String, quit: String) -> Result<(), String> {
     let menu = tray_menu(&app, &show, &quit).map_err(|e| e.to_string())?;
@@ -76,7 +76,7 @@ fn set_tray_labels(app: AppHandle, show: String, quit: String) -> Result<(), Str
 }
 
 fn main() {
-    // ssh invoca este exe como SSH_ASKPASS: imprime el secreto y sale, sin abrir ventana.
+    // ssh runs this exe as SSH_ASKPASS: it prints the secret and exits, without opening a window.
     {
         let args: Vec<String> = std::env::args().collect();
         if vault::is_askpass_invocation(&args) {
@@ -205,7 +205,7 @@ fn main() {
             updater::update_install,
         ])
         .setup(|app| {
-            // ConPTY propio en Windows 10 (ratón en las apps de terminal): antes de abrir ningún PTY.
+            // Our own ConPTY on Windows 10 (mouse in terminal apps): before opening any PTY.
             if let Ok(dir) = store::base_dir(app.handle()) {
                 conpty_bundle::init(&dir);
             }
@@ -244,7 +244,7 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Cerrar con la X no mata las sesiones: la ventana se oculta a la bandeja.
+            // Closing with the X does not kill the sessions: the window hides to the tray.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let prefs = window.state::<Prefs>();
                 let ptys = window.state::<pty::PtyManager>();
@@ -257,7 +257,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error building Orchestra")
         .run(|app, event| {
-            // Al salir, el servidor MCP se para y claude-mcp.json deja de apuntar a un puerto muerto.
+            // On exit, the MCP server stops and claude-mcp.json stops pointing to a dead port.
             if let tauri::RunEvent::Exit = event {
                 if let Some(m) = app.try_state::<mcp::McpManager>() {
                     m.shutdown();
@@ -268,7 +268,7 @@ fn main() {
                 if let Some(m) = app.try_state::<std::sync::Arc<sftp::Manager>>() {
                     m.shutdown();
                 }
-                // Túneles SSH: se matan todos sus ssh (ninguno queda huérfano).
+                // SSH tunnels: all their ssh processes are killed (none is left orphaned).
                 if let Some(m) = app.try_state::<std::sync::Arc<portfwd::Manager>>() {
                     m.shutdown();
                 }

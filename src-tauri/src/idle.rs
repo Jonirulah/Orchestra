@@ -1,7 +1,7 @@
-//! Inactividad del usuario en el sistema (sin ratón ni teclado), para el auto-compact.
-//! Windows: `GetLastInputInfo` (user32) + `GetTickCount` (kernel32), declaradas a mano: sin crates nuevos.
+//! User inactivity on the system (no mouse or keyboard), for auto-compact.
+//! Windows: `GetLastInputInfo` (user32) + `GetTickCount` (kernel32), declared by hand: no new crates.
 
-/// Milisegundos entre dos marcas de `GetTickCount` (u32, vuelve a 0 cada ~49,7 días).
+/// Milliseconds between two `GetTickCount` marks (u32, wraps to 0 every ~49.7 days).
 pub fn tick_delta_ms(now: u32, last: u32) -> u32 {
     now.wrapping_sub(last)
 }
@@ -23,15 +23,15 @@ mod sys {
     }
 }
 
-/// Segundos desde la última entrada del usuario. Si la API falla devuelve 0 («activo»): es el lado seguro,
-/// porque el auto-compact solo actúa cuando el usuario lleva rato fuera.
+/// Seconds since the user's last input. If the API fails it returns 0 ("active"): that is the safe side,
+/// because auto-compact only acts when the user has been away for a while.
 #[cfg(windows)]
 pub fn idle_seconds() -> u64 {
     let mut info = sys::LastInputInfo {
         cb_size: std::mem::size_of::<sys::LastInputInfo>() as u32,
         dw_time: 0,
     };
-    // SAFETY: `info` es un LASTINPUTINFO válido con cbSize rellenado; las dos llamadas no guardan el puntero.
+    // SAFETY: `info` is a valid LASTINPUTINFO with cbSize filled in; neither call keeps the pointer.
     unsafe {
         if sys::GetLastInputInfo(&mut info) == 0 {
             return 0;
@@ -50,8 +50,8 @@ pub fn system_idle_seconds() -> u64 {
     idle_seconds()
 }
 
-/// Solo desarrollo: `ORCHESTRA_DEV_AUTOCOMPACT=ctxK=1,afterSec=30,idleSec=0` salta los límites de Settings
-/// para probar el auto-compact de verdad sin esperar 50 min (ver docs/ARCHITECTURE.md, «Auto-compact»).
+/// Development only: `ORCHESTRA_DEV_AUTOCOMPACT=ctxK=1,afterSec=30,idleSec=0` bypasses the Settings limits
+/// to test auto-compact for real without waiting 50 min (see docs/ARCHITECTURE.md, "Auto-compact").
 const DEV_VAR: &str = "ORCHESTRA_DEV_AUTOCOMPACT";
 
 fn dev_value(v: Option<std::ffi::OsString>) -> Option<String> {
@@ -63,8 +63,8 @@ pub fn dev_autocompact_override() -> Option<String> {
     dev_value(std::env::var_os(DEV_VAR))
 }
 
-/// Con la variable de desarrollo puesta, añade una línea a `autocompact-dev.log` en la carpeta de datos
-/// (decisiones y escrituras de `/compact`). Sin la variable no hace nada.
+/// With the dev variable set, appends a line to `autocompact-dev.log` in the data folder
+/// (decisions and `/compact` writes). Without the variable it does nothing.
 #[tauri::command]
 pub fn dev_autocompact_log(app: tauri::AppHandle, line: String) -> Result<(), String> {
     if dev_value(std::env::var_os(DEV_VAR)).is_none() {
@@ -101,12 +101,12 @@ mod tests {
 
     #[test]
     fn tick_delta_wraps_around() {
-        // GetTickCount dio la vuelta: now es pequeño y last cercano a u32::MAX.
+        // GetTickCount wrapped around: now is small and last is close to u32::MAX.
         assert_eq!(tick_delta_ms(1_000, u32::MAX - 999), 2_000);
         assert_eq!(tick_delta_ms(0, u32::MAX), 1);
     }
 
-    /// Lectura real: `cargo test real_idle -- --ignored --nocapture` (con el usuario activo debe dar un valor pequeño).
+    /// Real reading: `cargo test real_idle -- --ignored --nocapture` (with the user active it should give a small value).
     #[test]
     #[ignore]
     fn real_idle_seconds_prints() {
@@ -115,7 +115,7 @@ mod tests {
         #[cfg(windows)]
         {
             let mut info = sys::LastInputInfo { cb_size: std::mem::size_of::<sys::LastInputInfo>() as u32, dw_time: 0 };
-            // SAFETY: igual que en idle_seconds.
+            // SAFETY: same as in idle_seconds.
             let (ok, tick) = unsafe { (sys::GetLastInputInfo(&mut info), sys::GetTickCount()) };
             println!("API_OK={ok} last_input_tick={} now_tick={tick} idle_ms={}", info.dw_time, tick_delta_ms(tick, info.dw_time));
         }

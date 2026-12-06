@@ -1,5 +1,5 @@
-//! Cuentas (suscripciones) de Claude Code: cada una es una carpeta CLAUDE_CONFIG_DIR.
-//! Aquí solo se LEE la identidad (email, plan) para mostrarla; nunca se tocan tokens.
+//! Claude Code accounts (subscriptions): each one is a CLAUDE_CONFIG_DIR folder.
+//! Only the identity (email, plan) is READ here, to display it; tokens are never touched.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeProfile {
-    /// Ruta de la carpeta de configuración.
+    /// Path of the config folder.
     pub dir: String,
-    /// `true` si es la carpeta por defecto (~/.claude): no necesita CLAUDE_CONFIG_DIR.
+    /// `true` if it is the default folder (~/.claude): it needs no CLAUDE_CONFIG_DIR.
     pub is_default: bool,
     pub logged_in: bool,
     pub email: Option<String>,
@@ -42,7 +42,7 @@ fn identity(json_path: &Path) -> (bool, Option<String>, Option<String>, Option<S
 pub fn scan() -> Vec<ClaudeProfile> {
     let Some(home) = home() else { return vec![] };
     let mut out = Vec::new();
-    // La carpeta por defecto guarda su .claude.json en el HOME, no dentro de .claude.
+    // The default folder keeps its .claude.json in HOME, not inside .claude.
     let default_dir = home.join(".claude");
     if default_dir.is_dir() {
         let (ok, email, plan, org, uuid) = identity(&home.join(".claude.json"));
@@ -84,9 +84,9 @@ pub fn scan() -> Vec<ClaudeProfile> {
     out
 }
 
-/// Crea una carpeta de cuenta nueva que comparte historial, agentes, skills y plugins con
-/// ~/.claude (junctions: no necesitan permisos de administrador) y copia CLAUDE.md y
-/// settings.json. El login se hace después, abriendo `claude` con esa carpeta.
+/// Creates a new account folder that shares history, agents, skills and plugins with
+/// ~/.claude (junctions: they need no admin rights) and copies CLAUDE.md and
+/// settings.json. Login happens later, by opening `claude` with that folder.
 pub fn prepare(dir: &str) -> Result<(), String> {
     let home = home().ok_or("No user folder")?;
     let base = home.join(".claude");

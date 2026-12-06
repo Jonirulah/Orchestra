@@ -1,16 +1,16 @@
-//! Consumo: a qué se van los tokens de una sesión de Claude Code (fase C1, solo lectura).
+//! Usage: where the tokens of a Claude Code session go (phase C1, read-only).
 //!
-//! Para cada transcript (.jsonl) se saca la lista de peticiones (usage por petición, deduplicado por
-//! `message.id` como en `tokens.rs`) y los bloques que entran al contexto entre una petición y la
-//! siguiente (resultados de herramientas, adjuntos, mensajes, salida…). El tamaño de cada bloque se
-//! estima con el crecimiento del contexto entre dos peticiones, repartido por caracteres.
+//! For each transcript (.jsonl) we extract the list of requests (usage per request, deduplicated by
+//! `message.id` as in `tokens.rs`) and the blocks that enter the context between one request and the
+//! next (tool results, attachments, messages, output…). The size of each block is
+//! estimated from the context growth between two requests, split by characters.
 //!
-//! Coste real de un bloque de t tokens que entra en la petición k: t·w_escritura(k) + t·Σ w_lectura(j)
-//! para las peticiones j > k del mismo tramo (hasta compactar o acabar). Los pesos van por modelo.
+//! Real cost of a block of t tokens entering at request k: t·w_write(k) + t·Σ w_read(j)
+//! for the requests j > k of the same segment (until compaction or the end). Weights are per model.
 //!
-//! Lectura en streaming por líneas (nunca el fichero entero en memoria) e incremental: el estado del
-//! analizador se guarda en un índice en disco y solo se procesa lo añadido. En el índice no hay
-//! contenido: solo nombres de herramienta, rutas y como mucho 80 caracteres de vista previa.
+//! Streaming line-by-line read (never the whole file in memory) and incremental: the
+//! analyzer state is saved in an on-disk index and only what was appended is processed. The index holds no
+//! content: only tool names, paths and at most 80 characters of preview.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -21,9 +21,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-// ───────────────────────────── precios ─────────────────────────────
+// ───────────────────────────── prices ─────────────────────────────
 
-/// Precio en USD por millón de tokens.
+/// Price in USD per million tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Price {
     pub input: f64,
@@ -33,13 +33,13 @@ pub struct Price {
     pub output: f64,
 }
 
-/// Tabla de precios por modelo.
+/// Price table per model.
 ///
-/// Fuente: skill `claude-api` (tabla «Current Models», cacheada 2026-10-06, y `shared/prompt-caching.md`
-/// § Economics), consultada el 2026-11-07: escritura de caché = 1,25× la entrada (TTL 5 min) y 2× (TTL 1 h);
-/// lectura de caché ~0,1× la entrada, salvo Opus 5.5 (0,20 $), Sonnet 5.5 (0,20 $), Fable 5.1 (0,25 $) y
-/// Fable 5 (1 $). Haiku 5.5: 0,10/0,50 $ hasta 100K de prompt y 0,50/2,50 $ por encima; su lectura de caché
-/// no viene en la skill y se supone 0,1×. Modelo desconocido → precios de Opus 5.5 (el de por defecto).
+/// Source: skill `claude-api` (table "Current Models", cached 2026-10-06, and `shared/prompt-caching.md`
+/// § Economics), checked on 2026-11-07: cache write = 1.25× input (5 min TTL) and 2× (1 h TTL);
+/// cache read ~0.1× input, except Opus 5.5 ($0.20), Sonnet 5.5 ($0.20), Fable 5.1 ($0.25) and
+/// Fable 5 ($1). Haiku 5.5: $0.10/$0.50 up to a 100K prompt and $0.50/$2.50 above; its cache read
+/// is not in the skill and is assumed to be 0.1×. Unknown model → Opus 5.5 prices (the default one).
 pub fn price(model: &str, context: u64) -> Price {
     let m = model.to_ascii_lowercase();
     let m = m.split('[').next().unwrap_or("");
@@ -65,47 +65,47 @@ pub fn price(model: &str, context: u64) -> Price {
     Price { input, write_5m: input * 1.25, write_1h: input * 2.0, read, output }
 }
 
-// ───────────────────────────── tipos ─────────────────────────────
+// ───────────────────────────── types ─────────────────────────────
 
-/// Categoría de lo que entra al contexto.
+/// Category of what enters the context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum Cat {
-    /// Contexto de la primera petición (instrucciones, herramientas, MCP, CLAUDE.md, memoria, primer mensaje).
+    /// Context of the first request (instructions, tools, MCP, CLAUDE.md, memory, first message).
     Base,
     Read,
     Bash,
-    /// Grep y Glob.
+    /// Grep and Glob.
     Search,
     Mcp,
     Image,
-    /// Resultado de un subagente (Agent/Task) en el hilo padre.
+    /// Result of a subagent (Agent/Task) in the parent thread.
     Subagent,
-    /// system-reminder, hooks y adjuntos.
+    /// system-reminder, hooks and attachments.
     Reminder,
     User,
-    /// Resumen de una compactación.
+    /// Summary of a compaction.
     Compact,
     OtherTool,
     Output,
     Thinking,
-    /// Crecimiento del contexto sin ningún bloque visible que lo explique.
+    /// Context growth with no visible block to explain it.
     #[default]
     Unattributed,
 }
 
-/// Usage de una petición (máximo por campo entre las líneas del mismo mensaje).
+/// Usage of a request (max per field across the lines of the same message).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub input: u64,
     pub cache_create: u64,
-    /// De `cache_create`, lo escrito con TTL de 5 min / 1 h (si viene desglosado).
+    /// Of `cache_create`, what was written with a 5 min / 1 h TTL (if broken down).
     pub cache_5m: u64,
     pub cache_1h: u64,
     pub cache_read: u64,
     pub output: u64,
-    /// De `output`, lo dedicado a razonar.
+    /// Of `output`, the part spent on reasoning.
     pub thinking: u64,
 }
 
@@ -119,7 +119,7 @@ impl Usage {
         self.output = self.output.max(o.output);
         self.thinking = self.thinking.max(o.thinking);
     }
-    /// Tamaño del contexto enviado en la petición.
+    /// Size of the context sent in the request.
     pub fn context(&self) -> u64 {
         self.input + self.cache_create + self.cache_read
     }
@@ -128,25 +128,25 @@ impl Usage {
     }
 }
 
-/// Una petición al modelo. En el índice va con nombres cortos y sin los pesos (se recalculan al cargar).
+/// A request to the model. In the index it uses short names and no weights (recomputed on load).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
-    /// Segundos epoch (UTC).
+    /// Epoch seconds (UTC).
     #[serde(rename = "t")]
     pub ts: u64,
     #[serde(rename = "m")]
     pub model: String,
     #[serde(rename = "u", with = "usage_arr")]
     pub usage: Usage,
-    /// Tramo (sube con cada compactación).
+    /// Segment (goes up with each compaction).
     #[serde(rename = "g")]
     pub seg: u32,
-    /// Peso de escritura del contenido nuevo en esta petición (en «tokens de entrada» del modelo y en USD/token).
+    /// Write weight of the new content in this request (in the model's "input tokens" and in USD/token).
     #[serde(skip)]
     w_write: f64,
     #[serde(skip)]
     w_write_usd: f64,
-    /// Suma acumulada (dentro del tramo, incluida esta) del peso de lectura de caché.
+    /// Running sum (within the segment, this one included) of the cache read weight.
     #[serde(skip)]
     s_read: f64,
     #[serde(skip)]
@@ -154,8 +154,8 @@ pub struct Request {
 }
 
 impl Request {
-    /// Factura de la petición a precio de API: (tokens de entrada equivalentes de su modelo, USD).
-    /// Entrada + escritura de caché (5 min / 1 h; sin desglose, 1 h) + lectura de caché + salida.
+    /// Bill of the request at API price: (equivalent input tokens of its model, USD).
+    /// Input + cache write (5 min / 1 h; without breakdown, 1 h) + cache read + output.
     pub fn bill(&self) -> (f64, f64) {
         let p = price(&self.model, self.usage.context());
         let u = &self.usage;
@@ -169,15 +169,15 @@ impl Request {
         (usd * 1e6 / p.input, usd)
     }
 
-    /// Calcula los pesos a partir del modelo, el usage y la petición anterior del mismo tramo.
+    /// Computes the weights from the model, the usage and the previous request of the same segment.
     fn weigh(&mut self, prev_same_seg: Option<&Request>) {
         let p = price(&self.model, self.usage.context());
         let u = &self.usage;
-        // Peso de escritura de lo nuevo: mezcla de entrada normal y escritura de caché 5 min / 1 h.
+        // Write weight of the new content: a mix of normal input and 5 min / 1 h cache write.
         let (c5, c1) = if u.cache_5m + u.cache_1h > 0 {
             (u.cache_5m, u.cache_1h)
         } else {
-            (0, u.cache_create) // sin desglose: Claude Code usa 1 h
+            (0, u.cache_create) // no breakdown: Claude Code uses 1 h
         };
         let den = (u.input + c5 + c1) as f64;
         self.w_write_usd = if den > 0.0 {
@@ -194,7 +194,7 @@ impl Request {
     }
 }
 
-/// `Usage` como array de 7 números (índice más pequeño).
+/// `Usage` as an array of 7 numbers (smaller index).
 mod usage_arr {
     use super::Usage;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -207,27 +207,27 @@ mod usage_arr {
     }
 }
 
-/// Un bloque que entra al contexto (los de salida y thinking van siempre agregados).
+/// A block entering the context (output and thinking blocks are always aggregated).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Block {
     #[serde(rename = "c")]
     pub cat: Cat,
-    /// Herramienta (Read, Bash, mcp__srv__tool…) o tipo de adjunto.
+    /// Tool (Read, Bash, mcp__srv__tool…) or attachment type.
     #[serde(rename = "h", skip_serializing_if = "Option::is_none", default)]
     pub tool: Option<String>,
-    /// Ruta (Read), comando (Bash, ≤80), patrón, tipo de subagente… Nunca contenido.
+    /// Path (Read), command (Bash, ≤80), pattern, subagent type… Never content.
     #[serde(rename = "d", skip_serializing_if = "Option::is_none", default)]
     pub detail: Option<String>,
-    /// Índice de la petición en la que entra.
+    /// Index of the request it enters at.
     #[serde(rename = "r")]
     pub req: u32,
     #[serde(rename = "n")]
     pub chars: u64,
-    /// Tokens estimados.
+    /// Estimated tokens.
     pub t: u64,
 }
 
-/// Agregado de los bloques pequeños de un tramo y categoría (para no guardarlos uno a uno).
+/// Aggregate of the small blocks of a segment and category (so they are not stored one by one).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SmallAgg {
     #[serde(rename = "g")]
@@ -237,29 +237,29 @@ struct SmallAgg {
     #[serde(rename = "k")]
     count: u64,
     t: u64,
-    /// Parte fija del coste (escritura y, en salida/thinking, la generación).
+    /// Fixed part of the cost (writing and, for output/thinking, generation).
     #[serde(rename = "f")]
     fixed: f64,
     #[serde(rename = "fu")]
     fixed_usd: f64,
-    /// Σ t·S_lectura(k) al entrar: el coste de lectura es t·S_final − esto.
+    /// Σ t·S_read(k) on entry: the read cost is t·S_final − this.
     #[serde(rename = "s")]
     ts: f64,
     #[serde(rename = "su")]
     ts_usd: f64,
 }
 
-/// Coste de una categoría en una hora y un modelo: escritura de lo que entró, relecturas de lo que ya estaba y
-/// generación. De aquí salen TODOS los repartos recortados a un periodo (la suma de las celdas de un fichero es
-/// exactamente la suma de los costes de sus bloques; lo comprueba `celdas_cuadran_con_los_bloques`).
+/// Cost of a category in one hour and one model: writing what entered, rereads of what was already there and
+/// generation. ALL the splits trimmed to a period come from here (the sum of a file's cells is
+/// exactly the sum of its blocks' costs; checked by `cells_add_up_to_the_blocks`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Cell {
-    /// Hora epoch UTC (ts / 3600).
+    /// Epoch hour UTC (ts / 3600).
     h: u64,
-    /// Índice en `Analysis::cell_models`.
+    /// Index into `Analysis::cell_models`.
     m: u16,
     c: Cat,
-    /// Bloques que entraron (no cuenta relecturas).
+    /// Blocks that entered (rereads not counted).
     k: u64,
     t: u64,
     e: f64,
@@ -277,10 +277,10 @@ pub enum EventKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BreakCause {
-    /// Hueco mayor que el TTL de la caché.
+    /// Gap longer than the cache TTL.
     Expired,
     ModelChanged,
-    /// El prefijo cambió (herramientas, sistema, historia editada…).
+    /// The prefix changed (tools, system, edited history…).
     PrefixChanged,
 }
 
@@ -288,22 +288,22 @@ pub enum BreakCause {
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     pub kind: EventKind,
-    /// Petición afectada (para la compactación, la primera después).
+    /// Affected request (for compaction, the first one after).
     pub req: u32,
     pub ts: u64,
-    /// Compactación: tokens antes; caché rota: tokens reescritos sin explicación; arranque: contexto.
+    /// Compaction: tokens before; broken cache: tokens rewritten with no explanation; startup: context.
     pub tokens: u64,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub cause: Option<BreakCause>,
-    /// Compactación: tokens después. Caché rota: segundos de hueco.
+    /// Compaction: tokens after. Broken cache: seconds of gap.
     #[serde(default)]
     pub extra: u64,
-    /// Sobrecoste estimado (caché rota: reescribir en vez de leer), en tokens de entrada equivalentes.
+    /// Estimated extra cost (broken cache: rewriting instead of reading), in equivalent input tokens.
     #[serde(default)]
     pub cost: f64,
 }
 
-/// Bloque visto pero aún sin petición que lo cuente.
+/// Block seen but with no request to count it yet.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Pending {
     cat: Cat,
@@ -318,18 +318,18 @@ struct ToolCall {
     detail: Option<String>,
 }
 
-/// Peso en caracteres de una imagen (no se cuentan los bytes en base64): ~1600 tokens × 4.
+/// Character weight of an image (base64 bytes are not counted): ~1600 tokens × 4.
 const IMG_CHARS: u64 = 6400;
-/// Bloques por debajo de este tamaño se guardan agregados (el índice no crece con miles de bloques diminutos).
+/// Blocks below this size are stored aggregated (the index does not grow with thousands of tiny blocks).
 const SMALL_T: u64 = 400;
-/// Caché rota: lo reescrito sin explicación tiene que pasar de esto y del 20 % del contexto.
+/// Broken cache: what was rewritten with no explanation has to exceed this and 20 % of the context.
 const BREAK_MIN: u64 = 4000;
 
-/// Estado del analizador de un fichero. Se puede guardar y seguir más tarde (incremental).
+/// Analyzer state of a file. It can be saved and resumed later (incremental).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Analysis {
-    /// Bytes ya procesados (siempre al final de una línea completa).
+    /// Bytes already processed (always at the end of a complete line).
     pub offset: u64,
     pub lines: u64,
     pub bad_lines: u64,
@@ -337,44 +337,44 @@ pub struct Analysis {
     pub blocks: Vec<Block>,
     small: Vec<SmallAgg>,
     pub events: Vec<Event>,
-    /// Desglose de la base (lo que había antes de la primera petición): (etiqueta, caracteres).
+    /// Breakdown of the base (what was there before the first request): (label, characters).
     pub base_parts: Vec<(String, u64)>,
-    /// Tokens de contexto que desaparecieron sin compactación (edición de contexto, thinking descartado).
+    /// Context tokens that disappeared without compaction (context editing, discarded thinking).
     pub shrink: u64,
-    /// `permissionMode` de las entradas del usuario: (modo, veces).
+    /// `permissionMode` of the user entries: (mode, count).
     #[serde(default)]
     pub perms: Vec<(String, u64)>,
-    /// Índice de la petición siguiente a cada mensaje escrito (no resultados de herramienta): el primero es el encargo;
-    /// en un subagente, los siguientes son mensajes que llegaron después (SendMessage).
+    /// Index of the request following each typed message (not tool results): the first one is the task;
+    /// in a subagent, the next ones are messages that arrived later (SendMessage).
     #[serde(default)]
     pub user_turns: Vec<u32>,
-    /// Coste por (hora, modelo, categoría): ver `Cell`.
+    /// Cost per (hour, model, category): see `Cell`.
     #[serde(default)]
     cells: Vec<Cell>,
     #[serde(default)]
     cell_models: Vec<String>,
-    /// Tokens vivos por categoría en el tramo actual (se releen en cada petición nueva del tramo).
+    /// Live tokens per category in the current segment (reread on every new request of the segment).
     #[serde(default)]
     alive: Vec<(Cat, u64)>,
     #[serde(default)]
     alive_seg: u32,
     seg: u32,
     pending: Vec<Pending>,
-    /// Hora de la última línea no-asistente (inicio aproximado de la próxima petición).
+    /// Time of the last non-assistant line (approximate start of the next request).
     last_input_ts: u64,
     tools: HashMap<String, ToolCall>,
-    /// Compactación vista y aún sin petición posterior: (preTokens, postTokens, ts).
+    /// Compaction seen and with no later request yet: (preTokens, postTokens, ts).
     compact_pending: Option<(u64, u64, u64)>,
-    /// `message.id` de la última petición (para deduplicar aunque el mensaje quede partido entre dos lecturas).
+    /// `message.id` of the last request (to deduplicate even if the message is split across two reads).
     last_id: String,
-    /// Fichero de subagente: sus líneas son todas sidechain y cuentan.
+    /// Subagent file: all its lines are sidechain and they count.
     sidechain_ok: bool,
-    /// Pesos de las peticiones calculados (no van al índice).
+    /// Computed request weights (not stored in the index).
     #[serde(skip)]
     hydrated: bool,
 }
 
-// ───────────────────────────── líneas del jsonl ─────────────────────────────
+// ───────────────────────────── jsonl lines ─────────────────────────────
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -439,7 +439,7 @@ struct RawOutDetails {
 struct Att {
     #[serde(rename = "type")]
     kind: String,
-    /// `invoked_skills`: las skills cargadas (C11: el consejo dice su nombre, no «invoked_skills»).
+    /// `invoked_skills`: the loaded skills (C11: the tip gives their name, not "invoked_skills").
     #[serde(default)]
     skills: Vec<AttSkill>,
 }
@@ -478,8 +478,8 @@ fn usage_of(u: &RawUsage) -> Usage {
     }
 }
 
-/// Primeros `n` caracteres, en una línea.
-/// Primeros `n` caracteres en una línea; si corta, acaba en «…» (el anonimizador quita el trozo de ruta cortado).
+/// First `n` characters, on one line.
+/// First `n` characters on one line; if it cuts, it ends with "…" (the anonymizer removes the cut path fragment).
 fn clip(s: &str, n: usize) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() <= n {
@@ -488,7 +488,7 @@ fn clip(s: &str, n: usize) -> String {
     one.chars().take(n - 1).chain(std::iter::once('…')).collect()
 }
 
-/// Como `clip` pero se queda con el final (en una ruta, lo que distingue un fichero de otro es el final).
+/// Like `clip` but keeps the end (in a path, what tells one file from another is the end).
 fn clip_tail(s: &str, n: usize) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     let len = one.chars().count();
@@ -499,7 +499,7 @@ fn clip_tail(s: &str, n: usize) -> String {
 }
 
 fn text_len(v: &Value) -> (u64, u64) {
-    // (caracteres de texto, imágenes)
+    // (text characters, images)
     match v {
         Value::String(s) => (s.len() as u64, 0),
         Value::Array(a) => a.iter().fold((0, 0), |(c, i), b| match b["type"].as_str() {
@@ -542,8 +542,8 @@ fn tool_detail(name: &str, input: &Value) -> Option<String> {
     }
 }
 
-/// Categoría de un texto del «usuario»: lo que escribe la persona, o algo inyectado (recordatorios,
-/// comandos, avisos de fin de un subagente en segundo plano).
+/// Category of a "user" text: what the person types, or something injected (reminders,
+/// commands, end notices of a background subagent).
 fn user_text_cat(s: &str, base: Cat) -> Cat {
     if base != Cat::User {
         return base;
@@ -558,21 +558,21 @@ fn user_text_cat(s: &str, base: Cat) -> Cat {
     }
 }
 
-/// Vista previa (≤80 caracteres) de un texto inyectado (skill cargada, recordatorio, aviso). Lo que escribe la
-/// persona no se guarda.
+/// Preview (≤80 characters) of an injected text (loaded skill, reminder, notice). What the
+/// person types is not stored.
 fn preview(cat: Cat, s: &str) -> Option<String> {
     (cat != Cat::User).then(|| clip(s, 80))
 }
 
-// ───────────────────────────── analizador ─────────────────────────────
+// ───────────────────────────── analyzer ─────────────────────────────
 
 impl Analysis {
-    /// `sidechain_ok`: true para ficheros de subagente (todas sus líneas son sidechain).
+    /// `sidechain_ok`: true for subagent files (all their lines are sidechain).
     pub fn new(sidechain_ok: bool) -> Self {
         Analysis { sidechain_ok, hydrated: true, ..Default::default() }
     }
 
-    /// Recalcula los pesos de las peticiones tras cargar del índice (misma aritmética, mismo resultado).
+    /// Recomputes the request weights after loading from the index (same arithmetic, same result).
     pub fn rehydrate(&mut self) {
         if self.hydrated {
             return;
@@ -591,14 +591,14 @@ impl Analysis {
         }
     }
 
-    /// Procesa una línea completa (sin el salto). Devuelve false si no es JSON válido.
+    /// Processes a complete line (without the newline). Returns false if it is not valid JSON.
     pub fn feed_line(&mut self, line: &str) -> bool {
         self.lines += 1;
         let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() {
             return true;
         }
-        // Copias de la petición (muy grandes) y otros registros que no son conversación.
+        // Copies of the request (very large) and other records that are not conversation.
         if line.starts_with(r#"{"type":"api-"#) || line.starts_with(r#"{"type":"file-history"#) {
             return true;
         }
@@ -648,7 +648,7 @@ impl Analysis {
             "system" if v.subtype.as_deref() == Some("compact_boundary") => {
                 let (pre, post) = v.compact.as_ref().map(|c| (c.pre, c.post)).unwrap_or((0, 0));
                 self.compact_pending = Some((pre, post, ts));
-                // Lo que quedaba pendiente iba al contexto viejo: se descarta.
+                // What was still pending belonged to the old context: it is dropped.
                 self.pending.clear();
             }
             _ => {}
@@ -690,7 +690,7 @@ impl Analysis {
                             };
                             let cat = tool_cat(&name);
                             let (chars, imgs) = text_len(&b["content"]);
-                            // Un resultado vacío también ocupa algo (la envoltura del bloque).
+                            // An empty result also takes some space (the block wrapper).
                             self.push_pending(cat, Some(name.clone()), detail.clone(), chars.max(20));
                             for _ in 0..imgs {
                                 self.push_pending(Cat::Image, Some(name.clone()), detail.clone(), IMG_CHARS);
@@ -735,7 +735,7 @@ impl Analysis {
                 return;
             }
         }
-        // Respuestas sintéticas (errores de API, límites): no son peticiones reales.
+        // Synthetic responses (API errors, limits): not real requests.
         if usage.is_zero() {
             return;
         }
@@ -745,7 +745,7 @@ impl Analysis {
     }
 
     fn new_request(&mut self, model: String, usage: Usage, ts: u64) {
-        // Antes de abrir la petición nueva se cierra la anterior: ya se conoce su salida definitiva.
+        // Before opening the new request the previous one is closed: its final output is now known.
         let k = self.requests.len() as u32;
         let ctx = usage.context();
         let compacted = self.compact_pending.take();
@@ -760,7 +760,7 @@ impl Analysis {
         let r_eq = p.read / p.input;
         let w_write = req.w_write;
         let start_ts = if self.last_input_ts > 0 { self.last_input_ts } else { ts };
-        // Relectura de lo que ya estaba en el contexto del tramo (lo de un tramo anterior ya no se lee).
+        // Reread of what was already in the segment's context (a previous segment's content is no longer read).
         if self.alive_seg != seg {
             self.alive.clear();
             self.alive_seg = seg;
@@ -775,26 +775,26 @@ impl Analysis {
         let pending = std::mem::take(&mut self.pending);
         match (&prev, compacted) {
             (None, _) => {
-                // Primera petición: todo su contexto es la base fija.
+                // First request: its whole context is the fixed base.
                 self.base_parts = pending
                     .iter()
                     .map(|p| (p.tool.clone().unwrap_or_else(|| format!("{:?}", p.cat).to_lowercase()), p.chars))
                     .collect();
                 self.add_block(&req, k, Cat::Base, None, None, pending.iter().map(|p| p.chars).sum(), ctx);
                 if usage.cache_read * 10 < ctx {
-                    // Sobrecoste: escribir lo que no estaba en caché en vez de leerlo.
+                    // Extra cost: writing what was not in the cache instead of reading it.
                     let cost = ctx.saturating_sub(usage.cache_read) as f64 * (w_write - r_eq).max(0.0);
                     self.events.push(Event { kind: EventKind::ColdStart, req: k, ts, tokens: ctx, cause: None, extra: 0, cost });
                 }
             }
             (Some(pr), Some((pre, post, cts))) => {
-                // Tras compactar se reescribe la base y entra el resumen.
+                // After compacting, the base is rewritten and the summary enters.
                 let base0 = self.blocks.iter().find(|b| b.cat == Cat::Base).map(|b| b.t).unwrap_or(0);
                 let base_t = base0.min(ctx);
                 self.add_block(&req, k, Cat::Base, Some("compact".into()), None, 0, base_t);
                 self.spread(&req, k, pending, ctx - base_t, Cat::Compact);
                 self.add_output_of(pr, &req, k, 0);
-                // Sobrecoste: la petición siguiente reescribe todo su contexto (base + resumen) en vez de leerlo.
+                // Extra cost: the next request rewrites its whole context (base + summary) instead of reading it.
                 let cost = ctx.saturating_sub(usage.cache_read) as f64 * (w_write - r_eq).max(0.0);
                 self.events.push(Event { kind: EventKind::Compaction, req: k, ts: cts, tokens: pre, cause: None, extra: post, cost });
             }
@@ -804,10 +804,10 @@ impl Analysis {
                     self.shrink += (-grow) as u64;
                 }
                 let grow = grow.max(0) as u64;
-                // La salida anterior entra primero; si el contexto creció menos (thinking descartado), se recorta.
+                // The previous output enters first; if the context grew less (discarded thinking), it is trimmed.
                 let out_t = self.add_output_of(pr, &req, k, grow);
                 self.spread(&req, k, pending, grow - out_t, Cat::Unattributed);
-                // Caché rota: escritura de caché que no explica el contenido nuevo.
+                // Broken cache: a cache write that the new content does not explain.
                 let unexplained = usage.cache_create.saturating_sub(grow + 1024);
                 if unexplained > BREAK_MIN && unexplained * 5 > ctx {
                     let ttl = if pr.usage.cache_1h > 0 || pr.usage.cache_5m == 0 { 3600 } else { 300 };
@@ -827,9 +827,9 @@ impl Analysis {
         self.requests.push(req);
     }
 
-    /// Mete como bloques la salida (y el thinking) de la petición `pr`, que entra en `req`: como mucho
-    /// `cap` tokens (si el contexto creció menos que la salida, sobra thinking descartado). Devuelve lo metido.
-    /// El coste de generar se carga a la salida completa, entre o no en el contexto.
+    /// Adds as blocks the output (and thinking) of request `pr`, which enters at `req`: at most
+    /// `cap` tokens (if the context grew less than the output, the excess is discarded thinking). Returns what was added.
+    /// The generation cost is charged to the full output, whether it enters the context or not.
     fn add_output_of(&mut self, pr: &Request, req: &Request, k: u32, cap: u64) -> u64 {
         let p = price(&pr.model, pr.usage.context());
         let think_full = pr.usage.thinking.min(pr.usage.output);
@@ -848,7 +848,7 @@ impl Analysis {
         out + think
     }
 
-    /// Reparte `t` tokens entre los bloques pendientes por caracteres. Sin bloques → `fallback`.
+    /// Splits `t` tokens among the pending blocks by characters. No blocks → `fallback`.
     fn spread(&mut self, req: &Request, k: u32, pending: Vec<Pending>, t: u64, fallback: Cat) {
         let total: u64 = pending.iter().map(|p| p.chars).sum();
         if total == 0 {
@@ -885,7 +885,7 @@ impl Analysis {
                 None => self.alive.push((cat, t)),
             }
         }
-        // La salida y el thinking no salen en el top: siempre agregados.
+        // Output and thinking do not show in the top list: always aggregated.
         if (t >= SMALL_T || cat == Cat::Base) && cat != Cat::Output && cat != Cat::Thinking {
             self.blocks.push(Block { cat, tool, detail, req: k, chars, t });
         } else {
@@ -917,7 +917,7 @@ impl Analysis {
             }
         } as u16;
         let h = ts / 3600;
-        // Las celdas de la hora actual están al final: se busca solo en las últimas.
+        // The cells of the current hour are at the end: only the last ones are searched.
         let n = self.cells.len();
         if let Some(c) = self.cells[n.saturating_sub(48)..].iter_mut().rev().find(|c| c.h == h && c.m == m && c.c == cat) {
             c.k += k;
@@ -929,14 +929,14 @@ impl Analysis {
         self.cells.push(Cell { h, m, c: cat, k, t, e, u });
     }
 
-    /// Lee lo nuevo de `path` desde `self.offset`, línea a línea. Una línea a medias (el fichero se está
-    /// escribiendo) se deja para la próxima vez. Devuelve los bytes leídos.
+    /// Reads what is new in `path` from `self.offset`, line by line. A half-written line (the file is being
+    /// written) is left for next time. Returns the bytes read.
     pub fn feed_file(&mut self, path: &Path, cancel: Option<&AtomicBool>) -> std::io::Result<u64> {
         self.rehydrate();
         let mut f = File::open(path)?;
         let len = f.metadata()?.len();
         if len < self.offset {
-            // El fichero se ha rehecho: se empieza de cero.
+            // The file was recreated: start from scratch.
             *self = Analysis::new(self.sidechain_ok);
         }
         f.seek(SeekFrom::Start(self.offset))?;
@@ -966,7 +966,7 @@ impl Analysis {
         Ok(self.offset - start)
     }
 
-    /// S de lectura final de cada tramo.
+    /// Final read S of each segment.
     #[cfg(test)]
     fn seg_end(&self) -> HashMap<u32, (f64, f64)> {
         let mut m = HashMap::new();
@@ -976,7 +976,7 @@ impl Analysis {
         m
     }
 
-    /// Coste (tokens de entrada equivalentes, USD) de un bloque.
+    /// Cost (equivalent input tokens, USD) of a block.
     #[cfg(test)]
     pub fn block_cost(&self, b: &Block, ends: &HashMap<u32, (f64, f64)>) -> (f64, f64) {
         let r = &self.requests[b.req as usize];
@@ -985,7 +985,7 @@ impl Analysis {
         (t * r.w_write + t * (se - r.s_read), t * r.w_write_usd + t * (su - r.s_read_usd))
     }
 
-    /// Costes por categoría a partir de los bloques (forma lenta; los tests la comparan con las celdas).
+    /// Costs per category from the blocks (slow path; the tests compare it with the cells).
     #[cfg(test)]
     pub fn cats_from_blocks(&self) -> Vec<CatAgg> {
         let ends = self.seg_end();
@@ -1023,8 +1023,8 @@ impl Analysis {
         cats
     }
 
-    /// Reparto del fichero recortado al periodo (horas desde `since`; `since` = 0 → todo). Sale de las celdas:
-    /// categorías, modelos y horas suman exactamente lo mismo (`eq`, `usd`).
+    /// Split of the file trimmed to the period (hours since `since`; `since` = 0 → everything). It comes from the cells:
+    /// categories, models and hours add up to exactly the same (`eq`, `usd`).
     pub fn slice(&self, since: u64) -> PeriodSlice {
         let h0 = since / 3600;
         let mut cats: HashMap<Cat, CatAgg> = HashMap::new();
@@ -1050,7 +1050,7 @@ impl Analysis {
         for c in self.cells.iter().filter(|c| c.h >= h0) {
             add(c.h, c.m, c.c, c.k, c.t, c.e, c.u);
         }
-        // La salida de la última petición no ha entrado aún en ningún contexto, pero ya se generó.
+        // The output of the last request has not entered any context yet, but it was already generated.
         if let Some(last) = self.requests.last().filter(|r| r.ts / 3600 >= h0) {
             let p = price(&last.model, last.usage.context());
             let think = last.usage.thinking.min(last.usage.output);
@@ -1094,11 +1094,11 @@ impl Analysis {
         PeriodSlice { eq: cats.iter().map(|c| c.eq).sum(), usd: cats.iter().map(|c| c.usd).sum(), cats, by_model, by_hour, by_hour_cat, requests, usage }
     }
 
-    /// Coste de cada bloque grande dentro del periodo: su escritura si entró en el periodo y las relecturas de
-    /// las peticiones del periodo. `since` = 0 → coste entero (== `block_cost`).
+    /// Cost of each large block within the period: its write if it entered within the period and the rereads of
+    /// the period's requests. `since` = 0 → whole cost (== `block_cost`).
     pub fn block_costs_in(&self, since: u64) -> Vec<(f64, f64)> {
         let h0 = since / 3600;
-        // Peso de lectura acumulado de las peticiones del periodo (todas las peticiones, en orden).
+        // Accumulated read weight of the period's requests (all requests, in order).
         let mut acc = Vec::with_capacity(self.requests.len());
         let mut seg_last: HashMap<u32, usize> = HashMap::new();
         let (mut ae, mut au) = (0.0f64, 0.0f64);
@@ -1127,11 +1127,11 @@ impl Analysis {
             .collect()
     }
 
-    /// Bloques más caros dentro del periodo (sin base, salida ni thinking).
+    /// Most expensive blocks within the period (no base, output or thinking).
     pub fn top_in(&self, since: u64, top_n: usize) -> Vec<TopBlock> {
         let h0 = since / 3600;
         let costs = self.block_costs_in(since);
-        // Relecturas dentro del periodo: peticiones del periodo acumuladas, y última petición de cada tramo.
+        // Rereads within the period: the period's requests accumulated, and the last request of each segment.
         let mut cnt = Vec::with_capacity(self.requests.len());
         let mut seg_last: HashMap<u32, usize> = HashMap::new();
         let mut c = 0u32;
@@ -1181,7 +1181,7 @@ impl Analysis {
             .collect()
     }
 
-    /// Resumen con costes (todo el fichero).
+    /// Summary with costs (the whole file).
     pub fn summary(&self, top_n: usize) -> Summary {
         let sl = self.slice(0);
         let top = self.top_in(0, top_n);
@@ -1210,13 +1210,13 @@ impl Analysis {
         }
     }
 
-    /// Hechos del fichero para el motor de consejos (bloques grandes con su coste, contexto por petición…).
+    /// File facts for the tips engine (large blocks with their cost, context per request…).
     pub fn facts(&self, session: &str, project: &str, who: &Who) -> consejos::FileFacts {
         self.facts_in(session, project, who, 0)
     }
 
-    /// Hechos recortados al periodo (desde `since`): costes, bloques, eventos y peticiones del periodo. `reqs` sigue
-    /// teniendo una entrada por petición (los índices `req` valen), con coste 0 fuera del periodo.
+    /// Facts trimmed to the period (since `since`): costs, blocks, events and requests of the period. `reqs` still
+    /// has one entry per request (the `req` indices stay valid), with cost 0 outside the period.
     pub fn facts_in(&self, session: &str, project: &str, who: &Who, since: u64) -> consejos::FileFacts {
         let h0 = since / 3600;
         let inp = |ts: u64| ts / 3600 >= h0;
@@ -1256,7 +1256,7 @@ impl Analysis {
                 (e.clone(), usd)
             })
             .collect();
-        // Coste de generar la salida y el thinking de las peticiones del periodo (sin escrituras ni relecturas).
+        // Cost of generating the output and thinking of the period's requests (no writes or rereads).
         let (mut gen_out, mut gen_think) = ((0.0, 0.0), (0.0, 0.0));
         for r in self.requests.iter().filter(|r| inp(r.ts)) {
             let p = price(&r.model, r.usage.context());
@@ -1300,13 +1300,13 @@ impl Analysis {
         }
     }
 
-    /// Peticiones posteriores del mismo tramo (veces que se relee un bloque que entra en `k`).
+    /// Later requests of the same segment (times a block entering at `k` is reread).
     fn rereads(&self, k: u32) -> u32 {
         let seg = self.requests[k as usize].seg;
         self.requests[k as usize + 1..].iter().take_while(|r| r.seg == seg).count() as u32
     }
 
-    /// Σ t de los bloques (grandes y pequeños) de un tramo, base incluida.
+    /// Σ t of the blocks (large and small) of a segment, base included.
     #[cfg(test)]
     pub fn attributed_tokens(&self, seg: u32) -> u64 {
         let big: u64 = self.blocks.iter().filter(|b| self.requests[b.req as usize].seg == seg).map(|b| b.t).sum();
@@ -1315,18 +1315,18 @@ impl Analysis {
     }
 }
 
-// ───────────────────────────── resúmenes ─────────────────────────────
+// ───────────────────────────── summaries ─────────────────────────────
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CatAgg {
     pub cat: Cat,
     pub count: u64,
-    /// Tokens que entraron al contexto.
+    /// Tokens that entered the context.
     pub t: u64,
-    /// Coste real en tokens de entrada equivalentes (del modelo de cada petición).
+    /// Real cost in equivalent input tokens (of each request's model).
     pub eq: f64,
-    /// Coste real en USD a precio de API (solo para comparar entre modelos; es suscripción).
+    /// Real cost in USD at API price (only to compare across models; it is a subscription).
     pub usd: f64,
 }
 
@@ -1343,32 +1343,32 @@ pub struct TopBlock {
     pub t: u64,
     pub eq: f64,
     pub usd: f64,
-    /// Peticiones posteriores en las que se releyó.
+    /// Later requests in which it was reread.
     pub rereads: u32,
-    /// Fórmula del coste (comprobable): eq = t × w + t × n × r. `w` = peso de escritura por token (0 si entró antes
-    /// del periodo), `n` = relecturas dentro del periodo, `r` = peso medio de lectura de caché por token y relectura.
+    /// Cost formula (checkable): eq = t × w + t × n × r. `w` = write weight per token (0 if it entered before
+    /// the period), `n` = rereads within the period, `r` = average cache read weight per token and reread.
     #[serde(default)]
     pub w: f64,
     #[serde(default)]
     pub n: u32,
     #[serde(default)]
     pub r: f64,
-    /// Fichero de la sesión (solo en el informe global).
+    /// Session file (only in the global report).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub session: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub who: Option<String>,
 }
 
-/// Reparto de un fichero dentro de un periodo (ver `Analysis::slice`).
+/// Split of a file within a period (see `Analysis::slice`).
 #[derive(Debug, Clone, Default)]
 pub struct PeriodSlice {
     pub cats: Vec<CatAgg>,
-    /// (modelo, eq, usd, peticiones).
+    /// (model, eq, usd, requests).
     pub by_model: Vec<(String, f64, f64, u64)>,
-    /// (hora epoch UTC, eq, usd, peticiones).
+    /// (epoch hour UTC, eq, usd, requests).
     pub by_hour: Vec<(u64, f64, f64, u64)>,
-    /// (hora epoch UTC, categoría, eq, usd): las mismas celdas que `by_hour`, partidas por categoría.
+    /// (epoch hour UTC, category, eq, usd): the same cells as `by_hour`, split by category.
     pub by_hour_cat: Vec<(u64, Cat, f64, f64)>,
     pub eq: f64,
     pub usd: f64,
@@ -1380,7 +1380,7 @@ pub struct PeriodSlice {
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub requests: u64,
-    /// Contexto de la primera petición.
+    /// Context of the first request.
     pub base: u64,
     pub last_context: u64,
     pub max_context: u64,
@@ -1395,11 +1395,11 @@ pub struct Summary {
     pub last_ts: u64,
 }
 
-/// Quién hace las peticiones de un fichero.
+/// Who makes the requests of a file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Who {
-    /// None = hilo principal.
+    /// None = main thread.
     pub agent_type: Option<String>,
     pub description: Option<String>,
 }
@@ -1410,7 +1410,7 @@ impl Who {
     }
 }
 
-/// `agent-x.jsonl` → lee `agent-x.meta.json` (agentType, description). Fichero principal → `Who::default()`.
+/// `agent-x.jsonl` → reads `agent-x.meta.json` (agentType, description). Main file → `Who::default()`.
 pub fn who_of(path: &Path) -> Who {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if !name.starts_with("agent-") {
@@ -1428,7 +1428,7 @@ fn is_sub(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("agent-"))
 }
 
-/// Ficheros de subagente de una sesión: `<sesión>/subagents/**/agent-*.jsonl`.
+/// Subagent files of a session: `<session>/subagents/**/agent-*.jsonl`.
 pub fn subagent_files(session: &Path) -> Vec<PathBuf> {
     let dir = session.with_extension("").join("subagents");
     let mut out = Vec::new();
@@ -1448,7 +1448,7 @@ pub fn subagent_files(session: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Analiza un fichero entero, en streaming.
+/// Analyzes a whole file, streaming.
 pub fn analyze_file(path: &Path) -> std::io::Result<Analysis> {
     let mut a = Analysis::new(is_sub(path));
     a.feed_file(path, None)?;
@@ -1467,16 +1467,16 @@ pub struct FileReport {
 #[serde(rename_all = "camelCase")]
 pub struct SessionReport {
     pub main: FileReport,
-    /// Contexto por petición del hilo principal (para la línea de tamaño): (ts, contexto, tramo).
+    /// Context per request of the main thread (for the size line): (ts, context, segment).
     pub context_line: Vec<(u64, u64, u32)>,
     pub base_parts: Vec<(String, u64)>,
     pub subagents: Vec<FileReport>,
-    /// Consejos de la sesión (los pone el comando).
+    /// Tips of the session (set by the command).
     pub advice: Vec<consejos::Consejo>,
-    /// C11: ahorro si se aplican todos los consejos, sin doble conteo (usd, eq): `consejos::total_saving`.
+    /// C11: saving if all the tips are applied, without double counting (usd, eq): `consejos::total_saving`.
     #[serde(default)]
     pub advice_total: (f64, f64),
-    /// Bloques agrupados por origen (LA agregación de los consejos y del informe), los más caros.
+    /// Blocks grouped by origin (THE aggregation of the tips and the report), most expensive first.
     #[serde(default)]
     pub origins: Vec<consejos::Origen>,
 }
@@ -1486,7 +1486,7 @@ pub fn session_report(path: &Path, top_n: usize) -> std::io::Result<SessionRepor
     session_with_facts(path, top_n).map(|x| x.0)
 }
 
-/// Informe de una sesión y los hechos de sus ficheros (para los consejos de la sesión).
+/// Report of a session and the facts of its files (for the session tips).
 pub fn session_with_facts(path: &Path, top_n: usize) -> std::io::Result<(SessionReport, consejos::Facts)> {
     let a = analyze_file(path)?;
     let proj = project_of(path);
@@ -1514,7 +1514,7 @@ pub fn session_with_facts(path: &Path, top_n: usize) -> std::io::Result<(Session
     Ok((rep, facts))
 }
 
-// ───────────────────────────── índice y escaneo ─────────────────────────────
+// ───────────────────────────── index and scan ─────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1566,13 +1566,13 @@ fn mtime_secs(md: &std::fs::Metadata) -> u64 {
     md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Transcripts (principales y de subagente) modificados en los últimos `days` días, bajo las carpetas
-/// `projects` de las cuentas dadas. Las cuentas comparten `projects` por junction: se deduplica por ruta canónica.
+/// Transcripts (main and subagent) modified in the last `days` days, under the `projects`
+/// folders of the given accounts. Accounts share `projects` through a junction: deduplicated by canonical path.
 pub fn list_files(config_dirs: &[PathBuf], days: u64) -> Vec<(PathBuf, u64, u64)> {
     list_files_ex(config_dirs, days).0
 }
 
-/// `list_files` + si hay algún transcript más viejo que la ventana (para saber si el periodo anterior está entero).
+/// `list_files` + whether there is any transcript older than the window (to know whether the previous period is complete).
 pub fn list_files_ex(config_dirs: &[PathBuf], days: u64) -> (Vec<(PathBuf, u64, u64)>, bool) {
     let older = std::cell::Cell::new(false);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -1606,7 +1606,7 @@ pub fn list_files_ex(config_dirs: &[PathBuf], days: u64) -> (Vec<(PathBuf, u64, 
                 if p.extension().is_some_and(|x| x == "jsonl") {
                     take(p, &mut out);
                 } else if p.is_dir() {
-                    // Una carpeta de sesión vieja puede tener subagentes recientes: se miran siempre.
+                    // An old session folder may have recent subagents: they are always checked.
                     for s in subagent_files(&p.with_extension("jsonl")) {
                         take(s, &mut out);
                     }
@@ -1621,79 +1621,79 @@ pub fn list_files_ex(config_dirs: &[PathBuf], days: u64) -> (Vec<(PathBuf, u64, 
 #[serde(rename_all = "camelCase")]
 pub struct ScanReport {
     pub days: u64,
-    /// Inicio del periodo (segundos epoch); el recorte es por horas enteras (ts / 3600 >= since / 3600).
+    /// Start of the period (epoch seconds); trimming is by whole hours (ts / 3600 >= since / 3600).
     pub since: u64,
-    /// Total del periodo (eq, usd): Σ categorías = Σ quién = Σ modelo = Σ proyecto = Σ horas.
+    /// Period total (eq, usd): Σ categories = Σ who = Σ model = Σ project = Σ hours.
     pub total: (f64, f64),
-    /// Total del periodo anterior de la misma duración (para el Δ %).
+    /// Total of the previous period of the same length (for the Δ %).
     pub prev_total: (f64, f64),
-    /// C10: true si hay datos de ANTES del periodo anterior (el anterior está entero). Si no, el Δ % compara con un
-    /// periodo a medias (+8512 %) y la interfaz no lo enseña.
+    /// C10: true if there is data from BEFORE the previous period (the previous one is complete). If not, the Δ % compares with a
+    /// half period (+8512 %) and the UI does not show it.
     #[serde(default)]
     pub prev_complete: bool,
-    /// Sobrecoste por tipo de suceso: (expired|modelChanged|prefixChanged|coldStart|compaction, eq, usd, veces).
+    /// Extra cost per event type: (expired|modelChanged|prefixChanged|coldStart|compaction, eq, usd, count).
     pub event_cost: Vec<(String, f64, f64, u64)>,
     pub files: u64,
     pub main_files: u64,
     pub sub_files: u64,
-    /// Ficheros que se han leído (enteros o solo lo añadido) en este escaneo.
+    /// Files read (whole or only the appended part) in this scan.
     pub files_read: u64,
     pub bytes_read: u64,
     pub elapsed_ms: u64,
     pub cancelled: bool,
     pub requests: u64,
     pub bad_lines: u64,
-    /// Tokens de contexto que desaparecieron sin compactación (ver `Analysis::shrink`).
+    /// Context tokens that disappeared without compaction (see `Analysis::shrink`).
     pub shrink: u64,
     pub usage: Usage,
     pub cats: Vec<CatAgg>,
     pub top: Vec<TopBlock>,
-    /// Media de la base (contexto de la primera petición) del hilo principal y de los subagentes.
+    /// Average base (context of the first request) of the main thread and of the subagents.
     pub base_mean_main: u64,
     pub base_mean_sub: u64,
-    /// (quién: "main" o "sub:<tipo>", eq, usd, peticiones).
+    /// (who: "main" or "sub:<type>", eq, usd, requests).
     pub by_who: Vec<(String, f64, f64, u64)>,
-    /// (modelo, eq, usd, peticiones).
+    /// (model, eq, usd, requests).
     pub by_model: Vec<(String, f64, f64, u64)>,
-    /// Pesos de cada modelo del periodo, de la tabla `price` (para el (i) de la unidad): (modelo, lectura de caché,
-    /// escritura 5 min, escritura 1 h, salida), todos en veces la entrada sin caché de ese modelo.
+    /// Weights of each model of the period, from the `price` table (for the unit's (i)): (model, cache read,
+    /// 5 min write, 1 h write, output), all as multiples of that model's uncached input.
     pub model_weights: Vec<(String, f64, f64, f64, f64)>,
     pub compactions: u64,
     pub cache_breaks: u64,
-    /// Caché rota por causa: (caducada, cambio de modelo, prefijo).
+    /// Broken cache by cause: (expired, model change, prefix).
     pub break_causes: (u64, u64, u64),
     pub cold_starts: u64,
-    /// Sobrecoste estimado de las cachés rotas (tokens de entrada equivalentes, USD).
+    /// Estimated extra cost of the broken caches (equivalent input tokens, USD).
     pub break_cost: (f64, f64),
-    /// Factura por hora (hora epoch UTC = ts / 3600, eq, usd, peticiones). Solo peticiones dentro del periodo:
-    /// la interfaz las agrupa en días locales.
+    /// Bill per hour (epoch hour UTC = ts / 3600, eq, usd, requests). Only requests within the period:
+    /// the UI groups them into local days.
     pub by_hour: Vec<(u64, f64, f64, u64)>,
-    /// La misma factura por hora partida por categoría (hora, categoría, eq, usd): columnas apiladas por día.
+    /// The same hourly bill split by category (hour, category, eq, usd): stacked columns per day.
     pub by_hour_cat: Vec<(u64, Cat, f64, f64)>,
-    /// Factura por proyecto (carpeta bajo `projects`, p. ej. `C--Users-x-app`; eq, usd, peticiones), dentro del periodo.
+    /// Bill per project (folder under `projects`, e.g. `C--Users-x-app`; eq, usd, requests), within the period.
     pub by_project: Vec<(String, f64, f64, u64)>,
-    /// Entradas del índice quitadas en este escaneo (fichero borrado o sin tocar en más de `INDEX_MAX_AGE_DAYS`).
+    /// Index entries removed in this scan (file deleted or untouched for more than `INDEX_MAX_AGE_DAYS`).
     pub pruned: u64,
     pub index_bytes: u64,
-    /// Consejos del periodo (los pone el comando).
+    /// Tips of the period (set by the command).
     pub advice: Vec<consejos::Consejo>,
-    /// C11: ahorro si se aplican todos los consejos, sin doble conteo (usd, eq): `consejos::total_saving`.
+    /// C11: saving if all the tips are applied, without double counting (usd, eq): `consejos::total_saving`.
     #[serde(default)]
     pub advice_total: (f64, f64),
-    /// Bloques agrupados por origen (LA agregación de los consejos y del informe), los más caros.
+    /// Blocks grouped by origin (THE aggregation of the tips and the report), most expensive first.
     pub origins: Vec<consejos::Origen>,
-    /// Bytes de todo el historial en disco (todas las fechas).
+    /// Bytes of the whole history on disk (all dates).
     pub history_bytes: u64,
 }
 
-/// Orígenes que se mandan a la pantalla (los más caros en USD y en eq).
+/// Origins sent to the screen (the most expensive in USD and in eq).
 pub const ORIGINS_SHOWN: usize = 40;
 
-/// Días tras los que una entrada del índice sin tocar se quita.
+/// Days after which an untouched index entry is removed.
 pub const INDEX_MAX_AGE_DAYS: u64 = 90;
 
-/// Quita del índice las entradas cuyo fichero ya no existe o cuyo mtime es anterior a `now − max_age_days`.
-/// Devuelve cuántas quitó.
+/// Removes from the index the entries whose file no longer exists or whose mtime is older than `now − max_age_days`.
+/// Returns how many it removed.
 fn prune_index(idx: &mut Index, now: u64, max_age_days: u64) -> u64 {
     let since = now.saturating_sub(max_age_days * 86400);
     let before = idx.files.len();
@@ -1701,7 +1701,7 @@ fn prune_index(idx: &mut Index, now: u64, max_age_days: u64) -> u64 {
     (before - idx.files.len()) as u64
 }
 
-/// Carpeta del proyecto (la que cuelga de `projects`) de un transcript.
+/// Project folder (the one hanging from `projects`) of a transcript.
 pub fn project_of(path: &Path) -> String {
     let comps: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     match comps.iter().rposition(|c| c.eq_ignore_ascii_case("projects")) {
@@ -1710,8 +1710,8 @@ pub fn project_of(path: &Path) -> String {
     }
 }
 
-/// Mientras vive, el hilo actual corre con prioridad por debajo de lo normal (Windows); al soltarse la restaura.
-/// El escaneo va en el pool de `spawn_blocking`, cuyos hilos se reutilizan: por eso se restaura.
+/// While it lives, the current thread runs at below-normal priority (Windows); when dropped it restores it.
+/// The scan runs in the `spawn_blocking` pool, whose threads are reused: that is why it is restored.
 pub struct LowPriority {
     #[cfg(windows)]
     prev: i32,
@@ -1742,7 +1742,7 @@ impl LowPriority {
         #[cfg(not(windows))]
         LowPriority {}
     }
-    /// Prioridad actual del hilo (Windows; 0 = normal, −1 = por debajo). Fuera de Windows, 0.
+    /// Current thread priority (Windows; 0 = normal, −1 = below normal). Outside Windows, 0.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn current() -> i32 {
         #[cfg(windows)]
@@ -1763,13 +1763,13 @@ impl Drop for LowPriority {
     }
 }
 
-/// Escanea, actualiza el índice (en `index_path`) y agrega. `progress(hechos, total)`.
+/// Scans, updates the index (at `index_path`) and aggregates. `progress(done, total)`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn scan(config_dirs: &[PathBuf], days: u64, index_path: &Path, cancel: &AtomicBool, progress: impl FnMut(u64, u64)) -> ScanReport {
     scan_full(config_dirs, days, index_path, cancel, progress).0
 }
 
-/// Como `scan`, y además los hechos de cada fichero para los consejos y el informe.
+/// Like `scan`, plus the facts of each file for the tips and the report.
 pub fn scan_full(
     config_dirs: &[PathBuf],
     days: u64,
@@ -1780,10 +1780,10 @@ pub fn scan_full(
     scan_period(config_dirs, days, None, index_path, cancel, progress)
 }
 
-/// Escaneo de un periodo: desde `since` (segundos epoch; p. ej. la medianoche local para «hoy») o, sin él, los
-/// últimos `days` días. TODO sale recortado al periodo (por horas) desde las celdas de cada fichero: categorías,
-/// quién, modelo, proyecto, horas, top y sucesos; `total` es la suma de todo y cada reparto suma `total`.
-/// Lee también el periodo anterior de la misma duración para `prev_total`.
+/// Scan of a period: since `since` (epoch seconds; e.g. local midnight for "today") or, without it, the
+/// last `days` days. EVERYTHING is trimmed to the period (by hours) from each file's cells: categories,
+/// who, model, project, hours, top and events; `total` is the sum of everything and each split adds up to `total`.
+/// Also reads the previous period of the same length for `prev_total`.
 pub fn scan_period(
     config_dirs: &[PathBuf],
     days: u64,
@@ -1797,7 +1797,7 @@ pub fn scan_period(
     let t0 = std::time::Instant::now();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let since = since.unwrap_or_else(|| now.saturating_sub(days * 86400)).min(now);
-    // Periodo anterior de la misma duración (en horas enteras, como el recorte).
+    // Previous period of the same length (in whole hours, like the trimming).
     let (h0, hn) = (since / 3600, now / 3600 + 1);
     let prev_since = h0.saturating_sub(hn - h0) * 3600;
     let list_days = (now - prev_since).div_ceil(86400).max(1);
@@ -1837,11 +1837,11 @@ pub fn scan_period(
             entry.size = *size;
             entry.mtime = *mtime;
             if entry.who.agent_type.is_some() && entry.who.description.is_none() {
-                entry.who = who_of(p); // el .meta.json puede llegar después
+                entry.who = who_of(p); // the .meta.json may arrive later
             }
         }
         let a = &entry.analysis;
-        // Periodo anterior: solo su total (prev − actual = lo que hay entre prev_since y since).
+        // Previous period: only its total (prev − current = what lies between prev_since and since).
         let prev = a.slice(prev_since);
         let s = a.slice(since);
         if !rep.prev_complete && a.slice(0).eq > prev.eq + 1e-9 {
@@ -2006,7 +2006,7 @@ pub fn scan_period(
     (rep, facts)
 }
 
-/// Bytes de todos los ficheros bajo `projects` de las cuentas (todas las fechas; rutas canónicas sin repetir).
+/// Bytes of all the files under the accounts' `projects` (all dates; canonical paths without repeats).
 pub fn history_bytes(config_dirs: &[PathBuf]) -> u64 {
     let mut seen = std::collections::HashSet::new();
     let mut total = 0u64;
@@ -2032,8 +2032,8 @@ pub fn history_bytes(config_dirs: &[PathBuf]) -> u64 {
     total
 }
 
-/// Nombres de los servidores MCP configurados en las cuentas (`.claude.json`: global y por proyecto; y
-/// `settings.json`). Solo nombres: nada de comandos, URLs ni variables.
+/// Names of the MCP servers configured in the accounts (`.claude.json`: global and per project; and
+/// `settings.json`). Names only: no commands, URLs or variables.
 pub fn mcp_servers(config_dirs: &[PathBuf]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut add = |v: &Value| {
@@ -2068,7 +2068,7 @@ pub fn mcp_servers(config_dirs: &[PathBuf]) -> Vec<String> {
     names
 }
 
-/// Opciones de consejos e informe que manda la interfaz (o el MCP).
+/// Tips and report options sent by the UI (or the MCP).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AdviceOpts {
@@ -2084,14 +2084,14 @@ impl AdviceOpts {
     }
 }
 
-/// Entorno del informe: carpeta personal, nº de cuentas y MCP configurados.
+/// Report environment: home folder, number of accounts and configured MCP servers.
 pub fn report_env(config_dirs: &[PathBuf]) -> informe::Entorno {
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default();
     let users = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).into_iter().collect();
     informe::Entorno { home, users, accounts: config_dirs.len() as u64, mcp_servers: mcp_servers(config_dirs) }
 }
 
-/// Escanea (con el índice) y devuelve el informe Markdown. Lo usan el comando de la interfaz y el MCP.
+/// Scans (with the index) and returns the Markdown report. Used by the UI command and the MCP.
 pub fn usage_report(config_dirs: &[PathBuf], days: u64, index_path: &Path, detail: informe::Detalle, opts: &AdviceOpts) -> String {
     let cancel = AtomicBool::new(false);
     let (rep, mut facts) = scan_full(config_dirs, days, index_path, &cancel, |_, _| {});
@@ -2100,7 +2100,7 @@ pub fn usage_report(config_dirs: &[PathBuf], days: u64, index_path: &Path, detai
     informe::markdown(&facts, &rep, &advice, &report_env(config_dirs), consejos::Lang::parse(&opts.lang), detail)
 }
 
-// ───────────────────────────── comandos Tauri ─────────────────────────────
+// ───────────────────────────── Tauri commands ─────────────────────────────
 
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -2116,7 +2116,7 @@ fn index_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     crate::store::base_dir(app).map(|d| d.join("consumo").join("index.json"))
 }
 
-/// ¿Es un transcript (.jsonl) bajo la carpeta `projects` de alguna de esas cuentas? (ruta canónica)
+/// Is it a transcript (.jsonl) under the `projects` folder of one of those accounts? (canonical path)
 pub fn is_account_transcript(path: &Path, config_dirs: &[PathBuf]) -> bool {
     if path.extension().is_none_or(|x| x != "jsonl") {
         return false;
@@ -2125,8 +2125,8 @@ pub fn is_account_transcript(path: &Path, config_dirs: &[PathBuf]) -> bool {
     config_dirs.iter().filter_map(|d| std::fs::canonicalize(d.join("projects")).ok()).any(|root| canon.starts_with(root))
 }
 
-/// Consumo de una sesión (y sus subagentes), leído del .jsonl en el momento. Solo transcripts de las cuentas (las
-/// pruebas de los consejos de la vista global abren su sesión por ruta).
+/// Usage of a session (and its subagents), read from the .jsonl right now. Only account transcripts (the
+/// tips' evidence in the global view opens its session by path).
 #[tauri::command]
 pub async fn consumo_session(path: String, opts: Option<AdviceOpts>) -> Result<Option<SessionReport>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -2147,7 +2147,7 @@ pub async fn consumo_session(path: String, opts: Option<AdviceOpts>) -> Result<O
     .map_err(|e| e.to_string())?
 }
 
-/// Guarda el informe en Descargas (o en la carpeta personal) como `orchestra-usage-<fecha>.md`; devuelve la ruta.
+/// Saves the report to Downloads (or the home folder) as `orchestra-usage-<date>.md`; returns the path.
 #[tauri::command]
 pub fn consumo_save_report(markdown: String) -> Result<String, String> {
     if markdown.len() > 4 * 1024 * 1024 {
@@ -2167,8 +2167,8 @@ pub fn consumo_save_report(markdown: String) -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Escaneo global de los últimos `days` días (7 por defecto) de las cuentas dadas (todas si no se dan).
-/// En segundo plano; emite `consumo-progress` {done, total}. Se cancela con `consumo_cancel`.
+/// Global scan of the last `days` days (7 by default) of the given accounts (all if none are given).
+/// In the background; emits `consumo-progress` {done, total}. Cancelled with `consumo_cancel`.
 #[tauri::command]
 pub async fn consumo_scan(
     app: tauri::AppHandle,
@@ -2208,7 +2208,7 @@ pub async fn consumo_scan(
     r
 }
 
-/// Consumo de la sesión de un panel: `<dir>/projects/*/<id>.jsonl`. `dir` tiene que ser una cuenta guardada e `id` un UUID.
+/// Usage of a pane's session: `<dir>/projects/*/<id>.jsonl`. `dir` must be a saved account and `id` a UUID.
 #[tauri::command]
 pub async fn consumo_pane(app: tauri::AppHandle, dir: String, id: String, opts: Option<AdviceOpts>) -> Result<Option<SessionReport>, String> {
     let state = std::fs::read_to_string(crate::store::state_path(&app)?).unwrap_or_default();
@@ -2232,7 +2232,7 @@ pub async fn consumo_pane(app: tauri::AppHandle, dir: String, id: String, opts: 
     .map_err(|e| e.to_string())?
 }
 
-/// Informe Markdown para pegar a una IA (mismo texto que la herramienta MCP `usage_report`).
+/// Markdown report to paste into an AI (same text as the MCP tool `usage_report`).
 #[tauri::command]
 pub async fn consumo_report(app: tauri::AppHandle, days: Option<u64>, detail: Option<String>, opts: Option<AdviceOpts>) -> Result<String, String> {
     let idx = index_path(&app)?;
@@ -2244,12 +2244,12 @@ pub async fn consumo_report(app: tauri::AppHandle, days: Option<u64>, detail: Op
     .map_err(|e| e.to_string())?
 }
 
-/// Carpetas de todas las cuentas de Claude.
+/// Folders of all the Claude accounts.
 pub fn account_dirs() -> Vec<PathBuf> {
     crate::accounts::scan().into_iter().map(|p| PathBuf::from(p.dir)).collect()
 }
 
-/// Informe con el índice de la app, si no hay otro escaneo en marcha (interfaz y MCP).
+/// Report with the app index, if no other scan is running (UI and MCP).
 pub fn usage_report_guarded(index_path: &Path, days: u64, detail: informe::Detalle, opts: &AdviceOpts) -> Result<String, String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Err("A usage scan is already running in Orchestra; try again in a few seconds".into());

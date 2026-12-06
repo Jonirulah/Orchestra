@@ -1,8 +1,8 @@
-//! Observación de agentes (Claude Code, Codex, opencode) que corren dentro de los paneles.
+//! Watching the agents (Claude Code, Codex, opencode) that run inside the panes.
 //!
-//! Enlace panel -> agente: el PTY tiene un pid; se recorre el árbol de procesos hasta
-//! encontrar un `claude` cuyo pid tenga `<config>/sessions/<pid>.json`. De ahí salen el
-//! estado (busy/idle/waiting), la sesión y su transcript. Solo se LEE; nunca se escribe en ~/.claude*.
+//! Pane -> agent link: the PTY has a pid; the process tree is walked until a `claude` is
+//! found whose pid has `<config>/sessions/<pid>.json`. That gives the
+//! state (busy/idle/waiting), the session and its transcript. Read ONLY; nothing is ever written to ~/.claude*.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
@@ -22,12 +22,12 @@ use crate::tokens::{self, Tokens};
 
 const TAIL_BYTES: u64 = 1_500_000;
 const SUB_ACTIVE_SECS: u64 = 25;
-/// Un subagente terminado se queda en la lista este rato (para ver que acabó) y luego desaparece.
+/// A finished subagent stays in the list for this long (so you can see it ended) and then disappears.
 const HIDE_DONE_SECS: u64 = 90;
-/// Un subagente que su `.meta.json` da por vivo pero cuyo fichero no se toca desde hace este rato se da por muerto
-/// (se mató la sesión o se cortó): sin esto se quedaría «activo» para siempre.
+/// A subagent that its `.meta.json` reports alive but whose file has not been touched for this long is considered dead
+/// (the session was killed or cut off): without this it would stay "active" forever.
 const SUB_STALE_SECS: u64 = 3600;
-/// Largo máximo del último pedido que se manda a la interfaz (ella lo recorta otra vez para la ficha).
+/// Max length of the last prompt sent to the UI (the UI trims it again for the card).
 const PROMPT_CHARS: usize = 300;
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -67,22 +67,22 @@ pub struct AgentInfo {
     pub ctx_tokens: u64,
     pub last_request_at: Option<u64>,
     pub cache_ttl: u64,
-    /// Modelo de la última respuesta (p. ej. "claude-opus-5-5"), si se sabe.
+    /// Model of the last response (e.g. "claude-opus-5-5"), if known.
     pub model: Option<String>,
-    /// Último pedido del usuario (primera parte, ya recortada).
+    /// The user's last prompt (first part, already trimmed).
     pub last_prompt: Option<String>,
-    /// Epoch (s) en que arrancó la sesión (`startedAt` de sessions/<pid>.json).
+    /// Epoch (s) when the session started (`startedAt` from sessions/<pid>.json).
     pub started_at: Option<u64>,
-    /// Herramienta que espera permiso cuando el estado es "waiting".
+    /// Tool waiting for permission when the state is "waiting".
     pub waiting_for: Option<String>,
-    /// Gasto de la sesión (hilo principal) y de sus subagentes.
+    /// Spend of the session (main thread) and of its subagents.
     pub tokens: Tokens,
     pub sub_tokens: Tokens,
     pub todos: Vec<Todo>,
     pub subagents: Vec<Sub>,
 }
 
-// ---------- árbol de procesos ----------
+// ---------- process tree ----------
 
 fn descendants(sys: &System, root: u32) -> Vec<(u32, String)> {
     let mut kids: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -120,14 +120,14 @@ struct Call {
     background: bool,
     agent_id: Option<String>,
     finished: bool,
-    /// Epoch (s) en que Claude Code avisó del final (`<task-notification>`): fin exacto, sin adivinar por fechas de ficheros.
+    /// Epoch (s) when Claude Code reported the end (`<task-notification>`): exact end, no guessing from file dates.
     done_at: Option<u64>,
-    /// Llegó el aviso de fin: es definitivo (no se vuelve a «running» por una escritura tardía del fichero del subagente).
+    /// The end notice arrived: it is final (it does not go back to "running" because of a late write to the subagent's file).
     notified: bool,
 }
 
-/// `<task-notification>` que Claude Code añade al transcript cuando termina un subagente en segundo plano:
-/// devuelve (id de la llamada `Agent`, estado). Solo mira el principio del texto: el resumen puede ser largo.
+/// `<task-notification>` that Claude Code appends to the transcript when a background subagent finishes:
+/// returns (id of the `Agent` call, status). Only looks at the start of the text: the summary can be long.
 fn parse_notification(txt: &str) -> Option<(String, String)> {
     let t = txt.trim_start();
     if !t.starts_with("<task-notification>") {
@@ -147,19 +147,19 @@ pub struct Parsed {
     pub title: Option<String>,
     pub current: Option<String>,
     pub ctx_tokens: u64,
-    /// Epoch (s) de la última petición al modelo y TTL de su caché (3600 o 300).
+    /// Epoch (s) of the last request to the model and the TTL of its cache (3600 or 300).
     pub last_request_at: Option<u64>,
     pub cache_ttl: u64,
     pub todos: Vec<Todo>,
-    /// Modelo de la última respuesta real (se ignoran las `<synthetic>`).
+    /// Model of the last real response (`<synthetic>` ones are ignored).
     pub model: Option<String>,
-    /// Último pedido escrito por el usuario (sin resultados de herramientas, avisos ni comandos locales).
+    /// Last prompt typed by the user (no tool results, notices or local commands).
     pub last_prompt: Option<String>,
     calls: Vec<Call>,
 }
 
-/// Texto de un mensaje de usuario si es un pedido escrito por una persona; `None` para metadatos, avisos de
-/// subagentes, mensajes de otras sesiones, resúmenes de compactación, comandos locales y resultados de herramientas.
+/// Text of a user message if it is a prompt typed by a person; `None` for metadata, subagent
+/// notices, messages from other sessions, compaction summaries, local commands and tool results.
 fn human_prompt(v: &Value) -> Option<String> {
     if v["isMeta"].as_bool() == Some(true) || v["isCompactSummary"].as_bool() == Some(true) {
         return None;
@@ -184,18 +184,18 @@ fn human_prompt(v: &Value) -> Option<String> {
     if t.is_empty() || t.starts_with('<') || t.starts_with("[Request interrupted") {
         return None;
     }
-    // Solo la primera línea con texto: basta para recordar de qué va.
+    // Only the first line with text: enough to remember what it is about.
     let first = t.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(t);
     Some(short(first, PROMPT_CHARS))
 }
 
-/// "2026-11-06T18:24:11.123Z" -> segundos epoch (UTC), sin dependencias.
+/// "2026-11-06T18:24:11.123Z" -> epoch seconds (UTC), no dependencies.
 pub fn iso_to_epoch(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     if b.len() < 19 { return None; }
     let n = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
     let (y, m, d, hh, mm, ss) = (n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?, n(17, 19)?);
-    // días desde 1970-01-01 (algoritmo de Howard Hinnant)
+    // days since 1970-01-01 (Howard Hinnant's algorithm)
     let y2 = if m <= 2 { y - 1 } else { y };
     let era = y2.div_euclid(400);
     let yoe = y2 - era * 400;
@@ -230,13 +230,13 @@ fn summarize(name: &str, input: &Value) -> String {
     }
 }
 
-/// Interpreta las líneas de un transcript (puede empezar a mitad de sesión).
+/// Parses the lines of a transcript (it may start mid-session).
 pub fn parse_transcript(text: &str) -> Parsed {
     let mut out = Parsed::default();
     let mut results: HashSet<String> = HashSet::new();
-    let mut last_tool: Option<(String, String)> = None; // (id, resumen)
+    let mut last_tool: Option<(String, String)> = None; // (id, summary)
     for line in text.lines() {
-        // Las líneas enormes que no aportan nada ni se deserializan.
+        // Huge lines that add nothing are not even deserialized.
         if line.starts_with(r#"{"type":"api-request"#)
             || line.starts_with(r#"{"type":"file-history"#)
             || line.starts_with(r#"{"type":"queue-operation"#)
@@ -301,7 +301,7 @@ pub fn parse_transcript(text: &str) -> Parsed {
                 if let Some(p) = human_prompt(&v) {
                     out.last_prompt = Some(p);
                 }
-                // Aviso de fin de un subagente en segundo plano (texto suelto, no un tool_result).
+                // End notice of a background subagent (loose text, not a tool_result).
                 let content = &v["message"]["content"];
                 let note = content
                     .as_str()
@@ -355,7 +355,7 @@ fn read_tail(path: &Path) -> Option<String> {
     f.read_to_end(&mut buf).ok()?;
     let mut s = String::from_utf8_lossy(&buf).into_owned();
     if start > 0 {
-        // La primera línea está cortada: se descarta.
+        // The first line is cut: it is dropped.
         if let Some(i) = s.find('\n') {
             s.drain(..=i);
         }
@@ -395,7 +395,7 @@ fn subagents(parsed: &Parsed, transcript: &Path, session_id: &str) -> Vec<Sub> {
     subagents_at(parsed, transcript, session_id, now)
 }
 
-/// Lo que Claude Code guarda junto a cada subagente en `subagents/agent-<id>.meta.json`.
+/// What Claude Code stores next to each subagent in `subagents/agent-<id>.meta.json`.
 #[derive(Debug, Clone, Default)]
 struct Meta {
     agent_id: String,
@@ -430,7 +430,7 @@ fn read_meta(path: &Path, agent_id: &str) -> Option<Meta> {
     Some(m)
 }
 
-/// Todos los `.meta.json` de la carpeta de subagentes, en el orden en que se lanzaron (fecha de creación).
+/// All the `.meta.json` files of the subagents folder, in launch order (creation date).
 fn read_metas(dir: &Path) -> Vec<Meta> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut v: Vec<(SystemTime, Meta)> = rd
@@ -457,7 +457,7 @@ fn subagents_at(parsed: &Parsed, transcript: &Path, session_id: &str, now: u64) 
         let d = dir.as_ref()?;
         std::fs::metadata(d.join(format!("agent-{a}.jsonl"))).and_then(|m| m.modified()).ok()?.elapsed().ok().map(|e| e.as_secs())
     };
-    // 1) Los `.meta.json`: cubren TODA la sesión (la transcripción solo se lee por el final) y dicen si ya acabó.
+    // 1) The `.meta.json` files: they cover the WHOLE session (the transcript is only read from the end) and say whether it finished.
     let metas = dir.as_deref().map(read_metas).unwrap_or_default();
     let mut seen: HashSet<String> = HashSet::new();
     for m in &metas {
@@ -480,24 +480,24 @@ fn subagents_at(parsed: &Parsed, transcript: &Path, session_id: &str, now: u64) 
             background: m.background || call.is_some_and(|c| c.background),
         });
     }
-    // 2) Llamadas de la transcripción sin `.meta.json` (aún no escrito, o versiones de Claude Code que no lo tienen).
+    // 2) Transcript calls without a `.meta.json` (not written yet, or Claude Code versions that lack it).
     for c in parsed.calls.iter().filter(|c| !seen.contains(&c.id)) {
         if c.agent_id.as_ref().is_some_and(|a| metas.iter().any(|m| &m.agent_id == a)) {
             continue;
         }
-        // Edad del fichero del subagente (última escritura), si se conoce.
+        // Age of the subagent's file (last write), if known.
         let file_age = c.agent_id.as_deref().and_then(file_age_of);
         let running = if c.notified {
-            false // el aviso de fin manda: no hay que esperar a que «se enfríe» el fichero
+            false // the end notice rules: no need to wait for the file to "cool down"
         } else if c.agent_id.is_some() && dir.is_some() && (!c.finished || c.background) {
             file_age.is_some_and(|a| a < SUB_ACTIVE_SECS)
         } else {
             !c.finished
         };
-        // Cuánto hace que terminó: por el aviso si lo hay; si no, por la fecha del fichero.
+        // How long ago it finished: from the notice if there is one; otherwise from the file date.
         let ended_ago = if running { None } else { c.done_at.map(|t| now.saturating_sub(t)).or(file_age) };
         if ended_ago.is_some_and(|s| s > HIDE_DONE_SECS) {
-            continue; // terminó hace rato: ya no hace falta enseñarlo
+            continue; // finished a while ago: no need to show it any more
         }
         out.push(Sub {
             id: c.agent_id.clone().unwrap_or_else(|| c.id.clone()),
@@ -507,7 +507,7 @@ fn subagents_at(parsed: &Parsed, transcript: &Path, session_id: &str, now: u64) 
             background: c.background,
         });
     }
-    // Todos los que corren + los 5 últimos terminados.
+    // All the running ones + the last 5 finished.
     let done: Vec<usize> = out.iter().enumerate().filter(|(_, s)| s.state == "done").map(|(i, _)| i).collect();
     let drop_n = done.len().saturating_sub(5);
     let drop: HashSet<usize> = done.into_iter().take(drop_n).collect();
@@ -521,16 +521,16 @@ fn subagents_at(parsed: &Parsed, transcript: &Path, session_id: &str, now: u64) 
 
 // ---------- API ----------
 
-/// Segundos entre 1601-01-01 (FILETIME de Windows) y 1970-01-01.
+/// Seconds between 1601-01-01 (Windows FILETIME) and 1970-01-01.
 const FILETIME_EPOCH_SECS: u64 = 11_644_473_600;
-/// Holgura entre el arranque del proceso según el sistema (segundos enteros) y el que apunta Claude Code.
+/// Slack between the process start according to the system (whole seconds) and the one Claude Code records.
 const START_SLACK_SECS: u64 = 3;
-/// Sin `procStart` (versiones viejas de Claude Code): `startedAt` se escribe poco después de arrancar el proceso.
+/// Without `procStart` (old Claude Code versions): `startedAt` is written shortly after the process starts.
 const STARTED_AT_MAX_LAG_SECS: u64 = 600;
 
-/// ¿Es el sessions/<pid>.json de ESTE proceso (arrancado en `proc_start`, epoch en s) y no de uno muerto con el mismo pid?
-/// `procStart` = FILETIME (100 ns desde 1601) de la creación del proceso; si falta, `startedAt` (ms) no puede ser anterior
-/// al arranque del proceso ni muy posterior. Sin proceso o sin ninguna de las dos marcas, no se fía.
+/// Is it the sessions/<pid>.json of THIS process (started at `proc_start`, epoch in s) and not of a dead one with the same pid?
+/// `procStart` = FILETIME (100 ns since 1601) of the process creation; if missing, `startedAt` (ms) cannot be earlier
+/// than the process start nor much later. Without a process or without either mark, it is not trusted.
 pub(crate) fn session_file_fits(v: &Value, proc_start: Option<u64>) -> bool {
     let Some(ps) = proc_start else { return false };
     let ft = v["procStart"].as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| v["procStart"].as_u64());
@@ -549,14 +549,14 @@ pub(crate) fn session_file_fits(v: &Value, proc_start: Option<u64>) -> bool {
 
 fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf]) -> Option<AgentInfo> {
     let tree = descendants(sys, root_pid);
-    // Claude: algún pid del árbol con sessions/<pid>.json en alguna carpeta de cuenta.
+    // Claude: some pid of the tree with sessions/<pid>.json in some account folder.
     for (pid, _) in &tree {
         for dir in dirs {
             let f = dir.join("sessions").join(format!("{pid}.json"));
             let Ok(txt) = std::fs::read_to_string(&f) else { continue };
             let Ok(v) = serde_json::from_str::<Value>(&txt) else { continue };
-            // Un sessions/<pid>.json huérfano (Claude muerto sin limpiar) con un pid que Windows ya ha dado a otro proceso
-            // del panel haría que el panel «adoptase» la sesión de otro: solo vale si el archivo es de ESTE proceso.
+            // An orphan sessions/<pid>.json (Claude died without cleaning up) with a pid that Windows already gave to another
+            // process of the pane would make the pane "adopt" someone else's session: it only counts if the file belongs to THIS process.
             if !session_file_fits(&v, sys.process(sysinfo::Pid::from_u32(*pid)).map(|p| p.start_time())) {
                 continue;
             }
@@ -599,7 +599,7 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf]) -> Opt
             return Some(info);
         }
     }
-    // Claude ya arrancó pero aún no hay sesión (p. ej. espera «¿confías en esta carpeta?»).
+    // Claude already started but there is no session yet (e.g. it waits on "do you trust this folder?").
     if let Some((pid, _)) = tree.iter().find(|(_, n)| n.starts_with("claude")) {
         return Some(AgentInfo {
             pane_id: pane_id.into(),
@@ -612,10 +612,10 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf]) -> Opt
     detect_plain(&tree, pane_id)
 }
 
-/// Agentes sin sesión que observar (Codex, opencode): solo se detecta que corren, por el nombre del proceso.
-/// opencode instalado con npm: el `opencode.cmd` lanza `opencode.exe` (binario propio, sin node) bajo el shell del panel;
-/// Codex es `codex.exe` (y ayudantes `codex-*.exe`); Antigravity es `agy.exe` (nombre exacto: el prefijo «agy» es muy corto).
-/// Se mira el árbol completo del panel.
+/// Agents with no session to watch (Codex, opencode): we only detect that they run, by process name.
+/// opencode installed with npm: `opencode.cmd` launches `opencode.exe` (its own binary, no node) under the pane's shell;
+/// Codex is `codex.exe` (and `codex-*.exe` helpers); Antigravity is `agy.exe` (exact name: the "agy" prefix is too short).
+/// The pane's whole tree is checked.
 pub(crate) fn detect_plain(tree: &[(u32, String)], pane_id: &str) -> Option<AgentInfo> {
     let matches = |agent: &str, n: &str| match agent {
         "antigravity" => n.eq_ignore_ascii_case("agy.exe") || n.eq_ignore_ascii_case("agy"),
@@ -635,7 +635,7 @@ pub(crate) fn detect_plain(tree: &[(u32, String)], pane_id: &str) -> Option<Agen
     None
 }
 
-/// Devuelve el agente (si hay) de cada panel. Se consulta cada ~2 s desde la interfaz.
+/// Returns the agent (if any) of each pane. The UI polls it every ~2 s.
 #[tauri::command]
 pub async fn agent_scan(
     ptys: State<'_, PtyManager>,
@@ -654,7 +654,7 @@ pub async fn agent_scan(
             .iter()
             .filter_map(|(id, pid)| scan_one(&sys, id, *pid, &dirs))
             .collect();
-        // El visor de subagentes solo puede leer de los paneles que tienen agente ahora mismo.
+        // The subagent viewer can only read from the panes that have an agent right now.
         crate::subtranscript::retain_tracked(&found.iter().map(|a| a.pane_id.clone()).collect::<Vec<_>>());
         found
     })
@@ -662,14 +662,14 @@ pub async fn agent_scan(
     .map_err(|e| e.to_string())
 }
 
-/// UUID de sesión tal como lo escribe Claude (`[0-9a-f-]{36}`). Es lo único que se admite antes de usarlo como
-/// nombre de archivo o como argumento de `claude --resume`.
+/// Session UUID as Claude writes it (`[0-9a-f-]{36}`). It is the only thing accepted before using it as a
+/// file name or as an argument of `claude --resume`.
 pub(crate) fn is_session_id(id: &str) -> bool {
     id.len() == 36 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-')
 }
 
-/// ¿Existe `<dir>/projects/*/<id>.jsonl`? Solo se comprueba la existencia del archivo (no se lee). `dir` debe ser la
-/// carpeta de una cuenta del estado guardado (`state_json`) e `id` un UUID de sesión; si no, `false`.
+/// Does `<dir>/projects/*/<id>.jsonl` exist? Only the file's existence is checked (it is not read). `dir` must be
+/// the folder of an account in the saved state (`state_json`) and `id` a session UUID; otherwise `false`.
 fn session_exists(state_json: &str, dir: &str, id: &str) -> bool {
     if !is_session_id(id) || !crate::store::is_account_dir(state_json, dir) {
         return false;
@@ -677,8 +677,8 @@ fn session_exists(state_json: &str, dir: &str, id: &str) -> bool {
     find_transcript(Path::new(dir.trim()), id).is_some()
 }
 
-/// ¿Sigue existiendo la transcripción de esta sesión de Claude? La interfaz lo pregunta antes de relanzar un panel con
-/// `claude --resume <id>`: sin transcripción, `--resume` no encontraría nada y el panel arrancaría con un error.
+/// Does the transcript of this Claude session still exist? The UI asks before relaunching a pane with
+/// `claude --resume <id>`: without a transcript, `--resume` would find nothing and the pane would start with an error.
 #[tauri::command]
 pub async fn claude_session_exists(app: tauri::AppHandle, dir: String, id: String) -> Result<bool, String> {
     let state = std::fs::read_to_string(crate::store::state_path(&app)?).unwrap_or_default();
@@ -696,89 +696,89 @@ mod tests {
     }
 
     #[test]
-    fn subagentes_tareas_y_actividad() {
+    fn subagents_todos_and_activity() {
         let l = [
-            line(serde_json::json!({"type":"ai-title","aiTitle":"Gestor de terminales"})),
+            line(serde_json::json!({"type":"ai-title","aiTitle":"Terminal manager"})),
             line(serde_json::json!({"type":"assistant","isSidechain":false,"message":{
                 "usage":{"input_tokens":2,"cache_read_input_tokens":1000,"cache_creation_input_tokens":300},
                 "content":[
                   {"type":"tool_use","id":"a1","name":"Agent","input":{"description":"Revisar red","subagent_type":"critico","run_in_background":true}},
                   {"type":"tool_use","id":"a2","name":"Agent","input":{"description":"Medir fps","subagent_type":"peon"}},
                   {"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[
-                      {"content":"Escribir parser","status":"completed","activeForm":"Escribiendo parser"},
-                      {"content":"Probar","status":"in_progress","activeForm":"Probando"}]}},
+                      {"content":"Write parser","status":"completed","activeForm":"Writing parser"},
+                      {"content":"Test","status":"in_progress","activeForm":"Testing"}]}},
                   {"type":"tool_use","id":"b1","name":"Bash","input":{"command":"cargo test"}}]}})),
             line(serde_json::json!({"type":"user","isSidechain":false,
                 "toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"ag-1"},
                 "message":{"content":[{"type":"tool_result","tool_use_id":"a1"}]}})),
-            // lo de un subagente (sidechain) no cuenta
+            // a subagent's lines (sidechain) do not count
             line(serde_json::json!({"type":"assistant","isSidechain":true,"message":{"content":[
                 {"type":"tool_use","id":"zz","name":"Bash","input":{"command":"ignorar"}}]}})),
             r#"{"type":"api-request-blob","hash":"x"}"#.into(),
         ]
         .join("\n");
         let p = parse_transcript(&l);
-        assert_eq!(p.title.as_deref(), Some("Gestor de terminales"));
+        assert_eq!(p.title.as_deref(), Some("Terminal manager"));
         assert_eq!(p.ctx_tokens, 1302);
         assert_eq!(p.todos.len(), 2);
         assert_eq!(p.todos[1].status, "in_progress");
-        assert_eq!(p.current.as_deref(), Some("Bash: cargo test")); // b1 sin resultado
+        assert_eq!(p.current.as_deref(), Some("Bash: cargo test")); // b1 without a result
         assert_eq!(p.calls.len(), 2);
         assert!(p.calls[0].background && p.calls[0].agent_id.as_deref() == Some("ag-1"));
-        assert!(!p.calls[1].finished); // a2 sigue en primer plano
+        assert!(!p.calls[1].finished); // a2 still in the foreground
         let subs = subagents(&p, Path::new("x/x.jsonl"), "s");
-        assert_eq!(subs.iter().filter(|s| s.state == "running").count(), 1); // a2; ag-1 sin fichero => inactivo
+        assert_eq!(subs.iter().filter(|s| s.state == "running").count(), 1); // a2; ag-1 without a file => inactive
         assert_eq!(subs[1].kind, "peon");
     }
 
     #[test]
-    fn modelo_y_ultimo_pedido_del_usuario() {
+    fn model_and_last_user_prompt() {
         let l = [
-            line(serde_json::json!({"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"Arregla el login
-y luego los tests"}})),
+            line(serde_json::json!({"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"Fix the login
+and then the tests"}})),
             line(serde_json::json!({"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1},"content":[]}})),
-            // Nada de esto es un pedido de la persona:
+            // None of this is a prompt from the person:
             line(serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x"}]}})),
-            line(serde_json::json!({"type":"user","isMeta":true,"message":{"content":"<system-reminder>hola</system-reminder>"}})),
+            line(serde_json::json!({"type":"user","isMeta":true,"message":{"content":"<system-reminder>hello</system-reminder>"}})),
             line(serde_json::json!({"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>
 </task-notification>"}})),
             line(serde_json::json!({"type":"user","isMeta":true,"origin":{"kind":"peer"},"message":{"content":"Another Claude session sent a message"}})),
             line(serde_json::json!({"type":"user","isCompactSummary":true,"message":{"content":"This session is being continued"}})),
             line(serde_json::json!({"type":"user","message":{"content":"<command-name>/login</command-name>"}})),
             line(serde_json::json!({"type":"user","message":{"content":"[Request interrupted by user]"}})),
-            // Una respuesta sintética no pisa el modelo real.
+            // A synthetic response does not overwrite the real model.
             line(serde_json::json!({"type":"assistant","message":{"model":"<synthetic>","content":[]}})),
         ]
         .join("
 ");
         let p = parse_transcript(&l);
         assert_eq!(p.model.as_deref(), Some("claude-opus-5-5"));
-        assert_eq!(p.last_prompt.as_deref(), Some("Arregla el login"));
+        assert_eq!(p.last_prompt.as_deref(), Some("Fix the login"));
 
-        // El pedido más reciente gana, también en formato de lista con imagen; y se recorta.
-        let largo = "palabra ".repeat(100);
+        // The most recent prompt wins, also in list format with an image; and it is trimmed.
+        let long_text = "keyword ".repeat(100);
         let l2 = [
-            line(serde_json::json!({"type":"user","message":{"content":"primero"}})),
-            line(serde_json::json!({"type":"user","message":{"content":[{"type":"image"},{"type":"text","text":largo}]}})),
+            line(serde_json::json!({"type":"user","message":{"content":"first"}})),
+            line(serde_json::json!({"type":"user","message":{"content":[{"type":"image"},{"type":"text","text":long_text}]}})),
         ]
         .join("
 ");
         let p2 = parse_transcript(&l2);
         let lp = p2.last_prompt.unwrap();
-        assert!(lp.starts_with("palabra palabra") && lp.ends_with('…'));
+        assert!(lp.starts_with("keyword keyword") && lp.ends_with('…'));
         assert_eq!(lp.chars().count(), PROMPT_CHARS + 1);
-        // Sin mensajes: nada inventado.
-        let vacio = parse_transcript("");
-        assert!(vacio.model.is_none() && vacio.last_prompt.is_none());
+        // No messages: nothing made up.
+        let empty = parse_transcript("");
+        assert!(empty.model.is_none() && empty.last_prompt.is_none());
     }
 
-    fn lineas_subagente_en_segundo_plano(con_aviso: Option<(&str, &str)>) -> String {
+    fn background_subagent_lines(with_notice: Option<(&str, &str)>) -> String {
         let mut t = String::new();
         t.push_str(r#"{"type":"assistant","timestamp":"2026-11-06T18:00:00Z","message":{"usage":{"input_tokens":1},"content":[{"type":"tool_use","id":"toolu_A","name":"Agent","input":{"subagent_type":"obrero","description":"Haz algo"}}]}}"#);
         t.push('\n');
         t.push_str(r#"{"type":"user","timestamp":"2026-11-06T18:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_A"}]},"toolUseResult":{"status":"async_launched","agentId":"ag-9"}}"#);
         t.push('\n');
-        if let Some((ts, status)) = con_aviso {
+        if let Some((ts, status)) = with_notice {
             let nota = format!(
                 "<task-notification>\\n<task-id>ag-9</task-id>\\n<tool-use-id>toolu_A</tool-use-id>\\n<status>{status}</status>\\n<summary>Agent \\\"Haz algo\\\" finished</summary>\\n</task-notification>"
             );
@@ -789,37 +789,37 @@ y luego los tests"}})),
     }
 
     #[test]
-    fn el_aviso_de_fin_cierra_el_subagente_al_instante() {
+    fn the_end_notice_closes_the_subagent_at_once() {
         let now = iso_to_epoch("2026-11-06T18:05:00Z").unwrap();
-        // Sin aviso y sin fichero de subagente: no hay nada que diga que sigue vivo.
-        let sin = parse_transcript(&lineas_subagente_en_segundo_plano(None));
-        assert!(sin.calls[0].background && !sin.calls[0].notified);
-        // Con aviso «completed» hace 10 s: terminado, y se sigue enseñando un rato.
-        let con = parse_transcript(&lineas_subagente_en_segundo_plano(Some(("2026-11-06T18:04:50Z", "completed"))));
-        assert!(con.calls[0].notified && con.calls[0].finished);
-        let subs = subagents_at(&con, Path::new("x/x.jsonl"), "s", now);
+        // No notice and no subagent file: nothing says it is still alive.
+        let without = parse_transcript(&background_subagent_lines(None));
+        assert!(without.calls[0].background && !without.calls[0].notified);
+        // With a "completed" notice 10 s ago: finished, and still shown for a while.
+        let with = parse_transcript(&background_subagent_lines(Some(("2026-11-06T18:04:50Z", "completed"))));
+        assert!(with.calls[0].notified && with.calls[0].finished);
+        let subs = subagents_at(&with, Path::new("x/x.jsonl"), "s", now);
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].state, "done");
         assert_eq!(subs[0].kind, "obrero");
     }
 
     #[test]
-    fn un_subagente_terminado_hace_rato_desaparece_de_la_lista() {
+    fn a_subagent_finished_long_ago_leaves_the_list() {
         let now = iso_to_epoch("2026-11-06T18:30:00Z").unwrap();
-        let p = parse_transcript(&lineas_subagente_en_segundo_plano(Some(("2026-11-06T18:04:50Z", "completed"))));
+        let p = parse_transcript(&background_subagent_lines(Some(("2026-11-06T18:04:50Z", "completed"))));
         assert!(subagents_at(&p, Path::new("x/x.jsonl"), "s", now).is_empty());
-        // Un aviso que no es de fin (texto normal del usuario) no cierra nada.
-        assert!(parse_notification("hola <task-notification> no empieza así").is_none());
+        // A notice that is not an end notice (normal user text) closes nothing.
+        assert!(parse_notification("hello <task-notification> does not start like this").is_none());
         assert_eq!(
             parse_notification("<task-notification>\n<tool-use-id>toolu_Z</tool-use-id>\n<status>failed</status>\n</task-notification>"),
             Some(("toolu_Z".to_string(), "failed".to_string()))
         );
     }
 
-    /// Sesión larga: los subagentes lanzados antes del trozo final de la transcripción salen por su `.meta.json`, y uno
-    /// que lleva minutos sin escribir (esperando a un comando largo) sigue «activo» mientras su meta no diga `finished`.
+    /// Long session: subagents launched before the final chunk of the transcript come from their `.meta.json`, and one
+    /// that has not written for minutes (waiting on a long command) stays "active" as long as its meta does not say `finished`.
     #[test]
-    fn los_meta_json_cuentan_todos_los_subagentes_vivos() {
+    fn meta_json_files_count_all_live_subagents() {
         let base = std::env::temp_dir().join(format!("orch-meta-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let dir = base.join("s").join("subagents");
@@ -833,22 +833,22 @@ y luego los tests"}})),
             meta(&format!("a{i:02}"), &format!("vivo {i}"), false, &format!("toolu_{i}"));
         }
         meta("b01", "acabado", true, "toolu_x");
-        // La transcripción (su final) solo ve uno de los 17, y además sin fichero reciente según la regla vieja.
-        let p = parse_transcript(&lineas_subagente_en_segundo_plano(None));
+        // The transcript (its end) only sees one of the 17, and also without a recent file under the old rule.
+        let p = parse_transcript(&background_subagent_lines(None));
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let subs = subagents_at(&p, &base.join("s.jsonl"), "s", now);
         assert_eq!(subs.iter().filter(|s| s.state == "running").count(), 17);
         assert!(subs.iter().any(|s| s.description == "acabado" && s.state == "done"));
         assert!(subs.iter().all(|s| s.kind == "obrero" && s.background));
-        // La llamada de la transcripción («ag-9», sin meta) no se pierde.
+        // The transcript call ("ag-9", no meta) is not lost.
         assert!(subs.iter().any(|s| s.id == "ag-9"));
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Contra datos reales: `cargo test real -- --ignored --nocapture`.
+    /// Against real data: `cargo test real -- --ignored --nocapture`.
     #[test]
     #[ignore]
-    fn real_transcript_mas_reciente() {
+    fn real_most_recent_transcript() {
         let home = std::env::var("USERPROFILE").unwrap();
         let projects = Path::new(&home).join(".claude").join("projects");
         let mut files: Vec<PathBuf> = std::fs::read_dir(projects)
@@ -859,29 +859,29 @@ y luego los tests"}})),
             .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
             .collect();
         files.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).unwrap());
-        // La más reciente que tenga subagentes (si no hay ninguna, la más reciente).
-        let con_agent = files
+        // The most recent one with subagents (if there is none, the most recent one).
+        let with_agent = files
             .iter()
             .rev()
             .take(25)
             .find(|p| read_tail(p).is_some_and(|t| t.contains(r#""name":"Agent","input""#)));
-        let f = con_agent.unwrap_or_else(|| files.last().unwrap());
+        let f = with_agent.unwrap_or_else(|| files.last().unwrap());
         let t0 = std::time::Instant::now();
         let p = parse_transcript(&read_tail(f).unwrap());
         let sid = f.file_stem().unwrap().to_string_lossy().to_string();
         let subs = subagents(&p, f, &sid);
-        eprintln!("archivo: {} ({} KB)", f.file_name().unwrap().to_string_lossy(), std::fs::metadata(f).unwrap().len() / 1024);
-        eprintln!("parseo: {:?} | título: {:?} | ctx: {} | actual: {:?}", t0.elapsed(), p.title, p.ctx_tokens, p.current);
-        eprintln!("llamadas Agent: {} | todos: {}", p.calls.len(), p.todos.len());
-        eprintln!("modelo: {:?} | último pedido: {:?}", p.model, p.last_prompt);
+        eprintln!("file: {} ({} KB)", f.file_name().unwrap().to_string_lossy(), std::fs::metadata(f).unwrap().len() / 1024);
+        eprintln!("parse: {:?} | title: {:?} | ctx: {} | current: {:?}", t0.elapsed(), p.title, p.ctx_tokens, p.current);
+        eprintln!("Agent calls: {} | todos: {}", p.calls.len(), p.todos.len());
+        eprintln!("model: {:?} | last prompt: {:?}", p.model, p.last_prompt);
         for s in subs.iter().rev().take(6) {
             eprintln!("  [{}] {} · {} (bg={})", s.state, s.kind, s.description, s.background);
         }
     }
 
-    /// Enlace real sobre una sesión de Claude YA viva (no lanza nada, no gasta cuota):
-    /// toma un claude.exe con sessions/<pid>.json, usa su proceso padre como si fuera el PTY de un
-    /// panel y comprueba que scan_one lo encuentra con estado, título, tokens y subagentes.
+    /// Real link on an ALREADY live Claude session (launches nothing, spends no quota):
+    /// takes a claude.exe with sessions/<pid>.json, uses its parent process as if it were a pane's
+    /// PTY and checks that scan_one finds it with state, title, tokens and subagents.
     /// `cargo test real_claude_link -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -890,17 +890,17 @@ y luego los tests"}})),
         let dir = Path::new(&home).join(std::env::var("ORCH_REAL_DIR").unwrap_or(".claude".into()));
         let mut sys = System::new();
         sys.refresh_processes(ProcessesToUpdate::All, true);
-        let mut probados = 0;
+        let mut tested = 0;
         for e in std::fs::read_dir(dir.join("sessions")).unwrap().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             let Some(pid) = name.strip_suffix(".json").and_then(|n| n.parse::<u32>().ok()) else { continue };
-            let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)) else { continue }; // fichero huérfano
+            let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)) else { continue }; // orphan file
             let Some(parent) = p.parent() else { continue };
             let t0 = std::time::Instant::now();
             let a = scan_one(&sys, "test", parent.as_u32(), std::slice::from_ref(&dir))
-                .unwrap_or_else(|| panic!("no se encontró la sesión del pid {pid} desde su padre {parent}"));
+                .unwrap_or_else(|| panic!("session of pid {pid} not found from its parent {parent}"));
             eprintln!(
-                "pid {pid}: estado={} título={:?} ctx={} subagentes={} (activos {}) tokens: salida {} lectura {} | subagentes: salida {} ({:?})",
+                "pid {pid}: state={} title={:?} ctx={} subagents={} (active {}) tokens: output {} read {} | subagents: output {} ({:?})",
                 a.status,
                 a.title,
                 a.ctx_tokens,
@@ -914,22 +914,22 @@ y luego los tests"}})),
             assert_eq!(a.agent, "claude");
             assert_eq!(a.pid, pid);
             assert!(a.session_id.is_some());
-            probados += 1;
+            tested += 1;
         }
-        assert!(probados > 0, "no hay ninguna sesión de Claude viva con la que probar");
-        eprintln!("sesiones vivas verificadas: {probados}");
+        assert!(tested > 0, "there is no live Claude session to test with");
+        eprintln!("live sessions checked: {tested}");
     }
 
     #[test]
-    fn fechas_iso() {
+    fn iso_dates() {
         assert_eq!(iso_to_epoch("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(iso_to_epoch("2026-11-06T18:24:11.123Z"), Some(1793989451));
-        assert_eq!(iso_to_epoch("2024-02-29T12:00:00Z"), Some(1709208000)); // bisiesto
+        assert_eq!(iso_to_epoch("2024-02-29T12:00:00Z"), Some(1709208000)); // leap year
         assert_eq!(iso_to_epoch("basura"), None);
     }
 
     #[test]
-    fn linea_cortada_y_basura() {
+    fn cut_line_and_garbage() {
         let p = parse_transcript("{\"type\":\"assis\n\nno json\n{\"type\":\"ai-title\",\"aiTitle\":\"ok\"}");
         assert_eq!(p.title.as_deref(), Some("ok"));
         assert!(p.current.is_none());
@@ -940,29 +940,29 @@ y luego los tests"}})),
     }
 
     #[test]
-    fn detecta_codex_y_opencode_en_el_arbol_del_panel() {
-        // Panel con powershell -> opencode.exe (npm global: opencode.cmd lanza el binario propio).
+    fn detects_codex_and_opencode_in_the_pane_tree() {
+        // Pane with powershell -> opencode.exe (global npm: opencode.cmd launches its own binary).
         let a = detect_plain(&tree(&["powershell.exe", "conhost.exe", "opencode.exe"]), "p1").unwrap();
         assert_eq!((a.agent.as_str(), a.pid, a.status.as_str(), a.pane_id.as_str()), ("opencode", 102, "running", "p1"));
-        // Con el shim por medio (cmd.exe -> opencode.exe).
+        // With the shim in between (cmd.exe -> opencode.exe).
         let a = detect_plain(&tree(&["powershell.exe", "cmd.exe", "opencode.exe"]), "p2").unwrap();
         assert_eq!(a.agent, "opencode");
-        // Codex: el ejecutable y sus ayudantes.
+        // Codex: the executable and its helpers.
         let a = detect_plain(&tree(&["powershell.exe", "codex.exe", "codex-code-mode-host.exe"]), "p3").unwrap();
         assert_eq!((a.agent.as_str(), a.pid), ("codex", 101));
-        // Sin agente (un shell normal, node de otra cosa): nada.
+        // No agent (a plain shell, node for something else): nothing.
         assert!(detect_plain(&tree(&["powershell.exe", "node.exe", "git.exe"]), "p4").is_none());
         assert!(detect_plain(&[], "p5").is_none());
-        // Un agente no se confunde con el otro.
+        // One agent is not mistaken for the other.
         assert_eq!(detect_plain(&tree(&["pwsh.exe", "opencode.exe"]), "p6").unwrap().agent, "opencode");
     }
 
     #[test]
-    fn detecta_antigravity_por_agy_exe() {
+    fn detects_antigravity_by_agy_exe() {
         let a = detect_plain(&tree(&["powershell.exe", "agy.exe"]), "p7").unwrap();
         assert_eq!((a.agent.as_str(), a.pid, a.status.as_str()), ("antigravity", 101, "running"));
         assert_eq!(detect_plain(&tree(&["powershell.exe", "conhost.exe", "AGY.EXE"]), "p8").unwrap().agent, "antigravity");
-        // Nombre exacto: otros programas que empiezan por «agy» no cuentan.
+        // Exact name: other programs starting with "agy" do not count.
         assert!(detect_plain(&tree(&["powershell.exe", "agyle.exe", "agy-helper-x.exe"]), "p9").is_none());
     }
 
@@ -985,11 +985,11 @@ y luego los tests"}})),
     }
 
     #[test]
-    fn la_sesion_existe_si_hay_transcripcion_en_algun_proyecto() {
+    fn the_session_exists_if_some_project_has_the_transcript() {
         let (d, state) = fixture("ok", true);
         let acc = d.join("acc");
         assert!(session_exists(&state, &acc.to_string_lossy(), SID));
-        // Mismo resultado con otras barras y mayúsculas (como en `open_account_dir`).
+        // Same result with other slashes and casing (as in `open_account_dir`).
         if cfg!(windows) {
             assert!(session_exists(&state, &acc.to_string_lossy().replace('\\', "/").to_uppercase(), SID));
         }
@@ -997,10 +997,10 @@ y luego los tests"}})),
     }
 
     #[test]
-    fn sin_transcripcion_no_existe() {
+    fn no_transcript_means_it_does_not_exist() {
         let (d, state) = fixture("missing", false);
         assert!(!session_exists(&state, &d.join("acc").to_string_lossy(), SID));
-        // Otro id (válido) que no esta en disco.
+        // Another (valid) id that is not on disk.
         let (d2, state2) = fixture("other", true);
         assert!(!session_exists(&state2, &d2.join("acc").to_string_lossy(), "ffffffff-ffff-ffff-ffff-ffffffffffff"));
         let _ = std::fs::remove_dir_all(d);
@@ -1008,7 +1008,7 @@ y luego los tests"}})),
     }
 
     #[test]
-    fn un_id_con_ruta_o_mal_formado_se_rechaza_sin_tocar_el_disco() {
+    fn an_id_with_a_path_or_malformed_is_rejected_without_touching_the_disk() {
         let (d, state) = fixture("badid", true);
         let acc = d.join("acc").to_string_lossy().into_owned();
         for bad in ["", "..", "../acc", "..\\..\\x", &format!("{SID}/.."), &format!("{SID}.jsonl"), "0B1F6C1E-2A3D-4E5F-8A9B-0C1D2E3F4A5B",
@@ -1020,10 +1020,10 @@ y luego los tests"}})),
         let _ = std::fs::remove_dir_all(d);
     }
 
-    /// Un sessions/<pid>.json huérfano cuyo pid ha reutilizado otro proceso del panel no da su sesión al panel
-    /// (causa de que dos paneles acabasen con la sesión cruzada al reabrir).
+    /// An orphan sessions/<pid>.json whose pid was reused by another process of the pane does not give its session to the pane
+    /// (the cause of two panes ending up with swapped sessions on reopen).
     #[test]
-    fn un_pid_reutilizado_no_hereda_la_sesion_de_un_claude_muerto() {
+    fn a_reused_pid_does_not_inherit_the_session_of_a_dead_claude() {
         let me = std::process::id();
         let d = std::env::temp_dir().join(format!("orch-reuse-{me}"));
         let _ = std::fs::remove_dir_all(&d);
@@ -1037,43 +1037,43 @@ y luego los tests"}})),
             std::fs::write(d.join("sessions").join(format!("{me}.json")), txt).unwrap();
         };
         let dirs = [d.clone()];
-        // Huérfano de un Claude que arrancó hace una hora con este mismo pid.
+        // Orphan from a Claude that started an hour ago with this same pid.
         put(&format!(r#","procStart":"{}","startedAt":{}"#, ft(start - 3600), (start - 3600) * 1000));
-        assert!(scan_one(&sys, "p", me, &dirs).is_none(), "huérfano con procStart ajeno");
-        // El de este proceso.
+        assert!(scan_one(&sys, "p", me, &dirs).is_none(), "orphan with a foreign procStart");
+        // The one from this process.
         put(&format!(r#","procStart":"{}","startedAt":{}"#, ft(start), start * 1000 + 800));
         assert_eq!(scan_one(&sys, "p", me, &dirs).and_then(|a| a.session_id).as_deref(), Some(SID));
-        // Sin procStart (Claude Code viejo): manda startedAt.
+        // Without procStart (old Claude Code): startedAt rules.
         put(&format!(r#","startedAt":{}"#, (start - 3600) * 1000));
-        assert!(scan_one(&sys, "p", me, &dirs).is_none(), "huérfano sin procStart");
+        assert!(scan_one(&sys, "p", me, &dirs).is_none(), "orphan without procStart");
         put(&format!(r#","startedAt":{}"#, start * 1000 + 1500));
         assert!(scan_one(&sys, "p", me, &dirs).is_some());
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn la_marca_de_arranque_decide_si_el_archivo_es_del_proceso() {
+    fn the_start_mark_decides_whether_the_file_belongs_to_the_process() {
         let v = |s: &str| serde_json::from_str::<Value>(s).unwrap();
-        // Muestra real: pid 103544, procStart 134394905506739305 = 2026-11-18 15:49:10 UTC = epoch 1795016950.
+        // Real sample: pid 103544, procStart 134394905506739305 = 2026-11-18 15:49:10 UTC = epoch 1795016950.
         let real = v(r#"{"procStart":"134394905506739305","startedAt":1795016952878}"#);
         assert!(session_file_fits(&real, Some(1_795_016_950)));
         assert!(session_file_fits(&real, Some(1_795_016_952)));
         assert!(!session_file_fits(&real, Some(1_795_016_950 + 60)));
         assert!(!session_file_fits(&real, Some(1_795_016_950 - 3600)));
-        assert!(!session_file_fits(&real, None), "sin proceso no se fía");
-        assert!(!session_file_fits(&v("{}"), Some(1_795_016_950)), "sin marcas no se fía");
+        assert!(!session_file_fits(&real, None), "no process: not trusted");
+        assert!(!session_file_fits(&v("{}"), Some(1_795_016_950)), "no marks: not trusted");
     }
 
     #[test]
-    fn una_carpeta_que_no_es_de_cuenta_se_rechaza() {
+    fn a_folder_that_is_not_an_account_is_rejected() {
         let (d, state) = fixture("notacc", true);
-        // La carpeta existe y tiene la transcripcion, pero no es la de una cuenta guardada.
+        // The folder exists and has the transcript, but it is not a saved account's folder.
         let proj_parent = d.join("acc").join("projects");
         assert!(!session_exists(&state, &proj_parent.to_string_lossy(), SID));
         assert!(!session_exists(&state, &d.to_string_lossy(), SID));
         assert!(!session_exists(&state, &format!("{}/../acc", d.join("acc").to_string_lossy()), SID));
         assert!(!session_exists(&state, "", SID));
-        assert!(!session_exists("no es json", &d.join("acc").to_string_lossy(), SID));
+        assert!(!session_exists("not json", &d.join("acc").to_string_lossy(), SID));
         let _ = std::fs::remove_dir_all(d);
     }
 }
