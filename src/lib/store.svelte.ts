@@ -55,24 +55,24 @@ export interface LiveInfo {
   code?: number;
   title?: string;
   bell?: number;
-  /** El proceso ya ha escrito algo (hasta entonces un panel SSH enseña «conectando…»). */
+  /** The process has already written something (until then an SSH pane shows "connecting…"). */
   output?: boolean;
-  /** Cuándo se lanzó el proceso (ms), para el «sigue intentándolo…» del panel SSH. */
+  /** When the process was launched (ms), for the SSH pane's "still trying…". */
   startedAt?: number;
-  /** Cuándo llegó la primera salida del proceso (ms): marca el comienzo de una sesión SSH «establecida» (reconexión automática). */
+  /** When the first process output arrived (ms): marks the start of an "established" SSH session (automatic reconnection). */
   firstOutputAt?: number;
-  /** Carpeta actual que ha avisado la shell del panel (OSC 9;9 / OSC 7); alimenta la etiqueta de la rama git. */
+  /** Current folder reported by the pane's shell (OSC 9;9 / OSC 7); feeds the git branch label. */
   cwd?: string;
 }
 
-/** Diálogo de confirmación de huella SSH (ConfirmHostKey.svelte). */
+/** SSH fingerprint confirmation dialog (ConfirmHostKey.svelte). */
 export interface HostKeyPrompt {
   host: Host;
-  /** 'checking' = consultando; 'confirm' = huellas a la vista; el resto = solo un mensaje y no se conecta. */
+  /** 'checking' = querying; 'confirm' = fingerprints on screen; anything else = just a message, no connection. */
   phase: 'checking' | 'confirm' | 'error' | 'jump' | 'alias';
   probe?: be.HostKeyProbe;
   message?: string;
-  /** Escribiendo en known_hosts. */
+  /** Writing to known_hosts. */
   busy?: boolean;
 }
 
@@ -82,11 +82,11 @@ export type OpenReq =
   | { kind: 'sshconfig'; alias: string }
   | { kind: 'claude'; accountId: string; resume?: boolean; cwd?: string }
   | { kind: 'codex' }
-  /** Cuenta de Codex u opencode (o cualquiera): `login` = su inicio de sesión en vez del agente. */
+  /** Codex or opencode account (or any): `login` = its sign-in instead of the agent. */
   | { kind: 'account'; accountId: string; login?: boolean; cwd?: string }
   | { kind: 'quick'; text: string }
   | { kind: 'sshinstall'; hostId: string; pubPath: string }
-  /** Vista MCP: iniciar sesión en un servidor MCP con esa cuenta (sin cuenta = el Codex de siempre). */
+  /** MCP view: sign in to an MCP server with that account (no account = the usual Codex). */
   | { kind: 'mcplogin'; provider: 'claude' | 'codex' | 'opencode'; accountId: string | null; name: string; cwd?: string; hint?: string };
 
 class AppState {
@@ -95,28 +95,28 @@ class AppState {
   sshConfig = $state<be.SshConfigHost[]>([]);
   profiles = $state<be.ClaudeProfile[]>([]);
   hosts = $state<Host[]>([]);
-  /** Todas las cuentas, de cualquier proveedor. Lo exclusivo de Claude (cuota, política, perfiles) usa `claudeAccounts`. */
+  /** All accounts, from any provider. Claude-only features (quota, policy, profiles) use `claudeAccounts`. */
   accounts = $state<Account[]>([]);
-  /** Qué hay instalado de Codex / opencode (null = aún sin consultar). */
+  /** What is installed of Codex / opencode (null = not queried yet). */
   providers = $state<be.ProviderDetect | null>(null);
-  /** Sesión de cada cuenta de Codex / opencode, por id (solo veredicto; se refresca al abrir Ajustes → Cuentas o a demanda). */
+  /** Session of each Codex / opencode account, by id (verdict only; refreshed when opening Settings → Accounts or on demand). */
   providerStatus = $state<Record<string, ProviderEntry>>({});
-  /** Cuentas con una comprobación de sesión en curso. */
+  /** Accounts with a session check in progress. */
   statusChecking = $state<Record<string, boolean>>({});
   workspaces = $state<Workspace[]>([]);
-  /** Espacios guardados con nombre (savedws.ts): se abren como pestañas nuevas. */
+  /** Named saved workspaces (savedws.ts): they open as new tabs. */
   savedWorkspaces = $state<SavedWorkspace[]>([]);
   activeId = $state('');
   settings = $state<Settings>({ ...DEFAULTS });
-  /** Efecto que ha quedado puesto en la ventana (Mica cae a Acrílico fuera de Windows 11); null = aún no se ha pedido. */
+  /** Effect actually applied to the window (Mica falls back to Acrylic outside Windows 11); null = not requested yet. */
   windowEffectApplied = $state<WindowEffect | null>(null);
-  /** Último aspecto pedido a la ventana (para no repetir la llamada mientras se arrastra el deslizador). */
+  /** Last look requested from the window (so the call isn't repeated while the slider is dragged). */
   private lookSent = '';
   live = $state<Record<string, LiveInfo>>({});
-  /** Insignia de latencia y reconexión de los paneles SSH (la lógica está en sshconn.ts). */
+  /** Latency and reconnection badge of SSH panes (the logic lives in sshconn.ts). */
   sshState = $state<ConnState>({ latency: {}, reconnecting: {}, flash: {}, down: {}, gaveUp: {} });
   readonly conn = new SshConn({
-    // Demo del navegador con ?drop=N: la sesión «cuenta» como establecida antes de caerse y se rinde pronto (solo demo).
+    // Browser demo with ?drop=N: the session "counts" as established before dropping and gives up quickly (demo only).
     settings: () => (be.demoDrop() ? { ...this.settings, ...be.demoDropSettings(this.settings) } : this.settings),
     hosts: () => this.hosts,
     sshConfig: () => this.sshConfig,
@@ -136,29 +136,29 @@ class AppState {
     gaveUpText: (name, n) => t('store.toast.reconnectGaveUp', { name, n }),
   }, this.sshState);
   agents = $state<be.AgentInfo[]>([]);
-  /** Visor de solo lectura de un subagente (panel del agente + id del subagente); null = cerrado. */
+  /** Read-only viewer of a subagent (agent pane + subagent id); null = closed. */
   subagentView = $state<{ paneId: string; subId: string } | null>(null);
-  /** Vista global de Consumo (capa sobre la zona de paneles). */
+  /** Global Usage view (layer over the pane area). */
   consumoOpen = $state(false);
-  /** Cajón de consumo de la sesión de un panel; null = cerrado. */
+  /** Usage drawer for a pane's session; null = closed. */
   consumoPane = $state<string | null>(null);
-  /** Cajón de consumo abierto por la ruta de un transcript (prueba de un consejo de la vista global). */
+  /** Usage drawer opened by a transcript path (evidence for a tip from the global view). */
   consumoPath = $state<string | null>(null);
-  /** Consejos descartados («Ya lo sé»): ids regla:caso. Se guarda; el MCP también lo lee. */
+  /** Dismissed tips ("I know"): rule:case ids. Persisted; the MCP reads it too. */
   consumoDismissed = $state<string[]>([]);
-  /** Cuota por cuenta (límites de 5 h / 7 d que guarda el envoltorio de statusline; vacía = sin datos). */
+  /** Quota per account (5 h / 7 d limits saved by the statusline wrapper; empty = no data). */
   quota = $state<Record<string, Quota>>({});
-  /** Resultado de la última consulta de uso a Anthropic por cuenta (vacío = apagada o aún sin consultar). */
+  /** Result of the last usage query to Anthropic per account (empty = off or not queried yet). */
   usageStatus = $state<Record<string, QueryEntry>>({});
-  /** El botón de refrescar de la barra lateral está trabajando. */
+  /** The sidebar refresh button is working. */
   usageRefreshing = $state(false);
-  /** «Ahora» en segundos, refrescado cada 30 s para que las cuentas atrás avancen sin volver a leer nada. */
+  /** "Now" in seconds, refreshed every 30 s so countdowns advance without re-reading anything. */
   nowSec = $state(Math.floor(Date.now() / 1000));
-  /** Ruta del `--settings` de Orchestra para los Claude nuevos (vacía = no capturar). */
+  /** Path of Orchestra's `--settings` for new Claudes (empty = don't capture). */
   private usageSettings = $state('');
-  /** Estado del servidor MCP local (null = aún sin consultar). */
+  /** State of the local MCP server (null = not queried yet). */
   mcp = $state<be.McpInfo | null>(null);
-  /** Comandos que un agente quiere ejecutar en hosts `ask`, a la espera de tu respuesta (el primero se muestra). */
+  /** Commands an agent wants to run on `ask` hosts, waiting for your answer (the first one is shown). */
   mcpApprovals = $state<be.McpApprovalReq[]>([]);
   private mcpTimer: number | undefined;
   private mcpLast = '';
@@ -170,38 +170,38 @@ class AppState {
   filter = $state('');
   paletteOpen = $state(false);
   hostDialog = $state<Host | null>(null);
-  /** Huella SSH pendiente de confirmar (null = ninguna). */
+  /** Pending SSH fingerprint to confirm (null = none). */
   hostKeyPrompt = $state<HostKeyPrompt | null>(null);
   private hostKeyToken = 0;
   private hostKeyResolve: ((ok: boolean) => void) | null = null;
   accountDialog = $state(false);
   settingsOpen = $state(false);
-  /** Vista MCP (capa a pantalla completa sobre los paneles). */
+  /** MCP view (full-screen layer over the panes). */
   mcpOpen = $state(false);
-  /** Cuenta de la barra lateral bajo el ratón o el foco mientras la vista MCP está abierta (id de la cuenta o
-   *  'codex-launcher'): la vista resalta su columna y la desplaza a la vista. */
+  /** Sidebar account under the mouse or focus while the MCP view is open (account id or
+   *  'codex-launcher'): the view highlights its column and scrolls it into view. */
   mcpHover = $state<string | null>(null);
-  /** Barra lateral plegada mientras la vista MCP tiene el panel abierto y la tabla no cabe (no se guarda en ajustes). */
+  /** Sidebar collapsed while the MCP view has its panel open and the table doesn't fit (not saved in settings). */
   mcpFold = $state(false);
-  /** Resultados de «Probar» de la vista MCP (clave = probeKey): sobreviven a cerrar la vista; se tiran si cambia la huella. */
+  /** "Test" results of the MCP view (key = probeKey): survive closing the view; dropped if the fingerprint changes. */
   mcpProbeMemo: Record<string, import('./mcpprobememo.ts').ProbeMemo> = {};
-  /** Sección abierta en Ajustes; vive aquí para sobrevivir al remontado que provoca cambiar de idioma. */
+  /** Section open in Settings; lives here to survive the remount caused by changing language. */
   settingsTab = $state<string>('general');
-  /** Carpetas de cuenta que el usuario quitó de la lista: no se vuelven a añadir al escanear. */
+  /** Account folders the user removed from the list: not re-added when scanning. */
   ignoredDirs = $state<string[]>([]);
-  /** Temas de color importados por el usuario. Van aparte de `settings` para que «copiar ajustes» no los arrastre. */
+  /** Color themes imported by the user. Kept apart from `settings` so "copy settings" doesn't carry them. */
   customThemes = $state<ThemeDef[]>([]);
-  /** Colores del markdown de Claude para el tema actual (cambian con el tema). */
+  /** Claude markdown colors for the current theme (they change with the theme). */
   private mdPal = $derived(mdPalette(resolveTheme(this.settings.theme, this.customThemes), this.settings.claudeMdColors));
   toastMsg = $state('');
-  /** Auto-compact: últimos 20 compactados (solo en memoria). */
+  /** Auto-compact: last 20 compactions (in memory only). */
   compactLog = $state<CompactLogEntry[]>([]);
   private compactDone = new Set<string>();
-  /** Auto-compact: último motivo de cada panel con Claude («ok» = se compactó en ese escaneo). Para Ajustes. */
+  /** Auto-compact: last reason of each pane with Claude ("ok" = it was compacted in that scan). For Settings. */
   compactReasons = $state<Record<string, string>>({});
-  /** Lo tecleado por el usuario en cada panel (borrador sin enviar). No es reactivo: solo lo lee el escaneo. */
+  /** What the user typed in each pane (unsent draft). Not reactive: only the scan reads it. */
   private drafts = new Map<string, DraftState>();
-  /** Solo desarrollo (`ORCHESTRA_DEV_AUTOCOMPACT`): umbrales sin los límites de Settings. */
+  /** Development only (`ORCHESTRA_DEV_AUTOCOMPACT`): thresholds without the Settings limits. */
   compactDev = $state<DevOverride | null>(null);
   home = '';
   private saveTimer: number | undefined;
@@ -212,7 +212,7 @@ class AppState {
     return this.workspaces.find((w) => w.id === this.activeId) ?? this.workspaces[0];
   }
 
-  // ---------- arranque / persistencia ----------
+  // ---------- startup / persistence ----------
 
   async init(): Promise<void> {
     const [shells, cfg, profiles, raw, home] = await Promise.all([
@@ -234,20 +234,20 @@ class AppState {
         this.consumoDismissed = cleanDismissed(st.consumoDismissed);
         this.customThemes = sanitizeCustomThemes(st.customThemes);
       }
-      this.savedWorkspaces = SW.normalizeSaved(st?.savedWorkspaces); // estados de antes: sin la clave = lista vacía
-    } catch { /* estado corrupto: se arranca limpio */ }
-    // Un tema propio que ya no se puede cargar: se vuelve al de serie sin avisar.
+      this.savedWorkspaces = SW.normalizeSaved(st?.savedWorkspaces); // older states: no key = empty list
+    } catch { /* corrupt state: start clean */ }
+    // A custom theme that can no longer be loaded: fall back to the built-in one silently.
     if (!hasTheme(this.settings.theme, this.customThemes)) this.settings = { ...this.settings, theme: DEFAULT_THEME };
-    this.applyLanguage(); // antes del primer render: sin parpadeo en inglés
-    // Migración: los nombres por defecto en español guardados pasan a inglés.
+    this.applyLanguage(); // before the first render: no flash of English
+    // Migration: saved Spanish default names become English.
     for (const a of this.accounts) if (a.isDefault && a.name === 'Principal') a.name = 'Main';
     for (const w of this.workspaces) if (w.name === 'Principal') w.name = 'Main';
-    // Lista propia de la barra de estado por pestaña: se limpia como la global (desconocidos y repetidos fuera); sin lista = la global.
+    // Per-tab status bar list: cleaned like the global one (unknown and duplicates out); no list = the global one.
     for (const w of this.workspaces) { const own = cleanOverride(w.statusBarItems); if (own) w.statusBarItems = own; else delete w.statusBarItems; }
-    // Los paneles SSH de un host de la bóveda se relanzan con el método de acceso actual del host.
+    // SSH panes of a vault host are relaunched with the host's current access method.
     for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p);
     this.syncAccounts();
-    for (const d of be.demoProviderAccounts()) { // solo demo del navegador
+    for (const d of be.demoProviderAccounts()) { // browser demo only
       if (!this.accounts.some((a) => a.dir === d.dir)) this.accounts.push({ id: uid('acc'), name: d.name, dir: d.dir, isDefault: false, provider: d.provider, color: d.color });
     }
     await this.prepareUsage();
@@ -264,14 +264,14 @@ class AppState {
       const sh = shells[0];
       if (sh) this.placeNew(ws, this.shellPane(sh));
     }
-    // Los procesos de una sesión anterior ya no existen: los paneles se relanzan al montarse.
+    // Processes from a previous session no longer exist: panes are relaunched when mounted.
     T.initTerminals(
       {
         onTitle: (id, t) => this.setLive(id, { title: t }),
         onState: (id, state, code) => {
           const was = this.live[id]?.state;
           this.setLive(id, { state, code });
-          if (state === 'exited' && was !== 'exited') void this.conn.onExit(id, code); // SSH: ¿reconectar? (la salida llega a veces dos veces)
+          if (state === 'exited' && was !== 'exited') void this.conn.onExit(id, code); // SSH: reconnect? (the exit sometimes arrives twice)
         },
         onBell: (id) => this.setLive(id, { bell: Date.now() }),
         onOutput: (id, seen) => {
@@ -315,12 +315,12 @@ class AppState {
     this.ready = true;
   }
 
-  // ---------- retomar las conversaciones de Claude al reabrir ----------
+  // ---------- resume Claude conversations on reopen ----------
 
   /**
-   * Los procesos de la sesión anterior ya no existen: cada panel de Claude se relanza al montarse. Con `restoreClaudeSessions`
-   * encendido, el que recuerde su sesión (`lastSession`) se relanza con `claude --resume <id>` (su propia conversación, aunque
-   * haya otro panel en la misma carpeta) siempre que la transcripción siga en disco; si no, Claude nuevo.
+   * Processes from the previous session no longer exist: each Claude pane is relaunched when mounted. With `restoreClaudeSessions`
+   * on, a pane that remembers its session (`lastSession`) is relaunched with `claude --resume <id>` (its own conversation, even if
+   * another pane is in the same folder) as long as the transcript is still on disk; otherwise, a new Claude.
    */
   private async resumeSavedSessions(): Promise<void> {
     const setting = this.settings.restoreClaudeSessions;
@@ -331,7 +331,7 @@ class AppState {
         if (acc && providerOf(acc) === 'claude') panes.push({ p, acc });
       }
     }
-    // Dos paneles que recuerdan la misma sesión: solo uno la retoma (si no, dos claude escriben a la vez en el mismo .jsonl).
+    // Two panes remembering the same session: only one resumes it (otherwise two claudes write to the same .jsonl at once).
     const losers = duplicateResumeLosers(panes.flatMap(({ p, acc }) => {
       const id = resumeCandidate(p, setting, acc);
       return id ? [{ paneId: p.id, id, since: p.lastSession?.since }] : [];
@@ -339,9 +339,9 @@ class AppState {
     await Promise.all(panes.map(async ({ p, acc }) => {
       const id = resumeCandidate(p, setting, acc);
       let exists = false;
-      if (id) { try { exists = await be.claudeSessionExists(acc.dir, id); } catch { /* sin comprobar = no se retoma */ } }
+      if (id) { try { exists = await be.claudeSessionExists(acc.dir, id); } catch { /* unchecked = not resumed */ } }
       const plan = restoreSpecFor(p, { setting, account: acc, exists, taken: losers.has(p.id) });
-      if (losers.has(p.id)) delete p.lastSession; // ni al montarse ni al reiniciar vuelve a por la sesión de otro panel
+      if (losers.has(p.id)) delete p.lastSession; // neither on mount nor on restart does it go after another pane's session
       p.spec = plan.mode === 'resume'
         ? claudeSpec(acc, { cwd: p.spec.cwd, resumeId: plan.id, settingsPath: this.usageSettings || undefined, mcpConfig: this.mcpConfigPath })
         : stripResume(p.spec);
@@ -350,14 +350,14 @@ class AppState {
   }
 
   /**
-   * «Reiniciar» (o reconexión) de un panel de Claude: la orden se rehace desde `lastSession`, la sesión que el panel tiene AHORA
-   * (pudo cambiar con /resume, /clear o `claude -r` desde que se lanzó), y no desde el `--resume` que se horneó al abrirlo.
-   * No retoma una sesión que otro panel tiene abierta en este momento.
+   * "Restart" (or reconnection) of a Claude pane: the command is rebuilt from `lastSession`, the session the pane has NOW
+   * (it may have changed with /resume, /clear or `claude -r` since launch), not from the `--resume` baked in when it opened.
+   * Does not resume a session that another pane currently has open.
    */
-  /** Antes del primer lanzamiento de un panel montado (ver PaneView): misma revisión que «Reiniciar». */
+  /** Before the first launch of a mounted pane (see PaneView): same check as "Restart". */
   async prepareLaunch(id: string): Promise<void> {
     const p = this.paneById(id);
-    if (p) { try { await this.refreshClaudeResume(p); } catch { /* se lanza con la orden que tenga */ } }
+    if (p) { try { await this.refreshClaudeResume(p); } catch { /* launch with whatever command it has */ } }
   }
 
   private async refreshClaudeResume(p: Pane): Promise<void> {
@@ -366,7 +366,7 @@ class AppState {
     const setting = this.settings.restoreClaudeSessions;
     const id = resumeCandidate(p, setting, acc);
     let exists = false;
-    if (id) { try { exists = await be.claudeSessionExists(acc.dir, id); } catch { /* sin comprobar = no se retoma */ } }
+    if (id) { try { exists = await be.claudeSessionExists(acc.dir, id); } catch { /* unchecked = not resumed */ } }
     const taken = !!id && this.workspaces.some((w) => w.panes.some((o) =>
       o.id !== p.id && o.lastSession?.id === id && !o.lastSession.ended
       && (this.claudeSeen.has(o.id) || (!!this.live[o.id]?.state && this.live[o.id].state !== 'exited'))));
@@ -374,10 +374,10 @@ class AppState {
     p.spec = withResume(p.spec, plan.mode === 'resume' ? plan.id : null);
   }
 
-  /** Ids de panel en los que el último escaneo vio un Claude: si luego desaparece con el panel vivo, el usuario salió (/exit). */
+  /** Pane ids where the last scan saw a Claude: if it later disappears while the pane is alive, the user quit (/exit). */
   private claudeSeen = new Set<string>();
 
-  /** Recuerda la sesión de cada panel de Claude y marca como cerrada la de los que el usuario terminó. */
+  /** Remembers each Claude pane's session and marks as closed the ones the user ended. */
   private trackSessions(found: be.AgentInfo[], runningIds: string[]): void {
     let changed = false;
     const alive = new Set<string>();
@@ -393,25 +393,25 @@ class AppState {
     for (const id of [...this.claudeSeen]) {
       if (alive.has(id)) continue;
       this.claudeSeen.delete(id);
-      if (!runningIds.includes(id)) continue; // el panel se está reiniciando o ya murió: no es una salida del usuario
+      if (!runningIds.includes(id)) continue; // the pane is restarting or already died: not a user exit
       const pane = this.paneById(id);
       if (!pane?.lastSession || pane.lastSession.ended) continue;
       pane.lastSession = { ...pane.lastSession, ended: true };
-      pane.spec = stripResume(pane.spec); // «Reiniciar» tras salir empieza una conversación nueva
+      pane.spec = stripResume(pane.spec); // "Restart" after quitting starts a new conversation
       changed = true;
     }
     if (changed) this.persist();
   }
 
-  // ---------- límites de uso (cuotas) ----------
+  // ---------- usage limits (quotas) ----------
 
-  /** Deja listo el envoltorio de statusline y recuerda la ruta de `--settings` (vacía si está apagado o falla). */
+  /** Prepares the statusline wrapper and remembers the `--settings` path (empty if off or on failure). */
   private async prepareUsage(): Promise<void> {
     this.usageSettings = this.settings.captureUsage ? (await be.quotaPrepare(this.settings.claudeBypass)) ?? '' : '';
   }
 
-  /** «No preguntar si confías en la carpeta»: antes de lanzar un Claude, su carpeta queda de confianza en el .claude.json de su
-   *  cuenta (claude_trust.rs). Con tope de tiempo y sin impedir nunca el lanzamiento: si falla, Claude pregunta como siempre. */
+  /** "Don't ask whether you trust the folder": before launching a Claude, its folder is marked trusted in its account's
+   *  .claude.json (claude_trust.rs). Time-capped and never blocks the launch: on failure, Claude asks as usual. */
   private async trustClaudeFolder(pane: Pane): Promise<void> {
     if (!this.settings.claudeTrustFolder || !isClaudeLaunch(pane)) return;
     const job = be.claudeTrustFolder(pane.spec.env?.CLAUDE_CONFIG_DIR, pane.spec.cwd);
@@ -423,7 +423,7 @@ class AppState {
     }
   }
 
-  /** Lee las cuotas guardadas cada 5 s y avanza el reloj de las cuentas atrás cada 30 s. */
+  /** Reads saved quotas every 5 s and advances the countdown clock every 30 s. */
   armQuota(): void {
     window.clearInterval(this.quotaTimer);
     void this.pollQuota();
@@ -442,10 +442,10 @@ class AppState {
       }
       if (JSON.stringify(next) !== JSON.stringify($state.snapshot(this.quota))) this.quota = next;
       this.checkQuotaAlerts();
-    } catch { /* sin datos: las barras no se muestran */ }
+    } catch { /* no data: bars are not shown */ }
   }
 
-  /** Aviso (una vez) cuando una cuenta cruza el 80 % y el 95 % de su ventana de 5 h. */
+  /** Warning (once) when an account crosses 80 % and 95 % of its 5 h window. */
   private checkQuotaAlerts(): void {
     if (!this.settings.notifyQuota) return;
     const now = Math.floor(Date.now() / 1000);
@@ -458,14 +458,14 @@ class AppState {
     }
   }
 
-  // ---------- consulta de uso a Anthropic (opcional; ver docs/SECURITY.md) ----------
+  // ---------- usage query to Anthropic (optional; see docs/SECURITY.md) ----------
 
-  /** Cuentas con sesión iniciada: solo ellas se consultan. */
+  /** Signed-in accounts: only those are queried. */
   private usageTargets(only?: string): { id: string; dir: string }[] {
     return queryTargets(this.claudeAccounts.filter((a) => !only || a.id === only), (a) => !!this.profileOf(a)?.loggedIn);
   }
 
-  /** Enciende o apaga el sondeo según `usageQuery` / `usageQueryMin`: una consulta al encender y luego cada N minutos. */
+  /** Turns polling on or off per `usageQuery` / `usageQueryMin`: one query when turned on, then every N minutes. */
   armUsageQuery(): void {
     window.clearInterval(this.usageTimer);
     this.usageTimer = undefined;
@@ -477,8 +477,8 @@ class AppState {
     this.usageTimer = window.setInterval(() => void this.runUsageQuery(), clampIntervalMin(this.settings.usageQueryMin) * 60_000);
   }
 
-  /** Una pasada de consulta (todas las cuentas, o solo `only`). `manual` = la pidió el usuario (botón): suelo de 10 s y,
-   *  si un token caducó, siempre se pide a Claude Code que lo renueve; la automática solo con `usageRenew`. Nunca lanza. */
+  /** One query pass (all accounts, or only `only`). `manual` = requested by the user (button): 10 s floor and,
+   *  if a token expired, Claude Code is always asked to renew it; the automatic one only with `usageRenew`. Never throws. */
   async runUsageQuery(only?: string, manual = false): Promise<UsageResult[]> {
     if (!this.settings.usageQuery || (!only && this.usageBusy)) return [];
     const targets = this.usageTargets(only);
@@ -490,7 +490,7 @@ class AppState {
       const next = { ...$state.snapshot(this.usageStatus) };
       for (const r of list) if (this.accountById(r.accountId)) next[r.accountId] = toEntry(r, now);
       this.usageStatus = next;
-      await this.pollQuota(); // los porcentajes nuevos ya están en quota/<cuenta>.json
+      await this.pollQuota(); // the new percentages are already in quota/<account>.json
       return list;
     } catch {
       return [];
@@ -499,29 +499,29 @@ class AppState {
     }
   }
 
-  /** «Probar ahora» de una cuenta (solo con la consulta encendida). */
+  /** "Test now" for one account (only with the query on). */
   testUsage(accountId: string): Promise<UsageResult[]> {
     return this.runUsageQuery(accountId, true);
   }
 
-  /** Botón de refrescar de la barra lateral: vuelve a leer las cuentas (sesión, correo, plan) y, con la consulta encendida,
-   *  pide el uso de todas ya (renovando con Claude Code los tokens caducados). Avisa del resultado con un toast. */
+  /** Sidebar refresh button: re-reads the accounts (session, email, plan) and, with the query on,
+   *  requests usage for all of them now (renewing expired tokens with Claude Code). Reports the result with a toast. */
   async refreshUsage(): Promise<void> {
     if (this.usageRefreshing) return;
     this.usageRefreshing = true;
     try {
-      // Antigravity: su cuota sale de `agy usage` (no de la consulta a Anthropic); a mano, sin mínimo.
+      // Antigravity: its quota comes from `agy usage` (not the Anthropic query); manual, no minimum.
       if (this.agyAccounts.length) {
         await this.refreshProviderStatus({ provider: 'antigravity', force: true });
         if (!this.claudeAccounts.length) return;
       }
-      try { this.profiles = await be.claudeProfiles(); } catch { /* se queda con lo que había */ }
+      try { this.profiles = await be.claudeProfiles(); } catch { /* keep what was there */ }
       if (!this.settings.usageQuery) {
         await this.pollQuota();
         this.toast(t('store.toast.usageRefreshOff'));
         return;
       }
-      // Si hay una pasada automática en marcha, se espera a que acabe (como mucho ~1 min) para no saltársela.
+      // If an automatic pass is running, wait for it to finish (at most ~1 min) so it isn't skipped.
       for (let i = 0; this.usageBusy && i < 300; i++) await new Promise((r) => setTimeout(r, 200));
       const list = await this.runUsageQuery(undefined, true);
       if (!list.length) { this.toast(t('store.toast.usageRefreshNone')); return; }
@@ -542,22 +542,22 @@ class AppState {
     this.syncClaudeThemeOff();
   }
 
-  /** Paleta del markdown para la salida de un panel: solo paneles de Claude y con el ajuste encendido (lo llama cada trozo). */
+  /** Markdown palette for a pane's output: only Claude panes and with the setting on (called for every chunk). */
   mdColorsFor(id: string): MdPalette | null {
     if (!this.settings.claudeMarkdownColor) return null;
     const p = this.paneById(id);
     return p && isClaudePane(p, this.accounts) ? this.mdPal : null;
   }
 
-  /** Último resultado de instalar los temas de Claude (para Ajustes). */
+  /** Last result of installing the Claude themes (for Settings). */
   claudeThemesStatus = $state<{ ok: number; failed: string[]; at: number } | null>(null);
   private claudeThemesTimer = 0;
   private claudeThemesLast = '';
 
   /**
-   * Temas de Claude Code en las cuentas de Claude (ajuste `claudeThemes`, o `force` con «Instalar ahora»): uno por tema del
-   * terminal y «Orchestra · Tema del terminal», que se reescribe al cambiar de tema. Se llama en cada `persist()`: solo
-   * escribe si cambian las cuentas, el tema, los temas propios o el idioma.
+   * Claude Code themes in the Claude accounts (`claudeThemes` setting, or `force` with "Install now"): one per terminal
+   * theme plus "Orchestra · Terminal theme", which is rewritten when the theme changes. Called on every `persist()`: only
+   * writes if the accounts, the theme, the custom themes or the language change.
    */
   syncClaudeThemes(force = false): void {
     if (!force && !this.settings.claudeThemes) return;
@@ -566,7 +566,7 @@ class AppState {
       const dirs = this.claudeAccounts.map((a) => a.dir);
       if (!dirs.length) return;
       const files = claudeThemeFiles($state.snapshot(this.customThemes) as ThemeDef[], this.settings.theme, t('settings.terminal.claudeThemesFollowName'));
-      // Con «usar el tema del terminal en Claude», también el settings.json de cada cuenta (después de escribir los temas).
+      // With "use the terminal theme in Claude", also each account's settings.json (after writing the themes).
       const setTheme = this.settings.claudeThemes && this.settings.claudeThemeSet;
       const sig = JSON.stringify({ dirs, files, setTheme });
       if (!force && sig === this.claudeThemesLast) return;
@@ -584,7 +584,7 @@ class AppState {
     }, force ? 0 : 500);
   }
 
-  /** Resultado de poner o devolver el tema en el settings.json de las cuentas (para Ajustes). */
+  /** Result of setting or restoring the theme in the accounts' settings.json (for Settings). */
   claudeThemeSetStatus = $state<{ set: number; manual: number; restored: number; failed: string[] } | null>(null);
   private claudeThemeOffLast = '';
 
@@ -601,8 +601,8 @@ class AppState {
   }
 
   /**
-   * Opción apagada (o los temas de Claude apagados): devuelve a cada cuenta el tema que tenía antes, si sigue con el que
-   * puso Orchestra. Sin copia guardada en la cuenta no hace nada, así que llamarlo al arrancar es barato.
+   * Option off (or Claude themes off): gives each account back the theme it had before, if it still has the one
+   * Orchestra set. Without a saved copy in the account it does nothing, so calling it at startup is cheap.
    */
   syncClaudeThemeOff(): void {
     if (this.settings.claudeThemes && this.settings.claudeThemeSet) { this.claudeThemeOffLast = ''; return; }
@@ -610,7 +610,7 @@ class AppState {
     const sig = JSON.stringify(dirs);
     if (!dirs.length || sig === this.claudeThemeOffLast) return;
     this.claudeThemeOffLast = sig;
-    this.claudeThemesLast = ''; // al volver a encenderla, se vuelve a aplicar aunque no cambie nada más
+    this.claudeThemesLast = ''; // when turned back on, it is reapplied even if nothing else changed
     this.runClaudeThemeSet(dirs, false);
   }
 
@@ -620,21 +620,21 @@ class AppState {
       hosts: this.hosts, accounts: this.accounts, settings: this.settings, ignoredDirs: this.ignoredDirs,
       customThemes: this.customThemes, savedWorkspaces: this.savedWorkspaces, consumoDismissed: this.consumoDismissed,
     });
-    // Un panel de «Sign in» no debe repetir el login al restaurarse.
+    // A "Sign in" pane must not repeat the login when restored.
     data.workspaces = data.workspaces.map((w) => ({ ...w, panes: w.panes.map((p) => ({ ...p, spec: restorableSpec(p.spec), ...(p.lastSession ? { lastSession: sessionForSave(p.lastSession, this.live[p.id]) } : {}) })) }));
     void be.saveState(JSON.stringify(data));
   }
 
-  /** Opciones del motor de consejos: idioma de la interfaz y descartes. */
+  /** Options for the tips engine: UI language and dismissals. */
   adviceOpts(): be.ConsumoAdviceOpts {
     return { lang: getLocale(), dismissed: [...this.consumoDismissed] };
   }
-  /** «Ya lo sé»: ese caso no vuelve (ni en la interfaz ni en el informe ni en el MCP). */
+  /** "I know": that case doesn't come back (not in the UI, the report or the MCP). */
   dismissAdvice(id: string): void {
     this.consumoDismissed = cleanDismissed([...this.consumoDismissed, id]);
     this.persist();
   }
-  /** Vuelve a mostrar todos los consejos descartados. */
+  /** Shows all dismissed tips again. */
   restoreAdvice(): void {
     this.consumoDismissed = [];
     this.persist();
@@ -652,29 +652,29 @@ class AppState {
     if (patch.state) this.syncMcp();
   }
 
-  // ---------- agentes en ejecución ----------
+  // ---------- running agents ----------
 
   agentOf(paneId: string): be.AgentInfo | undefined {
     return this.agents.find((a) => a.paneId === paneId);
   }
 
   private prevStatus = new Map<string, string>();
-  /** Paneles donde corría `agy` en el último escaneo -> su cuenta (al salir agy o cerrar el panel se refresca su sesión). */
+  /** Panes where `agy` was running in the last scan -> its account (when agy exits or the pane closes, its session is refreshed). */
   private agyPanes = new Map<string, string>();
   private agyTimer: number | undefined;
-  /** Desde cuándo espera cada agente (id de panel → ms), para el bloque «Necesitan atención». */
+  /** Since when each agent has been waiting (pane id → ms), for the "Need attention" block. */
   waitSince = $state<Record<string, number>>({});
 
   private polling = false;
 
-  /** (Re)arma el temporizador del escaneo con el intervalo de los ajustes. */
+  /** (Re)arms the scan timer with the interval from settings. */
   armScan(): void {
     window.clearInterval(this.scanTimer);
     this.scanTimer = window.setInterval(() => void this.pollAgents(), this.settings.scanIntervalSec * 1000);
   }
 
   async pollAgents(): Promise<void> {
-    if (this.polling) return; // un escaneo lento no debe apilarse con el siguiente
+    if (this.polling) return; // a slow scan must not pile up with the next one
     this.polling = true;
     try { await this.pollOnce(); } finally { this.polling = false; }
   }
@@ -696,22 +696,22 @@ class AppState {
         }
         this.prevStatus.set(a.paneId, a.status);
       }
-      // Un solo sonido por escaneo (pedir permiso gana a terminar); el anti-spam de sounds.ts limita a uno cada 1,5 s.
+      // A single sound per scan (asking for permission beats finishing); the anti-spam in sounds.ts limits it to one every 1.5 s.
       const snd = needsYou ? this.settings.soundAttention : finished ? this.settings.soundDone : 'none';
       if (snd !== 'none') playSound(snd, this.settings.soundVolume / 100);
       if (firstWaiting) this.alertOutside(firstWaiting);
       this.agents = found;
       this.agyEnded(found);
       this.waitSince = trackWaiting(this.waitSince, found.filter((a) => a.status === 'waiting').map((a) => a.paneId), Date.now()).since;
-      // El visor de un subagente se cierra si su agente ya no existe.
+      // A subagent's viewer closes if its agent no longer exists.
       if (this.subagentView && !found.some((a) => a.paneId === this.subagentView!.paneId)) this.subagentView = null;
       this.trackSessions(found, ids);
       await this.autoCompactCheck(found);
-    } catch { /* el escáner falla en silencio: no debe tumbar la interfaz */ }
+    } catch { /* the scanner fails silently: it must not bring down the UI */ }
   }
 
-  /** Antigravity: si `agy` dejó de correr en un panel de cuenta (salió, p. ej. tras el inicio de sesión, o se cerró el panel),
-   *  se vuelve a preguntar a agy por esa cuenta: así el estado y las barras se ponen al día sin pulsar «Comprobar». */
+  /** Antigravity: if `agy` stopped running in an account pane (it exited, e.g. after sign-in, or the pane was closed),
+   *  agy is asked about that account again: so the state and the bars catch up without pressing "Check". */
   private agyEnded(found: be.AgentInfo[]): void {
     const now = new Map<string, string>();
     for (const a of found) {
@@ -722,12 +722,12 @@ class AppState {
     }
     const gone = new Set([...this.agyPanes].filter(([pid]) => !now.has(pid)).map(([, acc]) => acc));
     this.agyPanes = now;
-    // Sin sesión (acaba de iniciarla): enseguida. Con sesión: respeta el mínimo de 60 s (un agy que se relanza en bucle no
-    // puede pasar de una consulta automática por minuto).
+    // No session (just signed in): right away. With a session: respect the 60 s minimum (an agy relaunching in a loop
+    // can't exceed one automatic query per minute).
     for (const id of gone) void this.refreshProviderStatus({ id, force: this.providerStatus[id]?.status !== 'signedIn' });
   }
 
-  /** Escribe `/compact` en los agentes Claude ociosos con la caché aún caliente mientras el usuario está ausente. */
+  /** Types `/compact` into idle Claude agents whose cache is still warm while the user is away. */
   private async autoCompactCheck(found: be.AgentInfo[]): Promise<void> {
     const s = this.settings;
     const claudes = found.filter((a) => a.agent === 'claude');
@@ -754,7 +754,7 @@ class AppState {
     for (const a of claudes) reasons[a.paneId] = decideCompact(input(a, null)).reason;
     const cands = claudes.filter((a) => reasons[a.paneId] === 'needs-idle-check');
     if (!cands.length) { finish(); return; }
-    const idle = await be.systemIdleSeconds(); // una sola consulta por escaneo
+    const idle = await be.systemIdleSeconds(); // a single query per scan
     for (const a of cands) {
       const d = decideCompact(input(a, idle));
       reasons[a.paneId] = d.reason;
@@ -769,8 +769,8 @@ class AppState {
     finish();
   }
 
-  /** Un agente acaba de pasar a esperar: si la ventana no está delante, parpadea en la barra de tareas y (si el ajuste
-   *  de avisos de permiso está encendido) notificación de Windows. Nunca lanza. */
+  /** An agent just started waiting: if the window isn't in front, it flashes in the taskbar and (if the permission
+   *  alerts setting is on) shows a Windows notification. Never throws. */
   private alertOutside(a: be.AgentInfo): void {
     const focused = typeof document === 'undefined' || document.hasFocus();
     const plan = alertPlan(focused, this.settings.notifyPermission);
@@ -782,7 +782,7 @@ class AppState {
     }
   }
 
-  /** Aspecto de la caída SSH de un panel (sshdrop.ts). */
+  /** Look of a pane's SSH drop (sshdrop.ts). */
   sshLookOf(p: Pane): SshLook {
     const st = this.sshState;
     return sshLook({ kind: p.kind, state: this.live[p.id]?.state, reconnecting: st.reconnecting[p.id], down: st.down[p.id], gaveUp: st.gaveUp[p.id] });
@@ -790,31 +790,31 @@ class AppState {
   sshDotOf(p: Pane): 'amber' | 'red' | null { return dotOf(this.sshLookOf(p), !!this.sshState.down[p.id]); }
   sshVeiled(p: Pane): boolean { return veiled(this.sshLookOf(p), !!this.sshState.down[p.id]); }
 
-  /** Punto de caída de un host en la barra lateral: lo peor de sus paneles SSH abiertos (ref = id del host o «cfg:alias»). */
+  /** Drop dot of a host in the sidebar: the worst of its open SSH panes (ref = host id or "cfg:alias"). */
   hostDot(ref: string): 'amber' | 'red' | null {
     return worstDot(this.workspaces.flatMap((w) => w.panes.filter((p) => p.kind === 'ssh' && p.ref === ref).map((p) => this.sshDotOf(p))));
   }
 
-  /** Paneles con un agente esperando respuesta. */
+  /** Panes with an agent waiting for an answer. */
   get waitingIds(): Set<string> {
     return new Set(this.agents.filter((a) => a.status === 'waiting').map((a) => a.paneId));
   }
 
-  /** Ctrl+Shift+A: al siguiente agente que espera (rotando, cambiando de pestaña y sacándolo de segundo plano). */
+  /** Ctrl+Shift+A: to the next waiting agent (rotating, switching tab and bringing it out of the background). */
   jumpToWaiting(): void {
     const id = nextWaiting(paneOrder(this.workspaces), this.waitingIds, this.active?.focusId);
     if (!id) { this.toast(t('attention.none')); return; }
     this.focusPane(id);
   }
 
-  /** Salida del pegado de imágenes: atajo crudo al PTY, texto por xterm y avisos. */
+  /** Image paste output: raw shortcut to the PTY, text through xterm, and notices. */
   private pasteIO: PasteIO = {
     write: (id, data) => be.ptyWrite(id, data),
     paste: (id, text) => { T.paste(id, text); T.focus(id); },
     toast: (m) => this.toast(m),
   };
 
-  /** Pegado sin texto en un panel: si toca imagen (ver imagepaste.ts) la gestiona y devuelve true; si no, xterm sigue. */
+  /** Paste without text in a pane: if it's an image case (see imagepaste.ts) it handles it and returns true; otherwise xterm goes on. */
   imagePaste(id: string, clip: { hasText: boolean; hasImage?: boolean }): boolean {
     const p = this.paneById(id);
     if (!p) return false;
@@ -825,7 +825,7 @@ class AppState {
     return true;
   }
 
-  /** Archivos soltados en un panel desde el Explorador (evento de Rust con las rutas reales). */
+  /** Files dropped on a pane from Explorer (Rust event with the real paths). */
   private fileDrop(id: string, paths: string[]): void {
     const p = this.paneById(id);
     if (!p) return;
@@ -837,7 +837,7 @@ class AppState {
     return undefined;
   }
 
-  /** Lleva el foco a un panel aunque esté en otro espacio de trabajo o en segundo plano. */
+  /** Focuses a pane even if it's in another workspace or in the background. */
   focusPane(id: string): void {
     const ws = this.workspaces.find((w) => w.panes.some((p) => p.id === id));
     if (!ws) return;
@@ -849,9 +849,9 @@ class AppState {
     window.setTimeout(() => T.focus(id), 80);
   }
 
-  // ---------- cuentas de Claude ----------
+  // ---------- Claude accounts ----------
 
-  /** Asegura una cuenta por cada carpeta ~/.claude* detectada (sin duplicar las ya guardadas). */
+  /** Ensures one account per detected ~/.claude* folder (without duplicating the saved ones). */
   private syncAccounts(): void {
     const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase();
     for (const pr of this.profiles) {
@@ -865,7 +865,7 @@ class AppState {
     }
   }
 
-  /** Cuentas de Claude: las únicas con perfil, cuota, consulta de uso y política automática. */
+  /** Claude accounts: the only ones with profile, quota, usage query and automatic policy. */
   get claudeAccounts(): Account[] { return this.accounts.filter((a) => providerOf(a) === 'claude'); }
 
   profileOf(acc: Account): be.ClaudeProfile | undefined {
@@ -878,28 +878,28 @@ class AppState {
     return this.accounts.find((a) => a.id === id);
   }
 
-  /** ¿Hay un terminal de Claude vivo de esta cuenta? (para decir «envía un mensaje para ver el uso») */
+  /** Is there a live Claude terminal for this account? (to say "send a message to see usage") */
   hasLiveClaude(accountId: string): boolean {
     return this.workspaces.some((w) => w.panes.some((p) => p.kind === 'agent' && p.ref === accountId && this.live[p.id]?.state === 'running'));
   }
 
-  /** ¿Se están capturando los límites de uso en los Claude nuevos? */
+  /** Are usage limits being captured in new Claudes? */
   get capturingUsage(): boolean { return !!this.usageSettings; }
 
-  // ---------- MCP: servidor local para que los agentes vean hosts y terminales ----------
+  // ---------- MCP: local server so agents can see hosts and terminals ----------
 
-  /** Archivo `--mcp-config` para los Claude nuevos (undefined = MCP apagado o sin servidor). */
+  /** `--mcp-config` file for new Claudes (undefined = MCP off or no server). */
   get mcpConfigPath(): string | undefined {
     return this.settings.mcpEnabled && this.mcp?.running && this.mcp.configPath ? this.mcp.configPath : undefined;
   }
 
-  /** Respuesta a una petición de aprobación de `run_command`. Cerrar el diálogo sin contestar no existe: solo Denegar o Ejecutar. */
+  /** Answer to a `run_command` approval request. Closing the dialog without answering doesn't exist: only Deny or Run. */
   answerMcpApproval(id: string, approve: boolean): void {
     this.mcpApprovals = this.mcpApprovals.filter((x) => x.id !== id);
-    void be.mcpApprovalAnswer(id, approve).catch(() => { /* ya había caducado */ });
+    void be.mcpApprovalAnswer(id, approve).catch(() => { /* it had already expired */ });
   }
 
-  /** Arranca o para el servidor según los ajustes y manda la instantánea. */
+  /** Starts or stops the server according to settings and sends the snapshot. */
   async applyMcp(): Promise<void> {
     try {
       this.mcp = await be.mcpConfigure(this.settings.mcpEnabled, this.settings.mcpExposeLocal);
@@ -910,7 +910,7 @@ class AppState {
     this.syncMcp();
   }
 
-  /** Empuja hosts y paneles (sin secretos, ver mcpsync.ts) al backend, con un retardo de 300 ms. */
+  /** Pushes hosts and panes (no secrets, see mcpsync.ts) to the backend, with a 300 ms delay. */
   syncMcp(): void {
     window.clearTimeout(this.mcpTimer);
     this.mcpTimer = window.setTimeout(() => {
@@ -927,7 +927,7 @@ class AppState {
     }, 300);
   }
 
-  /** Crea una cuenta nueva: prepara su carpeta (historial compartido) y abre `claude` para el login. */
+  /** Creates a new account: prepares its folder (shared history) and opens `claude` for the login. */
   async addAccount(name: string): Promise<void> {
     const dir = `${this.home.replace(/\\/g, '/')}/.claude-${slug(name)}`;
     await be.prepareClaudeDir(dir.replace(/\//g, '\\'));
@@ -942,22 +942,22 @@ class AppState {
     this.open({ kind: 'claude', accountId: acc.id });
   }
 
-  // ---------- cuentas de Codex y opencode ----------
+  // ---------- Codex and opencode accounts ----------
 
-  /** Mira qué hay instalado (solo existencia de programa y carpetas; no se lee nada dentro). */
+  /** Checks what's installed (only whether the program and folders exist; nothing inside is read). */
   async detectProviders(): Promise<void> {
     try { this.providers = await be.providerDetect(); } catch { this.providers = null; }
   }
 
-  /** ¿Ya existe la cuenta «de siempre» (sin variable de entorno) de ese proveedor? */
+  /** Does the provider's "default" account (no environment variable) already exist? */
   hasDefaultAccount(provider: Provider): boolean {
     return this.accounts.some((a) => providerOf(a) === provider && a.isDefault);
   }
 
   /**
-   * Crea una cuenta de Codex u opencode. `useDefault` = la carpeta de siempre del usuario (~/.codex, datos de opencode)
-   * sin tocarla; si no, una carpeta nueva `~.codex-<nombre>` / `~.opencode-<nombre>` (Codex: con `cli_auth_credentials_store = "file"`
-   * en SU config.toml). No abre nada: el diálogo ofrece «Iniciar sesión» después.
+   * Creates a Codex or opencode account. `useDefault` = the user's usual folder (~/.codex, opencode data)
+   * untouched; otherwise a new folder `~.codex-<name>` / `~.opencode-<name>` (Codex: with `cli_auth_credentials_store = "file"`
+   * in ITS config.toml). Opens nothing: the dialog offers "Sign in" afterwards.
    */
   async addProviderAccount(provider: Exclude<Provider, 'claude'>, name: string, opts: { useDefault?: boolean } = {}): Promise<Account> {
     const useDefault = !!opts.useDefault && !this.hasDefaultAccount(provider);
@@ -981,23 +981,23 @@ class AppState {
     return acc;
   }
 
-  /** Abre un terminal con el inicio de sesión del proveedor (codex login / opencode auth login) y el entorno de esa cuenta. */
+  /** Opens a terminal with the provider's sign-in (codex login / opencode auth login) and that account's environment. */
   signIn(accountId: string, target?: { col: number; row: number }): void {
     this.open({ kind: 'account', accountId, login: true }, target);
   }
 
   /**
-   * Pregunta al proveedor si hay sesión (codex login status / opencode auth list, con el entorno de la cuenta).
-   * Solo guarda el veredicto. Sin `force` respeta un mínimo de 30 s por cuenta. En paralelo no se lanzan más de uno a la vez.
+   * Asks the provider whether there is a session (codex login status / opencode auth list, with the account's environment).
+   * Only stores the verdict. Without `force` it respects a 30 s minimum per account. Never more than one runs at a time.
    */
   async refreshProviderStatus(opts: { id?: string; force?: boolean; provider?: Provider; gapMs?: number } = {}): Promise<void> {
     const now = Date.now();
-    // Antigravity va a la red (`agy usage`): como mucho una consulta automática por minuto y cuenta.
+    // Antigravity goes to the network (`agy usage`): at most one automatic query per minute and account.
     const gap = (a: Account) => Math.max(opts.gapMs ?? 0, providerOf(a) === 'antigravity' ? AGY_MIN_GAP_MS : STATUS_MIN_GAP_MS);
-    const todo = checkable(this.accounts).filter((a) =>
+    const due = checkable(this.accounts).filter((a) =>
       (!opts.id || a.id === opts.id) && (!opts.provider || providerOf(a) === opts.provider)
       && !this.statusChecking[a.id] && shouldRefresh(this.providerStatus[a.id], now, !!opts.force, gap(a)));
-    for (const a of todo) {
+    for (const a of due) {
       this.statusChecking[a.id] = true;
       try {
         const raw = await be.providerStatus(providerOf(a) as Exclude<Provider, 'claude'>, a.dir, a.isDefault);
@@ -1013,9 +1013,9 @@ class AppState {
   get agyAccounts(): Account[] { return this.accounts.filter((a) => providerOf(a) === 'antigravity'); }
 
   /**
-   * Cuota de las cuentas de Antigravity: una pasada al arrancar y luego cada minuto se mira qué cuenta lleva más del
-   * intervalo de la consulta de uso (`usageQueryMin`, el mismo ritmo que las barras de Claude) sin refrescar. Nunca más de
-   * una consulta automática por minuto y cuenta (`AGY_MIN_GAP_MS`); a mano (Comprobar / refrescar) no hay mínimo.
+   * Quota of Antigravity accounts: one pass at startup and then every minute it checks which account has gone longer than
+   * the usage query interval (`usageQueryMin`, the same pace as the Claude bars) without refreshing. Never more than
+   * one automatic query per minute and account (`AGY_MIN_GAP_MS`); manually (Check / refresh) there is no minimum.
    */
   armAgyQuota(): void {
     window.clearInterval(this.agyTimer);
@@ -1027,7 +1027,7 @@ class AppState {
     this.agyTimer = window.setInterval(tick, 60_000);
   }
 
-  /** Abre Claude con la cuenta que dicte la política elegida. */
+  /** Opens Claude with the account dictated by the chosen policy. */
   openAuto(target?: { col: number; row: number }): void {
     const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: this.quota[acc.id] }));
     const pick = pickAccount(this.settings.accountPolicy, cands, this.settings.lastAccountId, Date.now() / 1000);
@@ -1037,7 +1037,7 @@ class AppState {
     this.open({ kind: 'claude', accountId: pick.acc.id }, target);
   }
 
-  /** Lista de la barra de estado de la pestaña activa: una lista propia, o `undefined` para volver a la global. */
+  /** Status bar list of the active tab: a custom list, or `undefined` to go back to the global one. */
   setTabStatusItems(list: ItemId[] | undefined): void {
     const w = this.active;
     if (!w) return;
@@ -1052,7 +1052,7 @@ class AppState {
     if (a && name.trim()) { a.name = name.trim(); this.persist(); }
   }
 
-  /** Variables de entorno propias de una cuenta (se aplican a sus terminales nuevos o reiniciados). */
+  /** An account's own environment variables (applied to its new or restarted terminals). */
   setAccountEnv(id: string, rows: EnvRow[]): void {
     const a = this.accountById(id);
     if (!a) return;
@@ -1061,30 +1061,30 @@ class AppState {
     this.persist();
   }
 
-  /** Atajo de Ajustes: añade o quita CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 de la lista global. */
+  /** Settings shortcut: adds or removes CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 from the global list. */
   setCodeMode(on: boolean): void {
     this.setting('agentEnv', setCodeMode($state.snapshot(this.settings.agentEnv) as EnvRow[], on));
   }
 
-  /** Atajo de Ajustes: tope de subagentes de Claude en la lista global (vacío = quitarlo; un valor no válido no cambia nada). */
+  /** Settings shortcut: Claude subagent cap in the global list (empty = remove it; an invalid value changes nothing). */
   setSubagents(key: SubagentEnv, value: string): void {
     this.setting('agentEnv', setSubagents($state.snapshot(this.settings.agentEnv) as EnvRow[], key, value));
   }
 
-  /** Quita la cuenta de la lista de Orchestra. No toca la carpeta; no se vuelve a añadir sola al escanear. */
+  /** Removes the account from Orchestra's list. Doesn't touch the folder; it isn't re-added by itself when scanning. */
   removeAccount(id: string): void {
     const acc = this.accountById(id);
     if (!acc) return;
     this.accounts = this.accounts.filter((a) => a.id !== id);
     delete this.providerStatus[id];
-    // «Ignoradas» es del escaneo de ~/.claude*: Codex y opencode no se añaden solas.
+    // "Ignored" belongs to the ~/.claude* scan: Codex and opencode aren't added by themselves.
     if (providerOf(acc) === 'claude' && !this.ignoredDirs.includes(acc.dir)) this.ignoredDirs.push(acc.dir);
     if (this.settings.lastAccountId === id) this.settings.lastAccountId = undefined;
     this.persist();
     this.toast(t('store.toast.accountRemoved', { name: displayName(acc.name) }));
   }
 
-  /** Vuelve a leer las carpetas ~/.claude* y añade las cuentas que falten. */
+  /** Re-reads the ~/.claude* folders and adds the missing accounts. */
   async rescanAccounts(): Promise<void> {
     try { this.profiles = await be.claudeProfiles(); } catch (e) { this.toast(t('store.toast.scanFailed', { error: String(e) })); return; }
     const before = this.accounts.length;
@@ -1095,23 +1095,23 @@ class AppState {
       : n === 1 ? t('store.toast.foundAccountsOne', { n }) : t('store.toast.foundAccountsMany', { n }));
   }
 
-  /** Deja de ignorar las carpetas quitadas y las vuelve a escanear. */
+  /** Stops ignoring the removed folders and scans them again. */
   async restoreIgnored(): Promise<void> {
     this.ignoredDirs = [];
     await this.rescanAccounts();
   }
 
-  /** Cambia la suscripción de un panel de Claude: relanza `claude --resume <id>` con la otra cuenta si esta tiene la sesión; si no, Claude nuevo. */
+  /** Switches a Claude pane's subscription: relaunches `claude --resume <id>` with the other account if it has the session; otherwise, a new Claude. */
   async switchAccount(paneId: string, accountId: string): Promise<void> {
     const acc = this.accountById(accountId);
     const pane = this.active.panes.find((p) => p.id === paneId);
     if (!acc || !pane || pane.kind !== 'agent' || providerOf(acc) !== 'claude') return;
-    // Con la sesión conocida y su transcripción en la carpeta de la cuenta nueva, se retoma ESA (no «la última de la carpeta»).
+    // With a known session and its transcript in the new account's folder, THAT one is resumed (not "the folder's latest").
     const sid = pane.lastSession && !pane.lastSession.ended && isSessionId(pane.lastSession.id) ? pane.lastSession.id : undefined;
     let resumeId: string | undefined;
-    if (sid) { try { if (await be.claudeSessionExists(acc.dir, sid)) resumeId = sid; } catch { /* nueva */ } }
-    // Sin esa sesión en la cuenta nueva, conversación NUEVA: `--continue` retomaría «la última de la carpeta», que con varios
-    // paneles en la misma carpeta es la de otro panel.
+    if (sid) { try { if (await be.claudeSessionExists(acc.dir, sid)) resumeId = sid; } catch { /* new */ } }
+    // Without that session in the new account, a NEW conversation: `--continue` would resume "the folder's latest", which with several
+    // panes in the same folder is another pane's.
     pane.spec = claudeSpec(acc, { cwd: pane.spec.cwd, resumeId, settingsPath: this.usageSettings || undefined, mcpConfig: this.mcpConfigPath });
     pane.ref = acc.id;
     pane.title = `Claude · ${acc.name}`;
@@ -1120,7 +1120,7 @@ class AppState {
     this.toast(t(resumeId ? 'store.toast.paneSwitched' : 'store.toast.paneSwitchedFresh', { name: displayName(acc.name) }));
   }
 
-  // ---------- abrir terminales ----------
+  // ---------- opening terminals ----------
 
   private shellPane(sh: be.ShellProfile): Pane {
     return this.basePane('shell', 'terminal', sh.name, sh.id, { program: sh.program, args: sh.args, cwd: this.home || undefined });
@@ -1183,7 +1183,7 @@ class AppState {
   }
 
   open(req: OpenReq, target?: { col: number; row: number }): void {
-    // Host con contraseña/passphrase guardada y política «confirm»: primero se comprueba la huella.
+    // Host with a saved password/passphrase and "confirm" policy: the fingerprint is checked first.
     const h = req.kind === 'host' ? this.hosts.find((x) => x.id === req.id)
       : req.kind === 'sshinstall' ? this.hosts.find((x) => x.id === req.hostId) : undefined;
     if (h && hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn') {
@@ -1200,15 +1200,15 @@ class AppState {
     this.persist();
   }
 
-  // ---------- huella del servidor (hosts con secreto guardado) ----------
+  // ---------- server fingerprint (hosts with a saved secret) ----------
 
-  /** Mismo paso de huella que al abrir un panel (lo usa el explorador SFTP). true = se puede conectar. */
+  /** Same fingerprint step as when opening a pane (used by the SFTP browser). true = OK to connect. */
   async ensureHostKey(h: Host): Promise<boolean> {
     if (hostKeyAction(h, this.settings.sshHostKeyPolicy) === 'spawn') return true;
     return this.hostKeyGate(h);
   }
 
-  /** true = se puede conectar. false = cancelado, bloqueado o con error (el diálogo explica por qué). */
+  /** true = OK to connect. false = cancelled, blocked or failed (the dialog explains why). */
   private async hostKeyGate(h: Host): Promise<boolean> {
     this.cancelHostKey();
     const token = ++this.hostKeyToken;
@@ -1220,7 +1220,7 @@ class AppState {
       if (token === this.hostKeyToken) this.hostKeyPrompt = { host: h, phase: 'error', message: String(e).replace(/^Error: /, '') };
       return false;
     }
-    if (token !== this.hostKeyToken) return false; // el usuario canceló mientras tanto
+    if (token !== this.hostKeyToken) return false; // the user cancelled meanwhile
     const act = hostKeyAction(h, this.settings.sshHostKeyPolicy, probe.status);
     if (act === 'spawn') { this.hostKeyPrompt = null; return true; }
     if (act === 'blocked-jump') { this.hostKeyPrompt = { host: h, phase: 'jump', message: hostKeyBlockedMsg('jump') }; return false; }
@@ -1231,7 +1231,7 @@ class AppState {
     });
   }
 
-  /** «Trust and connect»: añade las claves a known_hosts y deja abrir el panel. */
+  /** "Trust and connect": adds the keys to known_hosts and lets the pane open. */
   async acceptHostKey(): Promise<void> {
     const p = this.hostKeyPrompt;
     if (!p || p.phase !== 'confirm' || !p.probe || p.busy) return;
@@ -1250,7 +1250,7 @@ class AppState {
     done?.(true);
   }
 
-  /** Cancelar / cerrar el diálogo: no se abre panel y no cambia nada. */
+  /** Cancel / close the dialog: no pane opens and nothing changes. */
   cancelHostKey(): void {
     this.hostKeyToken++;
     const done = this.hostKeyResolve;
@@ -1259,7 +1259,7 @@ class AppState {
     done?.(false);
   }
 
-  // ---------- paneles ----------
+  // ---------- panes ----------
 
   focus(id: string): void {
     this.active.focusId = id;
@@ -1274,13 +1274,13 @@ class AppState {
     this.persist();
   }
 
-  /** Reinicio pedido por el usuario (botón Restart): olvida la cuenta atrás y el «Cancel» de la reconexión automática. */
+  /** Restart requested by the user (Restart button): forgets the countdown and the "Cancel" of automatic reconnection. */
   restartPane(id: string): void {
     this.conn.userRestarted(id);
     this.restartNow(id);
   }
 
-  /** El camino de «Restart» (huella del host, bóveda, refreshSshSpec); la reconexión automática entra por aquí. */
+  /** The "Restart" path (host fingerprint, vault, refreshSshSpec); automatic reconnection comes in through here. */
   private restartNow(id: string, banner?: string): void {
     const p = this.paneById(id);
     if (!p) return;
@@ -1296,7 +1296,7 @@ class AppState {
     go();
   }
 
-  /** Un panel abierto desde un host de la bóveda toma el método de acceso vigente del host. */
+  /** A pane opened from a vault host takes the host's current access method. */
   private refreshSshSpec(p: Pane): void {
     if (p.kind !== 'ssh' || !p.ref || p.ref.startsWith('cfg:')) return;
     const h = this.hosts.find((x) => x.id === p.ref);
@@ -1338,7 +1338,7 @@ class AppState {
     if (n) this.focus(n);
   }
 
-  // ---------- cuadrícula ----------
+  // ---------- grid ----------
 
   setLayout(cols: number, rows: number): void {
     reflow(this.active, Math.max(1, Math.min(8, cols)), Math.max(1, Math.min(8, rows)));
@@ -1357,7 +1357,7 @@ class AppState {
     this.persist();
   }
 
-  // ---------- espacios de trabajo ----------
+  // ---------- workspaces ----------
 
   addWorkspace(): void {
     const ws = newWorkspace(`Workspace ${this.workspaces.length + 1}`, 2, 2);
@@ -1374,18 +1374,18 @@ class AppState {
   renameWorkspace(id: string, name: string): void {
     const ws = this.workspaces.find((w) => w.id === id);
     const n = SW.cleanName(name);
-    if (ws && n) { ws.name = n; this.persist(); } // vacío = se queda el nombre de antes
+    if (ws && n) { ws.name = n; this.persist(); } // empty = keep the previous name
   }
-  /** Cierra todas las pestañas menos `id` (y la deja activa). */
+  /** Closes all tabs except `id` (and makes it active). */
   closeOtherWorkspaces(id: string): void {
     if (!this.workspaces.some((w) => w.id === id)) return;
     this.activeId = id;
     for (const w of [...this.workspaces]) if (w.id !== id) this.closeWorkspace(w.id);
   }
 
-  // ---------- espacios guardados (lógica pura en savedws.ts) ----------
+  // ---------- saved workspaces (pure logic in savedws.ts) ----------
 
-  /** Carpeta actual de cada panel según su terminal, para guardar dónde está y no dónde arrancó. */
+  /** Current folder of each pane according to its terminal, to save where it is and not where it started. */
   private liveCwds(ws: Workspace): Record<string, string | undefined> {
     return Object.fromEntries(ws.panes.map((p) => [p.id, this.live[p.id]?.cwd]));
   }
@@ -1394,7 +1394,7 @@ class AppState {
     return ws ? SW.toSaved($state.snapshot(ws) as Workspace, { name, liveCwd: this.liveCwds(ws) }) : null;
   }
 
-  /** Guarda la pestaña `wsId` como `name`. Con el nombre ya cogido devuelve `conflict` (la interfaz pregunta y vuelve con `overwrite`). */
+  /** Saves tab `wsId` as `name`. If the name is taken it returns `conflict` (the UI asks and comes back with `overwrite`). */
   saveWorkspace(wsId: string, name: string, overwrite = false): SW.SaveResult {
     const snap = this.snapshotOf(wsId, name);
     if (!snap) return { ok: false, reason: 'empty' };
@@ -1406,7 +1406,7 @@ class AppState {
     } else if (r.reason === 'full') this.toast(t('topbar.saved.toastFull', { n: SW.SAVED_LIMITS.count }));
     return r;
   }
-  /** Sobrescribe el guardado `savedId` con la pestaña `wsId` (conserva su nombre). */
+  /** Overwrites the saved entry `savedId` with tab `wsId` (keeps its name). */
   overwriteSavedWorkspace(savedId: string, wsId: string): void {
     const cur = this.savedWorkspaces.find((s) => s.id === savedId);
     const snap = this.snapshotOf(wsId, cur?.name ?? '');
@@ -1429,9 +1429,9 @@ class AppState {
   }
 
   /**
-   * Prepara los paneles de una pestaña que sale de un guardado o de «Duplicar»: los de un host toman su acceso vigente y los de
-   * una cuenta se rehacen desde la cuenta (rutas de --settings y --mcp-config de esta sesión). Claude arranca SIEMPRE una
-   * conversación nueva: la de origen puede seguir abierta en otra pestaña y dos paneles en la misma sesión se pisan.
+   * Prepares the panes of a tab coming from a saved workspace or from "Duplicate": host panes take their current access and
+   * account panes are rebuilt from the account (--settings and --mcp-config paths of this session). Claude ALWAYS starts a
+   * new conversation: the source one may still be open in another tab and two panes on the same session clash.
    */
   private freshPanes(ws: Workspace): void {
     for (const p of ws.panes) {
@@ -1444,7 +1444,7 @@ class AppState {
         : providerSpec(acc, { cwd: p.spec.cwd, agyExe: this.providers?.antigravityExe });
     }
   }
-  /** Abre un guardado en una pestaña nueva (ids nuevos; el guardado no cambia). */
+  /** Opens a saved workspace in a new tab (new ids; the saved entry doesn't change). */
   openSavedWorkspace(savedId: string): void {
     const sw = this.savedWorkspaces.find((s) => s.id === savedId);
     if (!sw) return;
@@ -1454,7 +1454,7 @@ class AppState {
     this.activeId = ws.id;
     this.persist();
   }
-  /** Copia de una pestaña abierta, al lado de la original. */
+  /** Copy of an open tab, next to the original. */
   duplicateWorkspace(wsId: string): void {
     const i = this.workspaces.findIndex((w) => w.id === wsId);
     if (i < 0) return;
@@ -1484,15 +1484,15 @@ class AppState {
   }
   deleteHost(id: string): void {
     this.hosts = this.hosts.filter((h) => h.id !== id);
-    // Sus secretos se borran del Administrador de credenciales (mejor esfuerzo).
+    // Its secrets are deleted from Credential Manager (best effort).
     for (const kind of ['password', 'passphrase'] as const) void be.secretDelete(hostSecretKey(id, kind)).catch(() => {});
     this.persist();
   }
 
-  // ---------- hosts: carpetas y orden (lógica pura en hostview.ts) ----------
+  // ---------- hosts: folders and order (pure logic in hostview.ts) ----------
 
   private hostsPlain(): Host[] { return $state.snapshot(this.hosts) as Host[]; }
-  /** Antes de reordenar a mano: con orden A-Z se guarda ese A-Z como manual y se pasa a Manual (nada salta de sitio) y se avisa. */
+  /** Before reordering by hand: with A-Z order, that A-Z is saved as manual and the mode switches to Manual (nothing jumps) with a notice. */
   private manualBase(): { hosts: Host[]; folders: string[] } {
     const hosts = this.hostsPlain();
     const folders = [...this.settings.hostFolders];
@@ -1502,19 +1502,19 @@ class AppState {
     this.toast(t('store.toast.hostsSortManual'));
     return f;
   }
-  /** Guarda los hosts reordenados. Las carpetas que había se quedan en la lista aunque se vacíen (no desaparecen al sacar su
-   *  último host; se borran con «Borrar carpeta»). */
+  /** Saves the reordered hosts. Existing folders stay in the list even if they become empty (they don't disappear when their
+   *  last host is moved out; they are deleted with "Delete folder"). */
   private setHostsOrder(before: { hosts: Host[]; folders: string[] }, next: Host[]): void {
     this.hosts = next;
     this.setting('hostFolders', HV.folderOrder(next, HV.folderOrder(before.hosts, before.folders)));
     this.persist();
   }
-  /** Arrastrar y soltar: el host va a `folder` antes de `beforeId` (null = al final de la carpeta). */
+  /** Drag and drop: the host goes into `folder` before `beforeId` (null = at the end of the folder). */
   moveHostTo(id: string, folder: string, beforeId: string | null): void {
     const b = this.manualBase();
     this.setHostsOrder(b, HV.moveHost(b.hosts, id, folder, beforeId));
   }
-  /** Alt+↑/↓ o «Subir» / «Bajar». */
+  /** Alt+↑/↓ or "Move up" / "Move down". */
   stepHost(id: string, dir: -1 | 1): void {
     const b = this.manualBase();
     this.setHostsOrder(b, HV.stepHost(b.hosts, b.folders, id, dir));
@@ -1527,7 +1527,7 @@ class AppState {
     const b = this.manualBase();
     this.setting('hostFolders', HV.stepFolder(b.hosts, b.folders, name, dir));
   }
-  /** Crea una carpeta vacía al final con un nombre libre y lo devuelve (la barra lo pone a renombrar). */
+  /** Creates an empty folder at the end with a free name and returns it (the sidebar puts it into rename mode). */
   newHostFolder(): string {
     const hosts = this.hostsPlain();
     const name = HV.freeFolderName(hosts, this.settings.hostFolders, t('sidebar.ssh.folder.newName'));
@@ -1540,7 +1540,7 @@ class AppState {
     this.patchSettings({ hostFolders: r.folders, hostFoldersCollapsed: r.collapsed });
     this.persist();
   }
-  /** Borra la carpeta; sus hosts pasan a «sin carpeta» (nunca se borran). */
+  /** Deletes the folder; its hosts become "no folder" (they are never deleted). */
   deleteHostFolder(name: string): void {
     const r = HV.deleteFolder(this.hostsPlain(), this.settings.hostFolders, this.settings.hostFoldersCollapsed, name);
     this.hosts = r.hosts;
@@ -1549,7 +1549,7 @@ class AppState {
   }
   toggleHostFolder(name: string): void { this.setting('hostFoldersCollapsed', HV.toggleCollapsed(this.settings.hostFoldersCollapsed, name)); }
 
-  /** Convierte en hosts de la bóveda las entradas de ~/.ssh/config que aún no lo son. */
+  /** Turns the ~/.ssh/config entries that aren't vault hosts yet into vault hosts. */
   importSshConfig(): number {
     const fresh = newConfigEntries(this.sshConfig, this.hosts);
     for (const c of fresh) this.hosts.push(hostFromSshConfig(c));
@@ -1560,7 +1560,7 @@ class AppState {
     return fresh.length;
   }
 
-  /** Copia los hosts como JSON (sin secretos ni ids) al portapapeles. */
+  /** Copies the hosts as JSON (no secrets or ids) to the clipboard. */
   async exportHosts(): Promise<void> {
     try {
       await be.copyText(exportHosts($state.snapshot(this.hosts) as Host[]));
@@ -1572,9 +1572,9 @@ class AppState {
   }
   newHost(): void { this.hostDialog = emptyHost(); }
 
-  // ---------- ajustes y atajos ----------
+  // ---------- settings and shortcuts ----------
 
-  /** Opciones de xterm a partir de los ajustes. */
+  /** xterm options from the settings. */
   termOptions(): T.TermOptions {
     const s = this.settings;
     return {
@@ -1585,7 +1585,7 @@ class AppState {
     };
   }
 
-  /** Color de acento y fondo del terminal como variables CSS (en vivo). */
+  /** Accent color and terminal background as CSS variables (live). */
   applyAppearance(): void {
     const st = document.documentElement.style;
     st.setProperty('--accent', this.settings.accent);
@@ -1594,7 +1594,7 @@ class AppState {
     this.applyWindowLook();
   }
 
-  /** Opacidad y efecto de la ventana (glass.ts / glass.rs). A 100 % no hay clase `glass` ni llamada: como siempre. */
+  /** Window opacity and effect (glass.ts / glass.rs). At 100 % there is no `glass` class and no call: as always. */
   applyWindowLook(): void {
     const look = windowLook(this.settings.windowOpacity, this.settings.windowEffect);
     const root = document.documentElement;
@@ -1608,7 +1608,7 @@ class AppState {
     });
   }
 
-  /** Idioma de la interfaz: fija el diccionario, `<html lang>` y los textos de la bandeja. App.svelte remonta todo al cambiar `settings.language`. */
+  /** UI language: sets the dictionary, `<html lang>` and the tray texts. App.svelte remounts everything when `settings.language` changes. */
   applyLanguage(): void {
     const loc = resolveLanguage(this.settings.language, navigator.language);
     setLocale(loc);
@@ -1616,13 +1616,13 @@ class AppState {
     be.setTrayLabels(t('tray.show'), t('tray.quit'));
   }
 
-  /** Aplica en vivo lo que dependa de las claves cambiadas. */
+  /** Applies live whatever depends on the changed keys. */
   private applyEffects(keys: readonly (keyof Settings)[]): void {
     if (keys.some((k) => TERMINAL_KEYS.includes(k))) T.applyOptions(this.termOptions());
     if (keys.includes('accent') || keys.includes('theme')) this.applyAppearance();
     if (keys.includes('windowOpacity') || keys.includes('windowEffect')) {
       this.applyWindowLook();
-      // Cruzar el 100 % cambia el fondo de los xterm (allowTransparency); moverse por debajo, no.
+      // Crossing 100 % changes the xterm background (allowTransparency); moving below it doesn't.
       if (this.termOptions().glass !== T.currentGlass()) T.applyOptions(this.termOptions());
     }
     if (keys.includes('language')) this.applyLanguage();
@@ -1634,7 +1634,7 @@ class AppState {
     if (keys.includes('mcpEnabled') || keys.includes('mcpExposeLocal')) void this.applyMcp();
   }
 
-  /** Cambia varios ajustes a la vez (validados), los aplica en vivo y los guarda. */
+  /** Changes several settings at once (validated), applies them live and saves them. */
   patchSettings(patch: Partial<Settings>): void {
     const next = clampSettings({ ...$state.snapshot(this.settings), ...patch });
     const changed = (Object.keys(DEFAULTS) as (keyof Settings)[]).filter((k) => next[k] !== this.settings[k]);
@@ -1648,7 +1648,7 @@ class AppState {
 
   resetSettingsSection(section: SectionId): void { this.replaceSettings(resetSection($state.snapshot(this.settings) as Settings, section)); }
 
-  /** Sustituye todos los ajustes (importar, restablecer) y aplica lo que haya cambiado. */
+  /** Replaces all settings (import, reset) and applies whatever changed. */
   replaceSettings(next: Settings): void {
     const valid = clampSettings(next);
     const changed = (Object.keys(DEFAULTS) as (keyof Settings)[]).filter((k) => valid[k] !== this.settings[k]);
@@ -1659,9 +1659,9 @@ class AppState {
 
   resetAllSettings(): void { this.replaceSettings({ ...DEFAULTS }); }
 
-  // ---------- temas de color propios ----------
+  // ---------- custom color themes ----------
 
-  /** Guarda temas ya validados (ids únicos, tope MAX_CUSTOM_THEMES). Si entra uno solo, queda elegido. */
+  /** Saves already-validated themes (unique ids, MAX_CUSTOM_THEMES cap). If only one comes in, it becomes selected. */
   addCustomThemes(defs: readonly ThemeDef[]): { added: number; skipped: number } {
     const room = Math.max(0, MAX_CUSTOM_THEMES - this.customThemes.length);
     const fresh = withUniqueIds(defs.slice(0, room), $state.snapshot(this.customThemes) as ThemeDef[]);
@@ -1681,7 +1681,7 @@ class AppState {
     return true;
   }
 
-  /** Borra un tema propio; si estaba en uso, las terminales vuelven a Orchestra Dark. */
+  /** Deletes a custom theme; if it was in use, terminals go back to Orchestra Dark. */
   deleteCustomTheme(id: string): void {
     this.customThemes = this.customThemes.filter((d) => d.id !== id);
     if (this.settings.theme === id) this.setting('theme', DEFAULT_THEME);
@@ -1725,9 +1725,9 @@ class AppState {
     return false;
   }
 
-  // ---------- copia de seguridad completa (la composición es pura: ver backup.ts) ----------
+  // ---------- full backup (the composition is pure: see backup.ts) ----------
 
-  /** Copia plana de lo que entra en una copia de seguridad. */
+  /** Flat copy of what goes into a backup. */
   backupState(): BackupState {
     return $state.snapshot({
       settings: this.settings, hosts: this.hosts, accounts: this.accounts, customThemes: this.customThemes,
@@ -1736,8 +1736,8 @@ class AppState {
   }
 
   /**
-   * Escribe el resultado de `mergeBackup` / `replaceFromBackup`. `closePanes` = ids de paneles actuales que se cierran antes
-   * (sus procesos se matan; los nuevos se lanzan solos al montarse, sin recargar la ventana: recargarla dejaría los PTY viejos vivos y huérfanos).
+   * Writes the result of `mergeBackup` / `replaceFromBackup`. `closePanes` = ids of current panes closed first
+   * (their processes are killed; the new ones launch by themselves when mounted, without reloading the window: reloading would leave the old PTYs alive and orphaned).
    */
   applyBackupState(next: BackupState, closePanes: readonly string[] = []): void {
     for (const id of closePanes) { this.conn.closed(id); T.dispose(id); delete this.live[id]; }
@@ -1748,9 +1748,9 @@ class AppState {
     this.workspaces = next.workspaces;
     if (next.savedWorkspaces) this.savedWorkspaces = SW.normalizeSaved(next.savedWorkspaces);
     this.activeId = next.workspaces.some((w) => w.id === next.activeId) ? next.activeId : next.workspaces[0].id;
-    for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p); // como al arrancar: los paneles de un host toman su método de acceso
+    for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p); // as at startup: host panes take their access method
     this.replaceSettings(next.settings);
-    // Un tema propio con el mismo id y otros colores no cambia `settings.theme`: aplicar el tema igualmente (si es el mismo objeto, no hace nada).
+    // A custom theme with the same id and other colors doesn't change `settings.theme`: apply the theme anyway (if it's the same object, it does nothing).
     T.applyOptions(this.termOptions());
     this.applyAppearance();
     this.syncAccounts();
