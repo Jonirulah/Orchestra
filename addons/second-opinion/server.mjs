@@ -742,9 +742,19 @@ function runAgy(cfg, prov, args, stdinInput, cwd, env = {}, searchSrv = null) {
 }
 const readCount = (so) => (so.match(/"state":"DONE","step_type":"tool","tool_name":"(read_file|view_file)"/g) || []).length;
 const searchCount = (so) => (so.match(/"state":"DONE","step_type":"tool","tool_name":"call_mcp_tool"/g) || []).length;
+// Plugin name: random but kept in the data folder. Random, because agy also loads (and launches) the plugins of the
+// --add-dir project folder, so a plugin planted there with a known name would get the allow rules; kept, because agy
+// leaves a folder per MCP server name in ~/.gemini/antigravity-cli/mcp/ (one per call with a new name each time).
+function searchPluginName() {
+  const f = path.join(DATA, "search-plugin-id");
+  try { const id = fs.readFileSync(f, "utf8").trim(); if (/^so[0-9a-f]{10}$/.test(id)) return id; } catch {}
+  const id = "so" + crypto.randomBytes(5).toString("hex");
+  try { fs.writeFileSync(f, id); } catch {}
+  return id;
+}
 /** Writes the search server as a workspace plugin of the empty cwd of the call; returns its MCP name (<plugin>_search). */
 function addSearchPlugin(dir, folder) {
-  const name = "so" + crypto.randomBytes(5).toString("hex");
+  const name = searchPluginName();
   const pd = path.join(dir, ".agents", "plugins", name);
   fs.mkdirSync(pd, { recursive: true });
   fs.writeFileSync(path.join(pd, "plugin.json"), JSON.stringify({ name, description: "Second Opinion: read-only search of the project folder" }));

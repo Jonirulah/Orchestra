@@ -481,6 +481,114 @@ test('launched by Codex: builds the transcript from the rollout in its CODEX_HOM
   } finally { s.close(); }
 });
 
+// Project folder for the search tests: outside the temporary folder of the system (on Windows it is inside AppData,
+// which the server refuses as a folder), under node_modules so that it never shows up in git.
+function searchRepo() {
+  const base = path.join(ROOT, 'node_modules', '.cache');
+  fs.mkdirSync(base, { recursive: true });
+  const top = fs.mkdtempSync(path.join(base, 'so-search-'));
+  const repo = path.join(top, 'repo'), outside = path.join(top, 'outside');
+  const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };
+  for (let i = 0; i < 12; i++) put(`src/m${i % 4}/f${i}.js`, `export const v${i} = ${i};\n`);
+  put('src/util/deep/inner/quux.js', '// misc\nexport function zorbleQuantize(v, steps) {\n  return Math.round(v * steps) / steps;\n}\n');
+  for (const u of ['src/m0/f0.js', 'src/m1/f5.js', 'src/m3/f11.js']) put(u, `import { zorbleQuantize } from '../util/deep/inner/quux.js';\nexport const q = (v) => zorbleQuantize(v, 8);\n`);
+  put('.env', 'TOKEN=zorbleQuantize ENV_MARKER\n');
+  put('aaa.txt', 'a'.repeat(40) + 'b\n');
+  fs.mkdirSync(outside); fs.writeFileSync(path.join(outside, 'o.txt'), 'OUTSIDE_MARKER zorbleQuantize\n');
+  let link = false; try { fs.symlinkSync(outside, path.join(repo, 'linkout'), 'junction'); link = true; } catch {}
+  return { top, repo, link };
+}
+
+test('agy with a folder: read-only search server as a workspace plugin of the temp cwd, allowed by name, found and confined', async () => {
+  const { top, repo, link } = searchRepo();
+  const flog = path.join(top, 'agy.log'), d = dataDir();
+  const calls = [
+    ['grep', { pattern: 'zorbleQuantize' }],
+    ['grep', { pattern: 'MARKER', path: '..' }],
+    ['grep', { pattern: 'MARKER', path: path.join(top, 'outside') }],
+    ['grep', { pattern: 'MARKER', path: 'linkout' }],
+    ['grep', { pattern: '(a+)+$' }],
+    ['glob', { pattern: '**/quux*' }],
+  ];
+  const s = server({ SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog, FAKE_AGY_SEARCH: JSON.stringify(calls) });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'argon', question: 'Where is zorbleQuantize used?', include_session: false, folder: repo });
+    assert.ok(!r.isError, r.content[0].text);
+    const t = r.content[0].text;
+    const call = readLog(flog).find((x) => x.args[0] !== 'usage');
+    // The plugin: one, random name kept in the data folder, launching this same bundle in --search-server mode.
+    assert.equal(call.plugins.length, 1);
+    const name = call.plugins[0].name;
+    assert.match(name, /^so[0-9a-f]{10}$/);
+    assert.equal(fs.readFileSync(path.join(d, 'search-plugin-id'), 'utf8'), name);
+    const srv = call.plugins[0].mcp.mcpServers.search;
+    assert.equal(srv.command, process.execPath);
+    assert.deepEqual(srv.args.slice(0, 1).concat(srv.args.slice(2)), ['--enable-experimental-regexp-engine', '--search-server', fs.realpathSync.native(repo)]);
+    assert.equal(path.basename(srv.args[1]), 'second-opinion.mjs');
+    // Settings: only its two tools allowed; the deny list as before minus mcp(*) (a deny beats any allow in agy).
+    assert.deepEqual(call.settings.permissions.allow, [`mcp(${name}_search/grep)`, `mcp(${name}_search/glob)`]);
+    assert.ok(!call.settings.permissions.deny.includes('mcp(*)'));
+    for (const rule of ['command(*)', 'write_file(*)', 'read_url(*)', 'download_url(*)', 'execute_url(*)']) assert.ok(call.settings.permissions.deny.includes(rule), rule);
+    // Prompt: how to search, not "You have no grep".
+    assert.match(call.content, new RegExp(`SEARCH the folder with the tools of the MCP server "${name}_search"`));
+    assert.match(call.content, /~30 searches at most/);
+    assert.ok(!call.content.includes('You have no grep'));
+    // What the search server answered (really launched by the fake agy from the plugin's mcp_config.json).
+    const out = t.split('--- ');
+    assert.match(out[1], /^grep ---\n7 matches in 14 files searched/, 'definition + 3 users (2 lines each); .env not searched');
+    for (const f of ['src/util/deep/inner/quux.js:2:', 'src/m0/f0.js:2:', 'src/m1/f5.js:2:', 'src/m3/f11.js:2:']) assert.ok(out[1].includes(f), f);
+    assert.ok(!/\.env|ENV_MARKER|OUTSIDE/.test(t), 'no key file and nothing from outside');
+    assert.match(out[2], /"\.\." is outside the project folder/);
+    assert.match(out[3], /is outside the project folder/);
+    if (link) assert.match(out[4], /"linkout" points outside the project folder/);
+    assert.match(out[5], /^grep ---\n0 matches/, 'catastrophic pattern answers at once (linear engine)');
+    assert.match(out[6], /^glob ---\n1 files\nsrc\/util\/deep\/inner\/quux\.js/);
+    assert.match(t, /search server exit: 0/, 'the server leaves when agy closes the pipe');
+    assert.match(t, /· 6 searches/);
+    assert.ok(!fs.existsSync(call.cwd), 'temporary cwd (with the plugin) removed');
+    // Same name on the next call; without a folder: no plugin and mcp(*) denied as before.
+    await s.call('ask', { model: 'argon', question: 'again', include_session: false, folder: repo });
+    assert.equal(readLog(flog).filter((x) => x.args[0] !== 'usage').pop().plugins[0].name, name);
+    await s.call('ask', { model: 'argon', question: 'plain', include_session: false, folder: 'no' });
+    const plain = readLog(flog).filter((x) => x.args[0] !== 'usage').pop();
+    assert.equal(plain.plugins.length, 0);
+    assert.ok(plain.settings.permissions.deny.includes('mcp(*)'));
+    assert.equal(plain.settings.permissions.allow, undefined);
+  } finally { s.close(); fs.rmSync(top, { recursive: true, force: true }); }
+});
+
+test('agy: a call_mcp_tool to any other MCP server still cuts the call off (even if the arguments name the search server)', async () => {
+  const { top, repo } = searchRepo();
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(), SECOND_OPINION_AGY: FAKE, FAKE_AGY_FOREIGN_MCP: '1' });
+  try {
+    await s.start();
+    const t0 = Date.now();
+    const r = await s.call('ask', { model: 'argon', question: 'x', include_session: false, folder: repo });
+    assert.ok(r.isError);
+    assert.match(r.content[0].text, /it tried to use call_mcp_tool \(other_server\/grep\) and was cut off/);
+    assert.ok(Date.now() - t0 < 15_000, 'cut off at once, not at the end of the turn');
+  } finally { s.close(); fs.rmSync(top, { recursive: true, force: true }); }
+});
+
+test('Codex with a folder: the prompt says it can search with read-only commands; Claude keeps Grep/Glob without "no grep"', async () => {
+  const { top, repo } = searchRepo();
+  const c = template(); c.models.codex.enabled = true;
+  const flog = path.join(top, 'codex.log');
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(c), SECOND_OPINION_CODEX: FAKE_CODEX, FAKE_CODEX_LOG: flog });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'codex', question: 'Where?', include_session: false, folder: repo });
+    assert.ok(!r.isError, r.content[0].text);
+    const call = readLog(flog)[0];
+    assert.equal(call.args[call.args.indexOf('--sandbox') + 1], 'read-only');
+    assert.match(call.input, /You can SEARCH the folder with read-only commands \(rg, git grep/);
+    assert.match(call.input, /You can only read: writing, editing, the network or anything outside that folder is blocked/);
+    assert.ok(!call.input.includes('You have no grep'));
+    assert.ok(!call.input.includes('Running commands'), 'no contradiction with the search line');
+  } finally { s.close(); fs.rmSync(top, { recursive: true, force: true }); }
+});
+
 test('the versioned bundle matches the source code', () => {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'build-second-opinion.mjs'), '--check'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
