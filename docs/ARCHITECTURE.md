@@ -184,8 +184,8 @@ Untrusted text (names, titles, terminal output) is sanitized in the core before 
 
 ## MCP manager (`mcp_manager.rs`, read-only so far)
 
-Not the server above: this lists the MCP servers *configured in each account* and probes one on demand (design and phases in
-`docs/dev-notes/diseno_gestor_mcp.md`). `mcpm_list` reads, without starting anything: Claude `<CLAUDE_CONFIG_DIR>\.claude.json`
+Not the server above: this lists the MCP servers *configured in each account* and probes one on demand.
+`mcpm_list` reads, without starting anything: Claude `<CLAUDE_CONFIG_DIR>\.claude.json`
 (default account: `%USERPROFILE%\.claude.json`) → `mcpServers` (user) and `projects[<path>].mcpServers` (local); Codex
 `codex mcp list --json` with the account's `CODEX_HOME` (10 s, hidden window, accounts in parallel); opencode `mcp` of
 `~/.config/opencode/opencode.json(c)` (JSONC, one global account). Each entry becomes an `McpDef`; env and header **values never
@@ -377,5 +377,5 @@ src/            Svelte app (components/, lib/)
 src-tauri/src/  main.rs, pty.rs, shells.rs, sshcfg.rs, accounts.rs, agents.rs, tokens.rs,
                 quota.rs, usage_query.rs, providers.rs, mcp.rs, vault.rs, idle.rs, store.rs, commands.rs,
                 net.rs, metrics.rs, remote_metrics.rs, git.rs, subtranscript.rs
-docs/           ARCHITECTURE.md, SECURITY.md, DISENO.md (design notes, ES), dev-notes/, screenshots/
+docs/           ARCHITECTURE.md, SECURITY.md, DESIGN.md (design notes), screenshots/
 ```

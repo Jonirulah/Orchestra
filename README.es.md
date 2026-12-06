@@ -284,7 +284,6 @@ pruebas de Rust) se ejecuta en cada subida. Qué cambió en cada versión, y có
 - **No incluido**: escribir en terminales y transferir archivos por MCP (el servidor MCP lista hosts y terminales, lee terminales y
   ejecuta órdenes), fragmentos y difusión, barras de uso de Codex / opencode. Los paneles SSH no muestran la rama de git; las
   métricas remotas son solo para Linux; las sesiones de Codex / opencode solo se detectan por el nombre del proceso (sin tokens ni datos de sesión).
-- Los comentarios del código, `docs/DISENO.md` y los archivos de `docs/dev-notes/` están en su mayoría en español.
 
 ## Contribuir
 

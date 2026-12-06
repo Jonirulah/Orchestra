@@ -1,4 +1,4 @@
-# Captura la salida en bruto de Claude Code en un ConPTY (pywinpty), con un CLAUDE_CONFIG_DIR temporal.
+# Captures the raw output of Claude Code in a ConPTY (pywinpty), with a temporary CLAUDE_CONFIG_DIR.
 import os, sys, time, threading
 from winpty import PtyProcess
 cfg, out, prompt, cwd = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -18,7 +18,7 @@ def rd():
             break
         if s:
             buf.append(s); last[0] = time.time()
-            # Respuestas de terminal (las da xterm.js en Orchestra)
+            # Terminal replies (xterm.js gives them in Orchestra)
             if '[6n' in s: p.write('[37;3R')
             if '[c' in s: p.write('[?62;22c')
 threading.Thread(target=rd, daemon=True).start()

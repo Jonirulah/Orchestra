@@ -272,7 +272,6 @@ every push. What changed in each version, and how each change was tested, is in 
 - **Not included**: MCP typing into terminals and file transfer over MCP (the MCP server lists hosts and terminals, reads terminals and
   runs commands), snippets and broadcast, usage bars for Codex / opencode. SSH panes do not show the git chip; remote metrics are
   Linux-only; Codex / opencode sessions are only detected by process name (no tokens or session data).
-- Code comments, `docs/DISENO.md` and the files in `docs/dev-notes/` are largely in Spanish.
 
 ## Contributing
 
