@@ -1,17 +1,17 @@
-//! Tema elegido en Claude Code sin pasar por /theme: Orchestra pone `"theme": "custom:orchestra-terminal"` en el
-//! `settings.json` de cada cuenta (ajuste «Usar el tema del terminal en Claude»).
+//! Theme chosen in Claude Code without going through /theme: Orchestra puts `"theme": "custom:orchestra-terminal"` in the
+//! `settings.json` of each account ("Use the terminal theme in Claude" setting).
 //!
-//! Claude Code 2.1.322 lee el tema con `resolveSetting("theme", "dark")` (los ajustes del usuario: `<CLAUDE_CONFIG_DIR>/
-//! settings.json`) y acepta los de serie (`auto`, `dark`, `light`, `*-daltonized`, `*-ansi`) o `custom:<slug>`, que carga de
-//! `<CLAUDE_CONFIG_DIR>/themes/<slug>.json`. Lo lee al arrancar la sesión (`useState` inicial): una sesión abierta no cambia
-//! de tema hasta que se reinicia; el contenido de los archivos de tema sí lo recarga en caliente.
+//! Claude Code 2.1.322 reads the theme with `resolveSetting("theme", "dark")` (the user settings: `<CLAUDE_CONFIG_DIR>/
+//! settings.json`) and accepts the built-in ones (`auto`, `dark`, `light`, `*-daltonized`, `*-ansi`) or `custom:<slug>`, loaded from
+//! `<CLAUDE_CONFIG_DIR>/themes/<slug>.json`. It reads it when the session starts (initial `useState`): an open session does not change
+//! theme until it is restarted; the contents of the theme files are hot-reloaded, though.
 //!
-//! Reglas:
-//! - Se edita SOLO el valor de la clave `theme` en el texto (sin reserializar): el resto del JSON queda byte a byte igual, y
-//!   se comprueba al parsear antes de escribir. Escritura atómica (temporal + renombrar).
-//! - Solo se cambia un tema de serie de Claude o un `custom:orchestra-*`; un tema propio elegido a mano no se toca.
-//! - El valor anterior se guarda en `<cuenta>/.orchestra-theme.json` para devolverlo al apagar la opción. Si el usuario cambia
-//!   el tema después (con /theme), Orchestra lo respeta: no lo vuelve a poner ni lo restaura.
+//! Rules:
+//! - ONLY the value of the `theme` key is edited in the text (no re-serializing): the rest of the JSON stays byte-for-byte identical, and
+//!   that is checked by parsing before writing. Atomic write (temp file + rename).
+//! - Only a built-in Claude theme or a `custom:orchestra-*` one is changed; a custom theme picked by hand is left alone.
+//! - The previous value is saved in `<account>/.orchestra-theme.json` to restore it when the option is turned off. If the user changes
+//!   the theme later (with /theme), Orchestra respects it: it neither sets it again nor restores it.
 
 use std::path::Path;
 
@@ -21,16 +21,16 @@ use serde_json::Value;
 const BACKUP: &str = ".orchestra-theme.json";
 const MAX_SETTINGS: u64 = 4 * 1024 * 1024;
 
-/// Temas de serie de Claude Code 2.1.322 (`M4e` en su binario).
+/// Built-in themes of Claude Code 2.1.322 (`M4e` in its binary).
 const BUILTIN: [&str; 7] = ["auto", "dark", "light", "light-daltonized", "dark-daltonized", "light-ansi", "dark-ansi"];
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct Backup {
-    /// Valor que tenía `theme` antes (None = no había clave).
+    /// Value `theme` had before (None = there was no key).
     previous: Option<String>,
-    /// Valor que puso Orchestra.
+    /// Value set by Orchestra.
     applied: String,
-    /// El usuario cambió el tema a mano después: Orchestra ya no lo toca.
+    /// The user changed the theme by hand later: Orchestra no longer touches it.
     #[serde(default)]
     released: bool,
 }
@@ -40,7 +40,7 @@ struct Backup {
 pub struct ChoiceResult {
     pub dir: String,
     pub ok: bool,
-    /// `set` (puesto ahora), `kept` (ya estaba), `manual` (tema elegido a mano: no se toca), `restored`, `none`.
+    /// `set` (set now), `kept` (already there), `manual` (theme picked by hand: left alone), `restored`, `none`.
     pub action: String,
     pub error: Option<String>,
 }
@@ -57,7 +57,7 @@ fn valid_target(t: &str) -> bool {
         .is_some_and(|s| !s.is_empty() && s.len() <= 90 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
 }
 
-// ---------- edición del texto JSON ----------
+// ---------- editing the JSON text ----------
 
 fn skip_ws(b: &[u8], mut i: usize) -> usize {
     while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r') {
@@ -66,7 +66,7 @@ fn skip_ws(b: &[u8], mut i: usize) -> usize {
     i
 }
 
-/// Fin (exclusivo) de la cadena JSON que empieza en `i` (comilla).
+/// End (exclusive) of the JSON string starting at `i` (a quote).
 fn skip_string(b: &[u8], mut i: usize) -> Option<usize> {
     i += 1;
     while i < b.len() {
@@ -79,7 +79,7 @@ fn skip_string(b: &[u8], mut i: usize) -> Option<usize> {
     None
 }
 
-/// Fin (exclusivo) del valor JSON que empieza en `i`.
+/// End (exclusive) of the JSON value starting at `i`.
 fn skip_value(b: &[u8], i: usize) -> Option<usize> {
     match *b.get(i)? {
         b'"' => skip_string(b, i),
@@ -115,7 +115,7 @@ fn skip_value(b: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-/// Claves del objeto raíz: (inicio de la clave, inicio del valor, fin del valor, nombre). `brace` = posición de `{`.
+/// Keys of the root object: (key start, value start, value end, name). `brace` = position of `{`.
 struct Member {
     key_start: usize,
     val_start: usize,
@@ -156,16 +156,16 @@ fn members(text: &str) -> Option<(usize, Vec<Member>)> {
     }
 }
 
-/// Texto con `theme` = `value` (Some) o sin la clave (None). Solo cambia ese trozo del texto.
+/// Text with `theme` = `value` (Some) or without the key (None). Only that slice of the text changes.
 fn edit_theme(text: &str, value: Option<&str>) -> Result<String, String> {
-    let bad = || "settings.json no es un objeto JSON válido".to_string();
+    let bad = || "settings.json is not a valid JSON object".to_string();
     let (brace, ms) = members(text).ok_or_else(bad)?;
     let found = ms.iter().rposition(|m| m.name == "theme");
     let lit = value.map(|v| serde_json::to_string(v).unwrap());
     Ok(match (found, lit) {
         (Some(k), Some(lit)) => format!("{}{}{}", &text[..ms[k].val_start], lit, &text[ms[k].val_end..]),
         (None, Some(lit)) => match ms.first() {
-            // Delante de la primera clave, con su misma sangría.
+            // Before the first key, with the same indentation.
             Some(first) => {
                 let ws = &text[brace + 1..first.key_start];
                 format!("{}\"theme\": {},{}{}", &text[..first.key_start], lit, ws, &text[first.key_start..])
@@ -178,13 +178,13 @@ fn edit_theme(text: &str, value: Option<&str>) -> Result<String, String> {
         (Some(k), None) => {
             let m = &ms[k];
             if k + 1 < ms.len() {
-                // Hasta la clave siguiente (se lleva su coma y el salto de línea).
+                // Up to the next key (takes its comma and the line break).
                 format!("{}{}", &text[..m.key_start], &text[ms[k + 1].key_start..])
             } else if k > 0 {
-                // Última: desde el final del valor anterior (se lleva la coma que la precede).
+                // Last one: from the end of the previous value (takes the comma before it).
                 format!("{}{}", &text[..ms[k - 1].val_end], &text[m.val_end..])
             } else {
-                // Única clave.
+                // Only key.
                 let close = skip_ws(text.as_bytes(), m.val_end);
                 format!("{}{}{}", &text[..brace + 1], if text[brace..].contains('\n') { "\n" } else { "" }, &text[close..])
             }
@@ -200,11 +200,11 @@ fn parse(text: &str) -> Option<serde_json::Map<String, Value>> {
     }
 }
 
-/// Edita el texto y comprueba que lo único que cambia al parsearlo es la clave `theme`.
+/// Edits the text and checks that the only thing that changes when parsed is the `theme` key.
 fn checked_edit(text: &str, value: Option<&str>) -> Result<String, String> {
-    let before = parse(text).ok_or("settings.json no es un objeto JSON válido")?;
+    let before = parse(text).ok_or("settings.json is not a valid JSON object")?;
     let out = edit_theme(text, value)?;
-    let after = parse(&out).ok_or("la edición de settings.json no es JSON válido")?;
+    let after = parse(&out).ok_or("the settings.json edit is not valid JSON")?;
     let mut expect = before;
     match value {
         Some(v) => {
@@ -215,12 +215,12 @@ fn checked_edit(text: &str, value: Option<&str>) -> Result<String, String> {
         }
     }
     if after != expect {
-        return Err("la edición de settings.json cambiaría otras claves".into());
+        return Err("the settings.json edit would change other keys".into());
     }
     Ok(out)
 }
 
-// ---------- archivos ----------
+// ---------- files ----------
 
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("settings.json");
@@ -232,10 +232,10 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
-/// Lee settings.json: (texto sin BOM, BOM, valor actual de `theme`). Sin archivo = `{}`.
+/// Reads settings.json: (text without BOM, BOM, current value of `theme`). No file = `{}`.
 fn read_settings(path: &Path) -> Result<(String, &'static str, Option<String>), String> {
     let raw = match std::fs::metadata(path) {
-        Ok(m) if m.len() > MAX_SETTINGS => return Err("settings.json demasiado grande".into()),
+        Ok(m) if m.len() > MAX_SETTINGS => return Err("settings.json too large".into()),
         Ok(_) => std::fs::read_to_string(path).map_err(|e| e.to_string())?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}\n".to_string(),
         Err(e) => return Err(e.to_string()),
@@ -244,11 +244,11 @@ fn read_settings(path: &Path) -> Result<(String, &'static str, Option<String>), 
         Some(t) => ("\u{feff}", t.to_string()),
         None => ("", raw),
     };
-    let map = parse(&text).ok_or("settings.json no es un objeto JSON válido")?;
+    let map = parse(&text).ok_or("settings.json is not a valid JSON object")?;
     let cur = match map.get("theme") {
         None => None,
         Some(Value::String(s)) => Some(s.clone()),
-        Some(_) => Some(String::new()), // valor raro: cuenta como elegido a mano
+        Some(_) => Some(String::new()), // odd value: counts as picked by hand
     };
     Ok((text, bom, cur))
 }
@@ -261,7 +261,7 @@ fn write_backup(dir: &Path, b: &Backup) -> Result<(), String> {
     write_atomic(&dir.join(BACKUP), &serde_json::to_string_pretty(b).unwrap())
 }
 
-/// Pone `target` como tema de la cuenta si toca. Devuelve la acción (`set`, `kept`, `manual`).
+/// Sets `target` as the account's theme if appropriate. Returns the action (`set`, `kept`, `manual`).
 pub fn apply(dir: &Path, target: &str) -> Result<&'static str, String> {
     let path = dir.join("settings.json");
     let (text, bom, cur) = read_settings(&path)?;
@@ -272,13 +272,13 @@ pub fn apply(dir: &Path, target: &str) -> Result<&'static str, String> {
                 if b.applied == target {
                     return Ok("kept");
                 }
-                // Otro tema de Orchestra (cambió el destino): se cambia y se conserva el valor anterior original.
+                // Another Orchestra theme (the target changed): it is changed and the original previous value is kept.
                 write_atomic(&path, &format!("{bom}{}", checked_edit(&text, Some(target))?))?;
                 b.applied = target.into();
                 write_backup(dir, &b)?;
                 return Ok("set");
             }
-            // Lo cambió el usuario después de Orchestra: desde ahora es suyo.
+            // The user changed it after Orchestra: from now on it is theirs.
             b.released = true;
             write_backup(dir, &b)?;
             return Ok("manual");
@@ -291,7 +291,7 @@ pub fn apply(dir: &Path, target: &str) -> Result<&'static str, String> {
     if !overwritable(cur.as_deref()) {
         return Ok("manual");
     }
-    // Primero la copia del valor anterior: si falla, no se toca settings.json.
+    // The previous value is backed up first: if that fails, settings.json is not touched.
     write_backup(dir, &Backup { previous: cur, applied: target.into(), released: false })?;
     if let Err(e) = write_atomic(&path, &format!("{bom}{}", checked_edit(&text, Some(target))?)) {
         let _ = std::fs::remove_file(dir.join(BACKUP));
@@ -300,7 +300,7 @@ pub fn apply(dir: &Path, target: &str) -> Result<&'static str, String> {
     Ok("set")
 }
 
-/// Devuelve el tema anterior si el actual sigue siendo el que puso Orchestra. Devuelve `restored` o `none`.
+/// Restores the previous theme if the current one is still the one Orchestra set. Returns `restored` or `none`.
 pub fn restore(dir: &Path) -> Result<&'static str, String> {
     let Some(b) = read_backup(dir) else { return Ok("none") };
     let path = dir.join("settings.json");
@@ -316,10 +316,10 @@ pub fn restore(dir: &Path) -> Result<&'static str, String> {
     Ok(action)
 }
 
-/// `on` = poner `target` en cada cuenta; `!on` = devolver el tema anterior. Solo carpetas de cuentas de Claude.
+/// `on` = set `target` in each account; `!on` = restore the previous theme. Only Claude account folders.
 pub fn set_all(dirs: Vec<String>, on: bool, target: String) -> Result<Vec<ChoiceResult>, String> {
     if on && !valid_target(&target) {
-        return Err(format!("tema no válido: {target}"));
+        return Err(format!("invalid theme: {target}"));
     }
     Ok(dirs
         .into_iter()
@@ -327,7 +327,7 @@ pub fn set_all(dirs: Vec<String>, on: bool, target: String) -> Result<Vec<Choice
         .map(|d| {
             let p = Path::new(&d);
             let r = if !crate::claude_themes::valid_dir(p) {
-                Err("no es la carpeta de una cuenta de Claude".to_string())
+                Err("not a Claude account folder".to_string())
             } else if on {
                 apply(p, &target)
             } else {
@@ -350,7 +350,7 @@ mod tests {
     fn tmp_account(tag: &str) -> std::path::PathBuf {
         let base = std::env::temp_dir().join(format!("orch-tc-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let acc = base.join(".claude-prueba");
+        let acc = base.join(".claude-test");
         std::fs::create_dir_all(&acc).unwrap();
         acc
     }
@@ -363,16 +363,16 @@ mod tests {
     fn edits_only_the_theme_value_and_keeps_everything_else_byte_for_byte() {
         let out = checked_edit(USER, Some(T)).unwrap();
         assert_eq!(out, USER.replace("\"theme\": \"dark\"", "\"theme\": \"custom:orchestra-terminal\""));
-        // Sin clave: se añade delante de la primera con la misma sangría.
-        let no = "{\n  \"model\": \"opus\"\n}";
-        assert_eq!(checked_edit(no, Some(T)).unwrap(), "{\n  \"theme\": \"custom:orchestra-terminal\",\n  \"model\": \"opus\"\n}");
+        // No key: it is added before the first one with the same indentation.
+        let no_key = "{\n  \"model\": \"opus\"\n}";
+        assert_eq!(checked_edit(no_key, Some(T)).unwrap(), "{\n  \"theme\": \"custom:orchestra-terminal\",\n  \"model\": \"opus\"\n}");
         assert_eq!(checked_edit("{}", Some(T)).unwrap(), "{\n  \"theme\": \"custom:orchestra-terminal\"\n}");
-        // Quitar la clave: en medio, al final y sola.
+        // Removing the key: in the middle, at the end and alone.
         assert_eq!(checked_edit(USER, None).unwrap(), USER.replace("  \"theme\": \"dark\",\n", ""));
         assert_eq!(checked_edit("{\n  \"a\": 1,\n  \"theme\": \"dark\"\n}", None).unwrap(), "{\n  \"a\": 1\n}");
         assert_eq!(checked_edit("{\n  \"theme\": \"dark\"\n}\n", None).unwrap(), "{\n}\n");
         assert_eq!(checked_edit("{\"theme\":\"dark\"}", None).unwrap(), "{}");
-        // Una clave «theme» dentro de otro objeto o de una cadena no cuenta.
+        // A "theme" key inside another object or inside a string does not count.
         let nested = "{\"hooks\": {\"theme\": \"x\"}, \"s\": \"\\\"theme\\\": 1\"}";
         assert_eq!(checked_edit(nested, Some(T)).unwrap(), format!("{{\"theme\": \"{T}\",\"hooks\": {{\"theme\": \"x\"}}, \"s\": \"\\\"theme\\\": 1\"}}"));
         assert!(checked_edit("[1]", Some(T)).is_err());
@@ -402,7 +402,7 @@ mod tests {
         assert!(parse(&settings(&acc)).unwrap().get("theme").is_none());
         std::fs::write(acc.join("settings.json"), "\u{feff}{\n  \"model\": \"opus\"\n}\n").unwrap();
         assert_eq!(apply(&acc, T).unwrap(), "set");
-        assert!(settings(&acc).starts_with("\u{feff}{\n  \"theme\""), "conserva el BOM");
+        assert!(settings(&acc).starts_with("\u{feff}{\n  \"theme\""), "keeps the BOM");
         assert_eq!(restore(&acc).unwrap(), "restored");
         assert_eq!(settings(&acc), "\u{feff}{\n  \"model\": \"opus\"\n}\n");
         let _ = std::fs::remove_dir_all(acc.parent().unwrap());
@@ -411,26 +411,26 @@ mod tests {
     #[test]
     fn never_overwrites_a_theme_chosen_by_hand() {
         let acc = tmp_account("hand");
-        // Tema propio del usuario: no se toca.
-        let own = "{\"theme\": \"custom:mi-tema\"}";
+        // The user's own theme: left alone.
+        let own = "{\"theme\": \"custom:my-theme\"}";
         std::fs::write(acc.join("settings.json"), own).unwrap();
         assert_eq!(apply(&acc, T).unwrap(), "manual");
         assert_eq!(settings(&acc), own);
         assert!(!acc.join(BACKUP).exists());
         assert_eq!(restore(&acc).unwrap(), "none");
-        // Los de serie y los de Orchestra sí se cambian.
+        // Built-in and Orchestra themes are changed.
         for v in ["light-daltonized", "dark-ansi", "auto", "custom:orchestra-dracula"] {
             std::fs::write(acc.join("settings.json"), format!("{{\"theme\": \"{v}\"}}")).unwrap();
             assert_eq!(apply(&acc, T).unwrap(), "set", "{v}");
             assert_eq!(restore(&acc).unwrap(), "restored");
             assert_eq!(settings(&acc), format!("{{\"theme\": \"{v}\"}}"));
         }
-        // Lo cambia el usuario con /theme después de Orchestra: ni se vuelve a poner ni se «restaura» encima.
+        // The user changes it with /theme after Orchestra: it is neither set again nor "restored" on top.
         std::fs::write(acc.join("settings.json"), "{\"theme\": \"dark\"}").unwrap();
         assert_eq!(apply(&acc, T).unwrap(), "set");
         std::fs::write(acc.join("settings.json"), "{\"theme\": \"light\"}").unwrap();
         assert_eq!(apply(&acc, T).unwrap(), "manual");
-        assert_eq!(apply(&acc, T).unwrap(), "manual", "sigue siendo suyo en los siguientes arranques");
+        assert_eq!(apply(&acc, T).unwrap(), "manual", "it stays theirs on later startups");
         assert_eq!(settings(&acc), "{\"theme\": \"light\"}");
         assert_eq!(restore(&acc).unwrap(), "none");
         assert_eq!(settings(&acc), "{\"theme\": \"light\"}");
@@ -441,14 +441,14 @@ mod tests {
     #[test]
     fn invalid_json_is_never_touched_and_foreign_dirs_or_targets_are_rejected() {
         let acc = tmp_account("bad");
-        std::fs::write(acc.join("settings.json"), "{ roto").unwrap();
+        std::fs::write(acc.join("settings.json"), "{ broken").unwrap();
         assert!(apply(&acc, T).is_err());
-        assert_eq!(settings(&acc), "{ roto");
+        assert_eq!(settings(&acc), "{ broken");
         assert!(!acc.join(BACKUP).exists());
         let dir = acc.to_string_lossy().into_owned();
-        assert!(set_all(vec![dir.clone()], true, "custom:mi-tema".into()).is_err());
+        assert!(set_all(vec![dir.clone()], true, "custom:my-theme".into()).is_err());
         assert!(set_all(vec![dir.clone()], true, "dark".into()).is_err());
-        let other = acc.parent().unwrap().join("Documentos");
+        let other = acc.parent().unwrap().join("Documents");
         std::fs::create_dir_all(&other).unwrap();
         let r = set_all(vec![other.to_string_lossy().into_owned()], true, T.into()).unwrap();
         assert!(!r[0].ok);
