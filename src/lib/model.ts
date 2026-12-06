@@ -562,7 +562,7 @@ export const accountTitle = (a: Pick<Account, 'name' | 'provider'>): string => `
 export const ACCOUNT_COLORS = ['#f5b942', '#6cb2ff', '#8fcf7a', '#c58af9', '#ef6b73', '#5fd4d4', '#ff9f6b', '#e08fd0'];
 
 export function slug(name: string): string {
-  return name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'cuenta';
+  return name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'account';
 }
 
 /** Claude session UUID (`[0-9a-f-]{36}`): the only thing that may end up as an argument of `claude --resume`. */
