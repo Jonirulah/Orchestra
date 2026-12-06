@@ -192,7 +192,6 @@ test('image limits: too many, too big, unsupported format, missing file and rela
     const p = await s.call('ask_panel', { question: 'x', include_session: false, folder: 'no', dry_run: true, images: [f.jpg] });
     assert.match(p.content[0].text, /Images to send: 1\n  image_1\.jpg ← .*photo\.jpg/);
     // images_max 0 = images off.
-    fs.writeFileSync(path.join(f.dir, 'x'), '');
   } finally { s.close(); }
   const s0 = server({ SECOND_OPINION_DATA_DIR: dataDir({ ...template(), images_max: 0 }) });
   try {
@@ -245,9 +244,6 @@ test('Claude transcript: images stay as [image n] in place and the latest ones a
     assert.ok(none.includes('[image 1]'), 'the marks stay in the text');
     const noSession = (await s.call('ask', { model: 'argon', question: 'x', include_session: false, folder: 'no', dry_run: true })).content[0].text;
     assert.ok(!noSession.includes('Images to send'));
-    // Explicit images take the limit first; the session ones fill what is left.
-    const f = imageFiles();
-    fs.writeFileSync(path.join(f.dir, 'models.json'), '');
   } finally { s.close(); }
   const f = imageFiles();
   const s2 = server({ SECOND_OPINION_DATA_DIR: dataDir({ ...template(), images_max: 2 }), CLAUDE_CONFIG_DIR: cc });
