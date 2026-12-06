@@ -107,7 +107,7 @@ fn hide_homes(s: &str) -> String {
     out
 }
 
-/// Masks the project folder (encoded key `E--x-y`) as "<project>", in Windows or msys form.
+/// Masks the project folder (encoded key `E--x-y`) as "<proyecto>", in Windows or msys form.
 fn hide_project(s: &str, key: &str, label: &str) -> String {
     if key.len() <= 3 {
         return s.to_string();
@@ -266,7 +266,7 @@ pub fn anon(s: &str, project_key: &str, env: &Entorno, max: usize) -> String {
             t = replace_ci(&t, &h, "~");
         }
     }
-    t = hide_project(&t, project_key, "<project>");
+    t = hide_project(&t, project_key, "<proyecto>");
     t = hide_homes(&t);
     t = shorten_abs(&t);
     t = hide_secrets(&t);

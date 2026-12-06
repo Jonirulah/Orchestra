@@ -95,7 +95,7 @@ fn the_report_leaks_no_paths_names_emails_or_secrets() {
             }
             // What is masked shows as masked and what is useful is still there.
             if d == Detalle::Full {
-                for good in ["<project>", "<secret>", "<email>", "~", "curl", "notes.md", "nested_memory", "bypassPermissions", "orchestra, github"] {
+                for good in ["<proyecto>", "<secret>", "<email>", "~", "curl", "notes.md", "nested_memory", "bypassPermissions", "orchestra, github"] {
                     assert!(md.contains(good), "{l:?}: missing \"{good}\"\n{md}");
                 }
             }
@@ -109,8 +109,8 @@ fn anon_masks_every_form() {
     assert_eq!(anon("C:/Users/Ana P\u{e9}rez/x.md", "", &e, 99), "~/x.md");
     assert_eq!(anon("cat /c/Users/bob/.bashrc", "", &e, 99), "cat ~/.bashrc");
     assert_eq!(anon("ls /home/bob/x", "", &e, 99), "ls ~/x");
-    assert_eq!(anon("cd /e/work/secretproj && make", "E--work-secretproj", &e, 99), "cd <project> && make");
-    assert_eq!(anon("cat E:\\work\\secretproj\\a.rs", "E--work-secretproj", &e, 99), "cat <project>\\a.rs");
+    assert_eq!(anon("cd /e/work/secretproj && make", "E--work-secretproj", &e, 99), "cd <proyecto> && make");
+    assert_eq!(anon("cat E:\\work\\secretproj\\a.rs", "E--work-secretproj", &e, 99), "cat <proyecto>\\a.rs");
     assert_eq!(anon("export GITHUB_TOKEN=ghp_abcdefghijklmnop1234", "", &e, 99), "export GITHUB_TOKEN=<secret>");
     assert_eq!(anon("x sk-ant-api03-AAAAAAAAAAAAAAAAAAAA y", "", &e, 99), "x <secret> y");
     assert_eq!(anon("mail bob.smith@corp.example.org", "", &e, 99), "mail <email>");
