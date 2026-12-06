@@ -1,51 +1,51 @@
-// Tabla MCP × cuenta del gestor de MCP (Ajustes → Servidores MCP). Módulo puro: sin Svelte ni Tauri.
-// Filas = MCP agrupados por nombre. Si un nombre tiene varias huellas, la fila tiene varias variantes (A, B…): cada
-// celda dice qué variante tiene esa cuenta y la fila lleva qué cambia entre ellas (comando, args, url, claves de env…).
+// MCP × account table of the MCP manager (Settings → MCP servers). Pure module: no Svelte or Tauri.
+// Rows = MCPs grouped by name. If a name has several fingerprints, the row has several variants (A, B…): each
+// cell says which variant that account has and the row carries what changes between them (command, args, url, env keys…).
 import type { McpAccount, McpDef, McpProbeResult } from './backend.ts';
 
-/** Qué puede cambiar entre dos definiciones con el mismo nombre (lo visible; `values` = solo cambian valores ocultos). */
+/** What can change between two definitions with the same name (the visible part; `values` = only hidden values change). */
 export type McpDiffField = 'transport' | 'command' | 'args' | 'url' | 'cwd' | 'envKeys' | 'headerKeys' | 'envPassthrough' | 'values';
 
-/** Una definición concreta (nombre + huella) y en qué cuentas está. Es lo que se copia, quita o iguala (F2). */
+/** A concrete definition (name + fingerprint) and which accounts have it. It's what gets copied, removed or matched (F2). */
 export interface McpVariant {
-  /** `nombre|huella`: estable mientras Orchestra sigue abierto. */
+  /** `name|fingerprint`: stable while Orchestra stays open. */
   key: string;
   name: string;
   fingerprint: string;
-  /** «A», «B»… por orden de cuántas cuentas la tienen; «» si el nombre solo tiene una variante. */
+  /** "A", "B"… ordered by how many accounts have it; "" if the name has only one variant. */
   letter: string;
-  /** Definición representativa (la primera encontrada). */
+  /** Representative definition (the first one found). */
   def: McpDef;
-  /** Por cuenta (id), todas las apariciones de esta variante (una cuenta de Claude puede tenerla en varios proyectos). */
+  /** Per account (id), every occurrence of this variant (a Claude account can have it in several projects). */
   cells: Record<string, McpDef[]>;
-  /** Qué cambia respecto a las otras variantes del mismo nombre (vacío si es la única). */
+  /** What changes compared to the other variants of the same name (empty if it's the only one). */
   diff: McpDiffField[];
 }
 
 export interface McpRow {
-  /** El nombre (una fila por nombre). */
+  /** The name (one row per name). */
   key: string;
   name: string;
-  /** Definición de la variante A. */
+  /** Definition of variant A. */
   def: McpDef;
-  /** Por cuenta, todas las apariciones de todas las variantes. */
+  /** Per account, every occurrence of every variant. */
   cells: Record<string, McpDef[]>;
-  /** Variantes por orden (A primero). Una sola si no hay conflicto. */
+  /** Variants in order (A first). Just one if there is no conflict. */
   variants: McpVariant[];
-  /** Unión de lo que cambia entre variantes (vacío si solo hay una). */
+  /** Union of what changes between variants (empty if there's only one). */
   diff: McpDiffField[];
-  /** Gestionado fuera de la config (plugin o claude.ai): informativo. */
+  /** Managed outside the config (plugin or claude.ai): informational. */
   managed: boolean;
 }
 
-/** Lo que necesitan las acciones de F2 (copiar, quitar, igualar): una variante o una fila sin variantes. */
+/** What the F2 actions need (copy, remove, match): a variant or a row without variants. */
 export type McpRowLike = Pick<McpVariant, 'key' | 'name' | 'def' | 'cells'>;
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 const sortedLower = (a: string[]) => [...a].map((x) => x.toLowerCase()).sort();
 const normCmd = (c: string | null) => (c ?? '').trim().replace(/\\/g, '/').toLowerCase();
 
-/** Campos visibles en los que difieren dos definiciones. Si no difiere ninguno pero la huella sí, `values`. */
+/** Visible fields where two definitions differ. If none differs but the fingerprint does, `values`. */
 export function diffDefs(a: McpDef, b: McpDef): McpDiffField[] {
   const out: McpDiffField[] = [];
   if (a.transport !== b.transport) out.push('transport');
@@ -62,8 +62,8 @@ export function diffDefs(a: McpDef, b: McpDef): McpDiffField[] {
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
-/** Agrupa los MCP de todas las cuentas: una fila por nombre, con sus variantes. Orden: por nombre (sin mayúsculas), los
- *  gestionados fuera al final. Variantes: la que está en más cuentas es la A; empate → huella. */
+/** Groups the MCPs of every account: one row per name, with its variants. Order: by name (case-insensitive), the
+ *  externally managed ones last. Variants: the one in most accounts is A; tie → fingerprint. */
 export function buildMcpRows(accounts: McpAccount[]): McpRow[] {
   const vars = new Map<string, McpVariant>();
   for (const acc of accounts) {
@@ -102,28 +102,28 @@ export function buildMcpRows(accounts: McpAccount[]): McpRow[] {
   return rows.sort((a, b) => Number(a.managed) - Number(b.managed) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.name.localeCompare(b.name));
 }
 
-/** Letras de las variantes que tiene una cuenta en esta fila («» si la fila no tiene variantes). */
+/** Letters of the variants an account has in this row ("" if the row has no variants). */
 export function cellLetters(row: McpRow, accountId: string): string[] {
   if (row.variants.length < 2) return [];
   return row.variants.filter((v) => v.cells[accountId]).map((v) => v.letter);
 }
 
-/** Variante a la que pertenece una aparición. */
+/** Variant an occurrence belongs to. */
 export const variantOf = (row: McpRow, d: McpDef): McpVariant | undefined => row.variants.find((v) => v.fingerprint === d.fingerprint);
 
-/** Clave de una sonda: cuenta + ámbito + nombre + proyecto. */
+/** Key of a probe: account + scope + name + project. */
 export const probeKey = (accountId: string, d: Pick<McpDef, 'scope' | 'name' | 'projectPath'>) => `${accountId}|${d.scope}|${d.name}|${d.projectPath ?? ''}`;
 
-/** ¿Se puede probar esa aparición? Los conectores de claude.ai no tienen definición local. */
+/** Can that occurrence be tested? claude.ai connectors have no local definition. */
 export const canProbe = (d: McpDef) => d.scope !== 'claudeai';
 
-/** ¿Entra en las sesiones? Encendido y, si es de un `.mcp.json` de proyecto, aprobado. */
+/** Does it go into sessions? On and, if it comes from a project `.mcp.json`, approved. */
 export const isActive = (d: McpDef) => d.enabled !== false && !(d.scope === 'project' && d.enabled === null);
-/** ¿Tiene sentido probarlo? Solo lo que entra en las sesiones y tiene definición local (no los conectores de claude.ai). */
+/** Does testing it make sense? Only what goes into sessions and has a local definition (not claude.ai connectors). */
 export const shouldProbe = (d: McpDef) => canProbe(d) && isActive(d);
 
-/** Coste de una fila: el mayor `tokensEst` de sus sondas correctas, solo de apariciones encendidas (lo apagado o sin
- *  aprobar no cuesta nada en las sesiones). */
+/** Cost of a row: the largest `tokensEst` of its successful probes, only from occurrences that are on (what's off or
+ *  unapproved costs nothing in sessions). */
 export function rowTokens(row: McpRow, results: Record<string, ProbeLike | undefined>): number | null {
   let best: number | null = null;
   for (const [acc, defs] of Object.entries(row.cells)) {
@@ -136,21 +136,21 @@ export function rowTokens(row: McpRow, results: Record<string, ProbeLike | undef
   return best;
 }
 
-/** Resultado de una sonda o el error del comando (cuenta/MCP no encontrados). */
+/** Result of a probe or the command error (account/MCP not found). */
 export type ProbeLike = McpProbeResult | { status: 'error'; msg: string };
 
-/** Estado de una aparición o celda. Uno solo, el mismo para la celda, el tooltip y el detalle. */
+/** State of an occurrence or cell. A single one, the same for the cell, the tooltip and the detail. */
 export type McpStatus = 'untested' | 'ok' | 'failed' | 'auth' | 'timeout' | 'off' | 'pending' | 'managed';
 export interface StatusView {
   status: McpStatus;
-  /** Ámbito de la aparición que manda (la celda lo enseña siempre junto al estado). */
+  /** Scope of the governing occurrence (the cell always shows it next to the state). */
   scope: McpDef['scope'];
   tools?: number;
-  /** Fallos: el mensaje crudo (va en «Ver detalle»). */
+  /** Failures: the raw message (goes in "See details"). */
   msg?: string;
 }
 
-/** Estado de UNA aparición: apagado y sin aprobar mandan sobre cualquier prueba (no se cargan en las sesiones). */
+/** State of ONE occurrence: off and unapproved win over any test (they aren't loaded in sessions). */
 export function defStatus(d: McpDef, r: ProbeLike | undefined): StatusView {
   const scope = d.scope;
   if (d.enabled === false) return { status: 'off', scope };
@@ -165,29 +165,29 @@ export function defStatus(d: McpDef, r: ProbeLike | undefined): StatusView {
 }
 
 const RANK: Record<McpStatus, number> = { failed: 7, timeout: 6, auth: 5, untested: 4, managed: 3, ok: 2, pending: 1, off: 0 };
-/** Estado de una celda (una cuenta puede tener el mismo MCP en varios proyectos): manda la peor aparición activa; si no hay
- *  ninguna activa, «sin aprobar» antes que «apagado». `null` = la cuenta no lo tiene. */
+/** State of a cell (an account can have the same MCP in several projects): the worst active occurrence wins; if none
+ *  is active, "unapproved" before "off". `null` = the account doesn't have it. */
 export function cellView(defs: McpDef[] | undefined, accountId: string, results: Record<string, ProbeLike | undefined>): StatusView | null {
   if (!defs?.length) return null;
   const views = defs.map((d) => defStatus(d, results[probeKey(accountId, d)]));
   return views.reduce((a, b) => (RANK[b.status] > RANK[a.status] ? b : a));
 }
 
-/** Coste de una cuenta (pie de columna): suma de los MCP encendidos que dieron cifra. `partial` en cuanto una celda
- *  encendida no la dio: sin probar (`pending`), falla / pide sesión / no responde (`failed`) o no se puede medir
- *  (`unmeasurable`, conectores de claude.ai). Lo apagado y lo sin aprobar no cuenta. */
+/** Cost of an account (column footer): sum of the MCPs that are on and gave a figure. `partial` as soon as a cell
+ *  that is on didn't: untested (`pending`), fails / needs sign-in / doesn't answer (`failed`) or can't be measured
+ *  (`unmeasurable`, claude.ai connectors). What's off or unapproved doesn't count. */
 export interface ColumnTotal { tokens: number; probed: number; pending: number; failed: number; unmeasurable: number; partial: boolean }
 export function columnTotal(rows: McpRow[], accountId: string, results: Record<string, ProbeLike | undefined>): ColumnTotal {
   const out: ColumnTotal = { tokens: 0, probed: 0, pending: 0, failed: 0, unmeasurable: 0, partial: false };
   for (const row of rows) {
     const defs = row.cells[accountId];
-    if (cellState(defs) !== 'on') continue; // apagado o sin aprobar: no entra en las sesiones
+    if (cellState(defs) !== 'on') continue; // off or unapproved: doesn't go into sessions
     const probeable = defs!.filter(shouldProbe);
     if (!probeable.length) { out.unmeasurable++; continue; }
     const rs = probeable.map((d) => results[probeKey(accountId, d)]);
     if (rs.some((r) => !r)) { out.pending++; continue; }
     if (rs.some((r) => r!.status !== 'ok')) { out.failed++; continue; }
-    // Varias apariciones (proyectos distintos): en una sesión solo se carga una → la mayor.
+    // Several occurrences (different projects): a session loads only one → the largest.
     out.tokens += Math.max(0, ...rs.map((r) => (r as { tokensEst: number }).tokensEst));
     out.probed++;
   }
@@ -195,10 +195,10 @@ export function columnTotal(rows: McpRow[], accountId: string, results: Record<s
   return out;
 }
 
-/** Tipo de fallo de una sonda, para una frase corta traducida (el texto crudo va en «Ver detalle»). */
+/** Kind of probe failure, for a short translated phrase (the raw text goes in "See details"). */
 export type ProbeErrorKind = 'refused' | 'notFound' | 'exit' | 'timeout' | 'auth' | 'http' | 'dns' | 'other';
 export interface ProbeError { kind: ProbeErrorKind; code?: number; host?: string }
-/** Clasifica el mensaje de un fallo. Lo más concreto primero: «Connection refused … exit code 1» es «conexión rechazada». */
+/** Classifies a failure message. Most specific first: "Connection refused … exit code 1" is "connection refused". */
 export function classifyProbeError(msg: string): ProbeError {
   const m = msg ?? '';
   if (/connection refused|econnrefused|actively refused|os error (10061|111)\b|denegó expresamente/i.test(m)) {
@@ -216,7 +216,7 @@ export function classifyProbeError(msg: string): ProbeError {
   return { kind: 'other' };
 }
 
-/** Tokens en corto según el idioma: EN 950 / 1.5k / 12k; ES 950 / 1,5 k / 12 k (espacio duro antes de la k). */
+/** Short tokens per language: EN 950 / 1.5k / 12k; ES 950 / 1,5 k / 12 k (non-breaking space before the k). */
 export function compactTokens(n: number, lang: string = 'en'): string {
   if (n < 1000) return String(n);
   const k = n / 1000;
@@ -225,7 +225,7 @@ export function compactTokens(n: number, lang: string = 'en'): string {
 }
 
 const RUNNERS = new Set(['npx', 'uvx', 'bunx', 'pnpx']);
-/** Si el MCP se lanza con un ejecutor de paquetes (`npx`, `uvx`, `pnpm dlx`…), el paquete que descarga y ejecuta. */
+/** If the MCP is launched with a package runner (`npx`, `uvx`, `pnpm dlx`…), the package it downloads and runs. */
 export function thirdPartyPackage(d: McpDef): string | null {
   if (d.transport !== 'stdio' || !d.command) return null;
   const base = d.command.replace(/\\/g, '/').split('/').pop()!.toLowerCase().replace(/\.(cmd|exe|bat|ps1)$/, '');
@@ -241,9 +241,9 @@ export function thirdPartyPackage(d: McpDef): string | null {
   return pkg;
 }
 
-/** Estado de una celda para pintarla. */
+/** State of a cell for drawing it. */
 export type CellState = 'none' | 'on' | 'off' | 'pending';
-/** Una celda está «on» si alguna aparición está encendida; «off» si todas están apagadas; «pending» = .mcp.json sin aprobar. */
+/** A cell is "on" if any occurrence is on; "off" if all are off; "pending" = unapproved .mcp.json. */
 export function cellState(defs: McpDef[] | undefined): CellState {
   if (!defs?.length) return 'none';
   if (defs.some((d) => d.enabled !== false && !(d.scope === 'project' && d.enabled === null))) return 'on';
@@ -251,12 +251,12 @@ export function cellState(defs: McpDef[] | undefined): CellState {
   return 'off';
 }
 
-// ---------- comparación de versiones por fragmentos ----------
+// ---------- version comparison by fragments ----------
 
 export interface DiffPiece { text: string; changed: boolean }
 const tokens = (s: string) => s.match(/[A-Za-z0-9_]+|\s+|[^A-Za-z0-9_\s]/g) ?? [];
-/** Trozos de `a` marcando los que no están en `b` (LCS por fragmentos: palabras con `_`, números, signos sueltos).
- *  Los trozos cambiados seguidos se juntan: `@0.5.0` sale como un solo resaltado. */
+/** Pieces of `a` marking those not in `b` (LCS by fragments: words with `_`, numbers, single symbols).
+ *  Consecutive changed pieces are merged: `@0.5.0` comes out as a single highlight. */
 export function diffPieces(a: string, b: string): DiffPiece[] {
   const x = tokens(a), y = tokens(b);
   const n = x.length, m = y.length;
@@ -276,8 +276,8 @@ export function diffPieces(a: string, b: string): DiffPiece[] {
   return out;
 }
 
-/** Los trozos de `diffPieces` agrupados por palabra (separadas por espacios), para pintar cada palabra en un bloque que
- *  no se parte por dentro (un comando solo salta de línea en un espacio). */
+/** The `diffPieces` pieces grouped by word (separated by spaces), to draw each word in a block that
+ *  never breaks inside (a command only wraps at a space). */
 export function wordPieces(pieces: DiffPiece[]): DiffPiece[][] {
   const words: DiffPiece[][] = [[]];
   for (const p of pieces) {
@@ -293,9 +293,9 @@ export function wordPieces(pieces: DiffPiece[]): DiffPiece[][] {
 export type TotalOut = 'untested' | 'failed' | 'auth' | 'timeout' | 'off' | 'pending' | 'claudeai';
 export interface TotalBreakdown {
   counted: { name: string; tokens: number }[];
-  /** Fuera de la suma y por qué. Los apagados / sin aprobar no hacen «parcial» (no se cargan). */
+  /** Out of the sum and why. Off / unapproved ones don't make it "partial" (they aren't loaded). */
   out: { name: string; why: TotalOut }[];
-  /** Mismo MCP en varios ámbitos de la cuenta: en una sesión solo se carga uno (local > proyecto > usuario). */
+  /** Same MCP in several scopes of the account: a session loads only one (local > project > user). */
   multi: { name: string; n: number }[];
 }
 export function totalBreakdown(rows: McpRow[], accountId: string, results: Record<string, ProbeLike | undefined>): TotalBreakdown {
@@ -317,28 +317,28 @@ export function totalBreakdown(rows: McpRow[], accountId: string, results: Recor
   return b;
 }
 
-// ---- Densidad de la tabla (v7) ----
-// UNA densidad para toda la tabla según el ancho disponible (nunca una por celda ni por columna):
-//   normal   → icono + palabra del ámbito + estado («usuario ✓ 3», «proyecto ✕ falla»);
-//   compacta → icono del ámbito + estado (la palabra del estado es SIEMPRE la misma y nunca se abrevia).
-// Si ni en compacta caben todas las columnas, se enseñan las que caben ENTERAS (ventana de columnas con flechas a los
-// lados); el contenido de una celda nunca se recorta.
+// ---- Table density (v7) ----
+// ONE density for the whole table depending on the available width (never one per cell or per column):
+//   normal   → icon + scope word + state ("user ✓ 3", "project ✕ fails");
+//   compact  → scope icon + state (the state word is ALWAYS the same and is never abbreviated).
+// If not even compact fits all columns, the ones that fit WHOLE are shown (a window of columns with arrows on the
+// sides); a cell's content is never clipped.
 
-/** Lo que se pinta en una celda: etiqueta de versión («A», «A/B»), ámbito (icono + palabra, o «2 ámbitos») y estado. */
+/** What is drawn in a cell: version label ("A", "A/B"), scope (icon + word, or "2 scopes") and state. */
 export interface CellParts {
   version: string | null;
   scope: string;
-  /** Palabra fija del estado («falla», «login», «sin respuesta»…) o la cifra de herramientas. */
+  /** Fixed state word ("fails", "login", "no response"…) or the tool count. */
   status: string;
-  /** Hay icono de estado (✓, ⚠…) delante del texto. */
+  /** There is a state icon (✓, ⚠…) in front of the text. */
   statusIcon: boolean;
 }
 export type Density = 'normal' | 'compact';
-/** Medidas fijas en px (padding de la celda, iconos y huecos) a 12 px de letra. */
+/** Fixed sizes in px (cell padding, icons and gaps) at a 12 px font. */
 export const CELL_PX = { pad: 16, icon: 12, gap: 6, inner: 3, stIcon: 10, stGap: 4, chipPad: 6, probe: 26 } as const;
 
-/** Ancho que ocupa una celda en una densidad; `measure` da el ancho en px de un texto a 12 px. Incluye el hueco del
- *  botón de sondear que asoma al pasar el ratón (no tapa nada). */
+/** Width a cell takes in a density; `measure` gives the px width of a text at 12 px. Includes the gap for the
+ *  probe button that shows on hover (it covers nothing). */
 export function cellWidth(p: CellParts, d: Density, measure: (s: string) => number): number {
   const P = CELL_PX;
   let w = P.pad + P.probe;
@@ -348,19 +348,19 @@ export function cellWidth(p: CellParts, d: Density, measure: (s: string) => numb
   return Math.ceil(w);
 }
 
-/** Ancho mínimo de una columna en una densidad: el de su celda más ancha (y lo que pida su cabecera o total). */
+/** Minimum width of a column in a density: that of its widest cell (and whatever its header or total needs). */
 export function columnMinWidth(cells: readonly CellParts[], d: Density, measure: (s: string) => number, other = 0): number {
   return Math.max(other, ...cells.map((p) => cellWidth(p, d, measure)));
 }
 
 export interface TableLayout {
   density: Density;
-  /** Columnas que se ven: [start, end). */
+  /** Visible columns: [start, end). */
   start: number;
   end: number;
 }
-/** Densidad única y ventana de columnas enteras para un ancho. `normal[i]` / `compact[i]`: mínimo de cada columna en
- *  cada densidad; `nameW`: columna de nombres; `gutter`: hueco de la flecha de cada lado con columnas ocultas. */
+/** Single density and window of whole columns for a width. `normal[i]` / `compact[i]`: minimum of each column in
+ *  each density; `nameW`: names column; `gutter`: arrow gap on each side with hidden columns. */
 export function tableLayout(width: number, nameW: number, normal: readonly number[], compact: readonly number[], start = 0, gutter = 28): TableLayout {
   const n = normal.length;
   const sum = (a: readonly number[]) => a.reduce((x, y) => x + y, 0);
@@ -371,11 +371,11 @@ export function tableLayout(width: number, nameW: number, normal: readonly numbe
   let s = Math.max(0, Math.min(n - 1, start));
   let e = s + 1;
   while (e < n && fits(s, e + 1)) e++;
-  // Al final sobra sitio: se rellena hacia atrás (la ventana siempre va llena).
+  // Room left over at the end: fill backwards (the window is always full).
   while (e === n && s > 0 && fits(s - 1, e)) s--;
   return { density: 'compact', start: s, end: e };
 }
-/** Primera columna de la ventana para que se vea entera la columna `idx` (moviendo lo mínimo). */
+/** First column of the window so that column `idx` is fully visible (moving as little as possible). */
 export function windowFor(idx: number, cur: TableLayout, width: number, nameW: number, normal: readonly number[], compact: readonly number[], gutter = 28): number {
   if (idx >= cur.start && idx < cur.end) return cur.start;
   if (idx < cur.start) return idx;
@@ -384,7 +384,7 @@ export function windowFor(idx: number, cur: TableLayout, width: number, nameW: n
   return s;
 }
 
-/** Etiqueta de versión de una celda: «A» o «A/B» (varias versiones en la misma cuenta); null en filas de una versión. */
+/** Version label of a cell: "A" or "A/B" (several versions in the same account); null in single-version rows. */
 export function cellVersionLabel(row: McpRow, defs: readonly McpDef[]): string | null {
   if (row.variants.length < 2) return null;
   const letters = [...new Set(defs.map((d) => row.variants.find((v) => v.fingerprint === d.fingerprint)?.letter).filter(Boolean))].sort();

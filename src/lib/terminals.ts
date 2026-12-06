@@ -1,5 +1,5 @@
-// Registro de terminales xterm.js. Cada panel tiene UNA instancia de xterm que vive
-// aunque el panel se desmonte (cambio de espacio, maximizar...): solo se reparenta su DOM.
+// Registry of xterm.js terminals. Each pane has ONE xterm instance that lives on
+// even when the pane unmounts (workspace switch, maximize...): only its DOM is reparented.
 import { Terminal } from '@xterm/xterm';
 import type { ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -23,73 +23,73 @@ import { freshRetry, webglLost, webglOk } from './webglretry.ts';
 import type { WebglRetryState } from './webglretry.ts';
 
 export interface TermHooks {
-  /** La shell avisa de su carpeta (OSC 9;9 o OSC 7); ya validada. */
+  /** The shell reports its folder (OSC 9;9 or OSC 7); already validated. */
   onCwd?(id: string, cwd: string): void;
-  /** ¿Añadir a los paneles de PowerShell el aviso de carpeta en el prompt? (ajuste «Track folder»). */
+  /** Add the folder report to the prompt of PowerShell panes? ("Track folder" setting). */
   trackFolder?(): boolean;
   onTitle(id: string, title: string): void;
   onState(id: string, state: 'running' | 'exited', code?: number): void;
   onBell(id: string): void;
-  /** `false` al lanzar o relanzar el proceso; `true` cuando llega su primera salida (para el aviso «conectando…»). */
+  /** `false` when launching or relaunching the process; `true` when its first output arrives (for the "connecting…" notice). */
   onOutput(id: string, seen: boolean): void;
-  /** Devuelve true si la tecla es un atajo de la app (no se envía al terminal). */
+  /** Returns true if the key is an app shortcut (not sent to the terminal). */
   onShortcut(ev: KeyboardEvent, id: string): boolean;
-  /** Entrada del usuario (teclado, pegar) que va al PTY, antes de enviarla. Lo que escribe la app con `ptyWrite` no pasa por aquí. */
+  /** User input (keyboard, paste) going to the PTY, before it is sent. What the app writes with `ptyWrite` doesn't go through here. */
   onInput?(id: string, data: string): void;
-  /** Pegado SIN texto (Ctrl+V o clic derecho): devuelve true si lo gestiona el pegado de imágenes (ver imagepaste.ts). */
+  /** Paste WITHOUT text (Ctrl+V or right click): returns true if image paste handles it (see imagepaste.ts). */
   onImagePaste?(id: string, clip: { hasText: boolean; hasImage?: boolean }): boolean;
-  /** Se soltaron archivos pero no hay puente de WebView2 (navegador de pruebas). */
+  /** Files were dropped but there is no WebView2 bridge (test browser). */
   onDropUnavailable?(): void;
-  /** Resultado de copiar al portapapeles (Ctrl+C, clic derecho, copiar al seleccionar u OSC 52), para el aviso. */
+  /** Result of copying to the clipboard (Ctrl+C, right click, copy on select or OSC 52), for the notice. */
   onCopy?(id: string, r: CopyResult): void;
-  /** La app del panel tiene el ratón y se arrastró sin Mayús (no hay selección): pista «mantén Mayús». */
+  /** The pane's app owns the mouse and a drag happened without Shift (no selection): "hold Shift" hint. */
   onShiftHint?(id: string): void;
-  /** Colores del markdown de Claude para la salida de ese panel, o null (no es de Claude o el ajuste está apagado). */
+  /** Claude markdown colors for that pane's output, or null (not Claude or the setting is off). */
   mdColors?(id: string): MdPalette | null;
-  /** Entorno con el que se lanza el proceso: el del spec más las variables propias de los agentes, con los ajustes de AHORA (agentenv.ts). */
+  /** Environment the process is launched with: the spec's plus the agents' own variables, with the settings of NOW (agentenv.ts). */
   spawnEnv?(pane: Pane): Record<string, string> | undefined;
-  /** Argumentos con los ajustes de AHORA (p. ej. el bypass de Claude, claudelaunch.ts); nunca se guardan en el spec. */
+  /** Arguments with the settings of NOW (e.g. Claude's bypass, claudelaunch.ts); never saved in the spec. */
   launchArgs?(pane: Pane, args: string[]): string[];
-  /** Justo antes de lanzar o relanzar el proceso (p. ej. marcar la carpeta de confianza de Claude). Nunca debe impedir el lanzamiento. */
+  /** Right before launching or relaunching the process (e.g. marking Claude's trusted folder). Must never prevent the launch. */
   beforeSpawn?(pane: Pane): Promise<void>;
 }
 
 export type CopyVia = 'key' | 'menu' | 'select' | 'osc52';
 export type CopyResult = { ok: true; chars: number; via: CopyVia } | { ok: false; error: string; via: CopyVia };
 
-/** Copia y avisa SIEMPRE del resultado (antes `navigator.clipboard.writeText` sin .catch: los fallos se perdían). */
+/** Copies and ALWAYS reports the result (previously `navigator.clipboard.writeText` without .catch: failures were lost). */
 function copyOut(id: string, text: string, via: CopyVia): void {
   if (!text) return;
-  // Una acción de copiar = una escritura y un aviso: el mismo texto del mismo panel repetido enseguida no se repite.
+  // One copy action = one write and one notice: the same text from the same pane repeated right away isn't repeated.
   const mark: CopyMark = { id, text, at: Date.now() };
   if (isDuplicateCopy(lastCopy, mark)) return;
   lastCopy = mark;
   be.copyText(text).then(
     () => hooks.onCopy?.(id, { ok: true, chars: copiedCount(text), via }),
     (e) => {
-      if (lastCopy === mark) lastCopy = null; // falló: un reintento inmediato no es un duplicado
+      if (lastCopy === mark) lastCopy = null; // failed: an immediate retry isn't a duplicate
       hooks.onCopy?.(id, { ok: false, error: e instanceof Error ? e.message : String(e), via });
     },
   );
 }
-/** Última copia pedida (para no repetirla; ver isDuplicateCopy). */
+/** Last copy requested (so it isn't repeated; see isDuplicateCopy). */
 let lastCopy: CopyMark | null = null;
 
-/** Pista de Mayús: una vez por sesión de la app. */
+/** Shift hint: once per app session. */
 let shiftHinted = false;
 
-/** WebView2: `postMessageWithAdditionalObjects` entrega a Rust los archivos soltados con su ruta real (clipimg.rs). */
+/** WebView2: `postMessageWithAdditionalObjects` hands Rust the dropped files with their real path (clipimg.rs). */
 interface WebView2Bridge { postMessageWithAdditionalObjects?(msg: unknown, objs: FileList): void }
 const webview2 = (): WebView2Bridge | undefined =>
   (globalThis as { chrome?: { webview?: WebView2Bridge } }).chrome?.webview;
 
-/** ¿Arrastran archivos de fuera (Explorador)? Los arrastres internos (paneles, hosts, cuentas) llevan tipos propios. */
+/** Are files being dragged in from outside (Explorer)? Internal drags (panes, hosts, accounts) carry their own types. */
 function externalFiles(ev: DragEvent): boolean {
   const t = ev.dataTransfer?.types ?? [];
   return t.includes('Files') && !t.some((x) => x.startsWith('application/x-orchestra-'));
 }
 
-/** Opciones ya resueltas (lista CSS de fuentes y tema completo): las construye el store a partir de los ajustes. */
+/** Already-resolved options (CSS font list and full theme): the store builds them from the settings. */
 export interface TermOptions {
   fontFamily: string;
   fontSize: number;
@@ -102,9 +102,9 @@ export interface TermOptions {
   copyOnSelect: boolean;
   rightClick: 'smart' | 'paste' | 'none';
   bell: 'flash' | 'none';
-  /** Colores propios del markdown de Claude (null = automático según el tema). */
+  /** Custom colors for Claude's markdown (null = automatic per theme). */
   mdColors?: ClaudeMdColors;
-  /** Ventana translúcida (glass.ts): fondo del xterm sin pintar y allowTransparency. */
+  /** Translucent window (glass.ts): xterm background left unpainted and allowTransparency. */
   glass?: boolean;
 }
 
@@ -115,30 +115,30 @@ interface Entry {
   search: SearchAddon;
   el: HTMLDivElement;
   webgl?: WebglAddon;
-  /** Reintento de WebGL tras perder el contexto (ver webglretry.ts). */
+  /** WebGL retry after losing the context (see webglretry.ts). */
   glRetry: WebglRetryState;
   glTimer?: number;
   mounted: boolean;
   lastCols: number;
   lastRows: number;
   resizeTimer?: number;
-  /** Reescritor del markdown de Claude (se crea con la primera salida que lo necesita; ver mdcolor.ts). */
+  /** Claude markdown rewriter (created with the first output that needs it; see mdcolor.ts). */
   md?: MdColorizer;
 }
 
 const entries = new Map<string, Entry>();
 
-/** Tema de xterm de un panel: con el reescritor del markdown activo lleva sus ranuras de 256 colores (ver mdcolor.ts). */
+/** xterm theme of a pane: with the markdown rewriter active it carries its 256-color slots (see mdcolor.ts). */
 function themeFor(e: Pick<Entry, 'md'>, theme: TermTheme = opts.theme, own: ClaudeMdColors | undefined = opts.mdColors, glass = !!opts.glass): ITheme {
   const t: ITheme = e.md ? { ...mdTermTheme(theme, own) } : { ...theme };
-  if (glass) t.background = clearBackground(theme.background); // lo pinta `.body` del panel, con el alfa de la ventana
+  if (glass) t.background = clearBackground(theme.background); // the pane's `.body` paints it, with the window alpha
   return t;
 }
 let hooks: TermHooks;
-const MAX_WEBGL = 12; // WebView2/Chromium admite ~16 contextos WebGL a la vez
+const MAX_WEBGL = 12; // WebView2/Chromium allows ~16 WebGL contexts at once
 let webglCount = 0;
 
-/** Tema y fuente de siempre (los ajustes por defecto). */
+/** The usual theme and font (the default settings). */
 export const termTheme: TermTheme = themeOf(DEFAULTS.theme);
 export const FONT_FAMILY = fontStack(DEFAULTS.fontFamily);
 
@@ -171,7 +171,7 @@ function getStash(): HTMLDivElement {
 
 export function has(id: string): boolean { return entries.has(id); }
 
-/** Últimas líneas con texto del terminal, tras vaciar la cola de escritura de xterm (sirve para ver cómo terminó ssh). */
+/** Last lines with text in the terminal, after draining xterm's write queue (used to see how ssh ended). */
 export function tailText(id: string, lines = 6): Promise<string> {
   const e = entries.get(id);
   if (!e) return Promise.resolve('');
@@ -223,14 +223,14 @@ function create(id: string): Entry {
   const entry: Entry = { id, term, fit, search, el, glRetry: freshRetry(), mounted: false, lastCols: 0, lastRows: 0 };
 
   term.onData((d) => { hooks.onInput?.(id, d); be.ptyWrite(id, d); });
-  // Ratón en codificación antigua (X10, sin 1006): xterm lo entrega por onBinary, un carácter por byte. Sin esto la app
-  // no recibía el ratón. Va tal cual a ptyWrite: los bytes < 0x80 (columnas y filas hasta la 95) llegan exactos; los
-  // mayores salen como UTF-8 (como el modo 1005), que es lo único que admite la entrada de ConPTY. No es texto del usuario.
+  // Mouse in the old encoding (X10, without 1006): xterm delivers it through onBinary, one character per byte. Without this the app
+  // didn't receive the mouse. It goes as is to ptyWrite: bytes < 0x80 (columns and rows up to 95) arrive exactly; the
+  // larger ones come out as UTF-8 (like mode 1005), which is the only thing ConPTY input accepts. It isn't user text.
   term.onBinary((d) => be.ptyWrite(id, d));
   term.onTitleChange((t) => hooks.onTitle(id, t));
   term.onBell(() => { if (opts.bell === 'flash') hooks.onBell(id); });
   registerCwdOsc(term, id);
-  // Copiar al seleccionar: se espera a que el usuario suelte (la selección cambia en cada movimiento del ratón).
+  // Copy on select: wait until the user releases (the selection changes on every mouse move).
   let selTimer: number | undefined;
   term.onSelectionChange(() => {
     if (!opts.copyOnSelect) return;
@@ -239,19 +239,19 @@ function create(id: string): Entry {
       if (opts.copyOnSelect && term.hasSelection()) copyOut(id, term.getSelection(), 'select');
     }, 180);
   });
-  // OSC 52: las apps remotas (Claude Code por SSH, tmux, nvim) copian así. Solo escritura; la lectura nunca (termcopy.ts).
+  // OSC 52: remote apps (Claude Code over SSH, tmux, nvim) copy this way. Write only; reading never (termcopy.ts).
   term.parser.registerOscHandler(52, (data) => {
     const text = parseOsc52(data);
     if (text) copyOut(id, text, 'osc52');
     return true;
   });
-  // Pista de Mayús: si la app tiene el ratón (opencode, Codex, Claude Code…), arrastrar no selecciona en xterm.
-  // Se mira en captura: con el ratón activado xterm se queda el evento.
-  // Clic derecho: con el ratón activado xterm borra la selección al pulsar, antes de `contextmenu` (medido con
-  // opencode: Mayús+arrastrar y clic derecho no copiaba). Se guarda aquí la selección para el menú.
-  // Clic derecho con el ratón activado: xterm se lo manda a la app y además salta `contextmenu`. Claude Code pega
-  // por su cuenta al recibirlo y Orchestra pegaba otra vez (texto pegado dos veces). Si lo atiende Orchestra, la app
-  // no lo ve (termcopy.ts: rightClickOwner); tampoco el movimiento con el botón derecho pulsado.
+  // Shift hint: if the app owns the mouse (opencode, Codex, Claude Code…), dragging doesn't select in xterm.
+  // Checked in the capture phase: with the mouse enabled xterm keeps the event.
+  // Right click: with the mouse enabled xterm clears the selection on press, before `contextmenu` (measured with
+  // opencode: Shift+drag and right click didn't copy). The selection is saved here for the menu.
+  // Right click with the mouse enabled: xterm sends it to the app and `contextmenu` also fires. Claude Code pastes
+  // by itself when it gets it and Orchestra pasted again (text pasted twice). If Orchestra handles it, the app
+  // doesn't see it (termcopy.ts: rightClickOwner); nor the movement with the right button held.
   let rightSel = '';
   let rightHeld = false;
   el.addEventListener('mousedown', (down) => {
@@ -261,9 +261,9 @@ function create(id: string): Entry {
       if (tracking !== 'none' && !down.shiftKey && rightClickOwner(opts.rightClick, tracking, false) === 'orchestra') {
         rightHeld = true;
         window.addEventListener('mouseup', () => { rightHeld = false; }, { capture: true, once: true });
-        down.stopPropagation(); // xterm no lo informa a la app
+        down.stopPropagation(); // xterm doesn't report it to the app
         down.preventDefault();
-        term.focus(); // lo que hacía xterm al pulsar
+        term.focus(); // what xterm did on press
       }
       return;
     }
@@ -280,7 +280,7 @@ function create(id: string): Entry {
   }, true);
   term.attachCustomKeyEventHandler((ev) => {
     if (ev.type !== 'keydown') return true;
-    // Copiar: Ctrl+C con selección o Ctrl+Mayús+C. Ctrl+C sin selección va al terminal (interrumpir).
+    // Copy: Ctrl+C with a selection or Ctrl+Shift+C. Ctrl+C without a selection goes to the terminal (interrupt).
     const c = ctrlCAction(ev, term.hasSelection());
     if (c === 'copy') {
       copyOut(id, term.getSelection(), 'key');
@@ -291,7 +291,7 @@ function create(id: string): Entry {
       if (term.modes.mouseTrackingMode !== 'none' && !shiftHinted) { shiftHinted = true; hooks.onShiftHint?.(id); }
       return false;
     }
-    // Pegar: dejamos que el navegador dispare el evento `paste` (xterm hace bracketed paste).
+    // Paste: we let the browser fire the `paste` event (xterm does bracketed paste).
     if (ev.ctrlKey && !ev.altKey && ev.code === 'KeyV') return false;
     if (hooks.onShortcut(ev, id)) return false;
     return true;
@@ -313,8 +313,8 @@ function create(id: string): Entry {
       }).catch(() => {});
     }
   });
-  // Ctrl+V: el navegador dispara `paste` en el textarea de xterm. Se escucha ANTES (fase de captura en el contenedor):
-  // si no hay texto pero sí imagen, lo gestiona el pegado de imágenes y xterm no ve nada.
+  // Ctrl+V: the browser fires `paste` on xterm's textarea. We listen BEFORE (capture phase on the container):
+  // if there is no text but there is an image, image paste handles it and xterm sees nothing.
   el.addEventListener('paste', (ev) => {
     const cd = ev.clipboardData;
     if (!cd || cd.getData('text/plain')) return;
@@ -324,8 +324,8 @@ function create(id: string): Entry {
       ev.stopPropagation();
     }
   }, true);
-  // Archivos soltados desde el Explorador: se pasan a Rust por WebView2 (solo ahí hay rutas reales) y vuelven como
-  // evento `orchestra-file-drop`. El arrastre interno (tipos application/x-orchestra-*) no se toca.
+  // Files dropped from Explorer: passed to Rust through WebView2 (only there are real paths available) and they come back as
+  // the `orchestra-file-drop` event. Internal drags (application/x-orchestra-* types) are left alone.
   const dropMark = (on: boolean) => { el.style.outline = on ? '2px dashed var(--accent, #6cb2ff)' : ''; el.style.outlineOffset = on ? '-3px' : ''; };
   el.addEventListener('dragover', (ev) => {
     if (!externalFiles(ev)) return;
@@ -347,37 +347,37 @@ function create(id: string): Entry {
   return entry;
 }
 
-/** Crea el xterm del panel si no existe. Devuelve true si es nuevo (hay que lanzarlo). */
+/** Creates the pane's xterm if it doesn't exist. Returns true if it's new (it has to be launched). */
 export function ensure(pane: Pane): boolean {
   if (entries.has(pane.id)) return false;
   create(pane.id);
   return true;
 }
 
-/** Argumentos reales de lanzamiento: en un PowerShell sin argumentos propios se añade el aviso de carpeta del prompt (gitinfo.ts). */
+/** Real launch arguments: in a PowerShell without its own arguments, the prompt's folder report is added (gitinfo.ts). */
 function spawnArgs(pane: Pane): string[] {
   const args = withCwdTracking(pane.spec, hooks.trackFolder?.() ?? false, pane.kind).args;
   return hooks.launchArgs ? hooks.launchArgs(pane, args) : args;
 }
 
-/** Preparativos de lanzamiento (hook `beforeSpawn`): un fallo se ignora, el panel se lanza igual. */
+/** Launch preparations (`beforeSpawn` hook): a failure is ignored, the pane launches anyway. */
 async function prepareSpawn(pane: Pane): Promise<void> {
-  try { await hooks.beforeSpawn?.(pane); } catch { /* el hook avisa por su cuenta */ }
+  try { await hooks.beforeSpawn?.(pane); } catch { /* the hook reports on its own */ }
 }
 
-/** OSC 9;9;<ruta> (PowerShell/ConEmu) y OSC 7 file://… (bash, zsh): la shell dice en qué carpeta está. */
+/** OSC 9;9;<path> (PowerShell/ConEmu) and OSC 7 file://… (bash, zsh): the shell says which folder it is in. */
 function registerCwdOsc(term: Terminal, id: string): void {
   const emit = (p: string | null) => { if (p) hooks.onCwd?.(id, p); return !!p; };
   term.parser.registerOscHandler(9, (data) => emit(parseOsc9(data)));
   term.parser.registerOscHandler(7, (data) => emit(parseOsc7(data)));
 }
 
-/** Entorno real de lanzamiento: se calcula en cada arranque o reinicio, nunca se guarda en el spec. */
+/** Real launch environment: computed on every start or restart, never saved in the spec. */
 function envOf(pane: Pane): Record<string, string> | undefined {
   return hooks.spawnEnv ? hooks.spawnEnv(pane) : pane.spec.env;
 }
 
-/** Lanza el proceso con el tamaño ya ajustado al panel. */
+/** Launches the process with the size already fitted to the pane. */
 export async function launch(pane: Pane): Promise<void> {
   const entry = entries.get(pane.id);
   if (!entry) return;
@@ -398,7 +398,7 @@ export async function launch(pane: Pane): Promise<void> {
   }
 }
 
-/** Oyente de la salida en bruto (lo pone el reenvío de puertos para buscar «Local: http://localhost:5173/»). */
+/** Raw output listener (set by port forwarding to look for "Local: http://localhost:5173/"). */
 let outputTap: ((id: string, b: Uint8Array) => void) | null = null;
 export function setOutputTap(fn: ((id: string, b: Uint8Array) => void) | null): void { outputTap = fn; }
 
@@ -409,7 +409,7 @@ async function attach(entry: Entry): Promise<void> {
     const pal = hooks.mdColors?.(entry.id) ?? null;
     if (pal && !entry.md) {
       entry.md = new MdColorizer();
-      entry.term.options.theme = themeFor(entry); // las ranuras del markdown toman los colores del tema
+      entry.term.options.theme = themeFor(entry); // the markdown slots take the theme colors
     }
     entry.term.write(entry.md ? entry.md.feed(b, pal) : b);
     outputTap?.(entry.id, b);
@@ -417,12 +417,12 @@ async function attach(entry: Entry): Promise<void> {
   if (code !== null && code !== undefined) hooks.onState(entry.id, 'exited', code);
 }
 
-/** Relanza el mismo panel tras terminar su proceso. `banner` = rótulo local en lugar de «── restarted ──» (reconexión automática). */
+/** Relaunches the same pane after its process ends. `banner` = local caption instead of "── restarted ──" (automatic reconnection). */
 export async function restart(pane: Pane, banner?: string): Promise<void> {
   const e = entries.get(pane.id);
   if (!e) { ensure(pane); return launch(pane); }
   e.term.write(`\r\n\x1b[2m${banner ?? '── restarted ──'}\x1b[0m\r\n`);
-  e.md?.reset(); // proceso nuevo: estado SGR desde cero
+  e.md?.reset(); // new process: SGR state from scratch
   hooks.onOutput(pane.id, false);
   await prepareSpawn(pane);
   await be.ptySpawn({
@@ -442,16 +442,16 @@ function acquireWebgl(e: Entry, retry = false): void {
       w.dispose();
       if (e.webgl !== w) return;
       e.webgl = undefined; webglCount--;
-      scheduleWebgl(e); // sin esto el panel se quedaba en el renderizador DOM (mucho más caro) hasta volver a montarlo
+      scheduleWebgl(e); // without this the pane stayed on the DOM renderer (much more expensive) until remounted
     });
     e.term.loadAddon(w);
     e.webgl = w;
     webglCount++;
     e.glRetry = webglOk(e.glRetry, Date.now());
-    if (retry) e.term.refresh(0, e.term.rows - 1); // mount() ya repinta; un reintento no
-  } catch { scheduleWebgl(e); /* de momento, renderizador DOM; se reintenta */ }
+    if (retry) e.term.refresh(0, e.term.rows - 1); // mount() already repaints; a retry doesn't
+  } catch { scheduleWebgl(e); /* DOM renderer for now; it is retried */ }
 }
-/** Contador de reintentos hechos (para medir y para las pruebas por CDP). */
+/** Count of retries done (for measuring and for the CDP tests). */
 let webglRetries = 0;
 function scheduleWebgl(e: Entry): void {
   clearTimeout(e.glTimer);
@@ -459,12 +459,12 @@ function scheduleWebgl(e: Entry): void {
   e.glRetry = r.state;
   e.glTimer = window.setTimeout(() => {
     e.glTimer = undefined;
-    if (!e.mounted || !entries.has(e.id)) return; // al volver a montarse lo pide mount()
+    if (!e.mounted || !entries.has(e.id)) return; // when remounted, mount() asks for it
     webglRetries++;
     acquireWebgl(e, true);
   }, r.delayMs);
 }
-/** Paneles con WebGL / montados / reintentos hechos: lo lee la medida por CDP (`window.__orchWebgl()`). */
+/** Panes with WebGL / mounted / retries done: read by the CDP measurement (`window.__orchWebgl()`). */
 export function webglStats(): { webgl: number; mounted: number; retries: number } {
   let webgl = 0, mounted = 0;
   for (const e of entries.values()) { if (e.webgl) webgl++; if (e.mounted) mounted++; }
@@ -474,7 +474,7 @@ export function webglStats(): { webgl: number; mounted: number; retries: number 
 function releaseWebgl(e: Entry): void {
   clearTimeout(e.glTimer); e.glTimer = undefined;
   if (!e.webgl) return;
-  try { e.webgl.dispose(); } catch { /* ya liberado */ }
+  try { e.webgl.dispose(); } catch { /* already released */ }
   e.webgl = undefined;
   webglCount--;
 }
@@ -491,7 +491,7 @@ export function fitNow(id: string): void {
   }
 }
 
-/** Cuelga el DOM del xterm en el contenedor del panel. */
+/** Hangs the xterm DOM in the pane's container. */
 export function mount(id: string, container: HTMLElement): void {
   const e = entries.get(id);
   if (!e) return;
@@ -524,17 +524,17 @@ export function dispose(id: string): void {
   be.ptyClose(id);
 }
 
-/** ¿Están los xterm con fondo de cristal? */
+/** Are the xterms on a glass background? */
 export function currentGlass(): boolean { return !!opts.glass; }
 
 export function setFontSize(size: number): void {
   applyOptions({ ...opts, fontSize: size });
 }
 
-/** Aplica las opciones a todas las terminales abiertas (y a las que se creen después) y reajusta su tamaño. */
+/** Applies the options to every open terminal (and to the ones created later) and refits their size. */
 export function applyOptions(o: TermOptions): void {
-  const themeChanged = o.theme !== opts.theme; // themeOf() devuelve siempre el mismo objeto por tema
-  const mdChanged = mdOwnKey(o.mdColors) !== mdOwnKey(opts.mdColors); // colores propios del markdown
+  const themeChanged = o.theme !== opts.theme; // themeOf() always returns the same object per theme
+  const mdChanged = mdOwnKey(o.mdColors) !== mdOwnKey(opts.mdColors); // custom markdown colors
   const glassChanged = !!o.glass !== !!opts.glass;
   opts = o;
   for (const e of entries.values()) {
@@ -547,7 +547,7 @@ export function applyOptions(o: TermOptions): void {
     if (t.cursorBlink !== o.cursorBlink) t.cursorBlink = o.cursorBlink;
     if (t.scrollback !== o.scrollback) t.scrollback = o.scrollback;
     if (glassChanged) t.allowTransparency = !!o.glass;
-    // Las ranuras del markdown también (tema o colores propios): xterm repinta lo ya escrito.
+    // The markdown slots too (theme or custom colors): xterm repaints what's already written.
     if (themeChanged || glassChanged || (mdChanged && e.md)) t.theme = themeFor(e, o.theme, o.mdColors, !!o.glass);
     fitNow(e.id);
   }
@@ -564,9 +564,9 @@ export function paste(id: string, text: string): void { entries.get(id)?.term.pa
 export function selection(id: string): string { return entries.get(id)?.term.getSelection() ?? ''; }
 
 /**
- * Escribe una línea propia de Orchestra (verde tenue) en el terminal, solo en pantalla: NUNCA llega al PTY.
- * Si el cursor está a media línea (el prompt remoto ya pintado), la línea va ENCIMA y el prompt se vuelve a pintar
- * debajo (sin sus colores) con el cursor donde estaba: así no queda un prompt partido.
+ * Writes an Orchestra line of its own (dim green) to the terminal, on screen only: it NEVER reaches the PTY.
+ * If the cursor is mid-line (the remote prompt already drawn), the line goes ABOVE and the prompt is redrawn
+ * below (without its colors) with the cursor where it was: so no split prompt is left.
  */
 export function noteAbove(id: string, text: string): void {
   const e = entries.get(id);
