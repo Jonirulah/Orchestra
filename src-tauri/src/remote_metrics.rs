@@ -1,14 +1,14 @@
-//! Métricas del SERVIDOR para la barra de estado de los paneles SSH (a la MobaXterm).
+//! SERVER metrics for the status bar of SSH panes (MobaXterm style).
 //!
-//! Una conexión `ssh` pequeña, separada y sin terminal por DESTINO (usuario@host:puerto + salto), compartida por todos
-//! los paneles de ese host (recuento de referencias). Vive mientras exista algún panel SSH vivo de ese host (lo cuenta
-//! el frontend con `rmetrics_start`/`rmetrics_stop`), se para ~10 s después del último y al salir de la app.
-//! Con la ventana oculta más de 60 s el enlace se suelta y se retoma al volver.
+//! A small, separate `ssh` connection without a terminal per TARGET (user@host:port + jump), shared by all
+//! the panes of that host (reference counted). It lives while there is any live SSH pane of that host (the
+//! frontend counts them with `rmetrics_start`/`rmetrics_stop`), stops ~10 s after the last one and on app exit.
+//! With the window hidden for more than 60 s the link is released and resumed on return.
 //!
-//! Seguridad (ver docs/SECURITY.md): el comando remoto es una constante (`sh -s`; el guion viaja por stdin y solo
-//! cambia un entero validado); los argumentos son un ARRAY (sin shell) y se validan; la huella NUNCA se acepta sola
-//! (`StrictHostKeyChecking=yes`); el secreto nunca va en argumentos ni en el entorno (solo el NOMBRE de la bóveda);
-//! lo que llega del servidor son DATOS: se analizan con un formato estricto y nunca se ejecutan ni se pintan como HTML.
+//! Security (see docs/SECURITY.md): the remote command is a constant (`sh -s`; the script travels over stdin and only
+//! a validated integer changes); arguments are an ARRAY (no shell) and are validated; the fingerprint is NEVER accepted
+//! on its own (`StrictHostKeyChecking=yes`); the secret never goes in arguments or the environment (only the vault NAME);
+//! what comes from the server is DATA: parsed with a strict format and never executed or rendered as HTML.
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -22,9 +22,9 @@ use std::time::{Duration, Instant};
 use crate::history::{now_secs, Point, Ring};
 use crate::metrics::rate_per_sec;
 
-/// Tope de una línea del servidor (bytes): más larga se descarta.
+/// Cap on a server line (bytes): longer ones are discarded.
 pub const MAX_LINE: usize = 4096;
-/// Como mucho una línea cada 500 ms se procesa.
+/// At most one line every 500 ms is processed.
 pub const MIN_GAP: Duration = Duration::from_millis(500);
 pub const INTERVAL_MIN: u64 = 2;
 pub const INTERVAL_MAX: u64 = 10;
@@ -36,7 +36,7 @@ pub fn clamp_interval(v: u64) -> u64 {
     v.clamp(INTERVAL_MIN, INTERVAL_MAX)
 }
 
-// ---------- destino ----------
+// ---------- target ----------
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -47,7 +47,7 @@ pub struct Dest {
     pub identity: Option<String>,
     pub identities_only: bool,
     pub jump: Option<String>,
-    /// NOMBRE de la entrada de la bóveda (nunca el secreto).
+    /// NAME of the vault entry (never the secret).
     pub secret_key: Option<String>,
 }
 
@@ -56,7 +56,7 @@ fn word_ok(s: &str, max: usize, extra: &[char]) -> bool {
 }
 
 impl Dest {
-    /// Rechaza lo que no sea un destino normal: nada que empiece por `-` (ssh lo leería como opción), sin espacios ni caracteres de control.
+    /// Rejects anything that isn't a normal target: nothing starting with `-` (ssh would read it as an option), no spaces or control characters.
     pub fn validate(&self) -> Result<(), String> {
         if !word_ok(&self.host, 255, &[':', '%']) {
             return Err("invalid host".into());
@@ -87,23 +87,23 @@ impl Dest {
         Ok(())
     }
 
-    /// Identidad del monitor: un solo enlace por destino (el secreto no cuenta: es el mismo servidor).
+    /// Monitor identity: a single link per target (the secret doesn't count: it's the same server).
     pub fn key(&self) -> String {
         format!("{}@{}:{}|{}", self.user.as_deref().unwrap_or(""), self.host, self.port, self.jump.as_deref().unwrap_or(""))
     }
 }
 
-/// Argumentos de `ssh` (array, sin shell). El destino va tras `--`. `BatchMode=yes` solo si NO hay secreto guardado.
-/// `StrictHostKeyChecking` es siempre `yes`: la huella no se acepta sola.
+/// `ssh` arguments (array, no shell). The target goes after `--`. `BatchMode=yes` only if there is NO stored secret.
+/// `StrictHostKeyChecking` is always `yes`: the fingerprint is not accepted on its own.
 pub fn build_args(d: &Dest) -> Vec<String> {
     let mut a = base_args(d);
-    // Comando remoto constante: el guion llega por stdin.
+    // Constant remote command: the script arrives over stdin.
     a.push("sh".into());
     a.push("-s".into());
     a
 }
 
-/// Todo lo de `build_args` salvo el comando remoto (lo añade quien llama: `sh -s` aquí, el comando del agente en `mcp`).
+/// Everything from `build_args` except the remote command (the caller adds it: `sh -s` here, the agent's command in `mcp`).
 pub fn base_args(d: &Dest) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let mut o = |k: &str| {
@@ -146,7 +146,7 @@ pub fn base_args(d: &Dest) -> Vec<String> {
     a
 }
 
-/// Entorno extra del hijo: solo el askpass de la bóveda (con el NOMBRE del secreto), nunca el secreto.
+/// Extra child environment: only the vault askpass (with the secret's NAME), never the secret.
 pub fn build_env(d: &Dest) -> Vec<(String, String)> {
     match &d.secret_key {
         Some(k) => crate::vault::askpass_env(k),
@@ -154,7 +154,7 @@ pub fn build_env(d: &Dest) -> Vec<(String, String)> {
     }
 }
 
-/// Guion POSIX que se envía por stdin a `sh -s`: una línea `clave=valor;…;end=1` por tick. Constante salvo el entero.
+/// POSIX script sent over stdin to `sh -s`: one `key=value;…;end=1` line per tick. Constant except for the integer.
 pub fn remote_script(interval: u64) -> String {
     let n = clamp_interval(interval);
     format!(
@@ -177,9 +177,9 @@ done
     )
 }
 
-// ---------- análisis (puro) ----------
+// ---------- parsing (pure) ----------
 
-/// Contadores tal como salen del servidor.
+/// Counters as they come from the server.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Raw {
     pub cpu: [u64; 8],
@@ -200,7 +200,7 @@ pub struct Raw {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Sample {
-    /// `false` en la primera línea de una conexión: sin referencia para CPU y tasas.
+    /// `false` on the first line of a connection: no reference for CPU and rates.
     pub ready: bool,
     pub cpu: f64,
     pub ram_used: u64,
@@ -224,8 +224,8 @@ fn num(v: &str) -> Option<u64> {
     v.parse().ok()
 }
 
-/// Una línea del servidor -> contadores. Estricto: toda clave presente una sola vez, números sin signo, `end=1` al final
-/// (una línea cortada a medias no se acepta) y como mucho 4 KB. Cualquier otra cosa: `None`.
+/// A server line -> counters. Strict: every key present exactly once, unsigned numbers, `end=1` at the end
+/// (a line cut in half isn't accepted) and at most 4 KB. Anything else: `None`.
 pub fn parse_line(line: &str) -> Option<Raw> {
     let line = line.trim_end_matches(['\r', '\n']);
     if line.len() > MAX_LINE || !line.ends_with(";end=1") {
@@ -270,14 +270,14 @@ pub fn parse_line(line: &str) -> Option<Raw> {
     })
 }
 
-/// (ocupado, total) de /proc/stat: ocupado = user+nice+system+irq+softirq; inactivo = idle+iowait+steal.
+/// (busy, total) from /proc/stat: busy = user+nice+system+irq+softirq; idle = idle+iowait+steal.
 fn busy_total(c: &[u64; 8]) -> (u64, u64) {
     let busy = c[0].saturating_add(c[1]).saturating_add(c[2]).saturating_add(c[5]).saturating_add(c[6]);
     let idle = c[3].saturating_add(c[4]).saturating_add(c[7]);
     (busy, busy.saturating_add(idle))
 }
 
-/// CPU % entre dos lecturas. Contadores que bajan o sin avance: 0.
+/// CPU % between two readings. Counters that go down or don't advance: 0.
 pub fn cpu_pct(prev: &[u64; 8], cur: &[u64; 8]) -> f64 {
     let (pb, pt) = busy_total(prev);
     let (cb, ct) = busy_total(cur);
@@ -287,7 +287,7 @@ pub fn cpu_pct(prev: &[u64; 8], cur: &[u64; 8]) -> f64 {
     ((cb - pb) as f64 / (ct - pt) as f64 * 100.0).clamp(0.0, 100.0)
 }
 
-/// Muestra a partir de la lectura actual y la anterior. `elapsed` = tiempo REAL (marcas locales de recepción) entre ambas.
+/// Sample from the current and previous reading. `elapsed` = REAL time (local receive timestamps) between them.
 pub fn compute(prev: Option<&Raw>, cur: &Raw, elapsed: f64) -> Sample {
     let ram_total = cur.mem_total_kb.saturating_mul(1024);
     let swap_total = cur.swap_total_kb.saturating_mul(1024);
@@ -316,8 +316,8 @@ pub fn compute(prev: Option<&Raw>, cur: &Raw, elapsed: f64) -> Sample {
     s
 }
 
-/// Punto del histórico a partir de una muestra del servidor. El guion siempre manda los contadores de disco
-/// (0 si no hay discos reconocibles); sin swap configurada, la swap va como `None` para que la gráfica la omita.
+/// History point from a server sample. The script always sends the disk counters
+/// (0 if there are no recognizable disks); with no swap configured, swap goes as `None` so the chart omits it.
 pub fn point_of(s: &Sample, t: u64) -> Point {
     Point {
         t,
@@ -333,7 +333,7 @@ pub fn point_of(s: &Sample, t: u64) -> Point {
     }
 }
 
-/// Máximo una línea cada `MIN_GAP`.
+/// At most one line every `MIN_GAP`.
 #[derive(Default)]
 pub struct Throttle {
     last: Option<Instant>,
@@ -357,7 +357,7 @@ pub enum Line {
     Eof,
 }
 
-/// Lee una línea con tope de memoria: una línea más larga que `cap` se consume entera y se descarta. Una línea sin `\n` al EOF se descarta.
+/// Reads a line with a memory cap: a line longer than `cap` is consumed whole and discarded. A line without `\n` at EOF is discarded.
 pub fn read_line_capped<R: BufRead>(r: &mut R, cap: usize) -> std::io::Result<Line> {
     let mut acc: Vec<u8> = Vec::new();
     let mut over = false;
@@ -385,7 +385,7 @@ pub fn read_line_capped<R: BufRead>(r: &mut R, cap: usize) -> std::io::Result<Li
     }
 }
 
-// ---------- fallos ----------
+// ---------- failures ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -410,7 +410,7 @@ impl Kind {
     }
 }
 
-/// Qué falló, mirando lo que ssh dijo por stderr y su código de salida. Solo los fallos de red se reintentan.
+/// What failed, looking at what ssh said on stderr and its exit code. Only network failures are retried.
 pub fn classify(stderr: &str, code: Option<i32>, unsupported: bool) -> (Kind, String) {
     let e = stderr.to_ascii_lowercase();
     if unsupported {
@@ -434,9 +434,9 @@ pub fn classify(stderr: &str, code: Option<i32>, unsupported: bool) -> (Kind, St
     (Kind::Other, first)
 }
 
-// ---------- hijo ----------
+// ---------- child ----------
 
-/// Dueño del proceso `ssh`: lo mata al soltarse (nada de ssh huérfanos).
+/// Owner of the `ssh` process: kills it when dropped (no orphan ssh).
 #[derive(Default)]
 pub struct ChildGuard {
     child: Mutex<Option<Child>>,
@@ -450,14 +450,14 @@ impl ChildGuard {
             let _ = c.kill();
         }
     }
-    /// ¿Ha terminado (o no hay hijo)?
+    /// Has it finished (or is there no child)?
     pub fn exited(&self) -> bool {
         match self.child.lock().as_mut() {
             Some(c) => matches!(c.try_wait(), Ok(Some(_))),
             None => true,
         }
     }
-    /// Espera hasta 2 s a que termine; si no, lo mata. Devuelve el código.
+    /// Waits up to 2 s for it to finish; otherwise kills it. Returns the code.
     fn finish(&self) -> Option<i32> {
         let end = Instant::now() + Duration::from_secs(2);
         loop {
@@ -492,7 +492,7 @@ impl Drop for ChildGuard {
     }
 }
 
-/// Cómo se lanza el hijo. El real es `ssh`; las pruebas ponen un sustituto.
+/// How the child is launched. The real one is `ssh`; tests plug in a substitute.
 pub trait Launcher: Send + Sync {
     fn spawn(&self, d: &Dest) -> std::io::Result<Child>;
 }
@@ -534,20 +534,20 @@ struct Snap {
 struct Shared {
     stop: AtomicBool,
     suspend: AtomicBool,
-    /// Reconectar ya (cambió el intervalo / reintento pedido).
+    /// Reconnect now (the interval changed / retry requested).
     restart: AtomicBool,
     interval: AtomicU64,
     guard: ChildGuard,
     snap: Mutex<Snap>,
     spawns: AtomicU64,
-    /// Última hora de muestras válidas del servidor (panel de gráficas). Muere con el monitor.
+    /// Last hour of valid server samples (charts panel). Dies with the monitor.
     hist: Mutex<Ring>,
 }
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    /// `none` (clave desconocida) | `connecting` | `ok` | `unavailable` | `stale`.
+    /// `none` (unknown key) | `connecting` | `ok` | `unavailable` | `stale`.
     pub state: String,
     pub reason: Option<String>,
     /// `hostkey` | `auth` | `unsupported` | `network` | `other` (solo con `unavailable`).
@@ -583,7 +583,7 @@ fn supervise(sh: Arc<Shared>, launcher: Arc<dyn Launcher>, dest: Dest) {
             Ok(c) => c,
             Err(e) => {
                 set_snap(&sh, St::Unavailable, Some(Kind::Other), Some(format!("could not run ssh: {e}")));
-                // Fallo definitivo: se espera a que lo paren o pidan reintento.
+                // Permanent failure: wait until it's stopped or a retry is requested.
                 while !sh.stop.load(Ordering::Relaxed) {
                     if sh.restart.swap(false, Ordering::Relaxed) {
                         continue 'outer;
@@ -601,7 +601,7 @@ fn supervise(sh: Arc<Shared>, launcher: Arc<dyn Launcher>, dest: Dest) {
         if sh.stop.load(Ordering::Relaxed) || sh.suspend.load(Ordering::Relaxed) {
             sh.guard.kill();
         }
-        // El guion por stdin; el pipe se queda abierto mientras viva el hijo.
+        // The script over stdin; the pipe stays open while the child lives.
         let mut stdin = stdin;
         if let Some(si) = stdin.as_mut() {
             let _ = si.write_all(remote_script(interval).as_bytes());
@@ -671,7 +671,7 @@ fn supervise(sh: Arc<Shared>, launcher: Arc<dyn Launcher>, dest: Dest) {
         if sh.suspend.load(Ordering::Relaxed) || sh.restart.load(Ordering::Relaxed) {
             continue;
         }
-        std::thread::sleep(Duration::from_millis(50)); // deja que el hilo de stderr vacíe lo último
+        std::thread::sleep(Duration::from_millis(50)); // let the stderr thread drain the last bit
         let (kind, reason) = classify(&err_buf.lock(), code, unsupported);
         let _ = got_sample;
         set_snap(&sh, St::Unavailable, Some(kind), Some(reason));
@@ -706,9 +706,9 @@ struct Mon {
 
 #[derive(Clone, Copy)]
 pub struct Cfg {
-    /// Gracia tras el último panel antes de parar el monitor.
+    /// Grace period after the last pane before stopping the monitor.
     pub grace: Duration,
-    /// Ventana oculta más de esto: se sueltan los enlaces.
+    /// Window hidden longer than this: the links are released.
     pub hidden_drop: Duration,
 }
 impl Default for Cfg {
@@ -735,8 +735,8 @@ impl Manager {
         Arc::new(Manager { inner: Mutex::new(Inner::default()), launcher, cfg })
     }
 
-    /// Un panel SSH vivo más de este destino. Crea el monitor si no existe (un solo hijo por destino); si estaba
-    /// en su gracia de parada, la cancela. Devuelve la clave.
+    /// One more live SSH pane for this target. Creates the monitor if it doesn't exist (a single child per target); if it was
+    /// in its stop grace period, cancels it. Returns the key.
     pub fn start(&self, d: Dest, interval: u64) -> Result<String, String> {
         d.validate()?;
         let interval = clamp_interval(interval);
@@ -750,7 +750,7 @@ impl Manager {
                 m.shared.restart.store(true, Ordering::Relaxed);
                 m.shared.guard.kill();
             } else if m.refs == 1 && m.shared.snap.lock().st == St::Unavailable {
-                // Panel nuevo tras una caída definitiva: un intento más.
+                // New pane after a permanent failure: one more attempt.
                 m.shared.restart.store(true, Ordering::Relaxed);
             }
             return Ok(key);
@@ -771,7 +771,7 @@ impl Manager {
         Ok(key)
     }
 
-    /// Un panel menos. Con 0, el monitor se para tras la gracia (`reap`).
+    /// One pane fewer. At 0, the monitor stops after the grace period (`reap`).
     pub fn stop(&self, key: &str) {
         let mut g = self.inner.lock();
         if let Some(m) = g.mons.get_mut(key) {
@@ -806,14 +806,14 @@ impl Manager {
         }
     }
 
-    /// Histórico de la última hora de este destino; vacío si no hay monitor (clave desconocida o ya parado).
+    /// Last-hour history of this target; empty if there's no monitor (unknown key or already stopped).
     pub fn history(&self, key: &str) -> Vec<Point> {
         let Some(sh) = self.guard_of(key) else { return Vec::new() };
         let pts = sh.hist.lock().snapshot(now_secs());
         pts
     }
 
-    /// Ventana oculta/visible. Oculta más de `hidden_drop`: se sueltan los enlaces; al volver se retoman.
+    /// Window hidden/visible. Hidden longer than `hidden_drop`: the links are released; on return they're resumed.
     pub fn set_hidden(&self, hidden: bool) {
         let mut g = self.inner.lock();
         if hidden {
@@ -829,7 +829,7 @@ impl Manager {
         }
     }
 
-    /// Tareas periódicas: gracia vencida -> parar y quitar; ventana oculta mucho tiempo -> soltar enlaces.
+    /// Periodic tasks: grace expired -> stop and remove; window hidden for long -> release links.
     pub fn reap(&self, now: Instant) {
         let mut g = self.inner.lock();
         let due: Vec<String> = g.mons.iter().filter(|(_, m)| m.refs == 0 && m.stop_at.map(|t| now >= t).unwrap_or(false)).map(|(k, _)| k.clone()).collect();
@@ -850,7 +850,7 @@ impl Manager {
         }
     }
 
-    /// Al salir de la app: todo fuera.
+    /// On app exit: everything goes.
     pub fn shutdown(&self) {
         let mut g = self.inner.lock();
         for (_, m) in g.mons.drain() {
@@ -859,7 +859,7 @@ impl Manager {
         }
     }
 
-    /// Para pruebas: cuántos monitores hay y cuántos hijos se han lanzado en total.
+    /// For tests: how many monitors there are and how many children have been launched in total.
     pub fn counts(&self) -> (usize, u64) {
         let g = self.inner.lock();
         (g.mons.len(), g.mons.values().map(|m| m.shared.spawns.load(Ordering::Relaxed)).sum())
@@ -874,7 +874,7 @@ impl Manager {
     }
 }
 
-/// Hilo que llama a `reap` cada 500 ms mientras el gestor exista.
+/// Thread that calls `reap` every 500 ms while the manager exists.
 pub fn spawn_reaper(m: &Arc<Manager>) {
     let w: Weak<Manager> = Arc::downgrade(m);
     std::thread::spawn(move || loop {
@@ -886,7 +886,7 @@ pub fn spawn_reaper(m: &Arc<Manager>) {
     });
 }
 
-// ---------- comandos ----------
+// ---------- commands ----------
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -921,7 +921,7 @@ pub fn rmetrics_hidden(m: tauri::State<'_, Arc<Manager>>, hidden: bool) {
     m.set_hidden(hidden)
 }
 
-// ---------- pruebas ----------
+// ---------- tests ----------
 
 #[cfg(test)]
 mod tests {
@@ -936,10 +936,10 @@ mod tests {
         format!("cpu={cpu};mt=16000000;ma=4000000;st=2000000;sf=1500000;ni={ni};no=1000;dr={dr};dw=200;up={up};la=0.52;nc=8;h=web-01;end=1\n")
     }
 
-    // ---- análisis ----
+    // ---- parsing ----
 
     #[test]
-    fn parsea_una_linea_real() {
+    fn parses_a_real_line() {
         let r = parse_line(&line("1000,10,500,8000,100,0,50,0", 123456, 5000, 90061)).unwrap();
         assert_eq!(r.cpu, [1000, 10, 500, 8000, 100, 0, 50, 0]);
         assert_eq!(r.mem_total_kb, 16000000);
@@ -949,35 +949,35 @@ mod tests {
     }
 
     #[test]
-    fn linea_parcial_o_basura_se_ignora() {
+    fn partial_line_or_garbage_is_ignored() {
         let full = line("1,2,3,4,5,6,7,8", 1, 1, 1);
-        // cortada a medias (sin end=1)
+        // cut in half (no end=1)
         assert!(parse_line(&full[..full.len() - 10]).is_none());
-        // cortada dentro del último dato (todas las claves presentes pero sin `end=1`): tampoco
+        // cut inside the last value (all keys present but no `end=1`): rejected too
         assert!(parse_line(&full.replace("web-01;end=1
 ", "web-0")).is_none());
         assert!(parse_line("").is_none());
-        assert!(parse_line("hola;mundo;end=1").is_none());
+        assert!(parse_line("hello;world;end=1").is_none());
         assert!(parse_line("unsupported").is_none());
-        // número negativo / no numérico / clave repetida / falta una clave
+        // negative number / non-numeric / repeated key / missing key
         assert!(parse_line(&full.replace("ni=1", "ni=-1")).is_none());
         assert!(parse_line(&full.replace("mt=16000000", "mt=abc")).is_none());
         assert!(parse_line(&full.replace("la=0.52", "la=0.52;la=0.6")).is_none());
         assert!(parse_line(&full.replace("nc=8;", "")).is_none());
-        // cpu con menos campos
+        // cpu with fewer fields
         assert!(parse_line(&line("1,2,3", 1, 1, 1)).is_none());
     }
 
     #[test]
-    fn el_nombre_del_host_se_limpia_y_no_es_html() {
+    fn the_host_name_is_cleaned_and_is_not_html() {
         let l = line("1,2,3,4,5,6,7,8", 1, 1, 1).replace("h=web-01", "h=<img src=x onerror=1>");
         let r = parse_line(&l).unwrap();
         assert!(!r.host.contains('<') && !r.host.contains('>') && !r.host.contains(' '));
     }
 
     #[test]
-    fn salida_real_de_un_linux_wsl_ubuntu_dash() {
-        // Capturada ejecutando remote_script(2) con `sh -s` (dash) en WSL2 Ubuntu.
+    fn real_output_from_a_linux_wsl_ubuntu_dash() {
+        // Captured by running remote_script(2) with `sh -s` (dash) on WSL2 Ubuntu.
         let a = parse_line("cpu=158,0,390,19136,8820,0,105,0;mt=22545028;ma=21823664;st=16777216;sf=16777216;ni=11560;no=7741;dr=696262;dw=9336;up=24;la=1.61;nc=12;h=DESKTOP-8J3DGI9;end=1
 ").unwrap();
         let b = parse_line("cpu=170,0,398,20802,9536,0,107,0;mt=22545028;ma=21786672;st=16777216;sf=16777216;ni=12520;no=8701;dr=714382;dw=9488;up=26;la=1.96;nc=12;h=DESKTOP-8J3DGI9;end=1
@@ -990,7 +990,7 @@ mod tests {
     }
 
     #[test]
-    fn linea_demasiado_larga_se_descarta() {
+    fn too_long_line_is_discarded() {
         let long = format!("{}{}", "a".repeat(MAX_LINE + 10), ";end=1");
         assert!(parse_line(&long).is_none());
         let mut c = Cursor::new(format!("{}\nok\n", "x".repeat(10_000)).into_bytes());
@@ -1000,53 +1000,53 @@ mod tests {
     }
 
     #[test]
-    fn linea_sin_salto_al_eof_no_cuenta() {
+    fn line_without_newline_at_eof_does_not_count() {
         let mut c = Cursor::new(b"cpu=1;end=1".to_vec());
         assert_eq!(read_line_capped(&mut c, MAX_LINE).unwrap(), Line::Eof);
     }
 
     #[test]
-    fn tasas_con_tiempo_real() {
+    fn rates_use_real_time() {
         let a = parse_line(&line("1000,0,1000,8000,0,0,0,0", 1_000_000, 1000, 100)).unwrap();
         let b = parse_line(&line("1500,0,1500,8500,0,0,0,0", 3_000_000, 3000, 102)).unwrap();
-        // 2 s reales
+        // 2 real seconds
         let s = compute(Some(&a), &b, 2.0);
         assert!(s.ready);
         assert_eq!(s.net_in, 1_000_000.0);
         assert_eq!(s.disk_read, 2000.0 * 512.0 / 2.0);
-        // 4 s reales: las tasas se reparten por el tiempo REAL
+        // 4 real seconds: rates are spread over the REAL time
         let s4 = compute(Some(&a), &b, 4.0);
         assert_eq!(s4.net_in, 500_000.0);
-        // CPU: ocupado +1000 de +1500 totales
+        // CPU: busy +1000 out of +1500 total
         assert!((s.cpu - 100.0 * 1000.0 / 1500.0).abs() < 1e-9);
         assert_eq!(s.ram_used, (16000000 - 4000000) * 1024);
         assert_eq!(s.swap_used, 500000 * 1024);
     }
 
     #[test]
-    fn primera_linea_sin_tasas_y_contadores_que_bajan_a_cero() {
+    fn first_line_has_no_rates_and_counters_that_go_down_give_zero() {
         let a = parse_line(&line("1000,0,1000,8000,0,0,0,0", 5_000_000, 9000, 100)).unwrap();
         let s0 = compute(None, &a, 0.0);
         assert!(!s0.ready);
         assert_eq!((s0.cpu, s0.net_in, s0.disk_read), (0.0, 0.0, 0.0));
-        let reset = parse_line(&line("10,0,10,80,0,0,0,0", 100, 10, 5)).unwrap(); // reinicio: todo baja
+        let reset = parse_line(&line("10,0,10,80,0,0,0,0", 100, 10, 5)).unwrap(); // reboot: everything goes down
         let s = compute(Some(&a), &reset, 2.0);
         assert!(s.ready);
         assert_eq!((s.cpu, s.net_in, s.net_out, s.disk_read), (0.0, 0.0, 0.0, 0.0));
-        // tiempo no positivo: sin tasas
+        // non-positive time: no rates
         assert!(!compute(Some(&a), &a, 0.0).ready);
     }
 
     #[test]
-    fn cpu_cuenta_steal_e_iowait_como_inactivo() {
+    fn cpu_counts_steal_and_iowait_as_idle() {
         let p = [0u64; 8];
-        // user=100, idle=0, iowait=100, steal=100 -> ocupado 100 de 300
+        // user=100, idle=0, iowait=100, steal=100 -> busy 100 out of 300
         let c = [100, 0, 0, 0, 100, 0, 0, 100];
         assert!((cpu_pct(&p, &c) - 100.0 / 3.0).abs() < 1e-9);
     }
 
     #[test]
-    fn maximo_una_linea_cada_500ms() {
+    fn at_most_one_line_every_500ms() {
         let mut t = Throttle::default();
         let t0 = Instant::now();
         assert!(t.accept(t0));
@@ -1056,7 +1056,7 @@ mod tests {
     }
 
     #[test]
-    fn clasifica_fallos() {
+    fn classifies_failures() {
         assert_eq!(classify("Host key verification failed.", Some(255), false).0, Kind::HostKey);
         assert_eq!(classify("root@h: Permission denied (publickey,password).", Some(255), false).0, Kind::Auth);
         assert_eq!(classify("", Some(0), true).0, Kind::Unsupported);
@@ -1069,10 +1069,10 @@ mod tests {
         }
     }
 
-    // ---- constructor de argumentos ----
+    // ---- argument builder ----
 
     #[test]
-    fn la_huella_nunca_se_acepta_sola() {
+    fn the_fingerprint_is_never_accepted_on_its_own() {
         for d in [dest(), Dest { secret_key: Some("host:abc:password".into()), ..dest() }, Dest { jump: Some("bastion".into()), ..dest() }] {
             let a = build_args(&d);
             let joined = a.join(" ").to_ascii_lowercase();
@@ -1084,15 +1084,15 @@ mod tests {
     }
 
     #[test]
-    fn args_array_sin_shell_y_comando_constante() {
+    fn args_array_without_shell_and_constant_command() {
         let a = build_args(&Dest { identity: Some("C:\\Users\\a b\\.ssh\\id".into()), identities_only: true, jump: Some("j@bastion:22".into()), ..dest() });
-        // el destino va tras `--` y lo último es el comando constante
+        // the target goes after `--` and the last item is the constant command
         let dd = a.iter().position(|x| x == "--").unwrap();
         assert_eq!(a[dd + 1], "root@db.example.com");
         assert_eq!(&a[dd + 2..], ["sh", "-s"]);
         assert_eq!(a[0], "-T");
         assert!(!a.iter().any(|x| x == "-N"));
-        // una ruta con espacios viaja como UN argumento
+        // a path with spaces travels as ONE argument
         assert!(a.iter().any(|x| x == "C:\\Users\\a b\\.ssh\\id"));
         assert!(a.windows(2).any(|w| w[0] == "-J" && w[1] == "j@bastion:22"));
         assert!(a.windows(2).any(|w| w[0] == "-p" && w[1] == "2222"));
@@ -1103,33 +1103,33 @@ mod tests {
     }
 
     #[test]
-    fn batchmode_solo_sin_secreto_y_el_secreto_no_va_en_args_ni_en_entorno() {
-        let sin = build_args(&dest());
-        assert!(sin.contains(&"BatchMode=yes".to_string()) && !sin.contains(&"BatchMode=no".to_string()));
-        let con_d = Dest { secret_key: Some("host:h1:password".into()), ..dest() };
-        let con = build_args(&con_d);
-        assert!(con.contains(&"BatchMode=no".to_string()) && !con.contains(&"BatchMode=yes".to_string()));
-        assert!(con.contains(&"NumberOfPasswordPrompts=1".to_string()));
-        // El «secreto» real vive en la bóveda: aquí solo existe su nombre. Un valor centinela no puede aparecer.
-        let env = build_env(&con_d);
+    fn batchmode_only_without_secret_and_the_secret_is_not_in_args_or_env() {
+        let no_secret = build_args(&dest());
+        assert!(no_secret.contains(&"BatchMode=yes".to_string()) && !no_secret.contains(&"BatchMode=no".to_string()));
+        let secret_dest = Dest { secret_key: Some("host:h1:password".into()), ..dest() };
+        let with_secret = build_args(&secret_dest);
+        assert!(with_secret.contains(&"BatchMode=no".to_string()) && !with_secret.contains(&"BatchMode=yes".to_string()));
+        assert!(with_secret.contains(&"NumberOfPasswordPrompts=1".to_string()));
+        // The real «secret» lives in the vault: here only its name exists. A sentinel value cannot show up.
+        let env = build_env(&secret_dest);
         assert!(env.iter().any(|(k, v)| k == "SSH_ASKPASS_REQUIRE" && v == "force"));
         assert!(env.iter().any(|(k, v)| k == "ORCHESTRA_ASKPASS_KEY" && v == "host:h1:password"));
         for (_, v) in &env {
             assert!(!v.contains("hunter2"));
         }
-        // Solo el askpass y el NOMBRE de la entrada: nada más viaja por el entorno.
+        // Only the askpass and the entry NAME: nothing else travels through the environment.
         let exe = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
         for (k, v) in &env {
-            assert!(matches!(k.as_str(), "SSH_ASKPASS" | "SSH_ASKPASS_REQUIRE" | "ORCHESTRA_ASKPASS_MODE" | "ORCHESTRA_ASKPASS_KEY") || k.starts_with("ORCHESTRA_"), "variable inesperada {k}");
-            assert!(*v == exe || v == "force" || v == "1" || v == "host:h1:password", "valor inesperado en {k}");
+            assert!(matches!(k.as_str(), "SSH_ASKPASS" | "SSH_ASKPASS_REQUIRE" | "ORCHESTRA_ASKPASS_MODE" | "ORCHESTRA_ASKPASS_KEY") || k.starts_with("ORCHESTRA_"), "unexpected variable {k}");
+            assert!(*v == exe || v == "force" || v == "1" || v == "host:h1:password", "unexpected value in {k}");
         }
         assert!(build_env(&dest()).is_empty());
-        let all = format!("{con:?}{env:?}");
+        let all = format!("{with_secret:?}{env:?}");
         assert!(!all.contains("hunter2"));
     }
 
     #[test]
-    fn destinos_peligrosos_se_rechazan() {
+    fn dangerous_targets_are_rejected() {
         let ok = |d: Dest| d.validate().is_ok();
         assert!(ok(dest()));
         assert!(!ok(Dest { host: "-oProxyCommand=calc".into(), ..dest() }));
@@ -1153,39 +1153,39 @@ mod tests {
     }
 
     #[test]
-    fn guion_constante_con_entero_validado() {
+    fn constant_script_with_validated_integer() {
         let s = remote_script(3);
         assert!(s.contains("sleep 3 "));
         assert!(remote_script(0).contains("sleep 2 "));
         assert!(remote_script(999).contains("sleep 10 "));
         assert!(s.contains("echo unsupported"));
-        // Nada del guion depende de datos del usuario: dos llamadas iguales son idénticas.
+        // Nothing in the script depends on user data: two identical calls are identical.
         assert_eq!(remote_script(5), remote_script(5));
     }
 
-    // ---- el guion de verdad, en un sh local (Linux/WSL: ver pruebas ignoradas) ----
+    // ---- the real script, in a local sh (Linux/WSL: see ignored tests) ----
 
     #[cfg(unix)]
     #[test]
-    fn el_guion_corre_en_un_linux_y_se_parsea() {
+    fn the_script_runs_on_linux_and_parses() {
         use std::process::Command;
         let mut c = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
         let _ = c.wait();
-        // Un solo tick: se corta el bucle con timeout.
+        // A single tick: the loop is cut with timeout.
         let script = remote_script(2);
         let mut child = Command::new("sh").arg("-s").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
         let mut rd = std::io::BufReader::new(child.stdout.take().unwrap());
-        let Line::Ok(l) = read_line_capped(&mut rd, MAX_LINE).unwrap() else { panic!("sin línea") };
+        let Line::Ok(l) = read_line_capped(&mut rd, MAX_LINE).unwrap() else { panic!("no line") };
         let _ = child.kill();
         let _ = child.wait();
-        let r = parse_line(&l).unwrap_or_else(|| panic!("no parsea: {l}"));
+        let r = parse_line(&l).unwrap_or_else(|| panic!("doesn't parse: {l}"));
         assert!(r.mem_total_kb > 0);
     }
 
-    // ---- gestor con un sustituto de ssh ----
+    // ---- manager with an ssh substitute ----
 
-    /// Sustituto: un proceso largo que escribe una línea válida cada 0,6 s. Cuenta los lanzamientos.
+    /// Substitute: a long process that writes a valid line every 0.6 s. Counts the launches.
     struct Fake {
         n: std::sync::atomic::AtomicUsize,
     }
@@ -1229,34 +1229,34 @@ mod tests {
     }
 
     #[test]
-    fn varios_paneles_del_mismo_host_un_solo_proceso_y_el_ultimo_lo_para() {
+    fn several_panes_of_the_same_host_one_process_and_the_last_stops_it() {
         let (m, f) = mgr(200);
         let k1 = m.start(dest(), 3).unwrap();
         let k2 = m.start(dest(), 3).unwrap();
         let k3 = m.start(dest(), 3).unwrap();
         assert_eq!((k1.clone(), k2.clone()), (k2, k3));
-        assert!(wait_for(|| m.snapshot(&k1).state == "ok", 15_000), "sin muestra: {:?}", m.snapshot(&k1));
-        assert_eq!(f.n.load(Ordering::SeqCst), 1, "un solo ssh para 3 paneles");
+        assert!(wait_for(|| m.snapshot(&k1).state == "ok", 15_000), "no sample: {:?}", m.snapshot(&k1));
+        assert_eq!(f.n.load(Ordering::SeqCst), 1, "a single ssh for 3 panes");
         assert_eq!(m.counts().0, 1);
         let sh = m.guard_of(&k1).unwrap();
-        // se cierran 2 de 3: sigue vivo tras la gracia
+        // 2 of 3 are closed: still alive after the grace period
         m.stop(&k1);
         m.stop(&k1);
         m.reap(Instant::now() + Duration::from_secs(5));
         assert_eq!(m.counts().0, 1);
-        assert!(!sh.guard.exited(), "sigue vivo con un panel abierto");
-        // cierra el último: tras la gracia se para y el hijo muere
+        assert!(!sh.guard.exited(), "still alive with one pane open");
+        // close the last one: after the grace period it stops and the child dies
         m.stop(&k1);
-        m.reap(Instant::now()); // aún dentro de la gracia
+        m.reap(Instant::now()); // still within the grace period
         assert_eq!(m.counts().0, 1);
         m.reap(Instant::now() + Duration::from_secs(1));
         assert_eq!(m.counts().0, 0);
-        assert!(wait_for(|| sh.guard.exited(), 5000), "el hijo debe estar muerto (sin huérfanos)");
+        assert!(wait_for(|| sh.guard.exited(), 5000), "the child must be dead (no orphans)");
         assert_eq!(m.snapshot(&k1).state, "none");
     }
 
     #[test]
-    fn otro_host_otro_monitor() {
+    fn another_host_another_monitor() {
         let (m, f) = mgr(200);
         let a = m.start(dest(), 3).unwrap();
         let b = m.start(Dest { host: "other.example.com".into(), ..dest() }, 3).unwrap();
@@ -1269,14 +1269,14 @@ mod tests {
     }
 
     #[test]
-    fn reabrir_dentro_de_la_gracia_no_reconecta() {
+    fn reopening_within_the_grace_period_does_not_reconnect() {
         let (m, f) = mgr(5000);
         let k = m.start(dest(), 3).unwrap();
         assert!(wait_for(|| m.snapshot(&k).state == "ok", 15_000));
         m.stop(&k);
-        m.reap(Instant::now() + Duration::from_secs(1)); // dentro de la gracia
-        let k2 = m.start(dest(), 3).unwrap(); // vuelve un panel
-        m.reap(Instant::now() + Duration::from_secs(60)); // la gracia cancelada ya no vence
+        m.reap(Instant::now() + Duration::from_secs(1)); // within the grace period
+        let k2 = m.start(dest(), 3).unwrap(); // a pane comes back
+        m.reap(Instant::now() + Duration::from_secs(60)); // the cancelled grace period no longer expires
         assert_eq!(k, k2);
         assert_eq!(m.counts().0, 1);
         assert_eq!(f.n.load(Ordering::SeqCst), 1);
@@ -1284,7 +1284,7 @@ mod tests {
     }
 
     #[test]
-    fn shutdown_mata_los_hijos() {
+    fn shutdown_kills_the_children() {
         let (m, _f) = mgr(200);
         let k = m.start(dest(), 3).unwrap();
         assert!(wait_for(|| m.snapshot(&k).state == "ok", 15_000));
@@ -1294,88 +1294,88 @@ mod tests {
     }
 
     #[test]
-    fn soltar_el_guardian_mata_al_hijo() {
+    fn dropping_the_guard_kills_the_child() {
         let f = Fake { n: Default::default() };
         let child = f.spawn(&dest()).unwrap();
         let g = ChildGuard::default();
         g.set(child);
         assert!(!g.exited());
-        drop(g); // Drop: kill + wait; si no matara, el proceso quedaría huérfano
+        drop(g); // Drop: kill + wait; if it didn't kill, the process would be orphaned
     }
 
     #[test]
-    fn ventana_oculta_suelta_el_enlace_y_al_volver_se_retoma() {
+    fn hidden_window_releases_the_link_and_resumes_on_return() {
         let (m, f) = mgr(5000);
         let k = m.start(dest(), 3).unwrap();
         assert!(wait_for(|| m.snapshot(&k).state == "ok", 15_000));
         m.set_hidden(true);
-        m.reap(Instant::now() + Duration::from_secs(1)); // supera hidden_drop (300 ms)
+        m.reap(Instant::now() + Duration::from_secs(1)); // exceeds hidden_drop (300 ms)
         let sh = m.guard_of(&k).unwrap();
-        assert!(wait_for(|| sh.guard.exited(), 5000), "oculta: el enlace se suelta");
+        assert!(wait_for(|| sh.guard.exited(), 5000), "hidden: the link is released");
         m.set_hidden(false);
-        assert!(wait_for(|| f.n.load(Ordering::SeqCst) >= 2, 15_000), "al volver se reconecta");
+        assert!(wait_for(|| f.n.load(Ordering::SeqCst) >= 2, 15_000), "on return it reconnects");
         assert!(wait_for(|| m.snapshot(&k).state == "ok", 15_000));
         m.shutdown();
     }
 
     #[test]
-    fn historico_por_clave_y_se_borra_al_parar() {
+    fn history_per_key_and_cleared_on_stop() {
         let (m, _f) = mgr(200);
-        // si una aserción falla, que no queden sustitutos huérfanos colgando la batería
-        struct Abajo(Arc<Manager>);
-        impl Drop for Abajo {
+        // if an assertion fails, don't leave orphan substitutes hanging the suite
+        struct StopOnDrop(Arc<Manager>);
+        impl Drop for StopOnDrop {
             fn drop(&mut self) {
                 self.0.shutdown();
             }
         }
-        let _abajo = Abajo(m.clone());
+        let _stop = StopOnDrop(m.clone());
         let a = m.start(dest(), 3).unwrap();
         let b = m.start(Dest { host: "other.example.com".into(), ..dest() }, 3).unwrap();
-        assert!(m.history("nadie@nada:22|").is_empty(), "clave desconocida = vacío");
-        // la primera línea no trae tasas (no cuenta); la segunda (0,6 s después) sí
-        assert!(wait_for(|| !m.history(&a).is_empty() && !m.history(&b).is_empty(), 15_000), "sin puntos");
+        assert!(m.history("nobody@nowhere:22|").is_empty(), "unknown key = empty");
+        // the first line carries no rates (doesn't count); the second (0.6 s later) does
+        assert!(wait_for(|| !m.history(&a).is_empty() && !m.history(&b).is_empty(), 15_000), "no points");
         let pa = m.history(&a);
-        assert_eq!(pa.len(), 1, "hueco mínimo de 4 s: una línea cada 0,6 s deja un solo punto");
+        assert_eq!(pa.len(), 1, "minimum 4 s gap: one line every 0.6 s leaves a single point");
         let p = &pa[0];
-        assert_eq!(p.cpu, 0.0, "el sustituto repite los contadores: sin carga");
+        assert_eq!(p.cpu, 0.0, "the substitute repeats the counters: no load");
         assert_eq!(p.ram_total, 1000 * 1024);
         assert_eq!(p.ram_used, 500 * 1024);
-        assert_eq!((p.swap_used, p.swap_total), (None, None), "sin swap: se omite, no cero");
+        assert_eq!((p.swap_used, p.swap_total), (None, None), "no swap: omitted, not zero");
         assert!(p.disk_read.is_some());
         assert!(p.t > 1_600_000_000);
-        // parar uno no toca el del otro
+        // stopping one doesn't touch the other's
         m.stop(&a);
         m.reap(Instant::now() + Duration::from_secs(1));
-        assert!(m.history(&a).is_empty(), "al parar el monitor se borra su histórico");
+        assert!(m.history(&a).is_empty(), "stopping the monitor clears its history");
         assert!(!m.history(&b).is_empty());
         m.shutdown();
         assert!(m.history(&b).is_empty());
     }
 
     #[test]
-    fn punto_remoto_con_swap() {
+    fn remote_point_with_swap() {
         let s = Sample { ready: true, cpu: 50.0, ram_used: 1, ram_total: 2, swap_used: 3, swap_total: 4, disk_read: 5.0, disk_write: 6.0, net_in: 7.0, net_out: 8.0, ..Default::default() };
         let p = point_of(&s, 9);
         assert_eq!(p, Point { t: 9, cpu: 50.0, ram_used: 1, ram_total: 2, swap_used: Some(3), swap_total: Some(4), net_in: 7.0, net_out: 8.0, disk_read: Some(5.0), disk_write: Some(6.0) });
     }
 
     #[test]
-    fn destino_invalido_no_arranca_nada() {
+    fn invalid_target_starts_nothing() {
         let (m, f) = mgr(200);
         assert!(m.start(Dest { host: "-oProxyCommand=calc".into(), ..dest() }, 3).is_err());
         assert_eq!(m.counts(), (0, 0));
         assert_eq!(f.n.load(Ordering::SeqCst), 0);
     }
 
-    // ---- caminos de fallo reales con el ssh del sistema (sin tocar ningún servidor) ----
+    // ---- real failure paths with the system ssh (without touching any server) ----
 
     fn real(grace_ms: u64) -> Arc<Manager> {
         Manager::new(Arc::new(SshLauncher), Cfg { grace: Duration::from_millis(grace_ms), ..Cfg::default() })
     }
 
     #[test]
-    #[ignore = "usa el ssh del sistema: 127.0.0.1:1 (rechazado) y un nombre que no existe"]
-    fn ssh_real_rechazado_y_nombre_desconocido_y_sin_huerfanos() {
+    #[ignore = "uses the system ssh: 127.0.0.1:1 (refused) and a name that doesn't exist"]
+    fn real_ssh_refused_and_unknown_name_and_no_orphans() {
         let m = real(100);
         let k1 = m.start(Dest { host: "127.0.0.1".into(), port: 1, user: Some("nobody".into()), ..Default::default() }, 2).unwrap();
         let k2 = m.start(Dest { host: "no-such-host.invalid".into(), port: 22, user: Some("nobody".into()), ..Default::default() }, 2).unwrap();
@@ -1383,7 +1383,7 @@ mod tests {
             assert!(wait_for(|| m.snapshot(k).state == "unavailable", 30_000), "{k}: {:?}", m.snapshot(k));
             let s = m.snapshot(k);
             assert_eq!(s.kind.as_deref(), Some("network"), "{s:?}");
-            assert!(s.sample.is_none(), "nunca ceros falsos");
+            assert!(s.sample.is_none(), "never fake zeros");
         }
         let sh = m.guard_of(&k1).unwrap();
         m.stop(&k1);
@@ -1394,16 +1394,16 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usa el ssh del sistema contra 127.0.0.1:1"]
-    fn ssh_real_huella_desconocida_no_se_acepta_sola() {
-        // Un puerto cerrado no llega a la huella; este test solo comprueba que NO se escribe en known_hosts.
+    #[ignore = "uses the system ssh against 127.0.0.1:1"]
+    fn real_ssh_unknown_fingerprint_is_not_accepted_on_its_own() {
+        // A closed port never reaches the fingerprint; this test only checks that known_hosts is NOT written.
         let kh = dirs_known_hosts();
         let before = std::fs::metadata(&kh).map(|m| m.len()).ok();
         let m = real(100);
         let k = m.start(Dest { host: "127.0.0.1".into(), port: 1, user: Some("nobody".into()), ..Default::default() }, 2).unwrap();
         assert!(wait_for(|| m.snapshot(&k).state == "unavailable", 30_000));
         m.shutdown();
-        assert_eq!(std::fs::metadata(&kh).map(|m| m.len()).ok(), before, "known_hosts intacto");
+        assert_eq!(std::fs::metadata(&kh).map(|m| m.len()).ok(), before, "known_hosts untouched");
     }
 
     fn dirs_known_hosts() -> std::path::PathBuf {

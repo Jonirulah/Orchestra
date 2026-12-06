@@ -1,6 +1,6 @@
-// Pruebas del cliente SFTP contra un servidor FALSO en memoria (mismo protocolo v3 que OpenSSH sftp-server):
-// respuestas fuera de orden, lecturas cortas, directorios por páginas, errores de estado y cancelación.
-// La prueba contra un servidor REAL (`ssh` + sshd) está en `real_server` (ignorada: necesita ORCH_SFTP_TEST).
+// SFTP client tests against a FAKE in-memory server (same v3 protocol as OpenSSH sftp-server):
+// out-of-order responses, short reads, paged directories, status errors and cancellation.
+// The test against a REAL server (`ssh` + sshd) is `real_server` (ignored: needs ORCH_SFTP_TEST).
 use super::*;
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 
@@ -10,7 +10,7 @@ struct PipeR {
     pos: usize,
 }
 impl PipeR {
-    /// ¿Hay datos ya listos sin bloquear?
+    /// Is there data ready without blocking?
     fn ready(&mut self) -> bool {
         if self.pos < self.buf.len() {
             return true;
@@ -59,14 +59,14 @@ enum Node {
     File(Vec<u8>),
 }
 
-/// Servidor falso. `short` = tope de bytes por DATA (lecturas cortas). Las respuestas de cada ráfaga salen AL REVÉS.
+/// Fake server. `short` = max bytes per DATA (short reads). The responses of each burst go out IN REVERSE.
 fn fake_server(mut fs: HashMap<String, Node>, short: usize, page: usize) -> (Client<PipeR, PipeW>, std::thread::JoinHandle<HashMap<String, Node>>) {
     let (ctx, srx) = channel::<Vec<u8>>();
     let (stx, crx) = channel::<Vec<u8>>();
     let h = std::thread::spawn(move || {
         let mut r = PipeR { rx: srx, buf: vec![], pos: 0 };
         let mut w = PipeW(stx);
-        let mut handles: HashMap<Vec<u8>, (String, usize)> = HashMap::new(); // ruta, posición de readdir
+        let mut handles: HashMap<Vec<u8>, (String, usize)> = HashMap::new(); // path, readdir position
         let mut nh = 0u32;
         let mut queued: Vec<Vec<u8>> = vec![];
         let send = |q: &mut Vec<Vec<u8>>, t: u8, body: Vec<u8>| {
@@ -296,7 +296,7 @@ fn base_fs() -> HashMap<String, Node> {
     let mut fs = HashMap::new();
     fs.insert("/home/u".into(), Node::Dir);
     fs.insert("/home/u/docs".into(), Node::Dir);
-    fs.insert("/home/u/docs/a b.txt".into(), Node::File(b"hola".to_vec()));
+    fs.insert("/home/u/docs/a b.txt".into(), Node::File(b"data".to_vec()));
     fs.insert("/home/u/z.bin".into(), Node::File(vec![7; 100]));
     fs.insert("/home/u/.hidden".into(), Node::File(vec![]));
     fs
@@ -342,16 +342,16 @@ fn stat_missing_is_none_and_errors_are_prefixed() {
 fn upload_pipelined_roundtrip_out_of_order() {
     let (mut c, h) = fake_server(base_fs(), usize::MAX, 50);
     c.init().unwrap();
-    let data = pattern(CHUNK as usize * 70 + 123); // más que la ventana: varias ráfagas
+    let data = pattern(CHUNK as usize * 70 + 123); // more than the window: several bursts
     let mut acked = 0u64;
     let cancel = AtomicBool::new(false);
     c.upload(&mut &data[..], "/home/u/up.bin", false, &cancel, &mut |n| acked += n).unwrap();
     assert_eq!(acked, data.len() as u64);
-    // Sin sobrescribir: ya existe.
+    // Without overwriting: it already exists.
     let e = c.upload(&mut &b"x"[..], "/home/u/up.bin", false, &cancel, &mut |_| {}).unwrap_err();
     assert!(e.starts_with(E_EXISTS), "{e}");
-    // Sobrescribir trunca.
-    c.upload(&mut &b"corto"[..], "/home/u/z.bin", true, &cancel, &mut |_| {}).unwrap();
+    // Overwriting truncates.
+    c.upload(&mut &b"short"[..], "/home/u/z.bin", true, &cancel, &mut |_| {}).unwrap();
     drop(c);
     let fs = h.join().unwrap();
     match &fs["/home/u/up.bin"] {
@@ -359,7 +359,7 @@ fn upload_pipelined_roundtrip_out_of_order() {
         _ => panic!(),
     }
     match &fs["/home/u/z.bin"] {
-        Node::File(d) => assert_eq!(d, b"corto"),
+        Node::File(d) => assert_eq!(d, b"short"),
         _ => panic!(),
     }
 }
@@ -369,7 +369,7 @@ fn download_with_short_reads_and_reordering() {
     let mut fs = base_fs();
     let data = pattern(CHUNK as usize * 3 + 999);
     fs.insert("/home/u/big".into(), Node::File(data.clone()));
-    // Cada DATA trae como mucho 10 000 bytes: el cliente tiene que pedir el resto.
+    // Each DATA carries at most 10 000 bytes: the client has to ask for the rest.
     let (mut c, _h) = fake_server(fs, 10_000, 50);
     c.init().unwrap();
     let mut out = std::io::Cursor::new(Vec::new());
@@ -379,7 +379,7 @@ fn download_with_short_reads_and_reordering() {
     assert_eq!(n, data.len() as u64);
     assert_eq!(ticks, n);
     assert!(out.into_inner() == data);
-    // Archivo vacío.
+    // Empty file.
     let mut out = std::io::Cursor::new(Vec::new());
     assert_eq!(c.download("/home/u/.hidden", &mut out, &cancel, &mut |_| {}).unwrap(), 0);
 }
@@ -400,7 +400,7 @@ fn cancelled_upload_removes_partial_file() {
         })
         .unwrap_err();
     assert_eq!(e, E_CANCEL);
-    // El canal sigue sano tras cancelar.
+    // The channel is still healthy after cancelling.
     assert!(c.stat("/home/u/part.bin").unwrap().is_none());
     drop(c);
     assert!(!h.join().unwrap().contains_key("/home/u/part.bin"));
@@ -410,17 +410,17 @@ fn cancelled_upload_removes_partial_file() {
 fn mkdir_rename_remove_tree() {
     let (mut c, h) = fake_server(base_fs(), usize::MAX, 1);
     c.init().unwrap();
-    c.mkdir("/home/u/nueva carpeta").unwrap();
-    c.upload(&mut &b"1"[..], "/home/u/nueva carpeta/año «1».txt", false, &AtomicBool::new(false), &mut |_| {}).unwrap();
-    c.mkdir("/home/u/nueva carpeta/sub").unwrap();
-    c.upload(&mut &b"2"[..], "/home/u/nueva carpeta/sub/x", false, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    c.mkdir("/home/u/new folder").unwrap();
+    c.upload(&mut &b"1"[..], "/home/u/new folder/año «1».txt", false, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    c.mkdir("/home/u/new folder/sub").unwrap();
+    c.upload(&mut &b"2"[..], "/home/u/new folder/sub/x", false, &AtomicBool::new(false), &mut |_| {}).unwrap();
     c.rename("/home/u/docs/a b.txt", "/home/u/docs/c'd.txt").unwrap();
     let mut n = 0;
-    c.remove_tree("/home/u/nueva carpeta", &mut n).unwrap();
+    c.remove_tree("/home/u/new folder", &mut n).unwrap();
     assert_eq!(n, 3);
     drop(c);
     let fs = h.join().unwrap();
-    assert!(!fs.keys().any(|k| k.starts_with("/home/u/nueva")));
+    assert!(!fs.keys().any(|k| k.starts_with("/home/u/new")));
     assert!(fs.contains_key("/home/u/docs/c'd.txt"));
 }
 
@@ -454,7 +454,7 @@ fn ssh_args_use_subsystem_and_keep_security_options() {
     assert!(a.windows(2).any(|w| w[0] == "-o" && w[1] == "StrictHostKeyChecking=yes"));
     assert!(a.windows(2).any(|w| w[0] == "-J" && w[1] == "j@bastion"));
     assert!(a.windows(2).any(|w| w[0] == "-p" && w[1] == "2222"));
-    // El secreto nunca va en los argumentos.
+    // The secret never goes in the arguments.
     assert!(!a.iter().any(|x| x.contains("host:1")));
     assert!(ssh_error("Host key verification failed.", Some(255)).starts_with(E_HOSTKEY));
     assert!(ssh_error("u@h: Permission denied (publickey).", Some(255)).starts_with(E_AUTH));
@@ -476,9 +476,9 @@ fn walk_local_tree() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Prueba contra un servidor REAL con el `ssh` del sistema. `ORCH_SFTP_TEST=usuario@host:puerto:ruta_clave`.
-/// Lista, sube 50 MB con progreso, cancela una subida, descarga y compara bytes, renombra, borra, carpeta nueva y
-/// nombres con espacios y acentos.
+/// Test against a REAL server with the system `ssh`. `ORCH_SFTP_TEST=user@host:port:key_path`.
+/// Lists, uploads 50 MB with progress, cancels an upload, downloads and compares bytes, renames, deletes, new folder and
+/// names with spaces and accents.
 #[test]
 #[ignore]
 fn real_server() {
@@ -489,7 +489,7 @@ fn real_server() {
     let d = Dest { user: Some(user.into()), host: host.into(), port: port.parse().unwrap(), identity: Some(key), identities_only: true, ..Default::default() };
     let t0 = Instant::now();
     let mut c = Conn::open(&d).expect("open");
-    eprintln!("conectado en {:?}; home={}", t0.elapsed(), c.home);
+    eprintln!("connected in {:?}; home={}", t0.elapsed(), c.home);
     let root = join(&c.home, "orch test ñandú");
     let mut n = 0;
     let _ = c.cli.remove_tree(&root, &mut n);
@@ -500,16 +500,16 @@ fn real_server() {
     let cancel = AtomicBool::new(false);
     let mut events = 0;
     let t = Instant::now();
-    run_upload(&mut c, &local, &root, "grande año.bin", false, &cancel, &mut |_| events += 1, "t1").unwrap();
+    run_upload(&mut c, &local, &root, "big año.bin", false, &cancel, &mut |_| events += 1, "t1").unwrap();
     let up = t.elapsed();
-    eprintln!("subida 50 MB en {:?} ({:.1} MB/s), {events} avisos de progreso", up, 50.0 / up.as_secs_f64());
+    eprintln!("uploaded 50 MB in {:?} ({:.1} MB/s), {events} progress notices", up, 50.0 / up.as_secs_f64());
     assert!(events > 3);
-    // Cancelar a mitad.
+    // Cancel halfway.
     let cancel2 = AtomicBool::new(false);
     let mut seen = 0u64;
     let e = {
         let mut f = std::fs::File::open(&local).unwrap();
-        c.cli.upload(&mut f, &join(&root, "cancelada.bin"), true, &cancel2, &mut |k| {
+        c.cli.upload(&mut f, &join(&root, "cancelled.bin"), true, &cancel2, &mut |k| {
             seen += k;
             if seen > 5 * 1024 * 1024 {
                 cancel2.store(true, Ordering::Relaxed);
@@ -517,34 +517,34 @@ fn real_server() {
         })
     };
     assert_eq!(e.unwrap_err(), E_CANCEL);
-    assert!(c.cli.stat(&join(&root, "cancelada.bin")).unwrap().is_none(), "lo parcial se borra");
-    // Descargar y comparar.
+    assert!(c.cli.stat(&join(&root, "cancelled.bin")).unwrap().is_none(), "the partial file is deleted");
+    // Download and compare.
     let ddir = std::env::temp_dir().join("orch-sftp-dl");
     let _ = std::fs::remove_dir_all(&ddir);
     let t = Instant::now();
-    let p = run_download(&mut c, &join(&root, "grande año.bin"), &ddir, &cancel, &mut |_| {}, "t2").unwrap();
-    eprintln!("bajada 50 MB en {:?}", t.elapsed());
+    let p = run_download(&mut c, &join(&root, "big año.bin"), &ddir, &cancel, &mut |_| {}, "t2").unwrap();
+    eprintln!("downloaded 50 MB in {:?}", t.elapsed());
     assert!(std::fs::read(&p).unwrap() == data);
-    // Operaciones.
-    c.cli.mkdir(&join(&root, "carpeta nueva")).unwrap();
-    c.cli.rename(&join(&root, "grande año.bin"), &join(&root, "carpeta nueva/renombrado 'con' comillas.bin")).unwrap();
-    let ls = c.cli.readdir(&join(&root, "carpeta nueva")).unwrap();
+    // Operations.
+    c.cli.mkdir(&join(&root, "new folder")).unwrap();
+    c.cli.rename(&join(&root, "big año.bin"), &join(&root, "new folder/renamed 'with' quotes.bin")).unwrap();
+    let ls = c.cli.readdir(&join(&root, "new folder")).unwrap();
     assert_eq!(ls.len(), 1);
-    assert_eq!(ls[0].name, "renombrado 'con' comillas.bin");
+    assert_eq!(ls[0].name, "renamed 'with' quotes.bin");
     assert_eq!(ls[0].size, data.len() as u64);
     let mut n = 0;
     c.cli.remove_tree(&root, &mut n).unwrap();
     assert!(c.cli.stat(&root).unwrap().is_none());
-    // Lo mismo que hacen los comandos de Tauri (gestor + hilo + cancelar desde otro hilo), sin AppHandle.
+    // The same as the Tauri commands do (manager + thread + cancel from another thread), without AppHandle.
     let m = Arc::new(Manager::default());
     let events = Arc::new(Mutex::new(Vec::<Progress>::new()));
     let (ev2, local2, root2) = (events.clone(), local.clone(), root.clone());
-    let fin = run_xfer(&m, "x1", &d, Box::new(move |c, cancel, emit| {
+    let outcome = run_xfer(&m, "x1", &d, Box::new(move |c, cancel, emit| {
         c.cli.mkdir(&root2)?;
-        run_upload(c, &local2, &root2, "por gestor.bin", false, cancel, emit, "x1").map(|_| None)
+        run_upload(c, &local2, &root2, "via manager.bin", false, cancel, emit, "x1").map(|_| None)
     }), &|p| ev2.lock().push(p.clone()));
-    assert_eq!(fin.state, "done", "{:?}", fin.error);
-    assert_eq!(fin.done, data.len() as u64);
+    assert_eq!(outcome.state, "done", "{:?}", outcome.error);
+    assert_eq!(outcome.done, data.len() as u64);
     assert!(events.lock().len() > 3);
     let m2 = m.clone();
     let canceller = std::thread::spawn(move || {
@@ -553,19 +553,19 @@ fn real_server() {
     });
     let local3 = local.clone();
     let root3 = root.clone();
-    let fin = run_xfer(&m, "x2", &d, Box::new(move |c, cancel, emit| run_upload(c, &local3, &root3, "cancelada2.bin", false, cancel, emit, "x2").map(|_| None)), &|_| {});
+    let outcome = run_xfer(&m, "x2", &d, Box::new(move |c, cancel, emit| run_upload(c, &local3, &root3, "cancelled2.bin", false, cancel, emit, "x2").map(|_| None)), &|_| {});
     canceller.join().unwrap();
-    assert_eq!(fin.state, "cancelled");
+    assert_eq!(outcome.state, "cancelled");
     assert!(m.xfers.lock().is_empty());
     let mut c = Conn::open(&d).unwrap();
-    assert!(c.cli.stat(&join(&root, "cancelada2.bin")).unwrap().is_none());
+    assert!(c.cli.stat(&join(&root, "cancelled2.bin")).unwrap().is_none());
     let mut n = 0;
     c.cli.remove_tree(&root, &mut n).unwrap();
-    // Negativo: un destino sin servidor da error legible (no cuelga).
+    // Negative: a target without a server gives a readable error (doesn't hang).
     let bad = Dest { port: 1, ..d.clone() };
-    let fin = run_xfer(&m, "x3", &bad, Box::new(|_, _, _| Ok(None)), &|_| {});
-    assert_eq!(fin.state, "error");
-    assert!(fin.error.as_deref().unwrap_or("").starts_with(E_NET), "{:?}", fin.error);
+    let outcome = run_xfer(&m, "x3", &bad, Box::new(|_, _, _| Ok(None)), &|_| {});
+    assert_eq!(outcome.state, "error");
+    assert!(outcome.error.as_deref().unwrap_or("").starts_with(E_NET), "{:?}", outcome.error);
     let _ = std::fs::remove_file(&local);
     let _ = std::fs::remove_dir_all(&ddir);
 }
