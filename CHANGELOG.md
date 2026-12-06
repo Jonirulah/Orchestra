@@ -25,6 +25,12 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   lists the images that would be sent. Claude models are offered as well (`claude -p`, read-only, with account rotation), with a
   note that the same family shares more blind spots. Everything the addon sends and logs is in English (answers follow the
   language of the question); a config with the earlier Spanish keys is migrated without losing anything.
+  With a project folder the advisors can also **search the code**, not only open files: the Antigravity models get two read-only
+  tools, `grep` (regular expression over the file contents, optionally under a path or for a glob) and `glob` (files by path
+  pattern), from a small search server that the addon starts for each call (the same script, confined to the folder: no ignored,
+  binary or key files, no links out of it, capped output, linear-time regular expressions, at most 40 searches). Only those two
+  tools are allowed; writing, commands, URLs and any other MCP tool stay blocked. Claude keeps Read/Grep/Glob and Codex is told it
+  can search with read-only commands in its sandbox.
 
 ## [0.4.8] - 2026-11-24
 
