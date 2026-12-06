@@ -224,6 +224,33 @@ and opencode. Each cell says whether the server is there, on or off, and, once t
 
 ![MCP view](screenshots/mcp-view.png)
 
+## Addons: Second Opinion
+
+**Settings → Addons → Second Opinion** gives your agents two MCP tools, `ask` (one model) and `ask_panel` (several in parallel),
+to get the opinion of a model from another family on what they are doing. It is a small Node.js server (`node <script>`, so
+Node.js must be on PATH) that Orchestra registers at user level in the agent accounts you tick; it keeps working when Orchestra is
+closed. It is **off** until you tick an account and confirm.
+
+- **Where it is available**: the agent accounts (Claude Code, Codex, opencode, Antigravity) where the `second-opinion` server is
+  registered. Unticking removes only the entry Orchestra added; an existing entry with that name that Orchestra did not write, and
+  any other server (for example one called `consejo`), are left alone. Sessions already open see the change after a restart.
+- **Which Google accounts it uses**: the Antigravity accounts (Default and every `~/.antigravity-<name>` folder, or a folder you
+  add) used for the Gemini models, in order. When one has its 5-hour quota used up (`agy usage`, read at most once a minute unless
+  you press refresh), the next one is used; if none is left, the agent gets an error that lists the accounts tried.
+- **Models**: turn models on or off, rename them, pick the provider (Antigravity, Codex, OpenRouter or a local OpenAI-compatible
+  server), the model id (the Antigravity list comes from `agy models`) and the effort; choose the default for `ask` and the panel
+  of `ask_panel`, and the limits (context size, output tokens, timeout). Changes apply on the next call; the model list shown in
+  the tool descriptions refreshes when the agent session restarts.
+- **OpenRouter key** (optional): kept in the Windows Credential Manager and also written into the MCP config of each account where
+  the server is registered, because the server needs it when Orchestra is closed.
+- **Session context**: from Claude Code and Codex the server reads the current session transcript; from Antigravity and opencode
+  there is no transcript, so the agent has to put the context in the question or pass files.
+
+**Privacy**: when an agent uses it, the session transcript (system reminders, emails and keys stripped) and the question are
+sent to Google (Antigravity), OpenAI (Codex), OpenRouter or your local server, depending on the model. Models with tools may also
+read the project folder the agent passes, read-only. The addon's settings, quota cache and log live in `addons/second-opinion` in
+Orchestra's data folder (**Open data folder**).
+
 ## Consumption
 
 **Consumption** in the top bar shows where the tokens of Claude Code go, computed from the transcripts on this PC (nothing is sent).

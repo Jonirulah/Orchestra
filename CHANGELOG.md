@@ -3,6 +3,16 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- **Addons → Second Opinion** (off by default): an MCP server with two tools, `ask` and `ask_panel`, that lets Claude Code, Codex,
+  opencode and Antigravity agents ask models of another family (Gemini through Antigravity, GPT through Codex, OpenRouter or a
+  local OpenAI-compatible server) for a second opinion, with the session transcript as context. Orchestra ships it as one Node.js
+  script and registers it at user level in the agent accounts you tick (only if Node.js is on PATH); unticking removes only the
+  entry it added. The card picks which Antigravity accounts it uses (rotating to the next when one runs out of quota) and which
+  models are offered, and keeps an optional OpenRouter key in the vault. A privacy note explains what is sent where.
+
 ## [0.4.8] - 2026-11-24
 
 ### Fixed
