@@ -1,5 +1,5 @@
-// Ejecuta lo que decide imagepaste.ts: habla con Rust (portapapeles, guardado, subida por ssh), escribe en el panel y
-// avisa con un toast. Separado del módulo puro para poder probar aquel sin Tauri.
+// Runs what imagepaste.ts decides: talks to Rust (clipboard, saving, upload over ssh), writes into the pane and
+// notifies with a toast. Separate from the pure module so that one can be tested without Tauri.
 import * as be from './backend.ts';
 import { t } from './i18n.ts';
 import { CLAUDE_IMAGE_PASTE, planDrop, quoteFor, quotePosix, tooLargeMb, uploadDest } from './imagepaste.ts';
@@ -7,9 +7,9 @@ import type { PasteAction, PasteTarget } from './imagepaste.ts';
 import type { Host } from './model.ts';
 
 export interface PasteIO {
-  /** Bytes crudos al PTY (el atajo de Claude). */
+  /** Raw bytes to the PTY (Claude's shortcut). */
   write(id: string, data: string): void;
-  /** Texto pegado por xterm (bracketed paste si el programa lo pidió). */
+  /** Text pasted by xterm (bracketed paste if the program asked for it). */
   paste(id: string, text: string): void;
   toast(msg: string): void;
 }
@@ -24,7 +24,7 @@ function failText(e: unknown, key: 'imagepaste.failed' | 'imagepaste.uploadFaile
 
 const hostLabel = (h: Host): string => h.name || h.host;
 
-/** Sube un archivo local al host y devuelve la ruta remota ya citada (con aviso de «subiendo…»). */
+/** Uploads a local file to the host and returns the remote path already quoted (with an "uploading…" notice). */
 async function upload(io: PasteIO, h: Host, path: string): Promise<string> {
   io.toast(t('imagepaste.uploading', { host: hostLabel(h) }));
   return quotePosix(await be.sshUploadImage(uploadDest(h), path));
@@ -35,7 +35,7 @@ export async function runImagePaste(io: PasteIO, id: string, target: PasteTarget
   if (action === 'ssh-unavailable') { io.toast(t('imagepaste.sshAlias')); return; }
   try {
     if (action === 'claude-key') {
-      // Claude lee el portapapeles él mismo: solo se comprueba que hay imagen (si no, Alt+V no haría nada útil).
+      // Claude reads the clipboard itself: only check that there's an image (otherwise Alt+V wouldn't do anything useful).
       const info = await be.clipboardImageInfo();
       if (!info) return;
       io.write(id, CLAUDE_IMAGE_PASTE);
@@ -43,7 +43,7 @@ export async function runImagePaste(io: PasteIO, id: string, target: PasteTarget
       return;
     }
     const saved = await be.clipboardImageToFile();
-    if (!saved) return; // no había imagen (clic derecho con el portapapeles vacío)
+    if (!saved) return; // there was no image (right click with an empty clipboard)
     if (action === 'save-path') {
       io.paste(id, quoteFor(target, saved.path));
     } else {
@@ -56,7 +56,7 @@ export async function runImagePaste(io: PasteIO, id: string, target: PasteTarget
   }
 }
 
-/** Archivos soltados desde el Explorador: rutas locales tal cual (citadas) o, en SSH, las imágenes subidas. */
+/** Files dropped from Explorer: local paths as is (quoted) or, over SSH, the uploaded images. */
 export async function runDrop(io: PasteIO, id: string, target: PasteTarget, paths: readonly string[]): Promise<void> {
   const plan = planDrop(target, paths);
   if (plan.do === 'nothing') return;

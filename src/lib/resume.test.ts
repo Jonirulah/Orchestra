@@ -109,7 +109,7 @@ test('stripResume turns a resumed command back into a fresh one and leaves the r
   assert.equal(f.args.at(-1), "& claude --settings 'S' --mcp-config 'M'");
   const plain = claudeSpec(acc(), {});
   assert.equal(stripResume(plain), plain);
-  // sesion-retomar: --continue también fuera (antes se quedaba y al reabrir retomaba «la última de la carpeta»)
+  // resume-session: --continue out too (it used to stay and on reopening it resumed "the latest of the folder")
   assert.equal(stripResume(claudeSpec(acc(), { resume: true })).args.at(-1), '& claude');
   const sh = { program: 'pwsh.exe', args: ['-NoLogo'] };
   assert.equal(stripResume(sh), sh);
@@ -168,12 +168,12 @@ test('restoreClaudeSessions: default on, bool-only, in the Agents section reset'
   assert.equal(r.restoreClaudeSessions, true);
 });
 
-// ---------- sesion-retomar: cada panel retoma SU sesión (también al Reiniciar) ----------
+// ---------- resume-session: each pane resumes ITS session (also on Restart) ----------
 
 const ID3 = '11111111-2222-4333-8444-555555555555';
 const lastArg = (s: { args?: string[] }): string => (s.args ?? []).slice(-1)[0] ?? '';
 
-test('stripResume also drops --continue (a pane switched to another account must not reopen «the latest of the folder»)', () => {
+test('stripResume also drops --continue (a pane switched to another account must not reopen "the latest of the folder")', () => {
   const cont = claudeSpec(acc(), { cwd: 'E:\\w', resume: true, settingsPath: 'C:\\s.json', mcpConfig: 'C:\\m.json' });
   assert.match(lastArg(cont), / --continue /);
   const s = stripResume(cont);
@@ -188,11 +188,11 @@ test('withResume: Restart takes the session the pane has NOW, not the --resume b
   assert.equal(lastArg(now), lastArg(claudeSpec(acc(), { ...opts, resumeId: ID2 })));
   assert.equal(lastArg(now).match(/--resume/g)?.length, 1);
   assert.deepEqual(now.env, baked.env);
-  // null / id inválido -> nueva; desde --continue -> la suya
+  // null / invalid id -> fresh; from --continue -> its own
   assert.equal(lastArg(withResume(baked, null)), lastArg(claudeSpec(acc(), opts)));
   assert.equal(lastArg(withResume(baked, 'nope; calc')), lastArg(claudeSpec(acc(), opts)));
   assert.equal(lastArg(withResume(claudeSpec(acc(), { ...opts, resume: true }), ID3)), lastArg(claudeSpec(acc(), { ...opts, resumeId: ID3 })));
-  // una orden que no es «& claude …» no se toca
+  // a command that isn't "& claude …" isn't touched
   const sh = { program: 'powershell.exe', args: ['-NoLogo'] };
   assert.deepEqual(withResume(sh, ID1), sh);
 });
@@ -206,7 +206,7 @@ test('duplicateResumeLosers: two panes remembering the same session -> only the 
     { paneId: 'e', id: ID1, since: 200 },
   ]);
   assert.deepEqual([...l].sort(), ['a', 'e']);
-  // sin since (estado guardado antes): el primero en el orden de las pestañas
+  // without since (state saved before): the first in tab order
   assert.deepEqual([...duplicateResumeLosers([{ paneId: 'x', id: ID2 }, { paneId: 'y', id: ID2 }])], ['y']);
   assert.equal(duplicateResumeLosers([{ paneId: 'x', id: ID1 }, { paneId: 'y', id: ID2 }]).size, 0);
 });

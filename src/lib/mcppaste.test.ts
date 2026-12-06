@@ -1,4 +1,4 @@
-// Casos sacados de los README reales de servidores MCP conocidos (texto tal cual se copia de la página).
+// Cases taken from the real READMEs of well-known MCP servers (text exactly as copied from the page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nameFromPackage, parsePasted, runnerPackage, shellSplit } from './mcppaste.ts';
@@ -18,7 +18,7 @@ test('github/github-mcp-server: claude mcp add --transport http … -H "Authoriz
   assert.deepEqual(kinds(r, 'placeholder'), ['Authorization']);
 });
 
-test('microsoft/playwright-mcp: claude mcp add playwright npx @playwright/mcp@latest (sin --)', () => {
+test('microsoft/playwright-mcp: claude mcp add playwright npx @playwright/mcp@latest (without --)', () => {
   const r = parsePasted('claude mcp add playwright npx @playwright/mcp@latest');
   const d = r.drafts[0];
   assert.deepEqual([d.name, d.transport, d.command, d.args], ['playwright', 'stdio', 'npx', ['@playwright/mcp@latest']]);
@@ -33,7 +33,7 @@ test('microsoft/playwright-mcp: codex mcp add playwright npx "@playwright/mcp@la
   assert.deepEqual([d.name, d.command, d.args], ['playwright', 'npx', ['@playwright/mcp@latest']]);
 });
 
-test('upstash/context7: claude mcp add … -- npx -y … --api-key YOUR_API_KEY, y la versión http con --header', () => {
+test('upstash/context7: claude mcp add … -- npx -y … --api-key YOUR_API_KEY, and the http version with --header', () => {
   let r = parsePasted('claude mcp add context7 -- npx -y @upstash/context7-mcp --api-key YOUR_API_KEY');
   let d = r.drafts[0];
   assert.deepEqual([d.name, d.command, d.args], ['context7', 'npx', ['-y', '@upstash/context7-mcp', '--api-key', 'YOUR_API_KEY']]);
@@ -45,7 +45,7 @@ test('upstash/context7: claude mcp add … -- npx -y … --api-key YOUR_API_KEY,
   assert.deepEqual(d.headers, [{ key: 'CONTEXT7_API_KEY', value: 'YOUR_API_KEY' }]);
 });
 
-test('upstash/context7: TOML de Codex con startup_timeout_ms y la versión http', () => {
+test('upstash/context7: Codex TOML with startup_timeout_ms and the http version', () => {
   const r = parsePasted(`[mcp_servers.context7]
 args = ["-y", "@upstash/context7-mcp", "--api-key", "YOUR_API_KEY"]
 command = "npx"
@@ -62,7 +62,7 @@ http_headers = { "CONTEXT7_API_KEY" = "YOUR_API_KEY" }`);
   assert.deepEqual(r.unknown, []);
 });
 
-test('Codex TOML con subtabla env, array en varias líneas, comentario y bearer_token_env_var', () => {
+test('Codex TOML with env subtable, multi-line array, comment and bearer_token_env_var', () => {
   const r = parsePasted(`# ~/.codex/config.toml
 [mcp_servers.github]
 command = "npx"
@@ -82,11 +82,11 @@ cwd = "C:/x"`);
   assert.deepEqual(gh.args, ['-y', '@modelcontextprotocol/server-github']);
   assert.deepEqual(gh.env, [{ key: 'GITHUB_PERSONAL_ACCESS_TOKEN', value: '<YOUR_TOKEN>' }]);
   assert.equal(fig.bearerEnvVar, 'FIGMA_OAUTH_TOKEN');
-  // cwd no lo puede escribir Orchestra: se marca, no se inventa.
+  // Orchestra can't write cwd: it's flagged, not made up.
   assert.deepEqual(r.unknown, ['figma.cwd']);
 });
 
-test('modelcontextprotocol/servers (filesystem): {"mcpServers": …} de Claude Desktop', () => {
+test('modelcontextprotocol/servers (filesystem): Claude Desktop\'s {"mcpServers": …}', () => {
   const r = parsePasted(`{
   "mcpServers": {
     "filesystem": {
@@ -107,7 +107,7 @@ test('modelcontextprotocol/servers (filesystem): {"mcpServers": …} de Claude D
   assert.deepEqual(kinds(r, 'thirdParty'), ['npx @modelcontextprotocol/server-filesystem']);
 });
 
-test('server-github (antiguo): JSON con env y valor <YOUR_TOKEN>; varios servidores; campos desconocidos marcados', () => {
+test('server-github (old): JSON with env and a <YOUR_TOKEN> value; several servers; unknown fields flagged', () => {
   const r = parsePasted(`{
   "mcpServers": {
     "github": {
@@ -127,7 +127,7 @@ test('server-github (antiguo): JSON con env y valor <YOUR_TOKEN>; varios servido
   assert.deepEqual(kinds(r, 'thirdParty'), ['npx @modelcontextprotocol/server-github', 'uvx mcp-server-fetch']);
 });
 
-test('trozo sin llaves de fuera ("name": {…}) y objeto suelto de un servidor', () => {
+test('snippet without outer braces ("name": {…}) and a bare server object', () => {
   let r = parsePasted(`"sentry": {
   "url": "https://mcp.sentry.dev/mcp"
 }`);
@@ -136,7 +136,7 @@ test('trozo sin llaves de fuera ("name": {…}) y objeto suelto de un servidor',
   assert.deepEqual([r.drafts[0].name, r.drafts[0].command], ['time', 'uvx']);
 });
 
-test('VS Code ({"servers"} y {"mcp":{"servers"}}) y opencode ({"mcp": {type: local, command: [...]}})', () => {
+test('VS Code ({"servers"} and {"mcp":{"servers"}}) and opencode ({"mcp": {type: local, command: [...]}})', () => {
   let r = parsePasted('{"servers": {"github": {"type": "http", "url": "https://api.githubcopilot.com/mcp/", "headers": {"Authorization": "Bearer ${input:github_mcp_pat}"}}}}');
   assert.equal(r.drafts[0].url, 'https://api.githubcopilot.com/mcp/');
   r = parsePasted('{"mcp": {"servers": {"x": {"command": "node", "args": ["s.js"]}}}}');
@@ -153,7 +153,7 @@ test('VS Code ({"servers"} y {"mcp":{"servers"}}) y opencode ({"mcp": {type: loc
   assert.deepEqual([r.drafts[1].command, r.drafts[1].args, r.drafts[1].env], ['npx', ['-y', 'my-mcp'], [{ key: 'K', value: 'v' }]]);
 });
 
-test('brave-search: -e K=V antes de --; sse de Linear; --scope project va al selector de ámbito', () => {
+test('brave-search: -e K=V before --; Linear\'s sse; --scope project goes to the scope selector', () => {
   let r = parsePasted('claude mcp add brave-search -e BRAVE_API_KEY=YOUR_KEY -- npx -y @modelcontextprotocol/server-brave-search');
   assert.deepEqual(r.drafts[0].env, [{ key: 'BRAVE_API_KEY', value: 'YOUR_KEY' }]);
   assert.deepEqual(r.drafts[0].args, ['-y', '@modelcontextprotocol/server-brave-search']);
@@ -165,7 +165,7 @@ test('brave-search: -e K=V antes de --; sse de Linear; --scope project va al sel
   assert.equal(parsePasted('claude mcp add x -- npx y').scope, null);
 });
 
-test('claude mcp add-json y codex --url --bearer-token-env-var; prompt $ y continuaciones', () => {
+test('claude mcp add-json and codex --url --bearer-token-env-var; $ prompt and continuations', () => {
   let r = parsePasted(`claude mcp add-json weather '{"type":"stdio","command":"/path/to/weather-cli","args":["--api-key","abc123"],"env":{"CACHE_DIR":"/tmp"}}'`);
   assert.deepEqual([r.drafts[0].name, r.drafts[0].command, r.drafts[0].env], ['weather', '/path/to/weather-cli', [{ key: 'CACHE_DIR', value: '/tmp' }]]);
   r = parsePasted('$ codex mcp add figma --url https://mcp.figma.com/mcp --bearer-token-env-var FIGMA_OAUTH_TOKEN');
@@ -174,7 +174,7 @@ test('claude mcp add-json y codex --url --bearer-token-env-var; prompt $ y conti
   assert.deepEqual([r.drafts[0].env, r.drafts[0].args], [[{ key: 'K', value: '1' }], ['-y', '@upstash/context7-mcp']]);
 });
 
-test('npx / uvx / docker sueltos: nombre sacado del paquete, aviso de terceros', () => {
+test('loose npx / uvx / docker: name taken from the package, third-party warning', () => {
   let r = parsePasted('npx -y @modelcontextprotocol/server-memory');
   assert.deepEqual([r.source, r.drafts[0].name, r.drafts[0].command], ['command', 'memory', 'npx']);
   assert.deepEqual(kinds(r, 'thirdParty'), ['npx @modelcontextprotocol/server-memory']);
@@ -185,7 +185,7 @@ test('npx / uvx / docker sueltos: nombre sacado del paquete, aviso de terceros',
   assert.equal(r.drafts[0].name, 'github');
 });
 
-test('lo que no se entiende se marca y no se inventa', () => {
+test('what isn\'t understood is flagged and not made up', () => {
   let r = parsePasted('Install it from the marketplace and restart.');
   assert.deepEqual(r.drafts, []);
   assert.equal(r.unknown.length, 1);
@@ -198,7 +198,7 @@ test('lo que no se entiende se marca y no se inventa', () => {
   assert.deepEqual([r.source, r.drafts, r.unknown], [null, [], []]);
 });
 
-test('utilidades: shellSplit, runnerPackage, nameFromPackage', () => {
+test('utilities: shellSplit, runnerPackage, nameFromPackage', () => {
   assert.deepEqual(shellSplit(`a "b c" 'd "e"' f\\ g`), ['a', 'b c', 'd "e"', 'f\\', 'g']);
   assert.deepEqual(shellSplit('x ""'), ['x', '']);
   assert.equal(runnerPackage('npx', ['-y', '@a/b']), '@a/b');
@@ -212,18 +212,18 @@ test('utilidades: shellSplit, runnerPackage, nameFromPackage', () => {
   assert.equal(nameFromPackage('mcp-server-fetch'), 'fetch');
 });
 
-test('trozo de README con texto y vallas: se salta la prosa, no se inventa', () => {
-  // brave-search (README de modelcontextprotocol/servers): frase + bloque con la orden.
+test('README snippet with text and fences: the prose is skipped, nothing is made up', () => {
+  // brave-search (modelcontextprotocol/servers README): sentence + block with the command.
   const r = parsePasted('Add it to Claude Code:\n\n```bash\nclaude mcp add brave-search -e BRAVE_API_KEY=YOUR_API_KEY_HERE -- npx -y @modelcontextprotocol/server-brave-search\n```');
   assert.equal(r.source, 'claude');
   assert.equal(r.drafts[0].name, 'brave-search');
   assert.deepEqual(r.drafts[0].env, [{ key: 'BRAVE_API_KEY', value: 'YOUR_API_KEY_HERE' }]);
   assert.ok(r.warnings.some((w) => w.kind === 'placeholder'));
-  // JSON tras una frase («Add this to your claude_desktop_config.json:»).
+  // JSON after a sentence ("Add this to your claude_desktop_config.json:").
   const j = parsePasted('Add this to your claude_desktop_config.json:\n```json\n{\n  "mcpServers": {\n    "memory": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"] }\n  }\n}\n```');
   assert.equal(j.source, 'json');
   assert.equal(j.drafts[0].name, 'memory');
-  // Solo prosa: nada.
+  // Prose only: nothing.
   const n = parsePasted('Install the package and restart your client.');
   assert.equal(n.drafts.length, 0);
   assert.equal(n.unknown.length, 1);

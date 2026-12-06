@@ -1,5 +1,5 @@
-// ¿Está instalada una fuente? Se mide el ancho de un texto con la fuente y con dos respaldos distintos: si la fuente no existe,
-// el navegador usa el respaldo y el ancho coincide con el suyo. (`document.fonts.check` no sirve: dice «sí» para fuentes inexistentes.)
+// Is a font installed? The width of a text is measured with the font and with two different fallbacks: if the font doesn't exist,
+// the browser uses the fallback and the width matches its own. (`document.fonts.check` is no good: it says "yes" for nonexistent fonts.)
 
 const SAMPLE = 'mmmmmmmmmmlliWWiiOO0@#{}[]';
 let ctx: CanvasRenderingContext2D | null | undefined;
@@ -15,20 +15,20 @@ const width = (font: string) => widthOf(font, SAMPLE);
 const cache = new Map<string, boolean>();
 const monoCache = new Map<string, boolean>();
 
-/** ¿Monoespaciada? Una «i» mide lo mismo que una «W» y que una «m». Mide la fuente de verdad, no lo que dice su ficha. */
+/** Monospaced? An "i" measures the same as a "W" and an "m". Measures the real font, not what its metadata says. */
 export function isMonospaced(name: string): boolean {
   const key = name.toLowerCase();
   const hit = monoCache.get(key);
   if (hit !== undefined) return hit;
   const f = `72px '${name.replace(/['"\\]/g, '')}', monospace`;
   const [i, w, m] = ['iiiiiiiiii', 'WWWWWWWWWW', 'mmmmmmmmmm'].map((s) => widthOf(f, s));
-  // Sin canvas (ancho 0) no se puede saber: se da por buena.
+  // Without canvas (width 0) it can't be known: it's taken as fine.
   const ok = i === 0 || (Math.abs(i - w) <= i * 0.01 && Math.abs(i - m) <= i * 0.01);
   monoCache.set(key, ok);
   return ok;
 }
 
-/** `true` si la fuente de ese nombre está instalada (o si no se puede medir: entonces no se marca nada como faltante). */
+/** `true` if the font with that name is installed (or if it can't be measured: then nothing is flagged as missing). */
 export function isFontInstalled(name: string): boolean {
   const key = name.toLowerCase();
   const hit = cache.get(key);
@@ -38,7 +38,7 @@ export function isFontInstalled(name: string): boolean {
   const b = width('72px monospace');
   const c = width(`72px '${n}', serif`);
   const d = width('72px serif');
-  // Sin canvas (ancho 0) no se puede saber: se da por buena.
+  // Without canvas (width 0) it can't be known: it's taken as fine.
   const ok = a === 0 && b === 0 ? true : a !== b || c !== d;
   cache.set(key, ok);
   return ok;
