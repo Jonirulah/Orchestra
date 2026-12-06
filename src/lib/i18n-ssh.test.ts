@@ -1,5 +1,5 @@
-// Textos del área SSH: host.dialog.*, settings.keys.*, hostkey.confirm.* (+ store.pane.installKey y model.hostKey.*).
-// Español distinto del inglés (salvo lo listado) y mismas {variables} en los dos idiomas.
+// Texts of the SSH area: host.dialog.*, settings.keys.*, hostkey.confirm.* (+ store.pane.installKey and model.hostKey.*).
+// Spanish different from English (except the listed ones) and the same {variables} in both languages.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setLocale, t } from './i18n.ts';
@@ -10,9 +10,9 @@ import { hostKeyBlockedMsg } from './model.ts';
 afterEach(() => setLocale('en'));
 
 const MINE = /^(host\.dialog|settings\.keys|hostkey\.confirm|store\.pane\.installKey|model\.hostKey)/;
-// Iguales en los dos idiomas a propósito.
+// The same in both languages on purpose.
 const SAME = new Set([
-  'host.dialog.colorLabel',        // «Color» se escribe igual
+  'host.dialog.colorLabel',        // "Color" is spelled the same
 ]);
 const vars = (s: string) => [...new Set([...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort();
 const keys = (Object.keys(en) as (keyof typeof en)[]).filter((k) => MINE.test(k));
@@ -41,7 +41,7 @@ test('SSH keys: static HTML keys keep only the allowed tags in both languages', 
     const tags = [...d[k].matchAll(/<\/?(\w+)/g)].map((m) => m[1]);
     assert.ok(tags.length >= 2 && tags.every((x) => x === (k === 'settings.keys.empty' ? 'code' : 'b')), `${k}: ${tags}`);
   }
-  // Los demás textos no llevan marcas HTML (se pintan como texto).
+  // The other texts carry no HTML markup (they're painted as text).
   for (const k of keys) if (!(html as readonly string[]).includes(k)) assert.doesNotMatch(en[k] + es[k], /<[a-z/]/i, k);
 });
 

@@ -1,8 +1,8 @@
-// Instantánea que Orchestra empuja al servidor MCP del backend. Módulo puro (sin Svelte ni Tauri).
-// Regla de oro: se construye COPIANDO CAMPOS UNO A UNO (lista blanca). Nunca se esparce un Host entero:
-// contraseñas, comandos y notas no salen de la interfaz. Excepción acotada (run_command, v0.2.0): de un host con acceso `ask`/`full`
-// viajan al backend LOCAL los datos para lanzar `ssh` (ruta de la clave, salto y el NOMBRE de la entrada de la bóveda, nunca el
-// secreto). El backend no los devuelve nunca por MCP (list_hosts arma su respuesta campo a campo).
+// Snapshot Orchestra pushes to the backend's MCP server. Pure module (no Svelte or Tauri).
+// Golden rule: it's built by COPYING FIELDS ONE BY ONE (allowlist). A whole Host is never spread:
+// passwords, commands and notes don't leave the UI. Bounded exception (run_command, v0.2.0): for a host with `ask`/`full` access
+// the data to launch `ssh` travels to the LOCAL backend (key path, jump and the NAME of the vault entry, never the
+// secret). The backend never returns them over MCP (list_hosts builds its reply field by field).
 import { activeSecretKey } from './model.ts';
 import type { AgentAccess, Host, Pane, Provider, Workspace } from './model.ts';
 
@@ -15,11 +15,11 @@ export interface McpHost {
   group?: string;
   tags: string[];
   agentAccess: AgentAccess;
-  /** Solo con acceso `ask`/`full`: cómo conectar para `run_command`. */
+  /** Only with `ask`/`full` access: how to connect for `run_command`. */
   identity?: string;
   identitiesOnly?: boolean;
   jump?: string;
-  /** NOMBRE de la entrada de la bóveda (nunca el secreto). */
+  /** NAME of the vault entry (never the secret). */
   secretKey?: string;
 }
 
@@ -29,7 +29,7 @@ export interface McpPane {
   id: string;
   title: string;
   kind: McpPaneKind;
-  /** Solo en terminales SSH de un host guardado. */
+  /** Only in SSH terminals of a saved host. */
   hostId?: string;
   workspace: string;
   state: string;
@@ -42,8 +42,8 @@ export interface McpSnapshot {
 
 const ACCESS: readonly AgentAccess[] = ['none', 'read', 'ask', 'full'];
 
-/** `providers`: proveedor de cada cuenta por id (el `ref` de un panel de agente). El servidor MCP solo conoce shell/claude/codex:
- *  los paneles de opencode y Antigravity salen como `shell` (terminal local, solo lectura y bajo el mismo ajuste). */
+/** `providers`: provider of each account by id (an agent pane's `ref`). The MCP server only knows shell/claude/codex:
+ *  opencode and Antigravity panes go out as `shell` (local terminal, read-only and under the same setting). */
 export function paneKind(p: Pick<Pane, 'kind' | 'ref'>, providers: Readonly<Record<string, Provider>> = {}): McpPaneKind {
   if (p.kind === 'ssh') return 'ssh';
   if (p.kind === 'agent') {
@@ -59,7 +59,7 @@ export function mcpHost(h: Host): McpHost {
     name: h.name || h.host,
     host: h.host,
     tags: Array.isArray(h.tags) ? h.tags.filter((t) => typeof t === 'string') : [],
-    // Lo desconocido cae a 'none': el permiso falla cerrado.
+    // Anything unknown falls back to 'none': the permission fails closed.
     agentAccess: ACCESS.includes(h.agentAccess) ? h.agentAccess : 'none',
   };
   if (h.user) out.user = h.user;
@@ -102,7 +102,7 @@ export function buildMcpSnapshot(input: {
   return { hosts, panes };
 }
 
-/** Texto del comando para registrar el servidor a mano en Claude Code (uso global). */
+/** Command text to register the server by hand in Claude Code (global use). */
 export function claudeAddCommand(url: string, token: string): string {
   return `claude mcp add --transport http orchestra ${url} --header "Authorization: Bearer ${token}"`;
 }
