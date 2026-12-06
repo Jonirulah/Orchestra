@@ -13,6 +13,13 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   tools are allowed; writing, commands, URLs and any other MCP tool stay blocked. Claude keeps Read/Grep/Glob and Codex is told it
   can search with read-only commands in its sandbox.
 
+### Security
+- **Second Opinion: a project folder no longer starts processes.** `agy` loads and starts the MCP servers, hooks and plugins of
+  `.agents/` in a folder given with `--add-dir` (and in the folders above it up to the git root), even headless; the permission rules
+  only stopped the model from calling them. Now a folder with any of that (anything in `.agents/` beyond skills, rules, workflows and
+  `.md` files; for Codex, a `.codex/` folder) is not given to that advisor: it answers without the folder and the reply says
+  "folder not shared: it contains agent plugins/hooks (...) that would run". Claude, which starts nothing from the folder, keeps it.
+
 ## [0.5.0] - 2026-12-06
 
 A big one: Antigravity accounts, the Second Opinion addon, Claude startup options, and the whole codebase now in English.

@@ -178,6 +178,26 @@ not signed in, and only an allow-list of fields is kept: model group name, windo
 (at most 8 buckets). Known limits: commands that the agent runs also see the account folder as their `USERPROFILE`, and `agy` keeps a
 shared file in `%APPDATA%\antigravity\credential-user-scope` for every account (Orchestra does not touch it).
 
+## Second Opinion addon: project folders never start processes
+
+The advisors with tools read a project folder through their own CLI (`agy --add-dir`, `codex exec --cd`, `claude -p --add-dir`).
+Measured with marker files (agy 1.5.25): **agy loads and starts** the MCP servers of `.agents/mcp_config.json`, the commands of
+`.agents/hooks.json` and the plugins of `.agents/plugins/` (their MCP servers and hooks) of a folder given with `--add-dir`, and of
+every folder above it up to its git root, also in headless mode and in folders that are not trusted. The permission rules only stop
+the model from *calling* tools; the processes still start, and no per-session setting turns that off. So a cloned third-party repo
+could run its own code just by being given as the folder.
+
+Before a folder goes to an advisor, the addon looks (only there, not a full walk) for anything that CLI would run: for agy, any
+entry in `.agents/` of the folder or of its parents up to the git root other than plain instructions (`skills`, `rules`,
+`workflows`, their `.json` lists, `.md` files); for Codex, a non-empty `.codex/` (not tested: Codex is not installed on the
+development machine, but its project `config.toml` can declare MCP servers). If something is found, that advisor gets **no folder**
+(no `--add-dir` / `--cd`, no search server, no file tree), answers with the rest of the context, and its reply says
+`folder not shared: it contains agent plugins/hooks (<paths>) that would run`. Claude Code starts nothing from an `--add-dir` folder
+(`.claude/settings.json` hooks and `.mcp.json` checked, even without `--safe-mode`), so it keeps the folder. `AGENTS.md` /
+`GEMINI.md` in the folder are only read as instructions (prompt injection, not execution); the advisor prompt already treats the
+folder as data. The only workspace plugin agy starts is the addon's own read-only search server, written into the empty temporary
+folder of each call.
+
 ## The status line wrapper
 
 Only Claude terminals launched by Orchestra get `--settings <wrapper>`. The wrapper copies the `rate_limits` block to disk and
