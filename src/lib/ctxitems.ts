@@ -1,5 +1,5 @@
-// Qué elementos lleva cada menú contextual. Puro: recibe las acciones ya hechas (las del store) y devuelve el modelo.
-// Se prueba con node --test; el componente (ContextMenu.svelte) solo pinta.
+// Which items each context menu carries. Pure: receives the actions already built (the store's) and returns the model.
+// Tested with node --test; the component (ContextMenu.svelte) only paints.
 import { ACCOUNT_COLORS, PRESETS, accountTitle, providerOf } from './model.ts';
 import type { Account, Provider } from './model.ts';
 import { ACCOUNTS_SORTS, providerGroupKey } from './accountview.ts';
@@ -12,16 +12,16 @@ import { t, tk } from './i18n.ts';
 
 export interface AccountMenuCtx {
   account: Account;
-  /** Claude: tiene sesión (perfil leído de su carpeta). Codex / opencode: veredicto guardado. */
+  /** Claude: has a session (profile read from its folder). Codex / opencode: saved verdict. */
   signedIn: boolean;
-  /** Hay una comprobación de sesión en marcha (solo Codex / opencode). */
+  /** A session check is in progress (Codex / opencode only). */
   checking: boolean;
   openTerminal(): void;
-  /** Claude: abre `claude` (ahí se escribe /login). Codex / opencode: abre su inicio de sesión. */
+  /** Claude: opens `claude` (/login is typed there). Codex / opencode: opens its sign-in. */
   signIn(): void;
   check(): void;
   rename(): void;
-  /** Atajo que se muestra junto a «Rename» (solo donde exista: la barra lateral tiene F2). */
+  /** Shortcut shown next to "Rename" (only where it exists: the sidebar has F2). */
   renameHint?: string;
   setColor(color: string): void;
   openFolder(): void;
@@ -29,7 +29,7 @@ export interface AccountMenuCtx {
   remove(): void;
 }
 
-/** Menú de una cuenta. Solo ofrece lo que existe para su proveedor (la comprobación de sesión no la hay en Claude). */
+/** An account's menu. Only offers what exists for its provider (Claude has no session check). */
 export function accountMenu(c: AccountMenuCtx): MenuItem[] {
   const claude = providerOf(c.account) === 'claude';
   const items: MenuItem[] = [
@@ -65,12 +65,12 @@ export function accountMenu(c: AccountMenuCtx): MenuItem[] {
   return tidy(items);
 }
 
-/** Nombres de los 8 colores de ACCOUNT_COLORS, en el mismo orden. */
+/** Names of the 8 ACCOUNT_COLORS colors, in the same order. */
 export const COLOR_KEYS = ['amber', 'blue', 'green', 'purple', 'red', 'cyan', 'orange', 'pink'] as const;
 
 export interface BgMenuCtx {
   accounts: Account[];
-  /** Hay algún terminal local al que lanzar «New terminal here». */
+  /** There is some local terminal to launch "New terminal here". */
   hasShell: boolean;
   cols: number;
   rows: number;
@@ -83,7 +83,7 @@ export interface BgMenuCtx {
   equalize(): void;
 }
 
-/** Menú del fondo de la cuadrícula (celda vacía o hueco entre paneles). Siete filas elegibles como mucho. */
+/** Menu of the grid background (empty cell or gap between panes). Seven choosable rows at most. */
 export function backgroundMenu(c: BgMenuCtx): MenuItem[] {
   const items: MenuItem[] = [
     { id: 'term', label: t('ctx.bg.newTerminal'), disabled: !c.hasShell, run: c.newTerminal },
@@ -126,7 +126,7 @@ export interface SidebarMenuCtx {
   settings(): void;
 }
 
-/** Menú del fondo de la barra lateral (donde no hay ninguna fila). */
+/** Menu of the sidebar background (where there is no row). */
 export function sidebarMenu(c: SidebarMenuCtx): MenuItem[] {
   return tidy([
     { id: 'addAccount', label: t('ctx.side.addAccount'), run: c.addAccount },
@@ -138,18 +138,18 @@ export function sidebarMenu(c: SidebarMenuCtx): MenuItem[] {
 }
 
 export interface AccountsViewMenuCtx {
-  /** Filtro EFECTIVO (ya con `effectiveFilter`), para que la marca coincida con lo que se ve. */
+  /** EFFECTIVE filter (already with `effectiveFilter`), so the mark matches what is shown. */
   filter: AccountsFilter;
   sort: AccountsSort;
   group: boolean;
-  /** Cuentas por proveedor: sin cuentas, esa opción de «Mostrar» no se puede elegir. */
+  /** Accounts per provider: with no accounts, that "Show" option can't be chosen. */
   counts: Record<Provider, number>;
   setSort(s: AccountsSort): void;
   setGroup(on: boolean): void;
   setFilter(f: AccountsFilter): void;
 }
 
-/** Menú del botón de ordenar/agrupar de la sección Cuentas: «Ordenar por» (submenú), «Agrupar por proveedor» y «Mostrar: …». */
+/** Menu of the Accounts section's sort/group button: "Sort by" (submenu), "Group by provider" and "Show: …". */
 export function accountsViewMenu(c: AccountsViewMenuCtx): MenuItem[] {
   const provs: Provider[] = ['claude', 'codex', 'opencode', 'antigravity'];
   return tidy([
@@ -172,11 +172,11 @@ export function accountsViewMenu(c: AccountsViewMenuCtx): MenuItem[] {
   ]);
 }
 
-// ---------- hosts SSH: menú de la cabecera, de una carpeta y de un host (orden y carpetas en hostview.ts) ----------
+// ---------- SSH hosts: header menu, folder menu and host menu (order and folders in hostview.ts) ----------
 
 export interface HostsViewMenuCtx {
   sort: HostsSort;
-  /** Entradas de ~/.ssh/config que aún no son hosts (0 = «Importar» desactivado). */
+  /** ~/.ssh/config entries that aren't hosts yet (0 = "Import" disabled). */
   importable: number;
   hostCount: number;
   setSort(s: HostsSort): void;
@@ -185,7 +185,7 @@ export interface HostsViewMenuCtx {
   exportHosts(): void;
 }
 
-/** Menú del botón de la cabecera SSH: «Ordenar por» (submenú), «Nueva carpeta», importar y exportar. */
+/** Menu of the SSH header button: "Sort by" (submenu), "New folder", import and export. */
 export function hostsViewMenu(c: HostsViewMenuCtx): MenuItem[] {
   return tidy([
     {
@@ -212,7 +212,7 @@ export interface HostFolderMenuCtx {
   remove(): void;
 }
 
-/** Clic derecho en una carpeta de hosts. Borrar la carpeta nunca borra hosts: pasan a «sin carpeta». */
+/** Right click on a host folder. Deleting the folder never deletes hosts: they move to "no folder". */
 export function hostFolderMenu(c: HostFolderMenuCtx): MenuItem[] {
   return tidy([
     { id: 'toggle', label: c.collapsed ? t('ctx.hostFolder.expand') : t('ctx.hostFolder.collapse'), run: c.toggle },
@@ -227,13 +227,13 @@ export function hostFolderMenu(c: HostFolderMenuCtx): MenuItem[] {
 }
 
 export interface HostMenuCtx {
-  /** «Explorar archivos» (SFTP). Sin él, no sale. */
+  /** "Browse files" (SFTP). Without it, it doesn't show. */
   files?: () => void;
-  /** «Reenviar un puerto…» (túnel SSH). Sin él, no sale. */
+  /** "Forward a port…" (SSH tunnel). Without it, it doesn't show. */
   forward?: () => void;
-  /** Carpeta actual ('' = sin carpeta). */
+  /** Current folder ('' = no folder). */
   folder: string;
-  /** Carpetas con nombre, en el orden en que se ven. */
+  /** Named folders, in the order they're shown. */
   folders: readonly string[];
   canUp: boolean;
   canDown: boolean;
@@ -242,12 +242,12 @@ export interface HostMenuCtx {
   up(): void;
   down(): void;
   moveTo(folder: string): void;
-  /** Crea una carpeta y mete el host en ella. */
+  /** Creates a folder and puts the host in it. */
   moveToNew(): void;
   remove(): void;
 }
 
-/** Clic derecho (o tecla de menú) en un host guardado. */
+/** Right click (or menu key) on a saved host. */
 export function hostMenu(c: HostMenuCtx): MenuItem[] {
   return tidy([
     { id: 'connect', label: t('ctx.host.connect'), run: c.connect },

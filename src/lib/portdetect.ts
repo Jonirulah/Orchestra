@@ -1,49 +1,49 @@
-// Reenvío de puertos SSH: detectar en la salida de un panel SSH que algo escucha en un puerto del remoto
-// («Local: http://localhost:5173/» de Vite, «Listening on port 4000», «Uvicorn running on http://127.0.0.1:8000»…)
-// y el estado de cada túnel. Módulo PURO (sin Svelte ni Tauri): se prueba con node --test.
+// SSH port forwarding: detect in an SSH pane's output that something is listening on a remote port
+// (Vite's "Local: http://localhost:5173/", "Listening on port 4000", "Uvicorn running on http://127.0.0.1:8000"…)
+// and the state of each tunnel. PURE module (no Svelte or Tauri): tested with node --test.
 import { activeSecretKey } from './model.ts';
 import type { Host } from './model.ts';
 
-// ---------- limpiar la salida ----------
+// ---------- cleaning the output ----------
 
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[@-Z\\-_]|[\x00-\x08\x0b-\x1f\x7f]/g;
 
-/** Quita los códigos ANSI (colores, OSC, movimientos) y los caracteres de control. Vite pinta el puerto en negrita. */
+/** Strips ANSI codes (colors, OSC, movements) and control characters. Vite paints the port in bold. */
 export function stripAnsi(s: string): string {
   return s.replace(ANSI, '');
 }
 
-// ---------- qué puertos valen ----------
+// ---------- which ports count ----------
 
 /**
- * Puertos que no se ofrecen solos aunque salgan: el 22 (el propio ssh) y los de bases de datos y servicios que no se abren
- * en un navegador (Postgres avisa «listening on … port 5432»). Se pueden reenviar a mano igual.
+ * Ports that aren't offered automatically even if they appear: 22 (ssh itself) and those of databases and services that aren't
+ * opened in a browser (Postgres announces "listening on … port 5432"). They can still be forwarded by hand.
  */
 export const IGNORED_PORTS: ReadonlySet<number> = new Set([22, 25, 53, 111, 2049, 3306, 5432, 6379, 9042, 11211, 27017]);
 
-/** ¿Tiene sentido ofrecer este puerto? 1024–65535 salvo los de arriba; por debajo de 1024 solo 80 y 443. */
+/** Does it make sense to offer this port? 1024–65535 except the ones above; below 1024 only 80 and 443. */
 export function portAllowed(p: number): boolean {
   if (!Number.isInteger(p) || p < 1 || p > 65535) return false;
   if (IGNORED_PORTS.has(p)) return false;
   return p >= 1024 || p === 80 || p === 443;
 }
 
-// ---------- detección ----------
+// ---------- detection ----------
 
-/** Hosts de una URL que son «este servidor»: localhost, 127.x, 0.0.0.0, [::], [::1] y las IP privadas (línea «Network:» de Vite). */
+/** URL hosts that mean "this server": localhost, 127.x, 0.0.0.0, [::], [::1] and private IPs (Vite's "Network:" line). */
 const LOCAL_HOST = String.raw`(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\]|\[::ffff:127\.0\.0\.1\]|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})`;
-/** URL con esquema: http(s):// o tcp:// (Puma) seguido de un host local y puerto. */
+/** URL with a scheme: http(s):// or tcp:// (Puma) followed by a local host and port. */
 const URL_RE = new RegExp(String.raw`\b(?:https?|tcp|ws)://${LOCAL_HOST}:(\d{1,5})(?![\d.])`, 'gi');
-/** host:puerto sin esquema (Angular «listening on localhost:4200», Next «started server on 0.0.0.0:3000», Ollama «127.0.0.1:11434»).
- *  No vale si va pegado a una ruta o palabra (`/srv/localhost:3000/x`, `foo127.0.0.1:80`). `[::]` sin `\b` delante. */
+/** host:port without a scheme (Angular "listening on localhost:4200", Next "started server on 0.0.0.0:3000", Ollama "127.0.0.1:11434").
+ *  Doesn't count if glued to a path or word (`/srv/localhost:3000/x`, `foo127.0.0.1:80`). `[::]` without `\b` before it. */
 const BARE_RE = new RegExp(String.raw`(?:^|[\s"'(=,>])(?:${LOCAL_HOST}|\*):(\d{1,5})(?![\d.:/\w])`, 'gi');
-/** Frases: «listening on port 4000», «Tomcat started on port(s): 8080», «Serving HTTP on 0.0.0.0 port 8000», «running at port 3000». */
+/** Phrases: "listening on port 4000", "Tomcat started on port(s): 8080", "Serving HTTP on 0.0.0.0 port 8000", "running at port 3000". */
 const PHRASE_RE = /\b(?:listen(?:ing)?|running|serving|started|start(?:ing)?|available|ready|bound|server(?:\s+is)?)\b[^\n]{0,48}?\bports?(?:\(s\))?\s*[:=]?\s*(\d{2,5})\b(?![.:]\d)/gi;
-/** Go y similares: «Listening on :8080», «serving on :3000». */
+/** Go and similar: "Listening on :8080", "serving on :3000". */
 const COLON_RE = /\b(?:listen(?:ing)?|serving|running|started)\b(?:\s+\w+){0,2}\s+(?:on|at)\s+:(\d{2,5})\b/gi;
 
-/** Puertos que anuncia UNA línea (ya sin ANSI o no: se limpia aquí). Sin repetir y solo los que valen. */
+/** Ports announced by ONE line (with or without ANSI: it's cleaned here). No repeats and only the valid ones. */
 export function detectPorts(line: string): number[] {
   const s = stripAnsi(line);
   if (s.length > 2000 || !/\d/.test(s)) return [];
@@ -60,8 +60,8 @@ export function detectPorts(line: string): number[] {
 }
 
 /**
- * Lector por panel: la salida llega a trozos que parten líneas. Junta hasta el final de línea (\n o \r) y devuelve los puertos
- * nuevos de las líneas completas. Una línea sin terminar de más de `MAX_PENDING` caracteres se descarta (no es un aviso de servidor).
+ * Per-pane reader: output arrives in chunks that split lines. It buffers up to the end of line (\n or \r) and returns the new
+ * ports of the complete lines. An unfinished line longer than `MAX_PENDING` characters is dropped (it isn't a server notice).
  */
 export class PortScanner {
   static readonly MAX_PENDING = 4096;
@@ -77,16 +77,16 @@ export class PortScanner {
   }
 }
 
-// ---------- túneles ----------
+// ---------- tunnels ----------
 
-/** Lo que manda Rust (`portfwd::Snap`). */
+/** What Rust sends (`portfwd::Snap`). */
 export type TunnelState = 'connecting' | 'up' | 'down' | 'error';
 export interface TunnelSnap {
   id: string; destKey: string; remotePort: number; localPort: number; state: TunnelState;
   error?: string | null; attempt: number; retryIn?: number | null; pid?: number | null;
 }
 
-/** Destino SSH de un host guardado (mismos campos que `Dest` de Rust; solo el NOMBRE del secreto). */
+/** SSH destination of a saved host (same fields as Rust's `Dest`; only the secret's NAME). */
 export interface FwdDest { user?: string; host: string; port: number; identity?: string; identitiesOnly: boolean; jump?: string; secretKey?: string }
 export function fwdDest(h: Host): FwdDest {
   const jump = h.proxyJump?.trim();
@@ -101,27 +101,27 @@ export function fwdDest(h: Host): FwdDest {
   };
 }
 
-/** Misma clave que `Dest::key()` de Rust y que el id del túnel (`portfwd::tunnel_id`). */
+/** Same key as Rust's `Dest::key()` and as the tunnel id (`portfwd::tunnel_id`). */
 export const destKey = (d: Pick<FwdDest, 'user' | 'host' | 'port' | 'jump'>): string => `${d.user ?? ''}@${d.host}:${d.port}|${d.jump ?? ''}`;
 export const tunnelId = (d: Pick<FwdDest, 'user' | 'host' | 'port' | 'jump'>, remote: number): string => `${destKey(d)}#${remote}`;
 
-/** URL que se abre en el navegador. */
+/** URL opened in the browser. */
 export const localUrl = (localPort: number): string => `http://localhost:${localPort}/`;
 
 export { parsePort, cleanForwards } from './model.ts';
 
-/** Cómo se ve cada túnel en la lista: «ok», «conectando», «caído (reintenta en 4 s)» o «error». */
+/** How each tunnel looks in the list: "ok", "connecting", "down (retrying in 4 s)" or "error". */
 export type TunnelLook = 'ok' | 'wait' | 'down' | 'bad';
 export function tunnelLook(s: Pick<TunnelSnap, 'state'>): TunnelLook {
   return s.state === 'up' ? 'ok' : s.state === 'connecting' ? 'wait' : s.state === 'down' ? 'down' : 'bad';
 }
 
-/** Lo que el frontend sabe de un túnel además de lo de Rust. */
+/** What the frontend knows about a tunnel besides what Rust says. */
 export interface TunnelMeta { hostId: string; auto: boolean }
 
 /**
- * Túneles que hay que parar porque su host ya no tiene ningún panel SSH vivo: solo los AUTOMÁTICOS (los de la detección o
- * los pedidos a mano), nunca los guardados en el host. `liveHosts` = ids de host con algún panel vivo.
+ * Tunnels that must be stopped because their host no longer has any live SSH pane: only the AUTOMATIC ones (detected or
+ * requested by hand), never the ones saved in the host. `liveHosts` = ids of hosts with some live pane.
  */
 export function autoTunnelsToStop(
   tunnels: readonly Pick<TunnelSnap, 'id' | 'remotePort'>[],
@@ -139,7 +139,7 @@ export function autoTunnelsToStop(
   return out;
 }
 
-/** Reenvíos guardados que deben arrancar: los de los hosts con algún panel vivo que aún no tienen túnel. */
+/** Saved forwards that must start: those of hosts with some live pane that don't have a tunnel yet. */
 export function savedToStart(
   hosts: readonly Host[],
   liveHosts: ReadonlySet<string>,
@@ -157,7 +157,7 @@ export function savedToStart(
   return out;
 }
 
-/** ¿Hay que avisar de este puerto? No si se ignoró o avisó ya en esta sesión, ni si ya hay un túnel a ese puerto del host. */
+/** Should this port be announced? Not if it was ignored or announced already in this session, nor if there's already a tunnel to that host port. */
 export function shouldOffer(hostId: string, port: number, seen: ReadonlySet<string>, tunneled: ReadonlySet<string>): boolean {
   return portAllowed(port) && !seen.has(`${hostId}:${port}`) && !tunneled.has(`${hostId}:${port}`);
 }

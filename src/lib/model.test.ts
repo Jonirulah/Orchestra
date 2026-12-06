@@ -18,7 +18,7 @@ function fill(ws: Workspace, n: number) {
   for (let i = 0; i < n; i++) placePane(ws, mk(`p${i}`));
 }
 
-test('placePane rellena en orden y sin solapes', () => {
+test('placePane fills in order and without overlaps', () => {
   const ws = newWorkspace('t', 2, 2);
   fill(ws, 4);
   const cells = ws.panes.map((p) => `${p.col},${p.row}`);
@@ -26,18 +26,18 @@ test('placePane rellena en orden y sin solapes', () => {
   assert.equal(emptyCells(ws).length, 0);
 });
 
-test('con la cuadrícula llena, el nuevo sustituye al enfocado y éste queda vivo en segundo plano', () => {
+test('with the grid full, the new one replaces the focused one and that one stays alive in the background', () => {
   const ws = newWorkspace('t', 2, 1);
   fill(ws, 2);
   ws.focusId = 'p0';
-  const displaced = placePane(ws, mk('nuevo'));
+  const displaced = placePane(ws, mk('new'));
   assert.equal(displaced?.id, 'p0');
   assert.equal(ws.panes.length, 3);
   assert.equal(ws.panes.find((p) => p.id === 'p0')!.parked, true);
-  assert.equal(ws.panes.find((p) => p.id === 'nuevo')!.col, 0);
+  assert.equal(ws.panes.find((p) => p.id === 'new')!.col, 0);
 });
 
-test('reflow reduce sin perder paneles y los recupera al crecer', () => {
+test('reflow shrinks without losing panes and recovers them when growing', () => {
   const ws = newWorkspace('t', 2, 2);
   fill(ws, 4);
   reflow(ws, 2, 1);
@@ -49,7 +49,7 @@ test('reflow reduce sin perder paneles y los recupera al crecer', () => {
   assert.deepEqual(equalTracks(4), [0.25, 0.25, 0.25, 0.25]);
 });
 
-test('swap y move', () => {
+test('swap and move', () => {
   const ws = newWorkspace('t', 2, 2);
   fill(ws, 2);
   swapPanes(ws, 'p0', 'p1');
@@ -57,11 +57,11 @@ test('swap y move', () => {
   assert.equal(ws.panes[1].col, 0);
   movePaneToCell(ws, 'p0', 0, 1);
   assert.deepEqual([ws.panes[0].col, ws.panes[0].row], [0, 1]);
-  movePaneToCell(ws, 'p0', 0, 0); // ocupada por p1: intercambian
+  movePaneToCell(ws, 'p0', 0, 0); // occupied by p1: they swap
   assert.deepEqual([ws.panes[1].col, ws.panes[1].row], [0, 1]);
 });
 
-test('removePane mueve el foco', () => {
+test('removePane moves the focus', () => {
   const ws = newWorkspace('t', 2, 1);
   fill(ws, 2);
   ws.focusId = 'p1';
@@ -69,7 +69,7 @@ test('removePane mueve el foco', () => {
   assert.equal(ws.focusId, 'p0');
 });
 
-test('resizeTracks respeta el mínimo y conserva la suma', () => {
+test('resizeTracks respects the minimum and keeps the sum', () => {
   const t = resizeTracks([0.5, 0.5], 0, 0.9, 0.1);
   assert.ok(Math.abs(t[0] + t[1] - 1) < 1e-9);
   assert.ok(Math.abs(t[1] - 0.1) < 1e-9);
@@ -77,7 +77,7 @@ test('resizeTracks respeta el mínimo y conserva la suma', () => {
   assert.ok(Math.abs(u[0] - 0.1) < 1e-9);
 });
 
-test('neighbor navega por la cuadrícula', () => {
+test('neighbor navigates the grid', () => {
   const ws = newWorkspace('t', 2, 2);
   fill(ws, 4);
   assert.equal(neighbor(ws, 'p0', 'right'), 'p1');
@@ -101,46 +101,46 @@ test('parseQuickConnect', () => {
   assert.equal(parseQuickConnect('dos palabras'), null);
 });
 
-// ---------- bóveda SSH ----------
+// ---------- SSH vault ----------
 
 const base = { ...emptyHost(), id: 'h-1', host: 'srv', user: 'ana' };
 
-test('sshArgs: auth "agent" no cambia nada (sin IdentitiesOnly, sin env)', () => {
+test('sshArgs: auth "agent" changes nothing (no IdentitiesOnly, no env)', () => {
   const a = sshArgs({ ...base, identityFile: 'C:/k' });
   assert.ok(a.includes('-i') && !a.includes('IdentitiesOnly=yes'));
   assert.equal(sshSpec(base).env, undefined);
   assert.deepEqual(sshSpec(base).args, sshArgs(base));
 });
 
-test('sshArgs: clave con archivo añade -i e IdentitiesOnly', () => {
+test('sshArgs: key with a file adds -i and IdentitiesOnly', () => {
   const a = sshArgs({ ...base, authMethod: 'key', identityFile: 'C:/k' });
   const i = a.indexOf('-i');
   assert.equal(a[i + 1], 'C:/k');
   assert.deepEqual(a.slice(a.indexOf('IdentitiesOnly=yes') - 1, a.indexOf('IdentitiesOnly=yes') + 1), ['-o', 'IdentitiesOnly=yes']);
-  // Sin archivo no hay IdentitiesOnly.
+  // Without a file there is no IdentitiesOnly.
   assert.ok(!sshArgs({ ...base, authMethod: 'key' }).includes('IdentitiesOnly=yes'));
 });
 
-test('contraseña guardada: env lleva solo el NOMBRE de la clave y ssh un solo intento', () => {
+test('saved password: env carries only the key NAME and ssh a single attempt', () => {
   const h = { ...base, authMethod: 'password' as const, hasPassword: true };
   assert.equal(activeSecretKey(h), 'host:h-1:password');
   const s = sshSpec(h);
   assert.deepEqual(s.env, { ORCHESTRA_ASKPASS_KEY: 'host:h-1:password' });
   assert.ok(s.args.join(' ').includes('NumberOfPasswordPrompts=1'));
-  // Marcada pero con otro método, o sin bandera: nada.
+  // Flagged but with another method, or without the flag: nothing.
   assert.equal(activeSecretKey({ ...h, authMethod: 'agent' }), null);
   assert.equal(activeSecretKey({ ...h, hasPassword: false }), null);
   assert.ok(!sshArgs({ ...h, hasPassword: false }).join(' ').includes('NumberOfPasswordPrompts'));
 });
 
-test('passphrase guardada con clave', () => {
+test('saved passphrase with a key', () => {
   const h = { ...base, authMethod: 'key' as const, identityFile: 'C:/k', hasPassphrase: true };
   assert.equal(activeSecretKey(h), hostSecretKey('h-1', 'passphrase'));
   assert.deepEqual(sshSpec(h).env, { ORCHESTRA_ASKPASS_KEY: 'host:h-1:passphrase' });
 });
 
-test('un host guardado por versiones anteriores se carga con valores por defecto', () => {
-  const old = JSON.parse('{"id":"h-old","name":"viejo","tags":["a"],"host":"srv","identityFile":"C:/k","agentAccess":"read"}');
+test('a host saved by older versions loads with default values', () => {
+  const old = JSON.parse('{"id":"h-old","name":"old","tags":["a"],"host":"srv","identityFile":"C:/k","agentAccess":"read"}');
   const h = normalizeHost(old);
   assert.equal(h.authMethod, 'agent');
   assert.equal(h.hasPassword, undefined);
@@ -150,7 +150,7 @@ test('un host guardado por versiones anteriores se carga con valores por defecto
   assert.equal(normalizeHost({ ...old, authMethod: 'basura' }).authMethod, 'agent');
 });
 
-test('normalizeHost nunca conserva un secreto ni banderas que no corresponden', () => {
+test('normalizeHost never keeps a secret nor flags that don\'t apply', () => {
   const dirty = { ...base, authMethod: 'agent', hasPassword: true, password: 'hunter2', passphrase: 'x', secret: 'y' };
   const h = normalizeHost(dirty as never);
   assert.ok(!JSON.stringify(h).includes('hunter2'));
@@ -158,16 +158,16 @@ test('normalizeHost nunca conserva un secreto ni banderas que no corresponden', 
   assert.equal(normalizeHost({ ...base, authMethod: 'password', hasPassword: true }).hasPassword, true);
 });
 
-test('el JSON que se guarda de un host no contiene campos de contraseña', () => {
+test('the JSON saved for a host contains no password fields', () => {
   const h = normalizeHost({ ...base, authMethod: 'password', hasPassword: true, password: 'hunter2' } as never);
   const saved = JSON.stringify([h]);
   assert.ok(!/hunter2/.test(saved));
   assert.ok(!/"(password|passphrase|secret)": ?/.test(saved));
-  // Y lo que viaja en el panel (state.json lo persiste) solo trae el nombre de la entrada.
+  // And what travels in the pane (state.json persists it) only carries the entry name.
   assert.ok(!/hunter2/.test(JSON.stringify(sshSpec(h))));
 });
 
-test('exportHosts: sin secretos, sin banderas de bóveda ni ids', () => {
+test('exportHosts: no secrets, no vault flags or ids', () => {
   const h = { ...base, authMethod: 'password' as const, hasPassword: true, hasPassphrase: true, tags: ['x'] };
   const txt = exportHosts([h]);
   assert.ok(!/hasPass|"id"|"(password|passphrase|secret)": ?/i.test(txt), txt);
@@ -176,116 +176,116 @@ test('exportHosts: sin secretos, sin banderas de bóveda ni ids', () => {
   assert.equal(o.hosts[0].authMethod, 'password');
 });
 
-test('importar ~/.ssh/config: datos resueltos y se saltan los alias existentes', () => {
+test('importing ~/.ssh/config: resolved data and existing aliases are skipped', () => {
   const cfg = [
     { alias: 'prod', hostname: '10.0.0.5', user: 'deploy', port: 2222, identityFile: '~/.ssh/id_prod', proxyJump: 'bastion' },
     { alias: 'Bastion', hostname: 'b.example.com' },
     { alias: 'solo' },
   ];
   const have = [{ ...base, name: 'bastion' }];
-  const nuevos = newConfigEntries(cfg, have);
-  assert.deepEqual(nuevos.map((c) => c.alias), ['prod', 'solo']);
+  const fresh = newConfigEntries(cfg, have);
+  assert.deepEqual(fresh.map((c) => c.alias), ['prod', 'solo']);
   const p = hostFromSshConfig(cfg[0]);
   assert.deepEqual([p.name, p.host, p.user, p.port, p.authMethod, p.identityFile, p.proxyJump], ['prod', '10.0.0.5', 'deploy', 2222, 'key', '~/.ssh/id_prod', 'bastion']);
   assert.equal(hostFromSshConfig(cfg[2]).host, 'solo');
   assert.equal(hostFromSshConfig(cfg[2]).authMethod, 'agent');
 });
 
-test('instalar clave: PowerShell canaliza la .pub a ssh con comillas simples escapadas', () => {
+test('installing a key: PowerShell pipes the .pub to ssh with escaped single quotes', () => {
   const s = sshInstallKeySpec({ ...base, command: 'cd /x', tmux: true }, "C:\\Users\\o'brien\\.ssh\\id.pub");
   assert.equal(s.program, 'powershell.exe');
   const cmd = s.args[s.args.length - 1];
   assert.ok(cmd.startsWith("(Get-Content -Raw -LiteralPath 'C:\\Users\\o''brien\\.ssh\\id.pub').Trim() | ssh "));
   assert.ok(cmd.includes('authorized_keys'));
-  assert.ok(!cmd.includes('tmux') && !cmd.includes("'-t'")); // sin tmux ni -t
-  assert.ok(!cmd.includes('"')); // sin comillas dobles: PowerShell 5.1 las rompe al pasarlas a ssh
+  assert.ok(!cmd.includes('tmux') && !cmd.includes("'-t'")); // no tmux or -t
+  assert.ok(!cmd.includes('"')); // no double quotes: PowerShell 5.1 breaks them when passing them to ssh
 });
 
-// ---------- política de huella SSH (hosts con secreto guardado) ----------
+// ---------- SSH fingerprint policy (hosts with a saved secret) ----------
 
 const pw = { ...base, authMethod: 'password' as const, hasPassword: true };
 const strictOf = (a: string[]) => a.filter((x) => x.startsWith('StrictHostKeyChecking='));
 
-test('huella: matriz política × (secreto guardado / no) -> argumentos exactos', () => {
-  // Con secreto + confirm: la huella debe estar ya en known_hosts (yes). Nunca accept-new.
+test('fingerprint: policy × (saved secret / not) matrix -> exact arguments', () => {
+  // With a secret + confirm: the fingerprint must already be in known_hosts (yes). Never accept-new.
   assert.deepEqual(sshArgs(pw, 'confirm'), [
     '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=4',
     '-o', 'NumberOfPasswordPrompts=1', '-o', 'StrictHostKeyChecking=yes', 'ana@srv',
   ]);
-  // Con secreto + accept-new: exactamente el comportamiento de antes.
+  // With a secret + accept-new: exactly the previous behaviour.
   assert.deepEqual(sshArgs(pw, 'accept-new'), [
     '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=4',
     '-o', 'NumberOfPasswordPrompts=1', '-o', 'StrictHostKeyChecking=accept-new', 'ana@srv',
   ]);
-  // Sin secreto: ninguna opción de huella, sea cual sea la política (ssh pregunta en la terminal).
+  // Without a secret: no fingerprint option, whatever the policy (ssh asks in the terminal).
   for (const pol of ['confirm', 'accept-new'] as const) {
     const a = sshArgs(base, pol);
     assert.deepEqual(strictOf(a), []);
     assert.ok(!a.includes('NumberOfPasswordPrompts=1'));
     assert.deepEqual(a, sshArgs({ ...pw, hasPassword: false }, pol));
   }
-  // Passphrase guardada de una clave: misma regla.
+  // Saved passphrase of a key: same rule.
   const key = { ...base, authMethod: 'key' as const, identityFile: 'C:/k', hasPassphrase: true };
   assert.deepEqual(strictOf(sshArgs(key, 'confirm')), ['StrictHostKeyChecking=yes']);
   assert.deepEqual(strictOf(sshArgs(key, 'accept-new')), ['StrictHostKeyChecking=accept-new']);
-  // Sin indicar política, la segura.
+  // Without a policy given, the safe one.
   assert.deepEqual(strictOf(sshArgs(pw)), ['StrictHostKeyChecking=yes']);
 });
 
-test('huella: el valor del host manda sobre el global; "default" y los antiguos siguen al global', () => {
+test('fingerprint: the host value wins over the global one; "default" and the old ones follow the global', () => {
   assert.equal(effectiveHostKeyPolicy({}, 'confirm'), 'confirm');
   assert.equal(effectiveHostKeyPolicy({}, 'accept-new'), 'accept-new');
   assert.equal(effectiveHostKeyPolicy({ hostKeyPolicy: 'default' }, 'accept-new'), 'accept-new');
   assert.equal(effectiveHostKeyPolicy({ hostKeyPolicy: 'accept-new' }, 'confirm'), 'accept-new');
   assert.equal(effectiveHostKeyPolicy({ hostKeyPolicy: 'confirm' }, 'accept-new'), 'confirm');
   assert.equal(effectiveHostKeyPolicy({ hostKeyPolicy: 'basura' as never }, 'confirm'), 'confirm');
-  // En los argumentos reales:
+  // In the real arguments:
   assert.deepEqual(strictOf(sshArgs({ ...pw, hostKeyPolicy: 'accept-new' }, 'confirm')), ['StrictHostKeyChecking=accept-new']);
   assert.deepEqual(strictOf(sshArgs({ ...pw, hostKeyPolicy: 'confirm' }, 'accept-new')), ['StrictHostKeyChecking=yes']);
   assert.deepEqual(strictOf(sshArgs({ ...pw, hostKeyPolicy: 'default' }, 'accept-new')), ['StrictHostKeyChecking=accept-new']);
-  // También en la clave instalada y en el spec.
+  // Also in the installed key and in the spec.
   assert.ok(sshInstallKeySpec(pw, 'C:/k.pub', 'confirm').args.join(' ').includes('StrictHostKeyChecking=yes'));
   assert.ok(sshInstallKeySpec(pw, 'C:/k.pub', 'accept-new').args.join(' ').includes('StrictHostKeyChecking=accept-new'));
   assert.deepEqual(sshSpec(pw, 'accept-new').args, sshArgs(pw, 'accept-new'));
 });
 
-test('huella: un host guardado antes (sin el campo) se carga y sigue el global', () => {
-  const old = { id: 'o', name: 'viejo', host: 'srv', authMethod: 'password', hasPassword: true };
+test('fingerprint: a host saved before (without the field) loads and follows the global', () => {
+  const old = { id: 'o', name: 'old', host: 'srv', authMethod: 'password', hasPassword: true };
   const h = normalizeHost(old as never);
   assert.equal(h.hostKeyPolicy, undefined);
   assert.ok(!('hostKeyPolicy' in h));
   assert.deepEqual(strictOf(sshArgs(h, 'confirm')), ['StrictHostKeyChecking=yes']);
-  // Valores propios válidos se conservan; 'default' y basura se descartan.
+  // Valid own values are kept; 'default' and garbage are discarded.
   assert.equal(normalizeHost({ ...old, hostKeyPolicy: 'accept-new' } as never).hostKeyPolicy, 'accept-new');
   assert.equal(normalizeHost({ ...old, hostKeyPolicy: 'confirm' } as never).hostKeyPolicy, 'confirm');
   assert.ok(!('hostKeyPolicy' in normalizeHost({ ...old, hostKeyPolicy: 'default' } as never)));
   assert.ok(!('hostKeyPolicy' in normalizeHost({ ...old, hostKeyPolicy: 'yes' } as never)));
-  // El JSON guardado no contiene el secreto.
+  // The saved JSON doesn't contain the secret.
   assert.ok(!/hunter2/.test(JSON.stringify(normalizeHost({ ...old, password: 'hunter2' } as never))));
 });
 
-test('huella: qué hay que hacer antes de abrir (secreto × política × conocida/desconocida)', () => {
-  // Sin secreto guardado: nunca hay paso previo, ni con confirm.
+test('fingerprint: what has to be done before opening (secret × policy × known/unknown)', () => {
+  // Without a saved secret: there's never a previous step, not even with confirm.
   assert.equal(hostKeyAction(base, 'confirm'), 'spawn');
   assert.equal(hostKeyAction({ ...pw, hasPassword: false }, 'confirm'), 'spawn');
   assert.equal(hostKeyAction({ ...base, authMethod: 'agent', hasPassword: true }, 'confirm'), 'spawn');
-  // accept-new: abre sin paso previo.
+  // accept-new: opens without a previous step.
   assert.equal(hostKeyAction(pw, 'accept-new'), 'spawn');
   assert.equal(hostKeyAction({ ...pw, hostKeyPolicy: 'accept-new' }, 'confirm'), 'spawn');
-  // confirm: primero comprobar; conocida -> abre; desconocida -> pregunta.
+  // confirm: check first; known -> opens; unknown -> asks.
   assert.equal(hostKeyAction(pw, 'confirm'), 'probe');
   assert.equal(hostKeyAction({ ...pw, hostKeyPolicy: 'confirm' }, 'accept-new'), 'probe');
   assert.equal(hostKeyAction(pw, 'confirm', 'known'), 'spawn');
   assert.equal(hostKeyAction(pw, 'confirm', 'unknown'), 'ask');
-  // Con salto o alias, desconocida: bloqueado (no se finge); conocida: se abre.
+  // With a jump or alias, unknown: blocked (no pretending); known: it opens.
   assert.equal(hostKeyAction({ ...pw, proxyJump: 'u@bastion' }, 'confirm', 'jump'), 'blocked-jump');
   assert.equal(hostKeyAction({ ...pw, proxyJump: 'u@bastion' }, 'confirm', 'known'), 'spawn');
   assert.equal(hostKeyAction(pw, 'confirm', 'alias'), 'blocked-alias');
-  // Con accept-new el salto no estorba.
+  // With accept-new the jump doesn't get in the way.
   assert.equal(hostKeyAction({ ...pw, proxyJump: 'u@bastion' }, 'accept-new', 'jump'), 'spawn');
 });
 
-test('huella: ProxyJump detectado y mensaje exacto', () => {
+test('fingerprint: ProxyJump detected and exact message', () => {
   assert.equal(hostKeyViaJump({ proxyJump: 'u@bastion' }), true);
   assert.equal(hostKeyViaJump({ proxyJump: '   ' }), false);
   assert.equal(hostKeyViaJump({}), false);
