@@ -24,6 +24,7 @@ mod providers;
 mod pty;
 mod quota;
 mod remote_metrics;
+mod second_opinion;
 mod sftp;
 mod shells;
 mod sshcfg;
@@ -163,6 +164,14 @@ fn main() {
             mcp_manager::write::mcpm_undo_info,
             mcp_manager::write::mcpm_undo,
             mcp_manager::write::mcpm_reveal,
+            second_opinion::so_status,
+            second_opinion::so_register,
+            second_opinion::so_config_get,
+            second_opinion::so_config_set,
+            second_opinion::so_agy_usage,
+            second_opinion::so_agy_models,
+            second_opinion::so_check_dir,
+            second_opinion::so_reveal,
             metrics::metrics_sample,
             metrics::metrics_reset,
             metrics::metrics_history,

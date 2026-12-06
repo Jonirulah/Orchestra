@@ -26,4 +26,6 @@ export default {
   'settings.dialog.subShortcuts': 'Keyboard shortcuts (read-only)',
   'settings.dialog.tabData': 'Data',
   'settings.dialog.subData': 'Where things are saved, import and export',
+  'settings.dialog.tabAddons': 'Addons',
+  'settings.dialog.subAddons': 'Optional extras: Second Opinion (advice from other models)',
 } as const;

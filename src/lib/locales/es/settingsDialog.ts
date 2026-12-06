@@ -26,4 +26,6 @@ export default {
   'settings.dialog.subShortcuts': 'Atajos de teclado (solo lectura)',
   'settings.dialog.tabData': 'Datos',
   'settings.dialog.subData': 'Dónde se guarda todo, importar y exportar',
+  'settings.dialog.tabAddons': 'Addons',
+  'settings.dialog.subAddons': 'Extras opcionales: Second Opinion (consejo de otros modelos)',
 } as const;

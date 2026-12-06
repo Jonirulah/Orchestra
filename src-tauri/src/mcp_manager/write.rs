@@ -623,6 +623,11 @@ fn existing(t: &Target, name: &str) -> Result<Option<RawDef>, String> {
     }
 }
 
+/// La definición `name` que hay ahora en la cuenta `id` (ámbito de usuario / global). Para el addon Second Opinion.
+pub(crate) fn existing_def(env: &Env, id: &str, name: &str) -> Result<Option<RawDef>, String> {
+    existing(&resolve_target(env, id)?, name)
+}
+
 fn claude_local_only(t: &Target, name: &str) -> bool {
     !claude_locals(t, name).is_empty()
 }

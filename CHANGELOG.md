@@ -14,6 +14,12 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   a minute per account in the background, when an `agy` pane exits, and on *Check sign-in*. Running `agy` panes count as agents.
 - Known limits: commands that the agent runs from an `agy` account also see the account folder as their `USERPROFILE`; and `agy`
   keeps one shared file in `%APPDATA%\antigravity\credential-user-scope` for all accounts, which Orchestra leaves alone.
+- **Addons → Second Opinion** (off by default): an MCP server with two tools, `ask` and `ask_panel`, that lets Claude Code, Codex,
+  opencode and Antigravity agents ask models of another family (Gemini through Antigravity, GPT through Codex, OpenRouter or a
+  local OpenAI-compatible server) for a second opinion, with the session transcript as context. Orchestra ships it as one Node.js
+  script and registers it at user level in the agent accounts you tick (only if Node.js is on PATH); unticking removes only the
+  entry it added. The card picks which Antigravity accounts it uses (rotating to the next when one runs out of quota) and which
+  models are offered, and keeps an optional OpenRouter key in the vault. A privacy note explains what is sent where.
 
 ## [0.4.8] - 2026-11-24
 
