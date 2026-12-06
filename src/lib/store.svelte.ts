@@ -36,6 +36,7 @@ import { FOLLOW_SLUG, claudeThemeFiles } from './claudetheme.ts';
 import { isClaudePane, mdPalette } from './mdcolor.ts';
 import type { MdPalette } from './mdcolor.ts';
 import { cleanEnvRows, setCodeMode, spawnEnv } from './agentenv.ts';
+import { isClaudeLaunch, launchArgs, setSubagents, type SubagentEnv } from './claudelaunch.ts';
 import type { EnvRow } from './agentenv.ts';
 import { SshConn } from './sshconn.ts';
 import type { ConnState } from './sshconn.ts';
@@ -288,6 +289,8 @@ class AppState {
         trackFolder: () => this.settings.gitTrackFolder,
         mdColors: (id) => this.mdColorsFor(id),
         spawnEnv: (pane) => spawnEnv(pane, this.settings.agentEnv, this.accounts),
+        launchArgs: (pane, args) => launchArgs(pane, args, { bypass: this.settings.claudeBypass }),
+        beforeSpawn: (pane) => this.trustClaudeFolder(pane),
         onInput: (id, data) => this.drafts.set(id, nextDraft(this.drafts.get(id), data, Date.now())),
       },
       this.termOptions(),
@@ -404,7 +407,20 @@ class AppState {
 
   /** Deja listo el envoltorio de statusline y recuerda la ruta de `--settings` (vacía si está apagado o falla). */
   private async prepareUsage(): Promise<void> {
-    this.usageSettings = this.settings.captureUsage ? (await be.quotaPrepare()) ?? '' : '';
+    this.usageSettings = this.settings.captureUsage ? (await be.quotaPrepare(this.settings.claudeBypass)) ?? '' : '';
+  }
+
+  /** «No preguntar si confías en la carpeta»: antes de lanzar un Claude, su carpeta queda de confianza en el .claude.json de su
+   *  cuenta (claude_trust.rs). Con tope de tiempo y sin impedir nunca el lanzamiento: si falla, Claude pregunta como siempre. */
+  private async trustClaudeFolder(pane: Pane): Promise<void> {
+    if (!this.settings.claudeTrustFolder || !isClaudeLaunch(pane)) return;
+    const job = be.claudeTrustFolder(pane.spec.env?.CLAUDE_CONFIG_DIR, pane.spec.cwd);
+    const late = new Promise<'late'>((ok) => window.setTimeout(() => ok('late'), 3000));
+    try {
+      await Promise.race([job, late]);
+    } catch (e) {
+      this.toast(t('store.claudeTrust.failed', { error: e instanceof Error ? e.message : String(e) }));
+    }
   }
 
   /** Lee las cuotas guardadas cada 5 s y avanza el reloj de las cuentas atrás cada 30 s. */
@@ -1050,6 +1066,11 @@ class AppState {
     this.setting('agentEnv', setCodeMode($state.snapshot(this.settings.agentEnv) as EnvRow[], on));
   }
 
+  /** Atajo de Ajustes: tope de subagentes de Claude en la lista global (vacío = quitarlo; un valor no válido no cambia nada). */
+  setSubagents(key: SubagentEnv, value: string): void {
+    this.setting('agentEnv', setSubagents($state.snapshot(this.settings.agentEnv) as EnvRow[], key, value));
+  }
+
   /** Quita la cuenta de la lista de Orchestra. No toca la carpeta; no se vuelve a añadir sola al escanear. */
   removeAccount(id: string): void {
     const acc = this.accountById(id);
@@ -1607,7 +1628,7 @@ class AppState {
     if (keys.includes('language')) this.applyLanguage();
     if (keys.includes('closeToTray')) be.setCloseToTray(this.settings.closeToTray);
     if (keys.includes('scanIntervalSec')) this.armScan();
-    if (keys.includes('captureUsage')) void this.prepareUsage();
+    if (keys.includes('captureUsage') || keys.includes('claudeBypass')) void this.prepareUsage();
     if (keys.includes('usageQuery') || keys.includes('usageQueryMin')) this.armUsageQuery();
     if (keys.includes('latencyBadge') || keys.includes('latencyIntervalSec')) this.conn.arm();
     if (keys.includes('mcpEnabled') || keys.includes('mcpExposeLocal')) void this.applyMcp();

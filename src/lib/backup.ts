@@ -346,6 +346,9 @@ export function backupFileName(now: Date = new Date()): string {
 export function buildBackup(state: BackupState, meta: { appVersion: string; now?: Date }): BackupFile {
   const settings = { ...clone(state.settings) } as Partial<Settings>;
   delete settings.usageQuery; // lee un token: se enciende solo desde su diálogo
+  // Confiar en carpetas y saltar permisos de Claude no viajan: al importar no se aplicarían (importedSettings), así que tampoco salen.
+  delete settings.claudeTrustFolder;
+  delete settings.claudeBypass;
   settings.agentEnv = exportableEnv(state.settings.agentEnv); // variables propias: sin las de nombre secreto
   const hosts = state.hosts.map((h) => {
     const o: Record<string, unknown> = {};
@@ -434,7 +437,7 @@ export function parseBackup(input: string): ParseBackupResult {
 
   const hasSettings = isObj(raw.settings) && Object.keys(raw.settings).length > 0;
   const sections: BackupSections = {
-    settings: hasSettings ? clampSettings({ ...(raw.settings as Record<string, unknown>), usageQuery: false }) : null,
+    settings: hasSettings ? clampSettings({ ...(raw.settings as Record<string, unknown>), usageQuery: false, claudeTrustFolder: false, claudeBypass: false }) : null,
     hosts,
     accounts: sanitizeAccounts(accountsRaw),
     customThemes: sanitizeCustomThemes(themesRaw),
@@ -471,9 +474,10 @@ function emptyReport(mode: BackupReport['mode']): BackupReport {
   };
 }
 
-/** Ajustes del archivo sobre los actuales: `usageQuery` y `mcpExposeLocal` se quedan como están; un tema propio que no exista cae al de serie. */
+/** Ajustes del archivo sobre los actuales: `usageQuery`, `mcpExposeLocal`, `claudeTrustFolder` y `claudeBypass` se quedan como están; un tema propio que no exista cae al de serie. */
 function importedSettings(cur: Settings, imp: Settings, themes: readonly ThemeDef[], themeMap: Map<string, string>): Settings {
-  const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal }); // ambos dan acceso a datos o terminales: solo se cambian desde sus diálogos
+  // Dan acceso a datos o terminales, o vía libre a Claude: solo se cambian a mano (sus diálogos o Ajustes).
+  const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass });
   const mapped = themeMap.get(s.theme);
   if (mapped) s.theme = mapped;
   if (!hasTheme(s.theme, themes)) s.theme = DEFAULT_THEME;

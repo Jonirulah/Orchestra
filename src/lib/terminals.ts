@@ -48,6 +48,10 @@ export interface TermHooks {
   mdColors?(id: string): MdPalette | null;
   /** Entorno con el que se lanza el proceso: el del spec más las variables propias de los agentes, con los ajustes de AHORA (agentenv.ts). */
   spawnEnv?(pane: Pane): Record<string, string> | undefined;
+  /** Argumentos con los ajustes de AHORA (p. ej. el bypass de Claude, claudelaunch.ts); nunca se guardan en el spec. */
+  launchArgs?(pane: Pane, args: string[]): string[];
+  /** Justo antes de lanzar o relanzar el proceso (p. ej. marcar la carpeta de confianza de Claude). Nunca debe impedir el lanzamiento. */
+  beforeSpawn?(pane: Pane): Promise<void>;
 }
 
 export type CopyVia = 'key' | 'menu' | 'select' | 'osc52';
@@ -352,7 +356,13 @@ export function ensure(pane: Pane): boolean {
 
 /** Argumentos reales de lanzamiento: en un PowerShell sin argumentos propios se añade el aviso de carpeta del prompt (gitinfo.ts). */
 function spawnArgs(pane: Pane): string[] {
-  return withCwdTracking(pane.spec, hooks.trackFolder?.() ?? false, pane.kind).args;
+  const args = withCwdTracking(pane.spec, hooks.trackFolder?.() ?? false, pane.kind).args;
+  return hooks.launchArgs ? hooks.launchArgs(pane, args) : args;
+}
+
+/** Preparativos de lanzamiento (hook `beforeSpawn`): un fallo se ignora, el panel se lanza igual. */
+async function prepareSpawn(pane: Pane): Promise<void> {
+  try { await hooks.beforeSpawn?.(pane); } catch { /* el hook avisa por su cuenta */ }
 }
 
 /** OSC 9;9;<ruta> (PowerShell/ConEmu) y OSC 7 file://… (bash, zsh): la shell dice en qué carpeta está. */
@@ -373,6 +383,7 @@ export async function launch(pane: Pane): Promise<void> {
   if (!entry) return;
   try {
     hooks.onOutput(pane.id, false);
+    await prepareSpawn(pane);
     await be.ptySpawn({
       id: pane.id, program: pane.spec.program, args: spawnArgs(pane),
       cwd: pane.spec.cwd, env: envOf(pane),
@@ -413,6 +424,7 @@ export async function restart(pane: Pane, banner?: string): Promise<void> {
   e.term.write(`\r\n\x1b[2m${banner ?? '── restarted ──'}\x1b[0m\r\n`);
   e.md?.reset(); // proceso nuevo: estado SGR desde cero
   hooks.onOutput(pane.id, false);
+  await prepareSpawn(pane);
   await be.ptySpawn({
     id: pane.id, program: pane.spec.program, args: spawnArgs(pane), cwd: pane.spec.cwd,
     env: envOf(pane), cols: e.term.cols, rows: e.term.rows,
