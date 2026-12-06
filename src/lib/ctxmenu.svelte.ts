@@ -1,4 +1,4 @@
-// Estado del menú contextual: solo uno abierto a la vez en toda la app. Lo pinta ContextMenu.svelte (montado una vez en App).
+// Context menu state: only one open at a time in the whole app. Painted by ContextMenu.svelte (mounted once in App).
 import { keepsNativeMenu } from './ctxmenu.ts';
 import type { MenuItem } from './ctxmenu.ts';
 
@@ -6,11 +6,11 @@ export interface OpenMenu {
   items: MenuItem[];
   x: number;
   y: number;
-  /** Abierto con el teclado: se resalta ya el primer elemento. */
+  /** Opened with the keyboard: the first item is highlighted right away. */
   keyboard: boolean;
-  /** Dónde devolver el foco al cerrar. */
+  /** Where to return focus on close. */
   returnTo: HTMLElement | null;
-  /** Se cambia en cada apertura para que el componente reinicie su estado interno. */
+  /** Changed on every open so the component resets its internal state. */
   seq: number;
 }
 
@@ -20,7 +20,7 @@ class CtxMenuState {
 
   close(): void { this.current = null; }
 
-  /** Abre `items` en un punto de la ventana. Sustituye cualquier menú abierto. */
+  /** Opens `items` at a point of the window. Replaces any open menu. */
   openAt(x: number, y: number, items: MenuItem[], opts: { keyboard?: boolean } = {}): void {
     if (!items.length) return;
     const ae = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
@@ -28,20 +28,20 @@ class CtxMenuState {
   }
 
   /**
-   * Abre `items` para un `contextmenu` del ratón o del teclado (tecla Menú, Shift+F10).
-   * Con teclado el menú sale bajo el elemento. Devuelve false (y no hace nada) si el clic fue sobre un campo de texto o el terminal.
+   * Opens `items` for a mouse or keyboard `contextmenu` (Menu key, Shift+F10).
+   * With the keyboard the menu appears below the element. Returns false (and does nothing) if the click was on a text field or the terminal.
    */
   openFromEvent(ev: MouseEvent, items: MenuItem[], anchor?: HTMLElement | null): boolean {
     if (keepsNativeMenu(ev.target as HTMLElement | null)) return false;
     ev.preventDefault();
     ev.stopPropagation();
-    const fromKeyboard = ev.button !== 2; // clic derecho = botón 2; tecla Menú / Shift+F10 llegan con botón 0
+    const fromKeyboard = ev.button !== 2; // right click = button 2; Menu key / Shift+F10 arrive with button 0
     if (fromKeyboard && anchor) this.openBelow(anchor, items);
     else this.openAt(ev.clientX, ev.clientY, items);
     return true;
   }
 
-  /** Para Shift+F10 / tecla Menú sobre un elemento enfocado. */
+  /** For Shift+F10 / Menu key on a focused element. */
   openBelow(anchor: HTMLElement, items: MenuItem[]): void {
     const r = anchor.getBoundingClientRect();
     this.openAt(r.left + Math.min(24, r.width / 2), r.bottom - 4, items, { keyboard: true });
