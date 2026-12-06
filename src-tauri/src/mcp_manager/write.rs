@@ -1,15 +1,15 @@
-//! Gestor de MCP, fase F2: ESCRIBIR (añadir, quitar, copiar a otras cuentas) con vista previa, copia de seguridad y
-//! deshacer.
+//! MCP manager, phase F2: WRITING (add, remove, copy to other accounts) with preview, backup and
+//! undo.
 //!
-//! - Claude y Codex: siempre con su CLI oficial (`claude mcp add-json/remove -s user`, `codex mcp add/remove`)
-//!   lanzada SIN shell (argumentos tal cual), ventana oculta, entorno de la cuenta y plazo.
-//! - opencode: su `mcp add` (2.2.5) escribe `mcp.servers.<name>`, que su propio `mcp list` a veces no ve, y no tiene
-//!   `remove`; así que Orchestra edita la clave `mcp.<name>` de `opencode.json(c)` con una edición mínima que
-//!   conserva comentarios y formato (ver `jsonc`).
-//! - Antes de cada cambio se guarda una copia del fichero que la herramienta va a modificar (rotación de 10 por
-//!   fichero) y el contenido que quedó después: «Deshacer» solo restaura si el fichero sigue igual que tras el cambio.
-//! - Los valores secretos (env, cabeceras, query de la URL) nunca vuelven a la interfaz: la vista previa los enseña
-//!   como `•••` y, al copiar de una cuenta a otra, se leen aquí de la cuenta origen.
+//! - Claude and Codex: always with their official CLI (`claude mcp add-json/remove -s user`, `codex mcp add/remove`)
+//!   launched WITHOUT a shell (arguments as is), hidden window, the account's environment and a deadline.
+//! - opencode: its `mcp add` (2.2.5) writes `mcp.servers.<name>`, which its own `mcp list` sometimes doesn't see, and it has no
+//!   `remove`; so Orchestra edits the `mcp.<name>` key of `opencode.json(c)` with a minimal edit that
+//!   preserves comments and formatting (see `jsonc`).
+//! - Before each change a copy of the file the tool is going to modify is saved (rotation of 10 per
+//!   file) along with the content left afterwards: «Undo» only restores if the file is still the same as after the change.
+//! - Secret values (env, headers, URL query) never go back to the UI: the preview shows them
+//!   as `•••` and, when copying from one account to another, they are read here from the source account.
 
 use super::*;
 use serde::Deserialize;
@@ -21,7 +21,7 @@ mod tests;
 const CLI_TIMEOUT: Duration = Duration::from_secs(60);
 const KEEP_SNAPSHOTS: usize = 10;
 
-// ---------- entrada ----------
+// ---------- input ----------
 
 #[derive(Debug, Clone, Deserialize, Default, PartialEq)]
 pub struct Kv {
@@ -29,7 +29,7 @@ pub struct Kv {
     pub value: String,
 }
 
-/// Definición que llega del formulario (los valores los ha escrito el usuario).
+/// Definition coming from the form (the values were typed by the user).
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DefInput {
@@ -41,10 +41,10 @@ pub struct DefInput {
     pub url: Option<String>,
     pub env: Vec<Kv>,
     pub headers: Vec<Kv>,
-    /// Variable de entorno con el token (cabecera `Authorization: Bearer <valor>`).
+    /// Environment variable with the token (header `Authorization: Bearer <value>`).
     pub bearer_env_var: Option<String>,
-    /// Claude: "user" (por defecto), "local" (solo tú, en `project_path`) o "project" (`.mcp.json` de `project_path`).
-    /// Codex y opencode solo tienen ámbito global: con otro, ese paso queda bloqueado (la vista previa lo dice).
+    /// Claude: "user" (default), "local" (only you, in `project_path`) or "project" (`.mcp.json` of `project_path`).
+    /// Codex and opencode only have global scope: with another one, that step is blocked (the preview says so).
     pub scope: Option<String>,
     pub project_path: Option<String>,
 }
@@ -61,30 +61,30 @@ pub struct SourceRef {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Change {
-    /// Añadir desde el formulario. `replace`: si ya existe con ese nombre, sustituirlo.
+    /// Add from the form. `replace`: if it already exists with that name, replace it.
     #[serde(rename_all = "camelCase")]
     Add { def: DefInput, targets: Vec<String>, #[serde(default)] replace: bool },
-    /// «Aplicar a…» (replace = false) e «Igualar a esta» (replace = true): la definición se lee de la cuenta origen.
+    /// «Apply to…» (replace = false) and «Match this one» (replace = true): the definition is read from the source account.
     #[serde(rename_all = "camelCase")]
-    /// `include_local`: Claude, también quita las copias del ámbito local (de cada proyecto) que tienen OTRA definición:
-    /// si no, en esa carpeta se sigue usando la del local (gana a la de usuario).
+    /// `include_local`: Claude, also removes the local-scope copies (of each project) that have a DIFFERENT definition:
+    /// otherwise, in that folder the local one keeps being used (it wins over the user one).
     Copy { from: SourceRef, targets: Vec<String>, #[serde(default)] replace: bool, #[serde(default)] include_local: bool },
-    /// `include_local`: Claude, también quita las copias del ámbito local (`claude mcp remove --scope local` en esa carpeta).
+    /// `include_local`: Claude, also removes the local-scope copies (`claude mcp remove --scope local` in that folder).
     #[serde(rename_all = "camelCase")]
     Remove { name: String, targets: Vec<String>, #[serde(default)] include_local: bool },
-    /// Aprobar un MCP de `.mcp.json` en un proyecto. Como Claude Code 2.1.319 al pulsar «Use this MCP server»: añade el
-    /// nombre a `enabledMcpjsonServers` de `<proyecto>/.claude/settings.local.json` (vale para todas las cuentas de
-    /// Claude en esa carpeta) y lo quita de `disabledMcpjsonServers` si estaba rechazado.
+    /// Approve a `.mcp.json` MCP in a project. Like Claude Code 2.1.319 when pressing «Use this MCP server»: adds the
+    /// name to `enabledMcpjsonServers` of `<project>/.claude/settings.local.json` (applies to every Claude account
+    /// in that folder) and removes it from `disabledMcpjsonServers` if it was rejected.
     #[serde(rename_all = "camelCase")]
     Approve { account_id: String, name: String, project_path: String },
-    /// Encender / apagar. Claude: `projects[<carpeta>].disabledMcpServers` de `.claude.json` de la cuenta (lo que hace
-    /// `/mcp` → enable/disable); un MCP de `.mcp.json` rechazado se enciende aprobándolo. opencode: `enabled` del
-    /// servidor. Codex: no (bloqueado con el motivo).
+    /// Turn on / off. Claude: `projects[<folder>].disabledMcpServers` of the account's `.claude.json` (what
+    /// `/mcp` → enable/disable does); a rejected `.mcp.json` MCP is turned on by approving it. opencode: the server's
+    /// `enabled`. Codex: no (blocked with the reason).
     #[serde(rename_all = "camelCase")]
     SetEnabled { account_id: String, name: String, scope: String, #[serde(default)] project_path: Option<String>, on: bool },
 }
 
-// ---------- salida ----------
+// ---------- output ----------
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -93,13 +93,13 @@ pub struct PlanStep {
     pub provider: &'static str,
     /// "add" | "replace" | "remove" | "skip"
     pub action: &'static str,
-    /// Fichero que se va a modificar (y del que se hace copia).
+    /// File that is going to be modified (and backed up).
     pub file: String,
-    /// Comandos exactos (secretos como •••) o cambio de fichero, uno por línea.
+    /// Exact commands (secrets as •••) or file change, one per line.
     pub lines: Vec<String>,
-    /// Si no se puede hacer (y por qué). No se aplica nada de este paso.
+    /// If it can't be done (and why). Nothing from this step is applied.
     pub blocked: Option<String>,
-    /// Aviso o motivo de `skip`.
+    /// Warning or reason for `skip`.
     pub note: Option<String>,
 }
 
@@ -110,7 +110,7 @@ pub struct StepResult {
     /// "ok" | "failed" | "skipped"
     pub status: &'static str,
     pub msg: String,
-    /// Tras aplicar, releído el fichero: aparece (add/replace) o ya no está (remove). `None` si no se aplicó.
+    /// After applying, with the file re-read: it appears (add/replace) or is gone (remove). `None` if not applied.
     pub verified: Option<bool>,
 }
 
@@ -118,7 +118,7 @@ pub struct StepResult {
 #[serde(rename_all = "camelCase")]
 pub struct ApplyResult {
     pub steps: Vec<StepResult>,
-    /// Id del cambio guardado para «Deshacer» (None si no se tocó ningún fichero).
+    /// Id of the change saved for «Undo» (None if no file was touched).
     pub undo_id: Option<u64>,
 }
 
@@ -130,14 +130,14 @@ pub struct UndoInfo {
     pub files: Vec<String>,
 }
 
-// ---------- operaciones internas ----------
+// ---------- internal operations ----------
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CliOp {
     pub program: &'static str,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
-    /// Carpeta desde la que se lanza (ámbitos local y project de Claude: la CLI usa la carpeta actual).
+    /// Folder it is launched from (Claude local and project scopes: the CLI uses the current folder).
     pub cwd: Option<String>,
 }
 
@@ -146,7 +146,7 @@ pub(crate) enum Op {
     Cli(CliOp),
     OcSet { name: String, value: Value },
     OcRemove { name: String },
-    /// Pone `value` en la ruta de claves `path` de un JSON (solo ese trozo del texto cambia).
+    /// Sets `value` at the key path `path` of a JSON (only that piece of the text changes).
     JsonSet { path: Vec<String>, value: Value },
 }
 
@@ -156,10 +156,10 @@ pub(crate) struct Step {
     pub ops: Vec<Op>,
     pub file: PathBuf,
     pub secrets: Vec<String>,
-    /// Lo que debe quedar: `Some(def)` presente, `None` ausente.
+    /// What must remain: `Some(def)` present, `None` absent.
     pub expect: Option<RawDef>,
     pub target: Target,
-    /// Acciones de estado: lo que tiene que quedar escrito en el fichero (ruta de claves → valor), para comprobarlo.
+    /// State actions: what must end up written in the file (key path → value), to verify it.
     pub check: Vec<(Vec<String>, Value)>,
 }
 
@@ -169,13 +169,13 @@ pub(crate) struct Target {
     pub provider: &'static str,
     pub file: PathBuf,
     pub env: Vec<(String, String)>,
-    /// Ámbito en el que se escribe: "user" (Claude, Codex), "global" (opencode), "local" o "project" (Claude).
+    /// Scope written to: "user" (Claude, Codex), "global" (opencode), "local" or "project" (Claude).
     pub scope: &'static str,
-    /// Carpeta del proyecto (ámbitos local y project).
+    /// Project folder (local and project scopes).
     pub project: Option<String>,
 }
 
-/// Dónde vive cada cosa (en pruebas, carpetas falsas).
+/// Where each thing lives (in tests, fake folders).
 pub(crate) struct Env<'a> {
     pub home: &'a Path,
     pub opencode_dir: PathBuf,
@@ -187,7 +187,7 @@ impl<'a> Env<'a> {
     }
 }
 
-// ---------- validación ----------
+// ---------- validation ----------
 
 fn valid_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 64 && !n.starts_with(['-', '.']) && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
@@ -201,7 +201,7 @@ fn valid_header(n: &str) -> bool {
     !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c))
 }
 
-/// Formulario → definición real. `Err` con el primer problema.
+/// Form → real definition. `Err` with the first problem.
 pub(crate) fn def_from_input(d: &DefInput) -> Result<RawDef, String> {
     let name = d.name.trim();
     if !valid_name(name) {
@@ -253,7 +253,7 @@ pub(crate) fn def_from_input(d: &DefInput) -> Result<RawDef, String> {
     Ok(r)
 }
 
-// ---------- traducción por herramienta ----------
+// ---------- per-tool translation ----------
 
 /// `${VAR}` (Claude) ↔ `{env:VAR}` (opencode).
 fn claude_to_opencode_refs(s: &str) -> String {
@@ -298,7 +298,7 @@ fn opencode_to_claude_refs(s: &str) -> String {
     out
 }
 
-/// Valor de cabecera `Bearer ${VAR}` / `Bearer {env:VAR}` → `VAR`.
+/// Header value `Bearer ${VAR}` / `Bearer {env:VAR}` → `VAR`.
 fn bearer_var(v: &str) -> Option<String> {
     let t = v.trim();
     let rest = t.strip_prefix("Bearer ").or_else(|| t.strip_prefix("bearer "))?.trim();
@@ -315,7 +315,7 @@ fn header_ref(h: &str, var: &str, style: &str) -> String {
     }
 }
 
-/// Definición genérica → cómo la guardará esa herramienta. `Err` = no se puede expresar ahí (no se aplica a medias).
+/// Generic definition → how that tool will store it. `Err` = can't be expressed there (nothing is half-applied).
 pub(crate) fn translate(src: &RawDef, provider: &str) -> Result<RawDef, String> {
     if src.cwd.as_deref().is_some_and(|c| !c.is_empty()) {
         return Err("It sets a working directory (cwd), which the CLI cannot write; copy it by hand".into());
@@ -395,7 +395,7 @@ pub(crate) fn translate(src: &RawDef, provider: &str) -> Result<RawDef, String> 
     Ok(d)
 }
 
-// ---------- comandos por herramienta (sin ejecutar) ----------
+// ---------- per-tool commands (not executed) ----------
 
 pub(crate) fn claude_json_of(d: &RawDef) -> Value {
     let mut o = serde_json::Map::new();
@@ -473,7 +473,7 @@ pub(crate) fn opencode_value_of(d: &RawDef) -> Value {
     Value::Object(o)
 }
 
-/// La misma definición con los secretos como `•••` (para enseñar el comando).
+/// The same definition with the secrets as `•••` (to show the command).
 pub(crate) fn masked(d: &RawDef) -> RawDef {
     let mut m = d.clone();
     let keep_ref = |v: &str| v.contains("${") || v.contains("{env:");
@@ -488,7 +488,7 @@ pub(crate) fn masked(d: &RawDef) -> RawDef {
     m
 }
 
-/// Cita un argumento para enseñarlo (no se ejecuta por shell: es solo para leerlo).
+/// Quotes an argument for display (it's not run through a shell: it's only for reading).
 pub(crate) fn show_arg(a: &str) -> String {
     if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=\\@,+%".contains(c) || c == '•') {
         a.to_string()
@@ -513,7 +513,7 @@ pub(crate) fn show_cli(op: &CliOp) -> String {
     s
 }
 
-// ---------- cuentas destino ----------
+// ---------- target accounts ----------
 
 fn opencode_file(dir: &Path) -> PathBuf {
     let jsonc = dir.join("opencode.jsonc");
@@ -554,7 +554,7 @@ pub(crate) fn resolve_target(env: &Env, id: &str) -> Result<Target, String> {
     }
 }
 
-/// Cambia el ámbito de escritura de una cuenta destino (formulario «Añadir»). Solo Claude tiene «local» y «project».
+/// Changes the write scope of a target account («Add» form). Only Claude has «local» and «project».
 pub(crate) fn with_scope(mut t: Target, scope: Option<&str>, project: Option<&str>) -> Result<Target, String> {
     let scope = match scope.unwrap_or("user") {
         "user" | "" => return Ok(t),
@@ -577,7 +577,7 @@ pub(crate) fn with_scope(mut t: Target, scope: Option<&str>, project: Option<&st
     Ok(t)
 }
 
-/// `[mcp_servers.<name>]` (o `."name"`) en el config.toml de Codex: basta para saber si existe.
+/// `[mcp_servers.<name>]` (or `."name"`) in Codex's config.toml: enough to know whether it exists.
 pub(crate) fn codex_toml_has(text: &str, name: &str) -> bool {
     text.lines().any(|l| {
         let Some(rest) = l.trim().strip_prefix("[mcp_servers.") else { return false };
@@ -590,7 +590,7 @@ pub(crate) fn codex_toml_has(text: &str, name: &str) -> bool {
     })
 }
 
-/// Lo que hay ahora con ese nombre en la cuenta (ámbito que Orchestra edita). Codex: solo si existe (sin valores).
+/// What there is now with that name in the account (the scope Orchestra edits). Codex: only whether it exists (no values).
 fn existing(t: &Target, name: &str) -> Result<Option<RawDef>, String> {
     match t.provider {
         "claude" => {
@@ -623,7 +623,7 @@ fn existing(t: &Target, name: &str) -> Result<Option<RawDef>, String> {
     }
 }
 
-/// La definición `name` que hay ahora en la cuenta `id` (ámbito de usuario / global). Para el addon Second Opinion.
+/// The definition `name` currently in account `id` (user / global scope). For the Second Opinion addon.
 pub(crate) fn existing_def(env: &Env, id: &str, name: &str) -> Result<Option<RawDef>, String> {
     existing(&resolve_target(env, id)?, name)
 }
@@ -632,7 +632,7 @@ fn claude_local_only(t: &Target, name: &str) -> bool {
     !claude_locals(t, name).is_empty()
 }
 
-/// Copias con ese nombre en el ámbito local de algún proyecto (`projects.<carpeta>.mcpServers` del `.claude.json`).
+/// Copies with that name in some project's local scope (`projects.<folder>.mcpServers` of `.claude.json`).
 fn claude_locals(t: &Target, name: &str) -> Vec<RawDef> {
     std::fs::read_to_string(&t.file)
         .ok()
@@ -641,8 +641,8 @@ fn claude_locals(t: &Target, name: &str) -> Vec<RawDef> {
         .unwrap_or_default()
 }
 
-/// Quitar las copias del ámbito local: `claude mcp remove <name> --scope local`, lanzado en la carpeta de cada proyecto
-/// (la CLI de Claude decide el proyecto por la carpeta actual). Mismo fichero que el de usuario: la copia de «Deshacer» vale.
+/// Remove the local-scope copies: `claude mcp remove <name> --scope local`, launched in each project's folder
+/// (Claude's CLI decides the project from the current folder). Same file as the user one: the «Undo» backup applies.
 fn local_remove_ops(t: &Target, locals: &[RawDef]) -> (Vec<Op>, Vec<String>) {
     let mut ops = Vec::new();
     let mut lines = Vec::new();
@@ -681,7 +681,7 @@ fn add_ops(t: &Target, d: &RawDef, replace_existing: bool) -> (Vec<Op>, Vec<Stri
             ops.push(Op::Cli(op));
         }
         "codex" => {
-            // `codex mcp add` sustituye si ya existe: no hace falta quitar antes.
+            // `codex mcp add` replaces if it already exists: no need to remove first.
             let op = CliOp { program: "codex", args: codex_add_args(d), env: t.env.clone(), cwd: t.project.clone() };
             lines.push(show_cli(&CliOp { args: codex_add_args(&m), ..op.clone() }));
             ops.push(Op::Cli(op));
@@ -758,9 +758,9 @@ fn plan_add(t: &Target, src: &RawDef, replace: bool, include_local: bool) -> Ste
         }
     };
     if let Some(c) = &cur {
-        // Codex: no se sabe el valor sin listar; los demás: misma huella = ya está.
+        // Codex: the value isn't known without listing; the others: same fingerprint = already there.
         if t.provider != "codex" && fingerprint(c) == fingerprint(&d) {
-            // Ya igual en usuario; con `include_local`, aún puede haber copias locales distintas que quitar.
+            // Already the same in user; with `include_local`, there may still be different local copies to remove.
             let other = other_locals(t, &d, include_local);
             if other.is_empty() {
                 s.public.action = "skip";
@@ -794,7 +794,7 @@ fn plan_add(t: &Target, src: &RawDef, replace: bool, include_local: bool) -> Ste
     s
 }
 
-/// Copias locales (Claude, al escribir en usuario) con OTRA definición: las que seguirían ganando en su carpeta.
+/// Local copies (Claude, when writing to user) with a DIFFERENT definition: the ones that would keep winning in their folder.
 fn other_locals(t: &Target, d: &RawDef, include_local: bool) -> Vec<RawDef> {
     if !include_local || t.provider != "claude" || t.scope != "user" {
         return vec![];
@@ -808,7 +808,7 @@ fn plan_remove(t: &Target, name: &str, include_local: bool) -> Step {
     match existing(t, name) {
         Ok(Some(_)) => {
             let (mut ops, mut lines) = remove_ops(t, name);
-            // Mismo nombre también en un proyecto (ámbito local): sin `include_local` se quita solo el de usuario.
+            // Same name also in a project (local scope): without `include_local` only the user one is removed.
             if !locals.is_empty() {
                 if include_local {
                     let (o, l) = local_remove_ops(t, &locals);
@@ -841,7 +841,7 @@ fn plan_remove(t: &Target, name: &str, include_local: bool) -> Step {
     s
 }
 
-/// Lee la definición real de la cuenta origen (con sus secretos; no sale de Rust).
+/// Reads the real definition from the source account (with its secrets; it doesn't leave Rust).
 pub(crate) type SourceReader<'a> = &'a dyn Fn(&SourceRef) -> Result<RawDef, String>;
 
 pub(crate) fn real_source(home: &Path) -> impl Fn(&SourceRef) -> Result<RawDef, String> + '_ {
@@ -853,7 +853,7 @@ pub(crate) fn real_source(home: &Path) -> impl Fn(&SourceRef) -> Result<RawDef, 
     }
 }
 
-/// Lista de nombres en la ruta `path` de un JSON (vacía si no está).
+/// List of names at path `path` of a JSON (empty if missing).
 fn json_list(v: &Value, path: &[String]) -> Vec<String> {
     let mut cur = v;
     for k in path {
@@ -871,7 +871,7 @@ pub(crate) fn read_json_file(f: &Path) -> Result<Value, String> {
     }
 }
 
-/// Añade o quita `name` de la lista en `path` (sin duplicar); `None` si no cambia nada.
+/// Adds or removes `name` from the list at `path` (no duplicates); `None` if nothing changes.
 fn list_op(cur: &Value, path: &[&str], name: &str, add: bool) -> Option<(Vec<String>, Value)> {
     let path: Vec<String> = path.iter().map(|x| x.to_string()).collect();
     let mut l = json_list(cur, &path);
@@ -887,7 +887,7 @@ fn list_op(cur: &Value, path: &[&str], name: &str, add: bool) -> Option<(Vec<Str
     Some((path, Value::from(l)))
 }
 
-/// Pone en un paso los cambios de un JSON (vista previa = cada ruta con su valor nuevo).
+/// Puts the changes to a JSON in one step (preview = each path with its new value).
 fn set_edits(s: &mut Step, file: &Path, edits: Vec<(Vec<String>, Value)>) {
     s.file = file.to_path_buf();
     s.public.file = file.to_string_lossy().into_owned();
@@ -898,7 +898,7 @@ fn set_edits(s: &mut Step, file: &Path, edits: Vec<(Vec<String>, Value)>) {
     }
 }
 
-/// Aprobar en un proyecto: `enabledMcpjsonServers` += nombre, `disabledMcpjsonServers` -= nombre (settings.local.json).
+/// Approve in a project: `enabledMcpjsonServers` += name, `disabledMcpjsonServers` -= name (settings.local.json).
 fn approve_edits(project: &str, name: &str, on: bool) -> Result<(PathBuf, Vec<(Vec<String>, Value)>), String> {
     let f = Path::new(project).join(".claude").join("settings.local.json");
     let cur = read_json_file(&f)?;
@@ -906,7 +906,7 @@ fn approve_edits(project: &str, name: &str, on: bool) -> Result<(PathBuf, Vec<(V
     Ok((f, edits))
 }
 
-/// Pasos de las acciones de estado (Aprobar / Encender / Apagar): cambios de lista en un JSON, con vista previa exacta.
+/// Steps of the state actions (Approve / Turn on / Turn off): list changes in a JSON, with an exact preview.
 fn plan_state(env: &Env, change: &Change) -> Result<Vec<Step>, String> {
     let (account_id, name) = match change {
         Change::Approve { account_id, name, .. } | Change::SetEnabled { account_id, name, .. } => (account_id, name),
@@ -934,7 +934,7 @@ fn plan_state(env: &Env, change: &Change) -> Result<Vec<Step>, String> {
             "claude" => {
                 let p = project_path.as_deref().ok_or("Claude turns servers on and off per project folder: choose one")?;
                 let cur = read_json_file(&t.file)?;
-                // La clave del proyecto tal como la escribe Claude (si ya existe con otras barras o mayúsculas).
+                // The project key as Claude writes it (if it already exists with other slashes or case).
                 let key = cur["projects"].as_object().and_then(|m| m.keys().find(|k| norm_path(k) == norm_path(p)).cloned()).unwrap_or_else(|| p.replace('\\', "/"));
                 let edits = list_op(&cur, &["projects", key.as_str(), "disabledMcpServers"], name, !*on).into_iter().collect();
                 let f = t.file.clone();
@@ -1013,10 +1013,10 @@ pub(crate) fn plan(env: &Env, change: &Change, source: SourceReader) -> Result<V
     Ok(out)
 }
 
-// ---------- ejecutar la CLI sin shell ----------
+// ---------- running the CLI without a shell ----------
 
-/// `npm` deja shims `.cmd`; si el shim solo llama a un `.exe` (opencode) o a `node script.js`, se lanza eso
-/// directamente para no pasar los argumentos (JSON con comillas) por cmd.exe.
+/// `npm` leaves `.cmd` shims; if the shim only calls an `.exe` (opencode) or `node script.js`, that is launched
+/// directly so the arguments (JSON with quotes) don't go through cmd.exe.
 pub(crate) fn unwrap_cmd_shim(cmd_path: &Path, text: &str) -> Option<(PathBuf, Vec<String>)> {
     let dir = cmd_path.parent()?;
     let quoted: Vec<&str> = text.split('"').skip(1).step_by(2).collect();
@@ -1054,7 +1054,7 @@ fn launcher(program: &str, path: Option<&std::ffi::OsStr>) -> (PathBuf, Vec<Stri
             return r;
         }
     }
-    // .exe directo; si es un .cmd que no se entiende, Rust escapa los argumentos para cmd (o se niega si no puede).
+    // Direct .exe; if it's a .cmd that isn't understood, Rust escapes the arguments for cmd (or refuses if it can't).
     (exe, vec![])
 }
 
@@ -1108,7 +1108,7 @@ pub(crate) fn run_cli(op: &CliOp) -> Result<(bool, String), String> {
     Ok((status.success(), text))
 }
 
-/// Mensaje corto de la salida: sin avisos de Codex sobre alias, sin secretos, una o dos líneas.
+/// Short message from the output: without Codex's alias warnings, without secrets, one or two lines.
 fn short_msg(text: &str, secrets: &[String]) -> String {
     let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let lines: Vec<&str> = text
@@ -1119,12 +1119,12 @@ fn short_msg(text: &str, secrets: &[String]) -> String {
     scrub_msg(&lines.join(" · "), &refs)
 }
 
-// ---------- copia de seguridad y deshacer ----------
+// ---------- backup and undo ----------
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Snap {
     pub path: String,
-    /// Copia de antes (nombre de fichero en la carpeta de esa ruta); None = el fichero no existía.
+    /// Copy from before (file name in that path's folder); None = the file didn't exist.
     pub before: Option<String>,
     pub after: Option<String>,
 }
@@ -1136,7 +1136,7 @@ pub(crate) struct Entry {
     pub files: Vec<Snap>,
 }
 
-/// Carpeta de las copias de una ruta (hash FNV-1a estable de la ruta normalizada).
+/// Folder for a path's backups (stable FNV-1a hash of the normalized path).
 fn key_dir(root: &Path, file: &Path) -> PathBuf {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in norm_path(&file.to_string_lossy()).bytes() {
@@ -1162,7 +1162,7 @@ fn write_journal(root: &Path, j: &[Entry]) -> Result<(), String> {
     std::fs::rename(&tmp, journal_path(root)).map_err(|e| e.to_string())
 }
 
-/// Guarda el contenido actual (o su ausencia) de `file` como `<id>.<tag>`; devuelve el nombre.
+/// Saves the current content (or its absence) of `file` as `<id>.<tag>`; returns the name.
 fn snapshot(root: &Path, file: &Path, id: u64, tag: &str) -> Result<Option<String>, String> {
     let Ok(bytes) = std::fs::read(file) else { return Ok(None) };
     let dir = key_dir(root, file);
@@ -1172,7 +1172,7 @@ fn snapshot(root: &Path, file: &Path, id: u64, tag: &str) -> Result<Option<Strin
     Ok(Some(name))
 }
 
-/// Deja las últimas `KEEP_SNAPSHOTS` copias de cada fichero y quita del diario lo que ya no se puede deshacer.
+/// Keeps the last `KEEP_SNAPSHOTS` copies of each file and removes from the journal what can no longer be undone.
 fn rotate(root: &Path, journal: &mut Vec<Entry>) {
     let files_dir = root.join("files");
     if let Ok(rd) = std::fs::read_dir(&files_dir) {
@@ -1213,7 +1213,7 @@ pub(crate) fn undo_info(root: &Path) -> Option<UndoInfo> {
     read_journal(root).pop().map(|e| UndoInfo { id: e.id, summary: e.summary, files: e.files.into_iter().map(|s| s.path).collect() })
 }
 
-/// Deshace el último cambio si TODOS sus ficheros siguen como quedaron; si alguno cambió por otra vía, no toca nada.
+/// Undoes the last change if ALL its files are still as they were left; if any changed another way, touches nothing.
 pub(crate) fn undo_last(root: &Path) -> Result<UndoInfo, String> {
     let mut j = read_journal(root);
     let e = j.last().cloned().ok_or("Nothing to undo")?;
@@ -1249,7 +1249,7 @@ pub(crate) fn undo_last(root: &Path) -> Result<UndoInfo, String> {
     Ok(UndoInfo { id: e.id, summary: e.summary, files: e.files.into_iter().map(|s| s.path).collect() })
 }
 
-// ---------- aplicar ----------
+// ---------- apply ----------
 
 pub(crate) type Runner<'a> = &'a dyn Fn(&CliOp) -> Result<(bool, String), String>;
 
@@ -1258,7 +1258,7 @@ fn verify(t: &Target, expect: &Option<RawDef>, name: &str) -> Option<bool> {
     Some(match (expect, cur) {
         (None, c) => c.is_none(),
         (Some(_), None) => false,
-        // Codex: la comprobación barata solo dice que existe.
+        // Codex: the cheap check only says that it exists.
         (Some(_), Some(_)) if t.provider == "codex" => true,
         (Some(d), Some(c)) => fingerprint(d) == fingerprint(&c),
     })
@@ -1272,7 +1272,7 @@ fn oc_apply(file: &Path, op: &Op) -> Result<(), String> {
         Op::JsonSet { path, value } => jsonc::set_path(&text, &path.iter().map(String::as_str).collect::<Vec<_>>(), value)?,
         Op::Cli(_) => unreachable!(),
     };
-    // Comprobación antes de escribir: tiene que seguir siendo una config legible.
+    // Check before writing: it must still be a readable config.
     if matches!(op, Op::JsonSet { .. }) {
         serde_json::from_str::<Value>(&strip_jsonc(new.trim_start_matches('\u{feff}'))).map_err(|e| format!("the edited file would not parse ({e}); nothing written"))?;
     } else {
@@ -1343,7 +1343,7 @@ pub(crate) fn apply(env: &Env, change: &Change, source: SourceReader, root: &Pat
         let verified = if s.check.is_empty() {
             verify(&s.target, &s.expect, &name)
         } else {
-            // Releído: cada ruta tiene lo que se quería escribir.
+            // Re-read: each path has what was meant to be written.
             read_json_file(&s.file).ok().map(|v| {
                 s.check.iter().all(|(p, want)| {
                     let mut cur = &v;
@@ -1361,7 +1361,7 @@ pub(crate) fn apply(env: &Env, change: &Change, source: SourceReader, root: &Pat
             verified,
         });
     }
-    // Contenido de después, para saber al deshacer si alguien lo cambió.
+    // Content afterwards, to know on undo whether someone changed it.
     let mut changed_any = false;
     for sn in &mut snaps {
         sn.after = snapshot(root, Path::new(&sn.path), id, "after")?;
@@ -1394,7 +1394,7 @@ pub(crate) fn apply(env: &Env, change: &Change, source: SourceReader, root: &Pat
     Ok(ApplyResult { steps: results, undo_id })
 }
 
-// ---------- comandos de Tauri ----------
+// ---------- Tauri commands ----------
 
 fn backup_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     crate::store::base_dir(app).map(|d| d.join("mcp-backups"))
@@ -1425,8 +1425,8 @@ pub async fn mcpm_apply(app: tauri::AppHandle, change: Change) -> Result<ApplyRe
     .map_err(|e| e.to_string())?
 }
 
-/// «Abrir fichero» del resultado: enseña en el Explorador el fichero de configuración de esa cuenta. Solo ficheros que
-/// salen de una cuenta conocida (`resolve_target`), nunca una ruta que mande la interfaz.
+/// «Open file» from the result: shows that account's configuration file in Explorer. Only files that
+/// come from a known account (`resolve_target`), never a path sent by the UI.
 #[tauri::command]
 pub fn mcpm_reveal(account_id: String) -> Result<(), String> {
     let home = home().ok_or("No user folder")?;
@@ -1449,11 +1449,11 @@ pub fn mcpm_undo(app: tauri::AppHandle) -> Result<UndoInfo, String> {
     undo_last(&backup_root(&app)?)
 }
 
-// ---------- edición mínima de JSONC (opencode) ----------
+// ---------- minimal JSONC edit (opencode) ----------
 
 pub(crate) mod jsonc {
-    //! Cambia o quita un miembro de `mcp` tocando solo ese trozo del texto: comentarios, orden y sangría del resto
-    //! quedan igual.
+    //! Changes or removes a member of `mcp` touching only that piece of the text: comments, order and indentation of
+    //! the rest stay the same.
     use serde_json::Value;
 
     fn skip_ws(b: &[u8], mut i: usize) -> usize {
@@ -1538,7 +1538,7 @@ pub(crate) mod jsonc {
         val_end: usize,
     }
 
-    /// Miembros del objeto que empieza en `open` y posición de su `}`.
+    /// Members of the object starting at `open` and the position of its `}`.
     fn members(t: &str, open: usize) -> Result<(Vec<Member>, usize), String> {
         let b = t.as_bytes();
         let mut v = Vec::new();
@@ -1574,7 +1574,7 @@ pub(crate) mod jsonc {
         serde_json::to_string_pretty(v).unwrap_or_default().replace('\n', &format!("\n{indent}"))
     }
 
-    /// Inserta `"key": value` en el objeto `open..close`.
+    /// Inserts `"key": value` into the object `open..close`.
     fn insert(t: &str, open: usize, close: usize, ms: &[Member], key: &str, v: &Value) -> String {
         let b = t.as_bytes();
         let parent = line_indent(t, open);
@@ -1608,7 +1608,7 @@ pub(crate) mod jsonc {
         Ok((o, ms, c))
     }
 
-    /// Objeto donde está (o irá) el servidor: `mcp`, o `mcp.servers` si ya está ahí (formato de `opencode mcp add`).
+    /// Object where the server is (or will go): `mcp`, or `mcp.servers` if it's already there (`opencode mcp add` format).
     fn mcp_obj(t: &str, ms: &[Member], name: &str) -> Result<Option<(usize, Vec<Member>, usize)>, String> {
         let Some(m) = ms.iter().find(|m| m.key == "mcp") else { return Ok(None) };
         if t.as_bytes()[m.val_start] != b'{' {
@@ -1616,7 +1616,7 @@ pub(crate) mod jsonc {
         }
         let (inner, c) = members(t, m.val_start)?;
         if !inner.iter().any(|x| x.key == name) {
-            // `servers` es contenedor si no tiene pinta de servidor (sin type/command/url), como en `parse_opencode`.
+            // `servers` is a container if it doesn't look like a server (no type/command/url), as in `parse_opencode`.
             if let Some(s) = inner.iter().find(|x| x.key == "servers" && t.as_bytes()[x.val_start] == b'{') {
                 let (sm, sc) = members(t, s.val_start)?;
                 if !sm.iter().any(|x| matches!(x.key.as_str(), "type" | "command" | "url")) {
@@ -1645,7 +1645,7 @@ pub(crate) mod jsonc {
         }
     }
 
-    /// Pone `v` en la ruta de claves `path` (crea los objetos que falten); el resto del texto queda igual.
+    /// Sets `v` at the key path `path` (creates missing objects); the rest of the text stays the same.
     pub fn set_path(t: &str, path: &[&str], v: &Value) -> Result<String, String> {
         let nest = |from: usize| path[from..].iter().rev().fold(v.clone(), |acc, k| serde_json::json!({ *k: acc }));
         if t.trim().is_empty() {
@@ -1686,7 +1686,7 @@ pub(crate) mod jsonc {
         } else {
             (m.start, m.val_end)
         };
-        // Si el miembro ocupaba sus propias líneas, quitarlas enteras.
+        // If the member took up its own lines, remove them whole.
         if s == m.start {
             let ls = t[..s].rfind('\n').map(|x| x + 1).unwrap_or(0);
             if t[ls..s].trim().is_empty() {
