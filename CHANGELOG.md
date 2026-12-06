@@ -5,6 +5,10 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-06
+
+Second Opinion: Google advisors can search the code, and a security fix for project folders.
+
 ### Added
 - **Second Opinion: advisors search the code.** With a project folder the advisors can also **search the code**, not only open files: the Antigravity models get two read-only
   tools, `grep` (regular expression over the file contents, optionally under a path or for a glob) and `glob` (files by path
@@ -19,6 +23,9 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   only stopped the model from calling them. Now a folder with any of that (anything in `.agents/` beyond skills, rules, workflows and
   `.md` files; for Codex, a `.codex/` folder) is not given to that advisor: it answers without the folder and the reply says
   "folder not shared: it contains agent plugins/hooks (...) that would run". Claude, which starts nothing from the folder, keeps it.
+
+### Changed
+- CI: `actions/checkout` and `actions/setup-node` v5 (Node 20 is deprecated on GitHub runners).
 
 ## [0.5.0] - 2026-12-06
 
