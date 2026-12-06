@@ -305,7 +305,7 @@
 
   <div class="s-row">
     <div class="lbl">
-      <b>{t('settings.terminal.claudeThemesLabel')}</b><small>{t('settings.terminal.claudeThemesHint')}</small>
+      <b>{t('settings.terminal.claudeThemesLabel')}</b><small title={t('settings.terminal.claudeThemesDetails')}>{t('settings.terminal.claudeThemesHint')}</small>
       {#if app.claudeThemesStatus}
         {#if app.claudeThemesStatus.failed.length}
           <small class="s-warnline">{t('settings.terminal.claudeThemesFailed', { list: app.claudeThemesStatus.failed.join(' · ') })}</small>
@@ -313,7 +313,7 @@
           <small>{tn('settings.terminal.claudeThemesDone', app.claudeThemesStatus.ok)}</small>
         {/if}
       {/if}
-      {#if s.claudeThemes && s.claudeThemeSet}<small>{t('settings.terminal.claudeThemeSetHint')}</small>{/if}
+      {#if s.claudeThemes && s.claudeThemeSet}<small title={t('settings.terminal.claudeThemeSetDetails')}>{t('settings.terminal.claudeThemeSetHint')}</small>{/if}
       {#if app.claudeThemeSetStatus}
         {#if app.claudeThemeSetStatus.failed.length}
           <small class="s-warnline">{t('settings.terminal.claudeThemesFailed', { list: app.claudeThemeSetStatus.failed.join(' · ') })}</small>
