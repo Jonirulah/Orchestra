@@ -1,0 +1,120 @@
+{
+  "providers": {
+    "google": {
+      "type": "agy",
+      "input": "stream",
+      "note": "Antigravity CLI (agy) with your Google account. input: stream (one turn, through stdin) or file (fallback)."
+    },
+    "codex": {
+      "type": "codex",
+      "note": "Codex CLI (codex exec, read-only sandbox) with your ChatGPT subscription."
+    },
+    "claude": {
+      "type": "claude",
+      "note": "Claude Code CLI (claude -p, read-only: Read/Grep/Glob, no MCP servers, safe mode) with your Claude subscription. id: opus, sonnet, haiku or a full model id."
+    },
+    "openrouter": {
+      "base": "https://openrouter.ai/api/v1",
+      "key": "OPENROUTER_API_KEY",
+      "extra": {
+        "usage": {
+          "include": true
+        }
+      },
+      "reasoning": "openrouter"
+    },
+    "local": {
+      "base": ""
+    }
+  },
+  "models": {
+    "argon": {
+      "provider": "google",
+      "id": "gemini-pro-orchestrator-argon",
+      "note": "Gemini 4 Argon (Orchestrator) through your Google subscription"
+    },
+    "neon": {
+      "provider": "google",
+      "id": "gemini-4-neon-xhigh",
+      "note": "Gemini 4 Neon XHigh through your Google subscription"
+    },
+    "hydrogen": {
+      "provider": "google",
+      "id": "gemini-4-hydrogen-xhigh",
+      "note": "Gemini 4 Hydrogen XHigh through your Google subscription"
+    },
+    "codex": {
+      "provider": "codex",
+      "id": "",
+      "enabled": false,
+      "note": "GPT through Codex CLI and your ChatGPT subscription (model from your Codex config)"
+    },
+    "claude-opus": {
+      "provider": "claude",
+      "id": "opus",
+      "note": "Claude Opus through Claude Code and your Claude subscription (same family as a Claude caller)"
+    },
+    "claude-sonnet": {
+      "provider": "claude",
+      "id": "sonnet",
+      "note": "Claude Sonnet through Claude Code and your Claude subscription (same family as a Claude caller)"
+    },
+    "gpt": {
+      "provider": "openrouter",
+      "id": "openai/gpt-6.1-sol",
+      "enabled": false,
+      "note": "GPT 6.1 Sol (OpenRouter)"
+    },
+    "grok": {
+      "provider": "openrouter",
+      "id": "x-ai/grok-4.7",
+      "enabled": false,
+      "note": "Grok 4.7 (OpenRouter)"
+    },
+    "qwen": {
+      "provider": "local",
+      "id": "qwen4",
+      "price": [
+        0,
+        0
+      ],
+      "max_kchars": 160,
+      "enabled": false,
+      "note": "Local OpenAI-compatible server (set its base URL)"
+    }
+  },
+  "accounts": [
+    {
+      "id": "default",
+      "label": "Default",
+      "dir": null,
+      "enabled": true,
+      "type": "agy"
+    },
+    {
+      "id": "default",
+      "label": "Default",
+      "dir": null,
+      "enabled": true,
+      "type": "codex"
+    },
+    {
+      "id": "default",
+      "label": "Default",
+      "dir": null,
+      "enabled": true,
+      "type": "claude"
+    }
+  ],
+  "panel_default": [
+    "argon",
+    "neon"
+  ],
+  "ask_default": "argon",
+  "max_kchars": 320,
+  "max_output_tokens": 32000,
+  "timeout_s": 600,
+  "images_max": 8,
+  "images_max_mb": 5,
+  "session_images": 3
+}

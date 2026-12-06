@@ -4,8 +4,8 @@
   import * as be from '../lib/backend.ts';
   import * as so from '../lib/secondopinionbe.ts';
   import {
-    accountRows, canActivate, configWithRows, effortApplies, EFFORTS, providerKind, quotaOf, registerPlan, rowsFromConfig, validate, withAccounts,
-    type AccountRow, type Issue, type ModelRow, type SoConfig, type SoStatus,
+    accountRows, canActivate, configWithRows, effortApplies, EFFORTS, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, IMAGE_LIMITS,
+    type AccountKind, type AccountRow, type ImageLimitKey, type Issue, type ModelRow, type SoConfig, type SoStatus,
   } from '../lib/secondopinion.ts';
 
   let st = $state<SoStatus | null>(null);
@@ -13,6 +13,7 @@
   let rows = $state<ModelRow[]>([]);
   let google = $state<AccountRow[]>([]);
   let codexAcc = $state<AccountRow[]>([]);
+  let claudeAcc = $state<AccountRow[]>([]);
   let wanted = $state<Set<string>>(new Set());
   let loadErr = $state('');
   let msg = $state<{ ok: boolean; text: string } | null>(null);
@@ -20,14 +21,14 @@
   let confirming = $state(false);
   let usage = $state<Record<string, so.UsageInfo | null>>({});
   let agyModels = $state<[string, string][]>([]);
-  let newFolder = $state({ agy: '', codex: '' });
+  let newFolder = $state({ agy: '', codex: '', claude: '' });
   let keyInput = $state('');
   let issues = $state<Issue[]>([]);
 
   const active = $derived(canActivate(st));
   const plan = $derived(st ? registerPlan(st.agents, wanted) : { on: [], off: [] });
   const anyOurs = $derived(!!st?.agents.some((a) => a.state === 'ours'));
-  const providers = $derived(cfg ? Object.keys(cfg.proveedores) : []);
+  const providers = $derived(cfg ? Object.keys(cfg.providers) : []);
   const enabledNames = $derived(rows.filter((r) => r.enabled).map((r) => r.name.trim()));
   const localProviders = $derived(cfg ? providers.filter((p) => providerKind(cfg!, p) === 'local') : []);
 
@@ -39,6 +40,7 @@
       rows = rowsFromConfig(c);
       google = accountRows(st.google, c, 'agy');
       codexAcc = accountRows(st.codexAccounts, c, 'codex');
+      claudeAcc = accountRows(st.claudeAccounts, c, 'claude');
       wanted = new Set(st.agents.filter((a) => a.state === 'ours').map((a) => a.id));
       loadErr = '';
       for (const g of google) void refreshUsage(g, false);
@@ -75,7 +77,7 @@
 
   async function apply() {
     if (!st) return;
-    // Primera vez que se enciende en alguna cuenta: aviso de privacidad antes.
+    // First time it is switched on in some account: privacy notice first.
     if (plan.on.length && !anyOurs && !confirming) { confirming = true; return; }
     confirming = false;
     busy = true;
@@ -95,13 +97,13 @@
     return n;
   }
 
-  async function addFolder(kind: 'agy' | 'codex') {
+  async function addFolder(kind: AccountKind) {
     const dir = newFolder[kind].trim();
     if (!dir) return;
     try {
       const id = await so.soCheckDir(kind, dir);
       const row: AccountRow = { id, label: id, dir, detected: false, enabled: true };
-      if (kind === 'agy') { google = [...google, row]; void refreshUsage(row, true); } else codexAcc = [...codexAcc, row];
+      if (kind === 'agy') { google = [...google, row]; void refreshUsage(row, true); } else if (kind === 'codex') codexAcc = [...codexAcc, row]; else claudeAcc = [...claudeAcc, row];
       newFolder = { ...newFolder, [kind]: '' };
     } catch (e) {
       msg = { ok: false, text: String(e) };
@@ -125,17 +127,17 @@
 
   function setPanel(name: string, on: boolean) {
     if (!cfg) return;
-    const cur = new Set(cfg.consejo_por_defecto || []);
+    const cur = new Set(cfg.panel_default || []);
     if (on) cur.add(name); else cur.delete(name);
-    cfg = { ...cfg, consejo_por_defecto: rows.map((r) => r.name.trim()).filter((n) => cur.has(n)) };
+    cfg = { ...cfg, panel_default: rows.map((r) => r.name.trim()).filter((n) => cur.has(n)) };
   }
 
-  function setNum(k: 'max_kchars' | 'max_tokens_salida' | 'timeout_s', v: string) {
+  function setNum(k: 'max_kchars' | 'max_output_tokens' | 'timeout_s' | ImageLimitKey, v: string) {
     if (cfg) cfg = { ...cfg, [k]: Number(v) };
   }
 
   function setBase(p: string, v: string) {
-    if (cfg) cfg = { ...cfg, proveedores: { ...cfg.proveedores, [p]: { ...cfg.proveedores[p], base: v.trim() } } };
+    if (cfg) cfg = { ...cfg, providers: { ...cfg.providers, [p]: { ...cfg.providers[p], base: v.trim() } } };
   }
 
   async function save() {
@@ -143,6 +145,7 @@
     let next = configWithRows(cfg, rows);
     next = withAccounts(next, 'agy', google);
     next = withAccounts(next, 'codex', codexAcc);
+    next = withAccounts(next, 'claude', claudeAcc);
     issues = validate(next, rows, st.hasKey);
     if (issues.length) { msg = null; return; }
     try {
@@ -154,7 +157,7 @@
     }
   }
 
-  /** La clave va en la entrada de cada cuenta: al cambiarla se reescriben las nuestras. */
+  /** The key goes in each account's entry: changing it rewrites ours. */
   async function rewriteOurs() {
     const ours = st?.agents.filter((a) => a.state === 'ours').map((a) => a.id) ?? [];
     if (ours.length) await so.soRegister(ours, true);
@@ -179,7 +182,7 @@
 
   const provLabel = (p: string) => {
     const k = cfg ? providerKind(cfg, p) : 'local';
-    return k === 'agy' ? t('addons.so.provAgy') : k === 'codex' ? t('addons.so.provCodex') : k === 'openrouter' ? t('addons.so.provOpenrouter') : t('addons.so.provLocal');
+    return k === 'agy' ? t('addons.so.provAgy') : k === 'codex' ? t('addons.so.provCodex') : k === 'claude' ? t('addons.so.provClaude') : k === 'openrouter' ? t('addons.so.provOpenrouter') : t('addons.so.provLocal');
   };
   const stateLabel = (s: string) => (s === 'ours' ? t('addons.so.stateOurs') : s === 'foreign' ? t('addons.so.stateForeign') : t('addons.so.stateOff'));
 </script>
@@ -204,6 +207,7 @@
       <li class:ok={!!st.node} data-testid="so-node">{t('addons.so.reqNode')}: {st.node ? t('addons.so.found', { path: st.node }) : t('addons.so.missing')}</li>
       <li class:ok={!!st.agy}>{t('addons.so.reqAgy')}: {st.agy ? t('addons.so.found', { path: st.agy }) : t('addons.so.missing')}</li>
       <li class:ok={!!st.codex}>{t('addons.so.reqCodex')}: {st.codex ? t('addons.so.found', { path: st.codex }) : t('addons.so.missing')}</li>
+      <li class:ok={!!st.claude}>{t('addons.so.reqClaude')}: {st.claude ? t('addons.so.found', { path: st.claude }) : t('addons.so.missing')}</li>
     </ul>
     {#if !active}<p class="s-state bad" role="alert" data-testid="so-no-node">{t('addons.so.noNode')}</p>{/if}
 
@@ -277,6 +281,26 @@
       </div>
     {/if}
 
+    {#if st.claude || claudeAcc.some((c) => c.dir)}
+      <h5>{t('addons.so.claudeTitle')}</h5>
+      <small class="note">{t('addons.so.claudeHint')}</small>
+      <ul class="so-list" data-testid="so-claude-accounts">
+        {#each claudeAcc as c, i (c.dir ?? 'default')}
+          <li>
+            <label>
+              <input type="checkbox" checked={c.enabled} onchange={(e) => (claudeAcc = claudeAcc.map((x, j) => (j === i ? { ...x, enabled: e.currentTarget.checked } : x)))} />
+              <b>{c.dir ? c.label : t('addons.so.default')}</b> <small>{c.dir ?? ''}</small>
+            </label>
+            <button type="button" class="iconbtn" title={t('addons.so.moveUp')} aria-label={t('addons.so.moveUp')} disabled={i === 0} onclick={() => (claudeAcc = moveUp(claudeAcc, i))}>↑</button> <!-- i18n-ignore: icon -->
+          </li>
+        {/each}
+      </ul>
+      <div class="so-add">
+        <input type="text" placeholder={t('addons.so.folderPlaceholder')} aria-label={t('addons.so.addFolder')} bind:value={newFolder.claude} />
+        <button type="button" class="btn" onclick={() => void addFolder('claude')}>{t('addons.so.add')}</button>
+      </div>
+    {/if}
+
     <h5>{t('addons.so.modelsTitle')}</h5>
     <small class="note">{t('addons.so.modelsHint')}</small>
     <datalist id="so-agy-models">{#each agyModels as [id, name] (id)}<option value={id}>{name}</option>{/each}</datalist>
@@ -289,13 +313,14 @@
             <td><input type="checkbox" bind:checked={r.enabled} aria-label={t('addons.so.colOn')} /></td>
             <td><input type="text" bind:value={r.name} aria-label={t('addons.so.colName')} size="9" /></td>
             <td><select bind:value={r.provider} aria-label={t('addons.so.colProvider')}>{#each providers as p (p)}<option value={p}>{provLabel(p)}</option>{/each}</select></td>
-            <td><input type="text" bind:value={r.id} aria-label={t('addons.so.colId')} list={k === 'agy' ? 'so-agy-models' : undefined} placeholder={k === 'codex' ? t('addons.so.codexIdHint') : ''} /></td>
+            <td><input type="text" bind:value={r.id} aria-label={t('addons.so.colId')} list={k === 'agy' ? 'so-agy-models' : undefined} placeholder={k === 'codex' ? t('addons.so.codexIdHint') : k === 'claude' ? t('addons.so.claudeIdHint') : ''} /></td>
             <td>{#if effortApplies(k)}<select bind:value={r.effort} aria-label={t('addons.so.colEffort')}>{#each EFFORTS as e (e)}<option value={e}>{e || t('addons.so.effortNone')}</option>{/each}</select>{/if}</td>
             <td><button type="button" class="iconbtn" title={t('addons.so.remove')} aria-label={t('addons.so.remove')} onclick={() => (rows = rows.filter((_, j) => j !== i))}>×</button></td> <!-- i18n-ignore: icon -->
           </tr>
         {/each}
       </tbody>
     </table>
+    {#if sameFamily(st.agents, wanted, cfg, rows)}<small class="note" data-testid="so-same-family">{t('addons.so.sameFamily')}</small>{/if}
     <div class="s-actions">
       <button type="button" class="btn" onclick={addModel}>{t('addons.so.addModel')}</button>
       <button type="button" class="btn" disabled={!st.agy} onclick={() => void listModels()}>{t('addons.so.loadModels')}</button>
@@ -309,19 +334,22 @@
       <div class="lbl"><b>{t('addons.so.panel')}</b></div>
       <div class="so-chips">
         {#each enabledNames as n (n)}
-          <label><input type="checkbox" checked={(cfg.consejo_por_defecto || []).includes(n)} onchange={(e) => setPanel(n, e.currentTarget.checked)} /> {n}</label>
+          <label><input type="checkbox" checked={(cfg.panel_default || []).includes(n)} onchange={(e) => setPanel(n, e.currentTarget.checked)} /> {n}</label>
         {/each}
       </div>
     </div>
 
     <h5>{t('addons.so.limitsTitle')}</h5>
     <div class="s-row"><div class="lbl"><b>{t('addons.so.maxKchars')}</b></div><div class="ctl"><input type="number" min="10" max="2000" value={cfg.max_kchars ?? 320} onchange={(e) => setNum('max_kchars', e.currentTarget.value)} /></div></div>
-    <div class="s-row"><div class="lbl"><b>{t('addons.so.maxTokens')}</b></div><div class="ctl"><input type="number" min="256" max="200000" value={cfg.max_tokens_salida ?? 32000} onchange={(e) => setNum('max_tokens_salida', e.currentTarget.value)} /></div></div>
+    <div class="s-row"><div class="lbl"><b>{t('addons.so.maxTokens')}</b></div><div class="ctl"><input type="number" min="256" max="200000" value={cfg.max_output_tokens ?? 32000} onchange={(e) => setNum('max_output_tokens', e.currentTarget.value)} /></div></div>
     <div class="s-row"><div class="lbl"><b>{t('addons.so.timeout')}</b></div><div class="ctl"><input type="number" min="30" max="3600" value={cfg.timeout_s ?? 600} onchange={(e) => setNum('timeout_s', e.currentTarget.value)} /></div></div>
+    <div class="s-row"><div class="lbl"><b>{t('addons.so.imagesMax')}</b><small>{t('addons.so.imagesMaxHint')}</small></div><div class="ctl"><input type="number" min={IMAGE_LIMITS.images_max.lo} max={IMAGE_LIMITS.images_max.hi} value={cfg.images_max ?? IMAGE_LIMITS.images_max.def} onchange={(e) => setNum('images_max', e.currentTarget.value)} /></div></div>
+    <div class="s-row"><div class="lbl"><b>{t('addons.so.imagesMaxMb')}</b></div><div class="ctl"><input type="number" min={IMAGE_LIMITS.images_max_mb.lo} max={IMAGE_LIMITS.images_max_mb.hi} value={cfg.images_max_mb ?? IMAGE_LIMITS.images_max_mb.def} onchange={(e) => setNum('images_max_mb', e.currentTarget.value)} /></div></div>
+    <div class="s-row"><div class="lbl"><b>{t('addons.so.sessionImages')}</b><small>{t('addons.so.sessionImagesHint')}</small></div><div class="ctl"><input type="number" min={IMAGE_LIMITS.session_images.lo} max={IMAGE_LIMITS.session_images.hi} value={cfg.session_images ?? IMAGE_LIMITS.session_images.def} onchange={(e) => setNum('session_images', e.currentTarget.value)} /></div></div>
     {#each localProviders as p (p)}
       <div class="s-row">
         <div class="lbl"><b>{t('addons.so.localBase')} ({p})</b><small>{t('addons.so.localBaseHint')}</small></div>
-        <div class="ctl col"><input type="text" value={cfg.proveedores[p].base ?? ''} onchange={(e) => setBase(p, e.currentTarget.value)} /></div>
+        <div class="ctl col"><input type="text" value={cfg.providers[p].base ?? ''} onchange={(e) => setBase(p, e.currentTarget.value)} /></div>
       </div>
     {/each}
 

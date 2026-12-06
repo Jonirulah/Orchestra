@@ -1,4 +1,4 @@
-// Llamadas al backend del addon Second Opinion (second_opinion.rs). Fuera de Tauri (navegador de desarrollo), datos de demo.
+// Calls to the backend of the Second Opinion addon (second_opinion.rs). Outside Tauri (development browser), demo data.
 import { invoke } from '@tauri-apps/api/core';
 import { inTauri } from './backend.ts';
 import type { SoStatus } from './secondopinion.ts';
@@ -17,6 +17,8 @@ const demoStatus = (): SoStatus => ({
   ],
   google: [{ id: 'default', label: 'Default', dir: null, detected: true }], // i18n-ignore: demo data
   codexAccounts: [{ id: 'default', label: 'Default', dir: null, detected: false }], // i18n-ignore: demo data
+  claude: 'C:\\Users\\demo\\.local\\bin\\claude.exe', // i18n-ignore: demo data
+  claudeAccounts: [{ id: 'default', label: 'Default', dir: null, detected: true }], // i18n-ignore: demo data
 });
 let demoCfg = '';
 
@@ -30,7 +32,7 @@ export async function soRegister(ids: string[], on: boolean): Promise<RegResult[
 }
 export async function soConfigGet(): Promise<string> {
   if (!inTauri) {
-    if (!demoCfg) demoCfg = await (await fetch('/addons/second-opinion/modelos.default.json')).text().catch(() => '{"proveedores":{},"modelos":{}}');
+    if (!demoCfg) demoCfg = await (await fetch('/addons/second-opinion/models.default.json')).text().catch(() => '{"providers":{},"models":{}}');
     return demoCfg;
   }
   return invoke<string>('so_config_get');
@@ -48,8 +50,8 @@ export async function soAgyModels(dir: string | null): Promise<[string, string][
   if (!inTauri) return [['gemini-4-neon-high', 'Gemini 4 Neon (High)'], ['claude-opus-5-5-high', 'Claude Opus 5.5 (High)']]; // i18n-ignore: demo data
   return invoke<[string, string][]>('so_agy_models', { dir });
 }
-/** Id que tendría la cuenta, o error si la carpeta no vale. */
-export async function soCheckDir(kind: 'agy' | 'codex', dir: string): Promise<string> {
+/** Id the account would have, or an error if the folder is not valid. */
+export async function soCheckDir(kind: 'agy' | 'codex' | 'claude', dir: string): Promise<string> {
   if (!inTauri) return dir.split(/[\\/]/).pop() || 'dir';
   return invoke<string>('so_check_dir', { kind, dir });
 }
