@@ -17,7 +17,7 @@ function acc(id: string, servers: McpDef[]): McpAccount {
   return { id, provider, dir: id, isDefault: false, label: null, source: '', servers, error: null };
 }
 
-test('pegar del README → formulario → definición para Rust', () => {
+test('paste from the README → form → definition for Rust', () => {
   const r = parsePasted('claude mcp add brave -e BRAVE_API_KEY=abc -- npx -y "@modelcontextprotocol/server-brave-search" "dir with space"');
   const f = formFromDraft(r.drafts[0]);
   assert.equal(f.argsText, '-y\n@modelcontextprotocol/server-brave-search\ndir with space');
@@ -26,24 +26,24 @@ test('pegar del README → formulario → definición para Rust', () => {
     name: 'brave', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-brave-search', 'dir with space'], url: null,
     env: [{ key: 'BRAVE_API_KEY', value: 'abc' }], headers: [], bearerEnvVar: null, scope: 'user', projectPath: null,
   });
-  // http: env y comando fuera; filas vacías fuera.
+  // http: env and command out; empty rows out.
   const h = { ...emptyForm(), name: 'gh', transport: 'http' as const, url: 'https://x/mcp', headers: [{ key: 'X-Key', value: 's' }, { key: ' ', value: '' }], env: [{ key: 'A', value: '1' }], bearerEnvVar: 'TOK' };
   assert.deepEqual(formToDef(h), { name: 'gh', transport: 'http', command: null, args: [], url: 'https://x/mcp', env: [], headers: [{ key: 'X-Key', value: 's' }], bearerEnvVar: 'TOK', scope: 'user', projectPath: null });
-  // Ámbito de proyecto: pide carpeta.
+  // Project scope: asks for a folder.
   const p = { ...emptyForm(), name: 'db', command: 'uvx', scope: 'project' as const };
   assert.deepEqual(validateForm(p, ['a']), ['project']);
   assert.deepEqual(validateForm({ ...p, project: 'C:/Dev/app' }, ['a']), []);
   assert.equal(formToDef({ ...p, project: ' C:/Dev/app ' }).projectPath, 'C:/Dev/app');
 });
 
-test('validación: nombre, comando, URL, claves, cuentas', () => {
+test('validation: name, command, URL, keys, accounts', () => {
   assert.deepEqual(validateForm(emptyForm(), []), ['name', 'command', 'targets']);
   const f = { ...emptyForm(), name: 'ok', transport: 'http' as const, url: 'ftp://x', headers: [{ key: 'bad key', value: 'v' }], bearerEnvVar: '1X' };
   assert.deepEqual(validateForm(f, ['a']), ['url', 'headerKey', 'bearer']);
   assert.deepEqual(validateForm({ ...emptyForm(), name: '-x', command: 'c', env: [{ key: '9A', value: '' }] }, ['a']), ['name', 'envKey']);
 });
 
-test('destinos de Aplicar a / Quitar de / Igualar a esta', () => {
+test('targets of Apply to / Remove from / Match this one', () => {
   const accounts = [
     acc('claude:a', [def('github', 'f1'), def('unity', 'u1', { scope: 'local', projectPath: 'C:/p' })]),
     acc('claude:b', [def('github', 'f2')]),
@@ -56,17 +56,17 @@ test('destinos de Aplicar a / Quitar de / Igualar a esta', () => {
   assert.deepEqual(copyTargets(gh1, rows, accounts), ['opencode:global']);
   assert.deepEqual(removeTargets(gh1, accounts), ['claude:a', 'codex:c']);
   assert.deepEqual(equalizeTargets(gh1, rows, accounts), ['claude:b']);
-  // Ámbito local de Claude: no se quita desde aquí, pero sí se puede copiar al ámbito user de las demás.
+  // Claude local scope: not removed from here, but it can be copied to the others' user scope.
   assert.deepEqual(removeTargets(unity, accounts), []);
   assert.deepEqual(copyTargets(unity, rows, accounts), ['claude:a', 'claude:b', 'codex:c', 'opencode:global']);
   const c = copyChange(gh1, accounts, ['claude:b'], true)!;
   assert.deepEqual(c, { kind: 'copy', from: { accountId: 'claude:a', scope: 'user', name: 'github', projectPath: null }, targets: ['claude:b'], replace: true });
-  // Gestionado fuera (plugin): no hay origen.
+  // Managed outside (plugin): there is no source.
   const p = buildMcpRows([acc('claude:a', [def('sentry', 's', { scope: 'plugin', managedBy: 'plugin:x' })])]);
   assert.equal(copyChange(p[0], [acc('claude:a', [def('sentry', 's', { scope: 'plugin', managedBy: 'plugin:x' })])], ['claude:b'], false), null);
 });
 
-test('vista previa: resumen, aplicar solo si hay algo; resultado y comprobación tras relistar', () => {
+test('preview: summary, apply only if there is something; result and check after relisting', () => {
   const step = (accountId: string, over: Partial<McpPlanStep>): McpPlanStep => ({ accountId, provider: 'claude', action: 'add', file: 'f', lines: ['x'], blocked: null, note: null, ...over });
   const steps = [step('a', {}), step('b', { blocked: 'Codex CLI cannot set HTTP headers' }), step('c', { action: 'skip', note: 'Already there' })];
   assert.deepEqual(planSummary(steps), { apply: 1, skip: 1, blocked: 1 });
@@ -84,17 +84,17 @@ test('vista previa: resumen, aplicar solo si hay algo; resultado y comprobación
   assert.deepEqual(relistCheck({ kind: 'remove', name: 'gh', targets: ['a'] }, results, [acc('a', [])]), { a: true });
 });
 
-test('validación diferida: el formulario recién abierto no enseña ningún error; al salir de un campo, solo el suyo; al pedir la vista previa, todos', () => {
+test('deferred validation: a freshly opened form shows no errors; leaving a field shows only its own; requesting the preview shows all', () => {
   const errs = validateForm(emptyForm(), []);
   assert.deepEqual(errs, ['name', 'command', 'targets']);
-  assert.deepEqual(shownErrors(errs, {}, false), [], 'recién abierto: nada en rojo');
-  assert.deepEqual(shownErrors(errs, { name: true }, false), ['name'], 'tras salir del nombre');
-  assert.deepEqual(shownErrors(errs, { url: true }, false), [], 'un campo tocado que está bien no enseña nada');
+  assert.deepEqual(shownErrors(errs, {}, false), [], 'freshly opened: nothing red');
+  assert.deepEqual(shownErrors(errs, { name: true }, false), ['name'], 'after leaving the name');
+  assert.deepEqual(shownErrors(errs, { url: true }, false), [], 'a touched field that is fine shows nothing');
   assert.deepEqual(shownErrors(errs, {}, true), ['name', 'command', 'targets'], 'tras pulsar Vista previa');
 });
 
-// Caso de la crítica v3 (grave 4): A en Main y Work, B en b → «Igualar a A» toca SOLO b; Main y Work «sin cambios».
-test('igualar a A: solo la cuenta con B cambia; las que ya tienen A salen como sin cambios', () => {
+// Case from critique v3 (severe 4): A in Main and Work, B in b → "Match to A" touches ONLY b; Main and Work "no changes".
+test('match to A: only the account with B changes; those that already have A show as no changes', () => {
   const A = def('github', 'aaaa', { envKeys: ['GITHUB_PERSONAL_ACCESS_TOKEN'] });
   const B = def('github', 'bbbb', { args: ['-y', '@x/github@0.5.0'], envKeys: ['GITHUB_TOKEN'] });
   const accounts = [acc('claude:main', [A]), acc('codex:work', [{ ...A }]), acc('claude:b', [B])];
@@ -113,13 +113,13 @@ test('igualar a A: solo la cuenta con B cambia; las que ya tienen A salen como s
     ['codex:work', 'same', '', 'A', true],
     ['claude:b', 'replace', 'B', 'A', false],
   ]);
-  // Y al revés: igualar a B toca Main y Work, no b.
+  // And the other way round: matching to B touches Main and Work, not b.
   assert.deepEqual(equalizeTargets(vB, rows, accounts), ['claude:main', 'codex:work']);
 });
 
-// Grave 5: una cuenta con la misma definición en dos ámbitos (usuario + local de un proyecto). «Quitar» toca solo el
-// de usuario, dice qué ámbito y fichero, y que el local se queda.
-test('quitar con el mismo MCP en dos ámbitos dice cuál toca (ámbito y fichero) y cuál se queda', () => {
+// Severe 5: an account with the same definition in two scopes (user + a project's local). "Remove" touches only the
+// user one, says which scope and file, and that the local one stays.
+test('removing with the same MCP in two scopes says which one it touches (scope and file) and which stays', () => {
   const A = def('github', 'aaaa');
   const local = { ...A, scope: 'local' as const, projectPath: 'C:/Dev/game' };
   const accounts = [acc('claude:main', [A, local]), acc('claude:b', [{ ...local }])];
@@ -135,7 +135,7 @@ test('quitar con el mismo MCP en dos ámbitos dice cuál toca (ámbito y fichero
   assert.deepEqual(e.keeps.map((d) => [d.scope, d.projectPath]), [['local', 'C:/Dev/game']]);
 });
 
-test('vista previa: bloqueado, misma definición y salto llevan su motivo', () => {
+test('preview: blocked, same definition and skip carry their reason', () => {
   const A = def('x', 'f1');
   const accounts = [acc('claude:a', [A]), acc('codex:c', []), acc('opencode:global', [])];
   const rows = buildMcpRows(accounts);
@@ -149,7 +149,7 @@ test('vista previa: bloqueado, misma definición y salto llevan su motivo', () =
   assert.match(p[1].reason!, /headers/);
 });
 
-test('comandos de la vista previa: el JSON sale formateado en varias líneas', () => {
+test('preview commands: the JSON comes out formatted over several lines', () => {
   const f = formatPlanLine(`CLAUDE_CONFIG_DIR=C:\\x claude mcp add-json gh '{"args":["-y","a"],"type":"stdio"}' --scope user`);
   assert.equal(f.head, "CLAUDE_CONFIG_DIR=C:\\x claude mcp add-json gh '");
   assert.equal(f.json, '{\n  "args": [\n    "-y",\n    "a"\n  ],\n  "type": "stdio"\n}');
@@ -160,7 +160,7 @@ test('comandos de la vista previa: el JSON sale formateado en varias líneas', (
   assert.deepEqual(formatPlanLine('codex mcp remove gh'), { head: 'codex mcp remove gh', json: null, tail: '' });
 });
 
-test('Quitar / Igualar: qué copias del ámbito local o de proyecto siguen activas (y cuáles se pueden incluir)', () => {
+test('Remove / Match: which local or project scope copies stay active (and which can be included)', () => {
   const A = def('github', 'A');
   const B = def('github', 'B');
   const accounts = [
@@ -170,21 +170,21 @@ test('Quitar / Igualar: qué copias del ámbito local o de proyecto siguen activ
   ];
   const rows = buildMcpRows(accounts);
   const vA = rows[0].variants.find((v) => v.fingerprint === 'A')!;
-  // Quitar A de Main: Main seguirá usando A desde C:/Dev/game; con includeLocal, ya no.
+  // Remove A from Main: Main will keep using A from C:/Dev/game; with includeLocal, no longer.
   const rm = { kind: 'remove' as const, name: 'github', targets: ['claude:main'] };
   assert.deepEqual(lingering(rm, accounts, rows, vA).map((l) => [l.accountId, l.letter, l.scope, l.path, l.removable]), [['claude:main', 'A', 'local', 'C:/Dev/game', true]]);
   assert.deepEqual(lingering(rm, accounts, rows, vA, true), []);
-  // Igualar a A: b seguirá usando B desde C:/Dev/web (proyecto: no se puede incluir); su local ya es A.
+  // Match to A: b will keep using B from C:/Dev/web (project: can't be included); its local one is already A.
   const eq = copyChange(vA, accounts, ['claude:b'], true)!;
   const l = lingering(eq, accounts, rows, vA, true);
   assert.deepEqual(l.map((x) => [x.accountId, x.letter, x.scope, x.removable]), [['claude:b', 'B', 'project', false]]);
-  // Sin incluir el local: las copias locales que YA son A no cuentan (Main en C:/Dev/game, b en C:/Dev/orchestra).
+  // Without including the local one: local copies that ARE already A don't count (Main in C:/Dev/game, b in C:/Dev/orchestra).
   assert.deepEqual(lingering(eq, accounts, rows, vA).map((x) => [x.accountId, x.scope]), [['claude:b', 'project']]);
-  // Aplicar a (sin sustituir) y añadir: nada que avisar.
+  // Apply to (without replacing) and add: nothing to warn about.
   assert.deepEqual(lingering(copyChange(vA, accounts, ['codex:w'], false)!, accounts, rows, vA), []);
 });
 
-test('marcador del README (YOUR_KEY, <token>, xxx…): campo en rojo y sin vista previa hasta cambiarlo', () => {
+test('README placeholder (YOUR_KEY, <token>, xxx…): field red and no preview until it is changed', () => {
   for (const v of ['YOUR_KEY', 'your-api-key', '<token>', '<YOUR_GITHUB_PAT>', 'xxx', 'xxxxxxxx', 'sk-xxxx', 'ghp_...', '[API_KEY]', '{{TOKEN}}', 'changeme', 'my_token', '...', 'API_KEY_HERE'])
     assert.ok(isReadmePlaceholder(v), v);
   for (const v of ['bsk-9f2e7c1a55d04b8e', 'ghp_A1b2C3d4E5f6G7h8', '${GITHUB_TOKEN}', '{env:TOKEN}', 'Bearer abc.def', 'production', 'C:\Dev', ''])

@@ -1,5 +1,5 @@
-// Modelo puro (sin Svelte ni Tauri) para poder probarlo con `node --test`.
-// Solo sintaxis TS borrable: sin enums ni namespaces.
+// Pure model (no Svelte or Tauri) so it can be tested with `node --test`.
+// Erasable TS syntax only: no enums or namespaces.
 import { t } from './i18n.ts';
 import type { ItemId } from './statusbar.ts';
 import { cleanEnvRows } from './agentenv.ts';
@@ -16,7 +16,7 @@ export interface PaneSpec {
 
 export interface Pane {
   id: string;
-  /** Celda en la cuadrícula. `parked` = vivo pero sin hueco visible. */
+  /** Cell in the grid. `parked` = alive but without a visible slot. */
   col: number;
   row: number;
   colSpan: number;
@@ -25,40 +25,40 @@ export interface Pane {
   kind: PaneKind;
   icon: string;
   title: string;
-  /** Referencia al perfil de origen (host, shell, agente) para reiniciar o mostrar. */
+  /** Reference to the source profile (host, shell, agent) for restarting or display. */
   ref?: string;
   spec: PaneSpec;
-  /** Última sesión de Claude que alojó este panel (la ve el escaneo de agentes). Sirve para retomarla al reabrir. */
+  /** Last Claude session hosted by this pane (seen by the agent scan). Used to resume it on reopen. */
   lastSession?: LastSession;
 }
 
-/** `id` = UUID de la sesión; `dir` = carpeta de la cuenta donde vive su transcripción; `ended` = la cerró el usuario (/exit);
- *  `since` = cuándo (ms) vio Orchestra por primera vez esa sesión en este panel (desempata dos paneles con la misma). */
+/** `id` = session UUID; `dir` = folder of the account where its transcript lives; `ended` = the user closed it (/exit);
+ *  `since` = when (ms) Orchestra first saw that session in this pane (breaks ties between two panes with the same one). */
 export interface LastSession { id: string; dir: string; ended?: boolean; since?: number }
 
 export interface Workspace {
   id: string;
   name: string;
-  cols: number[]; // fracciones, suman 1
+  cols: number[]; // fractions, they add up to 1
   rows: number[];
   panes: Pane[];
   focusId?: string;
   maximizedId?: string;
-  /** Elementos propios de la barra de estado en esta pestaña (ausente = la lista global). Ver statusbar.ts. */
+  /** This tab's own status bar items (absent = the global list). See statusbar.ts. */
   statusBarItems?: ItemId[];
 }
 
-/** Permiso que se da a los agentes (Claude, Codex...) para usar este host vía MCP. */
+/** Permission given to agents (Claude, Codex...) to use this host via MCP. */
 export type AgentAccess = 'none' | 'read' | 'ask' | 'full';
 
 export type AuthMethod = 'agent' | 'key' | 'password';
 export const AUTH_METHODS: AuthMethod[] = ['agent', 'key', 'password'];
 
-/** Qué hacer con la huella del servidor en hosts con secreto guardado (el askpass no contesta «yes/no»).
- *  'confirm' = Orchestra enseña la huella y pregunta antes de confiar; 'accept-new' = confiar la primera vez. */
+/** What to do with the server fingerprint on hosts with a saved secret (askpass can't answer "yes/no").
+ *  'confirm' = Orchestra shows the fingerprint and asks before trusting; 'accept-new' = trust the first time. */
 export type HostKeyPolicy = 'confirm' | 'accept-new';
 export const HOST_KEY_POLICIES: readonly HostKeyPolicy[] = ['confirm', 'accept-new'];
-/** Valor por host: 'default' = sigue el ajuste global. */
+/** Per-host value: 'default' = follow the global setting. */
 export type HostKeyChoice = 'default' | HostKeyPolicy;
 export const HOST_KEY_CHOICES: readonly HostKeyChoice[] = ['default', 'confirm', 'accept-new'];
 
@@ -71,28 +71,28 @@ export interface Host {
   host: string;
   user?: string;
   port?: number;
-  /** 'agent' = ssh-agent / ~/.ssh/config / lo que pida la terminal (comportamiento clásico). */
+  /** 'agent' = ssh-agent / ~/.ssh/config / whatever the terminal asks for (classic behavior). */
   authMethod: AuthMethod;
   identityFile?: string;
-  /** Solo banderas: el secreto vive en el Administrador de credenciales de Windows, nunca aquí. */
+  /** Flags only: the secret lives in Windows Credential Manager, never here. */
   hasPassword?: boolean;
   hasPassphrase?: boolean;
-  /** Huella del servidor con secreto guardado. Ausente o 'default' = el ajuste global. */
+  /** Fingerprint of a server with a saved secret. Absent or 'default' = the global setting. */
   hostKeyPolicy?: HostKeyChoice;
   proxyJump?: string;
-  /** Comando remoto al conectar (ej. `cd /srv/app && bash -l`). */
+  /** Remote command on connect (e.g. `cd /srv/app && bash -l`). */
   command?: string;
-  /** Reanuda/crea una sesión tmux persistente en el remoto. */
+  /** Resumes/creates a persistent tmux session on the remote. */
   tmux?: boolean;
-  /** Abre una segunda conexión SSH pequeña (no interactiva) para enseñar CPU/RAM/disco/red del servidor en la barra de estado. Apagado por defecto. */
+  /** Opens a second small (non-interactive) SSH connection to show the server's CPU/RAM/disk/network in the status bar. Off by default. */
   remoteMetrics?: boolean;
-  /** Puertos del remoto que se reenvían solos al conectar (túnel `ssh -L` a 127.0.0.1; ver portdetect.ts / portfwd.rs). */
+  /** Remote ports forwarded automatically on connect (`ssh -L` tunnel to 127.0.0.1; see portdetect.ts / portfwd.rs). */
   forwards?: SavedForward[];
   notes?: string;
   agentAccess: AgentAccess;
 }
 
-/** Reenvío guardado en un host: puerto remoto y, si se quiere otro, el local preferido. */
+/** Forward saved on a host: remote port and, if wanted, a different preferred local one. */
 export interface SavedForward { remote: number; local?: number }
 
 export const MIN_TRACK_PX = 140;
@@ -106,7 +106,7 @@ export interface LayoutPreset {
 
 export const PRESETS: LayoutPreset[] = [
   { id: '1x1', label: '1 × 1', cols: 1, rows: 1 },
-  // `label` con getter: se traduce al LEER (no al importar el módulo).
+  // `label` as a getter: translated on READ (not when the module is imported).
   { id: '2x1', get label() { return t('model.preset.twoColumns'); }, cols: 2, rows: 1 },
   { id: '1x2', get label() { return t('model.preset.twoRows'); }, cols: 1, rows: 2 },
   { id: '2x2', label: '2 × 2', cols: 2, rows: 2 },
@@ -117,19 +117,19 @@ export const PRESETS: LayoutPreset[] = [
   { id: '4x4', label: '4 × 4', cols: 4, rows: 4 },
 ];
 
-/** Nombre por defecto guardado en el estado (en inglés; ver `displayName`). */
+/** Default name saved in the state (in English; see `displayName`). */
 export const DEFAULT_MAIN_NAME = 'Main';
 export const defaultWorkspaceName = (n: number): string => `Workspace ${n}`;
 
-/** Texto para MOSTRAR un nombre de espacio de trabajo o de cuenta: los nombres por defecto («Main»,
- *  «Workspace N»), que se guardan siempre en inglés, salen en el idioma actual; cualquier otro nombre, tal cual. */
+/** Text to DISPLAY a workspace or account name: default names ("Main",
+ *  "Workspace N"), always saved in English, show in the current language; any other name, as is. */
 export function displayName(name: string): string {
   if (name === DEFAULT_MAIN_NAME) return t('model.defaultName.main');
   const m = /^Workspace (\d+)$/.exec(name);
   return m ? t('model.defaultName.workspace', { n: m[1] }) : name;
 }
 
-/** Nombre con que se crea la cuenta de una carpeta ~/.claude* detectada («Main» la de siempre; ~/.claude-b → «b»). */
+/** Name given to the account of a detected ~/.claude* folder ("Main" for the usual one; ~/.claude-b → "b"). */
 export function claudeAccountName(dir: string, isDefault: boolean): string {
   const base = dir.replace(/\\/g, '/').split('/').pop() ?? 'claude';
   return isDefault ? DEFAULT_MAIN_NAME : base.replace(/^\.claude-?/, '') || base;
@@ -148,7 +148,7 @@ export function newWorkspace(name: string, cols = 2, rows = 2): Workspace {
   return { id: uid('ws'), name, cols: equalTracks(cols), rows: equalTracks(rows), panes: [] };
 }
 
-/** Mapa celda -> id de panel, teniendo en cuenta spans. Solo paneles visibles. */
+/** Map cell -> pane id, taking spans into account. Visible panes only. */
 export function occupancy(ws: Workspace): Map<string, string> {
   const m = new Map<string, string>();
   for (const p of ws.panes) {
@@ -171,9 +171,9 @@ export function freeCell(ws: Workspace): { col: number; row: number } | null {
   return emptyCells(ws)[0] ?? null;
 }
 
-/** Cambia el tamaño de la cuadrícula conservando los paneles: se recolocan por orden
- *  (fila, columna); los que no caben pasan a segundo plano SIN matarlos. Los que
- *  estaban en segundo plano vuelven si hay hueco. */
+/** Changes the grid size keeping the panes: they are re-placed in order
+ *  (row, column); those that don't fit go to the background WITHOUT being killed. Those
+ *  that were in the background come back if there is room. */
 export function reflow(ws: Workspace, cols: number, rows: number): void {
   const visible = ws.panes
     .filter((p) => !p.parked)
@@ -209,7 +209,7 @@ export function swapPanes(ws: Workspace, aId: string, bId: string): void {
   Object.assign(b, pa);
 }
 
-/** Mueve un panel a una celda; si hay otro ocupándola, intercambian. */
+/** Moves a pane to a cell; if another one occupies it, they swap. */
 export function movePaneToCell(ws: Workspace, paneId: string, col: number, row: number): void {
   const p = ws.panes.find((x) => x.id === paneId);
   if (!p) return;
@@ -225,8 +225,8 @@ export function movePaneToCell(ws: Workspace, paneId: string, col: number, row: 
   p.parked = false;
 }
 
-/** Mete un panel nuevo. Orden de preferencia: celda pedida, primer hueco, o (si está
- *  llena) sustituye al enfocado, que pasa a segundo plano. Devuelve el panel desplazado. */
+/** Inserts a new pane. Order of preference: requested cell, first free slot, or (if
+ *  full) it replaces the focused one, which goes to the background. Returns the displaced pane. */
 export function placePane(
   ws: Workspace,
   pane: Pane,
@@ -266,7 +266,7 @@ export function removePane(ws: Workspace, id: string): void {
   if (ws.maximizedId === id) ws.maximizedId = undefined;
 }
 
-/** Reparte `delta` (fracción) entre las pistas i e i+1 respetando un mínimo. */
+/** Splits `delta` (fraction) between tracks i and i+1 respecting a minimum. */
 export function resizeTracks(tracks: number[], i: number, delta: number, minFrac: number): number[] {
   const out = [...tracks];
   const a = out[i];
@@ -280,7 +280,7 @@ export function resizeTracks(tracks: number[], i: number, delta: number, minFrac
 
 export type Dir = 'left' | 'right' | 'up' | 'down';
 
-/** Panel vecino en una dirección (para Alt+flechas). */
+/** Neighbor pane in a direction (for Alt+arrows). */
 export function neighbor(ws: Workspace, fromId: string, dir: Dir): string | null {
   const from = ws.panes.find((p) => p.id === fromId && !p.parked);
   if (!from) return null;
@@ -308,37 +308,37 @@ export function sshTarget(h: Pick<Host, 'host' | 'user'>): string {
   return h.user ? `${h.user}@${h.host}` : h.host;
 }
 
-/** Nombre de la entrada de la bóveda (Administrador de credenciales) de un host. */
+/** Name of a host's vault entry (Credential Manager). */
 export function hostSecretKey(hostId: string, kind: 'password' | 'passphrase'): string {
   return `host:${hostId}:${kind}`;
 }
 
-/** Secreto guardado que ssh debe recibir sin teclear (o null: comportamiento clásico). */
+/** Saved secret that ssh must receive without typing (or null: classic behavior). */
 export function activeSecretKey(h: Host): string | null {
   if (h.authMethod === 'password' && h.hasPassword) return hostSecretKey(h.id, 'password');
   if (h.authMethod === 'key' && h.hasPassphrase) return hostSecretKey(h.id, 'passphrase');
   return null;
 }
 
-/** Política efectiva de un host: la suya si no es 'default'; si no, la global. */
+/** Effective policy of a host: its own if not 'default'; otherwise the global one. */
 export function effectiveHostKeyPolicy(h: Pick<Host, 'hostKeyPolicy'>, global: HostKeyPolicy): HostKeyPolicy {
   return h.hostKeyPolicy === 'confirm' || h.hostKeyPolicy === 'accept-new' ? h.hostKeyPolicy : global;
 }
 
-/** ¿Se llega por un salto (ProxyJump)? Ahí `ssh-keyscan` no puede ver la huella. */
+/** Is it reached through a jump (ProxyJump)? There `ssh-keyscan` can't see the fingerprint. */
 export function hostKeyViaJump(h: Pick<Host, 'proxyJump'>): boolean {
   return !!h.proxyJump?.trim();
 }
 
-/** Resultado de la comprobación previa que hace Rust (`hostkey_probe`). */
+/** Result of the pre-check done by Rust (`hostkey_probe`). */
 export type ProbeStatus = 'known' | 'unknown' | 'jump' | 'alias';
 export type HostKeyAction = 'spawn' | 'probe' | 'ask' | 'blocked-jump' | 'blocked-alias';
 
 /**
- * Qué hay que hacer antes de abrir un panel SSH de este host.
- * - Sin secreto guardado, o política 'accept-new': 'spawn' (nada previo; ssh pregunta él mismo / confía a la primera).
- * - 'confirm' y aún sin comprobar: 'probe'. Con el resultado: conocida -> 'spawn' (con `yes`),
- *   desconocida -> 'ask' (diálogo con la huella), por salto/alias -> bloqueado con un mensaje.
+ * What has to be done before opening an SSH pane for this host.
+ * - No saved secret, or 'accept-new' policy: 'spawn' (nothing beforehand; ssh asks itself / trusts the first time).
+ * - 'confirm' and not checked yet: 'probe'. With the result: known -> 'spawn' (with `yes`),
+ *   unknown -> 'ask' (dialog with the fingerprint), via jump/alias -> blocked with a message.
  */
 export function hostKeyAction(h: Host, global: HostKeyPolicy, probe?: ProbeStatus): HostKeyAction {
   if (!activeSecretKey(h) || effectiveHostKeyPolicy(h, global) !== 'confirm') return 'spawn';
@@ -348,7 +348,7 @@ export function hostKeyAction(h: Host, global: HostKeyPolicy, probe?: ProbeStatu
   return probe === 'jump' ? 'blocked-jump' : 'blocked-alias';
 }
 
-/** Texto del bloqueo en el idioma actual (el diálogo lo muestra; las constantes de abajo son la versión inglesa de referencia, la que fija el test). */
+/** Block text in the current language (the dialog shows it; the constants below are the English reference version, the one the test pins). */
 export function hostKeyBlockedMsg(kind: 'jump' | 'alias'): string {
   return kind === 'jump' ? t('model.hostKey.jump') : t('model.hostKey.alias');
 }
@@ -358,16 +358,16 @@ export const HOSTKEY_JUMP_MSG =
 export const HOSTKEY_ALIAS_MSG =
   "This host uses a HostKeyAlias in your SSH config, so its key can't be checked in advance. Set this host to 'Trust on first use' in its settings, or connect once without a saved password.";
 
-/** `policy`: la política GLOBAL (el host puede traer la suya). Por defecto la segura. */
+/** `policy`: the GLOBAL policy (the host may bring its own). Defaults to the safe one. */
 export function sshArgs(h: Host, policy: HostKeyPolicy = 'confirm'): string[] {
   const args = [...KEEPALIVE];
   if (h.port) args.push('-p', String(h.port));
   if (h.identityFile) args.push('-i', h.identityFile);
   if (h.authMethod === 'key' && h.identityFile) args.push('-o', 'IdentitiesOnly=yes');
   if (activeSecretKey(h)) {
-    // Un solo intento (no bloquea la cuenta). El askpass no puede contestar al «yes/no» de la huella:
-    // 'accept-new' confía la primera vez (una huella CAMBIADA sigue rechazándose); 'confirm' exige
-    // que la huella ya esté en known_hosts (Orchestra la comprueba/confía ANTES de abrir el panel).
+    // A single attempt (doesn't lock the account). askpass can't answer the fingerprint "yes/no":
+    // 'accept-new' trusts the first time (a CHANGED fingerprint is still rejected); 'confirm' requires
+    // the fingerprint to already be in known_hosts (Orchestra checks/trusts it BEFORE opening the pane).
     const strict = effectiveHostKeyPolicy(h, policy) === 'accept-new' ? 'accept-new' : 'yes';
     args.push('-o', 'NumberOfPasswordPrompts=1', '-o', `StrictHostKeyChecking=${strict}`);
   }
@@ -381,12 +381,12 @@ export function sshArgs(h: Host, policy: HostKeyPolicy = 'confirm'): string[] {
   return args;
 }
 
-/** Alias de ~/.ssh/config: ssh resuelve el resto solo. */
+/** ~/.ssh/config alias: ssh resolves the rest by itself. */
 export function sshAliasArgs(alias: string): string[] {
   return [...KEEPALIVE, alias];
 }
 
-/** Entorno del panel: solo el NOMBRE del secreto. Rust añade SSH_ASKPASS al lanzar. */
+/** Pane environment: only the secret's NAME. Rust adds SSH_ASKPASS at launch. */
 export function sshEnv(h: Host): Record<string, string> | undefined {
   const k = activeSecretKey(h);
   return k ? { ORCHESTRA_ASKPASS_KEY: k } : undefined;
@@ -398,12 +398,12 @@ export function sshSpec(h: Host, policy: HostKeyPolicy = 'confirm'): PaneSpec {
   return env ? { program: 'ssh', args, env } : { program: 'ssh', args };
 }
 
-/** Literal entre comillas simples de PowerShell. PowerShell trata como comilla simple también U+2018..U+201B
- *  (‘ ’ ‚ ‛): una ruta con «O’Brien» cerraba la cadena. Todas se duplican. */
+/** PowerShell single-quoted literal. PowerShell also treats U+2018..U+201B as a single quote
+ *  (‘ ’ ‚ ‛): a path with "O’Brien" closed the string. All of them are doubled. */
 export const psq = (s: string) => `'${s.replace(/['‘’‚‛]/g, (c) => c + c)}'`;
 
-/** «ssh-copy-id» para Windows: PowerShell canaliza la clave PÚBLICA a ssh, que la añade a
- *  authorized_keys en el remoto (se quitan los CR que mete PowerShell). */
+/** "ssh-copy-id" for Windows: PowerShell pipes the PUBLIC key to ssh, which appends it to
+ *  authorized_keys on the remote (the CRs PowerShell adds are stripped). */
 export function sshInstallKeySpec(h: Host, pubPath: string, policy: HostKeyPolicy = 'confirm'): PaneSpec {
   const args = sshArgs({ ...h, command: undefined, tmux: false }, policy);
   const remote = `umask 077; mkdir -p ~/.ssh && tr -d '\\r' >> ~/.ssh/authorized_keys && echo 'Key installed.'`;
@@ -418,7 +418,7 @@ export function emptyHost(): Host {
   return { id: uid('h'), name: '', tags: [], host: '', authMethod: 'agent', agentAccess: 'none' };
 }
 
-/** Puerto válido escrito por el usuario (1–65535), o null. */
+/** Valid port typed by the user (1–65535), or null. */
 export function parsePort(v: unknown): number | null {
   const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '';
   if (!/^\d{1,5}$/.test(s)) return null;
@@ -426,7 +426,7 @@ export function parsePort(v: unknown): number | null {
   return n >= 1 && n <= 65535 ? n : null;
 }
 
-/** Reenvíos guardados en un host (validados; sin repetir el remoto; como mucho 20). `undefined` si no queda ninguno. */
+/** Forwards saved on a host (validated; no repeated remote; at most 20). `undefined` if none is left. */
 export function cleanForwards(raw: unknown): SavedForward[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out: SavedForward[] = [];
@@ -441,8 +441,8 @@ export function cleanForwards(raw: unknown): SavedForward[] | undefined {
   return out.length ? out : undefined;
 }
 
-/** Hosts guardados con versiones anteriores (sin authMethod ni banderas) se cargan con valores por defecto.
- *  Las banderas solo valen si el método las usa; nunca se conserva nada parecido a un secreto. */
+/** Hosts saved by older versions (no authMethod or flags) load with defaults.
+ *  Flags only count if the method uses them; nothing resembling a secret is ever kept. */
 export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
   const r = raw as Record<string, unknown>;
   const method = AUTH_METHODS.includes(r.authMethod as AuthMethod) ? (r.authMethod as AuthMethod) : 'agent';
@@ -457,16 +457,16 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
   h.hasPassphrase = method === 'key' && raw.hasPassphrase === true ? true : undefined;
   if (h.hasPassword === undefined) delete h.hasPassword;
   if (h.hasPassphrase === undefined) delete h.hasPassphrase;
-  // Solo se guarda un valor propio del host; 'default' (o cualquier basura) = seguir el ajuste global.
+  // Only a host-specific value is saved; 'default' (or any garbage) = follow the global setting.
   if (h.hostKeyPolicy !== 'confirm' && h.hostKeyPolicy !== 'accept-new') delete h.hostKeyPolicy;
-  // Solo `true` cuenta; cualquier otra cosa = apagado (campo ausente).
+  // Only `true` counts; anything else = off (field absent).
   if ((raw as { remoteMetrics?: unknown }).remoteMetrics === true) h.remoteMetrics = true; else delete h.remoteMetrics;
   const fw = cleanForwards((raw as { forwards?: unknown }).forwards);
   if (fw) h.forwards = fw; else delete h.forwards;
   return h;
 }
 
-/** Lo que se exporta de un host: sin id interno ni banderas de la bóveda, y jamás secretos. */
+/** What is exported from a host: no internal id or vault flags, and never secrets. */
 export function exportHosts(hosts: Host[]): string {
   const out = hosts.map((h) => {
     const { id: _id, hasPassword: _p, hasPassphrase: _q, ...rest } = h;
@@ -479,7 +479,7 @@ export interface SshConfigEntry {
   alias: string; hostname?: string; user?: string; port?: number; identityFile?: string; proxyJump?: string;
 }
 
-/** Entrada de ~/.ssh/config -> host de la bóveda (con los datos ya resueltos). */
+/** ~/.ssh/config entry -> vault host (with the data already resolved). */
 export function hostFromSshConfig(c: SshConfigEntry): Host {
   const h = emptyHost();
   h.name = c.alias;
@@ -492,32 +492,32 @@ export function hostFromSshConfig(c: SshConfigEntry): Host {
   return h;
 }
 
-/** Entradas de ~/.ssh/config que aún no son hosts de la bóveda (por alias = nombre). */
+/** ~/.ssh/config entries that aren't vault hosts yet (by alias = name). */
 export function newConfigEntries(cfg: SshConfigEntry[], hosts: Host[]): SshConfigEntry[] {
   const taken = new Set(hosts.map((h) => h.name.toLowerCase()));
   return cfg.filter((c) => !taken.has(c.alias.toLowerCase()));
 }
 
-/** Acepta `usuario@host:puerto` para conectar rápido. */
+/** Accepts `user@host:port` for a quick connect. */
 export function parseQuickConnect(text: string): Partial<Host> | null {
   const m = /^\s*(?:([^@\s]+)@)?([^\s:@]+)(?::(\d{1,5}))?\s*$/.exec(text);
   if (!m) return null;
   return { user: m[1], host: m[2], port: m[3] ? Number(m[3]) : undefined };
 }
 
-// ---------- Cuentas de agentes ----------
+// ---------- Agent accounts ----------
 
-/** Quién es el agente de una cuenta. Solo las de Claude entran en la política automática, el uso y los límites. */
+/** Who the agent of an account is. Only Claude ones enter the automatic policy, usage and limits. */
 export type Provider = 'claude' | 'codex' | 'opencode' | 'antigravity';
 export const PROVIDERS: readonly Provider[] = ['claude', 'codex', 'opencode', 'antigravity'];
 
 /**
- * Una cuenta de agente = una carpeta aislada por proveedor:
- *  - claude: CLAUDE_CONFIG_DIR (`~/.claude` o `~/.claude-*`);
- *  - codex: CODEX_HOME (`~/.codex` o `~/.codex-*`);
- *  - opencode: carpeta raíz `~/.opencode-*` con `data/` (XDG_DATA_HOME) y `state/` (XDG_STATE_HOME), o los datos compartidos;
- *  - antigravity: `~/.antigravity-*` hace de USERPROFILE de `agy` (sesión en fichero dentro), o `~/.gemini` (sesión en el llavero).
- * `isDefault` = la carpeta de siempre del usuario (sin variable de entorno).
+ * An agent account = an isolated folder per provider:
+ *  - claude: CLAUDE_CONFIG_DIR (`~/.claude` or `~/.claude-*`);
+ *  - codex: CODEX_HOME (`~/.codex` or `~/.codex-*`);
+ *  - opencode: root folder `~/.opencode-*` with `data/` (XDG_DATA_HOME) and `state/` (XDG_STATE_HOME), or the shared data;
+ *  - antigravity: `~/.antigravity-*` acts as `agy`'s USERPROFILE (session in a file inside), or `~/.gemini` (session in the keyring).
+ * `isDefault` = the user's usual folder (no environment variable).
  */
 export interface Account {
   id: string;
@@ -525,22 +525,22 @@ export interface Account {
   dir: string;
   isDefault: boolean;
   color: string;
-  /** Ausente en los estados guardados antiguos = 'claude' (ver `normalizeAccounts`). */
+  /** Absent in old saved states = 'claude' (see `normalizeAccounts`). */
   provider: Provider;
-  /** Variables de entorno propias de los terminales de esta cuenta; ganan a las globales (ver agentenv.ts). */
+  /** Environment variables of this account's terminals; they win over the global ones (see agentenv.ts). */
   env?: EnvRow[];
 }
 
-/** Nombre del producto (no se traduce). */
+/** Product name (not translated). */
 export function providerLabel(p: Provider): string {
   return p === 'codex' ? 'Codex' : p === 'opencode' ? 'opencode' : p === 'antigravity' ? 'Antigravity' : 'Claude';
 }
 
-/** Proveedor de una cuenta guardada (por si llega algo sin normalizar). */
+/** Provider of a saved account (in case something arrives unnormalized). */
 export const providerOf = (a: { provider?: unknown } | undefined): Provider =>
   a && (a.provider === 'codex' || a.provider === 'opencode' || a.provider === 'antigravity') ? a.provider : 'claude';
 
-/** Estado guardado -> cuentas válidas. Las antiguas (sin `provider`) son de Claude y se cargan tal cual. */
+/** Saved state -> valid accounts. Old ones (without `provider`) are Claude's and load as is. */
 export function normalizeAccounts(raw: unknown): Account[] {
   if (!Array.isArray(raw)) return [];
   const out: Account[] = [];
@@ -556,7 +556,7 @@ export function normalizeAccounts(raw: unknown): Account[] {
   return out;
 }
 
-/** «Claude · Trabajo», «Codex · Trabajo», «opencode · Trabajo». */
+/** "Claude · Work", "Codex · Work", "opencode · Work". */
 export const accountTitle = (a: Pick<Account, 'name' | 'provider'>): string => `${providerLabel(providerOf(a))} · ${displayName(a.name)}`;
 
 export const ACCOUNT_COLORS = ['#f5b942', '#6cb2ff', '#8fcf7a', '#c58af9', '#ef6b73', '#5fd4d4', '#ff9f6b', '#e08fd0'];
@@ -565,14 +565,14 @@ export function slug(name: string): string {
   return name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'cuenta';
 }
 
-/** UUID de sesión de Claude (`[0-9a-f-]{36}`): lo único que puede acabar como argumento de `claude --resume`. */
+/** Claude session UUID (`[0-9a-f-]{36}`): the only thing that may end up as an argument of `claude --resume`. */
 export function isSessionId(v: unknown): v is string {
   return typeof v === 'string' && /^[0-9a-f-]{36}$/.test(v);
 }
 
 const normDir = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
-/** Id de sesión que este panel puede retomar, o null. Es solo la parte que no necesita mirar el disco. */
+/** Session id this pane can resume, or null. Only the part that doesn't need to look at the disk. */
 export function resumeCandidate(pane: Pick<Pane, 'kind' | 'lastSession'>, setting: boolean, account: Pick<Account, 'dir' | 'provider'> | undefined): string | null {
   if (!setting || pane.kind !== 'agent' || !account || providerOf(account) !== 'claude') return null;
   const ls = pane.lastSession;
@@ -580,7 +580,7 @@ export function resumeCandidate(pane: Pick<Pane, 'kind' | 'lastSession'>, settin
   return normDir(ls.dir) === normDir(account.dir) ? ls.id : null;
 }
 
-/** Sesión que hay que recordar tras un escaneo: `null` si no cambia nada (mismo id y carpeta, y no estaba cerrada). */
+/** Session to remember after a scan: `null` if nothing changes (same id and folder, and it wasn't closed). */
 export function trackSession(cur: LastSession | undefined, seen: { sessionId?: string; configDir?: string }, now: number = Date.now()): LastSession | null {
   if (!isSessionId(seen.sessionId) || !seen.configDir) return null;
   if (cur && cur.id === seen.sessionId && cur.dir === seen.configDir && !cur.ended) return null;
@@ -588,10 +588,10 @@ export function trackSession(cur: LastSession | undefined, seen: { sessionId?: s
 }
 
 /**
- * Paneles que NO deben retomar su sesión porque otro panel recuerda la misma: dos `claude --resume <id>` escribirían a la vez en
- * el mismo `<id>.jsonl`. Se la queda el panel que la tomó MÁS TARDE (`since`: el último sitio donde el usuario la abrió a
- * propósito, p. ej. con `claude -r`); sin `since` (estado de antes), el primero en el orden de las pestañas. Los demás, Claude nuevo.
- * `cands` va en el orden de las pestañas; devuelve los ids de panel que pierden.
+ * Panes that must NOT resume their session because another pane remembers the same one: two `claude --resume <id>` would write
+ * to the same `<id>.jsonl` at once. The pane that took it LATEST keeps it (`since`: the last place where the user deliberately
+ * opened it, e.g. with `claude -r`); without `since` (older state), the first in tab order. The rest get a new Claude.
+ * `cands` is in tab order; returns the ids of the panes that lose.
  */
 export function duplicateResumeLosers(cands: { paneId: string; id: string; since?: number }[]): Set<string> {
   const best = new Map<string, { paneId: string; since: number }>();
@@ -603,7 +603,7 @@ export function duplicateResumeLosers(cands: { paneId: string; id: string; since
   return new Set(cands.filter((c) => best.get(c.id)?.paneId !== c.paneId).map((c) => c.paneId));
 }
 
-/** Lo que se guarda en el disco: si el panel muestra «terminado» con código 0 (el usuario salió de Claude y cerró el shell), la sesión queda cerrada. */
+/** What is saved to disk: if the pane shows "finished" with code 0 (the user quit Claude and closed the shell), the session is closed. */
 export function sessionForSave(ls: LastSession | undefined, live: { state?: string; code?: number } | undefined): LastSession | undefined {
   if (!ls) return undefined;
   return live?.state === 'exited' && live.code === 0 ? { ...ls, ended: true } : ls;
@@ -612,10 +612,10 @@ export function sessionForSave(ls: LastSession | undefined, live: { state?: stri
 export type RestorePlan = { mode: 'fresh' } | { mode: 'resume'; id: string };
 
 /**
- * Cómo se relanza un panel al reabrir Orchestra. `exists` = la transcripción de la sesión (projects, una carpeta por proyecto, `<id>.jsonl`) sigue en disco
- * (lo comprueba el backend). Solo se retoma con el ajuste encendido, un panel de Claude, una sesión recordada con id válido,
- * de la cuenta del propio panel, que el usuario no cerró, cuya transcripción exista y que no sea de otro panel (`taken`, ver
- * `duplicateResumeLosers`); en cualquier otro caso, Claude nuevo. Vale igual para reabrir Orchestra y para «Reiniciar» un panel.
+ * How a pane is relaunched when Orchestra reopens. `exists` = the session transcript (projects, one folder per project, `<id>.jsonl`) is still on disk
+ * (checked by the backend). It only resumes with the setting on, a Claude pane, a remembered session with a valid id,
+ * from the pane's own account, not closed by the user, whose transcript exists and that doesn't belong to another pane (`taken`, see
+ * `duplicateResumeLosers`); in any other case, a new Claude. Same for reopening Orchestra and for "Restart" on a pane.
  */
 export function restoreSpecFor(
   pane: Pick<Pane, 'kind' | 'lastSession'>,
@@ -625,9 +625,9 @@ export function restoreSpecFor(
   return id && ctx.exists && !ctx.taken ? { mode: 'resume', id } : { mode: 'fresh' };
 }
 
-/** Quita `--resume <id>` y `--continue` de la orden de un panel de Claude (el panel se reinicia «nuevo»). Sin quitar
- *  `--continue`, un panel que alguna vez lo llevó (cambio de cuenta sin sesión conocida) retomaba al reabrir «la última de la
- *  carpeta», que con varios paneles en la misma carpeta es la de otro. */
+/** Removes `--resume <id>` and `--continue` from a Claude pane's command (the pane restarts "fresh"). Without removing
+ *  `--continue`, a pane that ever carried it (account switch without a known session) resumed "the folder's latest" on
+ *  reopen, which with several panes in the same folder is another pane's. */
 export function stripResume(spec: PaneSpec): PaneSpec {
   const args = spec.args ?? [];
   const last = args[args.length - 1] ?? '';
@@ -635,7 +635,7 @@ export function stripResume(spec: PaneSpec): PaneSpec {
   return next === last ? spec : { ...spec, args: [...args.slice(0, -1), next] };
 }
 
-/** La orden de un panel de Claude retomando `id` (o nueva con `null`), sin tocar el resto (`--settings`, `--mcp-config`, entorno). */
+/** A Claude pane's command resuming `id` (or new with `null`), leaving the rest untouched (`--settings`, `--mcp-config`, environment). */
 export function withResume(spec: PaneSpec, id: string | null): PaneSpec {
   const s = stripResume(spec);
   if (!isSessionId(id)) return s;
@@ -645,14 +645,14 @@ export function withResume(spec: PaneSpec, id: string | null): PaneSpec {
   return next === last ? s : { ...s, args: [...args.slice(0, -1), next] };
 }
 
-/** Lanza Claude Code dentro de un PowerShell que sigue vivo al salir de claude.
- *  `settingsPath`: ajustes propios de Orchestra (`--settings`) para capturar los límites de uso. */
+/** Launches Claude Code inside a PowerShell that stays alive after claude exits.
+ *  `settingsPath`: Orchestra's own settings (`--settings`) to capture usage limits. */
 export function claudeSpec(acc: Account, opts: { cwd?: string; resume?: boolean; resumeId?: string; settingsPath?: string; mcpConfig?: string } = {}): PaneSpec {
   const settings = opts.settingsPath ? ` --settings ${psq(opts.settingsPath)}` : '';
-  // `mcpConfig`: archivo de Orchestra con su servidor MCP (no toca la configuración MCP del usuario).
+  // `mcpConfig`: Orchestra's file with its MCP server (doesn't touch the user's MCP configuration).
   const mcp = opts.mcpConfig ? ` --mcp-config ${psq(opts.mcpConfig)}` : '';
-  // `resumeId` (un UUID válido) retoma ESA conversación; `resume` a secas = `--continue` (la última de la carpeta).
-  // `--resume <id>` va antes de `--settings` y de `--mcp-config`, que es variádico y se come lo que le siga: va el último.
+  // `resumeId` (a valid UUID) resumes THAT conversation; plain `resume` = `--continue` (the folder's latest).
+  // `--resume <id>` goes before `--settings` and `--mcp-config`, which is variadic and swallows whatever follows: it goes last.
   const again = isSessionId(opts.resumeId) ? ` --resume ${opts.resumeId}` : opts.resume ? ' --continue' : '';
   const cmd = `& claude${again}${settings}${mcp}`;
   return {
@@ -663,25 +663,25 @@ export function claudeSpec(acc: Account, opts: { cwd?: string; resume?: boolean;
   };
 }
 
-/** Codex sin cuenta (lanzador suelto de siempre): usa el ~/.codex del usuario. */
+/** Codex without an account (the usual standalone launcher): uses the user's ~/.codex. */
 export function codexSpec(opts: { cwd?: string } = {}): PaneSpec {
   return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', '& codex'], cwd: opts.cwd };
 }
 
 const joinWin = (dir: string, name: string): string => `${dir.replace(/[\\/]+$/, '')}\\${name}`;
 
-/** Carpeta sugerida de una cuenta nueva: `~\.claude-x`, `~\.codex-x`, `~\.opencode-x`, `~\.antigravity-x`. */
+/** Suggested folder of a new account: `~\.claude-x`, `~\.codex-x`, `~\.opencode-x`, `~\.antigravity-x`. */
 export function accountDir(provider: Provider, home: string, name: string): string {
   return joinWin(home, `.${provider}-${slug(name)}`);
 }
 
 /**
- * Variables de entorno SOLO de ese panel (nunca del proceso de Orchestra):
- *  - codex: `CODEX_HOME` = carpeta de la cuenta (la «Default» usa el ~/.codex de siempre, sin variable);
- *  - opencode: `XDG_DATA_HOME` = `<raíz>\data` y `XDG_STATE_HOME` = `<raíz>\state` (auth.json y la base de datos viven en
- *    `<XDG_DATA_HOME>\opencode`); la configuración (`~/.config/opencode`) y la caché se comparten. La «Default» no cambia nada.
- *  - antigravity: `HOME` = la carpeta real del usuario (la que contiene `~\.antigravity-x`), explícito. USERPROFILE y
- *    AGY_CLI_FORCE_FILE_TOKEN_STORAGE NO van aquí sino solo alrededor de `agy` (ver `agyEnv` y `providerSpec`).
+ * Environment variables ONLY for that pane (never for Orchestra's process):
+ *  - codex: `CODEX_HOME` = account folder (the "Default" one uses the usual ~/.codex, no variable);
+ *  - opencode: `XDG_DATA_HOME` = `<root>\data` and `XDG_STATE_HOME` = `<root>\state` (auth.json and the database live in
+ *    `<XDG_DATA_HOME>\opencode`); the configuration (`~/.config/opencode`) and the cache are shared. "Default" changes nothing.
+ *  - antigravity: `HOME` = the user's real folder (the one containing `~\.antigravity-x`), explicit. USERPROFILE and
+ *    AGY_CLI_FORCE_FILE_TOKEN_STORAGE do NOT go here, only around `agy` (see `agyEnv` and `providerSpec`).
  */
 export function providerEnv(acc: Pick<Account, 'id' | 'dir' | 'isDefault' | 'provider'>): Record<string, string> {
   const env: Record<string, string> = { ORCHESTRA_ACCOUNT: acc.id };
@@ -694,35 +694,35 @@ export function providerEnv(acc: Pick<Account, 'id' | 'dir' | 'isDefault' | 'pro
   return env;
 }
 
-/** Carpeta madre de una ruta de Windows (`C:\Users\x\.antigravity-a` -> `C:\Users\x`). */
+/** Parent folder of a Windows path (`C:\Users\x\.antigravity-a` -> `C:\Users\x`). */
 function parentWin(dir: string): string {
   const d = dir.replace(/\//g, '\\').replace(/\\+$/, '');
   const i = d.lastIndexOf('\\');
   return i > 0 ? d.slice(0, i) : d;
 }
 
-/** Variable de agy: la sesión va a un fichero dentro de SU USERPROFILE y no al llavero de Windows. */
+/** agy variable: the session goes to a file inside ITS USERPROFILE and not to the Windows keyring. */
 export const AGY_FILE_TOKEN_ENV = 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE';
 
 /**
- * Lo que aísla una cuenta de Antigravity, SOLO para el proceso `agy`: `USERPROFILE` = carpeta de la cuenta y la sesión en
- * fichero. No va en el entorno del panel: con otro USERPROFILE, PowerShell 5.1 se queda sin `$PROFILE` ni Documentos
- * (medido), y el perfil del usuario no se cargaría. La «Default» (llavero) no lleva nada.
+ * What isolates an Antigravity account, ONLY for the `agy` process: `USERPROFILE` = account folder and the session in a
+ * file. It doesn't go into the pane environment: with another USERPROFILE, PowerShell 5.1 ends up without `$PROFILE` or Documents
+ * (measured), and the user's profile wouldn't load. "Default" (keyring) carries nothing.
  */
 export function agyEnv(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>): Record<string, string> {
   if (acc.isDefault || providerOf(acc) !== 'antigravity') return {};
   return { USERPROFILE: acc.dir, [AGY_FILE_TOKEN_ENV]: '1' };
 }
 
-/** Marca del panel de «Iniciar sesión» de Antigravity (`agy` a secas es a la vez agente y login): ver `restorableSpec`. */
+/** Marker of the Antigravity "Sign in" pane (plain `agy` is both agent and login): see `restorableSpec`. */
 const AGY_LOGIN_MARK = '$__orchAgyLogin = 1; ';
 
 /**
- * Orden de PowerShell que lanza `agy` (ruta absoluta detectada, o `agy` del PATH) con el entorno de la cuenta solo durante
- * agy: se guarda el USERPROFILE del panel, se pone el de la cuenta y al salir (también con Ctrl+C) se restaura.
+ * PowerShell command that launches `agy` (detected absolute path, or `agy` from PATH) with the account environment only during
+ * agy: the pane's USERPROFILE is saved, the account's is set, and on exit (also with Ctrl+C) it is restored.
  */
 export function agyCommand(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>, opts: { exe?: string; login?: boolean } = {}): string {
-  // Sin ruta detectada (p. ej. al restaurar antes de detectar): `agy` del PATH o la instalación por usuario.
+  // No detected path (e.g. when restoring before detection): `agy` from PATH or the per-user install.
   const run = opts.exe ? `& ${psq(opts.exe)}`
     : `& $(if (Get-Command agy -ErrorAction Ignore) { 'agy' } else { "$env:LOCALAPPDATA\\agy\\bin\\agy.exe" })`;
   const env = agyEnv(acc);
@@ -734,16 +734,16 @@ export function agyCommand(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>,
 }
 
 /**
- * Panel de una cuenta de Codex u opencode. `login` = en vez del agente, el inicio de sesión de ese proveedor
- * (`codex login` / `opencode auth login`) con el entorno de la cuenta, para terminarlo en el navegador desde Orchestra.
- * opencode v2 comparte un servicio en segundo plano entre procesos: con otra carpeta de datos NO aísla, por eso las cuentas
- * propias lanzan `--standalone` (servidor privado). La «Default» usa el servicio de siempre.
+ * Pane of a Codex or opencode account. `login` = instead of the agent, that provider's sign-in
+ * (`codex login` / `opencode auth login`) with the account environment, to finish it in the browser from Orchestra.
+ * opencode v2 shares a background service between processes: with another data folder it does NOT isolate, which is why custom
+ * accounts launch `--standalone` (private server). "Default" uses the usual service.
  */
 export function providerSpec(acc: Account, opts: { cwd?: string; login?: boolean; agyExe?: string } = {}): PaneSpec {
   const p = providerOf(acc);
   if (p === 'claude') return claudeSpec(acc, { cwd: opts.cwd });
   if (p === 'antigravity') {
-    // Antigravity: `agy` a secas es el agente y, sin sesión, abre el inicio de sesión en el navegador.
+    // Antigravity: plain `agy` is the agent and, without a session, opens the sign-in in the browser.
     return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', agyCommand(acc, { exe: opts.agyExe, login: opts.login })], cwd: opts.cwd, env: providerEnv(acc) };
   }
   const standalone = p === 'opencode' && !acc.isDefault ? ' --standalone' : '';
@@ -754,9 +754,9 @@ export function providerSpec(acc: Account, opts: { cwd?: string; login?: boolean
 }
 
 /**
- * Lo que se guarda de un panel para volver a lanzarlo tras reiniciar. Un panel de «Sign in» (`codex login`,
- * `opencode auth login`) no debe repetir el inicio de sesión (abriría el navegador otra vez): vuelve como un
- * PowerShell normal con el entorno de esa cuenta. El resto de paneles quedan igual.
+ * What is saved from a pane to relaunch it after a restart. A "Sign in" pane (`codex login`,
+ * `opencode auth login`) must not repeat the sign-in (it would open the browser again): it comes back as a
+ * normal PowerShell with that account's environment. The other panes stay the same.
  */
 export function restorableSpec(spec: PaneSpec): PaneSpec {
   const last = spec.args?.[spec.args.length - 1] ?? '';
@@ -767,9 +767,9 @@ export function restorableSpec(spec: PaneSpec): PaneSpec {
 }
 
 /**
- * Inicio de sesión de UN servidor MCP (OAuth) con el entorno de la cuenta: `codex mcp login <x>`, `opencode mcp auth <x>`;
- * Claude Code no tiene comando: se abre `claude` con la indicación de usar `/mcp` (`hint`, ya traducida).
- * Sin cuenta (`acc` null: el lanzador «Codex» de siempre) usa la configuración de siempre.
+ * Sign-in of ONE MCP server (OAuth) with the account environment: `codex mcp login <x>`, `opencode mcp auth <x>`;
+ * Claude Code has no command: `claude` is opened with the hint to use `/mcp` (`hint`, already translated).
+ * Without an account (`acc` null: the usual "Codex" launcher) it uses the usual configuration.
  */
 export function mcpLoginSpec(provider: Provider, acc: Pick<Account, 'id' | 'dir' | 'isDefault' | 'provider'> | null, name: string, opts: { cwd?: string; hint?: string } = {}): PaneSpec {
   const n = psq(name);

@@ -1,5 +1,5 @@
-// Cuentas por proveedor (Claude / Codex / opencode): migración del estado guardado, entorno por panel,
-// exclusión de las que no son de Claude de la política, MCP y arranque de agentes.
+// Accounts per provider (Claude / Codex / opencode): migration of the saved state, per-pane environment,
+// exclusion of the non-Claude ones from the policy, MCP and agent launch.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -16,10 +16,10 @@ const acc = (over: Partial<Account> & { id: string }): Account => ({
 });
 const NOW = 1_000_000;
 
-// ---------- migración ----------
+// ---------- migration ----------
 
 test('an old saved state (accounts without provider) loads unchanged as Claude accounts', () => {
-  // Forma exacta que guardaban las versiones anteriores en state.json.
+  // Exact shape that previous versions saved in state.json.
   const saved = JSON.parse(JSON.stringify({
     accounts: [
       { id: 'acc-a1', name: 'Main', dir: 'C:\\Users\\me\\.claude', isDefault: true, color: '#f5b942' },
@@ -30,11 +30,11 @@ test('an old saved state (accounts without provider) loads unchanged as Claude a
   assert.equal(loaded.length, 2);
   for (const [i, a] of loaded.entries()) {
     assert.equal(a.provider, 'claude');
-    // Nada más cambia: mismos campos y valores que lo guardado.
+    // Nothing else changes: same fields and values as saved.
     const { provider, ...rest } = a;
     assert.deepEqual(rest, saved.accounts[i]);
   }
-  // Y se lanzan igual que antes.
+  // And they launch the same as before.
   assert.deepEqual(claudeSpec(loaded[0]).env, { ORCHESTRA_ACCOUNT: 'acc-a1' });
   assert.deepEqual(claudeSpec(loaded[1]).env, { CLAUDE_CONFIG_DIR: 'C:\\Users\\me\\.claude-work', ORCHESTRA_ACCOUNT: 'acc-b2' });
 });
@@ -51,7 +51,7 @@ test('normalizeAccounts keeps stored providers, defaults junk to claude and drop
   assert.equal((out[1] as unknown as { extra: number }).extra, 1, 'unknown fields survive');
   assert.deepEqual(normalizeAccounts(undefined), []);
   assert.deepEqual(normalizeAccounts({}), []);
-  // Idempotente: lo normalizado se vuelve a normalizar igual (guardar y recargar).
+  // Idempotent: what is normalized normalizes the same again (save and reload).
   assert.deepEqual(normalizeAccounts(JSON.parse(JSON.stringify(out))), out);
 });
 
@@ -66,7 +66,7 @@ test('providerOf / providerLabel / accountTitle', () => {
   assert.equal(accountTitle(acc({ id: 'w', name: 'Work' })), 'Claude · Work');
 });
 
-// ---------- carpeta y entorno por proveedor ----------
+// ---------- folder and environment per provider ----------
 
 test('accountDir: one folder per provider and name', () => {
   assert.equal(accountDir('claude', 'C:\\Users\\me', 'Work Pro'), 'C:\\Users\\me\\.claude-work-pro');
@@ -82,10 +82,10 @@ test('providerEnv: the right variable per provider, never process-wide, default 
     ORCHESTRA_ACCOUNT: 'o1', XDG_DATA_HOME: 'C:\\Users\\me\\.opencode-work\\data', XDG_STATE_HOME: 'C:\\Users\\me\\.opencode-work\\state',
   });
   assert.deepEqual(providerEnv(acc({ id: 'k1', dir: 'C:\\Users\\me\\.claude-x' })), { ORCHESTRA_ACCOUNT: 'k1', CLAUDE_CONFIG_DIR: 'C:\\Users\\me\\.claude-x' });
-  // Las cuentas de siempre no llevan variable de carpeta.
+  // The usual accounts carry no folder variable.
   assert.deepEqual(providerEnv({ ...codex, isDefault: true }), { ORCHESTRA_ACCOUNT: 'c1' });
   assert.deepEqual(providerEnv({ ...oc, isDefault: true }), { ORCHESTRA_ACCOUNT: 'o1' });
-  // Sin fugas entre proveedores.
+  // No leaks between providers.
   assert.ok(!('CLAUDE_CONFIG_DIR' in providerEnv(codex)) && !('XDG_DATA_HOME' in providerEnv(codex)));
   assert.ok(!('CODEX_HOME' in providerEnv(oc)) && !('CODEX_HOME' in providerEnv(acc({ id: 'k' }))));
 });
@@ -101,7 +101,7 @@ test('providerSpec: codex / opencode panes, sign-in panes and the opencode --sta
   assert.equal(providerSpec(codex, { login: true }).env?.CODEX_HOME, 'C:\\h\\.codex-a', 'sign-in uses the same account folder');
 
   const oc = acc({ id: 'o1', provider: 'opencode', dir: 'C:\\h\\.opencode-a' });
-  // opencode v2 comparte un servicio en segundo plano: sin --standalone no hay aislamiento (verificado con el binario real).
+  // opencode v2 shares a background service: without --standalone there's no isolation (verified with the real binary).
   assert.equal(providerSpec(oc).args[3], '& opencode --standalone');
   assert.equal(providerSpec(oc, { login: true }).args[3], '& opencode auth login --standalone');
   assert.equal(providerSpec(oc).env?.XDG_DATA_HOME, 'C:\\h\\.opencode-a\\data');
@@ -112,16 +112,16 @@ test('providerSpec: codex / opencode panes, sign-in panes and the opencode --sta
   const codexDef = acc({ id: 'c2', provider: 'codex', dir: 'C:\\h\\.codex', isDefault: true });
   assert.deepEqual(providerSpec(codexDef).env, { ORCHESTRA_ACCOUNT: 'c2' });
 
-  // Ninguna ruta de cuenta se mete en el comando (solo en el entorno): nada que escapar.
+  // No account path goes into the command (only into the environment): nothing to escape.
   for (const s of [run, providerSpec(oc), providerSpec(oc, { login: true })]) assert.ok(!s.args.join(' ').includes('\\h\\'), s.args.join(' '));
-  // El lanzador suelto de siempre sigue igual.
+  // The usual loose launcher stays the same.
   assert.deepEqual(codexSpec({ cwd: 'C:\\w' }), { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', '& codex'], cwd: 'C:\\w' });
-  // Dos cuentas = dos entornos distintos (pueden correr a la vez).
+  // Two accounts = two different environments (they can run at the same time).
   const c2 = acc({ id: 'c3', provider: 'codex', dir: 'C:\\h\\.codex-b' });
   assert.notEqual(providerSpec(codex).env?.CODEX_HOME, providerSpec(c2).env?.CODEX_HOME);
 });
 
-// ---------- política: solo Claude ----------
+// ---------- policy: Claude only ----------
 
 const cand = (a: Account, loggedIn = true): Candidate => ({ acc: a, loggedIn, quota: undefined });
 
@@ -136,7 +136,7 @@ test('pickAccount never picks Codex or opencode accounts, under any policy', () 
       assert.equal(pick?.acc.id, 'k1', `${policy} last=${last}`);
     }
   }
-  // Una cuenta guardada sin `provider` (estado viejo sin normalizar) sigue siendo candidata.
+  // An account saved without `provider` (old unnormalized state) is still a candidate.
   const legacy = { id: 'old', name: 'old', dir: 'x', isDefault: false, color: '#fff' } as unknown as Account;
   assert.equal(pickAccount('round-robin', [cand(codex), cand(legacy)], undefined, NOW)?.acc.id, 'old');
 });
@@ -162,7 +162,7 @@ test('MCP pane kinds: Codex accounts are codex, opencode panes are shell, Claude
   assert.deepEqual(snap.panes.map((q) => q.kind), ['codex', 'shell', 'claude']);
 });
 
-// ---------- el almacén no mezcla proveedores ----------
+// ---------- the store doesn't mix providers ----------
 
 test('the store only feeds Claude accounts to quota, usage query, agent scan, policy and the switcher', () => {
   const src = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
@@ -178,7 +178,7 @@ test('the store only feeds Claude accounts to quota, usage query, agent scan, po
   assert.ok(code.slice(sw, sw + 6).some((l) => l.includes("providerOf(acc) !== 'claude'")), 'switchAccount refuses non-Claude targets');
   const rm = code.findIndex((l) => l.includes('removeAccount(id: string)'));
   assert.ok(code.slice(rm, rm + 10).some((l) => l.includes("providerOf(acc) === 'claude' && !this.ignoredDirs")), 'removing a Codex account never lands in the Claude ignore list');
-  // La carga normaliza.
+  // Loading normalizes.
   assert.ok(code.some((l) => l.includes('normalizeAccounts(st.accounts)')), 'accounts are normalized on load');
 });
 
@@ -200,13 +200,13 @@ test('Antigravity: label, folder and environment (USERPROFILE only around agy, H
   assert.equal(providerOf({ provider: 'antigravity' }), 'antigravity');
   assert.equal(accountDir('antigravity', 'C:\\Users\\u', 'Lab 2'), 'C:\\Users\\u\\.antigravity-lab-2');
   const acc = { id: 'g1', name: 'Lab', dir: 'C:\\Users\\u\\.antigravity-lab', isDefault: false, provider: 'antigravity' as const, color: '#fff' };
-  // El panel: HOME = carpeta real (la madre de la cuenta) y la cuenta; NUNCA USERPROFILE (rompería $PROFILE de PowerShell).
+  // The pane: HOME = real folder (the account's parent) and the account; NEVER USERPROFILE (it would break PowerShell's $PROFILE).
   assert.deepEqual(providerEnv(acc), { ORCHESTRA_ACCOUNT: 'g1', HOME: 'C:\\Users\\u' });
   assert.deepEqual(agyEnv(acc), { USERPROFILE: 'C:\\Users\\u\\.antigravity-lab', [AGY_FILE_TOKEN_ENV]: '1' });
   const def = { ...acc, id: 'g0', dir: 'C:\\Users\\u\\.gemini', isDefault: true };
   assert.deepEqual(providerEnv(def), { ORCHESTRA_ACCOUNT: 'g0' });
   assert.deepEqual(agyEnv(def), {});
-  assert.deepEqual(agyEnv({ ...acc, provider: 'codex' }), {}, 'solo Antigravity');
+  assert.deepEqual(agyEnv({ ...acc, provider: 'codex' }), {}, 'Antigravity only');
 });
 
 test('Antigravity: the pane runs agy with the account variables scoped to agy and restores them', () => {
@@ -221,12 +221,12 @@ test('Antigravity: the pane runs agy with the account variables scoped to agy an
   assert.ok(cmd.includes(`Remove-Item Env:${AGY_FILE_TOKEN_ENV}`));
   assert.equal(spec.env?.USERPROFILE, undefined);
   assert.equal(spec.env?.HOME, 'C:\\Users\\u');
-  // Default: agy a secas, sin variables.
+  // Default: plain agy, no variables.
   const def = providerSpec({ ...acc, isDefault: true, dir: 'C:\\Users\\u\\.gemini' }, { agyExe: 'C:\\a\\agy.exe' });
   assert.equal(def.args[3], "& 'C:\\a\\agy.exe'");
   assert.deepEqual(def.env, { ORCHESTRA_ACCOUNT: 'g1' });
-  // Sin ruta detectada: agy del PATH o la instalación por usuario.
+  // No detected path: agy from PATH or the per-user install.
   assert.match(agyCommand({ ...acc, isDefault: true }), /Get-Command agy .*LOCALAPPDATA\\agy\\bin\\agy\.exe/);
-  // Login = el mismo agy, con marca (ver restorableSpec).
+  // Login = the same agy, with a mark (see restorableSpec).
   assert.ok(providerSpec(acc, { login: true }).args[3].startsWith('$__orchAgyLogin = 1; '));
 });

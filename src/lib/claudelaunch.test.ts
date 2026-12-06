@@ -20,7 +20,7 @@ const pane = (spec: PaneSpec, kind: Pane['kind'] = 'agent'): Pane =>
 const last = (args: readonly string[]) => args[args.length - 1];
 const OPTS = { settingsPath: 'C:\\o\\orchestra-settings.json', mcpConfig: 'C:\\o\\mcp.json' };
 
-test('bypass: va tras «& claude» (y su --resume/--continue), antes de --settings y --mcp-config', () => {
+test('bypass: goes after "& claude" (and its --resume/--continue), before --settings and --mcp-config', () => {
   const fresh = claudeSpec(acc(), OPTS);
   assert.equal(last(withBypass(fresh.args)), `& claude ${BYPASS_FLAG} --settings 'C:\\o\\orchestra-settings.json' --mcp-config 'C:\\o\\mcp.json'`);
   const resumed = claudeSpec(acc(), { ...OPTS, resumeId: ID });
@@ -28,19 +28,19 @@ test('bypass: va tras «& claude» (y su --resume/--continue), antes de --settin
   const cont = claudeSpec(acc(), { resume: true });
   assert.equal(last(withBypass(cont.args)), `& claude --continue ${BYPASS_FLAG}`);
   assert.equal(last(withBypass(claudeSpec(acc()).args)), `& claude ${BYPASS_FLAG}`);
-  // idempotente, y la lista de entrada no cambia
+  // idempotent, and the input list doesn't change
   const once = withBypass(fresh.args);
   assert.deepEqual(withBypass(once), once);
   assert.equal(last(fresh.args).includes(BYPASS_FLAG), false);
 });
 
-test('bypass apagado: la orden es idéntica a la de hoy; encendido solo en paneles de Claude', () => {
+test('bypass off: the command is identical to today\'s; on only in Claude panes', () => {
   for (const spec of [claudeSpec(acc(), OPTS), claudeSpec(acc(), { ...OPTS, resumeId: ID }), codexSpec(), mcpLoginSpec('claude', acc(), 'srv')]) {
     assert.deepEqual(launchArgs(pane(spec), spec.args, { bypass: false }), spec.args);
   }
   const claude = claudeSpec(acc(), OPTS);
   assert.ok(last(launchArgs(pane(claude), claude.args, { bypass: true })).includes(BYPASS_FLAG));
-  // Codex, el inicio de sesión MCP y las shells no lo llevan nunca
+  // Codex, the MCP sign-in and shells never carry it
   const codex = codexSpec();
   assert.deepEqual(launchArgs(pane(codex), codex.args, { bypass: true }), codex.args);
   const login = mcpLoginSpec('claude', acc(), 'srv');
@@ -53,20 +53,20 @@ test('bypass apagado: la orden es idéntica a la de hoy; encendido solo en panel
   assert.equal(isClaudeLaunch(pane({ program: 'powershell.exe', args: ['-Command', '& claudex'] })), false);
 });
 
-test('bypass no se hornea: withResume, stripResume y freshAgentSpec siguen con la orden guardada', () => {
+test('bypass isn\'t baked in: withResume, stripResume and freshAgentSpec keep the saved command', () => {
   const spec = claudeSpec(acc(), OPTS);
   const r = withResume(spec, ID);
   assert.match(last(r.args), new RegExp(`^& claude --resume ${ID} --settings `));
   assert.equal(last(r.args).includes(BYPASS_FLAG), false);
   assert.deepEqual(stripResume(r), spec);
   assert.deepEqual(freshAgentSpec(r), spec);
-  // Lanzado con bypass y retomado después: el bypass sigue tras el --resume y nunca queda en el spec
+  // Launched with bypass and resumed afterwards: the bypass stays after --resume and never ends up in the spec
   const launched = launchArgs(pane(r), r.args, { bypass: true });
   assert.match(last(launched), new RegExp(`^& claude --resume ${ID} ${BYPASS_FLAG} --settings `));
   assert.equal(last(r.args).includes(BYPASS_FLAG), false);
 });
 
-test('subagentes: entero ≥ 1 en la lista global, vacío = quitar, no válido = sin cambios', () => {
+test('subagents: integer ≥ 1 in the global list, empty = remove, invalid = no change', () => {
   assert.equal(cleanSubagents(' 8 '), '8');
   assert.equal(cleanSubagents('007'), '7');
   assert.equal(cleanSubagents(''), '');
@@ -75,7 +75,7 @@ test('subagentes: entero ≥ 1 en la lista global, vacío = quitar, no válido =
   rows = setSubagents(rows, SUBAGENTS_CONCURRENT_ENV, '8');
   assert.deepEqual(rows, [{ key: 'FOO', value: '1' }, { key: SUBAGENTS_CONCURRENT_ENV, value: '8' }]);
   assert.equal(subagentsValue(rows, SUBAGENTS_CONCURRENT_ENV), '8');
-  // reutiliza la fila (también escrita en minúsculas) y quita duplicados
+  // reuses the row (also written in lowercase) and removes duplicates
   const dup = setSubagents([{ key: 'claude_code_max_concurrent_subagents', value: '3' }, { key: 'X', value: 'y' }, { key: SUBAGENTS_CONCURRENT_ENV, value: '4' }], SUBAGENTS_CONCURRENT_ENV, '5');
   assert.deepEqual(dup, [{ key: SUBAGENTS_CONCURRENT_ENV, value: '5' }, { key: 'X', value: 'y' }]);
   assert.deepEqual(setSubagents(rows, SUBAGENTS_CONCURRENT_ENV, 'nope'), rows);
@@ -84,16 +84,16 @@ test('subagentes: entero ≥ 1 en la lista global, vacío = quitar, no válido =
   assert.equal(subagentsValue(rows, SUBAGENTS_SESSION_ENV), '40');
 });
 
-test('subagentes: el proceso de Claude recibe la variable (spawnEnv), sin pisar la cuenta', () => {
+test('subagents: the Claude process gets the variable (spawnEnv), without overriding the account', () => {
   const global = setSubagents([], SUBAGENTS_CONCURRENT_ENV, '6');
   const env = spawnEnv(pane(claudeSpec(acc())), global, [acc()]);
   assert.equal(env?.[SUBAGENTS_CONCURRENT_ENV], '6');
   assert.equal(env?.CLAUDE_CONFIG_DIR, 'C:\\Users\\me\\.claude-a1');
   const own = spawnEnv(pane(claudeSpec(acc())), global, [acc({ env: [{ key: SUBAGENTS_CONCURRENT_ENV, value: '2' }] })]);
-  assert.equal(own?.[SUBAGENTS_CONCURRENT_ENV], '2', 'la cuenta gana a la global, como el resto de variables');
+  assert.equal(own?.[SUBAGENTS_CONCURRENT_ENV], '2', 'the account wins over the global, like the other variables');
 });
 
-test('ajustes: apagados por defecto, se validan y entran en «Restablecer» de Agentes', () => {
+test('settings: off by default, validated and included in the Agents "Reset"', () => {
   assert.equal(DEFAULTS.claudeTrustFolder, false);
   assert.equal(DEFAULTS.claudeBypass, false);
   const c = clampSettings({ ...DEFAULTS, claudeTrustFolder: 'yes', claudeBypass: 1 });
@@ -104,7 +104,7 @@ test('ajustes: apagados por defecto, se validan y entran en «Restablecer» de A
   assert.ok((SECTION_KEYS.agents as readonly string[]).includes('claudeBypass'));
 });
 
-test('importar: ni un JSON pegado ni una copia encienden la confianza ni el bypass', () => {
+test('import: neither pasted JSON nor a backup turn on trust or the bypass', () => {
   assert.deepEqual([...NEVER_IMPORTED_KEYS].sort(), ['claudeBypass', 'claudeTrustFolder', 'usageQuery']);
   const cur = clampSettings({ ...DEFAULTS });
   const r = parseImport(JSON.stringify({ claudeTrustFolder: true, claudeBypass: true, fontSize: 15 }), cur);
@@ -114,20 +114,20 @@ test('importar: ni un JSON pegado ni una copia encienden la confianza ni el bypa
     assert.equal(r.settings.claudeBypass, false);
     assert.deepEqual(r.ignored.sort(), ['claudeBypass', 'claudeTrustFolder']);
   }
-  // y al revés: encendidos aquí, una copia que los trae apagados no los apaga
+  // and the other way round: on here, a backup that brings them off doesn't turn them off
   const on = clampSettings({ ...DEFAULTS, claudeTrustFolder: true, claudeBypass: true });
   const r2 = parseImport(JSON.stringify({ claudeTrustFolder: false, claudeBypass: false, fontSize: 15 }), on);
   assert.ok(r2.ok && r2.settings.claudeTrustFolder && r2.settings.claudeBypass);
 });
 
-test('copia de seguridad: no exporta ni importa la confianza ni el bypass', () => {
+test('backup: neither exports nor imports trust or the bypass', () => {
   const state = (s: Partial<typeof DEFAULTS>): BackupState =>
     ({ settings: clampSettings({ ...DEFAULTS, ...s }), hosts: [], accounts: [], customThemes: [], workspaces: [], activeId: '', ignoredDirs: [] });
   const ALL = { settings: true, hosts: true, accounts: true, themes: true, workspaces: true };
   const file = buildBackup(state({ claudeTrustFolder: true, claudeBypass: true }), { appVersion: 't' });
   assert.equal('claudeTrustFolder' in (file.settings ?? {}), false);
   assert.equal('claudeBypass' in (file.settings ?? {}), false);
-  // un archivo retocado a mano que sí los lleva
+  // a hand-edited file that does carry them
   const raw = JSON.parse(serializeBackup(file));
   raw.settings.claudeTrustFolder = true;
   raw.settings.claudeBypass = true;

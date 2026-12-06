@@ -1,18 +1,18 @@
-// Insignia de latencia de los paneles SSH. Módulo puro (sin Svelte ni Tauri): se prueba con node --test.
-// Mide el TIEMPO DE CONEXIÓN TCP al puerto SSH (latencia de red), no el retraso al teclear. Ver docs/SECURITY.md.
+// Latency badge of SSH panes. Pure module (no Svelte or Tauri): tested with node --test.
+// It measures the TCP CONNECT TIME to the SSH port (network latency), not the typing delay. See docs/SECURITY.md.
 import type { Host, Pane } from './model.ts';
 
-/** Valores de serie (los mismos que `DEFAULTS` de settings.ts; una prueba lo vigila). Las funciones reciben los ajustes por parámetro. */
+/** Default values (the same as `DEFAULTS` in settings.ts; a test watches it). The functions receive the settings as a parameter. */
 export interface LatencyOpts {
-  /** Muestras guardadas por panel. */
+  /** Samples kept per pane. */
   samples: number;
-  /** Por debajo, verde; desde aquí, ámbar (ms). */
+  /** Below, green; from here, amber (ms). */
   warnMs: number;
-  /** Por encima, rojo (ms). */
+  /** Above, red (ms). */
   badMs: number;
-  /** Fallos seguidos para ponerse rojo. */
+  /** Consecutive failures to turn red. */
   failsBad: number;
-  /** «42 ms» o solo «42». */
+  /** "42 ms" or just "42". */
   showUnit: boolean;
 }
 export const DEFAULT_LATENCY: LatencyOpts = { samples: 30, warnMs: 80, badMs: 200, failsBad: 3, showUnit: true };
@@ -20,14 +20,14 @@ export const MAX_TARGETS = 32;
 export const INTERVAL_RANGE = [2, 60] as const;
 export const DEFAULT_INTERVAL = 5;
 
-/** Saca las opciones de los ajustes. */
+/** Extracts the options from the settings. */
 export function latencyOptsOf(s: {
   latencySamples: number; latencyWarnMs: number; latencyBadMs: number; latencyFailsBad: number; latencyShowUnit: boolean;
 }): LatencyOpts {
   return { samples: s.latencySamples, warnMs: s.latencyWarnMs, badMs: s.latencyBadMs, failsBad: s.latencyFailsBad, showUnit: s.latencyShowUnit };
 }
 
-/** `null` = la medición falló (timeout / inalcanzable). */
+/** `null` = the measurement failed (timeout / unreachable). */
 export type Sample = number | null;
 export type Level = 'none' | 'ok' | 'warn' | 'bad';
 
@@ -37,19 +37,19 @@ export interface Stats {
   min: number | null;
   avg: number | null;
   max: number | null;
-  /** % de muestras fallidas de la ventana (0..100, entero). */
+  /** % of failed samples in the window (0..100, integer). */
   lossPct: number;
-  /** Fallos seguidos al final de la ventana. */
+  /** Consecutive failures at the end of the window. */
   consecFail: number;
 }
 
-/** Segundos entre mediciones: 2..60, enteros; lo inválido cae a 5. */
+/** Seconds between measurements: 2..60, integers; anything invalid falls back to 5. */
 export function clampLatencyInterval(v: unknown): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) return DEFAULT_INTERVAL;
   return Math.min(INTERVAL_RANGE[1], Math.max(INTERVAL_RANGE[0], Math.round(v)));
 }
 
-/** Devuelve un anillo nuevo con la muestra añadida (máx. `cap`). Un valor no finito o negativo cuenta como fallo. */
+/** Returns a new ring with the sample added (max `cap`). A non-finite or negative value counts as a failure. */
 export function pushSample(buf: readonly Sample[], ms: unknown, cap = DEFAULT_LATENCY.samples): Sample[] {
   const s: Sample = typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : null;
   const out = [...buf, s];
@@ -73,7 +73,7 @@ export function statsOf(buf: readonly Sample[], window = Infinity): Stats {
   };
 }
 
-/** Color de la insignia: verde por debajo de `warnMs`, ámbar hasta `badMs`, rojo por encima o con `failsBad` fallos seguidos. Un fallo suelto = ámbar. `badMs <= warnMs` se corrige a warn + 1. */
+/** Badge color: green below `warnMs`, amber up to `badMs`, red above or with `failsBad` consecutive failures. A single failure = amber. `badMs <= warnMs` is corrected to warn + 1. */
 export function levelOf(st: Pick<Stats, 'n' | 'last' | 'consecFail'>, o: Pick<LatencyOpts, 'warnMs' | 'badMs' | 'failsBad'> = DEFAULT_LATENCY): Level {
   if (!st.n) return 'none';
   if (st.consecFail >= Math.max(1, o.failsBad)) return 'bad';
@@ -83,7 +83,7 @@ export function levelOf(st: Pick<Stats, 'n' | 'last' | 'consecFail'>, o: Pick<La
   return st.last <= bad ? 'warn' : 'bad';
 }
 
-/** «42 ms» (o «42» sin unidad), «<1 ms», «1.2 s» o «—» (sin dato). */
+/** "42 ms" (or "42" without unit), "<1 ms", "1.2 s" or "—" (no data). */
 export function fmtMs(ms: number | null | undefined, unit = true): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—';
   if (ms < 1) return unit ? '<1 ms' : '<1';
@@ -92,16 +92,16 @@ export function fmtMs(ms: number | null | undefined, unit = true): string {
   return `${Math.round(ms)} ms`;
 }
 
-// ---------- qué panel se mide y contra qué dirección ----------
+// ---------- which pane is measured and against which address ----------
 
 export interface CfgEntry { alias: string; hostname?: string; port?: number; proxyJump?: string; proxyCommand?: string }
 export type LatencyTarget =
   | { kind: 'measure'; host: string; port: number }
-  /** Se llega por ProxyJump / ProxyCommand: no se mide (el TCP al primer salto no dice nada del destino). */
+  /** Reached through ProxyJump / ProxyCommand: not measured (TCP to the first hop says nothing about the destination). */
   | { kind: 'jump' }
   | { kind: 'none' };
 
-/** Mismas reglas que `net::valid_host` en Rust. */
+/** Same rules as `net::valid_host` in Rust. */
 export function validHost(h: string): boolean {
   return h.length > 0 && h.length <= 255 && !/[\s\u0000-\u001f\u007f/@]/.test(h);
 }
@@ -121,8 +121,8 @@ function resolve(name: string, explicitPort: number | undefined, cfg: readonly C
 }
 
 /**
- * Dirección que se mide para un panel. Sale de lo que la app ya sabe: el host guardado (`pane.ref`), el alias de
- * ~/.ssh/config (`cfg:alias`) o, en la conexión rápida, los argumentos de ssh. Nunca se lee nada del terminal.
+ * Address measured for a pane. It comes from what the app already knows: the saved host (`pane.ref`), the
+ * ~/.ssh/config alias (`cfg:alias`) or, in quick connect, the ssh arguments. Nothing is ever read from the terminal.
  */
 export function latencyTarget(pane: Pick<Pane, 'kind' | 'ref' | 'spec'>, hosts: readonly Host[], cfg: readonly CfgEntry[]): LatencyTarget {
   if (pane.kind !== 'ssh') return NONE;
@@ -134,7 +134,7 @@ export function latencyTarget(pane: Pick<Pane, 'kind' | 'ref' | 'spec'>, hosts: 
     if (h.proxyJump?.trim()) return JUMP;
     return resolve(h.host, h.port, cfg);
   }
-  // Conexión rápida (sin ref): `ssh … [-p N] [-J x] usuario@host`. Los demás (p. ej. «instalar clave») no son ssh.exe.
+  // Quick connect (no ref): `ssh … [-p N] [-J x] user@host`. The others (e.g. "install key") aren't ssh.exe.
   if (pane.spec.program !== 'ssh') return NONE;
   const a = pane.spec.args;
   if (a.includes('-J')) return JUMP;
@@ -147,7 +147,7 @@ export function latencyTarget(pane: Pick<Pane, 'kind' | 'ref' | 'spec'>, hosts: 
 
 export interface PingTarget { id: string; host: string; port: number }
 
-/** Una dirección una vez aunque varios paneles apunten a ella (`id` = «host:puerto»). Tope MAX_TARGETS por llamada. */
+/** An address once even if several panes point at it (`id` = "host:port"). MAX_TARGETS cap per call. */
 export function dedupeTargets(list: readonly { host: string; port: number }[]): PingTarget[] {
   const seen = new Map<string, PingTarget>();
   for (const t of list) {

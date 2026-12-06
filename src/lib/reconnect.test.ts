@@ -79,7 +79,7 @@ test('a reconnect that stayed up >= 10 s resets the counter', () => {
   assert.equal(r.reconnect, true);
   assert.equal(r.attempt, 1);
   assert.equal(r.delaySec, 2);
-  // incluso con el contador agotado: la sesión sí llegó a estar viva
+  // even with the counter exhausted: the session did get to be alive
   assert.equal(d({ upSec: 45, attempt: MAX_ATTEMPTS }).reconnect, true);
 });
 
@@ -152,7 +152,7 @@ test('custom minimum uptime: 0 counts every non-zero exit, 60 s needs a longer s
   assert.equal(d({ upSec: 60 }, custom({ minUpSec: 60 })).reconnect, true);
   assert.equal(d({ upSec: 20, attempt: 5 }, custom({ minUpSec: 30 })).attempt, 6, 'below minUp the streak continues');
   assert.equal(d({ upSec: 31, attempt: 5 }, custom({ minUpSec: 30 })).attempt, 1, 'above minUp the streak resets');
-  // y una contraseña mala sigue sin repetirse aunque minUpSec sea 0
+  // and a wrong password still isn't repeated even if minUpSec is 0
   assert.equal(d({ upSec: 0, authFailed: true }, custom({ minUpSec: 0 })).reconnect, false);
 });
 

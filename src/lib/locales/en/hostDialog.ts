@@ -37,7 +37,7 @@ export default {
   'host.dialog.tagsLabel': 'Tags',
   'host.dialog.tagsPlaceholder': 'web, production',
   'host.dialog.commandLabel': 'Command on connect',
-  // HTML estático y de confianza (se pinta con {@html}): solo la etiqueta <b>.
+  // Static, trusted HTML (painted with {@html}): only the <b> tag.
   'host.dialog.tmuxLabel': 'Persistent <b>tmux</b> session (if the connection drops, you pick up where you left off on reconnect)',
   'host.dialog.remoteMetricsLabel': 'Show server metrics in the status bar',
   'host.dialog.remoteMetricsHint': 'Opens a second small SSH connection to this server (it counts toward fail2ban and MaxSessions limits) and uses the same saved credentials. Linux servers only; the host key must already be trusted, so connect with a normal pane first.',

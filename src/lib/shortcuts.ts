@@ -1,12 +1,12 @@
-// Lista de atajos para el diálogo de ajustes (solo lectura). Debe reflejar store.handleShortcut y terminals.ts.
-// Los textos se guardan como CLAVES de i18n (no como texto) porque esto es una constante de módulo: el componente
-// llama a t() al pintar. Las combinaciones de teclas no se traducen.
+// Shortcut list for the settings dialog (read-only). Must mirror store.handleShortcut and terminals.ts.
+// Texts are stored as i18n KEYS (not as text) because this is a module constant: the component
+// calls t() when painting. Key combinations aren't translated.
 import { t, type Key } from './i18n.ts';
 
-/** `keys` es la combinación tal cual salvo el marcador `{arrows}` (la palabra «Arrow keys» / «flechas»), que sale de una clave de i18n. */
+/** `keys` is the combination as is except the `{arrows}` marker (the words "Arrow keys" / "flechas"), which comes from an i18n key. */
 export interface ShortcutGroup { titleKey: Key; items: { keys: string; whatKey: Key }[] }
 
-/** Texto de una combinación listo para pintar: resuelve `{arrows}` en el idioma actual. Llamar al pintar, no a nivel de módulo. */
+/** Text of a combination ready to paint: resolves `{arrows}` in the current language. Call when painting, not at module level. */
 export function comboText(keys: string): string {
   return keys.replace('{arrows}', () => t('shortcuts.keyArrows'));
 }

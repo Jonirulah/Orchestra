@@ -1,4 +1,4 @@
-// Resultados de pruebas guardados (v7): vuelven al reabrir la vista; se invalidan si cambia la huella.
+// Saved probe results (v7): they come back when reopening the view; invalidated if the fingerprint changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { agoParts, recallProbes } from './mcpprobememo.ts';
@@ -10,7 +10,7 @@ import type { McpAccount, McpDef } from './backend.ts';
 const def = (name: string, fingerprint: string) => ({ name, scope: 'user', projectPath: null, fingerprint } as unknown as McpDef);
 const acc = (id: string, servers: McpDef[]) => ({ id, servers } as unknown as McpAccount);
 
-test('un resultado guardado vuelve con su hora si la definición no ha cambiado', () => {
+test('a saved result comes back with its time if the definition hasn\'t changed', () => {
   const a = acc('claude:x', [def('github', 'f1'), def('linear', 'f2')]);
   const memo: Record<string, ProbeMemo> = {
     [probeKey('claude:x', def('github', 'f1'))]: { r: { status: 'ok', tools: 26 } as never, at: 1000, fp: 'f1' },
@@ -19,18 +19,18 @@ test('un resultado guardado vuelve con su hora si la definición no ha cambiado'
   const { results, at } = recallProbes(memo, [a]);
   assert.deepEqual(Object.keys(results), [probeKey('claude:x', def('github', 'f1'))]);
   assert.equal(at[probeKey('claude:x', def('github', 'f1'))], 1000);
-  // Otra cuenta con el mismo nombre no hereda el resultado.
+  // Another account with the same name doesn't inherit the result.
   assert.deepEqual(recallProbes(memo, [acc('claude:y', [def('github', 'f1')])]).results, {});
 });
 
-test('«probado hace X»', () => {
+test('"probed X ago"', () => {
   assert.deepEqual(agoParts(30_000), { unit: 'now', n: 0 });
   assert.deepEqual(agoParts(5 * 60_000 + 59_000), { unit: 'min', n: 5 });
   assert.deepEqual(agoParts(3 * 3600_000), { unit: 'h', n: 3 });
   assert.deepEqual(agoParts(2 * 86400_000 + 1), { unit: 'd', n: 2 });
 });
 
-test('Iniciar sesión: el comando de cada herramienta con el entorno de la cuenta', () => {
+test('Sign in: each tool\'s command with the account environment', () => {
   const codex = { id: 'c1', dir: 'C:/Users/u/.codex-w', isDefault: false, provider: 'codex' as const };
   const s = mcpLoginSpec('codex', codex, 'linear');
   assert.equal(s.args.at(-1), "& codex mcp login 'linear'");

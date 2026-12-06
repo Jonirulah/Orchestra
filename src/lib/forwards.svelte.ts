@@ -1,5 +1,5 @@
-// Estado vivo del reenvío de puertos: túneles (los vigila Rust, aquí se consultan), avisos de «puerto detectado», el
-// diálogo «Reenviar un puerto…» y el cableado con la salida de los terminales. La lógica pura está en portdetect.ts.
+// Live port forwarding state: tunnels (Rust watches them, they're queried here), "port detected" notices, the
+// "Forward a port…" dialog and the wiring with the terminals' output. The pure logic is in portdetect.ts.
 import { app } from './store.svelte.ts';
 import * as be from './backend.ts';
 import * as fb from './fwdbackend.ts';
@@ -13,9 +13,9 @@ import { t } from './i18n.ts';
 export interface PortNotice { key: string; hostId: string; hostName: string; port: number; at: number }
 export interface FwdDialog { hostId: string; remote?: number }
 
-/** Cuánto se queda el aviso en pantalla si no se toca (ms). */
+/** How long the notice stays on screen if not touched (ms). */
 const NOTICE_MS = 20000;
-/** Cuánto se espera a que el túnel suba antes de abrir el navegador (ms). */
+/** How long to wait for the tunnel to come up before opening the browser (ms). */
 const OPEN_WAIT_MS = 25000;
 
 class Forwards {
@@ -24,12 +24,12 @@ class Forwards {
   notices = $state<PortNotice[]>([]);
   dialog = $state<FwdDialog | null>(null);
 
-  /** «hostId:puerto» ya avisados (o ignorados) en esta sesión de la app. */
+  /** "hostId:port" already announced (or ignored) in this app session. */
   private seen = new Set<string>();
-  /** Túneles guardados que el usuario paró a mano: no se rearrancan hasta que el host vuelva a conectar. */
+  /** Saved tunnels the user stopped by hand: they're not restarted until the host reconnects. */
   private paused = new Set<string>();
   private scanners = new Map<string, { sc: PortScanner; dec: TextDecoder }>();
-  /** Panel SSH vivo -> host guardado (lo rellena `sync`). */
+  /** Live SSH pane -> saved host (filled in by `sync`). */
   private paneHost = new Map<string, string>();
   private liveHosts = new Set<string>();
   private pollTimer = 0;
@@ -37,7 +37,7 @@ class Forwards {
 
   host(id: string): Host | undefined { return app.hosts.find((h) => h.id === id); }
   hostName(id: string): string { const h = this.host(id); return h ? h.name || h.host : id; }
-  /** Túneles de un host (por su clave de destino). */
+  /** Tunnels of a host (by its destination key). */
   ofHost(hostId: string): TunnelSnap[] { return this.tunnels.filter((x) => this.meta[x.id]?.hostId === hostId); }
   isSaved(s: Pick<TunnelSnap, 'id' | 'remotePort'>): boolean {
     const m = this.meta[s.id];
@@ -72,8 +72,8 @@ class Forwards {
   dismiss(key: string): void { this.notices = this.notices.filter((n) => n.key !== key); }
 
   /**
-   * Lleva los túneles al estado que piden los paneles: los guardados de los hosts conectados arrancan; los automáticos de un
-   * host sin paneles vivos se paran. Lo llama un `$effect` (PortForwards.svelte) cuando cambian paneles, estados o hosts.
+   * Brings the tunnels to the state the panes ask for: the saved ones of connected hosts start; the automatic ones of a
+   * host with no live panes stop. Called by an `$effect` (PortForwards.svelte) when panes, states or hosts change.
    */
   sync(workspaces: typeof app.workspaces, hosts: readonly Host[], live: typeof app.live): void {
     this.wire();
@@ -85,7 +85,7 @@ class Forwards {
     for (const id of this.scanners.keys()) if (!paneHost.has(id)) this.scanners.delete(id);
     this.paneHost = paneHost;
     const liveHosts = new Set(paneHost.values());
-    // Host que vuelve a conectar: sus guardados parados a mano pueden volver.
+    // A host that reconnects: its saved ones stopped by hand can come back.
     for (const id of [...this.paused]) { const hid = this.meta[id]?.hostId; if (!hid || !liveHosts.has(hid)) this.paused.delete(id); }
     this.liveHosts = liveHosts;
     for (const id of autoTunnelsToStop(this.tunnels, this.meta, hosts, liveHosts)) this.stop(id);
@@ -112,13 +112,13 @@ class Forwards {
     if (i >= 0) this.tunnels[i] = s; else this.tunnels = [...this.tunnels, s];
   }
 
-  /** Crea (o reutiliza) el túnel al puerto remoto. `open`: abre el navegador cuando suba. `save`: lo guarda en el host. */
+  /** Creates (or reuses) the tunnel to the remote port. `open`: opens the browser when it's up. `save`: saves it in the host. */
   async forward(hostId: string, remote: number, o: { local?: number; open?: boolean; save?: boolean } = {}): Promise<void> {
     const h = this.host(hostId);
     if (!h) return;
     this.dismiss(`${hostId}:${remote}`);
     this.seen.add(`${hostId}:${remote}`);
-    // Con StrictHostKeyChecking=yes la huella tiene que estar aceptada: el mismo paso que al abrir un panel.
+    // With StrictHostKeyChecking=yes the fingerprint has to be accepted: the same step as when opening a pane.
     if (!(await app.ensureHostKey(h))) return;
     if (o.save) this.setSaved(hostId, remote, true, o.local);
     this.paused.delete(tunnelId(fwdDest(h), remote));
@@ -127,7 +127,7 @@ class Forwards {
     if (o.open) await this.openWhenUp(snap.id);
   }
 
-  /** Espera a que el túnel esté arriba y abre `http://localhost:<local>/`. */
+  /** Waits for the tunnel to be up and opens `http://localhost:<local>/`. */
   async openWhenUp(id: string): Promise<void> {
     const end = Date.now() + OPEN_WAIT_MS;
     while (Date.now() < end) {
@@ -157,7 +157,7 @@ class Forwards {
     this.meta = rest;
   }
 
-  /** Guarda (o quita) el reenvío en el host: arranca solo cada vez que se conecta. */
+  /** Saves (or removes) the forward in the host: it starts by itself every time it connects. */
   setSaved(hostId: string, remote: number, on: boolean, local?: number): void {
     const h = this.host(hostId);
     if (!h) return;
@@ -175,14 +175,14 @@ class Forwards {
 
   openDialog(hostId: string, remote?: number): void { this.dialog = { hostId, ...(remote ? { remote } : {}) }; }
 
-  // ---------- consulta a Rust ----------
+  // ---------- querying Rust ----------
 
   async refresh(): Promise<void> {
     try {
       const list = await fb.pfwdList();
-      // Solo los que conoce este frontend (los demás no deberían existir).
+      // Only the ones this frontend knows (the others shouldn't exist).
       this.tunnels = list.filter((x) => this.meta[x.id]);
-    } catch { /* se reintenta en el siguiente tic */ }
+    } catch { /* retried on the next tick */ }
     if (!this.tunnels.length) this.stopPolling();
   }
 

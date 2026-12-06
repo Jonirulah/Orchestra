@@ -1,4 +1,4 @@
-// Ajustes de la aplicación. Módulo puro (sin Svelte ni Tauri): se prueba con node --test.
+// Application settings. Pure module (no Svelte or Tauri): tested with node --test.
 import type { AccountPolicy } from './policy.ts';
 import { HOST_KEY_POLICIES } from './model.ts';
 import type { HostKeyPolicy } from './model.ts';
@@ -18,162 +18,162 @@ import type { SoundId } from './sounds.ts';
 import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
 
-/** Debe coincidir con `version` de src-tauri/tauri.conf.json (lo vigila una prueba). */
+/** Must match `version` in src-tauri/tauri.conf.json (a test watches it). */
 export const APP_VERSION = '0.4.8';
 
 export type CursorStyle = 'bar' | 'block' | 'underline';
 export type RightClick = 'smart' | 'paste' | 'none';
 export type BellMode = 'flash' | 'none';
-/** Fondo del sistema detrás de la ventana translúcida (glass.rs): Mica solo en Windows 11 (si no, cae a Acrílico). */
+/** System backdrop behind the translucent window (glass.rs): Mica only on Windows 11 (otherwise it falls back to Acrylic). */
 export type WindowEffect = 'none' | 'acrylic' | 'mica';
-/** Colores elegidos para el markdown de Claude (`#rrggbb`); null = automático (según el tema, ver mdcolor.ts). */
+/** Colors chosen for Claude's markdown (`#rrggbb`); null = automatic (per theme, see mdcolor.ts). */
 export interface ClaudeMdColors { h1: string | null; bold: string | null; italic: string | null }
 export const MD_COLOR_KEYS = ['h1', 'bold', 'italic'] as const;
 
 export interface Settings {
   // --- General ---
   closeToTray: boolean;
-  /** Pedir un segundo clic al cerrar un panel con el proceso vivo. */
+  /** Ask for a second click when closing a pane whose process is alive. */
   confirmClose: boolean;
-  /** Color de acento (#rrggbb). */
+  /** Accent color (#rrggbb). */
   accent: string;
-  /** Opacidad del fondo de la ventana en % (30..100); 100 = opaca (como siempre). El texto nunca se transparenta. */
+  /** Opacity of the window background in % (30..100); 100 = opaque (as always). Text is never transparent. */
   windowOpacity: number;
-  /** Efecto detrás de la ventana cuando no es opaca. */
+  /** Effect behind the window when it isn't opaque. */
   windowEffect: WindowEffect;
-  /** Idioma de la interfaz: 'en', 'es' o 'system' (el del sistema). */
+  /** UI language: 'en', 'es' or 'system' (the system's). */
   language: LanguageSetting;
-  /** Barra de estado inferior con métricas del equipo (ver statusbar.ts). */
+  /** Bottom status bar with machine metrics (see statusbar.ts). */
   statusBar: boolean;
-  /** Elementos de la barra, en orden. */
+  /** Bar items, in order. */
   statusBarItems: ItemId[];
-  /** Segundos entre muestras (1..10). */
+  /** Seconds between samples (1..10). */
   statusBarInterval: number;
-  /** Sin lista propia en la pestaña, adaptar la barra al panel con foco (SSH / repo git). */
+  /** Without a custom list in the tab, adapt the bar to the focused pane (SSH / git repo). */
   statusBarAdapt: boolean;
-  /** Segundos entre líneas de las métricas remotas del servidor (2..10). */
+  /** Seconds between lines of the server's remote metrics (2..10). */
   remoteMetricsInterval: number;
-  /** Buscar versiones nuevas en GitHub al arrancar y cada 6 h (ver updatecheck.ts). */
+  /** Look for new versions on GitHub at startup and every 6 h (see updatecheck.ts). */
   autoUpdate: boolean;
   // --- Terminal ---
-  /** Nombre de una fuente (o una lista CSS si es personalizada). */
+  /** Name of a font (or a CSS list if custom). */
   fontFamily: string;
   fontSize: number;
   lineHeight: number;
-  /** Píxeles de más (o de menos) entre letras; xterm los redondea a píxeles enteros. */
+  /** Extra (or fewer) pixels between letters; xterm rounds them to whole pixels. */
   letterSpacing: number;
-  /** Instalar los temas de Claude Code (uno por tema del terminal + el que lo sigue) en las cuentas de Claude. */
+  /** Install the Claude Code themes (one per terminal theme + the one that follows it) in the Claude accounts. */
   claudeThemes: boolean;
-  /** Con `claudeThemes`: poner «Orchestra · Tema del terminal» en el settings.json de cada cuenta (sin /theme). */
+  /** With `claudeThemes`: set "Orchestra · Terminal theme" in each account's settings.json (without /theme). */
   claudeThemeSet: boolean;
-  /** Colorear títulos, negrita y cursiva del markdown de Claude en sus paneles con la paleta del tema (mdcolor.ts). */
+  /** Color headings, bold and italics of Claude's markdown in its panes with the theme palette (mdcolor.ts). */
   claudeMarkdownColor: boolean;
-  /** Colores propios del markdown de Claude (título, negrita, cursiva); null = el automático del tema. */
+  /** Custom colors for Claude's markdown (heading, bold, italic); null = the theme's automatic one. */
   claudeMdColors: ClaudeMdColors;
   cursorStyle: CursorStyle;
   cursorBlink: boolean;
   scrollback: number;
   copyOnSelect: boolean;
-  /** Ctrl+V con una imagen en el portapapeles: Claude la recibe con su atajo; el resto, la ruta de un PNG (ver imagepaste.ts). */
+  /** Ctrl+V with an image in the clipboard: Claude receives it through its shortcut; the rest, the path of a PNG (see imagepaste.ts). */
   pasteImages: boolean;
   rightClick: RightClick;
   bell: BellMode;
   theme: string;
-  // --- Agentes ---
-  /** Cómo se elige la cuenta al crear una terminal de Claude con «automática». */
+  // --- Agents ---
+  /** How the account is chosen when creating a Claude terminal with "automatic". */
   accountPolicy: AccountPolicy;
-  /** Carpeta de trabajo de los agentes nuevos (vacío = carpeta de usuario). */
+  /** Working folder of new agents (empty = user folder). */
   agentCwd: string;
-  /** Variables de entorno propias de TODO terminal de agente (Claude, Codex, opencode, inicio de sesión MCP); ver agentenv.ts. */
+  /** Environment variables for EVERY agent terminal (Claude, Codex, opencode, MCP sign-in); see agentenv.ts. */
   agentEnv: EnvRow[];
-  /** Claude: marca la carpeta del panel como de confianza en el .claude.json de su cuenta antes de lanzarlo (sin el «Yes, I trust this folder»). Ver claudelaunch.ts. */
+  /** Claude: marks the pane's folder as trusted in its account's .claude.json before launching it (no "Yes, I trust this folder"). See claudelaunch.ts. */
   claudeTrustFolder: boolean;
-  /** Claude: lanza con --dangerously-skip-permissions (calculado al lanzar, nunca guardado en el panel). */
+  /** Claude: launches with --dangerously-skip-permissions (computed at launch, never saved in the pane). */
   claudeBypass: boolean;
   scanIntervalSec: number;
   notifyPermission: boolean;
   notifyDone: boolean;
-  /** Sonido cuando un agente necesita al usuario (pasa a 'waiting'). Independiente del aviso en pantalla; 'none' lo apaga. */
+  /** Sound when an agent needs the user (goes to 'waiting'). Independent of the on-screen notice; 'none' turns it off. */
   soundAttention: SoundId;
-  /** Sonido cuando un agente termina (busy → idle). Independiente del aviso en pantalla. */
+  /** Sound when an agent finishes (busy → idle). Independent of the on-screen notice. */
   soundDone: SoundId;
-  /** Volumen de los sonidos (0..100). */
+  /** Sound volume (0..100). */
   soundVolume: number;
-  /** Al reabrir Orchestra, cada panel de Claude retoma su conversación (`claude --resume <id>`) en vez de empezar una nueva. */
+  /** When Orchestra reopens, each Claude pane resumes its conversation (`claude --resume <id>`) instead of starting a new one. */
   restoreClaudeSessions: boolean;
-  /** Minutos de caché por debajo de los cuales se marca «a punto de enfriarse». */
+  /** Cache minutes below which it is marked "about to go cold". */
   cacheWarnMin: number;
-  /** Ficha flotante al dejar el ratón sobre un agente de la barra lateral. */
+  /** Floating card when hovering an agent in the sidebar. */
   agentCard: boolean;
-  /** Retardo (ms) antes de abrir la ficha. */
+  /** Delay (ms) before opening the card. */
   agentCardDelayMs: number;
-  /** Añade un envoltorio de statusline a los Claude lanzados desde Orchestra para leer los límites de uso (5 h / 7 d). */
+  /** Adds a statusline wrapper to Claudes launched from Orchestra to read the usage limits (5 h / 7 d). */
   captureUsage: boolean;
-  /** Aviso al cruzar el 80 % y el 95 % de la ventana de 5 h de una cuenta. */
+  /** Notice when crossing 80 % and 95 % of an account's 5 h window. */
   notifyQuota: boolean;
-  /** Consulta opcional a Anthropic (lee el token de cada cuenta; ver docs/SECURITY.md). Apagada por defecto; solo se enciende desde el diálogo, con confirmación. */
+  /** Optional query to Anthropic (reads each account's token; see docs/SECURITY.md). Off by default; only turned on from the dialog, with confirmation. */
   usageQuery: boolean;
-  /** Cada cuántos minutos se consulta el uso (2..30). */
+  /** How many minutes between usage queries (2..30). */
   usageQueryMin: number;
-  /** Si el token de una cuenta caducó, la consulta automática pide a Claude Code que lo renueve (`claude auth status`). */
+  /** If an account's token expired, the automatic query asks Claude Code to renew it (`claude auth status`). */
   usageRenew: boolean;
-  /** Auto-compact en inactividad (experimental, apagado por defecto). */
+  /** Auto-compact when idle (experimental, off by default). */
   autoCompact: boolean;
-  /** Contexto mínimo (miles de tokens) para compactar. */
+  /** Minimum context (thousands of tokens) to compact. */
   autoCompactCtxK: number;
-  /** Minutos desde la última petición a partir de los cuales se compacta. */
+  /** Minutes since the last request after which it compacts. */
   autoCompactAfterMin: number;
-  /** Minutos sin tocar teclado ni ratón en el sistema para dar al usuario por ausente. */
+  /** Minutes without touching keyboard or mouse on the system to consider the user away. */
   autoCompactUserIdleMin: number;
-  // --- MCP (servidor local para que los agentes vean tus hosts y terminales) ---
+  // --- MCP (local server so agents can see your hosts and terminals) ---
   mcpEnabled: boolean;
-  /** Mostrar también las terminales locales (shell, Claude, Codex) a los agentes, solo lectura. */
+  /** Also show local terminals (shell, Claude, Codex) to agents, read-only. */
   mcpExposeLocal: boolean;
   // --- SSH keys ---
-  /** Huella de servidores con contraseña/passphrase guardada: 'confirm' = Orchestra pregunta con la huella; 'accept-new' = confía la primera vez. */
+  /** Fingerprint of servers with a saved password/passphrase: 'confirm' = Orchestra asks with the fingerprint; 'accept-new' = trust the first time. */
   sshHostKeyPolicy: HostKeyPolicy;
-  // --- Explorador de archivos (SFTP) ---
-  /** Carpeta local de las descargas por SFTP. Vacío = la carpeta Descargas de Windows. */
+  // --- File browser (SFTP) ---
+  /** Local folder for SFTP downloads. Empty = the Windows Downloads folder. */
   sftpDownloadDir: string;
-  /** Preguntar la carpeta en cada descarga en vez de usar la de arriba. */
+  /** Ask for the folder on every download instead of using the one above. */
   sftpAskDownload: boolean;
-  // --- SSH: reenvío de puertos (ver portdetect.ts) ---
-  /** Buscar en la salida de los paneles SSH servidores que arrancan en un puerto y ofrecer abrirlos con un túnel. */
+  // --- SSH: port forwarding (see portdetect.ts) ---
+  /** Look in SSH panes' output for servers starting on a port and offer to open them through a tunnel. */
   portsDetect: boolean;
-  /** Al detectar uno, crear el túnel y abrir el navegador sin preguntar. */
+  /** When one is detected, create the tunnel and open the browser without asking. */
   portsAutoOpen: boolean;
-  // --- SSH: reconexión automática (ver reconnect.ts) ---
-  /** Reconectar solo un panel SSH cuya sesión establecida se cae. */
+  // --- SSH: automatic reconnection (see reconnect.ts) ---
+  /** Only reconnect an SSH pane whose established session drops. */
   sshAutoReconnect: boolean;
-  /** Intentos máximos por racha (0 = sin límite). */
+  /** Maximum attempts per streak (0 = no limit). */
   sshReconnectMaxAttempts: number;
-  /** Espera antes del primer intento (s). */
+  /** Wait before the first attempt (s). */
   sshReconnectFirstDelaySec: number;
-  /** Cada intento espera «factor» veces el anterior (1 = espera fija). */
+  /** Each attempt waits "factor" times the previous one (1 = fixed wait). */
   sshReconnectFactor: number;
-  /** Tope de la espera (s). */
+  /** Wait cap (s). */
   sshReconnectMaxDelaySec: number;
-  /** Segundos que debe haber durado la sesión para que su caída cuente como «se cayó» y no como «no llegó a conectar». */
+  /** Seconds the session must have lasted for its drop to count as "dropped" and not as "never connected". */
   sshReconnectMinUpSec: number;
-  /** Qué códigos de salida disparan la reconexión: 'nonzero' = cualquiera ≠ 0; '255' = solo los errores de conexión de ssh. */
+  /** Which exit codes trigger reconnection: 'nonzero' = any ≠ 0; '255' = only ssh connection errors. */
   sshReconnectCodes: ReconnectCodes;
-  /** Parpadeo breve de la cabecera cuando una reconexión vuelve a conectar. */
+  /** Brief flash of the header when a reconnection connects again. */
   sshReconnectFlash: boolean;
-  // --- SSH: insignia de latencia (ver latency.ts) ---
-  /** Tiempo de conexión TCP al puerto SSH en la cabecera de los paneles SSH. */
+  // --- SSH: latency badge (see latency.ts) ---
+  /** TCP connect time to the SSH port in the header of SSH panes. */
   latencyBadge: boolean;
   latencyIntervalSec: number;
-  /** Tiempo máximo de cada sonda (s). */
+  /** Maximum time of each probe (s). */
   latencyTimeoutSec: number;
-  /** Desde aquí (ms) la insignia pasa a ámbar. */
+  /** From here (ms) the badge turns amber. */
   latencyWarnMs: number;
-  /** Desde aquí (ms) pasa a rojo. Siempre mayor que `latencyWarnMs`. */
+  /** From here (ms) it turns red. Always greater than `latencyWarnMs`. */
   latencyBadMs: number;
-  /** Muestras que se guardan por panel (la ventana de min/media/máx/pérdida). */
+  /** Samples kept per pane (the window for min/avg/max/loss). */
   latencySamples: number;
-  /** Fallos seguidos para que la insignia se ponga roja. */
+  /** Consecutive failures for the badge to turn red. */
   latencyFailsBad: number;
-  /** «42 ms» (true) o solo «42» (false). */
+  /** "42 ms" (true) or just "42" (false). */
   latencyShowUnit: boolean;
   // --- Git (chip with the branch in the pane header; local panes only) ---
   /** Show the git branch chip in the header of local panes. */
@@ -184,21 +184,21 @@ export interface Settings {
   gitIntervalSec: number;
   /** Make PowerShell shell panes report their folder (OSC 9;9 from the prompt). */
   gitTrackFolder: boolean;
-  // --- Cuentas: vista de la lista (barra lateral y Ajustes → Cuentas; ver accountview.ts) ---
-  /** Qué proveedor se enseña ('all' = todos). Si ya no hay cuentas de ese proveedor, se comporta como 'all'. */
+  // --- Accounts: list view (sidebar and Settings → Accounts; see accountview.ts) ---
+  /** Which provider is shown ('all' = all). If there are no accounts of that provider anymore, it behaves like 'all'. */
   accountsFilter: AccountsFilter;
-  /** Orden dentro de cada grupo: el guardado, por nombre, más libre o la que se renueva antes (las dos últimas solo ordenan Claude). */
+  /** Order within each group: the saved one, by name, most free or the one that renews soonest (the last two only sort Claude). */
   accountsSort: AccountsSort;
-  /** Separar por proveedor, con encabezados cuando hay varios. */
+  /** Split by provider, with headers when there are several. */
   accountsGroup: boolean;
-  // --- Hosts SSH: vista de la barra lateral (ver hostview.ts) ---
-  /** Orden de los hosts: el guardado arrastrando ('manual') o por nombre ('name', carpetas también A-Z). */
+  // --- SSH hosts: sidebar view (see hostview.ts) ---
+  /** Host order: the one saved by dragging ('manual') or by name ('name', folders also A-Z). */
   hostsSort: HostsSort;
-  /** Orden de las carpetas (las que falten van detrás, A-Z). También guarda las carpetas vacías creadas a mano. */
+  /** Folder order (missing ones go last, A-Z). Also stores empty folders created by hand. */
   hostFolders: string[];
-  /** Carpetas plegadas en la barra. */
+  /** Folders collapsed in the sidebar. */
   hostFoldersCollapsed: string[];
-  // --- Interna (no aparece en el diálogo) ---
+  // --- Internal (not shown in the dialog) ---
   sidebarWidth: number;
   sidebarOpen: boolean;
   lastAccountId?: string;
@@ -294,7 +294,7 @@ export const DEFAULTS: Settings = {
   sidebarOpen: true,
 };
 
-/** Fuentes de terminal que se ofrecen en la lista (las que no estén instaladas se marcan y se avisa). */
+/** Terminal fonts offered in the list (those not installed are flagged with a notice). */
 export const FONT_PRESETS = [
   'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', 'JetBrainsMono Nerd Font', 'JetBrainsMono NF', 'Consolas', 'Fira Code', 'FiraCode Nerd Font',
   'Source Code Pro', 'Hack', 'IBM Plex Mono', 'Ubuntu Mono', 'DejaVu Sans Mono', 'Liberation Mono', 'Iosevka', 'Victor Mono', 'Geist Mono',
@@ -337,7 +337,7 @@ export const LIMITS = {
   remoteMetricsInterval: RM_INTERVAL_LIMITS,
 } as const;
 
-/** Claves que reinicia «Reset section» en cada sección con ajustes. */
+/** Keys that "Reset section" resets in each section with settings. */
 export const SECTION_KEYS = {
   general: ['closeToTray', 'confirmClose', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'autoUpdate'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
@@ -352,10 +352,10 @@ export const SECTION_KEYS = {
 } as const satisfies Record<string, readonly (keyof Settings)[]>;
 export type SectionId = keyof typeof SECTION_KEYS;
 
-/** Las que afectan a los xterm abiertos (aplicarlas es más caro que el resto). */
+/** Those that affect open xterms (applying them is more expensive than the rest). */
 export const TERMINAL_KEYS: readonly (keyof Settings)[] = [...SECTION_KEYS.terminal];
 
-// ---------- validación ----------
+// ---------- validation ----------
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const bool = (v: unknown, d: boolean): boolean => (typeof v === 'boolean' ? v : d);
@@ -368,7 +368,7 @@ function num(v: unknown, [lo, hi]: readonly [number, number], d: number, digits 
   return Math.round(x * k) / k;
 }
 
-/** Quita lo que rompería una lista CSS de fuentes. */
+/** Removes whatever would break a CSS font list. */
 export function cleanFont(v: unknown, d: string): string {
   if (typeof v !== 'string') return d;
   const s = v.replace(/[;{}<>"\\\u0000-\u001f]/g, '').trim().slice(0, 200);
@@ -379,7 +379,7 @@ export function isHexColor(v: unknown): v is string {
   return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
 }
 
-/** Colores del markdown: cada uno `#rrggbb` (en minúsculas) o null (automático); lo demás cae a null. Siempre un objeto nuevo. */
+/** Markdown colors: each one `#rrggbb` (lowercase) or null (automatic); anything else falls back to null. Always a new object. */
 export function cleanMdColors(v: unknown): ClaudeMdColors {
   const r = isObj(v) ? v : {};
   const c = (x: unknown) => (isHexColor(x) ? x.toLowerCase() : null);
@@ -387,9 +387,9 @@ export function cleanMdColors(v: unknown): ClaudeMdColors {
 }
 
 /**
- * Valida cualquier cosa y devuelve unos ajustes completos y válidos. Nunca lanza:
- * lo inválido cae al valor por defecto, lo fuera de rango se recorta y las claves
- * desconocidas se ignoran.
+ * Validates anything and returns complete, valid settings. Never throws:
+ * invalid values fall back to the default, out-of-range ones are clamped and unknown
+ * keys are ignored.
  */
 export function clampSettings(raw: unknown): Settings {
   const r = isObj(raw) ? raw : {};
@@ -422,7 +422,7 @@ export function clampSettings(raw: unknown): Settings {
     pasteImages: bool(r.pasteImages, D.pasteImages),
     rightClick: oneOf(r.rightClick, RIGHT_CLICKS, D.rightClick),
     bell: oneOf(r.bell, BELL_MODES, D.bell),
-    // Un tema propio puede venir de otro equipo: se acepta el id y, si no existe aquí, themes.resolveTheme cae a Orchestra Dark.
+    // A custom theme may come from another machine: the id is accepted and, if it doesn't exist here, themes.resolveTheme falls back to Orchestra Dark.
     theme: isCustomThemeId(r.theme) ? r.theme : oneOf(r.theme, THEME_IDS as readonly string[], D.theme),
     accountPolicy: oneOf(r.accountPolicy, POLICY_IDS, D.accountPolicy),
     agentCwd: typeof r.agentCwd === 'string' ? r.agentCwd.slice(0, 500) : D.agentCwd,
@@ -484,13 +484,13 @@ export function clampSettings(raw: unknown): Settings {
     sidebarWidth: num(r.sidebarWidth, LIMITS.sidebarWidth, D.sidebarWidth),
     sidebarOpen: bool(r.sidebarOpen, D.sidebarOpen),
   };
-  // Los umbrales de la insignia van en orden: «malo» siempre por encima de «aviso».
-  if (s.latencyBadMs <= s.latencyWarnMs) s.latencyBadMs = s.latencyWarnMs + 1; // warn ≤ 2000 < 5000: cabe siempre
+  // The badge thresholds are ordered: "bad" always above "warn".
+  if (s.latencyBadMs <= s.latencyWarnMs) s.latencyBadMs = s.latencyWarnMs + 1; // warn ≤ 2000 < 5000: always fits
   if (typeof r.lastAccountId === 'string' && r.lastAccountId) s.lastAccountId = r.lastAccountId.slice(0, 100);
   return s;
 }
 
-/** Devuelve `cur` con las claves de una sección puestas a su valor por defecto. */
+/** Returns `cur` with a section's keys set to their default value. */
 export function resetSection(cur: Settings, section: SectionId): Settings {
   const out: Settings = { ...cur };
   for (const k of SECTION_KEYS[section]) (out as unknown as Record<string, unknown>)[k] = DEFAULTS[k];
@@ -501,17 +501,17 @@ export type ImportResult =
   | { ok: true; settings: Settings; applied: string[]; ignored: string[] }
   | { ok: false; error: string };
 
-/** Ajustes que ni un JSON pegado ni una copia de seguridad cambian: dan acceso o vía libre, solo se tocan a mano. */
+/** Settings that neither a pasted JSON nor a backup change: they grant access or free rein, only changed by hand. */
 export const NEVER_IMPORTED_KEYS = ['usageQuery', 'claudeTrustFolder', 'claudeBypass'] as const;
 
-/** Lee un JSON pegado por el usuario y lo mezcla sobre los ajustes actuales (validado con clampSettings). */
+/** Reads a JSON pasted by the user and merges it over the current settings (validated with clampSettings). */
 export function parseImport(text: string, cur: Settings): ImportResult {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch (e) { return { ok: false, error: t('store.import.invalidJson', { message: (e as Error).message }) }; }
   if (!isObj(raw)) return { ok: false, error: t('store.import.notAnObject') };
   const known = new Set(Object.keys(DEFAULTS).concat('lastAccountId'));
-  // La consulta de uso lee un token: solo se enciende desde el diálogo (con su confirmación), nunca con un JSON pegado.
-  // Confiar en carpetas y saltar permisos dan a Claude vía libre: solo se encienden a mano en Ajustes (ver NEVER_IMPORTED_KEYS).
+  // The usage query reads a token: it is only turned on from the dialog (with its confirmation), never through a pasted JSON.
+  // Trusting folders and skipping permissions give Claude free rein: only turned on by hand in Settings (see NEVER_IMPORTED_KEYS).
   const NEVER_IMPORTED: string[] = [...NEVER_IMPORTED_KEYS];
   const applied = Object.keys(raw).filter((k) => known.has(k) && !NEVER_IMPORTED.includes(k));
   const ignored = Object.keys(raw).filter((k) => !known.has(k) || NEVER_IMPORTED.includes(k));
@@ -520,9 +520,9 @@ export function parseImport(text: string, cur: Settings): ImportResult {
   return { ok: true, settings: clampSettings(merged), applied, ignored };
 }
 
-// ---------- derivados ----------
+// ---------- derived ----------
 
-/** Lista CSS de fuentes: la elegida primero y los respaldos de siempre detrás. */
+/** CSS font list: the chosen one first and the usual fallbacks behind. */
 export function fontStack(family: string): string {
   const parts = family.split(',').map((p) => p.replace(/['"]/g, '').trim()).filter((p) => p && p.toLowerCase() !== 'monospace');
   const all = [...parts, 'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', 'Consolas'];
@@ -543,7 +543,7 @@ export function hexAlpha(hex: string, alpha: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
-/** Umbrales de la caché de prompt (segundos): `hot` = N min, `warm` = 4×N min. */
+/** Prompt cache thresholds (seconds): `hot` = N min, `warm` = 4×N min. */
 export function cacheThresholds(warnMin: number): { hot: number; warm: number } {
   const m = num(warnMin, LIMITS.cacheWarnMin, DEFAULTS.cacheWarnMin);
   return { hot: m * 60, warm: m * 4 * 60 };

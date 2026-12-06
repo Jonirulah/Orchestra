@@ -1,5 +1,5 @@
-// Importar temas de color de terminal desde texto (Orchestra JSON, Windows Terminal, iTerm2, Alacritty).
-// Módulo puro: sin DOM ni Svelte, TypeScript borrable; se prueba con node --test. Nunca evalúa nada ni lanza.
+// Import terminal color themes from text (Orchestra JSON, Windows Terminal, iTerm2, Alacritty).
+// Pure module: no DOM or Svelte, erasable TypeScript; tested with node --test. Never evaluates anything or throws.
 
 import { ANSI_KEYS, CUSTOM_PREFIX, MAX_CUSTOM_THEMES, baseDef, isCustomThemeId } from './themes.ts';
 import type { ThemeDef } from './themes.ts';
@@ -14,13 +14,13 @@ export type ParseResult =
   | { ok: false; error: string };
 
 
-// ---------- colores ----------
+// ---------- colors ----------
 
 function hex2(n: number): string {
   return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
 }
 
-/** `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` (se descarta el alfa), `0xrrggbb`, `rgb(r,g,b)`/`rgba(...)` → `#rrggbb` en minúsculas, o null. */
+/** `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` (alpha is dropped), `0xrrggbb`, `rgb(r,g,b)`/`rgba(...)` → lowercase `#rrggbb`, or null. */
 export function parseColor(v: unknown): string | null {
   if (typeof v !== 'string') return null;
   const s = v.trim();
@@ -50,13 +50,13 @@ function lum(hex: string): number {
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
 
-/** Razón de contraste WCAG entre dos `#rrggbb` (1..21). */
+/** WCAG contrast ratio between two `#rrggbb` (1..21). */
 export function contrastRatio(a: string, b: string): number {
   const [x, y] = [lum(a), lum(b)];
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-// ---------- nombres e ids ----------
+// ---------- names and ids ----------
 
 export function sanitizeName(raw: unknown, fallback: string): string {
   let s = typeof raw === 'string' ? raw : '';
@@ -79,7 +79,7 @@ function freeId(base: string, taken: Set<string>): string {
   return id;
 }
 
-/** Reasigna ids para que no choquen entre sí ni con los ya guardados (`-2`, `-3`…). No muta la entrada. */
+/** Reassigns ids so they don't clash with each other or with the saved ones (`-2`, `-3`…). Doesn't mutate the input. */
 export function withUniqueIds(incoming: readonly ThemeDef[], existing: readonly ThemeDef[]): ThemeDef[] {
   const taken = new Set(existing.map((d) => d.id));
   return incoming.map((d) => {
@@ -94,12 +94,12 @@ function baseName(fileName: string | undefined): string {
   return (fileName.split(/[\\/]/).pop() ?? '').replace(/\.(json|itermcolors|toml|conf|txt)$/i, '');
 }
 
-// ---------- construcción común ----------
+// ---------- common construction ----------
 
 interface Raw {
   name?: unknown;
   background?: unknown; foreground?: unknown; cursor?: unknown; selection?: unknown;
-  /** 16 posiciones; undefined = ausente. */
+  /** 16 positions; undefined = absent. */
   ansi: unknown[];
 }
 
@@ -124,7 +124,7 @@ function build(raw: Raw, fallbackName: string, warnings: string[]): ThemeDef {
   if (missingFg) warnings.push(t('themeimport.noForeground', { name }));
   const background = pick(raw.background, 'background', base.background);
   const foreground = pick(raw.foreground, 'foreground', base.foreground);
-  // Sin cursor propio, el del color del texto (el ámbar de Orchestra sobre otra paleta desentona).
+  // Without its own cursor, the text color one (Orchestra's amber on another palette clashes).
   const cursor = pick(raw.cursor, 'cursor', raw.cursor === undefined || raw.cursor === null ? foreground : base.cursor);
   const selection = pick(raw.selection, 'selection', base.selection);
   let bad = 0;
@@ -142,7 +142,7 @@ function build(raw: Raw, fallbackName: string, warnings: string[]): ThemeDef {
   return { id: '', name, background, foreground, cursor, selection, ansi, custom: true };
 }
 
-/** Pone ids únicos, aplica el tope y construye el resultado. */
+/** Sets unique ids, applies the cap and builds the result. */
 function finish(defs: ThemeDef[], warnings: string[]): ParseResult {
   if (!defs.length) return { ok: false, error: t('themeimport.noSchemes') };
   let list = defs;
@@ -155,9 +155,9 @@ function finish(defs: ThemeDef[], warnings: string[]): ParseResult {
   return { ok: true, themes, warnings };
 }
 
-// ---------- JSON (Orchestra y Windows Terminal) ----------
+// ---------- JSON (Orchestra and Windows Terminal) ----------
 
-/** Quita comentarios `//` y `/* *\/` y comas finales, respetando las cadenas. */
+/** Removes `//` and `/* *\/` comments and trailing commas, respecting strings. */
 export function stripJsonc(src: string): string {
   let out = '';
   let i = 0;
@@ -210,14 +210,14 @@ function own(o: Record<string, unknown>, k: string): unknown {
   return Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
 }
 
-/** Un objeto en formato Orchestra o Windows Terminal (o mezcla) → Raw; null si no tiene ningún color. */
+/** An object in Orchestra or Windows Terminal format (or a mix) → Raw; null if it has no color. */
 function rawFromObject(o: Record<string, unknown>): Raw | null {
   const ansi: unknown[] = new Array(16).fill(undefined);
   const arr = own(o, 'ansi');
   if (Array.isArray(arr)) {
     for (let i = 0; i < 16; i++) ansi[i] = arr[i];
   } else {
-    // «magenta»/«brightMagenta» (nombre de xterm) valen como alias de purple.
+    // "magenta"/"brightMagenta" (xterm name) count as aliases of purple.
     for (let i = 0; i < 16; i++) ansi[i] = own(o, WT_ANSI[i]) ?? own(o, ANSI_KEYS[i]);
   }
   const r: Raw = {
@@ -251,7 +251,7 @@ function parseJson(text: string, fileName: string | undefined): ParseResult {
   const defs: ThemeDef[] = [];
   const fb = sanitizeName(baseName(fileName), t('themeimport.fallbackImported'));
   const total = items.length;
-  // Se lee solo lo necesario: con miles de entradas no se procesa todo.
+  // Only what's needed is read: with thousands of entries not everything is processed.
   for (let i = 0; i < Math.min(total, MAX_IMPORT_THEMES); i++) {
     const it = items[i];
     const raw = isObj(it) ? rawFromObject(it) : null;
@@ -265,7 +265,7 @@ function parseJson(text: string, fileName: string | undefined): ParseResult {
   return finish(defs, warnings);
 }
 
-// ---------- iTerm2 (.itermcolors, plist XML) ----------
+// ---------- iTerm2 (.itermcolors, XML plist) ----------
 
 function parseIterm(text: string, fileName: string | undefined): ParseResult {
   const dicts = new Map<string, string>();
@@ -281,7 +281,7 @@ function parseIterm(text: string, fileName: string | undefined): ParseResult {
     }
     const v = [comp.Red, comp.Green, comp.Blue];
     if (!v.every((x) => Number.isFinite(x))) return 'invalid';
-    // Lo normal es 0..1; un valor > 1 se toma como escala 0..255.
+    // The normal range is 0..1; a value > 1 is taken as a 0..255 scale.
     const scale = v.some((x) => x > 1) ? 1 : 255;
     return '#' + v.map((x) => hex2(x * scale)).join('');
   };
@@ -298,7 +298,7 @@ function parseIterm(text: string, fileName: string | undefined): ParseResult {
   return finish([def], warnings);
 }
 
-// ---------- Alacritty (TOML mínimo) ----------
+// ---------- Alacritty (minimal TOML) ----------
 
 function stripTomlComment(line: string): string {
   let q = '';
@@ -319,7 +319,7 @@ function tomlValue(v: string): string {
   return s.split(/[\s,]/)[0];
 }
 
-/** Subconjunto de TOML: `[tabla.sub]`, `clave = valor` (texto o suelto) y tablas en línea de un nivel. Claves planas «tabla.sub.clave». */
+/** TOML subset: `[table.sub]`, `key = value` (quoted or bare) and one-level inline tables. Flat keys "table.sub.key". */
 export function readToml(text: string): Map<string, string> {
   const out = new Map<string, string>();
   let section = '';
@@ -364,9 +364,9 @@ function parseAlacritty(text: string, fileName: string | undefined): ParseResult
   return finish([def], warnings);
 }
 
-// ---------- entrada principal ----------
+// ---------- main entry point ----------
 
-/** Detecta el formato por el contenido y devuelve los temas (ids `custom:<slug>` únicos dentro del lote). */
+/** Detects the format from the content and returns the themes (`custom:<slug>` ids unique within the batch). */
 export function parseTheme(text: string, fileName?: string): ParseResult {
   try {
     if (typeof text !== 'string') return { ok: false, error: t('themeimport.nothing') };
@@ -383,7 +383,7 @@ export function parseTheme(text: string, fileName?: string): ParseResult {
   }
 }
 
-/** Orchestra JSON (2 espacios): lo que se descarga o copia, y lo que `parseTheme` vuelve a leer idéntico. */
+/** Orchestra JSON (2 spaces): what is downloaded or copied, and what `parseTheme` reads back identically. */
 export function exportTheme(def: ThemeDef): string {
   return JSON.stringify(
     { name: def.name, background: def.background, foreground: def.foreground, cursor: def.cursor, selection: def.selection, ansi: def.ansi },
@@ -391,9 +391,9 @@ export function exportTheme(def: ThemeDef): string {
   );
 }
 
-// ---------- validador de lo guardado ----------
+// ---------- validator of what is saved ----------
 
-/** Valida la lista guardada: descarta lo mal formado (sin lanzar), ids repetidos y lo que pase de 50. */
+/** Validates the saved list: drops what is malformed (without throwing), repeated ids and anything beyond 50. */
 export function sanitizeCustomThemes(raw: unknown): ThemeDef[] {
   const out: ThemeDef[] = [];
   if (!Array.isArray(raw)) return out;
@@ -418,7 +418,7 @@ export function sanitizeCustomThemes(raw: unknown): ThemeDef[] {
       if (ansi.some((c) => c === null)) continue;
       seen.add(id);
       out.push({ id, name, background: bg, foreground: fg, cursor: cur, selection: sel, ansi: ansi as string[], custom: true });
-    } catch { /* entrada rara: se descarta */ }
+    } catch { /* odd entry: dropped */ }
   }
   return out;
 }

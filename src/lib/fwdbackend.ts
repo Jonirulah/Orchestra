@@ -1,5 +1,5 @@
-// Puente con Rust del reenvío de puertos (portfwd.rs) y, sin Tauri (demo en el navegador), túneles FALSOS que conectan
-// en ~0,7 s. En la demo el 5173 local está «ocupado» para ver cómo se elige el siguiente libre.
+// Rust bridge of port forwarding (portfwd.rs) and, without Tauri (browser demo), FAKE tunnels that connect
+// in ~0.7 s. In the demo local 5173 is "busy" to see how the next free one is picked.
 import { invoke } from '@tauri-apps/api/core';
 import { inTauri } from './backend.ts';
 import type { FwdDest, TunnelSnap } from './portdetect.ts';

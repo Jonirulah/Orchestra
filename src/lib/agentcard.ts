@@ -1,16 +1,16 @@
-// Ficha flotante de un agente (barra lateral → «Agentes activos»). Módulo puro: se prueba con node --test.
+// Floating card of an agent (sidebar → "Active agents"). Pure module: tested with node --test.
 //
-// Regla: lo que no se sabe no se enseña. Ninguna función se inventa un dato: devuelven `null` o una lista vacía.
+// Rule: what isn't known isn't shown. No function makes up data: they return `null` or an empty list.
 
-/** Ventana de contexto clásica de Claude y la ampliada. */
+/** Claude's classic context window and the extended one. */
 export const WINDOW_200K = 200_000;
 export const WINDOW_1M = 1_000_000;
 
 /**
- * Ventana de contexto del modelo, en tokens. `null` si no se sabe (modelo desconocido y nada que lo delate).
- * - El id con «1m» (p. ej. `claude-opus-5-5[1m]`) → 1M.
- * - Más de 200k de contexto en uso → por fuerza es de 1M (el transcript no siempre trae el sufijo).
- * - Cualquier otro `claude-*` → 200k.
+ * Model context window, in tokens. `null` if unknown (unknown model and nothing that gives it away).
+ * - The id with "1m" (e.g. `claude-opus-5-5[1m]`) → 1M.
+ * - More than 200k of context in use → it must be 1M (the transcript doesn't always carry the suffix).
+ * - Any other `claude-*` → 200k.
  */
 export function contextWindow(model: string | undefined, ctxTokens: number): number | null {
   const m = (model ?? '').toLowerCase();
@@ -20,7 +20,7 @@ export function contextWindow(model: string | undefined, ctxTokens: number): num
   return null;
 }
 
-/** Nombre corto del modelo: «claude-opus-5-5» → «Opus 5.5»; «claude-sonnet-4-5-20250929» → «Sonnet 4.5». Lo demás, tal cual. */
+/** Short model name: "claude-opus-5-5" → "Opus 5.5"; "claude-sonnet-4-5-20250929" → "Sonnet 4.5". Anything else, as is. */
 export function prettyModel(model: string | undefined): string | null {
   if (!model) return null;
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{6,})?(\[1m\])?$/i.exec(model.trim());
@@ -29,21 +29,21 @@ export function prettyModel(model: string | undefined): string | null {
   return `${fam} ${m[2]}${m[3] ? `.${m[3]}` : ''}${m[4] ? ' 1M' : ''}`;
 }
 
-/** Ventana en corto y redonda: 200000 → «200k», 1000000 → «1M». */
+/** Window, short and rounded: 200000 → "200k", 1000000 → "1M". */
 export function fmtWindow(w: number): string {
   return w >= 1e6 ? `${Math.round((w / 1e6) * 10) / 10}M` : `${Math.round(w / 1000)}k`;
 }
 
 export interface CtxBar {
-  /** Ventana de contexto (tokens). */
+  /** Context window (tokens). */
   window: number;
-  /** Uso en % (0..100, redondeado). */
+  /** Usage in % (0..100, rounded). */
   pct: number;
-  /** Posición de la marca de auto-compact en % de la barra, si cae dentro. */
+  /** Position of the auto-compact mark in % of the bar, if it falls inside. */
   markPct: number | null;
 }
 
-/** Barra de contexto. `null` si no hay ventana conocida o no hay contexto (entonces se enseña solo la cifra, o nada). */
+/** Context bar. `null` if there is no known window or no context (then only the number is shown, or nothing). */
 export function ctxBar(ctxTokens: number, window: number | null, compactAt: number | null): CtxBar | null {
   if (!window || !(ctxTokens > 0)) return null;
   const pct = Math.max(0, Math.min(100, Math.round((ctxTokens / window) * 100)));
@@ -51,7 +51,7 @@ export function ctxBar(ctxTokens: number, window: number | null, compactAt: numb
   return { window, pct, markPct };
 }
 
-/** Recorta el pedido del usuario a su primera línea con texto y a `max` caracteres (con «…»). `null` si está vacío. */
+/** Trims the user's request to its first line with text and to `max` characters (with "…"). `null` if empty. */
 export function clampPrompt(s: string | undefined, max = 140): string | null {
   if (!s) return null;
   const first = s.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0);
@@ -61,7 +61,7 @@ export function clampPrompt(s: string | undefined, max = 140): string | null {
   return chars.length > max ? `${chars.slice(0, max).join('').trimEnd()}…` : one;
 }
 
-/** Duración corta: «45 s», «3 min», «2 h 14 min», «3 d 4 h». `null` si no es un número válido. */
+/** Short duration: "45 s", "3 min", "2 h 14 min", "3 d 4 h". `null` if it isn't a valid number. */
 export function fmtDuration(sec: number | null | undefined): string | null {
   if (sec == null || !Number.isFinite(sec) || sec < 0) return null;
   const s = Math.floor(sec);
@@ -74,7 +74,7 @@ export function fmtDuration(sec: number | null | undefined): string | null {
   return h % 24 ? `${d} d ${h % 24} h` : `${d} d`;
 }
 
-/** Carpeta acortada: la carpeta de usuario pasa a «~» y solo quedan los `keep` últimos tramos. */
+/** Shortened folder: the user folder becomes "~" and only the last `keep` segments remain. */
 export function shortCwd(cwd: string | undefined, keep = 3): string | null {
   if (!cwd) return null;
   let p = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -84,16 +84,16 @@ export function shortCwd(cwd: string | undefined, keep = 3): string | null {
   return `${parts[0]}/…/${parts.slice(-keep).join('/')}`;
 }
 
-// ---------- duración del estado ----------
+// ---------- state duration ----------
 
 export interface StatusMark { status: string; since: number | null }
 
 /**
- * Lleva la cuenta de desde cuándo está cada agente en su estado (épocas en segundos).
- * - Si el estado cambia (o el agente es nuevo y ya lo habíamos visto antes en otro estado) → `since = now`.
- * - La primera vez que se ve un agente no sabemos cuándo empezó su estado: para «inactivo» y «esperando» vale la
- *   hora de la última respuesta (`lastRequestAt`); para lo demás se queda en `null` hasta ver un cambio.
- * Devuelve un mapa nuevo con solo los agentes presentes.
+ * Keeps track of since when each agent has been in its state (epoch seconds).
+ * - If the state changes (or the agent is new and we had already seen it before in another state) → `since = now`.
+ * - The first time an agent is seen we don't know when its state started: for "idle" and "waiting" the time of
+ *   the last response (`lastRequestAt`) is used; for the rest it stays `null` until a change is seen.
+ * Returns a new map with only the agents present.
  */
 export function trackStatus(
   prev: Readonly<Record<string, StatusMark>>,
@@ -113,7 +113,7 @@ export function trackStatus(
   return out;
 }
 
-// ---------- qué secciones se enseñan ----------
+// ---------- which sections are shown ----------
 
 export interface CardTokens { input: number; output: number; cacheRead: number; cacheCreate: number; requests: number }
 export interface CardAgent {
@@ -140,7 +140,7 @@ export interface CardSections {
 
 const hasTok = (t?: CardTokens) => !!t && (t.requests > 0 || t.output > 0 || t.input + t.cacheCreate > 0);
 
-/** Secciones de la ficha con algo que enseñar. `branch` = rama git del panel (viene de otro sitio). */
+/** Card sections with something to show. `branch` = the pane's git branch (comes from elsewhere). */
 export function cardSections(a: CardAgent, branch?: string | null): CardSections {
   return {
     ctx: a.ctxTokens > 0,
@@ -151,14 +151,14 @@ export function cardSections(a: CardAgent, branch?: string | null): CardSections
   };
 }
 
-/** Progreso de las tareas: hechas, total y la que está en curso (índice o -1). */
+/** Task progress: done, total and the one in progress (index or -1). */
 export function todoProgress(todos: readonly { status: string }[]): { done: number; total: number; current: number } {
   return { done: todos.filter((t) => t.status === 'completed').length, total: todos.length, current: todos.findIndex((t) => t.status === 'in_progress') };
 }
 
 /**
- * Posición de la ficha (px, coordenadas de la ventana): a la derecha de la barra lateral, alineada con la fila;
- * si no cabe abajo, sube; nunca se sale por arriba ni por la derecha.
+ * Card position (px, window coordinates): to the right of the sidebar, aligned with the row;
+ * if it doesn't fit below, it goes up; it never goes off the top or the right.
  */
 export function cardPosition(
   row: { top: number; bottom: number },

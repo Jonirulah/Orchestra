@@ -14,7 +14,7 @@ test('toProviderEntry keeps only the verdict, the method and a small count', () 
   assert.deepEqual(e, { status: 'signedIn', method: 'apikey', count: 2, at: 123 });
   assert.ok(!JSON.stringify(e).includes('sk-'));
   assert.deepEqual(toProviderEntry({ status: 'notSignedIn' }, 5), { status: 'notSignedIn', at: 5 });
-  // Valores raros o desconocidos -> unknown / se descartan.
+  // Odd or unknown values -> unknown / dropped.
   assert.deepEqual(toProviderEntry({ status: 'maybe', method: secret, count: -1 }, 5), { status: 'unknown', at: 5 });
   assert.deepEqual(toProviderEntry({ status: 'signedIn', count: 1.5 }, 5), { status: 'signedIn', at: 5 });
   assert.deepEqual(toProviderEntry({ status: 'signedIn', count: 5000 }, 5), { status: 'signedIn', at: 5 });
@@ -58,17 +58,17 @@ test('the frontend never reads credential files of Codex or opencode', () => {
   }
 });
 
-test('un panel de «Sign in» vuelve como PowerShell normal y no repite el login', async () => {
+test('a "Sign in" pane comes back as plain PowerShell and doesn\'t repeat the login', async () => {
   const { restorableSpec, providerSpec } = await import('./model.ts');
   const codex = { id: 'c', name: 'Work', color: '#fff', dir: 'C:/Users/u/.codex-work', provider: 'codex' } as Account;
   const oc = { id: 'o', name: 'Oc', color: '#fff', dir: 'C:/Users/u/.opencode-oc', provider: 'opencode' } as Account;
   for (const a of [codex, oc]) {
     const login = providerSpec(a, { login: true });
     const back = restorableSpec(login);
-    assert.deepEqual(back.args, ['-NoLogo'], 'el login no se repite');
-    assert.deepEqual(back.env, login.env, 'conserva el entorno de la cuenta');
+    assert.deepEqual(back.args, ['-NoLogo'], 'the login isn\'t repeated');
+    assert.deepEqual(back.env, login.env, 'keeps the account environment');
     assert.equal(back.cwd, login.cwd);
-    // El agente normal se restaura tal cual (con su comando).
+    // The normal agent is restored as is (with its command).
     const normal = providerSpec(a);
     assert.deepEqual(restorableSpec(normal), normal);
   }
@@ -96,7 +96,7 @@ test('Antigravity: toProviderEntry keeps whitelisted buckets only when signed in
   assert.equal(e.buckets?.length, 4);
   assert.deepEqual(e.buckets?.[3], { group: 'Claude and GPT models', window: '5h', remaining: 1, resetsAt: 0 });
   assert.ok(!JSON.stringify(e).includes('SECRET') && !JSON.stringify(e).includes('gemini-weekly'));
-  assert.equal(toProviderEntry({ status: 'notSignedIn', buckets: raw.buckets }, 5).buckets, undefined, 'sin sesión no hay barras');
+  assert.equal(toProviderEntry({ status: 'notSignedIn', buckets: raw.buckets }, 5).buckets, undefined, 'no session, no bars');
   assert.equal(cleanBuckets('nope'), undefined);
   assert.equal(cleanBuckets(Array.from({ length: 20 }, () => ({ group: 'G', window: '5h', remaining: 0.5, resetsAt: 0 })))?.length, 8);
 });
@@ -116,9 +116,9 @@ test('Antigravity: bars show USED (1 - remaining) per group, 5h before weekly, w
   assert.deepEqual(rows.map((r) => r.label), ['Gemini 5h', 'Gemini 7d', 'Claude/GPT 5h', 'Claude/GPT 7d']);
   assert.deepEqual(rows.map((r) => Math.round(r.v.pct)), [100, 25, 0, 0]);
   assert.deepEqual(rows.map((r) => r.v.level), ['bad', 'ok', 'ok', 'ok']);
-  assert.ok(rows[0].v.left.length > 0, 'cuenta atrás');
-  assert.equal(rows[2].v.expired, true, 'reinicio ya pasado = ventana renovada');
-  assert.equal(rows[3].v.left, '', 'sin ventana (1970) no hay cuenta atrás');
+  assert.ok(rows[0].v.left.length > 0, 'countdown');
+  assert.equal(rows[2].v.expired, true, 'reset already past = renewed window');
+  assert.equal(rows[3].v.left, '', 'no window (1970), no countdown');
   assert.ok(rows[3].v.tip.includes('Claude and GPT models'));
   assert.deepEqual(agyBarRows({ status: 'notSignedIn', at: 0 }, now), []);
   assert.deepEqual(agyBarRows(undefined, now), []);
@@ -132,7 +132,7 @@ test('Antigravity: automatic checks at most once a minute per account', () => {
   assert.equal(shouldRefresh(e, 59_000, false, AGY_MIN_GAP_MS), false);
   assert.equal(shouldRefresh(e, 60_000, false, AGY_MIN_GAP_MS), true);
   assert.equal(shouldRefresh(e, 1_000, true, AGY_MIN_GAP_MS), true, 'a mano siempre');
-  // El almacén usa ese mínimo para Antigravity.
+  // The store uses that minimum for Antigravity.
   const src = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
   assert.match(src, /providerOf\(a\) === 'antigravity' \? AGY_MIN_GAP_MS : STATUS_MIN_GAP_MS/);
 });

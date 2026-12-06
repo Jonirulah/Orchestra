@@ -1,4 +1,4 @@
-// Temas de color del terminal. Módulo puro (sin Svelte/Tauri): se prueba con node --test.
+// Terminal color themes. Pure module (no Svelte/Tauri): tested with node --test.
 
 export interface TermTheme {
   background: string; foreground: string; cursor: string; cursorAccent: string; selectionBackground: string;
@@ -68,7 +68,7 @@ export const THEMES = {
       brightBlue: '#83a598', brightMagenta: '#d3869b', brightCyan: '#8ec07c', brightWhite: '#ebdbb2',
     },
   },
-  // Paletas habituales de la comunidad (valores de sus proyectos de terminal), adaptadas a las 16 ANSI + cursor + selección.
+  // Common community palettes (values from their terminal projects), adapted to the 16 ANSI + cursor + selection.
   nord: {
     label: 'Nord',
     theme: {
@@ -179,7 +179,7 @@ export const THEMES = {
       brightBlue: '#59c2ff', brightMagenta: '#d2a6ff', brightCyan: '#95e6cb', brightWhite: '#ffffff',
     },
   },
-  // Claros
+  // Light
   catppuccinlatte: {
     label: 'Catppuccin Latte (light)',
     theme: {
@@ -235,7 +235,7 @@ export const THEMES = {
       brightBlue: '#0184bc', brightMagenta: '#a626a4', brightCyan: '#0997b3', brightWhite: '#696c77',
     },
   },
-  // Accesibilidad: contraste máximo.
+  // Accessibility: maximum contrast.
   highcontrast: {
     label: 'High Contrast',
     theme: {
@@ -257,21 +257,21 @@ export function themeOf(id: string): TermTheme {
   return (THEMES as Record<string, { theme: TermTheme }>)[id]?.theme ?? THEMES[DEFAULT_THEME].theme;
 }
 
-// ---------- temas propios (importados) ----------
+// ---------- custom (imported) themes ----------
 
-/** Tema guardado/importado: colores #rrggbb en minúsculas. `ansi` son los 16 colores en el orden de ANSI_KEYS. */
+/** Saved/imported theme: lowercase #rrggbb colors. `ansi` are the 16 colors in ANSI_KEYS order. */
 export interface ThemeDef {
-  /** `custom:<slug>`; único dentro de la lista. */
+  /** `custom:<slug>`; unique within the list. */
   id: string;
   name: string;
   background: string; foreground: string; cursor: string;
-  /** Color de selección opaco; la capa del terminal le pone la transparencia (ver selectionCss). */
+  /** Opaque selection color; the terminal layer adds the transparency (see selectionCss). */
   selection: string;
   ansi: string[];
   custom?: true;
 }
 
-/** Entrada de la lista de temas (integrados + propios) para el selector. */
+/** Entry of the theme list (built-in + custom) for the selector. */
 export interface ThemeEntry { id: string; label: string; custom: boolean; theme: TermTheme }
 
 export const CUSTOM_PREFIX = 'custom:';
@@ -281,7 +281,7 @@ export function isCustomThemeId(id: unknown): id is string {
   return typeof id === 'string' && /^custom:[a-z0-9][a-z0-9-]{0,47}$/.test(id);
 }
 
-/** El tema base: lo que rellena los huecos de un tema parcial. */
+/** The base theme: what fills the gaps of a partial theme. */
 export function baseDef(): ThemeDef {
   const t = THEMES[DEFAULT_THEME].theme;
   return {
@@ -295,7 +295,7 @@ function rgb(hex: string): [number, number, number] {
   return [parseInt(hex.slice(1, 3), 16) || 0, parseInt(hex.slice(3, 5), 16) || 0, parseInt(hex.slice(5, 7), 16) || 0];
 }
 
-/** Selección con alfa: los tonos casi iguales al fondo (p. ej. Dracula) se dejan casi opacos; los vivos, translúcidos. */
+/** Selection with alpha: tones almost equal to the background (e.g. Dracula) stay almost opaque; vivid ones, translucent. */
 export function selectionCss(selection: string, background: string): string {
   const [r, g, b] = rgb(selection);
   const [br, bg, bb] = rgb(background);
@@ -314,7 +314,7 @@ export function defToTermTheme(d: ThemeDef): TermTheme {
   };
 }
 
-// Mismo contenido => mismo objeto: terminals.applyOptions compara por identidad y renombrar no debe repintar.
+// Same content => same object: terminals.applyOptions compares by identity and renaming must not repaint.
 const termCache = new Map<string, TermTheme>();
 function cachedTerm(d: ThemeDef): TermTheme {
   const key = [d.background, d.foreground, d.cursor, d.selection, ...d.ansi].join('|');
@@ -327,19 +327,19 @@ function cachedTerm(d: ThemeDef): TermTheme {
   return t;
 }
 
-/** Integrados primero, luego los propios (en el orden en que se guardaron). */
+/** Built-in first, then the custom ones (in the order they were saved). */
 export function allThemes(custom: readonly ThemeDef[]): ThemeEntry[] {
   const out: ThemeEntry[] = THEME_IDS.map((id) => ({ id, label: THEMES[id].label, custom: false, theme: THEMES[id].theme }));
   for (const d of custom) out.push({ id: d.id, label: d.name, custom: true, theme: cachedTerm(d) });
   return out;
 }
 
-/** ¿Existe este tema (integrado o propio)? */
+/** Does this theme exist (built-in or custom)? */
 export function hasTheme(id: string, custom: readonly ThemeDef[]): boolean {
   return Object.hasOwn(THEMES, id) || custom.some((d) => d.id === id);
 }
 
-/** Tema de un id; si ya no existe (borrado, no cargable) cae en silencio a Orchestra Dark. */
+/** Theme of an id; if it no longer exists (deleted, not loadable) it silently falls back to Orchestra Dark. */
 export function resolveTheme(id: string, custom: readonly ThemeDef[]): TermTheme {
   if (Object.hasOwn(THEMES, id)) return (THEMES as Record<string, { theme: TermTheme }>)[id].theme;
   const d = isCustomThemeId(id) ? custom.find((c) => c.id === id) : undefined;

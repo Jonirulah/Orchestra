@@ -1,4 +1,4 @@
-// i18n de Ajustes (settings.terminal/agents/dialog/accounts/data), atajos y themeimport.
+// i18n of Settings (settings.terminal/agents/dialog/accounts/data), shortcuts and themeimport.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { en } from './locales/en/index.ts';
@@ -8,12 +8,12 @@ import { SHORTCUTS } from './shortcuts.ts';
 import { parseTheme } from './themeimport.ts';
 
 const MINE = /^(settings\.(terminal|agents|dialog|accounts|data)|shortcuts|themeimport)\./;
-// Textos que son iguales en inglés y en español a propósito (nombres propios, palabras idénticas, plantillas).
+// Texts that are the same in English and Spanish on purpose (proper names, identical words, templates).
 const SAME = new Set([
   'settings.dialog.tabGeneral', 'settings.dialog.tabTerminal', 'settings.dialog.tabAddons',
   'settings.terminal.cursorLabel', 'settings.terminal.fileError', 'settings.agents.experimental',
   'settings.agents.compactLogLine', 'settings.data.build', 'settings.accounts.colorAria',
-  'settings.accounts.sortManual', // «Manual» se escribe igual
+  'settings.accounts.sortManual', // "Manual" is spelled the same
 ]);
 
 test('settings/shortcuts/themeimport: Spanish differs from English (except the allow-list)', () => {

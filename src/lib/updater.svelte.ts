@@ -1,5 +1,5 @@
-// Estado de la actualización automática y llamadas al backend (src-tauri/src/updater.rs).
-// La lógica pura (cuándo comprobar, versiones, errores) está en updatecheck.ts.
+// Automatic update state and backend calls (src-tauri/src/updater.rs).
+// The pure logic (when to check, versions, errors) is in updatecheck.ts.
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { inTauri, openUrl } from './backend.ts';
 import { app } from './store.svelte.ts';
@@ -18,7 +18,7 @@ type Progress =
 
 export type UpdateStatus = 'idle' | 'checking' | 'latest' | 'available' | 'error' | 'downloading' | 'installing';
 
-// Modo demo (navegador sin Tauri): `?update=0.3.1` simula una versión nueva y `&portable=1` el exe suelto.
+// Demo mode (browser without Tauri): `?update=0.3.1` simulates a new version and `&portable=1` the standalone exe.
 const demoParams = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
 
 class Updater {
@@ -26,30 +26,30 @@ class Updater {
   info = $state<UpdateInfo | null>(null);
   current = $state(APP_VERSION);
   portable = $state(false);
-  /** Comprobación pedida a mano desde Ajustes: enseña el resultado aunque sea «ya es la última». */
+  /** Check requested by hand from Settings: shows the result even if it's "already the latest". */
   manual = $state(false);
   errorKind = $state<UpdateErrorKind | null>(null);
   errorText = $state('');
   got = $state(0);
   total = $state<number | null>(null);
-  /** El usuario cerró el aviso de esta versión (vuelve a salir con la siguiente o al reiniciar). */
+  /** The user closed the notice for this version (it shows again with the next one or after restarting). */
   dismissed = $state('');
   dialogOpen = $state(false);
   lastCheckAt = $state(0);
   private started = false;
 
   get pct(): number | null { return progressPct(this.got, this.total); }
-  /** ¿Se enseña el aviso de la barra superior? */
+  /** Is the top bar notice shown? */
   get showChip(): boolean {
     return !!this.info && this.dismissed !== this.info.version && this.status !== 'checking' && this.status !== 'latest';
   }
-  /** Lo que se cerrará al instalar. */
+  /** What will be closed on install. */
   busy(): BusyReport {
     const sshOpen = app.workspaces.reduce((n, w) => n + w.panes.filter((p) => p.kind === 'ssh' && app.live[p.id]?.state === 'running').length, 0);
     return busyReport({ agentStatuses: app.agents.map((a) => a.status), sshOpen });
   }
 
-  /** Arranca la comprobación periódica (una vez). La primera va con retraso para no frenar el arranque. */
+  /** Starts the periodic check (once). The first one is delayed so it doesn't slow down startup. */
   start(): void {
     if (this.started) return;
     this.started = true;
@@ -66,7 +66,7 @@ class Updater {
       const env = await invoke<UpdateEnv>('update_env');
       this.current = env.current;
       this.portable = env.portable;
-    } catch { /* sin backend: se queda lo de APP_VERSION */ }
+    } catch { /* no backend: APP_VERSION stays */ }
   }
 
   private async tick(): Promise<void> {
@@ -75,7 +75,7 @@ class Updater {
     await this.check(false);
   }
 
-  /** Busca versión nueva. `manual` = botón «Buscar ahora». */
+  /** Looks for a new version. `manual` = "Check now" button. */
   async check(manual: boolean): Promise<void> {
     if (this.status === 'downloading' || this.status === 'installing') return;
     this.manual = manual;
@@ -89,7 +89,7 @@ class Updater {
       this.status = info ? 'available' : 'latest';
     } catch (e) {
       this.fail(String(e));
-      // Un fallo de red en la comprobación automática no merece aviso: se reintenta en 6 h.
+      // A network failure in the automatic check isn't worth a notice: it retries in 6 h.
       if (!manual) this.info = null;
     }
   }
@@ -102,17 +102,17 @@ class Updater {
   }
   dismiss(): void { if (this.info) this.dismissed = this.info.version; this.dialogOpen = false; }
 
-  /** Portable: abre la página de la release para descargarla a mano. */
+  /** Portable: opens the release page to download it by hand. */
   download(): void { if (this.info) openUrl(releasePage(this.info.version)); }
 
-  /** Descarga, verifica la firma e instala. En Windows el instalador cierra y reabre Orchestra. */
+  /** Downloads, verifies the signature and installs. On Windows the installer closes and reopens Orchestra. */
   async install(): Promise<void> {
     if (!this.info || this.portable) return;
     this.status = 'downloading';
     this.got = 0;
     this.total = null;
     this.errorKind = null;
-    // Guarda ya el estado: al volver se restauran los paneles y las sesiones de Claude.
+    // Save the state now: on return the panes and Claude sessions are restored.
     app.persistNow();
     try {
       if (!inTauri) { await demoInstall(this); return; }
@@ -125,13 +125,13 @@ class Updater {
       await invoke('update_install', { onEvent: ch });
     } catch (e) {
       this.fail(String(e));
-      // La actualización pendiente se consumió: se vuelve a pedir para poder reintentar.
+      // The pending update was consumed: it's requested again so it can be retried.
       if (this.errorKind !== 'signature') void this.recheckSilently();
     }
   }
 
   private async recheckSilently(): Promise<void> {
-    try { if (inTauri) await invoke('update_check'); } catch { /* el error ya está a la vista */ }
+    try { if (inTauri) await invoke('update_check'); } catch { /* the error is already visible */ }
   }
 
   private fail(msg: string): void {
@@ -152,7 +152,7 @@ function demoInfo(): UpdateInfo | null {
 
 async function demoInstall(u: Updater): Promise<void> {
   u.total = 6_000_000;
-  const stop = demoParams.get('stop'); // `&stop=40` deja la barra al 40 % (capturas)
+  const stop = demoParams.get('stop'); // `&stop=40` holds the bar at 40 % (screenshots)
   for (let i = 1; i <= 20; i++) {
     await new Promise((r) => setTimeout(r, 120));
     u.got = (u.total * i) / 20;

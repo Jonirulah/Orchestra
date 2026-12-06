@@ -1,7 +1,7 @@
-// Guardián: las animaciones CSS infinitas solo pueden animar transform y opacity.
-// Cualquier otra propiedad (box-shadow, left, background...) no la puede mover el compositor: obliga a recalcular estilo
-// y repintar en el hilo principal en cada fotograma, a la frecuencia del monitor (240 Hz aquí), mientras dure. Con varios
-// agentes ocupados en la barra lateral eso era lo que más gastaba del renderizador (docs/dev-notes/_estado_lag-render.md).
+// Guard: infinite CSS animations may only animate transform and opacity.
+// Any other property (box-shadow, left, background...) can't be moved by the compositor: it forces style recalculation
+// and repainting on the main thread every frame, at the monitor's refresh rate (240 Hz here), for as long as it lasts. With several
+// busy agents in the sidebar that was the renderer's biggest cost.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -18,7 +18,7 @@ function files(): string[] {
   return out;
 }
 
-/** Bloques `@keyframes nombre { ... }` → propiedades que animan. */
+/** `@keyframes name { ... }` blocks → properties they animate. */
 export function keyframeProps(css: string): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   const re = /@keyframes\s+([\w-]+)\s*\{/g;
@@ -34,7 +34,7 @@ export function keyframeProps(css: string): Map<string, Set<string>> {
   return out;
 }
 
-/** Nombres de animación usados con `infinite` en declaraciones `animation:`. */
+/** Animation names used with `infinite` in `animation:` declarations. */
 export function infiniteAnimations(css: string, names: Iterable<string>): string[] {
   const known = new Set(names);
   const out: string[] = [];
@@ -48,14 +48,14 @@ export function infiniteAnimations(css: string, names: Iterable<string>): string
   return out;
 }
 
-test('el detector ve una animación infinita de box-shadow (comprobación del propio guardián)', () => {
+test('the detector sees an infinite box-shadow animation (the guard checking itself)', () => {
   const css = '.a { animation: ring 1.6s ease-out infinite; } @keyframes ring { 0% { box-shadow: 0 0 0 0 red; } 100% { box-shadow: 0 0 0 7px transparent; } }';
   const kf = keyframeProps(css);
   assert.deepEqual(infiniteAnimations(css, kf.keys()), ['ring']);
   assert.deepEqual([...kf.get('ring')!], ['box-shadow']);
 });
 
-test('las animaciones infinitas solo animan transform/opacity (las mueve el compositor)', () => {
+test('infinite animations only animate transform/opacity (the compositor moves them)', () => {
   const bad: string[] = [];
   for (const f of files()) {
     const css = readFileSync(f, 'utf8');

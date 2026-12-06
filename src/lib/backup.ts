@@ -1,9 +1,9 @@
-// Copia de seguridad completa («Export everything» / «Import everything»). Módulo puro (sin Svelte ni Tauri): se prueba con `node --test`.
+// Full backup ("Export everything" / "Import everything"). Pure module (no Svelte or Tauri): tested with `node --test`.
 //
-// Un archivo de copia es DATO, no código de confianza: los paneles que trae se ejecutan al lanzarlos, así que todo lo que entra pasa por
-// los validadores de aquí (lista blanca de campos, tamaños acotados, cadenas limpias) y por los de siempre (clampSettings, normalizeHost,
-// normalizeAccounts, sanitizeCustomThemes). Nunca se escribe ni se lee un secreto: contraseñas y passphrases viven en el Administrador de
-// credenciales, las cuentas de Claude/Codex son carpetas que no se tocan, y `usageQuery` (que lee un token) jamás viaja.
+// A backup file is DATA, not trusted code: the panes it brings run when launched, so everything that comes in goes through
+// the validators here (field allowlist, bounded sizes, clean strings) and the usual ones (clampSettings, normalizeHost,
+// normalizeAccounts, sanitizeCustomThemes). A secret is never written or read: passwords and passphrases live in Windows
+// Credential Manager, Claude/Codex accounts are folders that aren't touched, and `usageQuery` (which reads a token) never travels.
 import { ACCOUNT_COLORS, normalizeAccounts, normalizeHost, providerOf, restorableSpec, uid } from './model.ts';
 import type { Account, AgentAccess, Host, Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
 import { clampSettings } from './settings.ts';
@@ -21,7 +21,7 @@ export const BACKUP_APP = 'orchestra-backup';
 export const BACKUP_FORMAT = 1;
 export const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 
-/** Tope de cada lista: un archivo con más es absurdo (o hostil) y se rechaza entero. */
+/** Cap for each list: a file with more is absurd (or hostile) and is rejected entirely. */
 export const BACKUP_LIMITS = {
   hosts: 500, accounts: 100, ignoredDirs: 200, workspaces: 50, panesPerWorkspace: 64, tracks: 8,
   program: 520, args: 64, arg: 8192, cwd: 1024, envVars: 64, envKey: 128, envValue: 8192, title: 200,
@@ -32,7 +32,7 @@ export const BACKUP_SECTIONS: readonly BackupSection[] = ['settings', 'hosts', '
 export type BackupPicks = Record<BackupSection, boolean>;
 export const ALL_PICKS: BackupPicks = { settings: true, hosts: true, accounts: true, themes: true, workspaces: true };
 
-/** Lo que el almacén le da a `buildBackup` y recibe de `mergeBackup` / `replaceFromBackup` (siempre copias planas, nunca proxies). */
+/** What the store gives `buildBackup` and gets back from `mergeBackup` / `replaceFromBackup` (always plain copies, never proxies). */
 export interface BackupState {
   settings: Settings;
   hosts: Host[];
@@ -41,7 +41,7 @@ export interface BackupState {
   workspaces: Workspace[];
   activeId: string;
   ignoredDirs: string[];
-  /** Espacios guardados (savedws.ts). Opcional: los estados y copias de antes no lo traen. */
+  /** Saved workspaces (savedws.ts). Optional: older states and backups don't have it. */
   savedWorkspaces?: SavedWorkspace[];
 }
 
@@ -60,7 +60,7 @@ export interface BackupFile {
   savedWorkspaces: SavedWorkspace[];
 }
 
-/** Ya validado y limpio: lo que ofrece el diálogo de importación. */
+/** Already validated and clean: what the import dialog offers. */
 export interface BackupSections {
   settings: Settings | null;
   hosts: Host[];
@@ -69,7 +69,7 @@ export interface BackupSections {
   workspaces: Workspace[];
   activeId?: string;
   ignoredDirs: string[];
-  /** Ausente = el archivo es de antes de los espacios guardados (al sustituir, los actuales se quedan). */
+  /** Absent = the file predates saved workspaces (when replacing, the current ones stay). */
   savedWorkspaces?: SavedWorkspace[];
 }
 
@@ -79,14 +79,14 @@ export interface BackupSummary {
   themes: number;
   workspaces: number;
   panes: number;
-  /** Espacios guardados que trae. */
+  /** Saved workspaces it brings. */
   saved: number;
   hasSettings: boolean;
-  /** Paneles descartados por no pasar la validación (programa, argumentos o entorno absurdos). */
+  /** Panes dropped for failing validation (absurd program, arguments or environment). */
   droppedPanes: number;
-  /** Hosts descartados por tener un destino no válido (p. ej. empezar por «-»). */
+  /** Hosts dropped for having an invalid destination (e.g. starting with "-"). */
   droppedHosts: number;
-  /** Hosts que traen un comando remoto o un salto (se ejecutan al conectar). */
+  /** Hosts that bring a remote command or a jump (they run on connect). */
   hostsWithCommand: number;
   appVersion: string;
   exportedAt: string;
@@ -107,7 +107,7 @@ export interface BackupReport {
   savedAdded: number; savedSkipped: number;
 }
 
-// ---------- utilidades ----------
+// ---------- utilities ----------
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -116,7 +116,7 @@ const CTRL = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g;
 const CTRL_KEEP_NL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-/** Texto de una línea sin caracteres de control ni invisibles, recortado. */
+/** Single-line text without control or invisible characters, trimmed. */
 function text(v: unknown, max: number): string | undefined {
   if (typeof v !== 'string') return undefined;
   const s = v.replace(CTRL, '').trim();
@@ -128,13 +128,13 @@ function longText(v: unknown, max: number): string | undefined {
   return s ? s.slice(0, max) : undefined;
 }
 const isHex = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v);
-/** Ids que acaban en el nombre de una entrada de la bóveda o en el entorno de un panel: solo caracteres sencillos. */
+/** Ids that end up in a vault entry name or in a pane's environment: simple characters only. */
 const goodId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/.test(v);
 const normDir = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
-/** Claves cuyo nombre sugiere un secreto: nunca salen en una copia (defensa en profundidad además de las listas blancas). */
+/** Keys whose name suggests a secret: they never go into a backup (defense in depth on top of the allowlists). */
 const SECRETISH = /pass(word|phrase)|secret|token|credential/i;
-/** Lo que el arranque ya regenera a partir del host: es el NOMBRE de la entrada de la bóveda, no un secreto, pero tampoco viaja. */
+/** What startup already regenerates from the host: it's the vault entry NAME, not a secret, but it doesn't travel either. */
 const ASKPASS_ENV = 'ORCHESTRA_ASKPASS_KEY';
 
 function scrub<T>(v: T): T {
@@ -148,7 +148,7 @@ function scrub<T>(v: T): T {
   return out as T;
 }
 
-// Si alguien añade un campo a Host o Account y no lo apunta aquí, svelte-check lo dice (la copia lo perdería en silencio).
+// If someone adds a field to Host or Account and doesn't list it here, svelte-check says so (the backup would silently lose it).
 const HOST_KEYS = ['id', 'name', 'group', 'tags', 'color', 'host', 'user', 'port', 'authMethod', 'identityFile', 'hasPassword', 'hasPassphrase',
   'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'forwards', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
 const ACCOUNT_KEYS = ['id', 'name', 'dir', 'isDefault', 'color', 'provider', 'env'] as const satisfies readonly (keyof Account)[];
@@ -156,9 +156,9 @@ const _hostKeysComplete: Exclude<keyof Host, (typeof HOST_KEYS)[number]> extends
 const _accountKeysComplete: Exclude<keyof Account, (typeof ACCOUNT_KEYS)[number]> extends never ? true : never = true;
 void _hostKeysComplete; void _accountKeysComplete;
 
-// ---------- paneles ----------
+// ---------- panes ----------
 
-/** Lo que se guarda de un panel: la especificación restaurable, sin el nombre de la entrada de la bóveda. */
+/** What is saved of a pane: the restorable spec, without the vault entry name. */
 function exportSpec(spec: PaneSpec): PaneSpec {
   const s = restorableSpec(spec);
   const out: PaneSpec = { program: s.program, args: [...(s.args ?? [])] };
@@ -170,7 +170,7 @@ function exportSpec(spec: PaneSpec): PaneSpec {
   return out;
 }
 
-/** Valida un PaneSpec que viene de un archivo. null = descartar el panel entero. */
+/** Validates a PaneSpec coming from a file. null = drop the whole pane. */
 export function sanitizeSpec(raw: unknown): PaneSpec | null {
   if (!isObj(raw)) return null;
   const L = BACKUP_LIMITS;
@@ -195,7 +195,7 @@ export function sanitizeSpec(raw: unknown): PaneSpec | null {
     for (const [k, v] of entries) {
       if (typeof v !== 'string' || v.length > L.envValue || v.includes('\u0000')) return null;
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || k.length > L.envKey) return null;
-      if (k === ASKPASS_ENV) continue; // se regenera desde el host, jamás se toma de un archivo
+      if (k === ASKPASS_ENV) continue; // regenerated from the host, never taken from a file
       env[k] = v;
     }
     if (Object.keys(env).length) spec.env = env;
@@ -271,10 +271,10 @@ function sanitizeWorkspaces(raw: unknown): WsResult {
   return { workspaces: out, dropped };
 }
 
-// ---------- hosts y cuentas ----------
+// ---------- hosts and accounts ----------
 
 const ACCESS: readonly AgentAccess[] = ['none', 'read', 'ask', 'full'];
-/** Un destino de ssh que empiece por «-» sería una opción de ssh (`-oProxyCommand=…`), no un host. */
+/** An ssh destination starting with "-" would be an ssh option (`-oProxyCommand=…`), not a host. */
 const sshWord = (s: string | undefined): s is string => !!s && !/^-/.test(s) && !/\s/.test(s);
 
 function sanitizeHost(raw: unknown): Host | null {
@@ -295,7 +295,7 @@ function sanitizeHost(raw: unknown): Host | null {
     agentAccess: ACCESS.includes(raw.agentAccess as AgentAccess) ? raw.agentAccess : 'none',
     tmux: raw.tmux === true ? true : undefined,
     remoteMetrics: raw.remoteMetrics === true ? true : undefined,
-    // Reenvíos de puertos guardados: solo números (normalizeHost los valida).
+    // Saved port forwards: numbers only (normalizeHost validates them).
     forwards: raw.forwards,
     hostKeyPolicy: raw.hostKeyPolicy,
   };
@@ -310,7 +310,7 @@ function sanitizeHost(raw: unknown): Host | null {
   if (base.tmux === undefined) delete base.tmux;
   if (base.remoteMetrics === undefined) delete base.remoteMetrics;
   if (base.hostKeyPolicy === undefined) delete base.hostKeyPolicy;
-  // Sin hasPassword / hasPassphrase: el secreto no viaja, así que la bandera no tiene sentido en otro equipo (normalizeHost las quita).
+  // No hasPassword / hasPassphrase: the secret doesn't travel, so the flag makes no sense on another machine (normalizeHost removes them).
   return normalizeHost(base as unknown as Host);
 }
 
@@ -336,20 +336,20 @@ function sanitizeAccounts(raw: unknown): Account[] {
   return out;
 }
 
-// ---------- exportar ----------
+// ---------- export ----------
 
 export function backupFileName(now: Date = new Date()): string {
   return `orchestra-backup-${now.toISOString().slice(0, 10)}.json`;
 }
 
-/** Construye el archivo. No muta `state`. Sin secretos, sin `usageQuery`, sin estado vivo de los paneles. */
+/** Builds the file. Doesn't mutate `state`. No secrets, no `usageQuery`, no live pane state. */
 export function buildBackup(state: BackupState, meta: { appVersion: string; now?: Date }): BackupFile {
   const settings = { ...clone(state.settings) } as Partial<Settings>;
-  delete settings.usageQuery; // lee un token: se enciende solo desde su diálogo
-  // Confiar en carpetas y saltar permisos de Claude no viajan: al importar no se aplicarían (importedSettings), así que tampoco salen.
+  delete settings.usageQuery; // reads a token: only turned on from its dialog
+  // Trusting folders and skipping Claude permissions don't travel: they wouldn't be applied on import (importedSettings), so they aren't exported either.
   delete settings.claudeTrustFolder;
   delete settings.claudeBypass;
-  settings.agentEnv = exportableEnv(state.settings.agentEnv); // variables propias: sin las de nombre secreto
+  settings.agentEnv = exportableEnv(state.settings.agentEnv); // own variables: without the ones with secret-looking names
   const hosts = state.hosts.map((h) => {
     const o: Record<string, unknown> = {};
     for (const k of HOST_KEYS) if (k !== 'hasPassword' && k !== 'hasPassphrase' && h[k] !== undefined) o[k] = clone(h[k]);
@@ -358,7 +358,7 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
   const accounts = state.accounts.map((a) => {
     const o: Record<string, unknown> = {};
     for (const k of ACCOUNT_KEYS) if (k !== 'env' && a[k] !== undefined) o[k] = a[k];
-    const env = exportableEnv(a.env); // sin las de nombre secreto (agentenv.ts)
+    const env = exportableEnv(a.env); // without the ones with secret-looking names (agentenv.ts)
     if (env.length) o.env = env;
     return o as unknown as Account;
   });
@@ -383,7 +383,7 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     app: BACKUP_APP, format: BACKUP_FORMAT, appVersion: meta.appVersion, exportedAt: (meta.now ?? new Date()).toISOString(),
     settings, hosts, accounts, customThemes: clone(state.customThemes), workspaces,
     activeId: state.activeId, ignoredDirs: state.ignoredDirs.filter((d) => typeof d === 'string'),
-    // Ya vienen sin ids vivos, sin sesión de Claude y sin entorno secreto (savedws.ts); normalizeSaved lo vuelve a garantizar.
+    // They already come without live ids, Claude session or secret environment (savedws.ts); normalizeSaved guarantees it again.
     savedWorkspaces: normalizeSaved(clone(state.savedWorkspaces ?? [])),
   });
 }
@@ -392,7 +392,7 @@ export function serializeBackup(b: BackupFile): string {
   return JSON.stringify(b, null, 2);
 }
 
-// ---------- importar: leer y validar (sin tocar nada) ----------
+// ---------- import: read and validate (touching nothing) ----------
 
 const fail = (error: string): ParseBackupResult => ({ ok: false, error });
 
@@ -461,7 +461,7 @@ export function parseBackup(input: string): ParseBackupResult {
   return { ok: true, summary, sections };
 }
 
-// ---------- importar: aplicar (puro; el almacén escribe el resultado) ----------
+// ---------- import: apply (pure; the store writes the result) ----------
 
 const hostKey = (h: Pick<Host, 'host' | 'user' | 'port'>): string => `${(h.user ?? '').toLowerCase()}@${h.host.toLowerCase()}:${h.port ?? 22}`;
 const themeSig = (d: ThemeDef): string => JSON.stringify([d.name, d.background, d.foreground, d.cursor, d.selection, d.ansi]);
@@ -474,9 +474,9 @@ function emptyReport(mode: BackupReport['mode']): BackupReport {
   };
 }
 
-/** Ajustes del archivo sobre los actuales: `usageQuery`, `mcpExposeLocal`, `claudeTrustFolder` y `claudeBypass` se quedan como están; un tema propio que no exista cae al de serie. */
+/** File settings over the current ones: `usageQuery`, `mcpExposeLocal`, `claudeTrustFolder` and `claudeBypass` stay as they are; a custom theme that doesn't exist falls back to the built-in one. */
 function importedSettings(cur: Settings, imp: Settings, themes: readonly ThemeDef[], themeMap: Map<string, string>): Settings {
-  // Dan acceso a datos o terminales, o vía libre a Claude: solo se cambian a mano (sus diálogos o Ajustes).
+  // They grant access to data or terminals, or free rein to Claude: only changed by hand (their dialogs or Settings).
   const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass });
   const mapped = themeMap.get(s.theme);
   if (mapped) s.theme = mapped;
@@ -493,7 +493,7 @@ function remapPane(p: Pick<Pane, 'ref' | 'kind' | 'spec'>, hostMap: Map<string, 
   }
 }
 
-/** Mezcla: añade lo que no está (dedupe por id y luego por destino/carpeta), con ids nuevos en las colisiones. No muta `current` ni `backup`. */
+/** Merge: adds what isn't there (dedupe by id, then by destination/folder), with new ids on collisions. Doesn't mutate `current` or `backup`. */
 export function mergeBackup(current: BackupState, backup: BackupSections, picks: BackupPicks): { state: BackupState; report: BackupReport } {
   const state = clone(current);
   const src = clone(backup);
@@ -524,7 +524,7 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
       const p = providerOf(a);
       const same = byId.get(a.id);
       let dupe = (same && normDir(same.dir) === normDir(a.dir) ? same : undefined) ?? byDir.get(`${p}|${normDir(a.dir)}`);
-      // La cuenta «de siempre» de otro equipo (otra ruta de usuario) es la que ya hay aquí, no una segunda por defecto.
+      // The "default" account of another machine (another user path) is the one already here, not a second default one.
       if (!dupe && a.isDefault) dupe = state.accounts.find((x) => x.isDefault && providerOf(x) === p);
       if (dupe) { accMap.set(a.id, dupe.id); report.accountsSkipped++; continue; }
       const oldId = a.id;
@@ -591,7 +591,7 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
   return { state, report };
 }
 
-/** Sustituye las secciones marcadas por las del archivo (lo demás queda igual). No muta `current` ni `backup`. */
+/** Replaces the checked sections with the file's (the rest stays the same). Doesn't mutate `current` or `backup`. */
 export function replaceFromBackup(current: BackupState, backup: BackupSections, picks: BackupPicks): { state: BackupState; report: BackupReport } {
   const state = clone(current);
   const src = clone(backup);
@@ -599,7 +599,7 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
 
   if (picks.hosts) {
     const old = new Map(current.hosts.map((h) => [h.id, h]));
-    // Si el host ya estaba con el mismo método de acceso, su secreto guardado (en la bóveda, bajo ese id) sigue valiendo.
+    // If the host was already there with the same access method, its saved secret (in the vault, under that id) is still valid.
     state.hosts = src.hosts.map((h) => {
       const prev = old.get(h.id);
       if (prev && prev.authMethod === h.authMethod) {
@@ -638,7 +638,7 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
   return { state, report };
 }
 
-/** ¿Hay algo que aplicar con estas casillas? (el botón se apaga si no). */
+/** Is there anything to apply with these checkboxes? (the button is disabled otherwise). */
 export function anyPicked(sections: BackupSections, picks: BackupPicks): boolean {
   return (picks.settings && !!sections.settings) || (picks.hosts && sections.hosts.length > 0) || (picks.accounts && sections.accounts.length > 0)
     || (picks.themes && sections.customThemes.length > 0) || (picks.workspaces && (sections.workspaces.length > 0 || (sections.savedWorkspaces?.length ?? 0) > 0));

@@ -1,22 +1,22 @@
-// Espacios de trabajo guardados: copias con nombre de una pestaña para volver a abrirla. Módulo puro (sin Svelte ni Tauri): se prueba con `node --test`.
+// Saved workspaces: named copies of a tab so it can be reopened. Pure module (no Svelte or Tauri): tested with `node --test`.
 //
-// Qué se guarda: la rejilla (columnas, filas y sus tamaños) y, por panel, su sitio, tipo, título, icono, carpeta, orden y la referencia
-// al host o a la cuenta. Qué NO: ids de panel (son los de los PTY vivos), la salida del terminal, la sesión de Claude que alojaba
-// (`lastSession`) ni nada con pinta de secreto en el entorno. Al abrirlo se crea una pestaña con ids nuevos; los paneles de Claude
-// arrancan una conversación NUEVA (ver `freshAgentSpec`): retomar la misma sesión en dos pestañas a la vez las haría pelear.
+// What is saved: the grid (columns, rows and their sizes) and, per pane, its place, kind, title, icon, folder, command and the reference
+// to the host or account. What is NOT: pane ids (they belong to live PTYs), the terminal output, the Claude session it hosted
+// (`lastSession`) nor anything that looks like a secret in the environment. Opening it creates a tab with new ids; Claude panes
+// start a NEW conversation (see `freshAgentSpec`): resuming the same session in two tabs at once would make them fight.
 import { restorableSpec, stripResume, uid } from './model.ts';
 import type { Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
 import { cleanOverride } from './statusbar.ts';
 import type { ItemId } from './statusbar.ts';
 
-/** Panel guardado: lo de `Pane` menos el id vivo y la sesión de Claude. */
+/** Saved pane: what `Pane` has minus the live id and the Claude session. */
 export type SavedPane = Omit<Pane, 'id' | 'lastSession'>;
 
 export interface SavedWorkspace {
-  /** Id propio del guardado (`sw-…`), no el de ninguna pestaña. */
+  /** The saved entry's own id (`sw-…`), not any tab's. */
   id: string;
   name: string;
-  /** Milisegundos desde 1970 de la última vez que se guardó o sobrescribió. */
+  /** Milliseconds since 1970 of the last time it was saved or overwritten. */
   savedAt: number;
   cols: number[];
   rows: number[];
@@ -30,19 +30,19 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 // eslint-disable-next-line no-control-regex
 const CTRL = /[\u0000-\u001f\u007f-\u009f]/g;
 
-/** Nombre limpio de una línea; '' si no queda nada. */
+/** Clean single-line name; '' if nothing is left. */
 export function cleanName(v: unknown): string {
   return typeof v === 'string' ? v.replace(CTRL, '').trim().slice(0, SAVED_LIMITS.name) : '';
 }
 
-/** Comparación de nombres sin mayúsculas ni espacios de más (para el choque de nombres). */
+/** Name comparison ignoring case and extra spaces (for name clashes). */
 const nameKey = (s: string): string => cleanName(s).toLocaleLowerCase();
 
-/** Entorno que no se guarda: el nombre de la entrada de la bóveda (se regenera desde el host) y cualquier clave con pinta de secreto. */
+/** Environment that isn't saved: the vault entry name (regenerated from the host) and any secret-looking key. */
 const SECRETISH = /pass(word|phrase)?|secret|token|credential|api_?key|auth/i;
 const ASKPASS_ENV = 'ORCHESTRA_ASKPASS_KEY';
 
-/** Orden de un agente sin retomar nada: fuera `--resume <id>` y `--continue`. */
+/** An agent's command without resuming anything: `--resume <id>` and `--continue` removed. */
 export function freshAgentSpec(spec: PaneSpec): PaneSpec {
   const s = stripResume(spec);
   const args = s.args ?? [];
@@ -57,7 +57,7 @@ function savedSpec(kind: PaneKind, spec: PaneSpec, cwd: string | undefined): Pan
   const out: PaneSpec = { program: s.program, args: [...(s.args ?? [])] };
   const dir = cwd || s.cwd;
   if (dir) out.cwd = dir;
-  if (s.env && kind !== 'ssh') { // SSH: el entorno es solo el de la bóveda, se rehace desde el host al abrir
+  if (s.env && kind !== 'ssh') { // SSH: the environment is only the vault one, rebuilt from the host on open
     const env = Object.fromEntries(Object.entries(s.env).filter(([k]) => k !== ASKPASS_ENV && !SECRETISH.test(k)));
     if (Object.keys(env).length) out.env = env;
   }
@@ -65,8 +65,8 @@ function savedSpec(kind: PaneKind, spec: PaneSpec, cwd: string | undefined): Pan
 }
 
 /**
- * De pestaña a guardado. `liveCwd` = carpeta actual de cada panel según el terminal (si se conoce, manda sobre la de arranque).
- * No muta `ws`.
+ * From tab to saved entry. `liveCwd` = each pane's current folder according to the terminal (if known, it wins over the startup one).
+ * Doesn't mutate `ws`.
  */
 export function toSaved(ws: Workspace, opts: { name: string; id?: string; now?: number; liveCwd?: Record<string, string | undefined> }): SavedWorkspace {
   const panes: SavedPane[] = ws.panes.slice(0, SAVED_LIMITS.panes).map((p) => {
@@ -87,7 +87,7 @@ export function toSaved(ws: Workspace, opts: { name: string; id?: string; now?: 
   return sw;
 }
 
-/** De guardado a pestaña nueva: ids nuevos de pestaña y de panel. No muta `sw`. */
+/** From saved entry to a new tab: new tab and pane ids. Doesn't mutate `sw`. */
 export function fromSaved(sw: SavedWorkspace, name?: string): Workspace {
   const ws: Workspace = {
     id: uid('ws'), name: cleanName(name) || sw.name, cols: [...sw.cols], rows: [...sw.rows],
@@ -97,7 +97,7 @@ export function fromSaved(sw: SavedWorkspace, name?: string): Workspace {
   return ws;
 }
 
-/** Copia de una pestaña abierta (Duplicar): misma disposición, paneles nuevos sin sesión de Claude. */
+/** Copy of an open tab (Duplicate): same layout, new panes without a Claude session. */
 export function duplicateWorkspace(ws: Workspace, name: string, liveCwd?: Record<string, string | undefined>): Workspace {
   return fromSaved(toSaved(ws, { name, liveCwd }), name);
 }
@@ -112,8 +112,8 @@ export type SaveResult =
   | { ok: false; reason: 'empty' | 'conflict' | 'full'; existing?: SavedWorkspace };
 
 /**
- * Añade `sw`. Si ya hay uno con ese nombre: sin `overwrite`, `conflict` (la interfaz pregunta); con él, lo sustituye conservando
- * su id y su sitio en la lista. No muta `list`.
+ * Adds `sw`. If there is already one with that name: without `overwrite`, `conflict` (the UI asks); with it, replaces it keeping
+ * its id and its place in the list. Doesn't mutate `list`.
  */
 export function upsertSaved(list: readonly SavedWorkspace[], sw: SavedWorkspace, overwrite = false): SaveResult {
   const name = cleanName(sw.name);
@@ -121,7 +121,7 @@ export function upsertSaved(list: readonly SavedWorkspace[], sw: SavedWorkspace,
   const existing = findByName(list, name);
   if (existing) {
     if (!overwrite) return { ok: false, reason: 'conflict', existing };
-    const saved = { ...sw, id: existing.id, name: existing.name }; // se sobrescribe ESE: conserva su id y su nombre
+    const saved = { ...sw, id: existing.id, name: existing.name }; // THAT one is overwritten: keeps its id and its name
     return { ok: true, list: list.map((s) => (s.id === existing.id ? saved : s)), saved, replaced: true };
   }
   if (list.length >= SAVED_LIMITS.count) return { ok: false, reason: 'full' };
@@ -129,7 +129,7 @@ export function upsertSaved(list: readonly SavedWorkspace[], sw: SavedWorkspace,
   return { ok: true, list: [...list, saved], saved, replaced: false };
 }
 
-/** Sobrescribe el guardado `id` con el contenido de `sw` (mismo nombre e id). */
+/** Overwrites saved entry `id` with the content of `sw` (same name and id). */
 export function overwriteSaved(list: readonly SavedWorkspace[], id: string, sw: SavedWorkspace): SavedWorkspace[] {
   return list.map((s) => (s.id === id ? { ...sw, id: s.id, name: s.name } : s));
 }
@@ -148,14 +148,14 @@ export function deleteSaved(list: readonly SavedWorkspace[], id: string): SavedW
   return list.filter((s) => s.id !== id);
 }
 
-/** Búsqueda en la lista: por nombre y por los títulos de sus paneles; sin texto, todos. Más recientes primero. */
+/** Search in the list: by name and by the titles of its panes; with no text, all. Most recent first. */
 export function filterSaved(list: readonly SavedWorkspace[], query: string): SavedWorkspace[] {
   const q = query.trim().toLocaleLowerCase();
   const hit = (s: SavedWorkspace) => !q || s.name.toLocaleLowerCase().includes(q) || s.panes.some((p) => p.title.toLocaleLowerCase().includes(q));
   return list.filter(hit).sort((a, b) => b.savedAt - a.savedAt);
 }
 
-/** «Base», «Base 2», «Base 3»… el primero que no choque con `taken`. */
+/** "Base", "Base 2", "Base 3"… the first one that doesn't clash with `taken`. */
 export function uniqueName(base: string, taken: readonly string[]): string {
   const b = cleanName(base) || 'Workspace';
   const used = new Set(taken.map(nameKey));
@@ -166,7 +166,7 @@ export function uniqueName(base: string, taken: readonly string[]): string {
   }
 }
 
-// ---------- leer lo guardado (estado en disco o copia de seguridad) ----------
+// ---------- reading what was saved (state on disk or backup) ----------
 
 const PANE_KINDS: readonly PaneKind[] = ['shell', 'ssh', 'agent'];
 const int = (v: unknown, min: number, max: number, dflt: number): number =>
@@ -215,8 +215,8 @@ function paneOf(raw: unknown, cols: number, rows: number): SavedPane | null {
 }
 
 /**
- * Lista guardada leída del disco o de una copia: lo que no sea una lista da `[]` (estados de antes de esta función), las entradas
- * rotas se descartan, los ids repetidos se rehacen, los nombres repetidos se numeran y se recorta al tope.
+ * Saved list read from disk or from a backup: anything that isn't a list gives `[]` (states from before this feature), broken
+ * entries are dropped, repeated ids are rebuilt, repeated names are numbered and it's trimmed to the cap.
  */
 export function normalizeSaved(raw: unknown): SavedWorkspace[] {
   if (!Array.isArray(raw)) return [];
@@ -246,8 +246,8 @@ export function normalizeSaved(raw: unknown): SavedWorkspace[] {
 }
 
 /**
- * Mezcla los guardados de una copia con los actuales: el que ya está (mismo id o mismo nombre y mismo contenido) se salta; si el
- * nombre choca con otro distinto, entra con el nombre numerado. Devuelve la lista nueva y cuántos entraron / se saltaron.
+ * Merges a backup's saved entries with the current ones: one already there (same id, or same name and same content) is skipped; if the
+ * name clashes with a different one, it comes in with a numbered name. Returns the new list and how many came in / were skipped.
  */
 export function mergeSaved(cur: readonly SavedWorkspace[], incoming: readonly SavedWorkspace[]): { list: SavedWorkspace[]; added: number; skipped: number } {
   const list = [...cur];

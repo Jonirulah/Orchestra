@@ -5,19 +5,19 @@ import {
 } from './updatecheck.ts';
 import { DEFAULTS, SECTION_KEYS, clampSettings } from './settings.ts';
 
-test('shouldCheck: apagado nunca, la primera vez sí, luego cada 6 h', () => {
+test('shouldCheck: off never, the first time yes, then every 6 h', () => {
   const now = 1_800_000_000_000;
   assert.equal(shouldCheck(false, 0, now), false);
   assert.equal(shouldCheck(true, 0, now), true);
   assert.equal(shouldCheck(true, now - CHECK_INTERVAL_MS + 1000, now), false);
   assert.equal(shouldCheck(true, now - CHECK_INTERVAL_MS, now), true);
-  assert.equal(shouldCheck(true, now - 3 * CHECK_INTERVAL_MS, now), true); // equipo que estuvo dormido
-  assert.equal(shouldCheck(true, now + 60_000, now), true); // reloj hacia atrás: no se queda bloqueado
+  assert.equal(shouldCheck(true, now - 3 * CHECK_INTERVAL_MS, now), true); // machine that was asleep
+  assert.equal(shouldCheck(true, now + 60_000, now), true); // clock going backwards: it doesn't get stuck
 });
 
-test('compareVersions: semver con v, prerelease y basura', () => {
+test('compareVersions: semver with v, prerelease and garbage', () => {
   assert.ok(compareVersions('0.3.1', '0.3.0') > 0);
-  assert.ok(compareVersions('0.10.0', '0.9.9') > 0); // numérico, no alfabético
+  assert.ok(compareVersions('0.10.0', '0.9.9') > 0); // numeric, not alphabetical
   assert.ok(compareVersions('1.0.0', '0.99.99') > 0);
   assert.equal(compareVersions('v0.3.0', '0.3.0'), 0);
   assert.ok(compareVersions('0.4.0-beta.1', '0.4.0') < 0);
@@ -25,13 +25,13 @@ test('compareVersions: semver con v, prerelease y basura', () => {
   assert.ok(compareVersions('0.4.0-beta.2', '0.4.0-beta.10') < 0);
   assert.ok(compareVersions('0.4.0-alpha', '0.4.0-beta') < 0);
   assert.equal(compareVersions('0.3.0+build5', '0.3.0'), 0);
-  assert.equal(compareVersions('nada', '0.3.0'), 0);
+  assert.equal(compareVersions('nothing', '0.3.0'), 0);
   assert.equal(isNewer('0.3.1', '0.3.0'), true);
   assert.equal(isNewer('0.3.0', '0.3.0'), false);
   assert.equal(isNewer('0.2.9', '0.3.0'), false);
 });
 
-test('releasePage y errores clasificados', () => {
+test('releasePage and classified errors', () => {
   assert.equal(releasePage('0.3.1'), 'https://github.com/Jonirulah/Orchestra/releases/tag/v0.3.1');
   assert.equal(releasePage('v0.3.1'), 'https://github.com/Jonirulah/Orchestra/releases/tag/v0.3.1');
   assert.equal(classifyError('signature:The signature verification failed'), 'signature');
@@ -41,13 +41,13 @@ test('releasePage y errores clasificados', () => {
   assert.equal(errorDetail('signature: mal'), 'mal');
 });
 
-test('busyReport: solo cuentan los agentes trabajando y los SSH vivos', () => {
+test('busyReport: only working agents and live SSH sessions count', () => {
   assert.deepEqual(busyReport({ agentStatuses: ['idle', 'shell', 'new'], sshOpen: 0 }), { agents: 0, ssh: 0, any: false });
   assert.deepEqual(busyReport({ agentStatuses: ['busy', 'waiting', 'idle', 'running'], sshOpen: 2 }), { agents: 3, ssh: 2, any: true });
   assert.equal(busyReport({ agentStatuses: [], sshOpen: 1 }).any, true);
 });
 
-test('progressPct y notesPreview', () => {
+test('progressPct and notesPreview', () => {
   assert.equal(progressPct(50, 200), 25);
   assert.equal(progressPct(300, 200), 100);
   assert.equal(progressPct(10, null), null);
@@ -58,7 +58,7 @@ test('progressPct y notesPreview', () => {
   assert.ok(notesPreview(long, 100).endsWith('…'));
 });
 
-test('ajuste autoUpdate: encendido por defecto, validado y en la sección General', () => {
+test('autoUpdate setting: on by default, validated and in the General section', () => {
   assert.equal(DEFAULTS.autoUpdate, true);
   assert.equal(clampSettings({}).autoUpdate, true);
   assert.equal(clampSettings({ autoUpdate: false }).autoUpdate, false);
@@ -66,7 +66,7 @@ test('ajuste autoUpdate: encendido por defecto, validado y en la sección Genera
   assert.ok((SECTION_KEYS.general as readonly string[]).includes('autoUpdate'));
 });
 
-test('parseNotes: títulos, viñetas con continuación, negrita y código sin HTML', () => {
+test('parseNotes: headings, bullets with continuation, bold and code without HTML', () => {
   const md = '### Added\n- **Automatic updates** from the\n  GitHub releases.\n- Uses `latest.json`.\n\nPlain <b>text</b>.';
   assert.deepEqual(parseNotes(md), [
     { kind: 'h', spans: [{ text: 'Added' }] },

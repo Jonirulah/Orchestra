@@ -1,9 +1,9 @@
-// Estado de sesión de las cuentas de Codex, opencode y Antigravity. Módulo puro (sin Svelte ni Tauri): se prueba con node --test.
+// Session state of Codex, opencode and Antigravity accounts. Pure module (no Svelte or Tauri): tested with node --test.
 //
-// Solo se guarda un veredicto (con sesión / sin sesión / desconocido) y, como mucho, el método o un recuento; de Antigravity,
-// además, sus barras de cuota (grupo, ventana, fracción restante, reinicio).
-// El backend ya descarta la salida de `codex login status` / `opencode auth list` / `agy usage --json`; aquí se vuelve a filtrar
-// lo que llegue (lista blanca) para que nada con pinta de secreto pueda quedarse en memoria ni en el estado.
+// Only a verdict is kept (signed in / signed out / unknown) and, at most, the method or a count; for Antigravity,
+// also its quota bars (group, window, remaining fraction, reset).
+// The backend already discards the output of `codex login status` / `opencode auth list` / `agy usage --json`; here whatever
+// arrives is filtered again (allowlist) so nothing secret-looking can stay in memory or in the state.
 import { t } from './i18n.ts';
 import type { Account, Provider } from './model.ts';
 import { providerOf } from './model.ts';
@@ -14,14 +14,14 @@ export type LoginStatus = 'signedIn' | 'notSignedIn' | 'unknown';
 const STATUSES: readonly LoginStatus[] = ['signedIn', 'notSignedIn', 'unknown'];
 const METHODS = ['chatgpt', 'apikey', 'other'] as const;
 
-/** Una barra de cuota de Antigravity (`agy usage --json`, ya filtrada por el backend). */
+/** An Antigravity quota bar (`agy usage --json`, already filtered by the backend). */
 export interface AgyBucket {
-  /** «Gemini Models», «Claude and GPT models»… */
+  /** "Gemini Models", "Claude and GPT models"… */
   group: string;
   window: '5h' | 'weekly';
   /** 0..1 */
   remaining: number;
-  /** Segundos epoch; 0 = sin ventana abierta (agy da 1970 si no hay uso). */
+  /** Epoch seconds; 0 = no open window (agy gives 1970 if there's no usage). */
   resetsAt: number;
 }
 
@@ -29,19 +29,19 @@ export interface ProviderEntry {
   status: LoginStatus;
   method?: (typeof METHODS)[number];
   count?: number;
-  /** Solo Antigravity con sesión. */
+  /** Antigravity with a session only. */
   buckets?: AgyBucket[];
-  /** Cuándo se comprobó (ms). */
+  /** When it was checked (ms). */
   at: number;
 }
 
-/** Mínimo entre dos comprobaciones de la misma cuenta si no se piden a mano. */
+/** Minimum between two checks of the same account if not requested by hand. */
 export const STATUS_MIN_GAP_MS = 30_000;
-/** Antigravity: `agy usage` va a la red; nunca más de una consulta automática por minuto y cuenta. */
+/** Antigravity: `agy usage` goes to the network; never more than one automatic query per minute and account. */
 export const AGY_MIN_GAP_MS = 60_000;
 export const MAX_AGY_BUCKETS = 8;
 
-/** Lo que llegue como barras -> barras válidas (campos conocidos, valores en rango, con tope). */
+/** Whatever arrives as bars -> valid bars (known fields, values in range, capped). */
 export function cleanBuckets(raw: unknown): AgyBucket[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out: AgyBucket[] = [];
@@ -59,7 +59,7 @@ export function cleanBuckets(raw: unknown): AgyBucket[] | undefined {
   return out;
 }
 
-/** «Gemini Models» -> «Gemini»; «Claude and GPT models» -> «Claude/GPT». */
+/** "Gemini Models" -> "Gemini"; "Claude and GPT models" -> "Claude/GPT". */
 export function shortGroup(name: string): string {
   return name.replace(/\s+models?$/i, '').replace(/\s+and\s+/gi, '/').trim() || name;
 }
@@ -67,9 +67,9 @@ export function shortGroup(name: string): string {
 export interface AgyBarRow { key: string; label: string; v: WindowView }
 
 /**
- * Filas de las barras de una cuenta de Antigravity: por grupo, 5 h y luego semanal. Se pinta lo USADO (1 − restante), como
- * las de Claude. Sin hora de reinicio (agy da 1970 cuando no hay ventana abierta) la barra sale sin cuenta atrás; con el
- * reinicio ya pasado, a 0 % (ventana renovada), igual que `windowView`.
+ * Bar rows of an Antigravity account: per group, 5 h and then weekly. The USED part is painted (1 − remaining), like
+ * Claude's. Without a reset time (agy gives 1970 when there's no open window) the bar shows no countdown; with the
+ * reset already past, at 0 % (renewed window), same as `windowView`.
  */
 export function agyBarRows(e: ProviderEntry | undefined, now: number): AgyBarRow[] {
   if (!e || e.status !== 'signedIn' || !e.buckets?.length) return [];
@@ -89,13 +89,13 @@ export function agyBarRows(e: ProviderEntry | undefined, now: number): AgyBarRow
   return rows;
 }
 
-/** Hora del próximo reinicio entre las barras (para el título de la fila); null si no hay ninguna. */
+/** Time of the next reset among the bars (for the row title); null if there is none. */
 export function agyNextReset(e: ProviderEntry | undefined, now: number): string | null {
   const next = Math.min(...(e?.buckets ?? []).map((b) => b.resetsAt).filter((r) => r > now));
   return Number.isFinite(next) ? fmtWhen(next) : null;
 }
 
-/** Lo que devuelve el backend -> entrada segura. Campos y valores desconocidos se descartan. */
+/** What the backend returns -> safe entry. Unknown fields and values are discarded. */
 export function toProviderEntry(raw: unknown, now: number): ProviderEntry {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const status = STATUSES.includes(r.status as LoginStatus) ? (r.status as LoginStatus) : 'unknown';
@@ -106,17 +106,17 @@ export function toProviderEntry(raw: unknown, now: number): ProviderEntry {
   return e;
 }
 
-/** ¿Toca volver a preguntar? Sin entrada previa o pasado el mínimo; `force` = a mano. */
+/** Time to ask again? No previous entry or the minimum has passed; `force` = by hand. */
 export function shouldRefresh(e: ProviderEntry | undefined, now: number, force = false, gapMs = STATUS_MIN_GAP_MS): boolean {
   return force || !e || now - e.at >= gapMs;
 }
 
-/** Cuentas cuya sesión se puede comprobar con el comando del proveedor (todas las que no son de Claude). */
+/** Accounts whose session can be checked with the provider's command (all the non-Claude ones). */
 export function checkable(accounts: readonly Account[]): Account[] {
   return accounts.filter((a) => providerOf(a) !== 'claude');
 }
 
-/** Texto del estado (`checking` = hay una consulta en curso). */
+/** Status text (`checking` = a query is in progress). */
 export function statusLabel(e: ProviderEntry | undefined, checking = false): string {
   if (checking) return t('providers.status.checking');
   if (!e) return t('providers.status.unknown');
@@ -132,5 +132,5 @@ export function statusTone(e: ProviderEntry | undefined): 'ok' | 'warn' | 'muted
   return e?.status === 'signedIn' ? 'ok' : e?.status === 'notSignedIn' ? 'warn' : 'muted';
 }
 
-/** Proveedores que se pueden añadir como cuenta nueva, en el orden del selector. */
+/** Providers that can be added as a new account, in the selector's order. */
 export const ADDABLE: readonly Provider[] = ['claude', 'codex', 'opencode', 'antigravity'];

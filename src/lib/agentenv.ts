@@ -1,28 +1,28 @@
-// Variables de entorno propias de los terminales de agente (Ajustes → Agentes y cada cuenta). Módulo puro: se prueba con `node --test`.
+// Custom environment variables of agent terminals (Settings → Agents and each account). Pure module: tested with `node --test`.
 //
-// Se calculan AL LANZAR el proceso (terminals.ts → hook `spawnEnv`), nunca se guardan en `pane.spec.env`: así un panel restaurado o
-// reiniciado toma los ajustes de ese momento (quitar una variable la quita también de los paneles guardados).
-// Orden: global < cuenta < las que pone Orchestra en el spec (CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_*, ORCHESTRA_ACCOUNT), que además son
-// reservadas: una fila propia con ese nombre se avisa y no se aplica. USERPROFILE y AGY_CLI_FORCE_FILE_TOKEN_STORAGE también lo son:
-// aíslan las cuentas de Antigravity (solo alrededor de `agy`) y una fila propia rompería el perfil de PowerShell o la cuenta Default.
+// They're computed WHEN LAUNCHING the process (terminals.ts → `spawnEnv` hook), never saved in `pane.spec.env`: so a restored or
+// restarted pane takes the settings of that moment (removing a variable also removes it from saved panes).
+// Order: global < account < the ones Orchestra puts in the spec (CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_*, ORCHESTRA_ACCOUNT), which are also
+// reserved: a custom row with that name gets a warning and isn't applied. USERPROFILE and AGY_CLI_FORCE_FILE_TOKEN_STORAGE are too:
+// they isolate the Antigravity accounts (only around `agy`) and a custom row would break the PowerShell profile or the Default account.
 
 export interface EnvRow { key: string; value: string }
 
 export type EnvIssue = 'invalid' | 'duplicate' | 'reserved';
 
 export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-/** Las que pone Orchestra para aislar cada cuenta: no se dejan pisar. */
+/** The ones Orchestra sets to isolate each account: they can't be overridden. */
 export const RESERVED_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'ORCHESTRA_ACCOUNT', 'USERPROFILE', 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE'] as const;
-/** El atajo de Ajustes: «Modo código experimental de Claude Code». */
+/** The Settings shortcut: "Claude Code experimental code mode". */
 export const CODE_MODE_ENV = 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE';
 
 export const ENV_LIMITS = { rows: 64, key: 128, value: 8192 } as const;
 
 const isReserved = (k: string) => (RESERVED_ENV as readonly string[]).includes(k.toUpperCase());
-/** Windows no distingue mayúsculas en los nombres de variable: `Foo` y `FOO` son la misma. */
+/** Windows doesn't distinguish case in variable names: `Foo` and `FOO` are the same. */
 const norm = (k: string) => k.trim().toUpperCase();
 
-/** Lo guardado → filas válidas como datos (cadenas, sin control, con tope). Las filas a medio escribir se conservan. */
+/** Saved data → valid rows as data (strings, no control characters, capped). Half-written rows are kept. */
 export function cleanEnvRows(raw: unknown): EnvRow[] {
   if (!Array.isArray(raw)) return [];
   const out: EnvRow[] = [];
@@ -39,7 +39,7 @@ export function cleanEnvRows(raw: unknown): EnvRow[] {
   return out;
 }
 
-/** Problema de cada fila (null = se aplica). Una fila vacía (sin nombre ni valor) no es problema: se ignora. */
+/** Problem of each row (null = it applies). An empty row (no name or value) isn't a problem: it's ignored. */
 export function envIssues(rows: readonly EnvRow[]): (EnvIssue | null)[] {
   const seen = new Set<string>();
   return rows.map((r) => {
@@ -53,7 +53,7 @@ export function envIssues(rows: readonly EnvRow[]): (EnvIssue | null)[] {
   });
 }
 
-/** Las filas que de verdad se aplican, como mapa. */
+/** The rows that really apply, as a map. */
 export function envMap(rows: readonly EnvRow[] | undefined): Record<string, string> {
   if (!rows?.length) return {};
   const iss = envIssues(rows);
@@ -62,7 +62,7 @@ export function envMap(rows: readonly EnvRow[] | undefined): Record<string, stri
   return out;
 }
 
-/** Une dos mapas con el criterio de Windows (sin distinguir mayúsculas): gana `top`. */
+/** Merges two maps with the Windows criterion (case-insensitive): `top` wins. */
 function overlay(base: Record<string, string>, top: Record<string, string>): Record<string, string> {
   const out = { ...base };
   for (const [k, v] of Object.entries(top)) {
@@ -75,29 +75,29 @@ function overlay(base: Record<string, string>, top: Record<string, string>): Rec
 export interface EnvPane { kind: string; ref?: string; spec: { env?: Record<string, string> } }
 export interface EnvAccount { id: string; env?: EnvRow[] }
 
-/** Cuenta del panel: la que dice el spec (ORCHESTRA_ACCOUNT) o su referencia. */
+/** The pane's account: the one the spec says (ORCHESTRA_ACCOUNT) or its reference. */
 function accountOf(p: EnvPane, accounts: readonly EnvAccount[]): EnvAccount | undefined {
   const id = p.spec.env?.ORCHESTRA_ACCOUNT ?? p.ref;
   return id ? accounts.find((a) => a.id === id) : undefined;
 }
 
-/** Variables propias de un panel: solo los de agente (Claude, Codex, opencode, inicios de sesión MCP). */
+/** A pane's custom variables: agent panes only (Claude, Codex, opencode, MCP sign-ins). */
 export function customEnvFor(p: EnvPane, global: readonly EnvRow[], accounts: readonly EnvAccount[]): Record<string, string> {
   if (p.kind !== 'agent') return {};
   return overlay(envMap(global), envMap(accountOf(p, accounts)?.env));
 }
 
-/** Entorno con el que se lanza el proceso: las propias por debajo de las del spec. undefined = sin entorno extra. */
+/** Environment the process is launched with: the custom ones below the spec's. undefined = no extra environment. */
 export function spawnEnv(p: EnvPane, global: readonly EnvRow[], accounts: readonly EnvAccount[]): Record<string, string> | undefined {
   const env = overlay(customEnvFor(p, global, accounts), p.spec.env ?? {});
   return Object.keys(env).length ? env : undefined;
 }
 
-// ---------- atajo del modo código ----------
+// ---------- code mode shortcut ----------
 
 export const codeModeOn = (rows: readonly EnvRow[]): boolean => envMap(rows)[CODE_MODE_ENV] === '1';
 
-/** Enciende (fila `=1`, reutilizando la que haya) o apaga (quita todas las filas con ese nombre). Devuelve una lista nueva. */
+/** Turns on (row `=1`, reusing any existing one) or off (removes all rows with that name). Returns a new list. */
 export function setCodeMode(rows: readonly EnvRow[], on: boolean): EnvRow[] {
   const is = (r: EnvRow) => norm(r.key) === CODE_MODE_ENV;
   if (!on) return rows.filter((r) => !is(r)).map((r) => ({ ...r }));
@@ -111,13 +111,13 @@ export function setCodeMode(rows: readonly EnvRow[], on: boolean): EnvRow[] {
   return out;
 }
 
-// ---------- copia de seguridad ----------
+// ---------- backup ----------
 
-/** Nombres que suenan a secreto: esas filas no salen en una copia (mismo criterio que backup.ts, más «…KEY» de las API). */
+/** Names that sound like a secret: those rows don't go into a backup (same criterion as backup.ts, plus API "…KEY"). */
 const SECRET_ENV = /pass(word|phrase)|secret|token|credential|api_?key|(^|_)key$/i;
 export const isSecretEnv = (k: string): boolean => SECRET_ENV.test(k);
 
-/** Filas que viajan en una copia: sin las de nombre secreto y sin las vacías. */
+/** Rows that travel in a backup: without the secret-named ones and without the empty ones. */
 export function exportableEnv(rows: readonly EnvRow[] | undefined): EnvRow[] {
   return (rows ?? []).filter((r) => r.key.trim() && !isSecretEnv(r.key)).map((r) => ({ key: r.key, value: r.value }));
 }

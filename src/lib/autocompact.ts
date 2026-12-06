@@ -1,9 +1,9 @@
-// Decisión del auto-compact en inactividad. Módulo puro (sin Svelte ni Tauri): se prueba con node --test.
+// Idle auto-compact decision. Pure module (no Svelte or Tauri): tested with node --test.
 //
-// Idea: si el usuario se va >1 h, la caché de prompt caduca y el siguiente mensaje reescribe todo el contexto en frío.
-// Compactar ANTES de que caduque (leer el contexto caliente + escribir un resumen) sale más barato.
+// Idea: if the user is away >1 h, the prompt cache expires and the next message rewrites the whole context cold.
+// Compacting BEFORE it expires (reading the warm context + writing a summary) is cheaper.
 
-/** Margen (min) antes de que caduque la caché: de ahí en adelante ya es tarde para compactar. */
+/** Margin (min) before the cache expires: from there on it's too late to compact. */
 export const SAFETY_MIN = 3;
 
 export interface CompactAgent {
@@ -11,36 +11,36 @@ export interface CompactAgent {
   status: string;
   sessionId?: string;
   ctxTokens: number;
-  /** Época en segundos de la última petición. */
+  /** Epoch seconds of the last request. */
   lastRequestAt?: number;
-  /** Duración de la caché en segundos (3600 si no se sabe). */
+  /** Cache lifetime in seconds (3600 if unknown). */
   cacheTtl: number;
 }
 
 export interface CompactInput {
   enabled: boolean;
   agent: CompactAgent;
-  /** Época actual en segundos. */
+  /** Current epoch in seconds. */
   nowSec: number;
-  /** Segundos sin entrada del usuario en el sistema; `null` = aún sin consultar. */
+  /** Seconds without user input on the system; `null` = not queried yet. */
   userIdleSec: number | null;
   ctxK: number;
   afterMin: number;
   userIdleMin: number;
-  /** Claves (`compactKey`) de lo ya compactado. */
+  /** Keys (`compactKey`) of what has already been compacted. */
   done: ReadonlySet<string>;
-  /** Estado del prompt del panel según lo tecleado (`nextDraft`); ausente = nada tecleado. */
+  /** State of the pane's prompt according to what was typed (`nextDraft`); absent = nothing typed. */
   draft?: DraftState;
 }
 
 export interface CompactDecision { compact: boolean; reason: string }
 
-/** Una vez por (sesión, última petición): tras compactar `lastRequestAt` cambia solo. */
+/** Once per (session, last request): after compacting, `lastRequestAt` changes by itself. */
 export function compactKey(a: Pick<CompactAgent, 'sessionId' | 'lastRequestAt'>): string {
   return `${a.sessionId ?? ''}@${a.lastRequestAt ?? 0}`;
 }
 
-/** Ventana de actuación en minutos desde la última petición: [afterMin, ttl - SAFETY_MIN). */
+/** Action window in minutes since the last request: [afterMin, ttl - SAFETY_MIN). */
 export function compactWindow(afterMin: number, cacheTtlSec: number): { from: number; to: number } {
   const ttl = cacheTtlSec > 0 ? cacheTtlSec : 3600;
   return { from: afterMin, to: ttl / 60 - SAFETY_MIN };
@@ -57,37 +57,37 @@ export function decideCompact(i: CompactInput): CompactDecision {
   if (a.lastRequestAt === undefined || a.lastRequestAt <= 0) return no('no-last-request');
   const mins = (i.nowSec - a.lastRequestAt) / 60;
   const w = compactWindow(i.afterMin, a.cacheTtl);
-  // Caché de 5 min (o «tras» demasiado largo): la ventana [from, to) está vacía y nunca actuaría.
+  // 5 min cache (or a too-long "after"): the window [from, to) is empty and would never act.
   if (w.from >= w.to) return no('ttl-too-short');
   if (mins < w.from) return no('too-early');
   if (mins >= w.to) return no('too-late');
   if (i.done.has(compactKey(a))) return no('already-done');
-  // Texto sin enviar en el prompt: escribir `/compact\r` lo pegaría detrás y mandaría «borrador/compact».
+  // Unsent text in the prompt: typing `/compact\r` would paste it after it and send "draft/compact".
   if (i.draft?.draft) return no('user-typed');
   if (i.userIdleSec === null) return no('needs-idle-check');
   if (i.userIdleSec < i.userIdleMin * 60) return no('user-active');
   return { compact: true, reason: 'ok' };
 }
 
-/** Lo que el usuario ha tecleado en un panel, visto desde la entrada que llega al PTY. */
+/** What the user has typed in a pane, seen from the input that reaches the PTY. */
 export interface DraftState {
-  /** Hay texto escrito en el prompt que aún no se ha enviado. */
+  /** There is text typed in the prompt that hasn't been sent yet. */
   draft: boolean;
-  /** Milisegundos de época de la última entrada real del usuario (no las respuestas del terminal). */
+  /** Epoch milliseconds of the user's last real input (not the terminal's replies). */
   lastInputAt: number;
 }
 
-/** Respuestas que el propio terminal manda al programa (no son teclas): foco, ratón, posición del cursor, atributos, OSC. */
+/** Replies the terminal itself sends to the program (not keys): focus, mouse, cursor position, attributes, OSC. */
 const NOISE = /\x1b\[[IO]|\x1b\[<[\d;]*[Mm]|\x1b\[M[\s\S]{3}|\x1b\[\d+;\d+R|\x1b\[[?>]?[\d;]*c|\x1b\[\?[\d;]*\$y|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 
 export type InputKind = 'noise' | 'submit' | 'clear' | 'typing';
 
 /**
- * Clasifica un trozo de entrada del teclado (lo que xterm manda con `onData`).
- * - `submit`: termina en Enter (`\r`): el prompt se envía y queda vacío.
- * - `clear`: Ctrl+C solo; Claude vacía el prompt.
- * - `noise`: respuestas del terminal o un Esc suelto; no cambian el prompt.
- * - `typing`: lo demás (letras, pegar, retroceso, flechas que traen el historial): deja borrador.
+ * Classifies a chunk of keyboard input (what xterm sends with `onData`).
+ * - `submit`: ends with Enter (`\r`): the prompt is sent and left empty.
+ * - `clear`: Ctrl+C alone; Claude empties the prompt.
+ * - `noise`: terminal replies or a lone Esc; they don't change the prompt.
+ * - `typing`: everything else (letters, paste, backspace, arrows that bring history): leaves a draft.
  */
 export function classifyInput(data: string): InputKind {
   const rest = data.replace(NOISE, '');
@@ -97,7 +97,7 @@ export function classifyInput(data: string): InputKind {
   return 'typing';
 }
 
-/** Estado nuevo del prompt tras una entrada del usuario en `atMs`. */
+/** New prompt state after a user input at `atMs`. */
 export function nextDraft(prev: DraftState | undefined, data: string, atMs: number): DraftState {
   const k = classifyInput(data);
   const before = prev ?? { draft: false, lastInputAt: 0 };
@@ -105,7 +105,7 @@ export function nextDraft(prev: DraftState | undefined, data: string, atMs: numb
   return { draft: k === 'typing', lastInputAt: atMs };
 }
 
-/** Ajustes de prueba (`ORCHESTRA_DEV_AUTOCOMPACT=ctxK=1,afterSec=30,idleSec=0`): solo desarrollo, sin límites de Settings. */
+/** Test settings (`ORCHESTRA_DEV_AUTOCOMPACT=ctxK=1,afterSec=30,idleSec=0`): development only, without the Settings limits. */
 export interface DevOverride { ctxK?: number; afterMin?: number; userIdleMin?: number }
 
 export function parseDevOverride(raw: string | null | undefined): DevOverride | null {
@@ -124,7 +124,7 @@ export function parseDevOverride(raw: string | null | undefined): DevOverride | 
 
 export interface CompactLogEntry { at: number; title: string; ctxTokens: number }
 
-/** Añade una entrada al registro y lo recorta a las últimas `max`, la más reciente primero. */
+/** Adds an entry to the log and trims it to the last `max`, most recent first. */
 export function pushLog(log: readonly CompactLogEntry[], e: CompactLogEntry, max = 20): CompactLogEntry[] {
   return [e, ...log].slice(0, max);
 }

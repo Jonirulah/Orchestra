@@ -1,4 +1,4 @@
-// Menú contextual de una cuenta con las acciones reales de la app. Lo usan la barra lateral y Ajustes → Cuentas.
+// Context menu of an account with the app's real actions. Used by the sidebar and Settings → Accounts.
 import { app } from './store.svelte.ts';
 import { copyText, openAccountDir } from './backend.ts';
 import { accountMenu } from './ctxitems.ts';
@@ -14,8 +14,8 @@ async function copyPath(dir: string): Promise<void> {
 }
 
 /**
- * Elementos del menú de `a`. `rename` lo pone quien llama (cada sitio renombra a su manera: en línea en la barra,
- * en su campo de texto en Ajustes). `over` cambia otras acciones (en Ajustes, abrir un terminal cierra el diálogo).
+ * Items of `a`'s menu. `rename` is set by the caller (each place renames its own way: inline in the sidebar,
+ * in its text field in Settings). `over` changes other actions (in Settings, opening a terminal closes the dialog).
  */
 export function accountMenuFor(a: Account, rename: () => void, over: Partial<AccountMenuCtx> = {}): MenuItem[] {
   const claude = providerOf(a) === 'claude';
@@ -30,7 +30,7 @@ export function accountMenuFor(a: Account, rename: () => void, over: Partial<Acc
     setColor: (c) => { const x = app.accountById(a.id); if (x) { x.color = c; app.persist(); } },
     openFolder: () => void openAccountDir(a.dir).catch((e) => app.toast(t('ctx.account.openFailed', { error: String(e).replace(/^Error: /, '') }))),
     copyPath: () => void copyPath(a.dir),
-    // El menú ya pidió confirmación (clic doble): quitar solo olvida la cuenta, nunca borra su carpeta.
+    // The menu already asked for confirmation (double click): removing only forgets the account, it never deletes its folder.
     remove: () => app.removeAccount(a.id),
     ...over,
   });

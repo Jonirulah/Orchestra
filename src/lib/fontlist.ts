@@ -1,23 +1,23 @@
-// Lista de fuentes de Ajustes → Terminal: las instaladas en el sistema (DirectWrite, desde Rust) más las de la lista de
-// siempre (FONT_PRESETS). Solo se ofrece lo que el WebView puede pintar de verdad (`usable`, medido en un canvas): una
-// fuente instalada con Orchestra abierto la lista Rust, pero el WebView no la ve hasta reiniciar Orchestra. Si es
-// monoespaciada también se mide (`mono`): el dato de Windows falla con fuentes reales.
+// Font list of Settings → Terminal: the ones installed on the system (DirectWrite, from Rust) plus the usual
+// list (FONT_PRESETS). Only what the WebView can really paint is offered (`usable`, measured on a canvas): a
+// font installed with Orchestra open is listed by Rust, but the WebView doesn't see it until Orchestra restarts. Whether it's
+// monospaced is measured too (`mono`): Windows's metadata is wrong for real fonts.
 
-/** Una familia instalada, como la devuelve `list_fonts`. */
+/** An installed family, as `list_fonts` returns it. */
 export interface InstalledFont {
   name: string;
-  /** Instalada después de arrancar Orchestra. */
+  /** Installed after Orchestra started. */
   newSinceStart: boolean;
 }
 
 export interface FontGroups {
-  /** Monoespaciadas que se pueden usar ya. */
+  /** Monospaced ones that can be used now. */
   mono: string[];
-  /** Instaladas y usables, pero no monoespaciadas (las letras no cuadran en columnas). */
+  /** Installed and usable, but not monospaced (letters don't line up in columns). */
   other: string[];
-  /** Instaladas con Orchestra abierto: hay que reiniciarlo para usarlas. */
+  /** Installed with Orchestra open: it has to be restarted to use them. */
   restart: string[];
-  /** De la lista de siempre, sin instalar. */
+  /** From the usual list, not installed. */
   missing: string[];
 }
 
@@ -47,7 +47,7 @@ export function groupFonts(system: readonly InstalledFont[], presets: readonly s
   return { mono: monoList, other, restart, missing };
 }
 
-/** El primer nombre de una lista CSS de fuentes, sin comillas. */
+/** The first name of a CSS font list, without quotes. */
 export function firstFamily(css: string): string {
   return css.split(',')[0].replace(/['"]/g, '').trim();
 }

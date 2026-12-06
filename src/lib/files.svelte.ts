@@ -1,5 +1,5 @@
-// Estado vivo del explorador SFTP: qué host está abierto en el cajón, la cola de transferencias (sigue aunque se cierre el
-// cajón) y el aviso de «descargado». La lógica pura está en sftp.ts; aquí solo se cablea con Rust y la interfaz.
+// Live state of the SFTP browser: which host is open in the drawer, the transfer queue (it continues even if the
+// drawer closes) and the "downloaded" notice. The pure logic is in sftp.ts; here it's only wired to Rust and the UI.
 import { app } from './store.svelte.ts';
 import * as be from './backend.ts';
 import * as sb from './sftpbackend.ts';
@@ -8,7 +8,7 @@ import type { ProgressMsg, Transfer } from './sftp.ts';
 import type { Host } from './model.ts';
 import { t } from './i18n.ts';
 
-/** Id de «panel» con el que el cajón pide a Rust las rutas de lo que se suelta (clipimg.rs `orchestra-drop:<id>`). */
+/** "Pane" id with which the drawer asks Rust for the paths of what's dropped (clipimg.rs `orchestra-drop:<id>`). */
 export const DROP_ID = 'sftp-drawer';
 
 export interface FilesView { hostId: string; paneId?: string; start?: string; nonce: number }
@@ -17,9 +17,9 @@ class Files {
   view = $state<FilesView | null>(null);
   items = $state<Transfer[]>([]);
   notice = $state<{ text: string; path?: string; bad?: boolean; at: number } | null>(null);
-  /** Sube en 1 cuando acaba una subida u operación que cambia una carpeta remota: el cajón recarga si es la suya. */
+  /** Goes up by 1 when an upload or an operation that changes a remote folder finishes: the drawer reloads if it's its own. */
   changed = $state<{ hostId: string; dir: string; n: number }>({ hostId: '', dir: '', n: 0 });
-  /** El cajón pone aquí qué hacer con lo soltado. */
+  /** The drawer puts here what to do with what was dropped. */
   onDrop: ((paths: string[]) => void) | null = null;
 
   private q = new Queue();
@@ -37,7 +37,7 @@ class Files {
 
   host(id: string): Host | undefined { return app.hosts.find((h) => h.id === id); }
 
-  /** Abre el cajón con el explorador del host. Antes pasa por la huella como al abrir un panel. */
+  /** Opens the drawer with the host's browser. Goes through the fingerprint first, as when opening a pane. */
   async open(hostId: string, paneId?: string): Promise<void> {
     this.wire();
     const h = this.host(hostId);
@@ -117,12 +117,12 @@ class Files {
     this.noticeTimer = window.setTimeout(() => { this.notice = null; }, path ? 10000 : 6000);
   }
 
-  /** Ruta remota en el portapapeles. */
+  /** Remote path to the clipboard. */
   async copyPath(p: string): Promise<void> {
-    try { await navigator.clipboard.writeText(p); this.say(t('files.copied')); } catch { /* sin permiso: nada */ }
+    try { await navigator.clipboard.writeText(p); this.say(t('files.copied')); } catch { /* no permission: nothing */ }
   }
 
-  /** Escribe la ruta (citada) en el panel SSH, sin Intro. */
+  /** Writes the (quoted) path into the SSH pane, without Enter. */
   pasteToPane(paneId: string, text: string): void {
     be.ptyWrite(paneId, text);
     app.focus(paneId);

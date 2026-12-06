@@ -25,26 +25,26 @@ export interface SshConfigHost {
   identityFile?: string; proxyJump?: string; proxyCommand?: string;
 }
 
-// ---------- modo demo (navegador sin Tauri): permite iterar la interfaz sin compilar Rust ----------
+// ---------- demo mode (browser without Tauri): lets you iterate on the UI without compiling Rust ----------
 const demo = new Map<string, (b: Uint8Array) => void>();
 const demoExit = new Set<(id: string, code: number) => void>();
 const enc = new TextEncoder();
 const demoCwd = new Map<string, string>();
 function demoOut(id: string, s: string) { demo.get(id)?.(enc.encode(s)); }
 
-// Demo de la caída SSH: `?drop=N` hace que cada panel SSH de la demo se caiga a los N s de conectar (una vez), falle el
-// 1.er reintento y vuelva en el 2.º. `&dropfail=1` = la red no vuelve (se rinde por intentos); `&dropfail=auth` = el
-// 2.º reintento lo rechaza el servidor (se rinde por autenticación). Solo en el navegador, nunca en la app.
+// SSH drop demo: `?drop=N` makes every demo SSH pane drop N s after connecting (once), fail the
+// 1st retry and come back on the 2nd. `&dropfail=1` = the network never comes back (gives up on attempts); `&dropfail=auth` = the
+// 2nd retry is rejected by the server (gives up on authentication). Browser only, never in the app.
 const demoSsh = new Set<string>();
 const demoAttaches = new Map<string, number>();
 function demoParam(k: string): string | null { return typeof location === 'undefined' ? null : new URLSearchParams(location.search).get(k); }
-/** Segundos de `?drop=` (0 = apagado; mínimo 2). Siempre 0 dentro de Tauri. */
+/** Seconds of `?drop=` (0 = off; minimum 2). Always 0 inside Tauri. */
 export function demoDrop(): number {
   if (inTauri) return 0;
   const n = Number(demoParam('drop')) || 0;
   return n > 0 ? Math.max(2, Math.min(n, 600)) : 0;
 }
-/** Ajustes de reconexión que usa la demo con `?drop=`: la sesión cuenta como establecida, y los reintentos se ven sin esperar minutos. */
+/** Reconnection settings used by the demo with `?drop=`: the session counts as established, and retries show without waiting minutes. */
 export function demoDropSettings(s: { sshReconnectMaxAttempts: number }): { sshAutoReconnect: true; sshReconnectMinUpSec: number; sshReconnectFirstDelaySec: number; sshReconnectFactor: number; sshReconnectMaxAttempts: number } {
   return {
     sshAutoReconnect: true, sshReconnectMinUpSec: demoDrop() - 1, sshReconnectFirstDelaySec: 5, sshReconnectFactor: 1.2,
@@ -52,7 +52,7 @@ export function demoDropSettings(s: { sshReconnectMaxAttempts: number }): { sshA
   };
 }
 function demoExitNow(id: string, code: number) { for (const cb of demoExit) cb(id, code); }
-/** Un panel SSH de la demo con `?drop=`: conecta, se cae, falla, vuelve (o no). */
+/** A demo SSH pane with `?drop=`: connects, drops, fails, comes back (or not). */
 function demoSshAttach(id: string, dropSec: number): void {
   const n = demoAttaches.get(id) ?? 0;
   demoAttaches.set(id, n + 1);
@@ -77,14 +77,14 @@ function demoSshAttach(id: string, dropSec: number): void {
   ok();
 }
 
-// Demo con salida REAL de Claude Code: `?claude=claude-2.1.322-dark` reproduce esa captura de docs/dev-notes/fixtures_claude/
-// (solo con el servidor de Vite) en los paneles de Claude, a trozos, hasta antes de salir. Sirve para ver el color del markdown.
+// Demo with REAL Claude Code output: `?claude=claude-2.1.322-dark` replays that capture from src/lib/fixtures/claude/
+// (Vite server only) in the Claude panes, in chunks, up to just before exiting. Useful to see the markdown colors.
 const demoClaude = new Set<string>();
 function demoClaudeReplay(id: string, name: string): void {
   if (!/^[a-z0-9.-]+$/.test(name)) return;
-  void fetch(`/docs/dev-notes/fixtures_claude/${name}.bin`).then((r) => r.arrayBuffer()).then((buf) => {
+  void fetch(`/src/lib/fixtures/claude/${name}.bin`).then((r) => r.arrayBuffer()).then((buf) => {
     let text = new TextDecoder().decode(buf);
-    // Hasta el último fotograma antes de «Press Ctrl-C again to exit» (la captura termina con dos Ctrl+C).
+    // Up to the last frame before "Press Ctrl-C again to exit" (the capture ends with two Ctrl+C).
     const end = text.indexOf('Press Ctrl-C');
     if (end > 0) text = text.slice(0, text.lastIndexOf('(B', end));
     const b = enc.encode(text);
@@ -104,14 +104,14 @@ export async function ptyAttach(id: string, onData: (b: Uint8Array) => void): Pr
     demo.set(id, onData);
     if (demoSsh.has(id) && demoDrop() > 0) { demoSshAttach(id, demoDrop()); return null; }
     if (demoClaude.has(id) && demoParam('claude')) { demoClaudeReplay(id, demoParam('claude')!); return null; }
-    // `?slow=3000` en la URL de la demo retrasa la primera salida: sirve para ver el aviso «conectando…» de los paneles SSH.
+    // `?slow=3000` in the demo URL delays the first output: useful to see the "connecting…" notice of SSH panes.
     const slow = Number(new URLSearchParams(location.search).get('slow')) || 0;
-    // La demo también «avisa» de su carpeta (OSC 9;9) para ejercitar el manejador real de xterm (etiqueta de git).
+    // The demo also "reports" its folder (OSC 9;9) to exercise the real xterm handler (git label).
     const dirs = ['C:\\Users\\demo', 'C:\\Dev\\orchestra', 'C:\\Dev\\rebase-fix', 'C:\\Dev\\clean-app'];
     const osc = demoCwd.has(id) ? `\x1b]9;9;${dirs[[...demoCwd.keys()].indexOf(id) % dirs.length]}\x07` : '';
     const first = () => demoOut(id, `\x1b[33mOrchestra · demo mode (no backend)\x1b[0m\r\n$ ${osc}`);
     if (slow > 0) setTimeout(first, Math.min(slow, 60000)); else first();
-    // Panel SSH de la demo: un servidor de desarrollo «arranca» en el remoto (aviso de puerto detectado; ver portdetect.ts).
+    // Demo SSH pane: a dev server "starts" on the remote (detected-port notice; see portdetect.ts).
     if (demoSsh.has(id)) setTimeout(() => demoOut(id, 'npm run dev\r\n\r\n  \x1b[32m\x1b[1mVITE\x1b[22m v5.4.2\x1b[39m  \x1b[2mready in \x1b[0m\x1b[1m312\x1b[22m\x1b[2m\x1b[0m ms\r\n\r\n  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[39m\r\n  \x1b[32m➜\x1b[39m  \x1b[1mNetwork\x1b[22m: \x1b[2muse \x1b[22m\x1b[1m--host\x1b[22m\x1b[2m to expose\x1b[22m\r\n'), Math.max(slow, 0) + 1500);
     return null;
   }
@@ -147,18 +147,18 @@ export async function detectShells(): Promise<ShellProfile[]> {
   return invoke('detect_shells');
 }
 export interface ClaudeThemesResult { dir: string; ok: boolean; written: number; removed: number; error: string | null }
-/** Escribe los temas de Claude en `<cuenta>/themes/orchestra-*.json` de cada cuenta. */
+/** Writes the Claude themes to `<account>/themes/orchestra-*.json` of each account. */
 export async function claudeThemesWrite(dirs: string[], files: ClaudeThemeFile[]): Promise<ClaudeThemesResult[]> {
   if (!inTauri) return dirs.map((dir) => ({ dir, ok: true, written: files.length, removed: 0, error: null }));
   return invoke('claude_themes_write', { dirs, files });
 }
 export interface ClaudeThemeSetResult { dir: string; ok: boolean; action: 'set' | 'kept' | 'manual' | 'restored' | 'none'; error: string | null }
-/** Pone (`on`) o devuelve (`!on`) el tema de Claude en `<cuenta>/settings.json` de cada cuenta (claude_theme_choice.rs). */
+/** Sets (`on`) or restores (`!on`) the Claude theme in `<account>/settings.json` of each account (claude_theme_choice.rs). */
 export async function claudeThemeSet(dirs: string[], on: boolean, theme: string): Promise<ClaudeThemeSetResult[]> {
   if (!inTauri) return dirs.map((dir) => ({ dir, ok: true, action: on ? 'set' : 'none', error: null }));
   return invoke('claude_theme_set', { dirs, on, theme });
 }
-/** Fuentes instaladas en el sistema (DirectWrite). En la demo, unas cuantas para ver los grupos de la lista. */
+/** Fonts installed on the system (DirectWrite). In the demo, a few to show the list groups. */
 export async function listFonts(): Promise<InstalledFont[]> {
   if (!inTauri) return [{ name: 'Consolas', newSinceStart: false }, { name: 'Arial', newSinceStart: false }, { name: 'Fuente Nueva Demo', newSinceStart: true }];
   return invoke('list_fonts');
@@ -176,14 +176,14 @@ export async function saveState(json: string): Promise<void> {
   if (!inTauri) { localStorage.setItem('orchestra-state', json); return; }
   await invoke('save_state', { json });
 }
-/** Carpeta del estado (en el navegador de pruebas no hay: se usa localStorage). */
+/** State folder (the test browser has none: localStorage is used). */
 export async function dataDir(): Promise<string> {
   return inTauri ? invoke<string>('data_dir') : '(browser demo: localStorage)';
 }
 export function openDataDir(): void {
   if (inTauri) void invoke('open_data_dir');
 }
-/** Abre en el Explorador la carpeta de una cuenta (el backend solo acepta carpetas de cuentas guardadas). */
+/** Opens an account's folder in Explorer (the backend only accepts folders of saved accounts). */
 export async function openAccountDir(dir: string): Promise<void> {
   if (inTauri) await invoke('open_account_dir', { dir });
 }
@@ -193,24 +193,24 @@ export function openUrl(url: string): void {
 export function setCloseToTray(enabled: boolean): void {
   if (inTauri) void invoke('set_close_to_tray', { enabled });
 }
-/** Cristal de la ventana (glass.rs). Devuelve el efecto que ha quedado (Mica cae a Acrílico fuera de Windows 11). */
+/** Window glass (glass.rs). Returns the effect actually applied (Mica falls back to Acrylic outside Windows 11). */
 export async function setWindowGlass(glass: boolean, effect: WindowEffect): Promise<WindowEffect> {
-  if (!inTauri) return glass ? effect : 'none'; // demo del navegador: no hay ventana que tocar
+  if (!inTauri) return glass ? effect : 'none'; // browser demo: no window to touch
   try { return await invoke<WindowEffect>('set_window_glass', { glass, effect }); } catch { return 'none'; }
 }
-/** Textos del menú de la bandeja del sistema (los del idioma elegido). */
+/** System tray menu texts (in the chosen language). */
 export function setTrayLabels(show: string, quit: string): void {
   if (inTauri) void invoke('set_tray_labels', { show, quit });
 }
 
-// ---------- bóveda de secretos y claves SSH ----------
-// Solo escritura desde la interfaz: ningún comando devuelve un secreto.
+// ---------- secret vault and SSH keys ----------
+// Write-only from the UI: no command ever returns a secret.
 export interface SshKeyInfo {
   name: string; pubPath: string; privatePath?: string; hasPrivate: boolean;
   keyType: string; bits?: number; fingerprint: string; comment: string;
   publicKey: string; hasSavedPassphrase: boolean;
 }
-/** Modo demo: solo recuerda los NOMBRES de lo "guardado" (nunca el valor). */
+/** Demo mode: only remembers the NAMES of what was "saved" (never the value). */
 const demoSecrets = new Set<string>();
 const demoKeys: SshKeyInfo[] = [
   { name: 'id_ed25519', pubPath: 'C:\\Users\\demo\\.ssh\\id_ed25519.pub', privatePath: 'C:\\Users\\demo\\.ssh\\id_ed25519', hasPrivate: true,
@@ -232,7 +232,7 @@ export async function secretDelete(key: string): Promise<void> {
   if (!inTauri) { demoSecrets.delete(key); return; }
   await invoke('secret_delete', { key });
 }
-/** Copia un secreto guardado a otra entrada sin que pase por la interfaz. */
+/** Copies a saved secret to another entry without it passing through the UI. */
 export async function secretCopy(from: string, to: string): Promise<void> {
   if (!inTauri) { demoSecrets.add(to); return; }
   await invoke('secret_copy', { from, to });
@@ -261,17 +261,17 @@ export async function sshKeyForgetPassphrase(name: string): Promise<void> {
   if (!inTauri) { const k = demoKeys.find((x) => x.name === name); if (k) k.hasSavedPassphrase = false; return; }
   await invoke('ssh_key_forget_passphrase', { name });
 }
-// ---------- huella del servidor (hosts con secreto guardado) ----------
+// ---------- server fingerprint (hosts with a saved secret) ----------
 export interface ScannedKey { keyType: string; algo: string; fingerprint: string; line: string }
 export interface HostKeyProbe {
   status: 'known' | 'unknown' | 'jump' | 'alias';
-  /** Nombre y puerto REALES a los que se conecta (tras resolver ~/.ssh/config). */
+  /** REAL host name and port being connected to (after resolving ~/.ssh/config). */
   host: string; port: number;
-  /** Nombre como lo escribe known_hosts: `host` o `[host]:puerto`. */
+  /** Name as known_hosts writes it: `host` or `[host]:port`. */
   pattern: string;
   keys: ScannedKey[];
 }
-/** Modo demo: nombres «confiados» en esta sesión. Un host que contiene «known» ya es conocido; «down» no responde. */
+/** Demo mode: names "trusted" in this session. A host containing "known" is already known; "down" doesn't answer. */
 const demoTrusted = new Set<string>();
 export async function hostKeyProbe(host: string, port: number | undefined, user: string | undefined, proxyJump: string | undefined): Promise<HostKeyProbe> {
   if (!inTauri) {
@@ -293,22 +293,22 @@ export async function hostKeyProbe(host: string, port: number | undefined, user:
   }
   return invoke<HostKeyProbe>('hostkey_probe', { host, port: port ?? null, user: user ?? null, proxyJump: proxyJump ?? null });
 }
-/** Añade las claves aceptadas por el usuario a ~/.ssh/known_hosts (solo añade, nunca reescribe). */
+/** Adds the keys accepted by the user to ~/.ssh/known_hosts (append only, never rewrites). */
 export async function hostKeyTrust(host: string, port: number, lines: string[]): Promise<void> {
   if (!inTauri) { demoTrusted.add(port === 22 ? host : `[${host}]:${port}`); return; }
   await invoke('hostkey_trust', { host, port, lines });
 }
-/** Segundos sin teclado ni ratón en el sistema (GetLastInputInfo). En modo demo: 0 (siempre «activo»). */
+/** Seconds without keyboard or mouse input on the system (GetLastInputInfo). In demo mode: 0 (always "active"). */
 export async function systemIdleSeconds(): Promise<number> {
   if (!inTauri) return 0;
   return invoke<number>('system_idle_seconds');
 }
-/** Solo desarrollo: valor de `ORCHESTRA_DEV_AUTOCOMPACT` (null = sin variable). */
+/** Development only: value of `ORCHESTRA_DEV_AUTOCOMPACT` (null = no variable). */
 export async function devAutocompactOverride(): Promise<string | null> {
   if (!inTauri) return null;
   return invoke<string | null>('dev_autocompact_override');
 }
-/** Solo desarrollo: línea en `autocompact-dev.log` (el backend no hace nada sin la variable). */
+/** Development only: a line in `autocompact-dev.log` (the backend does nothing without the variable). */
 export function devAutocompactLog(line: string): void {
   if (inTauri) void invoke('dev_autocompact_log', { line }).catch(() => {});
 }
@@ -321,33 +321,33 @@ export async function claudeProfiles(): Promise<ClaudeProfile[]> {
   if (!inTauri) return demoAccounts().filter((a) => a.provider === 'claude').map((a) => ({ dir: a.dir, isDefault: a.isDefault, loggedIn: true, email: a.email, plan: a.plan }));
   return invoke('claude_profiles');
 }
-/** Solo modo demo (navegador): cuentas de Codex, opencode y Antigravity inventadas para ver la barra lateral agrupada por proveedor. En la app real, vacío. */
+/** Demo mode only (browser): made-up Codex, opencode and Antigravity accounts to show the sidebar grouped by provider. Empty in the real app. */
 export function demoProviderAccounts(): { name: string; dir: string; provider: 'codex' | 'opencode' | 'antigravity'; color: string }[] {
   if (inTauri) return [];
   return demoAccounts().flatMap((a) => (a.provider !== 'claude' && a.name && a.color ? [{ name: a.name, dir: a.dir, provider: a.provider, color: a.color }] : []));
 }
-/** Límites de uso (5 h / 7 d) que el envoltorio de statusline guardó para una cuenta. */
+/** Usage limits (5 h / 7 d) that the statusline wrapper saved for an account. */
 export interface QuotaEntry {
   accountId: string; fiveHour?: { used: number; resetsAt: number }; sevenDay?: { used: number; resetsAt: number }; at?: number;
-  /** Límites extra (p. ej. el semanal de un modelo); solo los escribe la consulta opcional a Anthropic. */
+  /** Extra limits (e.g. a model's weekly one); only written by the optional Anthropic query. */
   limits?: { kind: string; percent: number; resetsAt: number; scope?: string; active: boolean }[];
 }
 
-/** Prepara el envoltorio de statusline y devuelve la ruta del `--settings` para `claude` (null si no se pudo).
- *  `skipBypassPrompt`: «Saltar permisos (bypass)» encendido → los ajustes llevan `skipDangerousModePermissionPrompt`. */
+/** Prepares the statusline wrapper and returns the `--settings` path for `claude` (null if it couldn't).
+ *  `skipBypassPrompt`: "Skip permissions (bypass)" on → the settings carry `skipDangerousModePermissionPrompt`. */
 export async function quotaPrepare(skipBypassPrompt = false): Promise<string | null> {
   if (!inTauri) return 'C:\\Users\\demo\\AppData\\Roaming\\dev.orchestra.app\\bin\\orchestra-settings.json';
   try { return (await invoke<{ settingsPath: string }>('quota_prepare', { skipBypassPrompt })).settingsPath; } catch { return null; }
 }
 
-/** Marca la carpeta `cwd` (vacía = la de Orchestra) como de confianza en el .claude.json de la cuenta (`configDir` = CLAUDE_CONFIG_DIR;
- *  sin él, ~\.claude.json). Resuelve 'already' | 'written'; lanza si no se pudo (archivo ausente, roto o bloqueado). */
+/** Marks folder `cwd` (empty = Orchestra's) as trusted in the account's .claude.json (`configDir` = CLAUDE_CONFIG_DIR;
+ *  without it, ~\.claude.json). Resolves 'already' | 'written'; throws if it couldn't (file missing, broken or locked). */
 export async function claudeTrustFolder(configDir: string | undefined, cwd: string | undefined): Promise<string> {
   if (!inTauri) return 'already';
   return invoke<string>('claude_trust_folder', { configDir: configDir ?? null, cwd: cwd ?? null });
 }
 
-/** Última cuota conocida de cada cuenta. En modo demo se inventa para las cuentas dadas (por carpeta). */
+/** Last known quota of each account. In demo mode it is made up for the given accounts (by folder). */
 export async function quotaRead(accts: { id: string; dir: string }[] = []): Promise<QuotaEntry[]> {
   if (inTauri) return invoke<QuotaEntry[]>('quota_read');
   const now = Math.floor(Date.now() / 1000);
@@ -365,10 +365,10 @@ export async function quotaRead(accts: { id: string; dir: string }[] = []): Prom
 }
 
 /**
- * Consulta opcional de uso a Anthropic (ver docs/SECURITY.md). El backend lee el token de la carpeta de cada cuenta;
- * aquí solo viajan el id y la carpeta, y vuelven estados y porcentajes (nunca el token). Quien llama debe haberlo
- * pedido el usuario (ajuste `usageQuery`, el botón «Probar ahora» o el de refrescar).
- * `force` = a mano (el backend baja su suelo de 60 s a 10 s); `renew` = si el token caducó, pedir a Claude Code que lo renueve.
+ * Optional usage query to Anthropic (see docs/SECURITY.md). The backend reads the token from each account's folder;
+ * only the id and folder travel from here, and states and percentages come back (never the token). The caller must have
+ * been asked by the user (`usageQuery` setting, the "Test now" button or the refresh one).
+ * `force` = manual (the backend lowers its 60 s floor to 10 s); `renew` = if the token expired, ask Claude Code to renew it.
  */
 export async function usageFetch(accts: { id: string; dir: string }[], intervalMin: number, opts: { force?: boolean; renew?: boolean } = {}): Promise<UsageResult[]> {
   if (inTauri) return invoke<UsageResult[]>('usage_fetch', { accounts: accts, intervalMin, force: !!opts.force, renew: !!opts.renew });
@@ -377,15 +377,15 @@ export async function usageFetch(accts: { id: string; dir: string }[], intervalM
 }
 
 /**
- * Latencia de los paneles SSH: tiempo de conexión TCP (se abre y se cierra, no se envía nada). Solo se llama con las direcciones
- * de los paneles SSH del propio usuario. `error` es genérico: 'timeout' | 'unreachable' | 'invalid'.
+ * Latency of SSH panes: TCP connect time (opened and closed, nothing is sent). Only called with the addresses
+ * of the user's own SSH panes. `error` is generic: 'timeout' | 'unreachable' | 'invalid'.
  */
 export interface PingResult { id: string; ms: number | null; error: 'timeout' | 'unreachable' | 'invalid' | null }
-/** Cuántas llamadas se han hecho (solo la demo la usa, para comprobar la cadencia del sondeo). */
+/** How many calls have been made (only the demo uses it, to check the polling cadence). */
 export const demoPingCalls = { n: 0 };
 export async function netPing(targets: { id: string; host: string; port: number }[], timeoutSec: number): Promise<PingResult[]> {
   if (inTauri) return invoke<PingResult[]>('net_ping', { targets, timeoutMs: Math.round(timeoutSec * 1000) });
-  // Demo: 20–60 ms con un poco de ruido. `?lat=250` fija el centro (para ver los colores); `?latfail=1` hace que falle siempre.
+  // Demo: 20–60 ms with a bit of noise. `?lat=250` sets the center (to see the colors); `?latfail=1` makes it always fail.
   demoPingCalls.n++;
   const q = new URLSearchParams(location.search);
   const centre = Number(q.get('lat')) || 40;
@@ -396,54 +396,54 @@ export async function netPing(targets: { id: string; host: string; port: number 
 }
 
 if (!inTauri && typeof window !== 'undefined') {
-  // Solo demo: simula que se caen todas las conexiones (código 255), para ver la reconexión automática sin red.
+  // Demo only: simulates every connection dropping (code 255), to see automatic reconnection without a network.
   (window as unknown as Record<string, unknown>).__orchestraDemoDrop = (code = 255) => { for (const id of [...demo.keys()]) for (const cb of demoExit) cb(id, code); };
   (window as unknown as Record<string, unknown>).__orchestraDemoPingCalls = () => demoPingCalls.n;
 }
 
-/** Parpadeo del botón de la barra de tareas hasta que la ventana pase delante. Nunca lanza; en la demo no hace nada. */
+/** Flashes the taskbar button until the window comes to the front. Never throws; does nothing in the demo. */
 export async function requestAttention(): Promise<void> {
   if (!inTauri) return;
   try {
     const { getCurrentWindow, UserAttentionType } = await import('@tauri-apps/api/window');
     await getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
-  } catch { /* sin permiso o sin ventana: no pasa nada */ }
+  } catch { /* no permission or no window: nothing happens */ }
 }
 
-/** Notificación del sistema (Windows: notificación del centro de actividades, plugin notification). Nunca lanza. */
+/** System notification (Windows: action center notification, notification plugin). Never throws. */
 export async function notify(title: string, body: string): Promise<void> {
   if (!inTauri) { (globalThis as Record<string, unknown>).__orchestraLastNotify = { title, body }; return; }
-  try { await invoke('plugin:notification|notify', { options: { title, body } }); } catch { /* sin plugin o sin permiso */ }
+  try { await invoke('plugin:notification|notify', { options: { title, body } }); } catch { /* no plugin or no permission */ }
 }
 
 export async function prepareClaudeDir(dir: string): Promise<void> {
   if (inTauri) await invoke('prepare_claude_dir', { dir });
 }
 
-/** Qué se sabe de las instalaciones de Codex, opencode y Antigravity (solo existencia de carpetas y del programa; no se lee nada dentro). */
+/** What is known about the Codex, opencode and Antigravity installs (only whether folders and the program exist; nothing inside is read). */
 export interface ProviderDetect {
   codexInstalled: boolean; codexDir?: string;
   opencodeInstalled: boolean; opencodeDir?: string;
-  /** `antigravityExe`: ruta absoluta de agy.exe (PATH o %LOCALAPPDATA%gyin); `antigravityDir`: ~/.gemini si tiene antigravity-cli. */
+  /** `antigravityExe`: absolute path of agy.exe (PATH or %LOCALAPPDATA%\agy\bin); `antigravityDir`: ~/.gemini if it has antigravity-cli. */
   antigravityInstalled: boolean; antigravityExe?: string; antigravityDir?: string;
 }
 export async function providerDetect(): Promise<ProviderDetect> {
   if (!inTauri) return { codexInstalled: !demoQuery()?.has('mcpnone'), codexDir: DEMO_CODEX_DEFAULT, opencodeInstalled: true, opencodeDir: 'C:/Users/demo/.local/share/opencode', antigravityInstalled: true, antigravityDir: 'C:/Users/demo/.gemini' };
   return invoke<ProviderDetect>('provider_detect');
 }
-/** Crea la carpeta de una cuenta de Codex, opencode o Antigravity (solo dentro de tu carpeta de usuario y con el prefijo esperado).
- *  Codex: si la carpeta es nueva, escribe en SU config.toml la línea cli_auth_credentials_store = "file". */
+/** Creates the folder of a Codex, opencode or Antigravity account (only inside your user folder and with the expected prefix).
+ *  Codex: if the folder is new, writes the line cli_auth_credentials_store = "file" into ITS config.toml. */
 export interface ProviderPrepared { created: boolean; wroteConfig: boolean }
 export async function providerPrepare(provider: 'codex' | 'opencode' | 'antigravity', dir: string): Promise<ProviderPrepared> {
   if (!inTauri) return { created: true, wroteConfig: provider === 'codex' };
   return invoke<ProviderPrepared>('provider_prepare', { provider, dir });
 }
-/** Estado de la sesión de una cuenta, sin leer secretos: "codex login status" / "opencode auth list" / "agy usage --json" con el
- *  entorno de esa cuenta. El backend devuelve solo el veredicto (nunca la salida del comando) y, de Antigravity, las barras de cuota. */
+/** Session state of an account, without reading secrets: "codex login status" / "opencode auth list" / "agy usage --json" with
+ *  that account's environment. The backend returns only the verdict (never the command output) and, for Antigravity, the quota bars. */
 export type ProviderLoginStatus = 'signedIn' | 'notSignedIn' | 'unknown';
 export interface ProviderStatus {
-  status: ProviderLoginStatus; /** chatgpt | apikey | other (Codex) */ method?: string; /** nº de integraciones (opencode) */ count?: number;
-  /** Antigravity: grupo, ventana, fracción restante y reinicio (segundos epoch; 0 = sin ventana). */
+  status: ProviderLoginStatus; /** chatgpt | apikey | other (Codex) */ method?: string; /** number of integrations (opencode) */ count?: number;
+  /** Antigravity: group, window, remaining fraction and reset (epoch seconds; 0 = no window). */
   buckets?: { group: string; window: '5h' | 'weekly'; remaining: number; resetsAt: number }[];
 }
 export async function providerStatus(provider: 'codex' | 'opencode' | 'antigravity', dir: string, isDefault: boolean): Promise<ProviderStatus> {
@@ -460,34 +460,34 @@ export async function providerStatus(provider: 'codex' | 'opencode' | 'antigravi
   return invoke<ProviderStatus>('provider_status', { provider, dir, isDefault });
 }
 
-// ---------- gestor de MCP por cuenta (mcp_manager.rs: lectura; mcp_manager/write.rs: escritura) ----------
-/** Un MCP configurado en una cuenta. Los valores de env/cabeceras nunca llegan aquí: solo sus nombres (se pintan como `•••`). */
+// ---------- per-account MCP manager (mcp_manager.rs: read; mcp_manager/write.rs: write) ----------
+/** An MCP configured in an account. env/header values never reach here: only their names (drawn as `•••`). */
 export interface McpDef {
   name: string;
   transport: 'stdio' | 'http' | 'sse';
   command: string | null;
-  /** Argumentos con los que parecen claves ya cambiados por `•••`. */
+  /** Arguments that look like keys, already replaced with `•••`. */
   args: string[];
-  /** URL con los valores de la query y la contraseña cambiados por `•••`. */
+  /** URL with the query values and the password replaced with `•••`. */
   url: string | null;
   cwd: string | null;
   envKeys: string[];
   headerKeys: string[];
-  /** Variables que la herramienta toma de su entorno (Codex `env_vars`, `bearer_token_env_var`). */
+  /** Variables the tool takes from its environment (Codex `env_vars`, `bearer_token_env_var`). */
   envPassthrough: string[];
-  /** `null`: la herramienta no dice nada (en `.mcp.json`: Claude aún no ha preguntado si se aprueba). */
+  /** `null`: the tool says nothing (in `.mcp.json`: Claude hasn't asked yet whether to approve it). */
   enabled: boolean | null;
-  /** `plugin` y `claudeai` = gestionados fuera de la config de la cuenta (solo se muestran). */
+  /** `plugin` and `claudeai` = managed outside the account config (shown only). */
   scope: 'user' | 'local' | 'project' | 'global' | 'plugin' | 'claudeai';
   projectPath: string | null;
   rawKind: string;
-  /** Codex: `auth_status` de `codex mcp list`. */
+  /** Codex: `auth_status` from `codex mcp list`. */
   authStatus: string | null;
-  /** Proyectos en los que Claude lo tiene apagado (`disabledMcpServers`) aunque esté definido arriba. */
+  /** Projects where Claude has it turned off (`disabledMcpServers`) even though it is defined above. */
   disabledIn: string[];
   /** `plugin:<id>` | `claude.ai` | null. */
   managedBy: string | null;
-  /** Misma huella = misma definición (válida mientras Orchestra sigue abierto). */
+  /** Same fingerprint = same definition (valid while Orchestra stays open). */
   fingerprint: string;
 }
 export interface McpAccount {
@@ -499,21 +499,21 @@ export interface McpAccount {
   label: string | null;
   source: string;
   servers: McpDef[];
-  /** Fallo de esta cuenta; las demás se listan igual. */
+  /** This account's failure; the others are listed anyway. */
   error: string | null;
 }
 export type McpProbeResult =
-  /** `toolsBytes`: JSON compacto de las definiciones de `tools/list`; `tokensEst` ≈ toolsBytes / 4 (lo que cuestan en cada sesión). */
+  /** `toolsBytes`: compact JSON of the `tools/list` definitions; `tokensEst` ≈ toolsBytes / 4 (what they cost in every session). */
   | { status: 'ok'; tools: number; serverName: string | null; version: string | null; toolsBytes: number; tokensEst: number }
   | { status: 'needsAuth' }
   | { status: 'failed'; msg: string }
   | { status: 'timeout' };
-/** `projects`: carpetas de los paneles abiertos (para leer su `.mcp.json`). */
+/** `projects`: folders of the open panes (to read their `.mcp.json`). */
 export async function mcpmList(projects: string[] = []): Promise<McpAccount[]> {
   if (!inTauri) return demoMcpAccounts();
   return invoke<McpAccount[]>('mcpm_list', { projects });
 }
-/** Firma barata (mtime + tamaño) de los ficheros que lee `mcpmList`: si cambia, toca volver a listar. */
+/** Cheap signature (mtime + size) of the files `mcpmList` reads: if it changes, it's time to list again. */
 export async function mcpmStamp(projects: string[] = []): Promise<string> {
   if (!inTauri) return 'demo';
   return invoke<string>('mcpm_stamp', { projects });
@@ -523,9 +523,9 @@ export async function mcpmProbe(accountId: string, scope: McpDef['scope'], name:
   return invoke<McpProbeResult>('mcpm_probe', { accountId, scope, name, projectPath: projectPath ?? null });
 }
 
-// --- F2: escribir (mcp_manager/write.rs). Nada se ejecuta sin `mcpmApply`, que la interfaz solo llama tras la vista previa. ---
+// --- F2: writing (mcp_manager/write.rs). Nothing runs without `mcpmApply`, which the UI only calls after the preview. ---
 export interface McpKvInput { key: string; value: string }
-/** Definición del formulario. Los valores van a Rust una vez (para escribirlos); nunca vuelven. */
+/** Form definition. Values go to Rust once (to write them); they never come back. */
 export interface McpDefInput {
   name: string;
   transport: 'stdio' | 'http' | 'sse';
@@ -535,31 +535,31 @@ export interface McpDefInput {
   env: McpKvInput[];
   headers: McpKvInput[];
   bearerEnvVar: string | null;
-  /** Claude: `user` (toda la cuenta), `local` (solo tú, en `projectPath`) o `project` (`.mcp.json` de `projectPath`).
-   *  Codex y opencode solo tienen ámbito global: con otro, la vista previa lo dice y ese paso no se aplica. */
+  /** Claude: `user` (whole account), `local` (only you, in `projectPath`) or `project` (`.mcp.json` of `projectPath`).
+   *  Codex and opencode only have a global scope: with another one, the preview says so and that step isn't applied. */
   scope?: 'user' | 'local' | 'project';
   projectPath?: string | null;
 }
 export interface McpSourceRef { accountId: string; scope: McpDef['scope']; name: string; projectPath: string | null }
 export type McpChange =
   | { kind: 'add'; def: McpDefInput; targets: string[]; replace: boolean }
-  /** «Aplicar a…» (replace false) e «Igualar a esta» (true): Rust lee la definición (con sus valores) de la cuenta origen. */
+  /** "Apply to…" (replace false) and "Match this one" (true): Rust reads the definition (with its values) from the source account. */
   | { kind: 'copy'; from: McpSourceRef; targets: string[]; replace: boolean; includeLocal?: boolean }
-  /** `includeLocal`: Claude, también las copias del ámbito local de cada proyecto (`claude mcp remove --scope local` en esa carpeta). */
+  /** `includeLocal`: for Claude, also the local-scope copies of each project (`claude mcp remove --scope local` in that folder). */
   | { kind: 'remove'; name: string; targets: string[]; includeLocal?: boolean }
-  /** Aprobar un MCP de `.mcp.json` (Claude): `enabledMcpjsonServers` de `<proyecto>\.claude\settings.local.json`. */
+  /** Approve an MCP from `.mcp.json` (Claude): `enabledMcpjsonServers` of `<project>\.claude\settings.local.json`. */
   | { kind: 'approve'; accountId: string; name: string; projectPath: string }
-  /** Encender / apagar: Claude `projects[carpeta].disabledMcpServers` de `.claude.json`; opencode `enabled`. */
+  /** Turn on / off: Claude `projects[folder].disabledMcpServers` of `.claude.json`; opencode `enabled`. */
   | { kind: 'setEnabled'; accountId: string; name: string; scope: McpDef['scope']; projectPath: string | null; on: boolean };
 export interface McpPlanStep {
   accountId: string;
   provider: McpAccount['provider'];
   action: 'add' | 'replace' | 'remove' | 'skip' | 'state';
-  /** Fichero que la herramienta va a modificar (se copia antes). */
+  /** File the tool is going to modify (backed up first). */
   file: string;
-  /** Comando exacto por cuenta (secretos como •••) o cambio de fichero (opencode). */
+  /** Exact command per account (secrets as •••) or file change (opencode). */
   lines: string[];
-  /** No se puede hacer en esta cuenta (y por qué); no se aplica nada de este paso. */
+  /** Can't be done in this account (and why); nothing from this step is applied. */
   blocked: string | null;
   note: string | null;
 }
@@ -584,7 +584,7 @@ export async function mcpmUndo(): Promise<McpUndoInfo> {
     const u = demoUndo;
     if (!u) throw new Error('Nothing to undo');
     demoUndo = null;
-    // Como la copia de Rust: vuelve al estado de antes del cambio.
+    // Like Rust's backup: goes back to the state before the change.
     if (demoUndoSnap) {
       demoEdits.clear();
       for (const [k, m] of demoUndoSnap.edits) demoEdits.set(k, new Map(m));
@@ -599,16 +599,16 @@ export async function mcpmUndo(): Promise<McpUndoInfo> {
   return invoke<McpUndoInfo>('mcpm_undo');
 }
 
-// Demo de la escritura: imita lo que devuelve Rust (mismas formas de comando), sin tocar nada.
+// Write demo: mimics what Rust returns (same command shapes), without touching anything.
 let demoUndo: McpUndoInfo | null = null;
-/** Cambios aplicados en modo demo (para que el listado posterior los refleje): cuenta → nombre → añadido (def) o quitado (null). */
+/** Changes applied in demo mode (so the next listing reflects them): account → name → added (def) or removed (null). */
 const demoEdits = new Map<string, Map<string, McpDef | null>>();
-/** Copias del ámbito local quitadas en la demo (`includeLocal`): `cuenta|nombre|carpeta`. */
+/** Local-scope copies removed in the demo (`includeLocal`): `account|name|folder`. */
 const demoLocalGone = new Set<string>();
 let demoUndoSnap: { edits: [string, Map<string, McpDef | null>][]; gone: string[]; state: [string, boolean][] } | null = null;
 const demoLocalKey = (accountId: string, name: string, path: string | null) => `${accountId}|${name}|${(path ?? '').replace(/\\/g, '/')}`;
 const demoWin = (p: string) => p.replace(/\//g, '\\');
-/** «Abrir fichero»: el fichero de configuración de esa cuenta en el Explorador. */
+/** "Open file": that account's config file in Explorer. */
 export async function mcpmReveal(accountId: string): Promise<void> {
   if (inTauri) await invoke('mcpm_reveal', { accountId });
 }
@@ -616,10 +616,10 @@ function demoQuote(a: string): string {
   return /^[A-Za-z0-9_./:=\\@,+%•-]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`;
 }
 const changeName = (c: McpChange) => (c.kind === 'add' ? c.def.name : c.kind === 'copy' ? c.from.name : c.name);
-/** Estado encendido/aprobado puesto en la demo: `cuenta|nombre|ámbito|carpeta` → enabled. */
+/** On/approved state set in the demo: `account|name|scope|folder` → enabled. */
 const demoState = new Map<string, boolean>();
 const demoStateKey = (accountId: string, name: string, scope: string, path: string | null) => `${accountId}|${name}|${scope}|${(path ?? '').replace(/\\/g, '/')}`;
-/** Demo de Aprobar / Encender / Apagar: las mismas líneas que Rust (ruta de claves = valor). */
+/** Approve / Turn on / Turn off demo: the same lines as Rust (key path = value). */
 function demoStatePlan(change: Extract<McpChange, { kind: 'approve' | 'setEnabled' }>): McpPlanStep[] {
   const a = demoMcpAccounts().find((x) => x.id === change.accountId);
   if (!a) throw new Error('Unknown account');
@@ -638,7 +638,7 @@ function demoMcpPlan(change: McpChange): McpPlanStep[] {
   if (change.kind === 'approve' || change.kind === 'setEnabled') return demoStatePlan(change);
   const accs = demoMcpAccounts();
   const name = changeName(change);
-  // Copiar / igualar: la definición de la cuenta origen (como hace Rust), no una inventada.
+  // Copy / match: the source account's definition (as Rust does), not a made-up one.
   const src = change.kind === 'copy' ? accs.find((a) => a.id === change.from.accountId)?.servers.find((d) => d.name === name && d.scope === change.from.scope && (d.projectPath ?? null) === (change.from.projectPath ?? null)) : undefined;
   const def: McpDefInput = change.kind === 'add' ? change.def
     : { name, transport: src?.transport ?? 'stdio', command: src?.command ?? 'npx', args: src?.args ?? [], url: src?.url ?? null, env: (src?.envKeys ?? []).map((key) => ({ key, value: 'x' })), headers: (src?.headerKeys ?? []).map((key) => ({ key, value: 'x' })), bearerEnvVar: null };
@@ -715,7 +715,7 @@ async function demoMcpApply(change: McpChange): Promise<McpApplyResult> {
   const steps = plan.map((s): McpStepResult => {
     if (s.blocked) return { accountId: s.accountId, status: 'skipped', msg: s.blocked, verified: null };
     if (s.action === 'skip') return { accountId: s.accountId, status: 'skipped', msg: s.note ?? '', verified: null };
-    // Capturas: un fallo de escritura en Codex para ver el resultado parcial.
+    // Screenshots: a write failure in Codex to show the partial result.
     if (s.provider === 'codex' && name === 'brave-search') return { accountId: s.accountId, status: 'failed', msg: 'Error: failed to write C:\\Users\\demo\\.codex-work\\config.toml: Access is denied. (os error 5)', verified: null }; // i18n-ignore: demo data
     const msg = s.provider === 'claude' ? (s.action === 'remove' ? `Removed MCP server ${name} from user config` : `Added stdio MCP server ${name} to user config`)
       : s.provider === 'codex' ? (s.action === 'remove' ? `Removed global MCP server '${name}'.` : `Added global MCP server '${name}'.`) : 'written';
@@ -767,18 +767,18 @@ export interface AgentInfo {
   lastRequestAt?: number; cacheTtl: number;
   tokens: Tokens; subTokens: Tokens;
   todos: AgentTodo[]; subagents: AgentSub[];
-  /** Modelo de la última respuesta, último pedido del usuario (recortado), inicio de la sesión (epoch s) y herramienta que espera permiso. */
+  /** Model of the last answer, last user prompt (trimmed), session start (epoch s) and the tool waiting for permission. */
   model?: string; lastPrompt?: string; startedAt?: number; waitingFor?: string;
 }
 
-/** ¿Existe la transcripción `<id>.jsonl` de esa sesión bajo `<dir>/projects`? (`dir` = carpeta de una cuenta guardada, `id` = UUID.) Solo mira que exista. */
+/** Does the transcript `<id>.jsonl` of that session exist under `<dir>/projects`? (`dir` = folder of a saved account, `id` = UUID.) Only checks that it exists. */
 export async function claudeSessionExists(dir: string, id: string): Promise<boolean> {
-  if (!inTauri) return true; // modo demo: no hay disco que mirar
+  if (!inTauri) return true; // demo mode: no disk to look at
   return invoke<boolean>('claude_session_exists', { dir, id });
 }
 export async function agentScan(ids: string[], dirs: string[]): Promise<AgentInfo[]> {
   if (inTauri) return invoke('agent_scan', { ids, dirs });
-  // Modo demo: datos de ejemplo para los dos primeros paneles. `?agents=N` = los N primeros; `?waiting=0,2` = cuáles esperan.
+  // Demo mode: sample data for the first two panes. `?agents=N` = the first N; `?waiting=0,2` = which ones are waiting.
   const now = Math.floor(Date.now() / 1000);
   const nAgents = Math.max(1, Math.min(8, Number(demoParam('agents')) || 2));
   const waitIdx = new Set((demoParam('waiting') ?? '1').split(',').filter((x) => x.trim() !== '').map(Number));
@@ -806,20 +806,20 @@ export async function agentScan(ids: string[], dirs: string[]): Promise<AgentInf
   }));
 }
 
-/** Un evento ya reducido del transcript de un subagente (el backend nunca manda las líneas JSON en bruto). */
+/** An already-reduced event from a subagent's transcript (the backend never sends the raw JSON lines). */
 export interface SubEvent {
   kind: 'prompt' | 'text' | 'tool' | 'result'; text: string;
   tool?: string | null; summary?: string | null; ts?: string | null; id?: string | null; error: boolean;
 }
 export interface SubChunk { events: SubEvent[]; nextOffset: number; done: boolean }
 
-/** Eventos nuevos del transcript de un subagente (solo lectura). `afterOffset` null = carga inicial (el final). Solo ids: la ruta la deriva el backend. */
+/** New events from a subagent's transcript (read-only). `afterOffset` null = initial load (the end). Ids only: the backend derives the path. */
 export async function agentTranscript(paneId: string, subagentId: string, afterOffset: number | null): Promise<SubChunk> {
   if (inTauri) return invoke<SubChunk>('agent_transcript', { paneId, subagentId, afterOffset });
   return demoTranscript(subagentId, afterOffset);
 }
 
-// Modo demo: un transcript falso que va creciendo (cada llamada añade un evento mientras «corre»).
+// Demo mode: a fake transcript that keeps growing (each call adds an event while it "runs").
 const DEMO_SUB: SubEvent[] = [ // i18n-ignore: demo data, only outside Tauri (dev browser)
   { kind: 'prompt', text: 'Build the login form: email + password, validate on blur, show inline errors. Do not touch the API client.', error: false }, // i18n-ignore: demo data
   { kind: 'text', text: 'I will start by looking at how existing forms are structured.', error: false }, // i18n-ignore: demo data
@@ -845,22 +845,22 @@ function demoTranscript(sub: string, after: number | null): SubChunk {
   return { events: DEMO_SUB.slice(from, total), nextOffset: total, done: !running || total >= DEMO_SUB.length };
 }
 
-// ---------- MCP (servidor local para agentes) ----------
+// ---------- MCP (local server for agents) ----------
 
 export interface McpInfo {
   enabled: boolean; running: boolean; port: number | null; url: string | null;
   error: string | null; configPath: string;
-  /** Aviso no fatal (p. ej. no se pudo restringir el acceso a los archivos del token). */
+  /** Non-fatal warning (e.g. access to the token files couldn't be restricted). */
   warning?: string | null;
 }
 export interface McpAuditEntry {
   ts: string; tool: string; target: string | null; host: string | null;
   outcome: 'allowed' | 'denied'; bytes: number; reason: string | null;
-  /** Solo run_command. */
+  /** run_command only. */
   mode?: string; decision?: 'auto' | 'approved' | 'denied' | 'expired'; command?: string;
   exit_code?: number; duration_ms?: number; output_head?: string;
 }
-/** Un agente pide ejecutar `command` en un host con acceso `ask`: la interfaz debe contestar con `mcpApprovalAnswer`. */
+/** An agent asks to run `command` on a host with `ask` access: the UI must answer with `mcpApprovalAnswer`. */
 export interface McpApprovalReq {
   id: string; host: string; address: string; command: string; timeoutSecs: number; expiresInSecs: number;
 }
@@ -884,7 +884,7 @@ export async function mcpSync(snapshot: unknown): Promise<void> {
 export async function mcpApprovalAnswer(id: string, approve: boolean): Promise<boolean> {
   return inTauri ? invoke<boolean>('mcp_approval_answer', { id, approve }) : false;
 }
-/** Peticiones de aprobación (`mcp-approval`) y su caducidad (`mcp-approval-end`). Sin Tauri no hay ninguna. */
+/** Approval requests (`mcp-approval`) and their expiry (`mcp-approval-end`). Without Tauri there are none. */
 export async function onMcpApproval(onReq: (r: McpApprovalReq) => void, onEnd: (id: string) => void): Promise<UnlistenFn> {
   if (!inTauri) return () => {};
   const a = await listen<McpApprovalReq>('mcp-approval', (e) => onReq(e.payload));
@@ -895,8 +895,8 @@ export async function mcpAudit(limit: number): Promise<McpAuditEntry[]> {
   return inTauri ? invoke<McpAuditEntry[]>('mcp_audit', { limit }) : [];
 }
 
-// ---------- barra de estado: métricas del equipo (ver metrics.rs y statusbar.ts) ----------
-/** Una muestra de métricas locales. La primera devuelve `ready: false` (sin tasas todavía). En modo demo son inventadas. */
+// ---------- status bar: machine metrics (see metrics.rs and statusbar.ts) ----------
+/** A sample of local metrics. The first one returns `ready: false` (no rates yet). Made up in demo mode. */
 export async function metricsSample(): Promise<import('./statusbar.ts').Metrics> {
   if (inTauri) return invoke('metrics_sample');
   const t = Date.now() / 1000;
@@ -909,34 +909,34 @@ export async function metricsSample(): Promise<import('./statusbar.ts').Metrics>
     uptime: 3 * 86400 + 5 * 3600 + Math.floor(t % 3600), hostname: 'demo-host',
   };
 }
-/** Suelta el muestreador del lado Rust (al apagar la barra); también para y vacía el histórico. */
+/** Releases the sampler on the Rust side (when the bar is turned off); also stops and clears the history. */
 export function metricsReset(): void { if (inTauri) void invoke('metrics_reset'); }
-/** Última hora de métricas locales (un punto cada ~5 s). En modo demo: 42 min inventados, con un hueco. */
+/** Last hour of local metrics (one point every ~5 s). In demo mode: 42 made-up minutes, with a gap. */
 export async function metricsHistory(): Promise<HistPoint[]> {
   if (inTauri) return invoke('metrics_history');
   return demoHistory(Date.now() / 1000, 42, { seed: 1, ramGB: 32 });
 }
 
-// ---------- métricas del servidor por SSH (ver remote_metrics.rs y remotemetrics.ts) ----------
-/** Un panel SSH vivo más de este destino: crea (o reutiliza) el monitor. Devuelve su clave. */
+// ---------- server metrics over SSH (see remote_metrics.rs and remotemetrics.ts) ----------
+/** One more live SSH pane for this destination: creates (or reuses) the monitor. Returns its key. */
 export async function rmetricsStart(req: import('./remotemetrics.ts').RmReq): Promise<string> {
   if (inTauri) return invoke<string>('rmetrics_start', { req });
   return `${req.user ?? ''}@${req.host}:${req.port}|${req.jump ?? ''}`;
 }
-/** Un panel menos; con 0 el monitor se para ~10 s después. */
+/** One pane fewer; at 0 the monitor stops ~10 s later. */
 export function rmetricsStop(key: string): void { if (inTauri) void invoke('rmetrics_stop', { key }); }
-/** Ventana oculta/visible: oculta más de 60 s suelta el enlace. */
+/** Window hidden/visible: hidden for more than 60 s releases the link. */
 export function rmetricsHidden(hidden: boolean): void { if (inTauri) void invoke('rmetrics_hidden', { hidden }); }
-/** Última hora del servidor de este monitor (vacío si no existe). En modo demo: una hora inventada, sin swap. */
+/** Last hour of this monitor's server (empty if it doesn't exist). In demo mode: a made-up hour, no swap. */
 export async function rmetricsHistory(key: string): Promise<HistPoint[]> {
   if (inTauri) return invoke('rmetrics_history', { key });
   if (key.includes('@bad.')) return [];
   return demoHistory(Date.now() / 1000, 60, { seed: 4, swap: false, ramGB: 16 });
 }
-/** Última muestra del monitor. En modo demo es inventada (un servidor Linux de 8 núcleos). */
+/** Last sample of the monitor. Made up in demo mode (an 8-core Linux server). */
 export async function rmetricsSample(key: string): Promise<import('./statusbar.ts').RemoteSnap> {
   if (inTauri) return invoke('rmetrics_sample', { key });
-  if (key.includes('@bad.')) return { state: 'unavailable', kind: 'hostkey', reason: 'host key not trusted yet: connect with a normal pane first' }; // demo: un host que falla
+  if (key.includes('@bad.')) return { state: 'unavailable', kind: 'hostkey', reason: 'host key not trusted yet: connect with a normal pane first' }; // demo: a failing host
   const t = Date.now() / 1000;
   const GB = 1024 ** 3;
   return {
@@ -977,23 +977,23 @@ export async function gitAvailable(): Promise<boolean> {
   try { return await invoke<boolean>('git_available'); } catch { return false; }
 }
 
-// ---------- pegar y soltar imágenes en los terminales (ver clipimg.rs e imagepaste.ts) ----------
+// ---------- pasting and dropping images into terminals (see clipimg.rs and imagepaste.ts) ----------
 export interface ImgInfo { width: number; height: number }
 export interface SavedImage extends ImgInfo { path: string; bytes: number }
 
-/** Tamaño de la imagen del portapapeles, o null si no hay. */
+/** Size of the clipboard image, or null if there is none. */
 export async function clipboardImageInfo(): Promise<ImgInfo | null> {
   if (!inTauri) return null;
   return invoke<ImgInfo | null>('clipboard_image_info');
 }
-/** Guarda la imagen del portapapeles en PNG en la caché; null si no hay imagen. Error «too-large:<bytes>» si pasa del tope. */
+/** Saves the clipboard image as PNG in the cache; null if there's no image. Error "too-large:<bytes>" if it exceeds the cap. */
 export async function clipboardImageToFile(): Promise<SavedImage | null> {
   if (!inTauri) return null;
   return invoke<SavedImage | null>('clipboard_image_to_file');
 }
 /**
- * Copia texto al portapapeles: por Rust (arboard, clipimg.rs) y, si eso falla, por `navigator.clipboard`.
- * Lanza el error de Rust si fallan los dos: quien llama tiene que avisar, nunca tragárselo.
+ * Copies text to the clipboard: through Rust (arboard, clipimg.rs) and, if that fails, through `navigator.clipboard`.
+ * Throws Rust's error if both fail: the caller must report it, never swallow it.
  */
 export async function copyText(text: string): Promise<void> {
   if (!inTauri) return navigator.clipboard.writeText(text);
@@ -1003,25 +1003,25 @@ export async function copyText(text: string): Promise<void> {
     try { await navigator.clipboard.writeText(text); } catch { throw e; }
   }
 }
-/** Sube un archivo de imagen local a ~/.cache/orchestra-paste/ del host y devuelve la ruta remota. */
+/** Uploads a local image file to the host's ~/.cache/orchestra-paste/ and returns the remote path. */
 export async function sshUploadImage(dest: import('./imagepaste.ts').UploadDest, path: string): Promise<string> {
   if (!inTauri) throw new Error('not available in the browser');
   return invoke<string>('ssh_upload_image', { dest, path });
 }
-/** Archivos soltados en un panel desde el Explorador (rutas reales que da WebView2; ver terminals.ts). */
+/** Files dropped on a pane from Explorer (real paths given by WebView2; see terminals.ts). */
 export async function onFileDrop(cb: (pane: string, paths: string[]) => void): Promise<UnlistenFn> {
   if (!inTauri) return () => {};
   return listen<{ pane: string; paths: string[] }>('orchestra-file-drop', (e) => cb(e.payload.pane, e.payload.paths));
 }
-// ── Consumo (consumo.rs): a qué se van los tokens. Tipos en camelCase como los serializa Rust. ──
+// ── Usage (consumo.rs): where the tokens go. Types in camelCase as Rust serializes them. ──
 export type ConsumoCat = 'base' | 'read' | 'bash' | 'search' | 'mcp' | 'image' | 'subagent' | 'reminder'
   | 'user' | 'compact' | 'otherTool' | 'output' | 'thinking' | 'unattributed';
 export interface ConsumoUsage { input: number; cacheCreate: number; cache5m: number; cache1h: number; cacheRead: number; output: number; thinking: number }
-/** `eq`: coste real en tokens de entrada equivalentes; `usd`: el mismo a precio de API (solo para comparar modelos). */
+/** `eq`: real cost in equivalent input tokens; `usd`: the same at API price (only to compare models). */
 export interface ConsumoCatAgg { cat: ConsumoCat; count: number; t: number; eq: number; usd: number }
 export interface ConsumoTopBlock {
   cat: ConsumoCat; tool?: string; detail?: string; req: number; ts: number; t: number; eq: number; usd: number;
-  /** Fórmula comprobable: eq = t × w + t × n × r (w escritura/token, n relecturas en el periodo, r lectura/token). */
+  /** Checkable formula: eq = t × w + t × n × r (w write/token, n re-reads in the period, r read/token). */
   w?: number; n?: number; r?: number;
   rereads: number; session?: string; who?: string;
 }
@@ -1038,113 +1038,113 @@ export interface ConsumoWho { agentType: string | null; description: string | nu
 export interface ConsumoFileReport { path: string; who: ConsumoWho; summary: ConsumoSummary }
 export interface ConsumoSessionReport {
   main: ConsumoFileReport; contextLine: [number, number, number][]; baseParts: [string, number][]; subagents: ConsumoFileReport[];
-  /** Consejos de la sesión (consumo/consejos.rs), ya sin los descartados. */
+  /** The session's tips (consumo/consejos.rs), already without the dismissed ones. */
   advice?: ConsumoAdvice[];
-  /** C11: ahorro si se aplican todos los consejos, sin doble conteo: [usd, eq]. */
+  /** C11: savings if all tips are applied, without double counting: [usd, eq]. */
   adviceTotal?: [number, number];
-  /** Bloques agrupados por origen (los más caros y los que cita algún consejo). */
+  /** Blocks grouped by origin (the most expensive ones and those cited by some tip). */
   origins?: ConsumoOrigin[];
 }
 export type ConsumoSeverity = 'info' | 'low' | 'medium' | 'high';
-/** Prueba de un consejo: `session` = ruta del transcript (se abre en el cajón), `req` = petición. */
+/** Evidence for a tip: `session` = transcript path (opens in the drawer), `req` = request. */
 export interface ConsumoEvidence {
   session?: string; req?: number; who?: string; label: string; tokens: number; rereads: number; usd: number;
-  /** C10: etiqueta traducible (`consumo.adv.ev.<labelId>` con `lp`). */
+  /** C10: translatable label (`consumo.adv.ev.<labelId>` with `lp`). */
   labelId?: string; lp?: Record<string, string | number>;
 }
 export interface ConsumoAdvice {
   id: string; rule: string; severity: ConsumoSeverity; title: string; why: string; action: string;
-  /** C10: texto por clave de i18n (`consumo.adv.<textId>.<campo>[<Variante>]`) y sus parámetros (consumo.ts adviceText). */
+  /** C10: text by i18n key (`consumo.adv.<textId>.<field>[<Variant>]`) and its parameters (consumo.ts adviceText). */
   textId?: string; params?: Record<string, string | number>;
   evidence: ConsumoEvidence[];
-  /** Ahorro estimado: tokens de entrada equivalentes, USD y parte (0..1) del total del periodo. */
+  /** Estimated savings: equivalent input tokens, USD and share (0..1) of the period total. */
   saveEq: number; saveUsd: number; savePct: number;
-  /** Tarjeta de la que sale (`cat:<categoría>` | `event:<tipo>`) y su cifra, de los MISMOS hechos del periodo/sesión. */
+  /** Card it comes from (`cat:<category>` | `event:<type>`) and its figure, from the SAME facts of the period/session. */
   card?: string; cardUsd?: number; cardEq?: number; cardN?: number;
-  /** Cifras con nombre que cita el texto (n, baseMain, baseSub, nMain, nSub, rowN, rowT, outT, thinkT, genShare…). */
+  /** Named figures cited by the text (n, baseMain, baseSub, nMain, nSub, rowN, rowT, outT, thinkT, genShare…). */
   nums?: Record<string, number>;
   /**
-   * Origen o partida que cita (C9): `read|<proyecto>|<ruta>`, `bash|<comando>`, `reminder|<skill>`, `image|<sesión>`
-   * (= clave de una fila de `origins`), `gen|<quién>|<modelo>`, `cat:…`/`event:…` (tarjeta), `who|…`, `session|…`.
-   * El ahorro nunca pasa de su coste; los consejos con el mismo origen no suman más que él.
+   * Origin or item it cites (C9): `read|<project>|<path>`, `bash|<command>`, `reminder|<skill>`, `image|<session>`
+   * (= key of an `origins` row), `gen|<who>|<model>`, `cat:…`/`event:…` (card), `who|…`, `session|…`.
+   * The savings never exceed its cost; tips with the same origin don't add up to more than it.
    */
   origin?: string; originLabel?: string; originUsd?: number; originEq?: number; originN?: number; originT?: number;
-  /** Total del periodo o de la sesión (el «de Y» de «calculado sobre X de Y»). */
+  /** Total of the period or session (the "of Y" in "computed over X of Y"). */
   totalUsd?: number; totalEq?: number;
-  /** Consejo de una sesión. */
+  /** A session's tip. */
   session?: boolean;
-  /** C11: lo que quedaría del origen tras aplicarlo (= origen − ahorro) y la suposición que lo modela
-   *  (`consumo.adv.assume.<assume>` con `assumeP`). */
+  /** C11: what would remain of the origin after applying it (= origin − savings) and the assumption that models it
+   *  (`consumo.adv.assume.<assume>` with `assumeP`). */
   afterUsd?: number; afterEq?: number; assume?: string; assumeP?: Record<string, string | number>;
 }
-/** Bloques agrupados por origen (consejos.rs `origins`): LA agregación de los consejos, la pantalla y el informe. */
+/** Blocks grouped by origin (consejos.rs `origins`): THE aggregation for the tips, the screen and the report. */
 export interface ConsumoOrigin { key: string; cat: ConsumoCat; label: string; project?: string; n: number; t: number; eq: number; usd: number }
-/** Lo que la interfaz manda al motor de consejos. */
+/** What the UI sends to the tips engine. */
 export interface ConsumoAdviceOpts { lang: string; dismissed: string[]; thresholds?: Record<string, number> }
 export interface ConsumoScanReport {
-  /** Inicio del periodo (epoch s; recorte por horas). */
+  /** Period start (epoch s; hourly cut). */
   since?: number;
-  /** EL total del periodo [eq, usd]: categorías, quién, modelo, proyecto y horas suman esto. */
+  /** THE period total [eq, usd]: categories, who, model, project and hours add up to this. */
   total?: [number, number];
-  /** Total del periodo anterior de igual duración [eq, usd]. */
+  /** Total of the previous period of equal length [eq, usd]. */
   prevTotal?: [number, number];
-  /** C10: hay datos de antes del periodo anterior (si no, el Δ % no se enseña). */
+  /** C10: there is data from before the previous period (otherwise the Δ % isn't shown). */
   prevComplete?: boolean;
-  /** Sobrecoste por tipo de suceso: [expired|modelChanged|prefixChanged|coldStart|compaction, eq, usd, veces]. */
+  /** Overcost by event type: [expired|modelChanged|prefixChanged|coldStart|compaction, eq, usd, count]. */
   eventCost?: [string, number, number, number][];
   days: number; files: number; mainFiles: number; subFiles: number; filesRead: number; bytesRead: number; elapsedMs: number;
   cancelled: boolean; requests: number; badLines: number; shrink: number; usage: ConsumoUsage; cats: ConsumoCatAgg[]; top: ConsumoTopBlock[];
   baseMeanMain: number; baseMeanSub: number; byWho: [string, number, number, number][]; byModel: [string, number, number, number][];
   compactions: number; cacheBreaks: number; breakCauses: [number, number, number]; coldStarts: number;
-  /** Sobrecoste de las cachés rotas: [eq, usd]. */
+  /** Overcost of broken caches: [eq, usd]. */
   breakCost: [number, number];
-  /** Coste por hora epoch UTC (ts / 3600): [hora, eq, usd, peticiones]; el mismo coste atribuido que las categorías. */
+  /** Cost per UTC epoch hour (ts / 3600): [hour, eq, usd, requests]; the same attributed cost as the categories. */
   byHour: [number, number, number, number][];
-  /** La misma factura por hora partida por categoría: [hora UTC, categoría, eq, usd] (columnas apiladas). */
+  /** The same bill per hour split by category: [UTC hour, category, eq, usd] (stacked columns). */
   byHourCat?: [number, ConsumoCat, number, number][];
-  /** Pesos por modelo de la tabla de precios de Rust: [modelo, lectura de caché, escritura 5 min, escritura 1 h, salida] (× entrada). */
+  /** Per-model weights from Rust's price table: [model, cache read, 5 min write, 1 h write, output] (× input). */
   modelWeights?: [string, number, number, number, number][];
-  /** Factura por carpeta de proyecto (`C--Users-x-app`): [carpeta, eq, usd, peticiones]; dentro del periodo. */
+  /** Bill per project folder (`C--Users-x-app`): [folder, eq, usd, requests]; within the period. */
   byProject: [string, number, number, number][];
   pruned: number; indexBytes: number;
   advice?: ConsumoAdvice[];
-  /** C11: ahorro si se aplican todos los consejos, sin doble conteo: [usd, eq]. */
+  /** C11: savings if all tips are applied, without double counting: [usd, eq]. */
   adviceTotal?: [number, number];
-  /** Bloques agrupados por origen (los más caros y los que cita algún consejo). */
+  /** Blocks grouped by origin (the most expensive ones and those cited by some tip). */
   origins?: ConsumoOrigin[];
   historyBytes?: number;
 }
-/** Consumo de una sesión (.jsonl) y sus subagentes. Fuera de Tauri: null. */
+/** Usage of a session (.jsonl) and its subagents. Outside Tauri: null. */
 export async function consumoSession(path: string, opts?: ConsumoAdviceOpts): Promise<ConsumoSessionReport | null> {
   if (!inTauri) return { ...demoSessionReport(Math.floor(Date.now() / 1000)), advice: demoAdvice(opts, true) };
   return invoke<ConsumoSessionReport | null>('consumo_session', { path, opts });
 }
-/** Consumo de la sesión de un panel (`dir` = carpeta de la cuenta, `id` = UUID de la sesión). Modo demo: datos de ejemplo. */
+/** Usage of a pane's session (`dir` = account folder, `id` = session UUID). Demo mode: sample data. */
 export async function consumoPane(dir: string, id: string, opts?: ConsumoAdviceOpts): Promise<ConsumoSessionReport | null> {
   if (!inTauri) return { ...demoSessionReport(Math.floor(Date.now() / 1000)), advice: demoAdvice(opts, true) };
   return invoke<ConsumoSessionReport | null>('consumo_pane', { dir, id, opts });
 }
-/** Informe Markdown para pegar a una IA (el mismo que devuelve la herramienta MCP `usage_report`). */
+/** Markdown report to paste to an AI (the same one the MCP tool `usage_report` returns). */
 export async function consumoReport(days: number, detail: 'summary' | 'full', opts?: ConsumoAdviceOpts): Promise<string> {
   if (!inTauri) { await new Promise((r) => setTimeout(r, 120)); return demoReport(days, detail, opts); }
   return invoke<string>('consumo_report', { days, detail, opts });
 }
-/** Guarda el informe como .md en Descargas; devuelve la ruta. */
+/** Saves the report as .md in Downloads; returns the path. */
 export async function consumoSaveReport(markdown: string): Promise<string> {
   if (!inTauri) return 'C:\\Users\\demo\\Downloads\\orchestra-usage-demo.md';
   return invoke<string>('consumo_save_report', { markdown });
 }
-/** Escaneo global (por defecto 7 días, todas las cuentas). Progreso por `consumo-progress`. */
+/** Global scan (7 days by default, all accounts). Progress via `consumo-progress`. */
 export async function consumoScan(days?: number, accounts?: string[], onProgress?: (done: number, total: number) => void, opts?: ConsumoAdviceOpts, since?: number): Promise<ConsumoScanReport | null> {
   if (!inTauri) {
-    // Modo demo: un escaneo de mentira con progreso (para ver la barra y el botón de cancelar).
+    // Demo mode: a fake scan with progress (to see the bar and the cancel button).
     demoCancel = false;
     for (let i = 1; i <= 8; i++) {
       await new Promise((r) => setTimeout(r, 60));
       if (demoCancel) return { ...demoScanReport(days ?? 7, Math.floor(Date.now() / 1000)), cancelled: true, advice: demoAdvice(opts, false, days ?? 7) };
       onProgress?.(i * 40, 320);
     }
-    // `?consumo=empty` / `?consumo=error`: estados vacío y de error (capturas).
+    // `?consumo=empty` / `?consumo=error`: empty and error states (screenshots).
     const flag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('consumo') : null;
     if (flag === 'error') throw new Error('demo: could not read ~/.claude/projects (access denied)');
     const rep = demoScanReport(days ?? 7, Math.floor(Date.now() / 1000));

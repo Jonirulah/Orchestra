@@ -1,26 +1,26 @@
-// Copiar del terminal: decisiones puras (sin DOM ni Tauri) para poder probarlas. Los efectos están en terminals.ts.
+// Copying from the terminal: pure decisions (no DOM or Tauri) so they can be tested. The effects live in terminals.ts.
 //
-// Por qué existe (fallo «no se me copia», 0.2.0 reproducido en vivo):
-// - Las apps a pantalla completa que activan el ratón (opencode, Codex; Claude Code también) se quedan el arrastre:
-//   xterm no crea selección, Ctrl+C llega a la app como SIGINT (opencode se cierra) y el clic derecho pega.
-//   En xterm.js, Mayús+arrastrar fuerza la selección aunque la app tenga el ratón: hay que decírselo al usuario.
-// - Las apps remotas (Claude Code por SSH, tmux, nvim) copian con OSC 52, que Orchestra no atendía.
+// Why it exists ("copy doesn't work for me" bug, 0.2.0 reproduced live):
+// - Full-screen apps that enable the mouse (opencode, Codex; Claude Code too) take the drag:
+//   xterm creates no selection, Ctrl+C reaches the app as SIGINT (opencode quits) and right click pastes.
+//   In xterm.js, Shift+drag forces the selection even if the app owns the mouse: the user has to be told.
+// - Remote apps (Claude Code over SSH, tmux, nvim) copy with OSC 52, which Orchestra didn't handle.
 
 export interface CopyKey { ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey?: boolean; code: string }
 
-/** Qué hace una pulsación de C con Ctrl: copiar la selección, nada (Ctrl+Mayús+C sin selección) o pasarla al terminal. */
+/** What a C press with Ctrl does: copy the selection, nothing (Ctrl+Shift+C without selection) or pass it to the terminal. */
 export type CtrlCAction = 'copy' | 'nothing' | 'pass';
 
 export function ctrlCAction(ev: CopyKey, hasSelection: boolean): CtrlCAction {
   if (!ev.ctrlKey || ev.altKey || ev.metaKey || ev.code !== 'KeyC') return 'pass';
   if (hasSelection) return 'copy';
-  // Ctrl+Mayús+C sin selección: antes copiaba '' y vaciaba el portapapeles. Ctrl+C solo sigue siendo interrumpir.
+  // Ctrl+Shift+C without a selection: it used to copy '' and empty the clipboard. Ctrl+C alone is still interrupt.
   return ev.shiftKey ? 'nothing' : 'pass';
 }
 
 export type RightClickMode = 'smart' | 'paste' | 'none';
 
-/** Clic derecho: en modo «smart» copia si hay selección y si no pega; «paste» siempre pega. */
+/** Right click: in "smart" mode it copies if there is a selection and otherwise pastes; "paste" always pastes. */
 export function rightClickAction(mode: RightClickMode, hasSelection: boolean): 'copy' | 'paste' | 'none' {
   if (mode === 'none') return 'none';
   if (mode === 'smart' && hasSelection) return 'copy';
@@ -28,26 +28,26 @@ export function rightClickAction(mode: RightClickMode, hasSelection: boolean): '
 }
 
 /**
- * ¿Quién atiende el clic derecho? Con el ratón activado xterm manda el botón derecho a la app Y además salta
- * `contextmenu`, donde Orchestra copia o pega: dos acciones por un clic. Medido con Claude Code 2.1.331: al recibir
- * el botón derecho sin selección suya PEGA el portapapeles por su cuenta, y Orchestra pegaba otra vez («pega dos veces»).
- * Regla: si Orchestra va a actuar (modo «smart» o «paste»), el clic NO se manda a la app; con «none» es de la app.
- * Sin seguimiento del ratón o con Mayús xterm no lo manda nunca: lo atiende Orchestra como siempre.
+ * Who handles the right click? With the mouse enabled xterm sends the right button to the app AND
+ * `contextmenu` fires too, where Orchestra copies or pastes: two actions for one click. Measured with Claude Code 2.1.331: when it gets
+ * the right button without a selection of its own it PASTES the clipboard by itself, and Orchestra pasted again ("pastes twice").
+ * Rule: if Orchestra is going to act ("smart" or "paste" mode), the click is NOT sent to the app; with "none" it belongs to the app.
+ * Without mouse tracking or with Shift xterm never sends it: Orchestra handles it as always.
  */
 export function rightClickOwner(mode: RightClickMode, tracking: MouseTracking, shift: boolean): 'app' | 'orchestra' {
   if (tracking === 'none' || shift) return 'orchestra';
   return mode === 'none' ? 'app' : 'orchestra';
 }
 
-/** Ventana (ms) en la que repetir el mismo texto desde el mismo panel cuenta como la misma copia. */
+/** Window (ms) in which repeating the same text from the same pane counts as the same copy. */
 export const COPY_DEDUPE_MS = 600;
 
 export interface CopyMark { id: string; text: string; at: number }
 
 /**
- * Red contra la copia doble: el mismo texto, del mismo panel, dentro de la ventana, es la misma acción del usuario
- * (un OSC 52 repetido, copiar al seleccionar + Ctrl+C…): ni se reescribe el portapapeles ni se avisa otra vez.
- * Textos distintos seguidos, otro panel o el mismo texto pasada la ventana (a propósito) sí se copian.
+ * Guard against double copy: the same text, from the same pane, within the window, is the same user action
+ * (a repeated OSC 52, copy on select + Ctrl+C…): the clipboard isn't rewritten and there's no second notice.
+ * Different texts in a row, another pane or the same text after the window (on purpose) are copied.
  */
 export function isDuplicateCopy(last: CopyMark | null, next: CopyMark, windowMs = COPY_DEDUPE_MS): boolean {
   if (!last || last.id !== next.id || last.text !== next.text) return false;
@@ -55,27 +55,27 @@ export function isDuplicateCopy(last: CopyMark | null, next: CopyMark, windowMs 
   return dt >= 0 && dt < windowMs;
 }
 
-/** Modos de seguimiento del ratón de xterm (`term.modes.mouseTrackingMode`). */
+/** xterm mouse tracking modes (`term.modes.mouseTrackingMode`). */
 export type MouseTracking = 'none' | 'x10' | 'vt200' | 'drag' | 'any';
 
-/** Distancia mínima (px) para contar un arrastre y no un clic. */
+/** Minimum distance (px) to count as a drag and not a click. */
 export const DRAG_MIN_PX = 8;
 
 /**
- * ¿Avisar «mantén Mayús para seleccionar»? Solo si la app tiene el ratón, se arrastró de verdad sin Mayús y
- * xterm no seleccionó nada. Una vez por sesión de la app (`alreadyHinted`).
+ * Show "hold Shift to select"? Only if the app owns the mouse, there was a real drag without Shift and
+ * xterm selected nothing. Once per app session (`alreadyHinted`).
  */
 export function shouldHintShift(o: { tracking: MouseTracking; shift: boolean; movedPx: number; hasSelection: boolean; alreadyHinted: boolean }): boolean {
   return o.tracking !== 'none' && !o.shift && o.movedPx >= DRAG_MIN_PX && !o.hasSelection && !o.alreadyHinted;
 }
 
-/** Tope de texto que se acepta por OSC 52 (1 MiB descodificado). */
+/** Cap on text accepted through OSC 52 (1 MiB decoded). */
 export const OSC52_MAX = 1 << 20;
 
 /**
- * OSC 52 (`ESC ] 52 ; Pc ; Pd BEL`): `data` es «Pc;Pd». Devuelve el texto a copiar o null si no hay que copiar nada.
- * Nunca se atiende la LECTURA (`Pd` = `?`): una app remota no debe poder leer el portapapeles local.
- * `Pd` vacío (borrar) también se ignora. Base64 inválido o demasiado grande -> null.
+ * OSC 52 (`ESC ] 52 ; Pc ; Pd BEL`): `data` is "Pc;Pd". Returns the text to copy or null if nothing should be copied.
+ * READING is never served (`Pd` = `?`): a remote app must not be able to read the local clipboard.
+ * An empty `Pd` (clear) is ignored too. Invalid or too large Base64 -> null.
  */
 export function parseOsc52(data: string, max = OSC52_MAX): string | null {
   const i = data.indexOf(';');
@@ -93,7 +93,7 @@ export function parseOsc52(data: string, max = OSC52_MAX): string | null {
   return text.length > max ? null : text;
 }
 
-/** Texto del aviso tras copiar: número de caracteres (se cuentan puntos de código, no unidades UTF-16). */
+/** Notice text after copying: number of characters (code points are counted, not UTF-16 units). */
 export function copiedCount(text: string): number {
   return Array.from(text).length;
 }

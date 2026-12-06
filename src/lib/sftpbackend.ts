@@ -1,5 +1,5 @@
-// Puente con Rust del explorador SFTP (sftp.rs) y, sin Tauri (demo en el navegador), un sistema de archivos remoto FALSO
-// con unas carpetas y archivos y transferencias simuladas con progreso.
+// Rust bridge of the SFTP browser (sftp.rs) and, without Tauri (browser demo), a FAKE remote file system
+// with some folders and files and simulated transfers with progress.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { inTauri } from './backend.ts';
@@ -17,16 +17,16 @@ function dd(p: string, perm = 0o040755, mtime = T0) { demoFs.set(p, { dir: true,
 function df(p: string, size: number, mtime = T0, perm = 0o100644) { demoFs.set(p, { dir: false, size, mtime, perm }); }
 dd('/'); dd('/home'); dd('/home/deploy'); dd('/srv'); dd('/srv/app'); dd('/var'); dd('/var/log'); dd('/etc');
 dd('/home/deploy/app', 0o040775, T0 - 3600); dd('/home/deploy/backups', 0o040700, T0 - 86400 * 3); dd('/home/deploy/.ssh', 0o040700, T0 - 86400 * 40);
-dd('/home/deploy/fotos del viaje', 0o040755, T0 - 86400 * 9); dd('/home/deploy/app/src'); dd('/home/deploy/app/dist', 0o040755, T0 - 600);
+dd('/home/deploy/trip photos', 0o040755, T0 - 86400 * 9); dd('/home/deploy/app/src'); dd('/home/deploy/app/dist', 0o040755, T0 - 600);
 df('/home/deploy/.bashrc', 3771, T0 - 86400 * 200); df('/home/deploy/.profile', 807, T0 - 86400 * 200);
 df('/home/deploy/.ssh/authorized_keys', 412, T0 - 86400 * 40, 0o100600);
-df('/home/deploy/deploy.sh', 2_310, T0 - 7200, 0o100755); df('/home/deploy/notas año 2026.md', 14_220, T0 - 900);
+df('/home/deploy/deploy.sh', 2_310, T0 - 7200, 0o100755); df('/home/deploy/notes 2026.md', 14_220, T0 - 900);
 df('/home/deploy/dump-2026-11-06.sql.gz', 187_400_000, T0 - 86400); df('/home/deploy/README.md', 5_120, T0 - 86400 * 2);
 df('/home/deploy/docker-compose.yml', 1_904, T0 - 86400 * 5); df("/home/deploy/it's quoted.txt", 64, T0 - 86400 * 6);
 df('/home/deploy/backups/db-2026-11-01.tar.zst', 2_431_000_000, T0 - 86400 * 6); df('/home/deploy/backups/db-2026-11-04.tar.zst', 2_498_000_000, T0 - 86400 * 3);
 df('/home/deploy/app/package.json', 1_288, T0 - 3600); df('/home/deploy/app/server.js', 9_871, T0 - 3600);
 df('/home/deploy/app/dist/bundle.js', 812_334, T0 - 600); df('/home/deploy/app/src/index.ts', 3_004, T0 - 4000);
-df('/home/deploy/fotos del viaje/playa.jpg', 4_200_000, T0 - 86400 * 9); df('/home/deploy/fotos del viaje/montaña.jpg', 5_800_000, T0 - 86400 * 9);
+df('/home/deploy/trip photos/beach.jpg', 4_200_000, T0 - 86400 * 9); df('/home/deploy/trip photos/mountain.jpg', 5_800_000, T0 - 86400 * 9);
 df('/var/log/syslog', 48_000_000, T0 - 30); df('/var/log/auth.log', 1_200_000, T0 - 60, 0o100640);
 df('/srv/app/.env', 512, T0 - 86400, 0o100600); df('/etc/hostname', 12, T0 - 86400 * 300); df('/etc/os-release', 386, T0 - 86400 * 300);
 const DEMO_HOME = '/home/deploy';
@@ -51,7 +51,7 @@ const demoProgress = new Set<(m: ProgressMsg) => void>();
 const demoTimers = new Map<string, number>();
 const emitDemo = (m: ProgressMsg) => { for (const cb of demoProgress) cb(m); };
 
-/** Transferencia simulada: ~4 s por archivo pequeño, más larga en los grandes; los nombres con «fail» fallan a mitad. */
+/** Simulated transfer: ~4 s per small file, longer for big ones; names with "fail" fail halfway. */
 function demoXfer(id: string, total: number, onDone: () => string | null, fail = false) {
   let done = 0;
   const step = Math.max(1, Math.round(total / (total > 50e6 ? 120 : 30)));

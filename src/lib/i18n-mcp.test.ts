@@ -1,4 +1,4 @@
-// i18n de la sección MCP de Ajustes (settings.mcp.*) y de la etiqueta «Alt+flechas» de los atajos.
+// i18n of the MCP section of Settings (settings.mcp.*) and of the shortcuts' "Alt+flechas" label.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { en } from './locales/en/index.ts';
@@ -12,7 +12,7 @@ afterEach(() => setLocale('en'));
 const E = en as Record<string, string>;
 const S = es as Record<string, string>;
 const keys = Object.keys(E).filter((k) => k.startsWith('settings.mcp.'));
-// Iguales a propósito: nombres propios, palabras que se escriben igual (Local, Global, Plugin, URL, Variables) y plantillas.
+// The same on purpose: proper names, words spelled the same (Local, Global, Plugin, URL, Variables) and templates.
 const SAME = new Set(['settings.mcp.edit.tr.http', 'settings.mcp.edit.addVar', 'settings.mcp.tokenLabel', 'settings.mcp.servers.costRow',
   'settings.mcp.servers.scope.local', 'settings.mcp.servers.scope.plugin',
   'settings.mcp.servers.scopeShort.local', 'settings.mcp.servers.scopeShort.plugin',
@@ -31,7 +31,7 @@ test('settings.mcp: untranslatable terms survive in Spanish', () => {
   assert.match(S['settings.mcp.enableHint'], /MCP/);
   assert.match(S['settings.mcp.statusListening'], /<code>127\.0\.0\.1:\{port\}<\/code>/);
   assert.match(E['settings.mcp.statusListening'], /<code>127\.0\.0\.1:\{port\}<\/code>/);
-  // Texto de HTML: solo <code>; nada más de marcado en ninguna clave.
+  // HTML text: only <code>; no other markup in any key.
   for (const k of keys) {
     for (const text of [E[k], S[k]]) assert.deepEqual((text.match(/<[^>]+>/g) ?? []).filter((x) => !/^<\/?code>$/.test(x)), [], k);
   }
@@ -54,7 +54,7 @@ test('shortcuts: Alt+Arrow keys in English, Alt+flechas in Spanish, other combos
   const esCombos = combos.map(comboText);
   assert.ok(esCombos.includes('Alt+flechas'));
   assert.ok(!esCombos.includes('Alt+Arrow keys'));
-  // El resto de combinaciones no cambia con el idioma.
+  // The other combinations don't change with the language.
   assert.deepEqual(esCombos.filter((c) => c !== 'Alt+flechas'), combos.filter((c) => !c.includes('{arrows}')));
   assert.ok(combos.every((c) => !/[{}]/.test(comboText(c))));
 });

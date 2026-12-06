@@ -1,20 +1,20 @@
-// Métricas del servidor: qué monitores deben existir y cómo se pide al backend (Rust: remote_metrics.rs).
-// Puro salvo el controlador, que recibe el backend por parámetro (se prueba con node --test).
+// Server metrics: which monitors must exist and how the backend is asked (Rust: remote_metrics.rs).
+// Pure except the controller, which receives the backend as a parameter (tested with node --test).
 //
-// Regla: UN monitor por destino (usuario@host:puerto + salto), compartido por todos los paneles de ese host. Existe mientras
-// haya algún panel SSH vivo de un host con `remoteMetrics` encendido, en cualquier pestaña, visible o no. No depende del foco.
+// Rule: ONE monitor per destination (user@host:port + jump), shared by all the panes of that host. It exists while
+// there's some live SSH pane of a host with `remoteMetrics` on, in any tab, visible or not. It doesn't depend on focus.
 import { activeSecretKey } from './model.ts';
 import type { Host, Pane } from './model.ts';
 
-/** Lo que recibe `rmetrics_start`. Solo el NOMBRE del secreto de la bóveda, nunca el secreto. */
+/** What `rmetrics_start` receives. Only the NAME of the vault secret, never the secret. */
 export interface RmReq {
   user?: string; host: string; port: number; identity?: string; identitiesOnly: boolean; jump?: string; secretKey?: string; interval: number;
 }
 
-/** Misma clave que `Dest::key()` de Rust: «usuario@host:puerto|salto». */
+/** Same key as Rust's `Dest::key()`: "user@host:port|jump". */
 export const rmKey = (r: Pick<RmReq, 'user' | 'host' | 'port' | 'jump'>): string => `${r.user ?? ''}@${r.host}:${r.port}|${r.jump ?? ''}`;
 
-/** Petición de un host guardado (sale de los mismos campos que lee `sshArgs`). `null` si no tiene las métricas encendidas. */
+/** Request of a saved host (from the same fields `sshArgs` reads). `null` if it doesn't have metrics on. */
 export function rmReq(h: Host, interval: number): RmReq | null {
   if (h.remoteMetrics !== true) return null;
   const jump = h.proxyJump?.trim();
@@ -31,15 +31,15 @@ export function rmReq(h: Host, interval: number): RmReq | null {
 
 export interface LivePane { state: 'starting' | 'running' | 'exited' }
 
-/** Host guardado de un panel SSH (los alias de ~/.ssh/config no tienen ajuste: sin métricas del servidor). */
+/** Saved host of an SSH pane (~/.ssh/config aliases have no setting: no server metrics). */
 export function hostOfPane(p: Pick<Pane, 'kind' | 'ref'>, hosts: readonly Host[]): Host | undefined {
   if (p.kind !== 'ssh' || !p.ref || p.ref.startsWith('cfg:')) return undefined;
   return hosts.find((h) => h.id === p.ref);
 }
 
 /**
- * Monitores que deben existir ahora: uno por destino distinto con algún panel SSH vivo (no terminado) y el host con las métricas
- * encendidas. Cuentan los paneles de TODAS las pestañas, también los aparcados. Devuelve clave -> petición.
+ * Monitors that must exist now: one per distinct destination with some live (not ended) SSH pane and the host with metrics
+ * on. Panes of ALL tabs count, parked ones too. Returns key -> request.
  */
 export function desiredMonitors(
   workspaces: readonly { panes: readonly Pick<Pane, 'id' | 'kind' | 'ref'>[] }[],
@@ -65,9 +65,9 @@ export interface RmBackend {
 }
 
 /**
- * Lleva el backend al conjunto deseado: arranca los que faltan, para los que sobran y reenvía los que cambiaron de intervalo
- * (Rust reconecta con el nuevo). Cada clave se arranca UNA vez por controlador (el recuento por panel de Rust no se necesita:
- * el frontend ya agrupa por destino).
+ * Brings the backend to the desired set: starts the missing ones, stops the extra ones and resends the ones whose interval changed
+ * (Rust reconnects with the new one). Each key is started ONCE per controller (Rust's per-pane count isn't needed:
+ * the frontend already groups by destination).
  */
 export class RmController {
   private active = new Map<string, RmReq>();

@@ -1,4 +1,4 @@
-// Menú contextual: colocación en la ventana, navegación con teclado, elementos con confirmación y qué ofrece cada menú.
+// Context menu: placement in the window, keyboard navigation, items with confirmation and what each menu offers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -14,23 +14,23 @@ import { setLocale } from './i18n.ts';
 const it = (id: string, over: Partial<MenuItem> = {}): MenuItem => ({ id, label: id, ...over });
 const acc = (over: Partial<Account> = {}): Account => ({ id: 'a1', name: 'Work', dir: 'C:\\Users\\me\\.claude-work', isDefault: false, color: ACCOUNT_COLORS[1], provider: 'claude', ...over });
 
-// ---------- colocación ----------
+// ---------- placement ----------
 
-test('clampPosition: si cabe, se queda donde se pidió', () => {
+test('clampPosition: if it fits, it stays where requested', () => {
   assert.deepEqual(clampPosition(100, 120, 200, 150, 1000, 800), { x: 100, y: 120 });
 });
 
-test('clampPosition: pegado al borde derecho / inferior se desplaza hacia dentro con margen', () => {
+test('clampPosition: against the right / bottom edge it shifts inwards with a margin', () => {
   assert.deepEqual(clampPosition(950, 700, 200, 150, 1000, 800), { x: 1000 - 200 - 4, y: 800 - 150 - 4 });
   assert.deepEqual(clampPosition(999, 799, 200, 150, 1000, 800, 10), { x: 790, y: 640 });
 });
 
-test('clampPosition: coordenadas negativas y menú mayor que la ventana: gana arriba-izquierda', () => {
+test('clampPosition: negative coordinates and a menu bigger than the window: top-left wins', () => {
   assert.deepEqual(clampPosition(-50, -9, 200, 150, 1000, 800), { x: 4, y: 4 });
   assert.deepEqual(clampPosition(10, 10, 300, 900, 250, 700), { x: 4, y: 4 });
 });
 
-test('clampPosition: el resultado siempre queda dentro de la ventana (barrido)', () => {
+test('clampPosition: the result always stays inside the window (sweep)', () => {
   for (let x = -20; x <= 1100; x += 37) for (let y = -20; y <= 900; y += 41) {
     const p = clampPosition(x, y, 220, 310, 1000, 800);
     assert.ok(p.x >= 4 && p.x + 220 <= 996, `x=${x} -> ${p.x}`);
@@ -38,7 +38,7 @@ test('clampPosition: el resultado siempre queda dentro de la ventana (barrido)',
   }
 });
 
-test('placeSubmenu: a la derecha de la fila; si no cabe, a la izquierda; siempre dentro', () => {
+test('placeSubmenu: to the right of the row; if it doesn\'t fit, to the left; always inside', () => {
   const row = { left: 100, right: 300, top: 200, bottom: 224 };
   const a = placeSubmenu(row, 180, 120, 1000, 800);
   assert.equal(a.side, 'right');
@@ -53,11 +53,11 @@ test('placeSubmenu: a la derecha de la fila; si no cabe, a la izquierda; siempre
   assert.ok(narrow.x >= 4 && narrow.x + 180 <= 246);
 });
 
-// ---------- teclado ----------
+// ---------- keyboard ----------
 
 const list = [it('a'), sep('s'), it('b', { disabled: true }), it('c'), it('d', { disabled: true })];
 
-test('moveActive: salta separadores y desactivados, y da la vuelta', () => {
+test('moveActive: skips separators and disabled items, and wraps around', () => {
   assert.equal(moveActive(list, -1, 'ArrowDown'), 0);
   assert.equal(moveActive(list, 0, 'ArrowDown'), 3);
   assert.equal(moveActive(list, 3, 'ArrowDown'), 0);
@@ -66,7 +66,7 @@ test('moveActive: salta separadores y desactivados, y da la vuelta', () => {
   assert.equal(moveActive(list, 3, 'ArrowUp'), 0);
 });
 
-test('moveActive: Home / End van al primero / último elegible; sin elegibles devuelve -1', () => {
+test('moveActive: Home / End go to the first / last choosable; with none choosable it returns -1', () => {
   assert.equal(moveActive(list, 3, 'Home'), 0);
   assert.equal(moveActive(list, 0, 'End'), 3);
   const none = [it('x', { disabled: true }), sep()];
@@ -77,11 +77,11 @@ test('moveActive: Home / End van al primero / último elegible; sin elegibles de
   assert.equal(firstEnabled(none), -1);
 });
 
-test('moveActive: una tecla que no es de navegación no mueve nada', () => {
+test('moveActive: a key that isn\'t navigation moves nothing', () => {
   assert.equal(moveActive(list, 3, 'a'), 3);
 });
 
-test('isMenuKey: tecla Menú y Shift+F10, pero no F10 solo ni con Ctrl / Alt', () => {
+test('isMenuKey: Menu key and Shift+F10, but not F10 alone nor with Ctrl / Alt', () => {
   assert.ok(isMenuKey({ key: 'ContextMenu' }));
   assert.ok(isMenuKey({ key: 'F10', shiftKey: true }));
   assert.ok(!isMenuKey({ key: 'F10' }));
@@ -89,49 +89,49 @@ test('isMenuKey: tecla Menú y Shift+F10, pero no F10 solo ni con Ctrl / Alt', (
   assert.ok(!isMenuKey({ key: 'Enter' }));
 });
 
-// ---------- modelo de elementos ----------
+// ---------- item model ----------
 
-test('activate: un desactivado o un separador no hacen nada y no tocan el armado', () => {
+test('activate: a disabled item or a separator does nothing and doesn\'t touch the arming', () => {
   assert.deepEqual(activate(it('x', { disabled: true }), 'y'), { kind: 'none', armed: 'y' });
   assert.deepEqual(activate(sep(), null), { kind: 'none', armed: null });
 });
 
-test('activate: elemento normal se ejecuta y desarma', () => {
-  assert.deepEqual(activate(it('x'), 'otro'), { kind: 'run', armed: null });
+test('activate: a normal item runs and disarms', () => {
+  assert.deepEqual(activate(it('x'), 'other'), { kind: 'run', armed: null });
 });
 
-test('activate: con submenú lo abre (no ejecuta)', () => {
+test('activate: with a submenu it opens it (doesn\'t run)', () => {
   assert.equal(activate(it('x', { children: [it('c')] }), null).kind, 'sub');
 });
 
-test('activate: «confirm» necesita dos pulsaciones sobre el mismo elemento', () => {
+test('activate: "confirm" needs two presses on the same item', () => {
   const del = it('del', { danger: true, confirm: 'Sure?' });
   const first = activate(del, null);
   assert.deepEqual(first, { kind: 'arm', armed: 'del' });
   assert.deepEqual(activate(del, first.armed), { kind: 'run', armed: null });
-  // armado otro distinto: la primera pulsación de este vuelve a ser de armado
-  assert.deepEqual(activate(del, 'otro'), { kind: 'arm', armed: 'del' });
-  // tras el reinicio (armed = null) hay que volver a empezar
+  // another one armed: the first press of this one arms again
+  assert.deepEqual(activate(del, 'other'), { kind: 'arm', armed: 'del' });
+  // after the reset (armed = null) it has to start over
   assert.equal(activate(del, null).kind, 'arm');
   assert.ok(CONFIRM_MS >= 1500 && CONFIRM_MS <= 3000);
 });
 
-test('shownLabel: muestra el texto de confirmación solo con el elemento armado', () => {
+test('shownLabel: shows the confirmation text only with the item armed', () => {
   const del = it('del', { label: 'Remove', confirm: 'Click again' });
   assert.equal(shownLabel(del, null), 'Remove');
   assert.equal(shownLabel(del, 'del'), 'Click again');
-  assert.equal(shownLabel(del, 'otro'), 'Remove');
+  assert.equal(shownLabel(del, 'other'), 'Remove');
   assert.equal(shownLabel(it('n', { label: 'N' }), 'n'), 'N');
 });
 
-test('tidy: quita separadores iniciales, finales y repetidos', () => {
+test('tidy: removes leading, trailing and repeated separators', () => {
   const out = tidy([sep('a'), it('x'), sep('b'), sep('c'), it('y'), sep('d')]);
   assert.deepEqual(out.map((i) => i.id), ['x', 'b', 'y']);
   assert.deepEqual(tidy([sep()]), []);
   assert.equal(entryCount([it('x'), sep(), it('y')]), 2);
 });
 
-test('keepsNativeMenu: campos de texto, editables y el terminal conservan su menú; el resto no', () => {
+test('keepsNativeMenu: text fields, editables and the terminal keep their menu; the rest don\'t', () => {
   assert.ok(keepsNativeMenu({ tagName: 'INPUT' }));
   assert.ok(keepsNativeMenu({ tagName: 'TEXTAREA' }));
   assert.ok(keepsNativeMenu({ tagName: 'DIV', isContentEditable: true }));
@@ -140,7 +140,7 @@ test('keepsNativeMenu: campos de texto, editables y el terminal conservan su men
   assert.ok(!keepsNativeMenu(null));
 });
 
-// ---------- menú de cuenta ----------
+// ---------- account menu ----------
 
 function acctCtx(a: Account, over: Partial<AccountMenuCtx> = {}) {
   const calls: string[] = [];
@@ -154,14 +154,14 @@ function acctCtx(a: Account, over: Partial<AccountMenuCtx> = {}) {
 }
 const ids = (items: MenuItem[]) => items.filter((i) => !i.separator).map((i) => i.id);
 
-test('menú de cuenta Claude: sin «comprobar sesión», con /login y todo lo demás', () => {
+test('Claude account menu: no "check session", with /login and everything else', () => {
   setLocale('en');
   const m = accountMenu(acctCtx(acc()).ctx);
   assert.deepEqual(ids(m), ['open', 'signin', 'rename', 'color', 'folder', 'copy', 'remove']);
   assert.equal(m.find((i) => i.id === 'signin')?.hint, '/login');
 });
 
-test('menú de cuenta Codex / opencode: incluye «comprobar sesión»', () => {
+test('Codex / opencode account menu: includes "check session"', () => {
   setLocale('en');
   for (const provider of ['codex', 'opencode'] as const) {
     const m = accountMenu(acctCtx(acc({ provider })).ctx);
@@ -171,7 +171,7 @@ test('menú de cuenta Codex / opencode: incluye «comprobar sesión»', () => {
   }
 });
 
-test('menú de cuenta: el atajo de «Rename» solo sale si quien llama lo indica', () => {
+test('account menu: the "Rename" shortcut only shows if the caller says so', () => {
   setLocale('en');
   const plain = accountMenu(acctCtx(acc()).ctx).find((i) => i.id === 'rename');
   assert.equal(plain?.hint, undefined);
@@ -179,7 +179,7 @@ test('menú de cuenta: el atajo de «Rename» solo sale si quien llama lo indica
   assert.equal(withHint?.hint, 'F2');
 });
 
-test('menú de cuenta: la comprobación en marcha desactiva «check»; «sign in» cambia de texto según la sesión', () => {
+test('account menu: a check in progress disables "check"; "sign in" changes text according to the session', () => {
   setLocale('en');
   const busy = accountMenu(acctCtx(acc({ provider: 'codex' }), { checking: true }).ctx);
   assert.equal(busy.find((i) => i.id === 'check')?.disabled, true);
@@ -188,7 +188,7 @@ test('menú de cuenta: la comprobación en marcha desactiva «check»; «sign in
   assert.notEqual(out.find((i) => i.id === 'signin')?.label, inn.find((i) => i.id === 'signin')?.label);
 });
 
-test('menú de cuenta: «quitar» es rojo y pide confirmación; solo se ejecuta tras armar', () => {
+test('account menu: "remove" is red and asks for confirmation; it only runs after arming', () => {
   setLocale('en');
   const { ctx, calls } = acctCtx(acc());
   const rm = accountMenu(ctx).find((i) => i.id === 'remove')!;
@@ -200,11 +200,11 @@ test('menú de cuenta: «quitar» es rojo y pide confirmación; solo se ejecuta 
   const second = activate(rm, armed);
   if (second.kind === 'run') rm.run?.();
   assert.deepEqual(calls, ['remove']);
-  // el resto de acciones no piden confirmación
+  // the other actions don't ask for confirmation
   assert.ok(accountMenu(ctx).filter((i) => i.id !== 'remove').every((i) => !i.confirm));
 });
 
-test('menú de cuenta: el submenú de color tiene los 8 colores, marca el actual y su run aplica ese color', () => {
+test('account menu: the color submenu has the 8 colors, marks the current one and its run applies that color', () => {
   setLocale('en');
   const a = acc({ color: ACCOUNT_COLORS[3] });
   const { ctx, calls } = acctCtx(a);
@@ -217,18 +217,18 @@ test('menú de cuenta: el submenú de color tiene los 8 colores, marca el actual
   assert.deepEqual(calls, [`color:${ACCOUNT_COLORS[5]}`]);
 });
 
-test('menú de cuenta en español: sin claves sin traducir', () => {
+test('account menu in Spanish: no untranslated keys', () => {
   setLocale('es');
   try {
     for (const provider of ['claude', 'codex'] as const) {
       const m = accountMenu(acctCtx(acc({ provider })).ctx);
       const all = m.flatMap((i) => [i, ...(i.children ?? [])]);
-      assert.ok(all.every((i) => i.separator || !i.label.startsWith('ctx.')), 'clave sin traducir');
+      assert.ok(all.every((i) => i.separator || !i.label.startsWith('ctx.')), 'untranslated key');
     }
   } finally { setLocale('en'); }
 });
 
-// ---------- menú del fondo ----------
+// ---------- background menu ----------
 
 function bgCtx(over: Partial<BgMenuCtx> = {}) {
   const calls: string[] = [];
@@ -240,14 +240,14 @@ function bgCtx(over: Partial<BgMenuCtx> = {}) {
   return { ctx, calls };
 }
 
-test('menú del fondo: filas esperadas y como mucho 9 elegibles', () => {
+test('background menu: expected rows and at most 9 choosable', () => {
   setLocale('en');
   const m = backgroundMenu(bgCtx().ctx);
   assert.deepEqual(ids(m), ['term', 'ssh', 'claude', 'accounts', 'layout', 'equalize']);
   assert.ok(entryCount(m) <= 9);
 });
 
-test('menú del fondo: submenú de cuentas = una entrada por cuenta; diseños = los PRESETS con el actual marcado', () => {
+test('background menu: accounts submenu = one entry per account; layouts = the PRESETS with the current one marked', () => {
   setLocale('en');
   const { ctx, calls } = bgCtx();
   const m = backgroundMenu(ctx);
@@ -261,14 +261,14 @@ test('menú del fondo: submenú de cuentas = una entrada por cuenta; diseños = 
   assert.deepEqual(calls, ['acc:a2', 'layout:3x2']);
 });
 
-test('menú del fondo: sin terminal local / sin cuentas / sin Claude, esas filas quedan desactivadas', () => {
+test('background menu: without a local terminal / accounts / Claude, those rows are disabled', () => {
   setLocale('en');
   const m = backgroundMenu(bgCtx({ accounts: [], hasShell: false, hasClaude: false }).ctx);
   for (const id of ['term', 'claude', 'accounts']) assert.equal(m.find((i) => i.id === id)?.disabled, true, id);
   assert.equal(m.find((i) => i.id === 'ssh')?.disabled, undefined);
 });
 
-test('menú de la barra lateral: «importar» desactivado si no hay nada que importar', () => {
+test('sidebar menu: "import" disabled if there is nothing to import', () => {
   setLocale('en');
   const base = { addAccount() {}, newHost() {}, importHosts() {}, settings() {} };
   const none = sidebarMenu({ ...base, importable: 0 });

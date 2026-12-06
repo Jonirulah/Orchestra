@@ -200,7 +200,7 @@ export default {
   'consumo.errorOther': 'Unexpected error while scanning.',
   'consumo.base.systemTools': 'System, tools and CLAUDE.md (not in the transcript)',
   'consumo.report.emptyTitle': 'Nothing to report in this period',
-  // C10: textos de los consejos (Rust manda text_id + params; consumo.ts adviceText).
+  // C10: tip texts (Rust sends text_id + params; consumo.ts adviceText).
   'consumo.adv.bash.titleFilter': 'Filter the output of «{key}»: {nPl} {limTok} tokens ({rnPl} in all, {rtTok} tokens)',
   'consumo.adv.bash.titleRead': 'Read less with «{key}»: {nPl} {limTok} tokens ({rnPl} in all, {rtTok} tokens)',
   'consumo.adv.bash.why': 'Those outputs put {tTok} tokens into the context unfiltered and were re-read in every later request.',

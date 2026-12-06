@@ -1,12 +1,12 @@
-// Internacionalización. Módulo puro (sin Svelte ni Tauri): se prueba con node --test.
-// Inglés = idioma base. Las claves viven en src/lib/locales/<idioma>/<área>.ts (ver docs/i18n.md).
+// Internationalization. Pure module (no Svelte or Tauri): tested with node --test.
+// English = base language. Keys live in src/lib/locales/<language>/<area>.ts (see docs/i18n.md).
 import { en } from './locales/en/index.ts';
 import { es } from './locales/es/index.ts';
 
 export type Locale = 'en' | 'es';
-/** Valor del ajuste `language`: un idioma concreto o el del sistema. */
+/** Value of the `language` setting: a specific language or the system one. */
 export type LanguageSetting = Locale | 'system';
-/** Clave de texto comprobada en compilación: sale de las claves del diccionario inglés. */
+/** Text key checked at compile time: comes from the keys of the English dictionary. */
 export type Key = keyof typeof en;
 
 export const LOCALES: readonly Locale[] = ['en', 'es'];
@@ -19,7 +19,7 @@ let current: Locale = 'en';
 export function setLocale(l: Locale): void { current = LOCALES.includes(l) ? l : 'en'; }
 export function getLocale(): Locale { return current; }
 
-/** 'system' -> el idioma del navegador si empieza por «es»; si no, inglés. */
+/** 'system' -> the browser language if it starts with "es"; otherwise English. */
 export function resolveLanguage(setting: LanguageSetting, navigatorLang?: string): Locale {
   if (setting === 'en' || setting === 'es') return setting;
   const lang = navigatorLang ?? (typeof navigator !== 'undefined' ? navigator.language : '') ?? '';
@@ -36,17 +36,17 @@ function fill(text: string, vars?: Record<string, string | number>): string {
   return text.replace(/\{(\w+)\}/g, (m, name: string) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : m));
 }
 
-/** Texto de una clave en el idioma actual (si falta: inglés; si falta también: la propia clave). */
+/** Text of a key in the current language (if missing: English; if that's missing too: the key itself). */
 export function t(key: Key, vars?: Record<string, string | number>): string {
   return tk(key, vars);
 }
 
-/** Plural sencillo (EN y ES): `<base>.one` si n = 1, `<base>.other` si no; `{n}` va con el formato del idioma. */
+/** Simple plural (EN and ES): `<base>.one` if n = 1, `<base>.other` otherwise; `{n}` uses the language's format. */
 export function tn(base: string, n: number, vars?: Record<string, string | number>): string {
   return tk(`${base}.${n === 1 ? 'one' : 'other'}`, { n: n.toLocaleString(current === 'es' ? 'es-ES' : 'en-US', { useGrouping: 'always' } as unknown as Intl.NumberFormatOptions), ...vars });
 }
 
-/** Igual que `t` pero para claves construidas en tiempo de ejecución, p. ej. tk(`agent.status.${s}`). */
+/** Same as `t` but for keys built at runtime, e.g. tk(`agent.status.${s}`). */
 export function tk(key: string, vars?: Record<string, string | number>): string {
   return fill(lookup(current, key) || lookup('en', key) || key, vars);
 }

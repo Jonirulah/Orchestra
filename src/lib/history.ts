@@ -1,7 +1,7 @@
-// Lógica pura del panel de gráficas de la barra de estado (histórico de la última hora): escalas, rutas SVG con huecos,
-// estadísticas y valor bajo el cursor. Sin Svelte ni Tauri: se prueba con node --test.
+// Pure logic of the status bar's chart panel (history of the last hour): scales, SVG paths with gaps,
+// statistics and value under the cursor. No Svelte or Tauri: tested with node --test.
 
-/** Un punto del histórico tal como llega de Rust (history.rs). `null` = la fuente no da ese dato (se omite, nunca cero). */
+/** A history point as it arrives from Rust (history.rs). `null` = the source doesn't give that value (omitted, never zero). */
 export interface HistPoint {
   t: number;
   cpu: number;
@@ -15,17 +15,17 @@ export interface HistPoint {
   diskWrite: number | null;
 }
 
-/** De dónde sale el histórico del panel: este equipo o el servidor del panel SSH enfocado (clave del monitor). */
+/** Where the panel's history comes from: this machine or the server of the focused SSH pane (monitor key). */
 export type HistSource = { kind: 'local' } | { kind: 'remote'; key: string; host: string };
 
-/** Ventana del panel: una hora. */
+/** Panel window: one hour. */
 export const WINDOW_SEC = 3600;
-/** Intervalo nominal del muestreo (s): lo que se supone si no hay puntos para medirlo. */
+/** Nominal sampling interval (s): what is assumed if there are no points to measure it. */
 export const STEP_SEC = 5;
-/** Cada cuánto se refresca el panel abierto (ms). */
+/** How often the open panel refreshes (ms). */
 export const REFRESH_MS = 5000;
 
-/** Intervalo típico entre puntos: la mediana de las diferencias positivas (resiste huecos). Sin datos: `STEP_SEC`. */
+/** Typical interval between points: the median of the positive differences (resists gaps). No data: `STEP_SEC`. */
 export function stepOf(pts: readonly { t: number }[]): number {
   const d: number[] = [];
   for (let i = 1; i < pts.length; i++) { const x = pts[i].t - pts[i - 1].t; if (x > 0) d.push(x); }
@@ -34,10 +34,10 @@ export function stepOf(pts: readonly { t: number }[]): number {
   return d[Math.floor(d.length / 2)];
 }
 
-/** Salto a partir del cual la línea se corta (no se interpola): más de 3 intervalos sin muestras. */
+/** Jump beyond which the line breaks (no interpolation): more than 3 intervals without samples. */
 export const gapOf = (step: number): number => 3 * Math.max(1, step);
 
-/** Dominio de tiempo del eje X: la última hora hasta el último punto, o desde el primero si hay menos. */
+/** Time domain of the X axis: the last hour up to the last point, or from the first one if there's less. */
 export function timeDomain(pts: readonly { t: number }[]): { t0: number; t1: number } {
   if (!pts.length) return { t0: 0, t1: 1 };
   const t1 = pts[pts.length - 1].t;
@@ -45,12 +45,12 @@ export function timeDomain(pts: readonly { t: number }[]): { t0: number; t1: num
   return { t0, t1: t1 > t0 ? t1 : t0 + 1 };
 }
 
-/** Minutos que cubre el dominio, redondeados (al menos 1): para la etiqueta «-N min». */
+/** Minutes the domain covers, rounded (at least 1): for the "-N min" label. */
 export const spanMinutes = (d: { t0: number; t1: number }): number => Math.max(1, Math.round((d.t1 - d.t0) / 60));
 
 /**
- * Techo «bonito» para una escala automática: 1, 2, 2.5 o 5 por potencia de 10, por encima de `v`.
- * `floor` evita que una serie casi plana (p. ej. 3 B/s) se dibuje como montañas.
+ * "Nice" ceiling for an automatic scale: 1, 2, 2.5 or 5 per power of 10, above `v`.
+ * `floor` keeps an almost flat series (e.g. 3 B/s) from being drawn as mountains.
  */
 export function niceMax(v: number, floor = 1): number {
   const x = Number.isFinite(v) && v > floor ? v : floor;
@@ -59,7 +59,7 @@ export function niceMax(v: number, floor = 1): number {
   return 10 * p;
 }
 
-/** Techo «bonito» para bytes/s en unidades binarias (KB, MB… de 1024), para que la etiqueta salga redonda. Mínimo 1 KB/s. */
+/** "Nice" ceiling for bytes/s in binary units (KB, MB… of 1024), so the label comes out round. Minimum 1 KB/s. */
 export function niceBytes(v: number): number {
   const x = Number.isFinite(v) && v > 1024 ? v : 1024;
   let u = 1;
@@ -80,7 +80,7 @@ export function yOf(v: number, b: Box): number {
   return pad + (1 - r) * (b.h - 2 * pad);
 }
 
-/** Tramos continuos de una serie: se corta donde falta el valor (`null`/no finito) o el salto supera `gap` segundos. */
+/** Continuous runs of a series: broken where the value is missing (`null`/not finite) or the jump exceeds `gap` seconds. */
 export function segments(pts: readonly { t: number }[], get: (i: number) => number | null, gap: number): { t: number; v: number }[][] {
   const out: { t: number; v: number }[][] = [];
   let cur: { t: number; v: number }[] = [];
@@ -100,8 +100,8 @@ export function segments(pts: readonly { t: number }[], get: (i: number) => numb
 const f = (n: number): string => (Math.round(n * 10) / 10).toString();
 
 /**
- * Rutas SVG de una serie: `line` (trazo) y `area` (relleno hasta la base), una subruta por tramo.
- * Un tramo de un solo punto se dibuja como un trazo mínimo (con extremos redondos se ve como un punto).
+ * SVG paths of a series: `line` (stroke) and `area` (fill down to the base), one subpath per run.
+ * A single-point run is drawn as a minimal stroke (with round caps it looks like a dot).
  */
 export function seriesPaths(segs: readonly { t: number; v: number }[][], b: Box): { line: string; area: string } {
   const line: string[] = [];
@@ -121,7 +121,7 @@ export function seriesPaths(segs: readonly { t: number; v: number }[][], b: Box)
   return { line: line.join(''), area: area.join('') };
 }
 
-/** Actual (último valor presente), máximo y media de una serie; `null` si no hay ningún valor. */
+/** Current (last present value), maximum and mean of a series; `null` if there's no value. */
 export function stats(vals: readonly (number | null)[]): { cur: number; max: number; avg: number } | null {
   let n = 0, sum = 0, max = -Infinity, cur: number | null = null;
   for (const v of vals) {
@@ -131,7 +131,7 @@ export function stats(vals: readonly (number | null)[]): { cur: number; max: num
   return n && cur !== null ? { cur, max, avg: sum / n } : null;
 }
 
-/** Índice del punto más cercano en el tiempo a `t` (búsqueda binaria; los puntos van ordenados). -1 si no hay puntos. */
+/** Index of the point closest in time to `t` (binary search; points are sorted). -1 if there are no points. */
 export function nearestIndex(pts: readonly { t: number }[], t: number): number {
   if (!pts.length) return -1;
   let lo = 0, hi = pts.length - 1;
@@ -143,22 +143,22 @@ export function nearestIndex(pts: readonly { t: number }[], t: number): number {
   return lo;
 }
 
-/** Tiempo que corresponde a una x del ratón dentro de la gráfica. */
+/** Time that corresponds to a mouse x within the chart. */
 export function tAtX(x: number, b: Box): number {
   const r = b.w > 0 ? Math.min(1, Math.max(0, x / b.w)) : 0;
   return b.t0 + r * (b.t1 - b.t0);
 }
 
-/** % de uso (0-100) o `null` si el total no es válido. */
+/** Usage % (0-100) or `null` if the total isn't valid. */
 export function pct(used: number | null, total: number | null): number | null {
   if (used === null || total === null || !(total > 0)) return null;
   return Math.min(100, Math.max(0, (used / total) * 100));
 }
 
-/** «hace N min» relativo al último punto: 0 = ahora. */
+/** "N min ago" relative to the last point: 0 = now. */
 export const minutesAgo = (t: number, t1: number): number => Math.max(0, Math.round((t1 - t) / 60));
 
-/** Hora local «HH:MM:SS» de un punto (para el tooltip). */
+/** Local time "HH:MM:SS" of a point (for the tooltip). */
 export function clock(t: number): string {
   const d = new Date(t * 1000);
   const p = (n: number) => String(n).padStart(2, '0');
@@ -166,8 +166,8 @@ export function clock(t: number): string {
 }
 
 /**
- * Datos de ejemplo para la demo del navegador: `minutes` minutos cada 5 s hasta `now`, con un hueco de ~2 min
- * (para ver la línea cortada) y, si `swap` es falso, sin swap. Deterministas para un mismo `now` redondeado.
+ * Sample data for the browser demo: `minutes` minutes every 5 s up to `now`, with a gap of ~2 min
+ * (to see the broken line) and, if `swap` is false, no swap. Deterministic for the same rounded `now`.
  */
 export function demoHistory(now: number, minutes: number, opts: { seed?: number; swap?: boolean; ramGB?: number } = {}): HistPoint[] {
   const GB = 1024 ** 3;
@@ -179,7 +179,7 @@ export function demoHistory(now: number, minutes: number, opts: { seed?: number;
   for (let i = n; i >= 0; i--) {
     const t = end - i * STEP_SEC;
     const k = t / 60;
-    if (i > n * 0.55 && i < n * 0.55 + 24) continue; // hueco: el equipo «dormía»
+    if (i > n * 0.55 && i < n * 0.55 + 24) continue; // gap: the machine was "asleep"
     const burst = Math.max(0, Math.sin(k / 3.1 + seed)) ** 6;
     const noise = Math.sin(t * 0.37 + seed) * Math.sin(t * 0.11);
     out.push({

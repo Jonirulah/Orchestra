@@ -15,9 +15,9 @@ const pane = (id: string, ref?: string, kind: 'ssh' | 'shell' = 'ssh') => ({ id,
 const H1 = host('h1', 'a.example.com', { user: 'root', port: 2222 });
 const H2 = host('h2', 'b.example.com');
 
-// ---------- petición y claves ----------
+// ---------- request and keys ----------
 
-test('rmReq: solo con remoteMetrics, y la clave coincide con la de Rust (user@host:puerto|salto)', () => {
+test('rmReq: only with remoteMetrics, and the key matches Rust\'s (user@host:port|jump)', () => {
   assert.equal(rmReq({ ...H1, remoteMetrics: undefined }, 3), null);
   assert.equal(rmReq({ ...H1, remoteMetrics: false }, 3), null);
   const r = rmReq(H1, 3)!;
@@ -25,7 +25,7 @@ test('rmReq: solo con remoteMetrics, y la clave coincide con la de Rust (user@ho
   assert.equal(rmKey(rmReq(host('x', 'c.example.com', { proxyJump: ' j@bastion ' }), 3)!), '@c.example.com:22|j@bastion');
 });
 
-test('rmReq: el secreto nunca viaja, solo el nombre de la entrada de la bóveda', () => {
+test('rmReq: the secret never travels, only the name of the vault entry', () => {
   const h = host('h3', 'd.example.com', { authMethod: 'password', hasPassword: true });
   const r = rmReq(h, 4)!;
   assert.equal(r.secretKey, 'host:h3:password');
@@ -37,37 +37,37 @@ test('rmReq: el secreto nunca viaja, solo el nombre de la entrada de la bóveda'
   assert.equal(k.secretKey, 'host:h5:passphrase');
 });
 
-test('hostOfPane: solo paneles SSH de un host guardado (no alias ni shells)', () => {
+test('hostOfPane: only SSH panes of a saved host (no aliases or shells)', () => {
   assert.equal(hostOfPane(pane('p', 'h1'), [H1, H2]), H1);
   assert.equal(hostOfPane(pane('p', 'cfg:prod'), [H1]), undefined);
   assert.equal(hostOfPane(pane('p', 'h1', 'shell'), [H1]), undefined);
   assert.equal(hostOfPane(pane('p', undefined), [H1]), undefined);
 });
 
-// ---------- qué monitores deben existir ----------
+// ---------- which monitors must exist ----------
 
-test('varios paneles del mismo host (en pestañas distintas) = 1 monitor', () => {
+test('several panes of the same host (in different tabs) = 1 monitor', () => {
   const ws = [{ panes: [pane('p1', 'h1'), pane('p2', 'h1'), pane('p3', 'h1')] }, { panes: [pane('p4', 'h1')] }];
   assert.equal(desiredMonitors(ws, [H1], {}, 3).size, 1);
 });
 
-test('otro host = otro monitor; shells y alias no cuentan', () => {
+test('another host = another monitor; shells and aliases don\'t count', () => {
   const ws = [{ panes: [pane('p1', 'h1'), pane('p2', 'h2'), pane('p3', undefined, 'shell'), pane('p4', 'cfg:x')] }];
   assert.equal(desiredMonitors(ws, [H1, H2], {}, 3).size, 2);
 });
 
-test('el último panel que termina quita el monitor; con otro vivo se mantiene', () => {
+test('the last pane that ends removes the monitor; with another one alive it stays', () => {
   const ws = [{ panes: [pane('p1', 'h1'), pane('p2', 'h1')] }];
   assert.equal(desiredMonitors(ws, [H1], { p1: { state: 'exited' }, p2: { state: 'running' } }, 3).size, 1);
   assert.equal(desiredMonitors(ws, [H1], { p1: { state: 'exited' }, p2: { state: 'exited' } }, 3).size, 0);
   assert.equal(desiredMonitors([{ panes: [] }], [H1], {}, 3).size, 0, 'cerrados todos');
 });
 
-test('con las métricas apagadas en el host no hay monitor', () => {
+test('with metrics off on the host there is no monitor', () => {
   assert.equal(desiredMonitors([{ panes: [pane('p1', 'h1')] }], [{ ...H1, remoteMetrics: false }], {}, 3).size, 0);
 });
 
-test('el foco y la visibilidad no intervienen en qué monitores existen', () => {
+test('focus and visibility play no part in which monitors exist', () => {
   const ws = [{ panes: [pane('p1', 'h1')] }];
   const a = desiredMonitors(ws, [H1], { p1: { state: 'running' } }, 3);
   const b = desiredMonitors(ws, [H1], {}, 3);
@@ -80,14 +80,14 @@ class Fake implements RmBackend {
   stop(k: string) { this.stops.push(k); }
 }
 
-test('RmController: un arranque por destino, para al desaparecer y no repite', () => {
+test('RmController: one start per destination, stops when it disappears and doesn\'t repeat', () => {
   const be = new Fake();
   const c = new RmController(be);
   const ws = [{ panes: [pane('p1', 'h1'), pane('p2', 'h1'), pane('p3', 'h2')] }];
   const want = desiredMonitors(ws, [H1, H2], {}, 3);
   assert.equal(c.sync(want).started.length, 2);
-  assert.equal(c.sync(want).started.length, 0, 'sincronizar de nuevo no reconecta');
-  assert.equal(be.starts.length, 2, 'un solo arranque por host aunque haya 2 paneles');
+  assert.equal(c.sync(want).started.length, 0, 'syncing again doesn\'t reconnect');
+  assert.equal(be.starts.length, 2, 'a single start per host even with 2 panes');
   const r = c.sync(desiredMonitors([{ panes: [pane('p1', 'h1')] }], [H1, H2], {}, 3));
   assert.deepEqual(r.stopped, ['@b.example.com:22|']);
   assert.deepEqual(be.stops, ['@b.example.com:22|']);
@@ -96,7 +96,7 @@ test('RmController: un arranque por destino, para al desaparecer y no repite', (
   assert.deepEqual(c.keys(), []);
 });
 
-test('RmController: cambiar el intervalo reenvía la petición y suelta la referencia sobrante', async () => {
+test('RmController: changing the interval resends the request and releases the extra reference', async () => {
   const be = new Fake();
   const c = new RmController(be);
   const ws = [{ panes: [pane('p1', 'h1')] }];
@@ -104,14 +104,14 @@ test('RmController: cambiar el intervalo reenvía la petición y suelta la refer
   c.sync(desiredMonitors(ws, [H1], {}, 6));
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(be.starts.map((s) => s.interval), [3, 6]);
-  assert.equal(be.stops.length, 1, 'el recuento de Rust vuelve a 1');
+  assert.equal(be.stops.length, 1, 'the Rust count goes back to 1');
 });
 
-// ---------- ajustes y fuente de la barra ----------
+// ---------- settings and bar source ----------
 
 const rs = (): RemoteSample => ({ ready: true, cpu: 12, ramUsed: 1, ramTotal: 2, swapUsed: 0, swapTotal: 0, diskRead: 0, diskWrite: 0, netIn: 0, netOut: 0, uptime: 5, hostname: 'srv', cores: 4, load: 0.5 });
 
-test('cleanRmInterval: 2..10, por defecto 3, basura = por defecto', () => {
+test('cleanRmInterval: 2..10, default 3, garbage = default', () => {
   assert.equal(DEFAULT_RM_INTERVAL, 3);
   assert.deepEqual([...RM_INTERVAL_LIMITS], [2, 10]);
   assert.equal(cleanRmInterval(0), 2);
@@ -121,7 +121,7 @@ test('cleanRmInterval: 2..10, por defecto 3, basura = por defecto', () => {
   for (const v of ['3', null, undefined, NaN, Infinity, {}]) assert.equal(cleanRmInterval(v), 3);
 });
 
-test('clampSettings acota remoteMetricsInterval; la sección general lo restablece', () => {
+test('clampSettings clamps remoteMetricsInterval; the general section resets it', () => {
   assert.equal(clampSettings({ remoteMetricsInterval: 500 }).remoteMetricsInterval, 10);
   assert.equal(clampSettings({ remoteMetricsInterval: -3 }).remoteMetricsInterval, 2);
   assert.equal(clampSettings({}).remoteMetricsInterval, 3);
@@ -130,19 +130,19 @@ test('clampSettings acota remoteMetricsInterval; la sección general lo restable
   assert.equal(LIMITS.remoteMetricsInterval[0], 2);
 });
 
-test('metricSource: local si el host no tiene las métricas encendidas, aunque haya muestra', () => {
+test('metricSource: local if the host doesn\'t have metrics on, even with a sample', () => {
   assert.deepEqual(metricSource(false, { state: 'ok', sample: rs() }), { kind: 'local' });
   assert.deepEqual(metricSource(false, null), { kind: 'local' });
 });
 
-test('metricSource: remoto solo con estado ok y muestra', () => {
+test('metricSource: remote only with ok state and a sample', () => {
   const s = rs();
   const r = metricSource(true, { state: 'ok', sample: s });
   assert.equal(r.kind, 'remote');
   assert.equal(r.kind === 'remote' && r.sample, s);
 });
 
-test('metricSource: conectando, caído, desfasado o sin monitor NUNCA caen al equipo local ni dan ceros', () => {
+test('metricSource: connecting, down, stale or no monitor NEVER fall back to the local machine nor give zeros', () => {
   const cases: [RemoteSnap | null | undefined, string][] = [
     [null, 'none'], [undefined, 'none'], [{ state: 'none' }, 'none'], [{ state: 'connecting' }, 'connecting'],
     [{ state: 'stale', sample: rs() }, 'stale'], [{ state: 'unavailable', kind: 'hostkey', reason: 'x' }, 'unavailable'],
@@ -157,7 +157,7 @@ test('metricSource: conectando, caído, desfasado o sin monitor NUNCA caen al eq
   assert.deepEqual(u, { kind: 'remote-pending', state: 'unavailable', failKind: 'auth', reason: 'needs interactive login' });
 });
 
-test('metricSource no muta la entrada; los elementos de servidor son solo métricas', () => {
+test('metricSource doesn\'t mutate the input; the server items are only metrics', () => {
   const snap: RemoteSnap = { state: 'ok', sample: rs() };
   const before = JSON.stringify(snap);
   metricSource(true, snap);
@@ -165,9 +165,9 @@ test('metricSource no muta la entrada; los elementos de servidor son solo métri
   assert.ok((REMOTE_CAPABLE as readonly string[]).includes('cpu') && !(REMOTE_CAPABLE as readonly string[]).includes('agents'));
 });
 
-// ---------- modelo y copia de seguridad ----------
+// ---------- model and backup ----------
 
-test('normalizeHost: remoteMetrics solo se conserva como true', () => {
+test('normalizeHost: remoteMetrics is only kept as true', () => {
   const base = { id: 'h', name: 'n', tags: [], host: 'a.example.com', authMethod: 'agent' as const, agentAccess: 'none' as const };
   assert.equal(normalizeHost({ ...base, remoteMetrics: true }).remoteMetrics, true);
   for (const v of [false, 'true', 1, null, undefined]) assert.ok(!('remoteMetrics' in normalizeHost({ ...base, remoteMetrics: v as never })), String(v));
@@ -179,9 +179,9 @@ function state(hosts: Host[]): BackupState {
 }
 const NOW = new Date('2026-11-06T12:00:00Z');
 
-test('copia de seguridad: remoteMetrics hace el viaje de ida y vuelta; valores raros = apagado', () => {
+test('backup: remoteMetrics makes the round trip; odd values = off', () => {
   const txt = serializeBackup(buildBackup(state([host('h-1', 'srv1.example.com'), host('h-2', 'srv2.example.com', { remoteMetrics: undefined })]), { appVersion: '0.1.0', now: NOW }));
-  assert.ok(txt.includes('"remoteMetrics": true'), 'viaja en el archivo');
+  assert.ok(txt.includes('"remoteMetrics": true'), 'travels in the file');
   const r = parseBackup(txt);
   assert.ok(r.ok);
   assert.equal(r.sections.hosts.find((h) => h.id === 'h-1')?.remoteMetrics, true);

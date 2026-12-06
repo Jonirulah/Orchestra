@@ -1,41 +1,41 @@
-// Menú contextual: modelo de elementos, colocación en pantalla y navegación con teclado.
-// Módulo puro (sin Svelte ni Tauri): se prueba con node --test. El componente es ContextMenu.svelte.
+// Context menu: item model, on-screen placement and keyboard navigation.
+// Pure module (no Svelte or Tauri): tested with node --test. The component is ContextMenu.svelte.
 
 export interface MenuItem {
   id: string;
   label: string;
-  /** Texto de atajo o nota a la derecha («/login», «F2»…). */
+  /** Shortcut text or note on the right ("/login", "F2"…). */
   hint?: string;
   disabled?: boolean;
-  /** Rojo: acción destructiva. */
+  /** Red: destructive action. */
   danger?: boolean;
-  /** Fila separadora (el resto de campos no se usa). */
+  /** Separator row (the other fields aren't used). */
   separator?: boolean;
-  /** Si está, hacen falta dos clics: el primero muestra este texto («Click again to confirm»). */
+  /** If present, two clicks are needed: the first shows this text ("Click again to confirm"). */
   confirm?: string;
-  /** Punto de color a la izquierda. */
+  /** Color dot on the left. */
   swatch?: string;
-  /** Marca de «elegido» (capa de colores, disposición actual…). */
+  /** "Selected" mark (color layer, current layout…). */
   checked?: boolean;
-  /** Submenú de un nivel. */
+  /** One-level submenu. */
   children?: MenuItem[];
   run?: () => void;
 }
 
-/** Cuánto tarda en deshacerse la primera pulsación de un elemento «confirm». */
+/** How long the first press of a "confirm" item takes to wear off. */
 export const CONFIRM_MS = 2000;
-/** Separación mínima con el borde de la ventana. */
+/** Minimum gap to the window edge. */
 export const EDGE = 4;
 
 export const sep = (id = 'sep'): MenuItem => ({ id, label: '', separator: true });
 
-/** ¿Se puede elegir? (no es separador ni está desactivado). */
+/** Can it be chosen? (not a separator and not disabled). */
 export const isEnabled = (it: MenuItem): boolean => !it.separator && !it.disabled;
 
-/** Filas elegibles (sin separadores) — el tope de «filas visibles» habla de estas. */
+/** Choosable rows (no separators) — the "visible rows" cap refers to these. */
 export function entryCount(items: MenuItem[]): number { return items.filter((i) => !i.separator).length; }
 
-/** Quita separadores al principio, al final y los repetidos (un menú armado a trozos puede dejarlos sueltos). */
+/** Removes separators at the start, at the end and repeated ones (a menu assembled in pieces can leave them loose). */
 export function tidy(items: MenuItem[]): MenuItem[] {
   const out: MenuItem[] = [];
   for (const it of items) {
@@ -47,9 +47,9 @@ export function tidy(items: MenuItem[]): MenuItem[] {
 }
 
 /**
- * Esquina superior izquierda para un menú de `w`×`h` pedido en (`x`,`y`) dentro de una ventana `vw`×`vh`:
- * se queda donde se pidió si cabe; si no, se desplaza hacia dentro (nunca queda fuera ni pasa del margen).
- * Si el menú es más grande que la ventana, gana el borde superior/izquierdo.
+ * Top-left corner for a `w`×`h` menu requested at (`x`,`y`) inside a `vw`×`vh` window:
+ * it stays where requested if it fits; otherwise it shifts inwards (never outside nor past the margin).
+ * If the menu is bigger than the window, the top/left edge wins.
  */
 export function clampPosition(x: number, y: number, w: number, h: number, vw: number, vh: number, margin = EDGE): { x: number; y: number } {
   const maxX = vw - w - margin;
@@ -59,9 +59,9 @@ export function clampPosition(x: number, y: number, w: number, h: number, vw: nu
 
 export interface Box { left: number; top: number; right: number; bottom: number }
 
-/** Dónde abrir un submenú junto a la fila `parent`: a la derecha si cabe, si no a la izquierda; arriba alineado con la fila. */
+/** Where to open a submenu next to row `parent`: to the right if it fits, otherwise to the left; top aligned with the row. */
 export function placeSubmenu(parent: Box, w: number, h: number, vw: number, vh: number, margin = EDGE): { x: number; y: number; side: 'right' | 'left' } {
-  const overlap = 4; // se solapa un poco con el padre para que el puntero no cruce un hueco
+  const overlap = 4; // overlaps the parent a little so the pointer doesn't cross a gap
   let x = parent.right - overlap;
   let side: 'right' | 'left' = 'right';
   if (x + w > vw - margin) {
@@ -72,7 +72,7 @@ export function placeSubmenu(parent: Box, w: number, h: number, vw: number, vh: 
   return { x: c.x, y: c.y, side };
 }
 
-/** Siguiente índice elegible al pulsar ↑ ↓ Home End (con vuelta). `-1` si no hay ninguno. `cur` = -1: nada resaltado aún. */
+/** Next choosable index when pressing ↑ ↓ Home End (wrapping). `-1` if there is none. `cur` = -1: nothing highlighted yet. */
 export function moveActive(items: MenuItem[], cur: number, key: string): number {
   const n = items.length;
   if (!items.some(isEnabled)) return -1;
@@ -88,7 +88,7 @@ export function moveActive(items: MenuItem[], cur: number, key: string): number 
   return cur;
 }
 
-/** Primer elemento elegible (para enfocar al abrir con teclado). */
+/** First choosable item (to focus when opened with the keyboard). */
 export const firstEnabled = (items: MenuItem[]): number => items.findIndex(isEnabled);
 
 export type Activation =
@@ -98,8 +98,8 @@ export type Activation =
   | { kind: 'run'; armed: null };
 
 /**
- * Qué pasa al pulsar un elemento. `armed` = id del elemento «confirm» ya pulsado una vez (o null).
- * Desactivado y separador: nada. Con submenú: lo abre. Con `confirm`: la primera vez se arma, la segunda se ejecuta.
+ * What happens when an item is pressed. `armed` = id of the "confirm" item already pressed once (or null).
+ * Disabled and separator: nothing. With a submenu: opens it. With `confirm`: the first time it arms, the second it runs.
  */
 export function activate(item: MenuItem, armed: string | null): Activation {
   if (!isEnabled(item)) return { kind: 'none', armed };
@@ -108,10 +108,10 @@ export function activate(item: MenuItem, armed: string | null): Activation {
   return { kind: 'run', armed: null };
 }
 
-/** Texto que se pinta ahora: el de confirmación si el elemento está armado. */
+/** Text painted now: the confirmation one if the item is armed. */
 export const shownLabel = (item: MenuItem, armed: string | null): string => (item.confirm && armed === item.id ? item.confirm : item.label);
 
-/** Elementos nativos que conservan su menú del sistema (copiar/pegar) y el terminal, que tiene el suyo. */
+/** Native elements that keep their system menu (copy/paste) and the terminal, which has its own. */
 export interface TargetLike {
   tagName?: string;
   isContentEditable?: boolean;
@@ -125,6 +125,6 @@ export function keepsNativeMenu(el: TargetLike | null | undefined): boolean {
   return !!el.closest?.('.xterm');
 }
 
-/** ¿Es la pulsación que abre el menú del elemento enfocado? (tecla Menú o Shift+F10) */
+/** Is it the press that opens the focused element's menu? (Menu key or Shift+F10) */
 export const isMenuKey = (e: { key: string; shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean }): boolean =>
   e.key === 'ContextMenu' || (e.key === 'F10' && !!e.shiftKey && !e.ctrlKey && !e.altKey);

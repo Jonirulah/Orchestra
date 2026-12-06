@@ -27,7 +27,7 @@ test('same name + same fingerprint in several accounts = one row', () => {
 test('same name + different fingerprint = ONE row with variants A/B marked per cell, with what changes', () => {
   const a = def('github', 'f1', { envKeys: ['GITHUB_TOKEN'] });
   const b = def('github', 'f2', { args: ['-y', '@x/github@0.5'], envKeys: ['GH_PAT'] });
-  // f2 está en dos cuentas → es la A; f1 en una → B.
+  // f2 is in two accounts → it's A; f1 in one → B.
   const rows = buildMcpRows([acc('claude:a', [a]), acc('claude:b', [b]), acc('codex:c', [b]), acc('claude:d', [])]);
   assert.equal(rows.length, 1);
   const r = rows[0];
@@ -41,12 +41,12 @@ test('same name + different fingerprint = ONE row with variants A/B marked per c
   assert.deepEqual(cellLetters(r, 'claude:d'), []);
   assert.equal(variantOf(r, a)?.letter, 'B');
   assert.deepEqual(Object.keys(r.variants[0].cells).sort(), ['claude:b', 'codex:c']);
-  // Una cuenta con las dos variantes (en proyectos distintos) lleva las dos letras.
+  // An account with both variants (in different projects) carries both letters.
   const both = buildMcpRows([acc('claude:a', [a, { ...b, scope: 'local', projectPath: 'C:/p' }])]);
   assert.deepEqual(cellLetters(both[0], 'claude:a'), ['A', 'B']);
-  // Solo cambia un valor oculto (misma forma, distinta huella) → «values».
+  // Only a hidden value changes (same shape, different fingerprint) → "values".
   assert.deepEqual(diffDefs(def('x', 'f1', { envKeys: ['K'] }), def('x', 'f9', { envKeys: ['K'] })), ['values']);
-  // Mayúsculas/barras del comando y orden de las claves no cuentan como diferencia visible.
+  // Case/slashes of the command and key order don't count as a visible difference.
   assert.deepEqual(diffDefs(def('x', 'f1', { command: 'C:\\Tools\\NPX', envKeys: ['A', 'b'] }), def('x', 'f2', { command: 'c:/tools/npx', envKeys: ['B', 'a'] })), ['values']);
   assert.deepEqual(diffDefs(def('x', 'f1', { transport: 'http', command: null, url: 'https://a/mcp/' }), def('x', 'f2', { transport: 'http', command: null, url: 'https://b/mcp' })), ['url']);
 });
@@ -63,7 +63,7 @@ test('different names never mix; managed rows go last; same name in several proj
   ]);
   assert.deepEqual(rows.map((r) => r.name), ['unity', 'zeta', 'claude.ai Miro', 'claude.ai Trello']);
   assert.equal(rows[0].cells['claude:a'].length, 2);
-  assert.equal(rows[2].variants.length, 1); // misma huella vacía, nombres distintos: no se juntan
+  assert.equal(rows[2].variants.length, 1); // same empty fingerprint, different names: not merged
   assert.equal(rows[2].managed, true);
 });
 
@@ -99,7 +99,7 @@ test('column total = sum of enabled MCP that gave a number; partial if any confi
   const pend = def('postgres', 'f4', { scope: 'project', projectPath: 'C:/p', enabled: null });
   const ai = def('claude.ai Miro', '00', { scope: 'claudeai', managedBy: 'claude.ai' });
   const bad = def('linear', 'f5');
-  // Mismo MCP en dos proyectos (local): cuenta una vez, el mayor.
+  // Same MCP in two projects (local): counts once, the larger.
   const l1 = def('db', 'f6', { scope: 'local', projectPath: 'C:/a' });
   const l2 = def('db', 'f6', { scope: 'local', projectPath: 'C:/b' });
   const accs = [acc('claude:a', [gh, fs, off, pend, ai, bad, l1, l2]), acc('claude:e', [])];
@@ -107,7 +107,7 @@ test('column total = sum of enabled MCP that gave a number; partial if any confi
   const ok = (t: number): McpProbeResult => ({ status: 'ok', tools: 1, serverName: null, version: null, toolsBytes: t * 4, tokensEst: t });
   const res: Record<string, McpProbeResult> = {
     [probeKey('claude:a', gh)]: ok(11_800),
-    [probeKey('claude:a', off)]: ok(99_999), // apagado: no suma aunque se haya probado
+    [probeKey('claude:a', off)]: ok(99_999), // off: doesn't add even if it was probed
     [probeKey('claude:a', bad)]: { status: 'failed', msg: 'x' },
     [probeKey('claude:a', l1)]: ok(1_000),
     [probeKey('claude:a', l2)]: ok(3_000),
@@ -115,14 +115,14 @@ test('column total = sum of enabled MCP that gave a number; partial if any confi
   assert.deepEqual(columnTotal(rows, 'claude:a', res), { tokens: 14_800, probed: 2, pending: 1, failed: 1, unmeasurable: 1, partial: true });
   res[probeKey('claude:a', fs)] = ok(2_450);
   assert.deepEqual(columnTotal(rows, 'claude:a', res), { tokens: 17_250, probed: 3, pending: 0, failed: 1, unmeasurable: 1, partial: true });
-  // Solo con lo que da cifra el total deja de ser parcial.
+  // Only with what gives a number the total stops being partial.
   const clean = buildMcpRows([acc('claude:c', [gh, off, pend])]);
   const r2 = { [probeKey('claude:c', gh)]: ok(500), [probeKey('claude:c', off)]: ok(9_000) };
   assert.deepEqual(columnTotal(clean, 'claude:c', r2), { tokens: 500, probed: 1, pending: 0, failed: 0, unmeasurable: 0, partial: false });
-  // Pide sesión o no responde: tampoco da cifra -> parcial.
+  // Asks for a session or doesn't answer: gives no number either -> partial.
   const r3 = { ...r2, [probeKey('claude:c', gh)]: { status: 'needsAuth' } as McpProbeResult };
   assert.equal(columnTotal(clean, 'claude:c', r3).partial, true);
-  // Cuenta sin MCP: total vacío.
+  // Account without MCP: empty total.
   assert.deepEqual(columnTotal(rows, 'claude:e', res), { tokens: 0, probed: 0, pending: 0, failed: 0, unmeasurable: 0, partial: false });
 });
 
@@ -147,22 +147,22 @@ test('cell and detail say the same: off / not approved win over any probe; the c
   const pend = def('postgres', 'f4', { scope: 'project', projectPath: 'C:/p', enabled: null });
   const failed: McpProbeResult = { status: 'failed', msg: 'Connection refused' };
   const res = { [probeKey('claude:a', pend)]: failed };
-  // Detalle (una aparición) y celda (todas): mismo estado y mismo ámbito.
+  // Detail (one occurrence) and cell (all): same state and same scope.
   assert.deepEqual(defStatus(pend, failed), { status: 'pending', scope: 'project' });
   assert.deepEqual(cellView([pend], 'claude:a', res), { status: 'pending', scope: 'project' });
-  // Aprobado en otra cuenta: ahí sí manda la prueba.
+  // Approved in another account: there the probe rules.
   const on = { ...pend, enabled: true };
   assert.deepEqual(cellView([on], 'claude:b', { [probeKey('claude:b', on)]: failed }), { status: 'failed', scope: 'project', msg: 'Connection refused' });
-  // Sin probar: ámbito + «sin probar»; probado: ámbito + resultado.
+  // Untested: scope + "untested"; tested: scope + result.
   const gh = def('github', 'f1');
   assert.deepEqual(cellView([gh], 'claude:a', {}), { status: 'untested', scope: 'user' });
   assert.deepEqual(cellView([gh], 'claude:a', { [probeKey('claude:a', gh)]: { status: 'ok', tools: 14, serverName: null, version: null, toolsBytes: 1, tokensEst: 1 } }), { status: 'ok', scope: 'user', tools: 14 });
-  // Varios proyectos: manda la peor aparición activa; la apagada no tapa a la encendida.
+  // Several projects: the worst active occurrence rules; the off one doesn't hide the on one.
   const a = def('db', 'f6', { scope: 'local', projectPath: 'C:/a', enabled: false });
   const b = def('db', 'f6', { scope: 'local', projectPath: 'C:/b' });
   assert.equal(cellView([a, b], 'claude:a', {})!.status, 'untested');
   assert.equal(cellView(undefined, 'claude:a', {}), null);
-  // Gestionado fuera (claude.ai): no se prueba.
+  // Managed outside (claude.ai): not probed.
   assert.equal(cellView([def('claude.ai X', '0', { scope: 'claudeai', managedBy: 'claude.ai' })], 'claude:a', {})!.status, 'managed');
 });
 
@@ -179,17 +179,17 @@ test('probe error classifier: short kind for a translated sentence', () => {
   assert.equal(classifyProbeError('no answer to initialize').kind, 'other');
 });
 
-test('diff de versiones por fragmentos: resalta solo lo que cambia', () => {
+test('version diff by fragments: highlights only what changes', () => {
   const hl = (a: string, b: string) => diffPieces(a, b).filter((p) => p.changed).map((p) => p.text);
   assert.deepEqual(hl('npx -y @modelcontextprotocol/server-github@0.5.0', 'npx -y @modelcontextprotocol/server-github'), ['@0.5.0']);
   assert.deepEqual(hl('npx -y @modelcontextprotocol/server-github', 'npx -y @modelcontextprotocol/server-github@0.5.0'), []);
   assert.deepEqual(hl('GITHUB_TOKEN=•••', 'GITHUB_PERSONAL_ACCESS_TOKEN=•••'), ['GITHUB_TOKEN']);
   assert.deepEqual(hl('GITHUB_PERSONAL_ACCESS_TOKEN=•••', 'GITHUB_TOKEN=•••'), ['GITHUB_PERSONAL_ACCESS_TOKEN']);
-  // Los trozos juntan el texto completo.
+  // The pieces put the full text together.
   assert.equal(diffPieces('a b@1', 'a b').map((p) => p.text).join(''), 'a b@1');
 });
 
-test('desglose del total: qué suma, qué queda fuera y por qué; dos ámbitos cuentan una vez', () => {
+test('total breakdown: what adds up, what stays out and why; two scopes count once', () => {
   const on = def('gh', 'f1');
   const accounts: McpAccount[] = [{ id: 'c:a', provider: 'claude', dir: 'a', isDefault: false, label: null, source: '', error: null, servers: [
     on, { ...on, scope: 'local', projectPath: 'C:/p' }, def('fs', 'f2'), def('pw', 'f3'), def('off', 'f4', { enabled: false }),
@@ -204,7 +204,7 @@ test('desglose del total: qué suma, qué queda fuera y por qué; dos ámbitos c
   assert.deepEqual(b.multi, [{ name: 'gh', n: 2 }]);
 });
 
-test('palabras del comando con su resaltado: el salto de línea solo puede caer entre palabras', () => {
+test('command words with their highlighting: the line break can only fall between words', () => {
   const w = wordPieces(diffPieces('npx -y @modelcontextprotocol/server-github@0.5.0', 'npx -y @modelcontextprotocol/server-github'));
   assert.deepEqual(w.map((x) => x.map((p) => p.text).join('')), ['npx', '-y', '@modelcontextprotocol/server-github@0.5.0']);
   assert.deepEqual(w[2].filter((p) => p.changed).map((p) => p.text), ['@0.5.0']);

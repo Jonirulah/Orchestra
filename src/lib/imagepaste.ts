@@ -1,41 +1,41 @@
-// Pegar y soltar imágenes en los terminales. Módulo puro (sin Svelte ni Tauri): se prueba con node --test.
+// Pasting and dropping images in the terminals. Pure module (no Svelte or Tauri): tested with node --test.
 //
-// Ctrl+V (o el pegado del clic derecho) con una IMAGEN y sin texto en el portapapeles:
-//  - Panel de Claude Code: se le manda su propio atajo de «pegar imagen» (Alt+V en Windows = ESC v). Claude lee el
-//    portapapeles él mismo y sale «[Image #1]», igual que en su terminal nativo.
-//  - Codex, opencode y shells locales: Rust guarda la imagen en PNG en la caché y se pega su RUTA, citada para esa shell.
-//  - SSH (host guardado): Rust guarda el PNG, lo sube a ~/.cache/orchestra-paste/ del remoto y se pega la ruta remota.
-//    Los alias de ~/.ssh/config no tienen datos de conexión propios: aviso de que no está disponible.
-// Con texto en el portapapeles todo sigue igual (lo pega xterm, con bracketed paste).
+// Ctrl+V (or right-click paste) with an IMAGE and no text in the clipboard:
+//  - Claude Code pane: it's sent its own "paste image" shortcut (Alt+V on Windows = ESC v). Claude reads the
+//    clipboard itself and "[Image #1]" shows up, same as in its native terminal.
+//  - Codex, opencode and local shells: Rust saves the image as PNG in the cache and its PATH is pasted, quoted for that shell.
+//  - SSH (saved host): Rust saves the PNG, uploads it to the remote's ~/.cache/orchestra-paste/ and the remote path is pasted.
+//    ~/.ssh/config aliases have no connection data of their own: notice that it isn't available.
+// With text in the clipboard everything stays the same (xterm pastes it, with bracketed paste).
 import { activeSecretKey, providerOf } from './model.ts';
 import type { Account, Host, Pane } from './model.ts';
 
-/** Atajo de Claude Code para pegar una imagen: en Windows/WSL es Alt+V (su binario: `m ? "alt+v" : "ctrl+v"`), que un
- *  terminal envía como ESC seguido de «v». Se manda en UNA escritura para que Ink lo lea como meta+v y no como Escape. */
+/** Claude Code shortcut to paste an image: on Windows/WSL it's Alt+V (its binary: `m ? "alt+v" : "ctrl+v"`), which a
+ *  terminal sends as ESC followed by "v". It's sent in ONE write so Ink reads it as meta+v and not as Escape. */
 export const CLAUDE_IMAGE_PASTE = '\x1bv';
 
 export type ShellFlavor = 'pwsh' | 'cmd' | 'posix' | 'wsl';
 
 export type PasteTarget =
   | { kind: 'claude' }
-  /** Codex u opencode: su TUI reconoce la ruta pegada de una imagen y la adjunta. */
+  /** Codex or opencode: their TUI recognizes the pasted path of an image and attaches it. */
   | { kind: 'agent' }
   | { kind: 'shell'; flavor: ShellFlavor }
-  /** `host` = host guardado (se puede subir); sin él (alias de ~/.ssh/config) no hay subida. */
+  /** `host` = saved host (can upload); without it (~/.ssh/config alias) there's no upload. */
   | { kind: 'ssh'; host?: Host };
 
 export type PasteAction =
-  /** Lo de siempre: que xterm pegue el texto. */
+  /** The usual: let xterm paste the text. */
   | 'text'
-  /** Comprobar que hay imagen y mandar el atajo de Claude. */
+  /** Check there's an image and send Claude's shortcut. */
   | 'claude-key'
-  /** Guardar PNG y pegar su ruta local. */
+  /** Save PNG and paste its local path. */
   | 'save-path'
-  /** Guardar PNG, subirlo y pegar la ruta remota. */
+  /** Save PNG, upload it and paste the remote path. */
   | 'ssh-upload'
   | 'ssh-unavailable';
 
-/** `hasImage` sin definir = no se sabe (clic derecho: solo se lee el texto); Rust lo confirma y, si no hay, no pasa nada. */
+/** `hasImage` undefined = unknown (right click: only the text is read); Rust confirms it and, if there's none, nothing happens. */
 export interface ClipState { hasText: boolean; hasImage?: boolean }
 
 export function decidePaste(target: PasteTarget, clip: ClipState, enabled: boolean): PasteAction {
@@ -48,7 +48,7 @@ export function decidePaste(target: PasteTarget, clip: ClipState, enabled: boole
   }
 }
 
-/** Qué hacer con archivos soltados desde el Explorador (no depende del ajuste: soltar ya es explícito). */
+/** What to do with files dropped from Explorer (doesn't depend on the setting: dropping is already explicit). */
 export type DropPlan =
   | { do: 'paste'; text: string }
   | { do: 'upload'; images: string[]; skipped: number }
@@ -69,31 +69,31 @@ export function planDrop(target: PasteTarget, paths: readonly string[]): DropPla
   return { do: 'paste', text: ps.map((p) => quoteFor(target, p)).join(' ') };
 }
 
-// ---------- citar rutas ----------
+// ---------- quoting paths ----------
 
-/** PowerShell: tal cual si es «segura»; si no, comillas simples (duplicando también las tipográficas ‘ ’ ‚ ‛). */
+/** PowerShell: as is if "safe"; otherwise single quotes (also doubling the typographic ones ‘ ’ ‚ ‛). */
 export function quotePwsh(p: string): string {
   if (/^[A-Za-z0-9_\\/.:~+-]+$/.test(p)) return p;
   return `'${p.replace(/['‘’‚‛]/g, (c) => c + c)}'`;
 }
 
-/** cmd.exe: comillas dobles si hay espacios o caracteres especiales (en una ruta de Windows no puede haber «"»). */
+/** cmd.exe: double quotes if there are spaces or special characters (a Windows path can't contain a double quote). */
 export function quoteCmd(p: string): string {
   return /[\s&()[\]{}^=;!'+,`~%]/.test(p) ? `"${p}"` : p;
 }
 
-/** sh/bash/zsh: tal cual si es segura; si no, comillas simples con ' -> '\''. */
+/** sh/bash/zsh: as is if safe; otherwise single quotes with ' -> '\''. */
 export function quotePosix(p: string): string {
   if (/^[A-Za-z0-9_/.:@%+=,-]+$/.test(p)) return p;
   return `'${p.replace(/'/g, `'\\''`)}'`;
 }
 
-/** TUI de un agente (Claude, Codex, opencode): comillas dobles solo si hay espacios (todas las quitan al reconocer la ruta). */
+/** An agent's TUI (Claude, Codex, opencode): double quotes only if there are spaces (they all strip them when recognizing the path). */
 export function quoteAgent(p: string): string {
   return /\s/.test(p) ? `"${p}"` : p;
 }
 
-/** C:\Users\x -> /mnt/c/Users/x (WSL). Una ruta que no es de unidad se deja con barras normales. */
+/** C:\Users\x -> /mnt/c/Users/x (WSL). A path that isn't a drive path is left with forward slashes. */
 export function wslPath(p: string): string {
   const m = /^([A-Za-z]):[\\/](.*)$/.exec(p);
   const rest = (m ? m[2] : p).replace(/\\/g, '/');
@@ -107,7 +107,7 @@ export function msysPath(p: string): string {
   return m ? `/${m[1].toLowerCase()}/${rest}` : rest;
 }
 
-/** Ruta LOCAL de Windows lista para pegar en ese panel. */
+/** LOCAL Windows path ready to paste in that pane. */
 export function quoteFor(target: PasteTarget, p: string): string {
   switch (target.kind) {
     case 'claude':
@@ -123,11 +123,11 @@ export function quoteFor(target: PasteTarget, p: string): string {
   }
 }
 
-// ---------- de un panel a su destino ----------
+// ---------- from a pane to its target ----------
 
 const base = (prog: string): string => (prog.split(/[\\/]/).pop() ?? '').toLowerCase().replace(/\.exe$/, '');
 
-/** Shell de un panel local por su perfil (`ref`) o, si no, por el programa. */
+/** Shell of a local pane by its profile (`ref`) or, otherwise, by the program. */
 export function shellFlavor(p: Pick<Pane, 'ref' | 'spec'>): ShellFlavor {
   const ref = p.ref ?? '';
   if (ref === 'cmd') return 'cmd';
@@ -152,7 +152,7 @@ export function pasteTarget(p: Pick<Pane, 'kind' | 'ref' | 'spec'>, accounts: re
   return { kind: 'shell', flavor: shellFlavor(p) };
 }
 
-/** Destino que espera `ssh_upload_image` (mismo `Dest` de Rust que las métricas del servidor): solo el NOMBRE del secreto. */
+/** Target `ssh_upload_image` expects (same Rust `Dest` as the server metrics): only the secret's NAME. */
 export interface UploadDest {
   user?: string; host: string; port: number; identity?: string; identitiesOnly: boolean; jump?: string; secretKey?: string;
 }
@@ -170,7 +170,7 @@ export function uploadDest(h: Host): UploadDest {
   };
 }
 
-/** Error de Rust «too-large:<bytes>» -> MB (una cifra decimal), o null si es otro error. */
+/** Rust error "too-large:<bytes>" -> MB (one decimal), or null if it's another error. */
 export function tooLargeMb(err: string): number | null {
   const m = /too-large:(\d+)/.exec(err);
   return m ? Math.round(Number(m[1]) / 104857.6) / 10 : null;

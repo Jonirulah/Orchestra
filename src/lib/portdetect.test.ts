@@ -8,9 +8,9 @@ import { normalizeHost, type Host } from './model.ts';
 
 const E = '\x1b';
 
-// Líneas REALES de servidores de desarrollo (copiadas de su salida) -> puerto que deben dar.
+// REAL lines from development servers (copied from their output) -> port they must give.
 const REAL: [string, number[]][] = [
-  // Vite / SvelteKit / Astro (con colores y el puerto en negrita)
+  // Vite / SvelteKit / Astro (with colors and the port in bold)
   [`  ${E}[32m➜${E}[39m  ${E}[1mLocal${E}[22m:   ${E}[36mhttp://localhost:${E}[1m5173${E}[22m/${E}[39m`, [5173]],
   ['  ➜  Network: http://192.168.1.34:5173/', [5173]],
   ['  ┃ Local    http://localhost:4321/', [4321]],
@@ -38,7 +38,7 @@ const REAL: [string, number[]][] = [
   // python -m http.server
   ['Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ...', [8000]],
   ['Serving HTTP on :: port 8080 (http://[::]:8080/) ...', [8080]],
-  // Express y Node a mano
+  // Express and hand-written Node
   ['Server listening on port 4000', [4000]],
   ['Example app listening on port 3000', [3000]],
   ['Server running at http://127.0.0.1:3000/', [3000]],
@@ -64,17 +64,17 @@ const REAL: [string, number[]][] = [
   ['[Sat Nov  7 17:04:11 2026] PHP 8.3.0 Development Server (http://localhost:8000) started', [8000]],
   // Ollama
   ['time=2026-11-07T17:04:11Z level=INFO source=routes.go msg="Listening on 127.0.0.1:11434 (version 0.4.0)"', [11434]],
-  // nginx/caddy en el 80 y 443
+  // nginx/caddy on 80 and 443
   ['caddy: serving initial configuration on https://localhost:443', [443]],
   ['http://localhost:80/', [80]],
 ];
 
-test('detecta los puertos en líneas reales de servidores de desarrollo', () => {
+test('detects the ports in real lines from development servers', () => {
   assert.ok(REAL.filter(([, p]) => p.length).length >= 25);
   for (const [line, want] of REAL) assert.deepEqual(detectPorts(line), want, JSON.stringify(line));
 });
 
-// Lo que NO debe saltar.
+// What must NOT trigger.
 const NOPE = [
   'Last login: Sat Nov  7 17:04:11 2026 from 10.0.0.5',
   '12:30:45 up 3 days,  2:01,  1 user,  load average: 0.00, 0.01, 0.05',
@@ -96,12 +96,12 @@ const NOPE = [
   'commit 3000abc localhost',
 ];
 
-test('no salta con horas, rutas, ratios ni el 22 del propio ssh', () => {
+test('doesn\'t trigger on times, paths, ratios or ssh\'s own 22', () => {
   for (const line of NOPE) assert.deepEqual(detectPorts(line), [], line);
 });
 
-test('stripAnsi quita colores, OSC y controles', () => {
-  assert.equal(stripAnsi(`${E}[1;32mok${E}[0m ${E}]0;título${E}\\fin${E}]8;;http://x${E}\\link${E}]8;;${E}\\`), 'ok finlink');
+test('stripAnsi removes colors, OSC and controls', () => {
+  assert.equal(stripAnsi(`${E}[1;32mok${E}[0m ${E}]0;title${E}\\fin${E}]8;;http://x${E}\\link${E}]8;;${E}\\`), 'ok finlink');
   assert.equal(stripAnsi(`a${E}[2Kb\x07c`), 'abc');
 });
 
@@ -112,17 +112,17 @@ test('portAllowed', () => {
   for (const p of [0, 22, 21, 1023, 5432, 65536, 3.5, -1, Number.NaN]) assert.equal(portAllowed(p), false, String(p));
 });
 
-test('PortScanner junta líneas partidas en trozos y no repite en el mismo trozo', () => {
+test('PortScanner joins lines split into chunks and doesn\'t repeat within the same chunk', () => {
   const s = new PortScanner();
   assert.deepEqual(s.feed('  ➜  Local:   http://local'), []);
   assert.deepEqual(s.feed(`host:${E}[1m51`), []);
   assert.deepEqual(s.feed(`73${E}[22m/\r\n  ➜  Network: http://10.0.0.2:5173/\r\n`), [5173]);
   assert.deepEqual(s.feed('Listening on :8080\rmore'), [8080]);
   assert.deepEqual(s.feed('x'.repeat(5000)), []);
-  assert.deepEqual(s.feed('\n'), []); // la línea gigante sin terminar se descartó
+  assert.deepEqual(s.feed('\n'), []); // the giant unfinished line was dropped
 });
 
-test('destKey y tunnelId coinciden con Rust (Dest::key / tunnel_id)', () => {
+test('destKey and tunnelId match Rust (Dest::key / tunnel_id)', () => {
   const d = { user: 'demo', host: 'example.org', port: 2222, jump: 'bastion' };
   assert.equal(destKey(d), 'demo@example.org:2222|bastion');
   assert.equal(tunnelId(d, 3000), 'demo@example.org:2222|bastion#3000');
@@ -132,12 +132,12 @@ test('destKey y tunnelId coinciden con Rust (Dest::key / tunnel_id)', () => {
 
 const host = (id: string, extra: Partial<Host> = {}): Host => normalizeHost({ id, name: id, host: `${id}.lan`, tags: [], authMethod: 'agent', agentAccess: 'none', ...extra } as Host);
 
-test('fwdDest solo lleva el NOMBRE del secreto', () => {
+test('fwdDest only carries the secret\'s NAME', () => {
   const h = host('web', { user: 'u', port: 2200, authMethod: 'key', identityFile: 'C:\\k', proxyJump: ' bastion ' });
   assert.deepEqual(fwdDest(h), { host: 'web.lan', port: 2200, user: 'u', identity: 'C:\\k', identitiesOnly: true, jump: 'bastion' });
 });
 
-test('reenvíos guardados: validación y normalizeHost', () => {
+test('saved forwards: validation and normalizeHost', () => {
   assert.deepEqual(cleanForwards([{ remote: 3000 }, { remote: '8080', local: 18080 }, { remote: 3000, local: 1 }, { remote: 0 }, { remote: 70000 }, 'x', null, { remote: 5000, local: 5000 }]),
     [{ remote: 3000 }, { remote: 8080, local: 18080 }, { remote: 5000 }]);
   assert.equal(cleanForwards([]), undefined);
@@ -150,7 +150,7 @@ test('reenvíos guardados: validación y normalizeHost', () => {
   assert.equal(parsePort('0'), null);
 });
 
-test('al cerrar el último panel del host se paran sus túneles automáticos, no los guardados', () => {
+test('closing the host\'s last pane stops its automatic tunnels, not the saved ones', () => {
   const hosts = [host('a', { forwards: [{ remote: 8080 }] }), host('b')];
   const tunnels = [{ id: 'A#3000', remotePort: 3000 }, { id: 'A#8080', remotePort: 8080 }, { id: 'B#5173', remotePort: 5173 }, { id: 'X#1', remotePort: 1 }];
   const meta = { 'A#3000': { hostId: 'a', auto: true }, 'A#8080': { hostId: 'a', auto: false }, 'B#5173': { hostId: 'b', auto: true } };
@@ -159,7 +159,7 @@ test('al cerrar el último panel del host se paran sus túneles automáticos, no
   assert.deepEqual(autoTunnelsToStop(tunnels, meta, hosts, new Set()), ['A#3000', 'B#5173']);
 });
 
-test('los guardados arrancan al conectar y solo una vez', () => {
+test('the saved ones start on connect and only once', () => {
   const a = host('a', { forwards: [{ remote: 8080 }, { remote: 3000, local: 13000 }] });
   const hosts = [a, host('b')];
   assert.deepEqual(savedToStart(hosts, new Set(), new Set()), []);
@@ -168,7 +168,7 @@ test('los guardados arrancan al conectar y solo una vez', () => {
   assert.deepEqual(savedToStart(hosts, new Set(['a']), new Set(['@a.lan:22|#8080', '@a.lan:22|#3000'])), []);
 });
 
-test('un puerto no avisa dos veces ni si ya está reenviado', () => {
+test('a port doesn\'t notify twice nor if it\'s already forwarded', () => {
   assert.equal(shouldOffer('a', 3000, new Set(), new Set()), true);
   assert.equal(shouldOffer('a', 3000, new Set(['a:3000']), new Set()), false);
   assert.equal(shouldOffer('a', 3000, new Set(), new Set(['a:3000'])), false);
@@ -176,14 +176,14 @@ test('un puerto no avisa dos veces ni si ya está reenviado', () => {
   assert.equal(shouldOffer('a', 22, new Set(), new Set()), false);
 });
 
-test('aspecto de cada estado', () => {
+test('look of each state', () => {
   assert.equal(tunnelLook({ state: 'up' }), 'ok');
   assert.equal(tunnelLook({ state: 'connecting' }), 'wait');
   assert.equal(tunnelLook({ state: 'down' }), 'down');
   assert.equal(tunnelLook({ state: 'error' }), 'bad');
 });
 
-test('los reenvíos guardados viajan en la copia de seguridad (solo números) y la basura se limpia al leerla', async () => {
+test('saved forwards travel in the backup (numbers only) and garbage is cleaned when reading it', async () => {
   const { buildBackup, serializeBackup, parseBackup } = await import('./backup.ts');
   const { DEFAULTS } = await import('./settings.ts');
   const h = host('h1', { forwards: [{ remote: 3000 }, { remote: 8080, local: 18080 }] });
