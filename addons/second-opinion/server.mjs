@@ -490,15 +490,17 @@ function launch(exe, args, opts) {
   return /\.(m?js)$/i.test(exe) ? spawn(process.execPath, [exe, ...args], opts) : spawn(exe, args, opts);
 }
 
-// ---------- accounts (Google through agy, ChatGPT through Codex) and rotation by quota ----------
-// cfg.accounts = [{ id, label, dir|null, enabled, type: "agy"|"codex" }], in the order they are tried. dir null = the
-// default account (agy: the one in the keychain; Codex: ~/.codex). Without a list: only the default one.
+// ---------- accounts (Google through agy, ChatGPT through Codex, Claude through Claude Code) and rotation by quota ----------
+// cfg.accounts = [{ id, label, dir|null, enabled, type: "agy"|"codex"|"claude" }], in the order they are tried. dir null =
+// the default account (agy: the one in the keychain; Codex: ~/.codex; Claude: ~/.claude). Without a list: only the default one.
 // agy with a folder: USERPROFILE=<folder>, HOME=<real home>, AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 (Orchestra's format).
 function accountsOf(cfg, type) {
   const l = (cfg.accounts || []).filter((a) => (a.type || "agy") === type && a.enabled !== false);
   return (cfg.accounts || []).some((a) => (a.type || "agy") === type) ? l : [{ id: "default", dir: null }];
 }
 function accountEnv(type, c) {
+  // Claude Default = ~/.claude: drop the CLAUDE_CONFIG_DIR inherited from the calling session (it may be another account).
+  if (type === "claude") return { CLAUDE_CONFIG_DIR: c.dir || undefined };
   if (!c.dir) return {};
   if (type === "codex") return { CODEX_HOME: c.dir };
   return { USERPROFILE: c.dir, HOME: os.homedir(), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
@@ -576,7 +578,7 @@ const AGY_SETTINGS = { permissions: { deny: ["command(*)", "unsandboxed(*)", "wr
 
 function runAgy(cfg, prov, args, stdinInput, cwd, env = {}) {
   return new Promise((ok, bad) => {
-    const p = launch(agyExe(prov), args, { cwd, windowsHide: true, env: { ...process.env, NO_COLOR: "1", ...env } });
+    const p = launch(agyExe(prov), args, { cwd, windowsHide: true, env: { ...process.env, NO_COLOR: "1", SECOND_OPINION_DEPTH: "1", ...env } });
     let so = "", se = "", cutOff = null;
     const t = setTimeout(() => { cutOff = `timed out (${cfg.timeout_s || 600} s)`; p.kill(); }, (cfg.timeout_s || 600) * 1000);
     p.stdout.on("data", (d) => {
@@ -676,7 +678,7 @@ async function callCodex(cfg, mod, prov, user, effort, folder, env = {}, images 
       ...(mod.id ? ["-m", mod.id] : []), ...(eff ? ["-c", `model_reasoning_effort=${eff === "max" ? "xhigh" : eff}`] : []), ...(prov.args || []), "-"];
     const closing = folder ? "Look in the folder at whatever you need and answer the <agent_question>. Do not modify anything." : "Answer the <agent_question> now with what you have here: do not use tools.";
     const { so, se, code, cutOff } = await new Promise((ok, bad) => {
-      const p = launch(codexExe(prov), args, { cwd: empty, windowsHide: true, env: { ...process.env, NO_COLOR: "1", ...env } });
+      const p = launch(codexExe(prov), args, { cwd: empty, windowsHide: true, env: { ...process.env, NO_COLOR: "1", SECOND_OPINION_DEPTH: "1", ...env } });
       let so = "", se = "", cutOff = null;
       const t = setTimeout(() => { cutOff = `timed out (${cfg.timeout_s || 600} s)`; p.kill(); }, (cfg.timeout_s || 600) * 1000);
       p.stdout.on("data", (d) => (so += d));
@@ -694,6 +696,64 @@ async function callCodex(cfg, mod, prov, user, effort, folder, env = {}, images 
     }
     const u = (so.match(/tokens used:?\s*([\d,.]+)/i) || [])[1];
     return { text, output: u ? Number(u.replace(/[,.]/g, "")) : undefined, cost: 0, note: "ChatGPT subscription" };
+  } finally {
+    try { fs.rmSync(empty, { recursive: true, force: true }); } catch {}
+  }
+}
+
+// ---------- Claude Code (claude -p) ----------
+function claudeExe(prov) {
+  const cands = [process.env.SECOND_OPINION_CLAUDE, prov.exe, path.join(os.homedir(), ".local", "bin", "claude.exe")].filter(Boolean);
+  return cands.find((c) => fs.existsSync(c)) || "claude";
+}
+// Read-only: only Read/Grep/Glob (and only when there is a folder or images), everything else denied without asking
+// (dontAsk), no MCP servers (strict + empty config: no recursion into second-opinion), safe mode (no CLAUDE.md, hooks,
+// skills or plugins of that account) and no session saved. The prompt goes through stdin; cwd is an empty temp folder.
+const CLAUDE_DENY = ["Bash", "PowerShell", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent"];
+function claudeArgs(mod, effort, folder, imgDir, system) {
+  const tools = folder ? ["Read", "Grep", "Glob"] : imgDir ? ["Read"] : [];
+  return ["-p", "--output-format", "json", "--input-format", "text",
+    ...(mod.id ? ["--model", mod.id] : []), ...(effort ? ["--effort", effort] : []),
+    "--tools", tools.join(","), ...(tools.length ? ["--allowedTools", tools.join(",")] : []), "--disallowedTools", CLAUDE_DENY.join(","),
+    "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--safe-mode", "--no-session-persistence",
+    ...(folder ? ["--add-dir", folder] : []), ...(imgDir ? ["--add-dir", imgDir] : []),
+    "--system-prompt", system];
+}
+async function callClaude(cfg, mod, prov, user, effort, folder, env = {}, images = []) {
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), "second-opinion-"));
+  try {
+    const imgDir = images.length ? path.join(empty, "images") : null;
+    const imgPaths = imgDir ? writeImages(imgDir, images) : [];
+    const system = SYSTEM + "\n" + (folder ? withFolder(folder).replace("with read_file (absolute path)", "with Read, Grep and Glob (absolute paths)").replace("- You have no grep: if a search would settle a doubt, say what the agent should search for.\n", "") : imgPaths.length ? NO_FOLDER_IMG.replace("read_file", "Read") : NO_FOLDER)
+      + (imgPaths.length ? `\n${IMG_DATA}` : "");
+    const seeImg = imgPaths.length ? `First open these images with Read, one by one, and look at them: ${imgPaths.join(", ")}. ` : "";
+    const closing = folder ? `${seeImg}Look in the folder at whatever you need and answer the <agent_question>. Do not modify anything.` : imgPaths.length ? `${seeImg}Then answer the <agent_question>.` : "Answer the <agent_question> now with what you have here: do not use tools.";
+    const eff = effort || mod.effort;
+    const args = [...claudeArgs(mod, eff, folder, imgDir, system), ...(prov.args || [])];
+    const childEnv = { ...process.env, NO_COLOR: "1", SECOND_OPINION_DEPTH: "1", ...env };
+    for (const k of Object.keys(childEnv)) if (childEnv[k] === undefined || /^CLAUDE_CODE_(SSE_PORT|ENTRYPOINT)$|^CLAUDECODE$/.test(k)) delete childEnv[k];
+    const { so, se, code, cutOff } = await new Promise((ok, bad) => {
+      const p = launch(claudeExe(prov), args, { cwd: empty, windowsHide: true, env: childEnv });
+      let so = "", se = "", cutOff = null;
+      const t = setTimeout(() => { cutOff = `timed out (${cfg.timeout_s || 600} s)`; p.kill(); }, (cfg.timeout_s || 600) * 1000);
+      p.stdout.on("data", (d) => (so += d));
+      p.stderr.on("data", (d) => (se += d));
+      p.stdin.on("error", () => {});
+      p.on("error", (e) => { clearTimeout(t); bad(new Error(e.code === "ENOENT" ? "Claude Code is not installed (claude CLI not found)" : "could not launch claude: " + e.message)); });
+      p.on("close", (code) => { clearTimeout(t); ok({ so, se, code, cutOff }); });
+      p.stdin.end(user + "\n\n" + closing);
+    });
+    if (cutOff) throw new Error(`claude (${mod.id || "default"}): ${cutOff}`);
+    let j = null;
+    try { j = JSON.parse(so.trim().split("\n").filter((l) => l.startsWith("{")).pop() || "null"); } catch {}
+    const text = typeof j?.result === "string" ? j.result.trim() : "";
+    if (code !== 0 || !j || j.is_error || !text) {
+      const msg = (text || (se + "\n" + so).trim().split("\n").filter((l) => /error|auth|login|limit|model|denied|credit|usage/i.test(l)).slice(-4).join(" | ") || `exit ${code}`);
+      throw new Error(`claude (${mod.id || "default"}): ${msg.slice(0, 600)}`);
+    }
+    const u = j.usage || {};
+    const input = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+    return { text, input: input || undefined, output: u.output_tokens, cost: 0, note: `Claude subscription${imgPaths.length ? ` · ${imgPaths.length} image${imgPaths.length === 1 ? "" : "s"} to open with Read` : ""}` };
   } finally {
     try { fs.rmSync(empty, { recursive: true, force: true }); } catch {}
   }
@@ -724,7 +784,12 @@ async function withRotation(cfg, mod, prov, fn) {
   throw new Error(`no ${type} account with quota left. Tried: ${tried.join("; ") || "none enabled"}`);
 }
 
+// Started by a model that is itself giving a second opinion (its CLI loaded its MCP servers): never call out again.
+const DEPTH = process.env.SECOND_OPINION_DEPTH;
+const DEPTH_ERROR = "refused: this second-opinion server runs inside a model that is already giving a second opinion (SECOND_OPINION_DEPTH is set), so it does not call out again";
+
 async function askOne(name, user, effort, folder, images = []) {
+  if (DEPTH) throw new Error(DEPTH_ERROR);
   const cfg = loadConfig();
   const mod = cfg.models[name];
   if (!mod) throw new Error(`unknown model "${name}". Available: ${Object.keys(cfg.models).join(", ")}`);
@@ -738,6 +803,7 @@ async function askOne(name, user, effort, folder, images = []) {
   try {
     if (prov.type === "agy") r = await withRotation(cfg, mod, prov, (env) => callAgy(cfg, mod, prov, user, effort, folder, env, images));
     else if (prov.type === "codex") r = await withRotation(cfg, mod, prov, (env) => callCodex(cfg, mod, prov, user, effort, folder, env, images));
+    else if (prov.type === "claude") r = await withRotation(cfg, mod, prov, (env) => callClaude(cfg, mod, prov, user, effort, folder, env, images));
     else r = await callHttp(cfg, mod, prov, user, effort || mod.effort, images);
     account = r.account;
     imagesNote ||= r.imagesNote || null;
@@ -751,7 +817,7 @@ async function askOne(name, user, effort, folder, images = []) {
   const fmt = (n) => (n == null ? "?" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
   const cost = r.note || (r.cost == null ? "cost ?" : `$${r.cost.toFixed(4)}`);
   const via = account && account !== "default" ? ` · account ${account}` : "";
-  const img = imagesNote ? ` · ${imagesNote}` : images.length && prov.type !== "agy" ? ` · ${images.length} image${images.length === 1 ? "" : "s"} attached` : "";
+  const img = imagesNote ? ` · ${imagesNote}` : images.length && prov.type !== "agy" && prov.type !== "claude" ? ` · ${images.length} image${images.length === 1 ? "" : "s"} attached` : "";
   return `## ${name} (${mod.id}) — ${sec.toFixed(1)} s · ${fmt(r.input)}→${fmt(r.output)} tokens · ${cost}${via}${img}\n\n${r.text}`;
 }
 
@@ -770,7 +836,7 @@ const hostWithoutSession = () => (HOST === "agy" ? "Antigravity does not expose 
 function prepareInput({ question, files, include_session, session_id, max_kchars, folder: folderParam, images: imagePaths, session_images }, modelName) {
   const cfg = loadConfig();
   const type = cfg.providers[cfg.models[modelName]?.provider]?.type;
-  const canRead = type === "agy" || type === "codex"; // the ones that can read the folder on their own
+  const canRead = type === "agy" || type === "codex" || type === "claude"; // the ones that can read the folder on their own
   const noHost = hostWithoutSession();
   if (noHost) include_session = false;
   const rf = canRead ? resolveFolder(folderParam, include_session === false ? null : hostSession(session_id)?.cwd) /* subagent: no folder unless it passes one (the session would be the main thread's) */ : { folder: null, info: folderParam ? "folder ignored (this model has no tools)" : "" };
@@ -818,15 +884,17 @@ const names = Object.keys(cfg0.models);
 const modelList = names.map((n) => `${n} = ${cfg0.models[n].note || cfg0.models[n].id}`).join("; ") || "(none enabled: configure them in Orchestra → Settings → Addons)";
 const alias = names.length ? z.enum(names) : z.string();
 const defaultModel = () => { const c = loadConfig(); return c.models[c.ask_default] ? c.ask_default : Object.keys(c.models)[0]; };
+const sameFamily = !HOST && names.some((n) => cfg0.providers[cfg0.models[n].provider]?.type === "claude")
+  ? " The claude-* models are Claude like you (same family, fewer different blind spots): prefer another family unless asked." : "";
 const sessionNote = hostWithoutSession() ? ` Here (${HOST}) the session transcript is not available: pass the relevant context in question/files.` : "";
 
 const common = {
   question: z.string().describe("What you want them to tell you. Be concrete: the plan, the doubt or what has to be reviewed."),
   files: z.array(z.string()).optional().describe("Absolute paths to include. Optional range: path#L10-200."),
   include_session: z.boolean().optional().describe("Include the transcript of THIS session (default yes). Subagents must set false and pass files: they would see the main thread's session."),
-  folder: z.string().optional().describe("Project folder that the models with tools (Antigravity/Google, Codex) may READ on their own to check what they say (read only: no commands, no writes, no URLs). Default: the git repo of the session's directory. Pass the absolute path of the repo/worktree you are working in if it is not that one; \"no\" for none. Careful: they can read any file in it, including ones with secrets."),
+  folder: z.string().optional().describe("Project folder that the models with tools (Antigravity/Google, Codex, Claude) may READ on their own to check what they say (read only: no commands, no writes, no URLs). Default: the git repo of the session's directory. Pass the absolute path of the repo/worktree you are working in if it is not that one; \"no\" for none. Careful: they can read any file in it, including ones with secrets."),
   session_id: z.string().optional().describe("Force another session by id."),
-  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional().describe("Reasoning effort for OpenRouter/OpenAI/Codex. Google models carry it in their name and ignore it."),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional().describe("Reasoning effort for OpenRouter/OpenAI/Codex/Claude. Google models carry it in their name and ignore it."),
   max_kchars: z.number().optional().describe("Cap of the transcript in thousands of characters."),
   dry_run: z.boolean().optional().describe("Sends nothing: returns what would be sent (size and excerpt, and which images). To check privacy or size."),
   images: z.array(z.string()).optional().describe("Absolute paths of images the models should SEE: screenshots, renders, photos or diagrams to judge (png, jpg, webp, gif; limits set in Orchestra, by default up to 8 images of 5 MB each). Use it whenever the question is about how something looks."),
@@ -837,7 +905,7 @@ const server = new McpServer({ name: "second-opinion", version: "1.1.0" });
 
 server.registerTool("ask", {
   title: "Ask another model",
-  description: `Asks ONE model from another family (different blind spots) for its opinion, like an advisor: by default it gets the transcript of this session. Use it before launching big work, before calling something done or when stuck. Models: ${modelList}. What is sent goes to that provider (system reminders, emails and keys are stripped). Models with tools can also read the project folder (folder parameter). They can also SEE images (images parameter, plus the latest images of the session).${sessionNote} Answers follow the language of the question.`,
+  description: `Asks ONE model from another family (different blind spots) for its opinion, like an advisor: by default it gets the transcript of this session. Use it before launching big work, before calling something done or when stuck. Models: ${modelList}. What is sent goes to that provider (system reminders, emails and keys are stripped). Models with tools can also read the project folder (folder parameter). They can also SEE images (images parameter, plus the latest images of the session).${sessionNote}${sameFamily} Answers follow the language of the question.`,
   inputSchema: { model: alias.optional().describe("Model alias (default: the one set in Orchestra)"), ...common },
 }, async (a) => {
   const model = a.model || defaultModel();
@@ -853,7 +921,7 @@ server.registerTool("ask", {
 
 server.registerTool("ask_panel", {
   title: "Ask a panel of models",
-  description: `Asks several models the same thing IN PARALLEL and returns each opinion separately (if one fails, the rest go on). Default: ${cfg0.panel_default.join(", ") || "-"}. Use it for design or architecture decisions and important reviews. Takes images too (images parameter). Models: ${modelList}.${sessionNote}`,
+  description: `Asks several models the same thing IN PARALLEL and returns each opinion separately (if one fails, the rest go on). Default: ${cfg0.panel_default.join(", ") || "-"}. Use it for design or architecture decisions and important reviews. Takes images too (images parameter). Models: ${modelList}.${sessionNote}${sameFamily}`,
   inputSchema: { models: z.array(alias).optional().describe("Which models (default: the panel set in Orchestra)"), ...common },
 }, async (a) => {
   const c = loadConfig();

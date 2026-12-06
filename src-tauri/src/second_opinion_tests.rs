@@ -282,13 +282,13 @@ fn old_spanish_config_is_migrated_without_losing_anything() {
     }
     assert!(!p.data.join("modelos.json").exists() && p.data.join("modelos.json.bak").exists(), "old file kept as .bak");
     // models.json that still has old keys (written by an older card) is rewritten in place; the new key wins.
-    std::fs::write(config_file(&p), json!({ "providers": {}, "modelos": { "x": { "proveedor": "p" } }, "models": { "y": { "provider": "p" } } }).to_string()).unwrap();
+    std::fs::write(config_file(&p), json!({ "providers": { "claude": {} }, "modelos": { "x": { "proveedor": "p" } }, "models": { "y": { "provider": "p" } } }).to_string()).unwrap();
     ensure_files(&p).unwrap();
     let v = read_json(&config_file(&p));
     assert_eq!(v["models"], json!({ "y": { "provider": "p" } }));
     assert!(v.get("modelos").is_none());
     // An English config is not touched (byte for byte).
-    let en = "{\"providers\":{},\"models\":{}}";
+    let en = "{\"providers\":{\"claude\":{}},\"models\":{}}";
     std::fs::write(config_file(&p), en).unwrap();
     ensure_files(&p).unwrap();
     assert_eq!(std::fs::read_to_string(config_file(&p)).unwrap(), en);
@@ -314,4 +314,31 @@ fn usage_at_most_once_a_minute_unless_forced() {
     assert!(usage_due("so-test-a", true, t0 + Duration::from_secs(31)));
     assert!(usage_due("so-test-b", false, t0 + Duration::from_secs(31)));
     assert!(usage_due("so-test-a", false, t0 + Duration::from_secs(95)));
+}
+
+/// A config written before the `claude` provider existed gets it once: provider, claude-opus/claude-sonnet (enabled, not in
+/// the panel) and the Default Claude account; the rest stays. If the user removes those models, they do not come back.
+#[test]
+fn claude_provider_reaches_older_configs_once() {
+    let base = tmp("newprov");
+    let p = paths(&base);
+    std::fs::create_dir_all(&p.data).unwrap();
+    let old = json!({ "providers": { "google": { "type": "agy" } }, "models": { "argon": { "provider": "google", "id": "a" }, "claude-opus": { "provider": "google", "id": "mine" } },
+        "accounts": [{ "id": "default", "dir": null, "enabled": true, "type": "agy" }], "panel_default": ["argon"] });
+    std::fs::write(config_file(&p), old.to_string()).unwrap();
+    ensure_files(&p).unwrap();
+    let v = read_json(&config_file(&p));
+    assert_eq!(v["providers"]["claude"]["type"], "claude");
+    assert_eq!(v["models"]["claude-opus"], json!({ "provider": "google", "id": "mine" }), "a name already taken is not overwritten");
+    assert_eq!((v["models"]["claude-sonnet"]["provider"].clone(), v["models"]["claude-sonnet"]["id"].clone()), (json!("claude"), json!("sonnet")));
+    assert!(v["models"]["claude-sonnet"].get("enabled").is_none(), "enabled");
+    assert_eq!(v["panel_default"], json!(["argon"]), "not added to the panel");
+    assert_eq!(v["accounts"].as_array().unwrap().iter().filter(|a| a["type"] == "claude").count(), 1);
+    assert_eq!(v["models"]["argon"], json!({ "provider": "google", "id": "a" }));
+    // The user removes the Claude models: they stay removed.
+    let mut v2 = v.clone();
+    v2["models"].as_object_mut().unwrap().remove("claude-sonnet");
+    std::fs::write(config_file(&p), v2.to_string()).unwrap();
+    ensure_files(&p).unwrap();
+    assert!(read_json(&config_file(&p))["models"].get("claude-sonnet").is_none());
 }

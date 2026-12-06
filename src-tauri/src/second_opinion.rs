@@ -97,12 +97,40 @@ pub(crate) fn migrate_config(v: &mut Value) -> bool {
 
 /// models.json with English keys: from modelos.json (first version) if that is all there is, or rewritten in place if
 /// it still has old keys. Nothing is lost: unknown keys are kept and the old file stays as modelos.json.bak.
+/// Providers added in later versions (today: `claude`) reach configs written before them: the provider, its template
+/// models (if the name is free; enabled, not in the panel) and its Default account (if the config lists accounts).
+/// Only once: if the user removes the models later, the provider stays and nothing is added again.
+pub(crate) fn add_new_providers(v: &mut Value) -> bool {
+    let t: Value = serde_json::from_str(TEMPLATE).unwrap_or(Value::Null);
+    let mut changed = false;
+    for name in ["claude"] {
+        let (Some(provs), Some(tp)) = (v.get("providers").and_then(Value::as_object), t["providers"].get(name)) else { continue };
+        if provs.contains_key(name) {
+            continue;
+        }
+        v["providers"][name] = tp.clone();
+        if let (Some(models), Some(tm)) = (v.get_mut("models").and_then(Value::as_object_mut), t["models"].as_object()) {
+            for (n, m) in tm.iter().filter(|(_, m)| m["provider"] == name) {
+                models.entry(n.clone()).or_insert_with(|| m.clone());
+            }
+        }
+        if let Some(accs) = v.get_mut("accounts").and_then(Value::as_array_mut) {
+            if !accs.iter().any(|a| a["type"] == name) {
+                accs.extend(t["accounts"].as_array().into_iter().flatten().filter(|a| a["type"] == name).cloned());
+            }
+        }
+        changed = true;
+    }
+    changed
+}
+
 fn migrate_files(p: &Paths) -> Result<(), String> {
     let cfg = config_file(p);
     let old = old_config_file(p);
     let (src, from_old) = if cfg.exists() { (cfg.clone(), false) } else if old.exists() { (old.clone(), true) } else { return Ok(()) };
     let Some(mut v) = std::fs::read_to_string(&src).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return Ok(()) };
-    if migrate_config(&mut v) || from_old {
+    let migrated = migrate_config(&mut v);
+    if add_new_providers(&mut v) | migrated || from_old {
         write_atomic(&cfg, serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?.as_bytes())?;
     }
     if from_old {
@@ -154,7 +182,12 @@ pub(crate) fn find_codex(path: Option<&OsStr>, local_app_data: Option<&Path>) ->
         .or_else(|| local_app_data.map(|l| l.join("Programs").join("OpenAI").join("Codex").join("bin").join("codex.exe")).filter(|f| f.is_file()))
 }
 
-// ---------- Antigravity (Google) and Codex accounts ----------
+/// Claude Code CLI (provider `claude` of the addon: `claude -p`, read-only). Same places the server looks.
+pub(crate) fn find_claude(path: Option<&OsStr>, home: &Path) -> Option<PathBuf> {
+    find_on_path(path, &["claude.exe", "claude.cmd", "claude"]).or_else(|| Some(home.join(".local").join("bin").join("claude.exe")).filter(|f| f.is_file()))
+}
+
+// ---------- Antigravity (Google), Codex and Claude accounts ----------
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -215,6 +248,20 @@ pub(crate) fn codex_accounts(home: &Path) -> Vec<LlmAccount> {
             }
         })
         .collect()
+}
+
+/// Claude accounts for the `claude` provider: Default (~/.claude, no CLAUDE_CONFIG_DIR) + each `~\.claude-<name>`.
+/// The label is the folder name, never the account email.
+pub(crate) fn claude_accounts(home: &Path) -> Vec<LlmAccount> {
+    let mut out = vec![LlmAccount { id: "default".into(), label: "Default".into(), dir: None, detected: true }];
+    for (d, _, def) in crate::mcp_manager::claude_dirs(home) {
+        if def {
+            continue;
+        }
+        let id = account_id(&d);
+        out.push(LlmAccount { label: id.clone(), id, dir: Some(d.to_string_lossy().into_owned()), detected: true });
+    }
+    out
 }
 
 /// Accounts added by hand in the config (`accounts` with a folder that did not show up when scanning).
@@ -624,6 +671,8 @@ pub struct Status {
     pub agents: Vec<AgentTarget>,
     pub google: Vec<LlmAccount>,
     pub codex_accounts: Vec<LlmAccount>,
+    pub claude: Option<String>,
+    pub claude_accounts: Vec<LlmAccount>,
 }
 
 fn status_in(base: &Path, home: &Path) -> Result<Status, String> {
@@ -642,6 +691,8 @@ fn status_in(base: &Path, home: &Path) -> Result<Status, String> {
         cx.insert(0, LlmAccount { id: "default".into(), label: "Default".into(), dir: None, detected: false });
     }
     cx.extend(manual_accounts(&cfg, "codex", &cx.clone()));
+    let mut cl = claude_accounts(home);
+    cl.extend(manual_accounts(&cfg, "claude", &cl.clone()));
     Ok(Status {
         node: find_node(path.as_deref()).map(|p| p.to_string_lossy().into_owned()),
         agy: find_agy(path.as_deref(), local_app_data().as_deref(), home).map(|p| p.to_string_lossy().into_owned()),
@@ -651,6 +702,8 @@ fn status_in(base: &Path, home: &Path) -> Result<Status, String> {
         agents,
         google,
         codex_accounts: cx,
+        claude: find_claude(path.as_deref(), home).map(|p| p.to_string_lossy().into_owned()),
+        claude_accounts: cl,
     })
 }
 
@@ -748,9 +801,15 @@ pub fn so_check_dir(kind: String, dir: String) -> Result<String, String> {
     if !d.is_absolute() || !d.is_dir() {
         return Err("not an existing absolute folder".into());
     }
-    let ok = if kind == "codex" { codex_dir_valid(d) } else { agy_dir_valid(d) };
+    let ok = match kind.as_str() {
+        "codex" => codex_dir_valid(d),
+        "claude" => d.join(".claude.json").is_file() || d.join(".credentials.json").is_file(),
+        _ => agy_dir_valid(d),
+    };
     if !ok {
-        return Err(if kind == "codex" { "no auth.json or config.toml inside (log in with Codex using CODEX_HOME=<folder>)".into() } else { "no .gemini\\antigravity-cli inside (log in with agy using USERPROFILE=<folder>)".into() });
+        return Err(if kind == "claude" {
+            "no .claude.json or .credentials.json inside (log in with Claude Code using CLAUDE_CONFIG_DIR=<folder>)".into()
+        } else if kind == "codex" { "no auth.json or config.toml inside (log in with Codex using CODEX_HOME=<folder>)".into() } else { "no .gemini\\antigravity-cli inside (log in with agy using USERPROFILE=<folder>)".into() });
     }
     Ok(account_id(d))
 }

@@ -17,6 +17,8 @@ const demoStatus = (): SoStatus => ({
   ],
   google: [{ id: 'default', label: 'Default', dir: null, detected: true }], // i18n-ignore: demo data
   codexAccounts: [{ id: 'default', label: 'Default', dir: null, detected: false }], // i18n-ignore: demo data
+  claude: 'C:\\Users\\demo\\.local\\bin\\claude.exe', // i18n-ignore: demo data
+  claudeAccounts: [{ id: 'default', label: 'Default', dir: null, detected: true }], // i18n-ignore: demo data
 });
 let demoCfg = '';
 
@@ -49,7 +51,7 @@ export async function soAgyModels(dir: string | null): Promise<[string, string][
   return invoke<[string, string][]>('so_agy_models', { dir });
 }
 /** Id the account would have, or an error if the folder is not valid. */
-export async function soCheckDir(kind: 'agy' | 'codex', dir: string): Promise<string> {
+export async function soCheckDir(kind: 'agy' | 'codex' | 'claude', dir: string): Promise<string> {
   if (!inTauri) return dir.split(/[\\/]/).pop() || 'dir';
   return invoke<string>('so_check_dir', { kind, dir });
 }

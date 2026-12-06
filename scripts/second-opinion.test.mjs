@@ -15,6 +15,7 @@ const ROOT = path.join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const FIX = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion');
 const FAKE = path.join(FIX, 'fake-agy.mjs');
 const FAKE_CODEX = path.join(FIX, 'fake-codex.mjs');
+const FAKE_CLAUDE = path.join(FIX, 'fake-claude.mjs');
 
 function dataDir(config, file = 'models.json') {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'so-data-'));
@@ -50,7 +51,7 @@ test('bundle: initialize + tools/list with ask and ask_panel (and the image para
       assert.match(tool.inputSchema.properties.images.description, /screenshots, renders, photos/);
     }
     // Without models.json in the data: the template. The disabled ones (gpt, grok, qwen, codex) are not offered.
-    assert.deepEqual(l.find((t) => t.name === 'ask').inputSchema.properties.model.enum, ['argon', 'neon', 'hydrogen']);
+    assert.deepEqual(l.find((t) => t.name === 'ask').inputSchema.properties.model.enum, ['argon', 'neon', 'hydrogen', 'claude-opus', 'claude-sonnet']);
   } finally { s.close(); }
 });
 
@@ -83,7 +84,7 @@ test('old config with Spanish keys (modelos.json) is read as if it were English'
   try {
     await s.start();
     const l = (await s.list()).result.tools;
-    assert.deepEqual(l.find((t) => t.name === 'ask').inputSchema.properties.model.enum, ['neon', 'hydrogen']);
+    assert.deepEqual(l.find((t) => t.name === 'ask').inputSchema.properties.model.enum, ['neon', 'hydrogen', 'claude-opus', 'claude-sonnet']);
     assert.match(l.find((t) => t.name === 'ask_panel').description, /Default: neon\./);
     const r = await s.call('ask', { model: 'neon', question: 'x', include_session: false, folder: 'no', dry_run: true });
     assert.ok(!r.isError, r.content[0].text);
@@ -347,6 +348,93 @@ test('model without vision: answers without the images and says so (HTTP 400 abo
     assert.equal(o.bodies.length, 3);
     assert.equal(typeof o.bodies[2].messages[1].content, 'string');
   } finally { s.close(); o.srv.close(); }
+});
+
+test('Claude as provider: claude -p read-only (only Read/Grep/Glob, no MCP, safe mode, no session saved), Default without the inherited CLAUDE_CONFIG_DIR', async () => {
+  const f = imageFiles();
+  const flog = path.join(f.dir, 'claude.log');
+  const inherited = fs.mkdtempSync(path.join(os.tmpdir(), 'so-inherited-'));
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(), SECOND_OPINION_CLAUDE: FAKE_CLAUDE, FAKE_CLAUDE_LOG: flog, CLAUDE_CONFIG_DIR: inherited });
+  try {
+    await s.start();
+    const l = (await s.list()).result.tools;
+    assert.match(l.find((t) => t.name === 'ask').description, /claude-\* models are Claude like you \(same family/);
+    const r = await s.call('ask', { model: 'claude-sonnet', question: 'Judge it', include_session: false, folder: ROOT, images: [f.png], effort: 'high' });
+    assert.ok(!r.isError, r.content[0].text);
+    assert.match(r.content[0].text, /claude answer from default with sonnet/);
+    assert.match(r.content[0].text, /Claude subscription · 1 image to open with Read/);
+    assert.match(r.content[0].text, /112→7 tokens/);
+    const call = readLog(flog)[0];
+    const a = call.args, val = (k) => a[a.indexOf(k) + 1];
+    assert.equal(call.account, 'default', 'Default = ~/.claude: the CLAUDE_CONFIG_DIR of the calling session is dropped');
+    assert.equal(call.depth, '1');
+    assert.equal(a[0], '-p');
+    assert.deepEqual([val('--output-format'), val('--model'), val('--effort'), val('--tools'), val('--allowedTools'), val('--permission-mode'), val('--mcp-config')],
+      ['json', 'sonnet', 'high', 'Read,Grep,Glob', 'Read,Grep,Glob', 'dontAsk', '{"mcpServers":{}}']);
+    for (const t of ['Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'Task']) assert.ok(val('--disallowedTools').split(',').includes(t), t);
+    for (const flag of ['--strict-mcp-config', '--safe-mode', '--no-session-persistence']) assert.ok(a.includes(flag), flag);
+    assert.ok(!a.some((x) => /dangerously|bypassPermissions/.test(x)), 'never skips permissions');
+    const dirs = a.flatMap((x, i) => (x === '--add-dir' ? [a[i + 1]] : []));
+    assert.equal(dirs[0], ROOT);
+    assert.equal(path.basename(dirs[1]), 'images');
+    assert.match(val('--system-prompt'), /You can READ files in the project folder .* with Read, Grep and Glob/);
+    assert.ok(!val('--system-prompt').includes('You have no grep'));
+    assert.match(call.input, /<agent_question>\nJudge it\n<\/agent_question>/);
+    assert.ok(call.input.includes(`First open these images with Read, one by one, and look at them: ${path.join(dirs[1], 'image_1.png')}.`));
+    // No folder and no images: no tools at all and no --add-dir.
+    await s.call('ask', { model: 'claude-opus', question: 'plain', include_session: false, folder: 'no' });
+    const b = readLog(flog)[1].args;
+    assert.equal(b[b.indexOf('--tools') + 1], '');
+    assert.ok(!b.includes('--allowedTools') && !b.includes('--add-dir'));
+    assert.equal(b[b.indexOf('--model') + 1], 'opus');
+    assert.match(b[b.indexOf('--system-prompt') + 1], /You have no tools/);
+  } finally { s.close(); }
+  // Called from Codex: no same-family note.
+  const s2 = server({ SECOND_OPINION_DATA_DIR: dataDir(), SECOND_OPINION_HOST: 'codex' });
+  try { await s2.start(); assert.ok(!/Claude like you/.test((await s2.list()).result.tools[0].description)); } finally { s2.close(); }
+});
+
+test('Claude accounts: the one that hit its usage limit is skipped, the next ticked one answers, its id (not the email) is logged', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'so-claude-rot-'));
+  const lim = path.join(root, '.claude-limited'), good = path.join(root, '.claude-work'), off = path.join(root, '.claude-off');
+  for (const d of [lim, good, off]) fs.mkdirSync(d);
+  const c = template();
+  c.accounts = [
+    { id: 'claude-limited', label: 'L', dir: lim, enabled: true, type: 'claude' },
+    { id: 'claude-off', label: 'O', dir: off, enabled: false, type: 'claude' },
+    { id: 'claude-work', label: 'W', dir: good, enabled: true, type: 'claude' },
+  ];
+  const d = dataDir(c), flog = path.join(root, 'claude.log');
+  const s = server({ SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_CLAUDE: FAKE_CLAUDE, FAKE_CLAUDE_LOG: flog });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'claude-sonnet', question: 'x', include_session: false, folder: 'no' });
+    assert.ok(!r.isError, r.content[0].text);
+    assert.match(r.content[0].text, /claude answer from \.claude-work with sonnet/);
+    assert.match(r.content[0].text, /account claude-work/);
+    const calls = readLog(flog);
+    assert.deepEqual(calls.map((x) => x.account), ['.claude-limited', '.claude-work']);
+    const log = readLog(path.join(d, 'second-opinion.log.jsonl')).pop();
+    assert.equal(log.account, 'claude-work');
+    assert.match(log.skipped[0], /^claude-limited \(claude \(sonnet\): You've hit your usage limit/);
+    // The limited one is remembered for a while: the next call goes straight to the good one.
+    await s.call('ask', { model: 'claude-sonnet', question: 'y', include_session: false, folder: 'no' });
+    assert.deepEqual(readLog(flog).slice(2).map((x) => x.account), ['.claude-work']);
+  } finally { s.close(); }
+});
+
+test('depth guard: a server started inside a second opinion (SECOND_OPINION_DEPTH) refuses to call out again', async () => {
+  const flog = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'so-depth-')), 'claude.log');
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(), SECOND_OPINION_CLAUDE: FAKE_CLAUDE, FAKE_CLAUDE_LOG: flog, SECOND_OPINION_AGY: FAKE, SECOND_OPINION_DEPTH: '1' });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'claude-sonnet', question: 'x', include_session: false, folder: 'no' });
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text, /refused: this second-opinion server runs inside a model that is already giving a second opinion/);
+    const p = await s.call('ask_panel', { models: ['argon', 'claude-opus'], question: 'x', include_session: false, folder: 'no' });
+    assert.equal(p.isError, true);
+    assert.ok(!fs.existsSync(flog), 'the CLI was never launched');
+  } finally { s.close(); }
 });
 
 test('launched by Antigravity: no transcript, and it says so', async () => {

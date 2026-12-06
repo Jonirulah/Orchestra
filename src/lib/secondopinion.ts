@@ -1,11 +1,12 @@
 // Second Opinion addon: pure logic of the card (no Tauri), so that it can be tested.
 // The config is models.json in the addon data folder; the server reads it again on every call.
 
-export type ProviderKind = 'agy' | 'codex' | 'openrouter' | 'local';
+export type ProviderKind = 'agy' | 'codex' | 'claude' | 'openrouter' | 'local';
+export type AccountKind = 'agy' | 'codex' | 'claude';
 
 export interface SoProvider { type?: string; base?: string; key?: string; reasoning?: string; [k: string]: unknown }
 export interface SoModel { provider: string; id: string; note?: string; enabled?: boolean; effort?: string; [k: string]: unknown }
-export interface SoAccountCfg { id: string; label: string; dir: string | null; enabled: boolean; type: 'agy' | 'codex' }
+export interface SoAccountCfg { id: string; label: string; dir: string | null; enabled: boolean; type: AccountKind }
 export interface SoConfig {
   providers: Record<string, SoProvider>;
   models: Record<string, SoModel>;
@@ -36,6 +37,7 @@ export interface AgentTarget { id: string; provider: 'claude' | 'codex' | 'openc
 export interface SoStatus {
   node: string | null; agy: string | null; codex: string | null; dataDir: string; hasKey: boolean;
   agents: AgentTarget[]; google: LlmAccount[]; codexAccounts: LlmAccount[];
+  claude: string | null; claudeAccounts: LlmAccount[];
 }
 
 /** Editable row of the models table. */
@@ -48,6 +50,7 @@ export function providerKind(cfg: SoConfig, prov: string): ProviderKind {
   const p = cfg.providers[prov];
   if (p?.type === 'agy') return 'agy';
   if (p?.type === 'codex') return 'codex';
+  if (p?.type === 'claude') return 'claude';
   if (p?.key) return 'openrouter';
   return 'local';
 }
@@ -98,8 +101,8 @@ export function validate(cfg: SoConfig, rows: ModelRow[], hasKey: boolean): Issu
     seen.add(n);
     const k = providerKind(cfg, r.provider);
     if (!cfg.providers[r.provider]) out.push({ key: 'addons.so.errProvider', vars: { name: n } });
-    // Codex without an id = the model in that account's Codex config.
-    if (!r.id.trim() && k !== 'codex') out.push({ key: 'addons.so.errId', vars: { name: n } });
+    // Codex without an id = the model in that account's Codex config; Claude without an id = its default model.
+    if (!r.id.trim() && k !== 'codex' && k !== 'claude') out.push({ key: 'addons.so.errId', vars: { name: n } });
     if (r.enabled && k === 'openrouter' && !hasKey) out.push({ key: 'addons.so.errNoKey', vars: { name: n } });
     if (r.enabled && k === 'local' && !String(cfg.providers[r.provider]?.base || '').trim()) out.push({ key: 'addons.so.errNoBase', vars: { name: n } });
   }
@@ -115,20 +118,20 @@ export function validate(cfg: SoConfig, rows: ModelRow[], hasKey: boolean): Issu
     const v = cfg[k] ?? l.def;
     if (!num(v, l.lo, l.hi) || !Number.isInteger(v)) out.push({ key: 'addons.so.errRange', vars: { what: k, lo: l.lo, hi: l.hi } });
   }
-  for (const type of ['agy', 'codex'] as const) {
+  for (const type of ['agy', 'codex', 'claude'] as const) {
     const uses = rows.some((r) => r.enabled && providerKind(cfg, r.provider) === type);
     const accs = (cfg.accounts || []).filter((a) => a.type === type);
-    if (uses && accs.length && !accs.some((a) => a.enabled)) out.push({ key: type === 'agy' ? 'addons.so.errNoGoogle' : 'addons.so.errNoCodexAcc' });
+    if (uses && accs.length && !accs.some((a) => a.enabled)) out.push({ key: type === 'agy' ? 'addons.so.errNoGoogle' : type === 'codex' ? 'addons.so.errNoCodexAcc' : 'addons.so.errNoClaudeAcc' });
   }
   return out;
 }
 
 /**
- * Accounts the server may use (Google through agy, or Codex), in order, with their checkbox. The detected ones + the
+ * Accounts the server may use (Google through agy, Codex or Claude), in order, with their checkbox. The detected ones + the
  * ones in the config; an account with no entry in the config is off except Default (by default, only Default).
  */
 export interface AccountRow extends LlmAccount { enabled: boolean }
-export function accountRows(detected: LlmAccount[], cfg: SoConfig, type: 'agy' | 'codex'): AccountRow[] {
+export function accountRows(detected: LlmAccount[], cfg: SoConfig, type: AccountKind): AccountRow[] {
   const saved = (cfg.accounts || []).filter((a) => a.type === type);
   const key = (a: { id: string; dir: string | null }) => (a.dir ? a.dir.toLowerCase() : 'default');
   const byKey = new Map(saved.map((a) => [key(a), a]));
@@ -142,7 +145,7 @@ export function accountRows(detected: LlmAccount[], cfg: SoConfig, type: 'agy' |
   return rows;
 }
 
-export function withAccounts(cfg: SoConfig, type: 'agy' | 'codex', rows: AccountRow[]): SoConfig {
+export function withAccounts(cfg: SoConfig, type: AccountKind, rows: AccountRow[]): SoConfig {
   const others = (cfg.accounts || []).filter((a) => a.type !== type);
   return { ...cfg, accounts: [...others, ...rows.map((r) => ({ id: r.id, label: r.label, dir: r.dir, enabled: r.enabled, type }))] };
 }
@@ -159,4 +162,13 @@ export function registerPlan(agents: AgentTarget[], wanted: Set<string>): { on: 
   const on = agents.filter((a) => wanted.has(a.id) && a.state === 'off').map((a) => a.id);
   const off = agents.filter((a) => !wanted.has(a.id) && a.state === 'ours').map((a) => a.id);
   return { on, off };
+}
+
+/**
+ * Same family: the addon is (or will be) registered in a Claude account and an enabled model is a Claude one. Then the
+ * card says that a Claude advisor for a Claude agent shares more blind spots than another family.
+ */
+export function sameFamily(agents: AgentTarget[], wanted: Set<string>, cfg: SoConfig, rows: ModelRow[]): boolean {
+  const claudeCaller = agents.some((a) => a.provider === 'claude' && (wanted.has(a.id) || a.state === 'ours'));
+  return claudeCaller && rows.some((r) => r.enabled && providerKind(cfg, r.provider) === 'claude');
 }

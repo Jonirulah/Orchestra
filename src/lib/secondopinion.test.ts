@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  accountRows, canActivate, configWithRows, providerKind, quotaOf, registerPlan, rowsFromConfig, validate, withAccounts,
+  accountRows, canActivate, configWithRows, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts,
   type AgentTarget, type SoConfig,
 } from './secondopinion.ts';
 
@@ -20,6 +20,9 @@ test('the template is valid and its providers are recognised', () => {
   assert.deepEqual(keys(c), []);
   assert.equal(providerKind(c, 'google'), 'agy');
   assert.equal(providerKind(c, 'codex'), 'codex');
+  assert.equal(providerKind(c, 'claude'), 'claude');
+  assert.ok(!c.panel_default!.some((n) => c.models[n].provider === 'claude'), 'Claude models are not in the default panel');
+  assert.equal(c.models['claude-sonnet'].enabled, undefined, 'but they are enabled');
   assert.equal(providerKind(c, 'openrouter'), 'openrouter');
   assert.equal(providerKind(c, 'local'), 'local');
 });
@@ -99,4 +102,25 @@ test('apply: ticks the missing ones and removes only ours', () => {
   const a = (id: string, state: AgentTarget['state']): AgentTarget => ({ id, provider: 'claude', label: id, dir: id, isDefault: false, state, error: null });
   const agents = [a('x', 'off'), a('y', 'ours'), a('z', 'foreign'), a('w', 'ours')];
   assert.deepEqual(registerPlan(agents, new Set(['x', 'y', 'z'])), { on: ['x'], off: ['w'] });
+});
+
+test('Claude: without an id is fine (its default model); no Claude account ticked is an error', () => {
+  const c = template();
+  const rows = rowsFromConfig(c);
+  rows.find((r) => r.name === 'claude-opus')!.id = '';
+  assert.deepEqual(validate(c, rows, false), []);
+  const off = { ...c, accounts: c.accounts!.map((a) => (a.type === 'claude' ? { ...a, enabled: false } : a)) };
+  assert.deepEqual(keys(off), ['addons.so.errNoClaudeAcc']);
+});
+
+test('same-family note: only with a Claude caller (registered or ticked) and an enabled Claude model', () => {
+  const c = template();
+  const rows = rowsFromConfig(c);
+  const ag = (provider: AgentTarget['provider'], state: AgentTarget['state']): AgentTarget => ({ id: provider + state, provider, label: '', dir: '', isDefault: true, state, error: null });
+  assert.equal(sameFamily([ag('claude', 'ours')], new Set(), c, rows), true);
+  assert.equal(sameFamily([ag('claude', 'off')], new Set(['claudeoff']), c, rows), true);
+  assert.equal(sameFamily([ag('claude', 'off')], new Set(), c, rows), false);
+  assert.equal(sameFamily([ag('agy', 'ours')], new Set(), c, rows), false);
+  const noClaude = rows.map((r) => (c.providers[r.provider]?.type === 'claude' ? { ...r, enabled: false } : r));
+  assert.equal(sameFamily([ag('claude', 'ours')], new Set(), c, noClaude), false);
 });

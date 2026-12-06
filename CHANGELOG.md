@@ -20,6 +20,11 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   script and registers it at user level in the agent accounts you tick (only if Node.js is on PATH); unticking removes only the
   entry it added. The card picks which Antigravity accounts it uses (rotating to the next when one runs out of quota) and which
   models are offered, and keeps an optional OpenRouter key in the vault. A privacy note explains what is sent where.
+  The models can also **see images**: `images` takes absolute paths (png, jpg, webp, gif) and the latest images of the session go
+  too (`[image n]` stays in the transcript); limits per call, per image and from the session are set in the card, and `dry_run`
+  lists the images that would be sent. Claude models are offered as well (`claude -p`, read-only, with account rotation), with a
+  note that the same family shares more blind spots. Everything the addon sends and logs is in English (answers follow the
+  language of the question); a config with the earlier Spanish keys is migrated without losing anything.
 
 ## [0.4.8] - 2026-11-24
 
