@@ -4,7 +4,7 @@
   import * as T from '../lib/terminals.ts';
   import { displayName, providerOf, type Pane } from '../lib/model.ts';
   import { t } from '../lib/i18n.ts';
-  import { agentStatusText } from '../lib/agentstatus.ts';
+  import { agentStatusText, consultText } from '../lib/agentstatus.ts';
   import { tokSummary } from '../lib/tokfmt.ts';
   import { fmtMs } from '../lib/latency.ts';
   import { countdownFrac, fmtClock, fmtDowntime, gaveUpText } from '../lib/sshdrop.ts';
@@ -146,7 +146,7 @@
     {#if badge.mode === 'jump'}<span class="lat" title={latTitle}><i class="ld"></i>{t('pane.latency.jump')}</span>
     {:else if badge.mode !== 'none'}<span class="lat {badge.mode === 'live' ? badge.level : 'none'}" title={latTitle}><i class="ld"></i>{latLabel}</span>{/if}
 
-    {#if ag}{@const nRun = ag.subagents.filter((x) => x.state === 'running').length}{@const agText = nRun ? t('pane.badgeWithSub', { status: agentStatusText(ag), n: nRun }) : agentStatusText(ag)}<span class="agb" class:busy={ag.status === 'busy'} class:waiting={ag.status === 'waiting'} class:consult={!!ag.consulting?.length} title={ag.consulting?.length ? agText : undefined}>{agText}</span>{#if toks}<span class="agtok" title={t('pane.tokensTitle')}>{toks}</span>{/if}{/if}
+    {#if ag}{@const nRun = ag.subagents.filter((x) => x.state === 'running').length}<span class="agb" class:busy={ag.status === 'busy'} class:waiting={ag.status === 'waiting'}>{nRun ? t('pane.badgeWithSub', { status: agentStatusText(ag), n: nRun }) : agentStatusText(ag)}</span>{#if toks}<span class="agtok" title={t('pane.tokensTitle')}>{toks}</span>{/if}{/if}
 
     {#if pane.kind === 'agent' && app.claudeAccounts.length > 0 && pane.ref !== 'codex' && (!acc || providerOf(acc) === 'claude')}
       <span class="acct-wrap">
@@ -183,6 +183,8 @@
   </div>
 
   <div class="body">
+    <!-- Floats over the terminal (it does not take height: a resize would make the agent redraw its whole screen). -->
+    {#if ag && consultText(ag)}{@const ct = consultText(ag)}<div class="consult" title={ct}><Icon name="bot" size={11} /><span>{ct}</span></div>{/if}
     <div class="term" bind:this={host}></div>
     {#if searching}
       <div class="search">
@@ -254,8 +256,6 @@
   .otitle { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .grow { flex: 1; }
   .agb { font-size: 10.5px; padding: 0 7px; border-radius: 9px; background: var(--raise); color: var(--ok); white-space: nowrap; }
-  /* Long model lists: cut with an ellipsis; the full text is in the tooltip. */
-  .agb.consult { overflow: hidden; text-overflow: ellipsis; max-width: 260px; min-width: 0; flex: 0 1 auto; }
   .agtok { font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   /* Latency badge: same visual weight as .agtok, with a dot in the level color. */
   .lat { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; cursor: default; }
@@ -302,6 +302,9 @@
   .mt { display: grid; flex: 1; min-width: 0; }
   .mt small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ck { color: var(--accent); font-size: 10px; }
+  /* Under the header while the agent waits on a Second Opinion call. */
+  .consult { position: absolute; top: 0; right: 10px; z-index: 3; max-width: calc(100% - 20px); display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 9px; font-size: 10.5px; color: var(--accent); background: var(--panel); border: 1px solid var(--border); border-top: none; border-radius: 0 0 7px 7px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3); white-space: nowrap; overflow: hidden; }
+  .consult span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .body { position: relative; flex: 1; min-height: 0; padding: 4px 0 0 6px; background: var(--term-bg, var(--bg)); }
   .term { position: absolute; inset: 4px 0 0 6px; }
   .search { position: absolute; top: 6px; right: 14px; z-index: 5; display: flex; align-items: center; gap: 2px; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 8px; padding: 4px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }

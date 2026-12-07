@@ -5,7 +5,7 @@
   import type { AgentInfo, Tokens } from '../lib/backend.ts';
   import { cacheThresholds } from '../lib/settings.ts';
   import { t } from '../lib/i18n.ts';
-  import { agentStatusText } from '../lib/agentstatus.ts';
+  import { agentStatusText, consultText } from '../lib/agentstatus.ts';
   import Icon from './Icon.svelte';
   import { gitState } from '../lib/gitstate.svelte.ts';
   import { truncateBranch } from '../lib/gitinfo.ts';
@@ -144,7 +144,8 @@
 
       {#if !closed[a.paneId]}
         <div class="det">
-          {#if a.current}<div class="cur"><Icon name="bolt" size={11} /> {a.current}</div>{/if}
+          {#if consultText(a)}<div class="cur" title={consultText(a)}><Icon name="bot" size={11} /> {consultText(a)}</div>{/if}
+          {#if a.current && !(consultText(a) && a.current.startsWith('Second Opinion:'))}<div class="cur"><Icon name="bolt" size={11} /> {a.current}</div>{/if}
           <div class="meta">
             {#if a.ctxTokens}<span>{t('agents.ctx', { n: k(a.ctxTokens) })}</span>{/if}
             {#if c}<span class="cache {c.cls}" title={app.settings.agentCard ? undefined : t('agents.cache.ttlTitle', { min: a.cacheTtl / 60 })}>{c.text}</span>{/if}
