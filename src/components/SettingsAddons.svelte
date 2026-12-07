@@ -3,6 +3,8 @@
   import { t, tk } from '../lib/i18n.ts';
   import * as be from '../lib/backend.ts';
   import * as so from '../lib/secondopinionbe.ts';
+  import { app } from '../lib/store.svelte.ts';
+  import Toggle from './Toggle.svelte';
   import {
     accountRows, canActivate, configWithRows, effortApplies, EFFORTS, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, IMAGE_LIMITS,
     type AccountKind, type AccountRow, type ImageLimitKey, type Issue, type ModelRow, type SoConfig, type SoStatus,
@@ -75,8 +77,27 @@
     wanted = n;
   }
 
+  /** Header switch. Off = unregister from every account it is in (remembered); on = register again in those accounts.
+   *  Switching off never needs Node. */
+  async function setEnabled(on: boolean) {
+    if (!st || busy) return;
+    if (!on) {
+      app.setting('soLastTargets', st.agents.filter((a) => a.state === 'ours').map((a) => a.id));
+      wanted = new Set();
+      await apply();
+      return;
+    }
+    if (!active) { msg = { ok: false, text: t('addons.so.noNode') }; return; }
+    const last = new Set(app.settings.soLastTargets);
+    const ids = st.agents.filter((a) => last.has(a.id) && a.state === 'off').map((a) => a.id);
+    if (!ids.length) { msg = { ok: true, text: t('addons.so.pickAccounts') }; return; }
+    wanted = new Set(ids);
+    await apply();
+  }
+
   async function apply() {
     if (!st) return;
+    if (plan.on.length && !active) return;
     // First time it is switched on in some account: privacy notice first.
     if (plan.on.length && !anyOurs && !confirming) { confirming = true; return; }
     confirming = false;
@@ -194,7 +215,9 @@
       <small>{t('addons.so.subtitle')}</small>
     </div>
     <span class="grow"></span>
-    {#if st}<button type="button" class="btn ghost" onclick={() => void so.soReveal()}>{t('addons.so.openData')}</button>{/if}
+    {#if st}<button type="button" class="btn ghost" onclick={() => void so.soReveal()}>{t('addons.so.openData')}</button>
+      <span class="so-onoff" class:ok={anyOurs} data-testid="so-switch-state">{anyOurs ? t('addons.so.on') : t('addons.so.off')}</span>
+      <Toggle value={anyOurs} label={t('addons.so.switchLabel')} onchange={(v) => void setEnabled(v)} />{/if}
   </header>
   <p class="hint">{t('addons.so.what')}</p>
   <p class="hint so-privacy">{t('addons.so.privacy')}</p>
@@ -217,7 +240,7 @@
       {#each st.agents as a (a.id)}
         <li>
           <label>
-            <input type="checkbox" checked={wanted.has(a.id)} disabled={!active || a.state === 'foreign'} onchange={(e) => toggleWanted(a.id, e.currentTarget.checked)} />
+            <input type="checkbox" checked={wanted.has(a.id)} disabled={a.state === 'foreign' || (!active && !wanted.has(a.id))} onchange={(e) => toggleWanted(a.id, e.currentTarget.checked)} />
             <span class="so-prov">{a.provider}</span> <b>{a.label}</b> <small>{a.dir}</small>
           </label>
           <small class="so-state" class:ok={a.state === 'ours'}>{stateLabel(a.state)}{a.error ? ` · ${a.error}` : ''}</small>
@@ -236,7 +259,7 @@
       </div>
     {/if}
     <div class="s-actions">
-      <button type="button" class="btn primary" disabled={!active || busy || (!plan.on.length && !plan.off.length)} onclick={apply} data-testid="so-apply">{busy ? t('addons.so.applying') : t('addons.so.apply')}</button>
+      <button type="button" class="btn primary" disabled={busy || (!plan.on.length && !plan.off.length) || (!active && plan.on.length > 0)} onclick={apply} data-testid="so-apply">{busy ? t('addons.so.applying') : t('addons.so.apply')}</button>
       <small class="note">{t('addons.so.restartHint')}</small>
     </div>
 
@@ -378,6 +401,8 @@
   .so-head { display: flex; align-items: center; gap: 10px; }
   .so-head h4 { margin: 0; font-size: 15px; }
   .so-head small { color: var(--muted); }
+  .so-onoff { font-size: 12px; color: var(--muted); }
+  .so-onoff.ok { color: var(--ok); }
   h5 { margin: 10px 0 0; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
   .so-privacy { border-left: 3px solid var(--accent); padding-left: 8px; }
   .so-req { margin: 0; padding-left: 18px; font-size: 12px; color: var(--muted); }

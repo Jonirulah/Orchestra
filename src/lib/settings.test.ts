@@ -435,3 +435,9 @@ test('claudeMdColors: hex #rrggbb (lowercased) or null per slot; anything else f
   assert.ok(imp.ok);
   if (imp.ok) assert.deepEqual(imp.settings.claudeMdColors, { h1: null, bold: '#abcdef', italic: null });
 });
+
+test('soLastTargets: list of account ids, empty by default, junk dropped', () => {
+  assert.deepEqual(DEFAULTS.soLastTargets, []);
+  assert.deepEqual(clampSettings({ soLastTargets: ['claude:C:/u/.claude', '', 3, 'agy:default', 'agy:default'] }).soLastTargets, ['claude:C:/u/.claude', 'agy:default']);
+  assert.deepEqual(clampSettings({ soLastTargets: 'x' }).soLastTargets, []);
+});

@@ -198,6 +198,8 @@ export interface Settings {
   hostFolders: string[];
   /** Folders collapsed in the sidebar. */
   hostFoldersCollapsed: string[];
+  /** Agent accounts Second Opinion was registered in when it was switched off (its switch turns it back on there). */
+  soLastTargets: string[];
   // --- Internal (not shown in the dialog) ---
   sidebarWidth: number;
   sidebarOpen: boolean;
@@ -290,6 +292,7 @@ export const DEFAULTS: Settings = {
   hostsSort: 'manual',
   hostFolders: [],
   hostFoldersCollapsed: [],
+  soLastTargets: [],
   sidebarWidth: 290,
   sidebarOpen: true,
 };
@@ -481,6 +484,7 @@ export function clampSettings(raw: unknown): Settings {
     hostsSort: oneOf(r.hostsSort, HOSTS_SORTS, D.hostsSort),
     hostFolders: cleanFolderList(r.hostFolders),
     hostFoldersCollapsed: cleanFolderList(r.hostFoldersCollapsed),
+    soLastTargets: cleanFolderList(r.soLastTargets),
     sidebarWidth: num(r.sidebarWidth, LIMITS.sidebarWidth, D.sidebarWidth),
     sidebarOpen: bool(r.sidebarOpen, D.sidebarOpen),
   };
