@@ -366,7 +366,8 @@ test('Claude as provider: claude -p read-only (only Read/Grep/Glob, no MCP, safe
     assert.equal(call.depth, '1');
     assert.equal(a[0], '-p');
     assert.deepEqual([val('--output-format'), val('--model'), val('--effort'), val('--tools'), val('--allowedTools'), val('--permission-mode'), val('--mcp-config')],
-      ['json', 'sonnet', 'high', 'Read,Grep,Glob', 'Read,Grep,Glob', 'dontAsk', '{"mcpServers":{}}']);
+      ['stream-json', 'sonnet', 'high', 'Read,Grep,Glob', 'Read,Grep,Glob', 'dontAsk', '{"mcpServers":{}}']);
+    assert.ok(a.includes('--verbose'), 'stream-json needs --verbose in print mode');
     for (const t of ['Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'Task']) assert.ok(val('--disallowedTools').split(',').includes(t), t);
     for (const flag of ['--strict-mcp-config', '--safe-mode', '--no-session-persistence']) assert.ok(a.includes(flag), flag);
     assert.ok(!a.some((x) => /dangerously|bypassPermissions/.test(x)), 'never skips permissions');

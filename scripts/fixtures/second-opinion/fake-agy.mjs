@@ -7,6 +7,7 @@
 // with the --settings file. FAKE_AGY_SEARCH = JSON list of [tool, arguments]: it launches the plugin's MCP server, makes
 // those calls (with a call_mcp_tool step each, like agy) and puts the outputs in the answer. FAKE_AGY_FOREIGN_MCP=1: it
 // shows a call_mcp_tool step for another server and waits (the server under test must cut it off).
+// FAKE_AGY_STREAM: replays a real captured stream (see below) before the result.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -82,6 +83,16 @@ process.stdin.on('end', async () => {
   // Only the images whose path the prompt names are "opened" (like a model following the instruction).
   for (const im of images.filter((x) => typeof content === 'string' && content.includes(x.path))) {
     console.log(JSON.stringify({ event: 'step', state: 'DONE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: im.path } } }));
+  }
+  // FAKE_AGY_STREAM = a captured stream-json file (scripts/fixtures/second-opinion/agy-stream.jsonl): its step_update
+  // lines are replayed ({{FOLDER}} = the first non-image --add-dir), FAKE_AGY_STREAM_DELAY ms apart.
+  if (process.env.FAKE_AGY_STREAM) {
+    const folder = (addDirs.find((d) => path.basename(d) !== 'images') || '').replace(/\\/g, '/');
+    for (const l of fs.readFileSync(process.env.FAKE_AGY_STREAM, 'utf8').split('\n')) {
+      if (!l.startsWith('{"event":"step_update"')) continue;
+      console.log(l.split('{{FOLDER}}').join(folder).split('{{CWD}}').join(JSON.stringify(process.cwd()).slice(1, -1)));
+      if (process.env.FAKE_AGY_STREAM_DELAY) await new Promise((ok) => setTimeout(ok, +process.env.FAKE_AGY_STREAM_DELAY));
+    }
   }
   const m = args.includes('--model') ? args[args.indexOf('--model') + 1] : '?';
   console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `answer from ${account} with ${m} (${input.length} bytes, saw ${images.length} images)${searched}`, usage: { input_tokens: 10, output_tokens: 5 } } }));

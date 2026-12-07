@@ -16,6 +16,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import TEMPLATE from "./models.default.json";
+import { liveFile, liveWriter, cleanLive, NO_LIVE, questionExcerpt, answerText, agyLive, claudeLive, lineSplitter, LIVE_KEY_RE } from "./live.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.SECOND_OPINION_DATA_DIR || DIR;
@@ -748,7 +749,7 @@ function foreignMcp(line, searchSrv) {
   const prm = (j.step_update || j).tool_info?.parameters || {};
   return searchSrv && prm.ServerName === searchSrv && SEARCH_TOOLS.has(prm.ToolName) ? null : `call_mcp_tool (${prm.ServerName || "?"}/${prm.ToolName || "?"})`;
 }
-function runAgy(cfg, prov, args, stdinInput, cwd, env = {}, searchSrv = null) {
+function runAgy(cfg, prov, args, stdinInput, cwd, env = {}, searchSrv = null, onLine = null) {
   return new Promise((ok, bad) => {
     const p = launch(agyExe(prov), args, { cwd, windowsHide: true, env: { ...process.env, NO_COLOR: "1", SECOND_OPINION_DEPTH: "1", ...env } });
     let so = "", se = "", cutOff = null, pending = "";
@@ -761,7 +762,7 @@ function runAgy(cfg, prov, args, stdinInput, cwd, env = {}, searchSrv = null) {
       if (m) cut(m[1]);
       const lines = (pending + d).split("\n");
       pending = lines.pop();
-      for (const l of lines) { const f = !cutOff && foreignMcp(l, searchSrv); if (f) cut(f); }
+      for (const l of lines) { const f = !cutOff && foreignMcp(l, searchSrv); if (f) cut(f); if (onLine) try { onLine(l); } catch {} }
     });
     p.stderr.on("data", (d) => (se += d));
     p.stdin.on("error", () => {}); // if agy exits before reading everything (EPIPE), its exit code will say so
@@ -770,6 +771,7 @@ function runAgy(cfg, prov, args, stdinInput, cwd, env = {}, searchSrv = null) {
       clearTimeout(t);
       const f = !cutOff && foreignMcp(pending, searchSrv);
       if (f) cutOff = `it tried to use ${f} and was cut off (possible injection in the context)`;
+      if (onLine && pending) try { onLine(pending); } catch {}
       ok({ so, se, code, cutOff });
     });
     p.stdin.end(stdinInput);
@@ -806,7 +808,8 @@ const agySettings = (searchSrv) => searchSrv
 // Images in agy (checked 12-06, agy 1.5.25): stream-json only takes "text" blocks (image blocks are rejected before
 // calling the model); what works is copying them to a folder, giving it --add-dir and asking the model to open them
 // with read_file (the model SEES them: it got the text and colour of the test image right).
-async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = []) {
+async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = [], live = NO_LIVE) {
+  const steps = agyLive(live.ev, folder);
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "second-opinion-"));
   try {
     const byFile = prov.input === "file";
@@ -837,7 +840,8 @@ async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = 
       args = ["--input-format", "stream-json", "--output-format", "stream-json", ...common, "-p="];
       stdinInput = JSON.stringify({ event: "user", message: { role: "user", content: system + "\n\n" + user + "\n\n" + closing } }) + "\n";
     }
-    let { so, se, code, cutOff } = await runAgy(cfg, prov, args, stdinInput, empty, env, searchSrv);
+    let { so, se, code, cutOff } = await runAgy(cfg, prov, args, stdinInput, empty, env, searchSrv, steps.line);
+    steps.end();
     if (cutOff) throw new Error(`agy (${mod.id}): ${cutOff}`);
     let r;
     try { r = parseAgyOutput(so); } catch (e) { throw new Error(`agy (${mod.id}): ${e.message.slice(0, 600)}`); }
@@ -848,7 +852,9 @@ async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = 
     // Turn cut short by a denied action: resume the same conversation (it already has what it read) so that it answers.
     if (!r.text && r.denied && r.conversation && !byFile) {
       const msg = JSON.stringify({ event: "user", message: { role: "user", content: `This was denied: ${r.denied}. It is blocked and cannot be repeated. Do not use any more tools: answer the <agent_question> now with what you have and what you could read.` } }) + "\n";
-      const r2 = await runAgy(cfg, prov, ["--conversation", r.conversation, "--input-format", "stream-json", "--output-format", "stream-json", ...common, "-p="], msg, empty, env, searchSrv);
+      live.ev("step", { kind: "resume", text: String(r.denied) });
+      const r2 = await runAgy(cfg, prov, ["--conversation", r.conversation, "--input-format", "stream-json", "--output-format", "stream-json", ...common, "-p="], msg, empty, env, searchSrv, steps.line);
+      steps.end();
       if (r2.cutOff) throw new Error(`agy (${mod.id}): ${r2.cutOff}`);
       try { r = parseAgyOutput(r2.so); } catch (e) { throw new Error(`agy (${mod.id}) when resuming: ${e.message.slice(0, 600)}`); }
       ({ so, se, code } = r2); resumed = true;
@@ -876,7 +882,7 @@ function codexExe(prov) {
 // Images: `codex exec --image <file>` (the -i/--image flag of the shared options, seen in the 0.174.0 binary; NOT TESTED
 // for real: Codex is not installed on the development machine). They go before --sandbox: --image takes several values
 // and would swallow the trailing "-".
-async function callCodex(cfg, mod, prov, user, effort, folder, env = {}, images = []) {
+async function callCodex(cfg, mod, prov, user, effort, folder, env = {}, images = [], live = NO_LIVE) {
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "second-opinion-"));
   try {
     const out = path.join(empty, "answer.txt");
@@ -922,14 +928,16 @@ function claudeExe(prov) {
 const CLAUDE_DENY = ["Bash", "PowerShell", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent"];
 function claudeArgs(mod, effort, folder, imgDir, system) {
   const tools = folder ? ["Read", "Grep", "Glob"] : imgDir ? ["Read"] : [];
-  return ["-p", "--output-format", "json", "--input-format", "text",
+  // stream-json (+ --verbose, which it requires) so the live file can show its steps; the last line is still the same
+  // {"type":"result",...} object that --output-format json prints, so the answer is read the same way.
+  return ["-p", "--output-format", "stream-json", "--verbose", "--input-format", "text",
     ...(mod.id ? ["--model", mod.id] : []), ...(effort ? ["--effort", effort] : []),
     "--tools", tools.join(","), ...(tools.length ? ["--allowedTools", tools.join(",")] : []), "--disallowedTools", CLAUDE_DENY.join(","),
     "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--safe-mode", "--no-session-persistence",
     ...(folder ? ["--add-dir", folder] : []), ...(imgDir ? ["--add-dir", imgDir] : []),
     "--system-prompt", system];
 }
-async function callClaude(cfg, mod, prov, user, effort, folder, env = {}, images = []) {
+async function callClaude(cfg, mod, prov, user, effort, folder, env = {}, images = [], live = NO_LIVE) {
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "second-opinion-"));
   try {
     const imgDir = images.length ? path.join(empty, "images") : null;
@@ -945,12 +953,13 @@ async function callClaude(cfg, mod, prov, user, effort, folder, env = {}, images
     const { so, se, code, cutOff } = await new Promise((ok, bad) => {
       const p = launch(claudeExe(prov), args, { cwd: empty, windowsHide: true, env: childEnv });
       let so = "", se = "", cutOff = null;
+      const steps = claudeLive(live.ev, folder), lines = lineSplitter((l) => { try { steps.line(l); } catch {} });
       const t = setTimeout(() => { cutOff = `timed out (${cfg.timeout_s || 600} s)`; p.kill(); }, (cfg.timeout_s || 600) * 1000);
-      p.stdout.on("data", (d) => (so += d));
+      p.stdout.on("data", (d) => { so += d; lines.push(String(d)); });
       p.stderr.on("data", (d) => (se += d));
       p.stdin.on("error", () => {});
       p.on("error", (e) => { clearTimeout(t); bad(new Error(e.code === "ENOENT" ? "Claude Code is not installed (claude CLI not found)" : "could not launch claude: " + e.message)); });
-      p.on("close", (code) => { clearTimeout(t); ok({ so, se, code, cutOff }); });
+      p.on("close", (code) => { clearTimeout(t); lines.end(); ok({ so, se, code, cutOff }); });
       p.stdin.end(user + "\n\n" + closing);
     });
     if (cutOff) throw new Error(`claude (${mod.id || "default"}): ${cutOff}`);
@@ -970,25 +979,28 @@ async function callClaude(cfg, mod, prov, user, effort, folder, env = {}, images
 }
 
 // Tries the enabled accounts in order; with the quota used up (checked first with `agy usage`, or from the error) it moves on.
-async function withRotation(cfg, mod, prov, fn) {
+async function withRotation(cfg, mod, prov, fn, live = NO_LIVE) {
   const type = prov.type;
   const tried = [];
+  // Live events name the account by its id, never by its label (it may be an e-mail).
+  const skip = (c, reason) => { tried.push(`${c.id} (${reason})`); live.ev("rotate", { account: String(c.id), reason: scrub(String(reason)).slice(0, 200) }); };
   for (const c of accountsOf(cfg, type)) {
     const k = `${type}:${c.id}`, e = readCache()[k];
-    if (e?.exhausted && Date.now() - e.exhausted < 10 * 60_000) { tried.push(`${c.id} (quota exhausted recently)`); continue; }
+    if (e?.exhausted && Date.now() - e.exhausted < 10 * 60_000) { skip(c, "quota exhausted recently"); continue; }
     if (type === "agy") {
       const bad = exhausted(await agyQuota(cfg, prov, c), mod.id);
-      if (bad) { tried.push(`${c.id} (${bad})`); continue; }
+      if (bad) { skip(c, bad); continue; }
     }
+    live.ev("step", { kind: "account", account: String(c.id) });
     try {
       const r = await fn(accountEnv(type, c));
       return { ...r, account: c.id, skipped: tried.slice() };
     } catch (err) {
       // Each account has its models according to its plan: if this one does not have it, try the next (without marking it exhausted).
-      if (NO_MODEL.test(err.message)) { tried.push(`${c.id} (model not available in this account)`); continue; }
+      if (NO_MODEL.test(err.message)) { skip(c, "model not available in this account"); continue; }
       if (!QUOTA.test(err.message)) throw Object.assign(err, { account: c.id });
       markExhausted(type, c);
-      tried.push(`${c.id} (${err.message.slice(0, 160)})`);
+      skip(c, err.message.slice(0, 160));
     }
   }
   throw new Error(`no ${type} account with quota left. Tried: ${tried.join("; ") || "none enabled"}`);
@@ -998,27 +1010,33 @@ async function withRotation(cfg, mod, prov, fn) {
 const DEPTH = process.env.SECOND_OPINION_DEPTH;
 const DEPTH_ERROR = "refused: this second-opinion server runs inside a model that is already giving a second opinion (SECOND_OPINION_DEPTH is set), so it does not call out again";
 
-async function askOne(name, user, effort, folder, images = [], folderNote = null) {
+// `call` = { key, ms, question } of the tool call (see liveCall): where the live file of this model goes.
+async function askOne(name, user, effort, folder, images = [], folderNote = null, call = null) {
   if (DEPTH) throw new Error(DEPTH_ERROR);
   const cfg = loadConfig();
   const mod = cfg.models[name];
   if (!mod) throw new Error(`unknown model "${name}". Available: ${Object.keys(cfg.models).join(", ")}`);
   const prov = cfg.providers[mod.provider];
   if (!prov) throw new Error(`unknown provider "${mod.provider}"`);
+  const live = call ? liveWriter(liveFile(DATA, call.key, call.ms, name), scrub) : NO_LIVE;
   // Model set as text-only in the config (images: false): it goes without them and says so, without failing.
   let imagesNote = null;
   if (images.length && mod.images === false) { imagesNote = "images not sent: this model is set as text-only"; user = withoutImages(user); images = []; }
   const t0 = Date.now();
+  live.ev("start", { model: name, label: mod.label || (TEMPLATE.models?.[name]?.id === mod.id && TEMPLATE.models[name].label) || name, id: mod.id || "", provider: prov.type || "http", effort: effort || mod.effort || "", chars: user.length, folder: folder || "", folder_note: folderNote || "", images: images.length, images_note: imagesNote || "", question: questionExcerpt(scrub(call?.question || "")) });
   let r, error = null, account;
   try {
-    if (prov.type === "agy") r = await withRotation(cfg, mod, prov, (env) => callAgy(cfg, mod, prov, user, effort, folder, env, images));
-    else if (prov.type === "codex") r = await withRotation(cfg, mod, prov, (env) => callCodex(cfg, mod, prov, user, effort, folder, env, images));
-    else if (prov.type === "claude") r = await withRotation(cfg, mod, prov, (env) => callClaude(cfg, mod, prov, user, effort, folder, env, images));
+    if (prov.type === "agy") r = await withRotation(cfg, mod, prov, (env) => callAgy(cfg, mod, prov, user, effort, folder, env, images, live), live);
+    else if (prov.type === "codex") r = await withRotation(cfg, mod, prov, (env) => callCodex(cfg, mod, prov, user, effort, folder, env, images, live), live);
+    else if (prov.type === "claude") r = await withRotation(cfg, mod, prov, (env) => callClaude(cfg, mod, prov, user, effort, folder, env, images, live), live);
     else r = await callHttp(cfg, mod, prov, user, effort || mod.effort, images);
     account = r.account;
     imagesNote ||= r.imagesNote || null;
   } catch (e) { error = e.message; account = e.account; }
   const sec = (Date.now() - t0) / 1000;
+  if (error) live.ev("error", { msg: scrub(String(error)).slice(0, 1000) });
+  else live.ev("answer", { text: answerText(scrub(r.text)), final: true });
+  live.ev("end", { ms: Date.now() - t0, ok: !error, account: account ? String(account) : "", input_tokens: r?.input ?? null, output_tokens: r?.output ?? null, note: r?.note || "" });
   try {
     fs.mkdirSync(DATA, { recursive: true });
     fs.appendFileSync(path.join(DATA, "second-opinion.log.jsonl"), JSON.stringify({ t: new Date().toISOString(), model: name, id: mod.id, account, skipped: r?.skipped?.length ? r.skipped : undefined, host: HOST || undefined, sec, folder: folder || undefined, folder_note: folderNote || undefined, note: r?.note, chars: user.length, images: images.length || undefined, images_note: imagesNote || undefined, input_tokens: r?.input, output_tokens: r?.output, cost: r?.cost, error }) + "\n");
@@ -1119,6 +1137,24 @@ const common = {
   session_images: z.number().int().min(0).max(8).optional().describe("How many of the latest images in this session transcript (pasted screenshots, images read with tools) to send as images too. Default set in Orchestra (3); 0 = none."),
 };
 
+// Live files: keyed by the CALLING Claude session (sessions/<ppid>.json, never the session_id parameter, which may name
+// another session for its transcript), else by the calling process. One `ms` per tool call: an ask_panel groups by it.
+function liveKey() {
+  if (!HOST) {
+    for (const pid of [process.ppid, process.env.CLAUDE_PID]) {
+      if (!pid) continue;
+      try { const id = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, "sessions", `${pid}.json`), "utf8")).sessionId; if (LIVE_KEY_RE.test(id)) return id; } catch {}
+    }
+  }
+  return `pid-${process.ppid}`;
+}
+let lastCallMs = 0;
+function liveCall(question) {
+  lastCallMs = Math.max(Date.now(), lastCallMs + 1); // two calls in the same millisecond do not share files
+  return { key: liveKey(), ms: lastCallMs, question: String(question || "") };
+}
+try { cleanLive(DATA); } catch {}
+
 const server = new McpServer({ name: "second-opinion", version: "1.1.0" });
 
 server.registerTool("ask", {
@@ -1131,7 +1167,7 @@ server.registerTool("ask", {
   const { user, info, folder, folderNote, images, imageNotes } = prepareInput(a, model);
   if (a.dry_run) return { content: [{ type: "text", text: `${info}${folderNote ? ` · ${folderNote}` : ""}${imageSummary(images, imageNotes, true)}\nTotal to send: ${user.length} characters\n\n--- start ---\n${user.slice(0, 1500)}\n…\n--- end ---\n${user.slice(-2500)}` }] };
   try {
-    return { content: [{ type: "text", text: `(${info}${imageSummary(images, imageNotes)})\n\n` + (await askOne(model, user, a.effort, folder, images, folderNote)) }] };
+    return { content: [{ type: "text", text: `(${info}${imageSummary(images, imageNotes)})\n\n` + (await askOne(model, user, a.effort, folder, images, folderNote, liveCall(a.question))) }] };
   } catch (e) {
     return { isError: true, content: [{ type: "text", text: `${model}: ${e.message}` }] };
   }
@@ -1147,7 +1183,8 @@ server.registerTool("ask_panel", {
   if (!list.length) return { isError: true, content: [{ type: "text", text: "no enabled models in the panel" }] };
   const prepared = list.map((m) => ({ m, ...prepareInput(a, m) }));
   if (a.dry_run) return { content: [{ type: "text", text: prepared.map((p) => `${p.m}: ${p.info}${p.folderNote ? ` · ${p.folderNote}` : ""}, ${p.user.length} characters`).join("\n") + imageSummary(prepared[0].images, prepared[0].imageNotes, true) }] };
-  const res = await Promise.allSettled(prepared.map((p) => askOne(p.m, p.user, a.effort, p.folder, p.images, p.folderNote)));
+  const call = liveCall(a.question);
+  const res = await Promise.allSettled(prepared.map((p) => askOne(p.m, p.user, a.effort, p.folder, p.images, p.folderNote, call)));
   const txt = res.map((r, i) => (r.status === "fulfilled" ? r.value : `## ${list[i]} — FAILED\n${r.reason?.message || r.reason}`)).join("\n\n---\n\n");
   return { content: [{ type: "text", text: `(${prepared[0].info}${imageSummary(prepared[0].images, prepared[0].imageNotes)})\n\n${txt}` }], isError: res.every((r) => r.status === "rejected") };
 });

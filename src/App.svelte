@@ -14,6 +14,7 @@
   import ContextMenu from './components/ContextMenu.svelte';
   import McpView from './components/McpView.svelte';
   import SubagentDrawer from './components/SubagentDrawer.svelte';
+  import ConsultDrawer from './components/ConsultDrawer.svelte';
   import FilesDrawer from './components/FilesDrawer.svelte';
   import PortForwards from './components/PortForwards.svelte';
   import ConsumptionView from './components/ConsumptionView.svelte';
@@ -65,6 +66,7 @@
   {#if app.mcpApprovals.length}<McpApproval />{/if}
   <ContextMenu />
   <SubagentDrawer />
+  <ConsultDrawer />
   <FilesDrawer />
   <PortForwards />
   <ConsumptionSession />

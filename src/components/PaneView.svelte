@@ -184,7 +184,8 @@
 
   <div class="body">
     <!-- Floats over the terminal (it does not take height: a resize would make the agent redraw its whole screen). -->
-    {#if ag && consultText(ag)}{@const ct = consultText(ag)}<div class="consult" title={ct}><Icon name="bot" size={11} /><span>{ct}</span></div>{/if}
+    {#if ag && consultText(ag)}{@const ct = consultText(ag)}<button class="consult" class:open={app.consultView?.paneId === pane.id} title={`${ct}
+${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon name="bot" size={11} /><span>{ct}</span></button>{/if}
     <div class="term" bind:this={host}></div>
     {#if searching}
       <div class="search">
@@ -305,6 +306,9 @@
   /* Under the header while the agent waits on a Second Opinion call. */
   .consult { position: absolute; top: 0; right: 10px; z-index: 3; max-width: calc(100% - 20px); display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 9px; font-size: 10.5px; color: var(--accent); background: var(--panel); border: 1px solid var(--border); border-top: none; border-radius: 0 0 7px 7px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3); white-space: nowrap; overflow: hidden; }
   .consult span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  /* A button now (opens the live viewer): same box as before, still floating, so the terminal never resizes. */
+  button.consult { font: inherit; font-size: 10.5px; line-height: 1; margin: 0; cursor: pointer; }
+  button.consult:hover, button.consult.open { color: var(--text); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
   .body { position: relative; flex: 1; min-height: 0; padding: 4px 0 0 6px; background: var(--term-bg, var(--bg)); }
   .term { position: absolute; inset: 4px 0 0 6px; }
   .search { position: absolute; top: 6px; right: 14px; z-index: 5; display: flex; align-items: center; gap: 2px; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 8px; padding: 4px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }

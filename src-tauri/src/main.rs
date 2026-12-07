@@ -28,6 +28,7 @@ mod remote_metrics;
 mod second_opinion;
 mod sftp;
 mod shells;
+mod so_live;
 mod sshcfg;
 mod store;
 mod subtranscript;
@@ -134,6 +135,8 @@ fn main() {
             consumption::consumption_report,
             consumption::consumption_save_report,
             subtranscript::agent_transcript,
+            so_live::so_live_list,
+            so_live::so_live_read,
             idle::system_idle_seconds,
             idle::dev_autocompact_override,
             idle::dev_autocompact_log,

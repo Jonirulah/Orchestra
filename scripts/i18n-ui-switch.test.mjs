@@ -21,6 +21,9 @@ const SAME = new Set([
   'sidebar.accounts.chip.claude', 'sidebar.accounts.chip.codex', 'sidebar.accounts.chip.opencode', 'sidebar.accounts.chip.antigravity', 'sidebar.accounts.group.antigravity', // product names
   'sidebar.accounts.group.claude', 'sidebar.accounts.group.codex', 'sidebar.accounts.group.opencode', // product names
   'sidebar.accounts.groupHead', // «{label} ({n})»
+  'agents.live.title', // «Second Opinion» (addon name)
+  'agents.live.error', // «Error» is the same word
+  'agents.live.tokens', // «{inp}→{out} tokens»
 ]);
 
 test('there are keys for the UI areas', () => {
