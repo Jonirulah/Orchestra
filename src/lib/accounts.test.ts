@@ -177,7 +177,9 @@ test('the store only feeds Claude accounts to quota, usage query, agent scan, po
   const sw = code.findIndex((l) => l.includes('async switchAccount('));
   assert.ok(code.slice(sw, sw + 6).some((l) => l.includes("providerOf(acc) !== 'claude'")), 'switchAccount refuses non-Claude targets');
   const rm = code.findIndex((l) => l.includes('removeAccount(id: string)'));
-  assert.ok(code.slice(rm, rm + 10).some((l) => l.includes("providerOf(acc) === 'claude' && !this.ignoredDirs")), 'removing a Codex account never lands in the Claude ignore list');
+  const rmBody = code.slice(rm, rm + 12);
+  assert.ok(rmBody.some((l) => l.includes("const scanned = providerOf(acc) === 'claude' || providerOf(acc) === 'antigravity';")), 'only scanned providers (Claude, Antigravity) are ignored on removal');
+  assert.ok(rmBody.some((l) => l.includes('if (scanned && !this.ignoredDirs')), 'removing a Codex account never lands in the ignore list');
   // Loading normalizes.
   assert.ok(code.some((l) => l.includes('normalizeAccounts(st.accounts)')), 'accounts are normalized on load');
 });

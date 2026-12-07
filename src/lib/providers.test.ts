@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setLocale } from './i18n.ts';
-import { checkable, shouldRefresh, statusLabel, statusTone, toProviderEntry, STATUS_MIN_GAP_MS } from './providers.ts';
+import { agyAccountsToAdd, checkable, shouldRefresh, statusLabel, statusTone, toProviderEntry, STATUS_MIN_GAP_MS } from './providers.ts';
 import type { ProviderEntry } from './providers.ts';
 import type { Account } from './model.ts';
 
@@ -146,4 +146,23 @@ test('Antigravity: the sign-in pane is restored as a plain PowerShell (no second
   assert.deepEqual(back.env, login.env);
   const normal = providerSpec(a);
   assert.deepEqual(restorableSpec(normal), normal);
+});
+
+test('Antigravity: accounts on disk are added by themselves, without duplicates or removed ones', () => {
+  const acc = (dir: string, provider: Account['provider'], isDefault = false) => ({ id: dir, name: 'x', color: '#fff', dir, isDefault, provider }) as Account;
+  const H = 'C:\\Users\\u\\';
+  const found = { defaultDir: `${H}.gemini`, dirs: [`${H}.antigravity-cuenta2`, `${H}.antigravity-lab`] };
+  // Empty list: default + both folders, named after the folder.
+  assert.deepEqual(agyAccountsToAdd([], [], found, 'Default Antigravity'), [
+    { dir: `${H}.gemini`, isDefault: true, name: 'Default Antigravity' },
+    { dir: `${H}.antigravity-cuenta2`, isDefault: false, name: 'cuenta2' },
+    { dir: `${H}.antigravity-lab`, isDefault: false, name: 'lab' },
+  ]);
+  // Already listed (other slashes/case), removed by the user, or a default already there: skipped.
+  const listed = [acc('c:/users/u/.antigravity-cuenta2/', 'antigravity'), acc(`${H}.claude`, 'claude', true)];
+  assert.deepEqual(agyAccountsToAdd(listed, ['C:/Users/u/.antigravity-lab'], found, 'D').map((f) => f.name), ['D']);
+  const withDefault = [acc('C:\\elsewhere', 'antigravity', true)];
+  assert.deepEqual(agyAccountsToAdd(withDefault, [], found, 'D').map((f) => f.name), ['cuenta2', 'lab']);
+  // Nothing detected (agy not used): nothing added.
+  assert.deepEqual(agyAccountsToAdd([], [], {}, 'D'), []);
 });

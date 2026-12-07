@@ -17,7 +17,7 @@ import { claudeAccountName, displayName, hostKeyBlockedMsg } from './model.ts';
 import { fmtDuration, nextAlert, pickAccount } from './policy.ts';
 import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
-import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, checkable, shouldRefresh, toProviderEntry } from './providers.ts';
+import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, agyAccountsToAdd, checkable, shouldRefresh, toProviderEntry } from './providers.ts';
 import type { ProviderEntry } from './providers.ts';
 import { clampIntervalMin, queryTargets, toEntry } from './usageQuery.ts';
 import type { QueryEntry, UsageResult } from './usageQuery.ts';
@@ -947,6 +947,23 @@ class AppState {
   /** Checks what's installed (only whether the program and folders exist; nothing inside is read). */
   async detectProviders(): Promise<void> {
     try { this.providers = await be.providerDetect(); } catch { this.providers = null; }
+    if (this.syncAgyAccounts() > 0) this.persist();
+  }
+
+  /** Adds the Antigravity accounts found on disk (~/.gemini and ~/.antigravity-*) that aren't listed or removed. Returns how many. */
+  private syncAgyAccounts(): number {
+    if (!this.providers || !be.inTauri) return 0; // the browser demo has its own made-up accounts
+    const found = agyAccountsToAdd(this.accounts, this.ignoredDirs,
+      { defaultDir: this.providers.antigravityDir, dirs: this.providers.antigravityDirs }, t('dialogs.account.defaultNameAntigravity'));
+    for (const f of found) {
+      const acc: Account = {
+        id: uid('acc'), name: f.name, dir: f.dir, isDefault: f.isDefault, provider: 'antigravity',
+        color: ACCOUNT_COLORS[this.accounts.length % ACCOUNT_COLORS.length],
+      };
+      this.accounts.push(acc);
+      void this.refreshProviderStatus({ id: acc.id, force: true });
+    }
+    return found.length;
   }
 
   /** Does the provider's "default" account (no environment variable) already exist? */
@@ -1077,18 +1094,21 @@ class AppState {
     if (!acc) return;
     this.accounts = this.accounts.filter((a) => a.id !== id);
     delete this.providerStatus[id];
-    // "Ignored" belongs to the ~/.claude* scan: Codex and opencode aren't added by themselves.
-    if (providerOf(acc) === 'claude' && !this.ignoredDirs.includes(acc.dir)) this.ignoredDirs.push(acc.dir);
+    // "Ignored" belongs to the scans (~/.claude*, Antigravity folders): Codex and opencode aren't added by themselves.
+    const scanned = providerOf(acc) === 'claude' || providerOf(acc) === 'antigravity';
+    if (scanned && !this.ignoredDirs.includes(acc.dir)) this.ignoredDirs.push(acc.dir);
     if (this.settings.lastAccountId === id) this.settings.lastAccountId = undefined;
     this.persist();
     this.toast(t('store.toast.accountRemoved', { name: displayName(acc.name) }));
   }
 
-  /** Re-reads the ~/.claude* folders and adds the missing accounts. */
+  /** Re-reads the ~/.claude* folders and the Antigravity ones, and adds the missing accounts. */
   async rescanAccounts(): Promise<void> {
     try { this.profiles = await be.claudeProfiles(); } catch (e) { this.toast(t('store.toast.scanFailed', { error: String(e) })); return; }
+    try { this.providers = await be.providerDetect(); } catch { /* keeps the last detection */ }
     const before = this.accounts.length;
     this.syncAccounts();
+    this.syncAgyAccounts();
     this.persist();
     const n = this.accounts.length - before;
     this.toast(n === 0 ? t('store.toast.nothingNew')

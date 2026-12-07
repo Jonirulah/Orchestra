@@ -426,6 +426,8 @@ export interface ProviderDetect {
   opencodeInstalled: boolean; opencodeDir?: string;
   /** `antigravityExe`: absolute path of agy.exe (PATH or %LOCALAPPDATA%\agy\bin); `antigravityDir`: ~/.gemini if it has antigravity-cli. */
   antigravityInstalled: boolean; antigravityExe?: string; antigravityDir?: string;
+  /** Each ~/.antigravity-<name> with `.geminintigravity-cli` inside (accounts agy signed in to), sorted. */
+  antigravityDirs?: string[];
 }
 export async function providerDetect(): Promise<ProviderDetect> {
   if (!inTauri) return { codexInstalled: !demoQuery()?.has('mcpnone'), codexDir: DEMO_CODEX_DEFAULT, opencodeInstalled: true, opencodeDir: 'C:/Users/demo/.local/share/opencode', antigravityInstalled: true, antigravityDir: 'C:/Users/demo/.gemini' };

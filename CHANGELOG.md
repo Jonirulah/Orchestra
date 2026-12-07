@@ -5,6 +5,11 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+### Fixed
+- **Antigravity accounts show up in the account list by themselves.** Like the `~/.claude*` folders, the default Antigravity
+  session (`~/.gemini` with `antigravity-cli`) and every `~/.antigravity-<name>` folder agy has signed in to are added at
+  startup and with *Scan again*. Removing one from the list keeps it out (*Restore removed* brings it back).
+
 ## [0.5.1] - 2026-12-06
 
 Second Opinion: Google advisors can search the code, and a security fix for project folders.

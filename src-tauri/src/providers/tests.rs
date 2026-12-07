@@ -382,6 +382,16 @@ fn antigravity_detection() {
     std::fs::create_dir_all(home.join(".gemini").join("antigravity-cli")).unwrap();
     let d = detect_in(Some(&home), Some(&path), Some(&lad));
     assert_eq!(d.antigravity_dir, Some(home.join(".gemini").to_string_lossy().into_owned()));
+    // Account folders: only `.antigravity-<name>` with `.gemini/antigravity-cli` inside, sorted.
+    assert!(d.antigravity_dirs.is_empty());
+    std::fs::create_dir_all(home.join(".antigravity-zeta").join(".gemini").join("antigravity-cli")).unwrap();
+    std::fs::create_dir_all(home.join(".antigravity-alpha").join(".gemini").join("antigravity-cli")).unwrap();
+    std::fs::create_dir_all(home.join(".antigravity-empty")).unwrap(); // never signed in
+    std::fs::create_dir_all(home.join(".antigravity-").join(".gemini").join("antigravity-cli")).unwrap(); // no name
+    std::fs::create_dir_all(home.join(".codex-x").join(".gemini").join("antigravity-cli")).unwrap(); // other prefix
+    let d = detect_in(Some(&home), Some(&path), Some(&lad));
+    let names: Vec<String> = d.antigravity_dirs.iter().map(|p| Path::new(p).file_name().unwrap().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, [".antigravity-alpha", ".antigravity-zeta"]);
     cleanup(&home);
     cleanup(&bin);
     cleanup(&lad);

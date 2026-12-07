@@ -57,6 +57,8 @@ pub struct ProviderDetect {
     pub antigravity_exe: Option<String>,
     /// `~/.gemini` if `~/.gemini/antigravity-cli` exists (candidate for «Default Antigravity», the credential-store one).
     pub antigravity_dir: Option<String>,
+    /// Each `~/.antigravity-<name>` that has `.gemini/antigravity-cli` (an account folder agy has signed in to), sorted.
+    pub antigravity_dirs: Vec<String>,
 }
 
 /// Is there any `<name>` (with any of the extensions) in any folder of `path`?
@@ -80,6 +82,21 @@ pub(crate) fn agy_exe() -> Option<PathBuf> {
     agy_exe_in(std::env::var_os("PATH").as_deref(), lad.as_deref())
 }
 
+/// `~/.antigravity-<name>` folders with `.gemini/antigravity-cli` inside (existence only; no token is read).
+pub(crate) fn agy_account_dirs(home: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(home) else { return Vec::new() };
+    let mut dirs: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() > ANTIGRAVITY_PREFIX.len() && n.starts_with(ANTIGRAVITY_PREFIX))
+                && p.join(".gemini").join("antigravity-cli").is_dir()
+        })
+        .collect();
+    dirs.sort();
+    dirs.into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
 pub(crate) fn detect_in(home: Option<&Path>, path: Option<&OsStr>, local_app_data: Option<&Path>) -> ProviderDetect {
     let dir = |rel: &str| {
         home.map(|h| h.join(rel))
@@ -95,6 +112,7 @@ pub(crate) fn detect_in(home: Option<&Path>, path: Option<&OsStr>, local_app_dat
         antigravity_installed: agy.is_some(),
         antigravity_exe: agy.map(|p| p.to_string_lossy().into_owned()),
         antigravity_dir: dir(".gemini/antigravity-cli").and(dir(".gemini")),
+        antigravity_dirs: home.map(agy_account_dirs).unwrap_or_default(),
     }
 }
 

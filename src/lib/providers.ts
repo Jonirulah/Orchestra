@@ -134,3 +134,33 @@ export function statusTone(e: ProviderEntry | undefined): 'ok' | 'warn' | 'muted
 
 /** Providers that can be added as a new account, in the selector's order. */
 export const ADDABLE: readonly Provider[] = ['claude', 'codex', 'opencode', 'antigravity'];
+
+/** An Antigravity account found on disk that is not in the list yet. */
+export interface AgyFound { dir: string; isDefault: boolean; name: string }
+
+/**
+ * Antigravity accounts to add by themselves (like the ~/.claude* scan): the default one (`~/.gemini` with antigravity-cli)
+ * and each `~/.antigravity-<name>` the backend found. Skips folders already in the list (any provider) and the ones the
+ * user removed (`ignored`). A default is only added if there is no default Antigravity account yet.
+ */
+export function agyAccountsToAdd(
+  accounts: readonly Account[], ignored: readonly string[], found: { defaultDir?: string; dirs?: readonly string[] }, defaultName: string,
+): AgyFound[] {
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const taken = new Set([...accounts.map((a) => norm(a.dir)), ...ignored.map(norm)]);
+  const out: AgyFound[] = [];
+  const hasDefault = accounts.some((a) => providerOf(a) === 'antigravity' && a.isDefault);
+  if (found.defaultDir && !hasDefault && !taken.has(norm(found.defaultDir))) {
+    out.push({ dir: found.defaultDir, isDefault: true, name: defaultName });
+    taken.add(norm(found.defaultDir));
+  }
+  for (const dir of found.dirs ?? []) {
+    if (taken.has(norm(dir))) continue;
+    const base = dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
+    const name = base.replace(/^\.antigravity-/i, '');
+    if (!name) continue;
+    out.push({ dir, isDefault: false, name });
+    taken.add(norm(dir));
+  }
+  return out;
+}
