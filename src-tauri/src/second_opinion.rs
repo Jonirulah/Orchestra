@@ -567,6 +567,49 @@ fn register_agy(ctx: &Ctx, t: &AgentTarget, def: &DefInput, action: Action) -> R
     }
 }
 
+// ---------- what a session is consulting ----------
+
+/// Display names of the models that pending Second Opinion calls ask, in order and without repeats: the model's
+/// `label` in the user's config, else the template's `label` for the same alias and id, else the alias. A call with
+/// no models asks the configured default (`ask_default` / `panel_default`). `base` = Orchestra's data folder.
+pub(crate) fn consult_labels(base: Option<&Path>, calls: &[crate::agents::Consult]) -> Vec<String> {
+    let template: Value = serde_json::from_str(TEMPLATE).unwrap_or(Value::Null);
+    let cfg: Value = base
+        .and_then(|b| std::fs::read_to_string(config_file(&paths(b))).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .filter(|v: &Value| v["models"].is_object())
+        .unwrap_or_else(|| template.clone());
+    consult_labels_with(&cfg, &template, calls)
+}
+
+pub(crate) fn consult_labels_with(cfg: &Value, template: &Value, calls: &[crate::agents::Consult]) -> Vec<String> {
+    let label = |alias: &str| -> String {
+        let text = |v: &Value| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let mine = &cfg["models"][alias];
+        let theirs = &template["models"][alias];
+        text(&mine["label"])
+            .or_else(|| if mine.is_null() || mine["id"] == theirs["id"] { text(&theirs["label"]) } else { None })
+            .unwrap_or_else(|| alias.to_string())
+    };
+    let mut out: Vec<String> = Vec::new();
+    for c in calls {
+        let aliases: Vec<String> = if !c.models.is_empty() {
+            c.models.clone()
+        } else if c.panel {
+            cfg["panel_default"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+        } else {
+            cfg["ask_default"].as_str().map(|s| vec![s.to_string()]).unwrap_or_default()
+        };
+        for a in aliases {
+            let l = label(&a);
+            if !out.contains(&l) {
+                out.push(l);
+            }
+        }
+    }
+    out
+}
+
 // ---------- agy quota and models ----------
 
 static LAST_USAGE: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);

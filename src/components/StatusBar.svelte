@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import { app } from '../lib/store.svelte.ts';
   import { t, tk } from '../lib/i18n.ts';
+  import { agentStatusText } from '../lib/agentstatus.ts';
   import { metricsSample, metricsReset, rmetricsStart, rmetricsStop, rmetricsSample, rmetricsHidden } from '../lib/backend.ts';
   import { RmController, desiredMonitors, hostOfPane, rmKey, rmReq } from '../lib/remotemetrics.ts';
   import { usageViews } from '../lib/policy.ts';
@@ -122,7 +123,6 @@
   interface Row { id: ItemId; label: string; text: string; level: Level | null; tip: string; key: string; color?: string; icon?: string; dim?: boolean }
   const label = (id: ItemId) => (id === 'hostname' || id === 'net' || isContextItem(id) ? '' : tk(`statusbar.short.${id}`));
 
-  const agStatus = (st: string) => { const k = tk(`agents.status.${st}`); return k.startsWith('agents.status.') ? st : k; };
   const localNote = $derived(fp?.kind === 'ssh' && source.kind === 'local' ? `\n${t('statusbar.tip.localNote')}` : '');
   const srvHost = $derived(source.kind === 'remote' ? source.sample.hostname || fh?.host || '' : fh?.host ?? '');
   /** Placeholder message when the monitor has no data (never fake zeros). */
@@ -172,7 +172,7 @@
         const ag = app.agentOf(fp.id);
         if (!ag) return null;
         const toks = tokSummary(ag.ctxTokens ?? 0, (ag.tokens?.input ?? 0) + (ag.tokens?.cacheCreate ?? 0), ag.tokens?.output ?? 0);
-        return { ...base, text: toks ? `${agStatus(ag.status)} · ${toks}` : agStatus(ag.status), level: ag.status === 'waiting' ? 'warn' : null, tip: t('statusbar.tip.agentState') };
+        return { ...base, text: toks ? `${agentStatusText(ag)} · ${toks}` : agentStatusText(ag), level: ag.status === 'waiting' ? 'warn' : null, tip: t('statusbar.tip.agentState') };
       }
     }
     return null;

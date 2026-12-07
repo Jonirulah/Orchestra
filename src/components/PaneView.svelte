@@ -3,7 +3,8 @@
   import { app } from '../lib/store.svelte.ts';
   import * as T from '../lib/terminals.ts';
   import { displayName, providerOf, type Pane } from '../lib/model.ts';
-  import { t, tk } from '../lib/i18n.ts';
+  import { t } from '../lib/i18n.ts';
+  import { agentStatusText } from '../lib/agentstatus.ts';
   import { tokSummary } from '../lib/tokfmt.ts';
   import { fmtMs } from '../lib/latency.ts';
   import { countdownFrac, fmtClock, fmtDowntime, gaveUpText } from '../lib/sshdrop.ts';
@@ -29,7 +30,6 @@
   const exited = $derived(live?.state === 'exited');
   const ag = $derived(app.agentOf(pane.id));
   /** Text of the agent status (if the status has no key, it is shown as is). */
-  const agStatus = (s: string) => { const r = tk(`agents.status.${s}`); return r.startsWith('agents.status.') ? s : r; };
   /** Session context and tokens, next to the agent status in the header («289k · ↑4.7M ↓1.5M»). */
   const toks = $derived(ag ? tokSummary(ag.ctxTokens ?? 0, (ag.tokens?.input ?? 0) + (ag.tokens?.cacheCreate ?? 0), ag.tokens?.output ?? 0) : '');
   const bell = $derived(live?.bell && Date.now() - live.bell < 2500);
@@ -146,7 +146,7 @@
     {#if badge.mode === 'jump'}<span class="lat" title={latTitle}><i class="ld"></i>{t('pane.latency.jump')}</span>
     {:else if badge.mode !== 'none'}<span class="lat {badge.mode === 'live' ? badge.level : 'none'}" title={latTitle}><i class="ld"></i>{latLabel}</span>{/if}
 
-    {#if ag}{@const nRun = ag.subagents.filter((x) => x.state === 'running').length}<span class="agb" class:busy={ag.status === 'busy'} class:waiting={ag.status === 'waiting'}>{nRun ? t('pane.badgeWithSub', { status: agStatus(ag.status), n: nRun }) : agStatus(ag.status)}</span>{#if toks}<span class="agtok" title={t('pane.tokensTitle')}>{toks}</span>{/if}{/if}
+    {#if ag}{@const nRun = ag.subagents.filter((x) => x.state === 'running').length}{@const agText = nRun ? t('pane.badgeWithSub', { status: agentStatusText(ag), n: nRun }) : agentStatusText(ag)}<span class="agb" class:busy={ag.status === 'busy'} class:waiting={ag.status === 'waiting'} class:consult={!!ag.consulting?.length} title={ag.consulting?.length ? agText : undefined}>{agText}</span>{#if toks}<span class="agtok" title={t('pane.tokensTitle')}>{toks}</span>{/if}{/if}
 
     {#if pane.kind === 'agent' && app.claudeAccounts.length > 0 && pane.ref !== 'codex' && (!acc || providerOf(acc) === 'claude')}
       <span class="acct-wrap">
@@ -254,6 +254,8 @@
   .otitle { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .grow { flex: 1; }
   .agb { font-size: 10.5px; padding: 0 7px; border-radius: 9px; background: var(--raise); color: var(--ok); white-space: nowrap; }
+  /* Long model lists: cut with an ellipsis; the full text is in the tooltip. */
+  .agb.consult { overflow: hidden; text-overflow: ellipsis; max-width: 260px; min-width: 0; flex: 0 1 auto; }
   .agtok { font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   /* Latency badge: same visual weight as .agtok, with a dot in the level color. */
   .lat { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; cursor: default; }

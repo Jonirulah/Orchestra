@@ -29,49 +29,58 @@
   },
   "models": {
     "argon": {
+      "label": "Gemini 4 Argon",
       "provider": "google",
       "id": "gemini-pro-orchestrator-argon",
       "note": "Gemini 4 Argon (Orchestrator) through your Google subscription"
     },
     "neon": {
+      "label": "Gemini 4 Neon",
       "provider": "google",
       "id": "gemini-4-neon-xhigh",
       "note": "Gemini 4 Neon XHigh through your Google subscription"
     },
     "hydrogen": {
+      "label": "Gemini 4 Hydrogen",
       "provider": "google",
       "id": "gemini-4-hydrogen-xhigh",
       "note": "Gemini 4 Hydrogen XHigh through your Google subscription"
     },
     "codex": {
+      "label": "GPT (Codex)",
       "provider": "codex",
       "id": "",
       "enabled": false,
       "note": "GPT through Codex CLI and your ChatGPT subscription (model from your Codex config)"
     },
     "claude-opus": {
+      "label": "Claude Opus",
       "provider": "claude",
       "id": "opus",
       "note": "Claude Opus through Claude Code and your Claude subscription (same family as a Claude caller)"
     },
     "claude-sonnet": {
+      "label": "Claude Sonnet",
       "provider": "claude",
       "id": "sonnet",
       "note": "Claude Sonnet through Claude Code and your Claude subscription (same family as a Claude caller)"
     },
     "gpt": {
+      "label": "GPT 6.1 Sol",
       "provider": "openrouter",
       "id": "openai/gpt-6.1-sol",
       "enabled": false,
       "note": "GPT 6.1 Sol (OpenRouter)"
     },
     "grok": {
+      "label": "Grok 4.7",
       "provider": "openrouter",
       "id": "x-ai/grok-4.7",
       "enabled": false,
       "note": "Grok 4.7 (OpenRouter)"
     },
     "qwen": {
+      "label": "Qwen 4 (local)",
       "provider": "local",
       "id": "qwen4",
       "price": [

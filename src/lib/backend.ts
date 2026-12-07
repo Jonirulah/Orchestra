@@ -771,6 +771,8 @@ export interface AgentInfo {
   todos: AgentTodo[]; subagents: AgentSub[];
   /** Model of the last answer, last user prompt (trimmed), session start (epoch s) and the tool waiting for permission. */
   model?: string; lastPrompt?: string; startedAt?: number; waitingFor?: string;
+  /** Display names of the models a pending Second Opinion call is asking (only while busy). */
+  consulting?: string[];
 }
 
 /** Does the transcript `<id>.jsonl` of that session exist under `<dir>/projects`? (`dir` = folder of a saved account, `id` = UUID.) Only checks that it exists. */
@@ -792,6 +794,8 @@ export async function agentScan(ids: string[], dirs: string[]): Promise<AgentInf
     model: i === 0 ? 'claude-opus-5-5' : 'claude-sonnet-5-5', startedAt: now - (i === 0 ? 2 * 3600 + 840 : 3 * 3600 + 20 * 60),
     lastPrompt: i === 0 ? 'Make the parser handle multi-line strings and add tests with the real transcripts from last week'
       : 'Add an SSH host list with a ping badge next to each name',
+    // `?consult=1` = the first agent is asking one Second Opinion model; `?consult=2` = several.
+    consulting: i !== 0 || waitIdx.has(0) ? undefined : demoParam('consult') === '1' ? ['Gemini 4 Neon'] : demoParam('consult') === '2' ? ['Gemini 4 Neon', 'GPT-6.2 Luna'] : undefined,
     waitingFor: !waitIdx.has(i) ? undefined : i === 0 ? 'Edit: src/parser.ts' : i === 1 ? 'Bash: ssh-keygen -t ed25519 -f ~/.ssh/orchestra' : 'Bash: npm publish',
     tokens: i === 0 ? { input: 2400, output: 1521000, cacheRead: 230356000, cacheCreate: 4706000, thinking: 312000, requests: 927 }
       : { input: 900, output: 210000, cacheRead: 18000000, cacheCreate: 900000, thinking: 100000, requests: 140 },

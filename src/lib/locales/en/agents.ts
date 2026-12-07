@@ -5,6 +5,8 @@ export default {
   'agents.status.running': 'running',
   'agents.status.shell': 'running shell',
   'agents.status.new': 'ready · no conversation yet',
+  'agents.status.consulting': 'consulting {model}',
+  'agents.status.consultingMany': 'consulting several: {models}',
   'agents.collapseAria': 'Collapse',
   'agents.goToTitle': 'Go to this terminal',
   'agents.closeTitle': 'Close this terminal and kill its process',

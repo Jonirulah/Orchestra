@@ -4,7 +4,8 @@
   import { app } from '../lib/store.svelte.ts';
   import type { AgentInfo, Tokens } from '../lib/backend.ts';
   import { cacheThresholds } from '../lib/settings.ts';
-  import { t, tk } from '../lib/i18n.ts';
+  import { t } from '../lib/i18n.ts';
+  import { agentStatusText } from '../lib/agentstatus.ts';
   import Icon from './Icon.svelte';
   import { gitState } from '../lib/gitstate.svelte.ts';
   import { truncateBranch } from '../lib/gitinfo.ts';
@@ -97,7 +98,6 @@
   const fresh = (t: Tokens) => t.input + t.cacheCreate;
 
   /** Text of the agent status (if the status has no key, it is shown as is). */
-  const statusLabel = (s: string) => { const r = tk(`agents.status.${s}`); return r.startsWith('agents.status.') ? s : r; };
 
   /** Prompt cache: how long it has left before going cold and what rewriting it would cost. */
   function cache(a: AgentInfo) {
@@ -133,7 +133,7 @@
           <span class="txt">
             <span class="name">{label(a)}</span>
             <span class="sub">
-              {#if acc}<span class="adot" style:background={acc.color}></span>{/if}{statusLabel(a.status)}{a.ctxTokens ? ` · ${k(a.ctxTokens)}` : ''}{gitState.byPane[a.paneId]?.branch ? ` · ${truncateBranch(gitState.byPane[a.paneId]?.branch ?? '', 18)}` : ''}{a.title ? ` · ${a.title}` : ''}
+              {#if acc}<span class="adot" style:background={acc.color}></span>{/if}{agentStatusText(a)}{a.ctxTokens ? ` · ${k(a.ctxTokens)}` : ''}{gitState.byPane[a.paneId]?.branch ? ` · ${truncateBranch(gitState.byPane[a.paneId]?.branch ?? '', 18)}` : ''}{a.title ? ` · ${a.title}` : ''}
             </span>
           </span>
         </button>
@@ -205,7 +205,7 @@ ${t('agents.sub.openTitle')}`}>
       branch={gitState.byPane[ca.paneId]?.branch ?? undefined}
       mark={marks[ca.paneId]}
       compactAt={app.settings.autoCompact && ca.agent === 'claude' ? app.settings.autoCompactCtxK * 1000 : null}
-      statusText={statusLabel(ca.status)}
+      statusText={agentStatusText(ca)}
       {now}
       onenter={() => clearTimeout(closeTimer)}
       onleave={() => leaveAgent(ca.paneId)}

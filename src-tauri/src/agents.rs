@@ -75,6 +75,8 @@ pub struct AgentInfo {
     pub started_at: Option<u64>,
     /// Tool waiting for permission when the state is "waiting".
     pub waiting_for: Option<String>,
+    /// Display names of the models a pending Second Opinion call is asking right now (only while "busy").
+    pub consulting: Vec<String>,
     /// Spend of the session (main thread) and of its subagents.
     pub tokens: Tokens,
     pub sub_tokens: Tokens,
@@ -155,7 +157,41 @@ pub struct Parsed {
     pub model: Option<String>,
     /// Last prompt typed by the user (no tool results, notices or local commands).
     pub last_prompt: Option<String>,
+    /// Second Opinion calls still without a result (several if Claude fired them in parallel).
+    pub consults: Vec<Consult>,
     calls: Vec<Call>,
+}
+
+/// A call to the Second Opinion addon: the models it names (empty = the addon's default) and whether it asks a panel.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Consult {
+    pub panel: bool,
+    pub models: Vec<String>,
+}
+
+/// Is this tool call a Second Opinion consult (`mcp__<…second-opinion>__ask` / `__ask_panel`)? Dry runs send nothing,
+/// so they are not consults.
+fn consult_call(name: &str, input: &Value) -> Option<Consult> {
+    let (server, tool) = name.strip_prefix("mcp__")?.rsplit_once("__")?;
+    if !(server.ends_with(crate::second_opinion::MCP_NAME) || server.ends_with("second_opinion")) || input["dry_run"].as_bool() == Some(true) {
+        return None;
+    }
+    let names = |v: &Value| -> Vec<String> {
+        match v {
+            Value::String(s) => vec![s.clone()],
+            Value::Array(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+            _ => vec![],
+        }
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+    };
+    match tool {
+        "ask" => Some(Consult { panel: false, models: names(&input["model"]) }),
+        "ask_panel" => Some(Consult { panel: true, models: names(&input["models"]) }),
+        _ => None,
+    }
 }
 
 /// Text of a user message if it is a prompt typed by a person; `None` for metadata, subagent
@@ -226,7 +262,11 @@ fn summarize(name: &str, input: &Value) -> String {
         "Grep" | "Glob" => format!("{name}: {}", short(s("pattern"), 50)),
         "Agent" | "Task" => format!("subagent: {}", short(s("description"), 60)),
         "WebFetch" | "WebSearch" => format!("{name}: {}", short(&format!("{}{}", s("url"), s("query")), 60)),
-        _ => name.to_string(),
+        _ => match consult_call(name, input) {
+            Some(c) if c.models.is_empty() => format!("Second Opinion: {}", if c.panel { "default panel" } else { "default model" }),
+            Some(c) => format!("Second Opinion: {}", c.models.join(", ")),
+            None => name.to_string(),
+        },
     }
 }
 
@@ -235,6 +275,7 @@ pub fn parse_transcript(text: &str) -> Parsed {
     let mut out = Parsed::default();
     let mut results: HashSet<String> = HashSet::new();
     let mut last_tool: Option<(String, String)> = None; // (id, summary)
+    let mut consults: Vec<(String, Consult)> = Vec::new();
     for line in text.lines() {
         // Huge lines that add nothing are not even deserialized.
         if line.starts_with(r#"{"type":"api-request"#)
@@ -273,6 +314,9 @@ pub fn parse_transcript(text: &str) -> Parsed {
                     let id = it["id"].as_str().unwrap_or("").to_string();
                     let input = &it["input"];
                     last_tool = Some((id.clone(), summarize(name, input)));
+                    if let Some(c) = consult_call(name, input) {
+                        consults.push((id.clone(), c));
+                    }
                     match name {
                         "Agent" | "Task" => out.calls.push(Call {
                             id,
@@ -343,6 +387,7 @@ pub fn parse_transcript(text: &str) -> Parsed {
         }
     }
     out.current = last_tool.and_then(|(id, s)| if results.contains(&id) { None } else { Some(s) });
+    out.consults = consults.into_iter().filter(|(id, _)| !results.contains(id)).map(|(_, c)| c).collect();
     out
 }
 
@@ -547,7 +592,7 @@ pub(crate) fn session_file_fits(v: &Value, proc_start: Option<u64>) -> bool {
     }
 }
 
-fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf]) -> Option<AgentInfo> {
+fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf], so_base: Option<&Path>) -> Option<AgentInfo> {
     let tree = descendants(sys, root_pid);
     // Claude: some pid of the tree with sessions/<pid>.json in some account folder.
     for (pid, _) in &tree {
@@ -587,6 +632,9 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf]) -> Opt
                             info.waiting_for = p.current.clone();
                         }
                         info.current = if info.status == "busy" { p.current } else { None };
+                        if info.status == "busy" && !p.consults.is_empty() {
+                            info.consulting = crate::second_opinion::consult_labels(so_base, &p.consults);
+                        }
                         info.model = p.model;
                         info.last_prompt = p.last_prompt;
                         info.ctx_tokens = p.ctx_tokens;
@@ -638,6 +686,7 @@ pub(crate) fn detect_plain(tree: &[(u32, String)], pane_id: &str) -> Option<Agen
 /// Returns the agent (if any) of each pane. The UI polls it every ~2 s.
 #[tauri::command]
 pub async fn agent_scan(
+    app: tauri::AppHandle,
     ptys: State<'_, PtyManager>,
     ids: Vec<String>,
     dirs: Vec<String>,
@@ -647,12 +696,13 @@ pub async fn agent_scan(
         .filter_map(|id| ptys.get(&id).and_then(|s| s.pid).map(|p| (id, p)))
         .collect();
     let dirs: Vec<PathBuf> = dirs.into_iter().map(PathBuf::from).collect();
+    let so_base = crate::store::base_dir(&app).ok();
     tauri::async_runtime::spawn_blocking(move || {
         let mut sys = System::new();
         sys.refresh_processes(ProcessesToUpdate::All, true);
         let found: Vec<AgentInfo> = panes
             .iter()
-            .filter_map(|(id, pid)| scan_one(&sys, id, *pid, &dirs))
+            .filter_map(|(id, pid)| scan_one(&sys, id, *pid, &dirs, so_base.as_deref()))
             .collect();
         // The subagent viewer can only read from the panes that have an agent right now.
         crate::subtranscript::retain_tracked(&found.iter().map(|a| a.pane_id.clone()).collect::<Vec<_>>());
@@ -690,9 +740,41 @@ pub async fn claude_session_exists(app: tauri::AppHandle, dir: String, id: Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn line(v: Value) -> String {
         v.to_string()
+    }
+
+    #[test]
+    fn pending_second_opinion_calls() {
+        let tu = |id: &str, name: &str, input: Value| line(json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}}));
+        let res = |id: &str| line(json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}}));
+        // One model, named.
+        let p = parse_transcript(&tu("a", "mcp__second-opinion__ask", json!({"model": "neon", "question": "?"})));
+        assert_eq!(p.consults, vec![Consult { panel: false, models: vec!["neon".into()] }]);
+        assert_eq!(p.current.as_deref(), Some("Second Opinion: neon"));
+        // Default model / default panel: no names.
+        let p = parse_transcript(&tu("a", "mcp__second-opinion__ask", json!({"question": "?"})));
+        assert_eq!(p.consults, vec![Consult { panel: false, models: vec![] }]);
+        let p = parse_transcript(&tu("a", "mcp__plugin_x_second-opinion__ask_panel", json!({"question": "?"})));
+        assert_eq!(p.consults, vec![Consult { panel: true, models: vec![] }]);
+        // Two in parallel in one message, plus a Bash after them: both consults stay.
+        let two = line(json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "a", "name": "mcp__second-opinion__ask", "input": {"model": "neon"}},
+            {"type": "tool_use", "id": "b", "name": "mcp__second-opinion__ask_panel", "input": {"models": ["argon", "claude-opus"]}},
+            {"type": "tool_use", "id": "c", "name": "Bash", "input": {"command": "ls"}}]}}));
+        let p = parse_transcript(&two);
+        assert_eq!(p.consults.len(), 2);
+        assert_eq!(p.current.as_deref(), Some("Bash: ls"));
+        // Answered: nothing pending.
+        let p = parse_transcript(&format!("{two}
+{}
+{}", res("a"), res("b")));
+        assert!(p.consults.is_empty());
+        // Dry runs and other servers' tools are not consults.
+        assert!(parse_transcript(&tu("a", "mcp__second-opinion__ask", json!({"model": "neon", "dry_run": true}))).consults.is_empty());
+        assert!(parse_transcript(&tu("a", "mcp__github__ask", json!({"model": "neon"}))).consults.is_empty());
     }
 
     #[test]
@@ -897,7 +979,7 @@ and then the tests"}})),
             let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)) else { continue }; // orphan file
             let Some(parent) = p.parent() else { continue };
             let t0 = std::time::Instant::now();
-            let a = scan_one(&sys, "test", parent.as_u32(), std::slice::from_ref(&dir))
+            let a = scan_one(&sys, "test", parent.as_u32(), std::slice::from_ref(&dir), None)
                 .unwrap_or_else(|| panic!("session of pid {pid} not found from its parent {parent}"));
             eprintln!(
                 "pid {pid}: state={} title={:?} ctx={} subagents={} (active {}) tokens: output {} read {} | subagents: output {} ({:?})",
@@ -1039,15 +1121,15 @@ and then the tests"}})),
         let dirs = [d.clone()];
         // Orphan from a Claude that started an hour ago with this same pid.
         put(&format!(r#","procStart":"{}","startedAt":{}"#, ft(start - 3600), (start - 3600) * 1000));
-        assert!(scan_one(&sys, "p", me, &dirs).is_none(), "orphan with a foreign procStart");
+        assert!(scan_one(&sys, "p", me, &dirs, None).is_none(), "orphan with a foreign procStart");
         // The one from this process.
         put(&format!(r#","procStart":"{}","startedAt":{}"#, ft(start), start * 1000 + 800));
-        assert_eq!(scan_one(&sys, "p", me, &dirs).and_then(|a| a.session_id).as_deref(), Some(SID));
+        assert_eq!(scan_one(&sys, "p", me, &dirs, None).and_then(|a| a.session_id).as_deref(), Some(SID));
         // Without procStart (old Claude Code): startedAt rules.
         put(&format!(r#","startedAt":{}"#, (start - 3600) * 1000));
-        assert!(scan_one(&sys, "p", me, &dirs).is_none(), "orphan without procStart");
+        assert!(scan_one(&sys, "p", me, &dirs, None).is_none(), "orphan without procStart");
         put(&format!(r#","startedAt":{}"#, start * 1000 + 1500));
-        assert!(scan_one(&sys, "p", me, &dirs).is_some());
+        assert!(scan_one(&sys, "p", me, &dirs, None).is_some());
         let _ = std::fs::remove_dir_all(&d);
     }
 

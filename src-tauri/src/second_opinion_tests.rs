@@ -342,3 +342,31 @@ fn claude_provider_reaches_older_configs_once() {
     ensure_files(&p).unwrap();
     assert!(read_json(&config_file(&p))["models"].get("claude-sonnet").is_none());
 }
+
+#[test]
+fn consult_labels_resolve_names_and_defaults() {
+    use crate::agents::Consult;
+    let template: Value = serde_json::from_str(TEMPLATE).unwrap();
+    let one = |m: &str| Consult { panel: false, models: vec![m.into()] };
+    // Template labels, also for a user config written before labels existed (same alias and id).
+    let mut old = template.clone();
+    for (_, m) in old["models"].as_object_mut().unwrap() {
+        m.as_object_mut().unwrap().remove("label");
+    }
+    assert_eq!(consult_labels_with(&old, &template, &[one("neon")]), vec!["Gemini 4 Neon"]);
+    // The user's own label wins; a model the user re-pointed to another id does not take the template's label.
+    let cfg = json!({"models": {"neon": {"provider": "google", "id": "gemini-4-neon-xhigh", "label": "Neon (mine)"},
+        "argon": {"provider": "google", "id": "something-else"}, "luna": {"provider": "openrouter", "id": "openai/gpt-6.2-luna", "label": "GPT-6.2 Luna"}},
+        "ask_default": "luna", "panel_default": ["neon", "luna"]});
+    assert_eq!(consult_labels_with(&cfg, &template, &[one("neon")]), vec!["Neon (mine)"]);
+    assert_eq!(consult_labels_with(&cfg, &template, &[one("argon")]), vec!["argon"]);
+    assert_eq!(consult_labels_with(&cfg, &template, &[one("unknown")]), vec!["unknown"]);
+    // Defaults, and no repeats across parallel calls.
+    assert_eq!(consult_labels_with(&cfg, &template, &[Consult { panel: false, models: vec![] }]), vec!["GPT-6.2 Luna"]);
+    assert_eq!(
+        consult_labels_with(&cfg, &template, &[Consult { panel: true, models: vec![] }, one("luna")]),
+        vec!["Neon (mine)", "GPT-6.2 Luna"]
+    );
+    // No data folder: the template alone.
+    assert_eq!(consult_labels(None, &[Consult { panel: true, models: vec![] }]), vec!["Gemini 4 Argon", "Gemini 4 Neon"]);
+}

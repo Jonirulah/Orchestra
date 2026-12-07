@@ -5,6 +5,8 @@ export default {
   'agents.status.running': 'en marcha',
   'agents.status.shell': 'ejecutando shell',
   'agents.status.new': 'listo · aún sin conversación',
+  'agents.status.consulting': 'consultando con {model}',
+  'agents.status.consultingMany': 'consultando con varios: {models}',
   'agents.collapseAria': 'Contraer',
   'agents.goToTitle': 'Ir a este terminal',
   'agents.closeTitle': 'Cerrar este terminal y matar su proceso',
