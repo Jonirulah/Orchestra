@@ -5,7 +5,27 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-07
+
+Second Opinion: see who an agent is consulting and watch the consult live; the addon can be switched off.
+
+### Added
+- **"Consulting …" under the agent status.** While a Claude session waits on a Second Opinion call, a tab under the pane header
+  (and a line in the agent tree) says which models it is asking: "consulting Gemini 4 Neon", or "consulting several: Gemini 4
+  Neon, Claude Opus" for a panel or parallel calls. The status badge keeps saying "working". Calls without models show the
+  configured defaults. Models get an optional `label` (the template sets it for the built-in ones).
+- **Watch a consult live.** Clicking that tab opens a read-only drawer, like the subagent viewer: model, elapsed time, what was
+  sent (question, size, folder, images), the steps (account used or skipped, thinking, files read, searches), the answer as it
+  arrives and any error, with one tab per model for a panel. The addon writes one event file per consulted model in its data
+  folder (`live/`, scrubbed like everything it sends, deleted after 24 h); Orchestra only reads files of that session.
+  Antigravity and Claude show step by step; Codex and OpenRouter show the start and the answer. Agent sessions already open keep
+  the old addon until they restart.
+- **On/off switch for Second Opinion.** The card header has a switch: off unregisters the addon from every account it is in
+  (and remembers them); on registers it there again.
+
 ### Fixed
+- Without Node.js the Second Opinion accounts and *Apply* were locked, so the addon could not be removed. Unticking and applying
+  no longer need Node; only registering does.
 - **Antigravity accounts show up in the account list by themselves.** Like the `~/.claude*` folders, the default Antigravity
   session (`~/.gemini` with `antigravity-cli`) and every `~/.antigravity-<name>` folder agy has signed in to are added at
   startup and with *Scan again*. Removing one from the list keeps it out (*Restore removed* brings it back).
