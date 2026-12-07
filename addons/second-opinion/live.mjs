@@ -66,7 +66,7 @@ export function cleanLive(dataDir, maxAgeMs = LIVE_MAX_AGE_MS, now = Date.now())
   return n;
 }
 
-/** First part of the agent's question for the `start` event. */
+/** First part of the agent's question for the `start` event (scrub BEFORE clipping, so a cut never splits an e-mail). */
 export const questionExcerpt = (q) => clip(q, QUESTION_MAX);
 export const answerText = (t) => clip(t, ANSWER_MAX);
 
@@ -128,7 +128,8 @@ function textBuffer(emit) {
       if (part !== null && p !== part) flush(true);
       part = p;
       buf += text;
-      if (buf.length > 4000) flush(true); else flush(false);
+      flush(false);
+      if (buf.length > 4000) flush(true); // one huge word: no boundary to wait for
     },
     end() { flush(true); },
   };

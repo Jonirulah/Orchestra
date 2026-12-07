@@ -983,7 +983,7 @@ async function withRotation(cfg, mod, prov, fn, live = NO_LIVE) {
   const type = prov.type;
   const tried = [];
   // Live events name the account by its id, never by its label (it may be an e-mail).
-  const skip = (c, reason) => { tried.push(`${c.id} (${reason})`); live.ev("rotate", { account: String(c.id), reason: String(reason).slice(0, 200) }); };
+  const skip = (c, reason) => { tried.push(`${c.id} (${reason})`); live.ev("rotate", { account: String(c.id), reason: scrub(String(reason)).slice(0, 200) }); };
   for (const c of accountsOf(cfg, type)) {
     const k = `${type}:${c.id}`, e = readCache()[k];
     if (e?.exhausted && Date.now() - e.exhausted < 10 * 60_000) { skip(c, "quota exhausted recently"); continue; }
@@ -1023,7 +1023,7 @@ async function askOne(name, user, effort, folder, images = [], folderNote = null
   let imagesNote = null;
   if (images.length && mod.images === false) { imagesNote = "images not sent: this model is set as text-only"; user = withoutImages(user); images = []; }
   const t0 = Date.now();
-  live.ev("start", { model: name, label: mod.label || (TEMPLATE.models?.[name]?.id === mod.id && TEMPLATE.models[name].label) || name, id: mod.id || "", provider: prov.type || "http", effort: effort || mod.effort || "", chars: user.length, folder: folder || "", folder_note: folderNote || "", images: images.length, images_note: imagesNote || "", question: questionExcerpt(call?.question || "") });
+  live.ev("start", { model: name, label: mod.label || (TEMPLATE.models?.[name]?.id === mod.id && TEMPLATE.models[name].label) || name, id: mod.id || "", provider: prov.type || "http", effort: effort || mod.effort || "", chars: user.length, folder: folder || "", folder_note: folderNote || "", images: images.length, images_note: imagesNote || "", question: questionExcerpt(scrub(call?.question || "")) });
   let r, error = null, account;
   try {
     if (prov.type === "agy") r = await withRotation(cfg, mod, prov, (env) => callAgy(cfg, mod, prov, user, effort, folder, env, images, live), live);
@@ -1034,8 +1034,8 @@ async function askOne(name, user, effort, folder, images = [], folderNote = null
     imagesNote ||= r.imagesNote || null;
   } catch (e) { error = e.message; account = e.account; }
   const sec = (Date.now() - t0) / 1000;
-  if (error) live.ev("error", { msg: String(error).slice(0, 1000) });
-  else live.ev("answer", { text: answerText(r.text), final: true });
+  if (error) live.ev("error", { msg: scrub(String(error)).slice(0, 1000) });
+  else live.ev("answer", { text: answerText(scrub(r.text)), final: true });
   live.ev("end", { ms: Date.now() - t0, ok: !error, account: account ? String(account) : "", input_tokens: r?.input ?? null, output_tokens: r?.output ?? null, note: r?.note || "" });
   try {
     fs.mkdirSync(DATA, { recursive: true });

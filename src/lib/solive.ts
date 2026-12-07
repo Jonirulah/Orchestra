@@ -17,6 +17,16 @@ export function callFiles(files: LiveFile[], callMs: number | null): { callMs: n
   return { callMs: ms, files: files.filter((f) => f.callMs === ms).sort((a, b) => a.model.localeCompare(b.model)) };
 }
 
+/** The call the drawer watches. Once pinned (`pinned`), always that one. Not pinned yet: the newest call, unless the agent
+ *  is still consulting and every file of that call has already ended. Then it is the PREVIOUS consult (the server writes
+ *  the new files only after reading the transcript, which can take a moment): nothing is shown or pinned until the new
+ *  files appear. */
+export function pickCall(files: LiveFile[], pinned: number | null, consulting: boolean): { callMs: number | null; files: LiveFile[] } {
+  const g = callFiles(files, pinned);
+  if (pinned == null && consulting && g.files.length && g.files.every((f) => f.done)) return { callMs: null, files: [] };
+  return g;
+}
+
 export interface LiveState { events: LiveEvent[]; offset: number; done: boolean }
 export const emptyLive = (): LiveState => ({ events: [], offset: 0, done: false });
 

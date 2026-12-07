@@ -8,7 +8,7 @@
   import * as be from '../lib/backend.ts';
   import { t } from '../lib/i18n.ts';
   import { atBottom, pollDelay } from '../lib/subtranscript.ts';
-  import { callFiles, emptyLive, mergeLive, buildConsult, fmtElapsed, fmtClock, type LiveState, type ConsultStep } from '../lib/solive.ts';
+  import { pickCall, emptyLive, mergeLive, buildConsult, fmtElapsed, fmtClock, type LiveState, type ConsultStep } from '../lib/solive.ts';
   import Icon from './Icon.svelte';
 
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
@@ -62,7 +62,7 @@
         if (!alive) return;
         const cur = untrack(() => app.consultView);
         if (!cur || cur.paneId !== paneId) return;
-        const group = callFiles(list, cur.callMs);
+        const group = pickCall(list, cur.callMs, untrack(() => stillConsulting));
         if (cur.callMs == null && group.callMs != null) app.consultView = { ...cur, callMs: group.callMs };
         emptyPolls = group.files.length ? 0 : emptyPolls + 1;
         for (const f of group.files) {

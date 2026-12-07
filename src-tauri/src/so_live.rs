@@ -263,12 +263,13 @@ pub fn list_live(live_root: &Path, keys: &[String]) -> Vec<LiveFile> {
             if !e.file_type().is_ok_and(|t| t.is_file()) {
                 continue;
             }
-            out.push(LiveFile { key: key.clone(), done: file_done(&e.path()), file: name, call_ms, model });
+            out.push((LiveFile { key: key.clone(), done: false, file: name, call_ms, model }, e.path()));
         }
     }
-    out.sort_by(|a, b| b.call_ms.cmp(&a.call_ms).then(a.model.cmp(&b.model)));
+    out.sort_by(|(a, _), (b, _)| b.call_ms.cmp(&a.call_ms).then(a.model.cmp(&b.model)));
     out.truncate(MAX_FILES);
-    out
+    // Only the files that are listed get their tail read (a day of consults may be in the folder).
+    out.into_iter().map(|(mut f, p)| { f.done = file_done(&p); f }).collect()
 }
 
 // ---------- commands ----------
