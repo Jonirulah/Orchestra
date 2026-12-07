@@ -144,7 +144,8 @@
 
       {#if !closed[a.paneId]}
         <div class="det">
-          {#if consultText(a)}<div class="cur" title={consultText(a)}><Icon name="bot" size={11} /> {consultText(a)}</div>{/if}
+          {#if consultText(a)}<button class="cur consult" class:open={app.consultView?.paneId === a.paneId} title={`${consultText(a)}
+${t('agents.live.openTitle')}`} onclick={() => app.openConsult(a)}><Icon name="bot" size={11} /> {consultText(a)}</button>{/if}
           {#if a.current && !(consultText(a) && a.current.startsWith('Second Opinion:'))}<div class="cur"><Icon name="bolt" size={11} /> {a.current}</div>{/if}
           <div class="meta">
             {#if a.ctxTokens}<span>{t('agents.ctx', { n: k(a.ctxTokens) })}</span>{/if}
@@ -174,7 +175,7 @@
             <div class="h">{t('agents.subagents', { n: running(a) })}</div>
             {#each a.subagents as s (s.id)}
               <div class="sub-line" class:open={app.subagentView?.paneId === a.paneId && app.subagentView?.subId === s.id}>
-                <button class="sub-row" class:run={s.state === 'running'} onclick={() => (app.subagentView = { paneId: a.paneId, subId: s.id })} title={`${s.description}
+                <button class="sub-row" class:run={s.state === 'running'} onclick={() => app.openSubagent(a.paneId, s.id)} title={`${s.description}
 ${t('agents.sub.openTitle')}`}>
                   <span class="mk">{s.state === 'running' ? '◐' : '✓'}</span>
                   <span class="kind">{s.kind}</span>
@@ -246,6 +247,8 @@ ${t('agents.sub.openTitle')}`}>
   .adot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
   .det { padding: 0 8px 6px 26px; display: grid; gap: 3px; }
   .cur { color: var(--accent); font-size: 11.5px; display: flex; gap: 5px; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  button.cur.consult { font: inherit; font-size: 11.5px; text-align: left; padding: 0; border-radius: 4px; cursor: pointer; width: 100%; }
+  button.cur.consult:hover, button.cur.consult.open { text-decoration: underline; }
   .meta { display: flex; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
   .tok { display: flex; gap: 9px; flex-wrap: wrap; font-size: 11px; color: var(--text); font-variant-numeric: tabular-nums; }
   .tok.sub { color: var(--info); }

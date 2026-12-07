@@ -852,7 +852,7 @@ async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = 
     // Turn cut short by a denied action: resume the same conversation (it already has what it read) so that it answers.
     if (!r.text && r.denied && r.conversation && !byFile) {
       const msg = JSON.stringify({ event: "user", message: { role: "user", content: `This was denied: ${r.denied}. It is blocked and cannot be repeated. Do not use any more tools: answer the <agent_question> now with what you have and what you could read.` } }) + "\n";
-      live.ev("step", { kind: "info", text: `denied: ${r.denied}; resuming so that it answers` });
+      live.ev("step", { kind: "resume", text: String(r.denied) });
       const r2 = await runAgy(cfg, prov, ["--conversation", r.conversation, "--input-format", "stream-json", "--output-format", "stream-json", ...common, "-p="], msg, empty, env, searchSrv, steps.line);
       steps.end();
       if (r2.cutOff) throw new Error(`agy (${mod.id}): ${r2.cutOff}`);
@@ -991,7 +991,7 @@ async function withRotation(cfg, mod, prov, fn, live = NO_LIVE) {
       const bad = exhausted(await agyQuota(cfg, prov, c), mod.id);
       if (bad) { skip(c, bad); continue; }
     }
-    live.ev("step", { kind: "info", text: `account ${c.id}` });
+    live.ev("step", { kind: "account", account: String(c.id) });
     try {
       const r = await fn(accountEnv(type, c));
       return { ...r, account: c.id, skipped: tried.slice() };

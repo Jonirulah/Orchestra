@@ -17,6 +17,7 @@ import { claudeAccountName, displayName, hostKeyBlockedMsg } from './model.ts';
 import { fmtDuration, nextAlert, pickAccount } from './policy.ts';
 import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
+import { liveKeys } from './solive.ts';
 import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, agyAccountsToAdd, checkable, shouldRefresh, toProviderEntry } from './providers.ts';
 import type { ProviderEntry } from './providers.ts';
 import { clampIntervalMin, queryTargets, toEntry } from './usageQuery.ts';
@@ -138,6 +139,9 @@ class AppState {
   agents = $state<be.AgentInfo[]>([]);
   /** Read-only viewer of a subagent (agent pane + subagent id); null = closed. */
   subagentView = $state<{ paneId: string; subId: string } | null>(null);
+  /** Read-only viewer of a Second Opinion consult: agent pane, its session folders (captured when opened, so it stays open
+   *  after the consult ends) and the call being watched (null until the first file of the newest call is seen). */
+  consultView = $state<{ paneId: string; keys: string[]; callMs: number | null } | null>(null);
   /** Global Usage view (layer over the pane area). */
   consumptionOpen = $state(false);
   /** Usage drawer for a pane's session; null = closed. */
@@ -658,6 +662,18 @@ class AppState {
     return this.agents.find((a) => a.paneId === paneId);
   }
 
+  /** Opens the live viewer of the Second Opinion consult of that agent (closes the subagent viewer: same place). */
+  openConsult(ag: be.AgentInfo): void {
+    const keys = liveKeys(ag);
+    if (!keys.length) return;
+    this.subagentView = null;
+    this.consultView = { paneId: ag.paneId, keys, callMs: null };
+  }
+  openSubagent(paneId: string, subId: string): void {
+    this.consultView = null;
+    this.subagentView = { paneId, subId };
+  }
+
   private prevStatus = new Map<string, string>();
   /** Panes where `agy` was running in the last scan -> its account (when agy exits or the pane closes, its session is refreshed). */
   private agyPanes = new Map<string, string>();
@@ -681,7 +697,7 @@ class AppState {
 
   private async pollOnce(): Promise<void> {
     const ids = this.workspaces.flatMap((w) => w.panes.map((p) => p.id)).filter((id) => this.live[id]?.state === 'running');
-    if (!ids.length) { this.agents = []; this.subagentView = null; this.waitSince = {}; this.agyEnded([]); return; }
+    if (!ids.length) { this.agents = []; this.subagentView = null; this.consultView = null; this.waitSince = {}; this.agyEnded([]); return; }
     try {
       const found = await be.agentScan(ids, this.claudeAccounts.map((a) => a.dir));
       let needsYou = false, finished = false;
@@ -705,6 +721,7 @@ class AppState {
       this.waitSince = trackWaiting(this.waitSince, found.filter((a) => a.status === 'waiting').map((a) => a.paneId), Date.now()).since;
       // A subagent's viewer closes if its agent no longer exists.
       if (this.subagentView && !found.some((a) => a.paneId === this.subagentView!.paneId)) this.subagentView = null;
+      if (this.consultView && !found.some((a) => a.paneId === this.consultView!.paneId)) this.consultView = null;
       this.trackSessions(found, ids);
       await this.autoCompactCheck(found);
     } catch { /* the scanner fails silently: it must not bring down the UI */ }

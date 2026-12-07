@@ -25,7 +25,8 @@ export function liveDir(dataDir, key) {
 /** Path of the live file of one model in one call (`callMs` is shared by every model of an ask_panel call). */
 export function liveFile(dataDir, key, callMs, alias) {
   const dir = liveDir(dataDir, key);
-  const safe = String(alias || "model").replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 60);
+  // Same rule Orchestra checks when it reads the folder (so_live.rs): [A-Za-z0-9_.-], starting with a letter, digit or _.
+  const safe = String(alias || "model").replace(/[^A-Za-z0-9_.-]/g, "_").replace(/^[.-]/, "_").slice(0, 60);
   return dir && Number.isSafeInteger(callMs) && callMs > 0 ? path.join(dir, `${callMs}-${safe}.jsonl`) : null;
 }
 
@@ -160,7 +161,7 @@ export function agyLive(emit, folder = null) {
         if (s.state === "DONE") {
           text.end();
           const th = s.usage?.thinking_tokens;
-          if (!textSteps.has(s.step_index) && th > 0) emit("step", { kind: "thinking", text: `thought (${th} tokens)` });
+          if (!textSteps.has(s.step_index) && th > 0) emit("step", { kind: "thinking", tokens: th });
         }
       }
     },

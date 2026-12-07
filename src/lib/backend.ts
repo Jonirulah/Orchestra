@@ -851,6 +851,72 @@ function demoTranscript(sub: string, after: number | null): SubChunk {
   return { events: DEMO_SUB.slice(from, total), nextOffset: total, done: !running || total >= DEMO_SUB.length };
 }
 
+// ---------- Second Opinion consults, live (read-only) ----------
+
+/** One event of a live consult file (already reduced by the backend: known keys only, strings clipped). */
+export interface LiveEvent {
+  kind: 'start' | 'step' | 'rotate' | 'answer' | 'error' | 'end'; t: number;
+  text?: string; step?: string; part?: number; final?: boolean;
+  model?: string; label?: string; modelId?: string; provider?: string; effort?: string; chars?: number;
+  folder?: string; folderNote?: string; images?: number; imagesNote?: string; question?: string;
+  account?: string; reason?: string; ms?: number; ok?: boolean; tokens?: number; inputTokens?: number; outputTokens?: number; note?: string;
+}
+export interface LiveChunk { events: LiveEvent[]; nextOffset: number; done: boolean }
+export interface LiveFile { key: string; file: string; callMs: number; model: string; done: boolean }
+
+/** Live consult files of a calling session (`keys` = its session id and/or `pid-<claude pid>`), newest call first. */
+export async function soLiveList(keys: string[]): Promise<LiveFile[]> {
+  if (inTauri) return invoke<LiveFile[]>('so_live_list', { keys });
+  return demoLiveList(keys);
+}
+/** Events of one live consult file after `afterOffset` (0 = from the start). */
+export async function soLiveRead(key: string, file: string, afterOffset: number): Promise<LiveChunk> {
+  if (inTauri) return invoke<LiveChunk>('so_live_read', { key, file, afterOffset });
+  return demoLiveRead(file, afterOffset);
+}
+
+/** Demo mode `?consult=1|2&consultOpen=1`: open the live viewer on load (a headless screenshot cannot click). */
+export const demoOpenConsult = (): boolean => !inTauri && demoParam('consultOpen') === '1';
+
+// Demo mode (`?consult=1|2`): the first demo agent (pid 1000) is consulting; each read adds an event while it "runs".
+const DEMO_CALL = 1765100000000;
+const demoLiveModels = (): string[] => (demoParam('consult') === '2' ? ['luna', 'neon'] : demoParam('consult') === '1' ? ['neon'] : []);
+function demoLiveList(keys: string[]): LiveFile[] {
+  if (!keys.includes('pid-1000')) return [];
+  return demoLiveModels().map((m) => ({ key: 'pid-1000', file: `${DEMO_CALL}-${m}.jsonl`, callMs: DEMO_CALL, model: m, done: false }));
+}
+const demoT0 = Date.now() - 40_000;
+function demoLiveEvents(model: string): LiveEvent[] {
+  const t0 = demoT0;
+  const luna = model === 'luna';
+  const q = 'Is it safe to read the live files by byte offset while the server is still appending to them, or can a reader see half a line?'; // i18n-ignore: demo data
+  const ev: LiveEvent[] = [ // i18n-ignore: demo data, only outside Tauri (dev browser)
+    { kind: 'start', t: t0, model, label: luna ? 'GPT-6.2 Luna' : 'Gemini 4 Neon', modelId: luna ? 'gpt-6.2-luna' : 'gemini-4-neon-xhigh', provider: luna ? 'codex' : 'agy', chars: 48210, folder: 'C:/Users/demo/code/orchestra', images: luna ? 0 : 1, question: q },
+    { kind: 'step', t: t0 + 400, step: 'account', account: 'default' },
+  ];
+  if (luna) {
+    ev.push({ kind: 'rotate', t: t0 + 900, account: 'default', reason: '5-hour quota at 0% until 18:00' }); // i18n-ignore: demo data
+    ev.push({ kind: 'step', t: t0 + 1000, step: 'account', account: 'work' });
+  }
+  ev.push(
+    { kind: 'step', t: t0 + 5200, step: 'thinking', tokens: 412 },
+    { kind: 'step', t: t0 + 6000, step: 'tool', text: 'read src-tauri/src/so_live.rs' }, // i18n-ignore: demo data
+    { kind: 'step', t: t0 + 7400, step: 'tool', text: "grep 'appendFileSync' (*.mjs)" }, // i18n-ignore: demo data
+    { kind: 'step', t: t0 + 8100, step: 'tool', text: 'read addons/second-opinion/live.mjs' }, // i18n-ignore: demo data
+    { kind: 'answer', t: t0 + 12000, part: 7, text: 'Yes, as long as the reader stops at the last newline. ' }, // i18n-ignore: demo data
+    { kind: 'answer', t: t0 + 12500, part: 7, text: '`read_live` already does that: a half-written line is left for the next poll, ' }, // i18n-ignore: demo data
+    { kind: 'answer', t: t0 + 13000, part: 7, text: 'and every event is one appendFileSync call, so lines do not interleave.\n\nOne gap: a file without `end` after a crash. The 15-minute stale rule covers it.' }, // i18n-ignore: demo data
+  );
+  return ev;
+}
+const demoLiveSeen: Record<string, number> = {};
+function demoLiveRead(file: string, after: number): LiveChunk {
+  const model = file.replace(/^\d+-|\.jsonl$/g, '');
+  const all = demoLiveEvents(model);
+  const total = Math.min(all.length, (demoLiveSeen[file] = (demoLiveSeen[file] ?? (model === 'luna' ? 3 : 5)) + (after === 0 ? 0 : 1)));
+  return { events: all.slice(Math.min(after, total), total), nextOffset: total, done: false };
+}
+
 // ---------- MCP (local server for agents) ----------
 
 export interface McpInfo {

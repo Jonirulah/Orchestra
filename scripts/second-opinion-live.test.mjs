@@ -36,7 +36,7 @@ test('agy stream (real capture): thinking notice, the tool step as one short lin
   for (const l of fs.readFileSync(STREAM, 'utf8').split('\n')) p.line(l.split('{{FOLDER}}').join(folder));
   p.end();
   assert.deepEqual(ev.filter((e) => e.type === 'step'), [
-    { type: 'step', kind: 'thinking', text: 'thought (83 tokens)' },
+    { type: 'step', kind: 'thinking', tokens: 83 },
     { type: 'step', kind: 'tool', text: 'read note.txt' },
   ]);
   const answer = ev.filter((e) => e.type === 'answer');
@@ -138,7 +138,7 @@ test('agy through the bundle: the live file grows during the call, has start/ste
     assert.equal(start.question, 'What is the secret word? Mail me at [email]');
     assert.equal(start.folder, fs.realpathSync.native(folder));
     assert.ok(start.chars > 100 && start.images === 0);
-    assert.deepEqual(ev.filter((e) => e.type === 'step').map((e) => `${e.kind}:${e.text}`), ['info:account default', 'thinking:thought (83 tokens)', 'tool:read note.txt']);
+    assert.deepEqual(ev.filter((e) => e.type === 'step').map((e) => `${e.kind}:${e.text ?? e.tokens ?? e.account}`), ['account:default', 'thinking:83', 'tool:read note.txt']);
     assert.match(ev.filter((e) => e.type === 'answer' && !e.final).map((e) => e.text).join(''), /is PELICAN\.\n$/);
     const fin = ev.find((e) => e.type === 'answer' && e.final);
     assert.ok(r.content[0].text.endsWith('\n\n' + fin.text), 'the final answer in the file is the one the caller got');
@@ -177,7 +177,7 @@ test('ask_panel: one file per model sharing the call time; a failing model write
     assert.match(neon.at(-2).msg, /no agy account with quota left/);
     assert.deepEqual([neon.at(-1).type, neon.at(-1).ok], ['end', false]);
     const cl = readEvents(path.join(dir, files.find((f) => f.endsWith('-claude-sonnet.jsonl'))));
-    assert.deepEqual(cl.filter((e) => e.type === 'step').map((e) => `${e.kind}:${e.text}`), ['info:account default', 'thinking:Let me look at the file.', 'tool:read C:/x/note.txt']);
+    assert.deepEqual(cl.filter((e) => e.type === 'step').map((e) => `${e.kind}:${e.text ?? e.account}`), ['account:default', 'thinking:Let me look at the file.', 'tool:read C:/x/note.txt']);
     assert.ok(cl.some((e) => e.type === 'answer' && !e.final && /claude answer from/.test(e.text)));
     assert.deepEqual([cl.at(-1).type, cl.at(-1).ok], ['end', true]);
     // A second call gets its own (later) call time.
