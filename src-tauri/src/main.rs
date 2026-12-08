@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod agent_hook; // agents-x: hooks of agents that are not Claude Code (--agent-hook <kind> <event> <dir>)
 mod agents;
 mod claude_theme_choice;
 mod claude_trust;
@@ -17,6 +18,7 @@ mod guard_hook;
 mod history;
 mod history_search;
 mod hostkey;
+mod hooks_codex; // codex-x: Codex CLI adapter (hooks registered per launch with -c)
 mod idle;
 mod machine;
 mod mcp;
@@ -97,6 +99,8 @@ fn main() {
         if si_mode::is_hook_invocation(&args) {
             std::process::exit(si_mode::run_hook(&args));
         }
+        // agents-x: Codex and Antigravity run this exe as their hook, through an adapter per agent kind.
+        if agent_hook::is_hook_invocation(&args) { std::process::exit(agent_hook::run(&args)); }
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -199,6 +203,9 @@ fn main() {
             second_opinion::so_check_dir,
             second_opinion::so_reveal,
             second_opinion::so_doctor,
+            // codex-x: Codex hooks (registered per launch; experimental, not verified live)
+            hooks_codex::codex_hooks_info,
+            hooks_codex::codex_hooks_doctor,
             si_mode::si_prepare,
             si_mode::si_remove,
             si_mode::si_sync,
