@@ -107,7 +107,8 @@ test('members: deduplicated, unknown ones reported; in-flight guard per (thread,
 // ---------- through the bundle ----------
 
 // Fake OpenAI-compatible server: records each body and answers with the model and how many messages it got.
-function fakeOpenAI() {
+// cache: like OpenAI / OpenRouter, prompt_tokens counts everything and cached_tokens the part already seen (all but the last message).
+function fakeOpenAI({ cache = false } = {}) {
   const bodies = [];
   const srv = http.createServer((req, res) => {
     let b = '';
@@ -117,7 +118,8 @@ function fakeOpenAI() {
       bodies.push(j);
       res.setHeader('content-type', 'application/json');
       const chars = j.messages.reduce((t, m) => t + JSON.stringify(m.content).length, 0);
-      res.end(JSON.stringify({ choices: [{ message: { content: `${j.model} saw ${j.messages.length} messages` } }], usage: { prompt_tokens: chars, completion_tokens: 3 } }));
+      const seen = cache ? j.messages.slice(0, -1).reduce((t, m) => t + JSON.stringify(m.content).length, 0) : 0;
+      res.end(JSON.stringify({ choices: [{ message: { content: `${j.model} saw ${j.messages.length} messages` } }], usage: { prompt_tokens: chars, completion_tokens: 3, ...(cache ? { prompt_tokens_details: { cached_tokens: seen } } : {}) } }));
     });
   });
   return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok({ srv, bodies, base: `http://127.0.0.1:${srv.address().port}/v1` })));
@@ -650,4 +652,32 @@ test('scrub stays linear: a 300k-character run without spaces in the transcript 
     assert.match(r.content[0].text, /\[email\] please/);
     assert.ok(!r.content[0].text.includes('someone.here@'));
   } finally { s.close(); }
+});
+
+test('HTTP session thread: continue re-sends the history (a stable prefix the provider caches); cached tokens shown apart and billed at the cache price', async () => {
+  const o = await fakeOpenAI({ cache: true });
+  const g = growingSession();
+  g.add('HTTP-OLD context of the work');
+  const c = template();
+  c.providers.local.base = o.base;
+  c.models.qwen.enabled = true;
+  c.models.qwen.price = [0.1, 0.5, 0.01];
+  const d = dataDir(c);
+  const s = server({ SECOND_OPINION_DATA_DIR: d, CLAUDE_CONFIG_DIR: g.cc });
+  try {
+    await s.start();
+    const r1 = await s.call('ask', { model: 'qwen', session_id: g.SID, question: 'H1' });
+    assert.ok(!r1.isError, r1.content[0].text);
+    g.add('HTTP-NEW what changed');
+    const r2 = await s.call('ask', { model: 'qwen', session_id: g.SID, question: 'H2' });
+    assert.match(r2.content[0].text, /context continue \(default\): session thread qwen-/);
+    const b2 = o.bodies[1].messages;
+    assert.equal(JSON.stringify(b2.slice(0, -1)), JSON.stringify([...o.bodies[0].messages, { role: 'assistant', content: 'qwen4 saw 2 messages' }]), 'same prefix as before');
+    assert.match(JSON.stringify(b2.at(-1).content), /session_since_last_consult[\s\S]*HTTP-NEW/);
+    const log = readLog(path.join(d, 'second-opinion.log.jsonl'));
+    const last = log.at(-1);
+    assert.ok(last.cached_tokens > 0 && last.input_tokens < last.cached_tokens, JSON.stringify(last));
+    assert.match(r2.content[0].text, /— [\d.]+ s · \d+ \(\+[\d.]+k cached\)→3 tokens/);
+    assert.ok(Math.abs(last.cost - (last.input_tokens * 0.1 + last.cached_tokens * 0.01 + 3 * 0.5) / 1e6) < 1e-12, String(last.cost));
+  } finally { s.close(); o.srv.close(); }
 });

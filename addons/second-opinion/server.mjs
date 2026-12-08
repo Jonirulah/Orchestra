@@ -685,9 +685,10 @@ async function callHttp1(cfg, mod, prov, user, effort, images, { prior = null, s
   if (!r.ok || j.error) throw new Error(`HTTP ${r.status}: ${j.error?.message || txt.slice(0, 300)}`);
   const u = j.usage || {};
   let cost = typeof u.cost === "number" ? u.cost : null;
-  if (cost == null && mod.price) cost = ((u.prompt_tokens || 0) * mod.price[0] + (u.completion_tokens || 0) * mod.price[1]) / 1e6;
-  const answer = j.choices?.[0]?.message?.content || "(empty answer)";
+  // prompt_tokens includes the cached part (OpenAI / OpenRouter): it is billed at price[2] (cache read) when given.
   const cachedIn = u.prompt_tokens_details?.cached_tokens || 0;
+  if (cost == null && mod.price) cost = (((u.prompt_tokens || 0) - cachedIn) * mod.price[0] + cachedIn * (mod.price[2] ?? mod.price[0]) + (u.completion_tokens || 0) * mod.price[1]) / 1e6;
+  const answer = j.choices?.[0]?.message?.content || "(empty answer)";
   return { text: answer, input: u.prompt_tokens == null ? undefined : u.prompt_tokens - cachedIn, cached: cachedIn, output: u.completion_tokens, cost, state: { messages: textOnlyMessages([...messages, { role: "assistant", content: answer }]) } };
 }
 
