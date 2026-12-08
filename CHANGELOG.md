@@ -55,6 +55,15 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   edited after the last passing run), files written outside the working tree, commands that failed and were never retried, git
   operations, tool calls, duration and whether it ended by itself or was cut. Also at the top of the subagent viewer (warnings
   highlighted) and as the `agent_receipt` MCP tool. Unrecognised commands are never counted as passed.
+- **Receipts that a green cannot fool.** A test run counts as passed only when its output shows that at least one test ran: "0
+  passed", "no tests ran" and an exit 0 with no sign of a test are reported as `zero-tests` / `no-test-evidence`, never as
+  passed (builds, linters and type checkers go by their exit code). Scripts of your own (`run_all.sh`, `check_x.ps1`, Godot
+  running a script) count only through `testPatterns` in the project's file in `guard/projects/` — yours to edit, not the
+  agents' — and are otherwise listed as "not counted as a test". `test-erosion` flags what the subagent's own edits did to
+  existing tests (test files deleted, tests removed, ignored or skipped, assertions removed, tolerances widened, lint allows in
+  test code), and `UNVALIDATED risky-edits` the files it edited on the Super Intelligence risk paths, or in a large diff, with
+  no Second Opinion consult after. Every receipt states how many code files were edited. Still plain code, no tokens, at most
+  8 lines.
 - **Guard rules (Settings → Rules).** Your own rules, checked before an agent uses a tool: `warn` adds a note, `block` denies the
   action with your message. Conditions on tool, path glob, command regex, folder and staged diff; optional expiry; global and
   per-project files that only you edit. The page shows each rule's switch, times fired and last time, and the recent firings.

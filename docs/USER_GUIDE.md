@@ -230,18 +230,55 @@ any model: it reads the subagent's transcript and counts. It costs no tokens.
 - **Where you see it:** at the top of the subagent viewer. Warnings are highlighted in red.
 - **Where the agent sees it:** when the subagent returns, the parent agent receives the receipt as a short note (at most 8 lines)
   next to the subagent's own answer. For background subagents it arrives with the "finished" notification.
-- **What it says:** the last test and build commands and their exit codes (`cargo`, `npm`, `pytest`, `go test`, `godot --headless`,
-  gate scripts …); `dirty-after-test` — code files edited **after** the last passing run, so the passing run did not test the final
+- **What it says:** the last test and build commands and their results (`cargo`, `npm`, `pytest`, `go test`, Godot with GUT or
+  gdUnit4 …); `dirty-after-test` — code files edited **after** the last passing run, so the passing run did not test the final
   code (`.md` and state files do not count); files written outside the working folder or worktree; commands that failed and were
   never retried successfully; git operations (commit, push, merge, reset; forced pushes and `reset --hard` are flagged); number
   of tool calls, duration, and whether the agent ended by itself or was cut.
+- **A pass needs a test that ran:** a test command counts as passed only when its output shows that at least one test ran
+  (`3 passed`, `test result: ok. 12 passed`, `# pass 4` …). A run of zero tests — "0 passed", "no tests ran", a filter that
+  matched nothing — is reported as `zero-tests`, and an exit 0 whose output shows no test at all (it was sent to a file, for
+  example) as `no-test-evidence`: neither is a pass. Builds, linters and type checkers (`cargo build`, `tsc`, `eslint`,
+  `npm run lint`, `cargo test --no-run`) go by their exit code.
+- **Test erosion:** `test-erosion` — what the subagent's own edits did to tests that were already there: test files deleted,
+  tests removed, tests ignored or skipped (`#[ignore]`, `@pytest.mark.skip`, `it.skip`, `xit`, `test.todo`, GUT's `pending()`,
+  `t.Skip()` …), assertions removed, numeric tolerances widened, lint allows added in test code — with the files (three at
+  most, then a count). A renamed test file, a test moved to another file in the same piece of work or a tolerance made
+  tighter does not raise it. Edits made through scripts or `sed` are not followed.
+- **Risky edits nobody reviewed:** when the terminal that launched the subagent is in the
+  [Super Intelligence mode](#super-intelligence-mode), `UNVALIDATED risky-edits` names the files the subagent edited on the
+  mode's risk paths, or as part of a diff over the mode's size limits, with no Second Opinion consult that answered after the
+  last such edit. The paths and the limits are the mode's own settings.
+- **How much it edited:** every receipt states `edits: <n> code file(s)`. It says 0 only when nothing the subagent ran could
+  have changed files unseen; after a script or a tool that Orchestra cannot follow it says "none seen" instead.
 - **Refused is not failed:** a call that a guard rule or the Super Intelligence mode refused never ran, so it is not listed as a
   failed command or a failed run. Second Opinion consults a subagent makes count as tool calls and nothing else.
 - **Honest limits:** exit code 0 is not coverage. A command that is not recognised is reported as "not recognised", never as
   "passed". When the exit code is hidden by a pipe or `;`, the receipt says so and reads the result from the output if it can.
 - **Ask for one:** agents connected to Orchestra's MCP server can call `agent_receipt {session, agent}`.
-- **Your own commands:** add them to `testPatterns` (regular expressions) in `guard/config.json` inside Orchestra's data folder;
-  `ignoreEdits` lists globs of files that never count as code.
+- **Your own commands:** a script of your project (`tools/run_all.sh`, `check_release.ps1`, Godot running one of your scripts
+  without a window) is not a test or a build that Orchestra knows, so the receipt lists it as "command(s), not counted as a
+  test". To have it counted, add `testPatterns` to the file of the project in `guard/projects/` inside Orchestra's data folder
+  — the files of the project rules, which only you can edit (**Settings → Rules → Add project rules…** creates one; keep its
+  `"rules"` list, even empty):
+
+  ```json
+  {
+    "project": "E:/my-game",
+    "rules": [],
+    "testPatterns": [
+      { "command": "tools/tests/run_all\\.sh", "evidence": "(\\d+) passed, 0 failed" },
+      { "command": "godot.*--headless.*run_tests\\.gd", "evidence": "ALL TESTS PASSED" },
+      { "command": "tools/lint/run_lint\\.sh", "kind": "build" }
+    ]
+  }
+  ```
+
+  `command` is a regular expression on the command; `kind` is `test` (the default) or `build`. A `test` passes when it exits
+  with 0 and its output matches `evidence` (a number captured by the expression must be greater than 0) or shows the tests of a
+  known runner; a `build` goes by its exit code. A plain string is a `test` without an `evidence` of its own. The list applies
+  to work done inside the `project` folder and in git worktrees of that repository. `testPatterns` in `guard/config.json`
+  (plain regular expressions) apply everywhere, and `ignoreEdits` there lists globs of files that never count as code.
 
 ![Subagent receipt](screenshots/subagent-receipt.png)
 

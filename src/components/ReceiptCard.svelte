@@ -33,10 +33,14 @@
   const level = $derived(receiptLevel(r));
 
   function warnText(c: WarningCode, x: Receipt): string {
-    const n = c === 'dirty-after-test' ? x.dirtyCount : c === 'no-tests' ? x.codeEdits : c === 'failed-unretried' ? x.failedCount : x.outsideCount;
+    const n = c === 'dirty-after-test' ? x.dirtyCount : c === 'no-tests' ? x.codeEdits : c === 'failed-unretried' ? x.failedCount
+      : c === 'test-erosion' ? (x.erosionCount ?? 0) : c === 'risky-unvalidated' ? (x.riskyCount ?? 0) : x.outsideCount;
     return tk(`guard.receipt.w.${warningKey(c)}`, { n, root: x.root });
   }
   function details(c: WarningCode, x: Receipt): { items: string[]; more: number } {
+    if (c === 'test-erosion') return { items: x.erosionFiles ?? [], more: moreCount((x.erosionFiles ?? []).length, x.erosionCount ?? 0) };
+    if (c === 'risky-unvalidated') return { items: x.risky ?? [], more: moreCount((x.risky ?? []).length, x.riskyCount ?? 0) };
+    if (c === 'zero-tests' || c === 'no-test-evidence') return { items: x.unproven ? [x.unproven.cmd] : [], more: 0 };
     if (c === 'dirty-after-test') return { items: x.dirtyAfterTest, more: moreCount(x.dirtyAfterTest.length, x.dirtyCount) };
     if (c === 'outside-writes') return { items: x.outside, more: moreCount(x.outside.length, x.outsideCount) };
     if (c === 'failed-unretried') return { items: x.failedUnretried.map((f) => (f.exit == null ? f.cmd : `${f.cmd} (${t('guard.receipt.exit', { code: f.exit })})`)), more: moreCount(x.failedUnretried.length, x.failedCount) };
@@ -83,6 +87,9 @@
       {#if !warns.length && r.ended !== 'running'}<div class="row fine">{t('guard.receipt.clean')}</div>{/if}
       {#if r.git.length}
         <div class="row"><span class="k">{t('guard.receipt.git')}</span> {#each r.git as g (g.op)}<code class:danger={g.flags.includes('force') || g.flags.includes('hard')}>{g.op} ×{g.count}{g.flags.length ? ` [${g.flags.join(', ')}]` : ''}</code>{/each}</div>
+      {/if}
+      {#if r.notCounted?.length}
+        <div class="row dim">{t('guard.receipt.notCounted', { n: r.notCountedCount ?? r.notCounted.length })} {#each r.notCounted as c, i (i)}<code>{c}</code>{/each}</div>
       {/if}
       {#if r.unrecognised > 0}<div class="row dim">{t('guard.receipt.unrecognised', { n: r.unrecognised })}</div>{/if}
       <div class="row dim">{t('guard.receipt.hint')}</div>

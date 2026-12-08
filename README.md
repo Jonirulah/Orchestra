@@ -139,6 +139,9 @@ cold advisor may be one Second Opinion chose by itself (at effort `max` one pane
   tree, failed commands never retried, git operations, and whether it ended by itself or was cut. **Settings → Rules** holds
   your own `warn` / `block` rules, checked before an agent uses a tool. They ride in the same `--settings` file as the Super
   Intelligence hooks, and a call a rule refused is not reported as a failed command.
+  A test run counts as passed only when its output shows that a test ran; the receipt also flags test erosion (tests deleted,
+  skipped or weakened by the subagent's own edits) and, in the Super Intelligence mode, risky edits that no Second Opinion
+  reviewed. Your own scripts count as tests through `testPatterns` in the project's rules file.
 - **Machine load, with GPU and VRAM.** The status bar shows VRAM (and, optionally, GPU usage); agents can call
   `machine_status` and `wait_for_resources` before they start something heavy, so two of them do not fill the RAM or the VRAM
   at once.
