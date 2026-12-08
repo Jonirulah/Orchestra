@@ -12,7 +12,9 @@ const NO_CLI = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion', 'no-cli.
 
 /** Launches the bundle (or another server script) and talks JSON-RPC over stdio. */
 export function server(env = {}, cwd = os.tmpdir(), script = BUNDLE) {
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME)/i.test(k)));
+  // Nothing of the developer's own setup reaches the server under test: not the session it runs in, and not an API key
+  // of the shell (a test that enabled a real provider by mistake would spend it). A test passes what it wants in `env`.
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME|FAKE_)|_API_KEY$/i.test(k)));
   // No background health check: it would launch the real CLIs (a test that wants it runs --doctor itself).
   const safe = { SECOND_OPINION_NO_DOCTOR: '1', SECOND_OPINION_AGY: NO_CLI, SECOND_OPINION_CLAUDE: NO_CLI, SECOND_OPINION_CODEX: NO_CLI };
   const p = spawn(process.execPath, [script], { cwd, env: { ...clean, ...safe, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });

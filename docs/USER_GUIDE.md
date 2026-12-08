@@ -357,11 +357,19 @@ A consult is the start of a conversation. Every answer ends with a line like
   *"What I need from the agent:"*, or to open a project folder it could not read before (the folder checks run again on every turn).
   On a panel thread, `ask` needs `model` to say which member to follow up; `ask_panel` follows up all of them, or the `models` you
   name, in parallel.
-- **`cross: true`** (panel threads): each model also gets the latest answer of the others and must say where it disagrees, what
-  they missed and whether its verdict changes.
-- **`rounds: 1-3`** (`ask_panel`, also with `follow_up`): runs that many `cross` rounds one after another and returns the first
-  answers and every round (`=== DEBATE ROUND k/N ===`). Each round takes about as long as a consult, so keep it for important
-  decisions. It stops early if a round fails or the call is cancelled.
+- **`cross: true`** (panel threads): each model also gets the latest answer of the others, without their names (*Advisor A*,
+  *Advisor B*, the same letters for the whole thread), and must say what is wrong or missing in them and whether its verdict
+  changes. An answer that is empty, refused or failed is not shown to the others.
+- **`rounds`** (`ask_panel`, also with `follow_up`): 0 by default (no crossing). `1` runs one `cross` round after the answers and
+  returns both (`=== CROSSING ROUND 1/1 ===`); that is what a debate needs. `2` or `3` only when you ask for more rounds: each
+  one takes about as long as a consult and later rounds mostly converge. It does not start when fewer than two advisors
+  answered or when an answer shows the question did not arrive, and it stops early if a round fails or the call is cancelled.
+- **The default panel is two model families.** `ask_panel` without `models` asks the panel set in the card; when its models are
+  all of one family (two Gemini, say) and the health check has seen a model of another family working, that one takes the
+  repeated seat (the asking agent's own family only when no other works) and the first line says so. With one usable family
+  the panel still answers and the first line says `ONE model family only`. A family is the lab that trained the model, worked
+  out from its id; `"family"` on a model in `models.json` overrides it. A broken member of any panel gives its seat to a
+  usable model when **Replace a broken advisor** is on.
 - **`threads`**: lists this session's threads (id, models × turns, age, folder, topic); `all: true` lists every thread.
 - Advisors may end with `Ask <model>:` when another family should check a concrete point; the agent decides whether to do it.
 
@@ -375,9 +383,14 @@ grew too much since the last consult, or the conversation could not be resumed. 
 - `"continue"`: keep iterating on the same work. Cheap and fast, but the advisor carries its earlier view.
 - `"fresh"`: a new conversation with the whole transcript. Use it when the advisor has committed to a position, the topic
   changed, or before declaring something important done.
-- `"blind"`: a new conversation with **no** transcript and no plan: only the question, files, images and the `git diff HEAD` of
-  the folder (uncommitted changes, without `.env`, key or certificate files; new files are listed by name). Use it to verify a
-  finished change, or when the agent's own framing may be the problem. A blind consult never becomes the session thread.
+- `"blind"`: a new conversation with **no** transcript and no plan. The advisor gets the question, files and images; everything
+  that changed in the folder's repository from a base commit to the working tree (the commits since then, uncommitted changes
+  and new untracked files with their contents, without `.env`, key or certificate files); and your own request and later
+  corrections, copied by the server word for word from the messages you typed (never the agent's summary of them). The base
+  is `base_ref` (a branch, tag or commit), else the commit the session was on at its first consult, else the merge-base with
+  the default branch. What does not fit (120 KB, 300 KB at effort `xhigh` / `max`; `blind_delta_bytes` and `deep_delta_bytes`
+  in `models.json`) is listed with its `--stat` and the first line says `truncated=1`. Use it to verify a finished change, or
+  when the agent's own framing may be the problem. A blind consult never becomes the session thread.
 
 When the agent does not pass `context`, its effort decides (Claude Code tells the addon through `CLAUDE_EFFORT`; other hosts
 count as the default): `low` to `high` continue; `xhigh` continues until the thread has **Fresh thread after N turns** turns
@@ -386,7 +399,24 @@ last model blind. An explicit `context` always wins.
 
 **Roles**: `role` on `ask`, or `roles` on `ask_panel` (for example `{"argon": "red_team", "neon": "oracle"}`):
 `red_team` looks for the smallest concrete counter-example that makes the proposal fail; `oracle` writes the invariants and
-edge cases a correct solution must meet before it looks at the code, then checks each one.
+edge cases a correct solution must meet before it looks at the code, then checks each one. The oracle is asked in two calls:
+the first one carries only the problem (your request and the question; no transcript, diff, files or solution), the second
+one, in the same thread, brings the code to compare. An oracle always starts its own conversation (no `follow_up`).
+
+**The first line of an answer**: a consult that was sent opens with
+`[context_used=<mode> by=<agent|default>] families=<n> answered=<n> failed=<n> cross=<0|1> truncated=<0|1> avail=<n>`:
+the context mode and who chose it, how many model families answered, how many advisors answered and failed, whether answers
+were crossed in this call, whether anything was cut (transcript, changes, files, an answer stopped by a limit), and how many
+families can be asked right now. Hooks read it (Super Intelligence mode counts consults with it), so it is always the first
+thing of the line and nothing an agent writes can pass for it; a dry run or a refused call carries no tag, and a consult
+nobody answered is an error.
+
+**Depth at effort `xhigh` / `max`** (asked in the call, or the effort of the session): the advisor is not told to be brief,
+the limits rise (60 tool rounds, 1.2 MB of tool output, $2 and 20 minutes per consult by default: `deep_tool_rounds`,
+`deep_tool_bytes`, `deep_cost_cap`, `deep_search_calls`, `deep_timeout_s` in `models.json`, never above the ceilings fixed in
+code) and the level is passed as it is where the provider takes it: Antigravity's `--effort` when the installed CLI has the
+flag and the model id does not already name a level; OpenAI-style APIs up to the provider's `"max_effort"` (`xhigh` by
+default). When a level was sent lower or could not be passed, or a limit stopped the advisor, the answer's header says so.
 
 **How each provider continues**: Antigravity models resume their own conversation, on the same account (it does not rotate: if
 that account is out of quota or no longer enabled, the agent is told to start a new consult). Claude and Codex advisors get the

@@ -50,17 +50,25 @@ xterm.js: an executable of about 15 MB, no Electron.
   session's thread with it: only what happened in the session since the last consult is sent, not the whole transcript again.
   The agent picks another mode when it matters: `"fresh"` starts a new conversation with the whole transcript (when the
   advisor has committed to a position, the topic changed, or before calling something important done), and `"blind"` sends
-  no transcript and no plan at all, only the question, files and the `git diff` of the folder (to verify a finished change,
-  or when the agent's own framing may be the problem). The caller's effort sets the default: at `max` every consult is fresh
+  no transcript and no plan at all: the advisor gets the question, the files, everything that changed in the repository since
+  a base commit (commits, uncommitted changes and new files; `base_ref` sets the base) and your own request, copied by
+  Orchestra word for word (to verify a finished change, or when the agent's own framing may be the problem). The caller's
+  effort sets the default: at `max` every consult is fresh
   and one panel member goes blind; at `xhigh` a thread starts fresh after 6 turns (configurable). Every answer says which mode
   was used and why. If the session was compacted, the thread expired or the session grew too much since, it starts a new
   thread on its own and says so.
 - **Roles.** `role` (or `roles` per model in a panel): `red_team` hunts for the smallest counter-example that breaks the
-  proposal; `oracle` writes the invariants and edge cases a correct solution must meet before it looks at the code.
-- **A panel that argues.** `ask_panel` puts all its models in one thread. `follow_up` with `cross: true` gives each one the
-  others' latest answers: it must say where it disagrees, what they missed and whether its verdict changes. `rounds: 1-3` runs
-  those debate rounds on its own and returns every round. An advisor can also suggest `Ask <model>:` to have another
-  family check a concrete point.
+  proposal; `oracle` writes the invariants and edge cases a correct solution must meet before it looks at the code (two calls:
+  the first one gets the problem only).
+- **A panel that argues.** `ask_panel` puts all its models in one thread; without `models` it asks two different model
+  families whenever two work, and says so when only one does. `follow_up` with `cross: true` gives each one the others' latest
+  answers without their names (*Advisor A/B*): it must say what is wrong or missing in them and whether its verdict changes.
+  `rounds: 1` runs that crossing on its own (2 or 3 only when you ask for more) and returns every round. An advisor can also
+  suggest `Ask <model>:` to have another family check a concrete point.
+- **As deep as you ask, and it says what it did.** At effort `xhigh` / `max` advisors get no length limit, more room to read and
+  search, and the real effort level where their provider takes it. Every consult opens with one line that can be counted:
+  `[context_used=blind by=agent] families=2 answered=2 failed=0 cross=1 truncated=0 avail=2` (the families that answered, the
+  failures, whether answers were crossed, whether anything was cut, and how many families can be asked right now).
 - **Threads you can find again.** The `threads` tool lists this session's threads (models and turns, age, folder, topic). They
   are kept 14 days.
 - **Optional background mode.** With **Settings → Addons → Second Opinion → Consults in the background**, agents that support MCP
@@ -69,7 +77,8 @@ xterm.js: an executable of about 15 MB, no Electron.
   with `read_file` plus Orchestra's search server, Claude with Read/Grep/Glob, Codex in its read-only sandbox, and now
   OpenAI-style models (OpenRouter, OpenAI, a local server) through a tool loop with `read_file`, `list_dir`, `grep` and
   `glob` confined to that folder (no writes, no commands, secrets and `..`/junction escapes refused). The loop stops at 20
-  rounds, 400 KB of tool output or $0.50 per consult (all configurable); a model without tool support answers from what was
+  rounds, 400 KB of tool output or $0.50 per consult (60 rounds, 1.2 MB and $2 at effort `xhigh` / `max`; all configurable,
+  under ceilings fixed in code); a model without tool support answers from what was
   sent, and the header says so. The header and the log count tool rounds, files read, searches, cached tokens and cost.
 - **It knows which advisors work.** A health check finds, per provider and account, whether the CLI is installed (and
   recent enough), signed in, how much quota or credit is left, which models the account really offers, and what the advisor

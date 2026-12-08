@@ -126,7 +126,7 @@ export function write(dir, files) {
 }
 export const commit = (dir, message = 'more') => { git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', message); return git(dir, 'rev-parse', 'HEAD'); };
 
-const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME|OPENAI_API_KEY|OPENROUTER_API_KEY|FAKE_)/i.test(k)));
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME|FAKE_)|_API_KEY$/i.test(k)));
 /**
  * Runs `--doctor --force` of the bundle on a data folder; returns { rep, out, err }. A CLI the test gives no double
  * for is the inert one (found, and broken): the health check never probes the real ones of this machine.

@@ -29,7 +29,7 @@ function dataDir(cfg) {
   fs.writeFileSync(path.join(d, 'models.json'), JSON.stringify(cfg));
   return d;
 }
-const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME|OPENAI_API_KEY|OPENROUTER_API_KEY|FAKE_)/i.test(k)));
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME|FAKE_)|_API_KEY$/i.test(k)));
 // Runs `--doctor --force` (async: the fake HTTP servers live in this same process) and returns { rep, out }.
 function doctor(d, env = {}, base = cleanEnv()) {
   return new Promise((ok, bad) => {

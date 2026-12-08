@@ -348,3 +348,28 @@ test('git output keeps non-ASCII file names as they are (no octal escapes in the
     assert.equal(git(p.dir, 'status', '--porcelain').split('\n').length, 2, 'the repository was not touched');
   } finally { s.close(); rm(p.top); }
 });
+
+test('the test client never hands an API key of the shell to the server under test', async () => {
+  // A developer's shell often holds real keys (OPENROUTER_API_KEY, OPENAI_API_KEY...): a test that enabled a paid
+  // provider by mistake would spend them. The client drops every *_API_KEY it inherits; a test passes its own in `env`.
+  const api = await fakeOpenAI();
+  const before = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'sk-or-v1-FAKE-SHELL-KEY-0000';
+  const d = dataDir(config(['luna'], { providers: { openrouter: { base: api.base } } }));
+  const a = server({ SECOND_OPINION_DATA_DIR: d });
+  const b = server({ SECOND_OPINION_DATA_DIR: d, OPENROUTER_API_KEY: 'sk-or-v1-FAKE-TEST-KEY-0000' });
+  try {
+    await a.start();
+    const r = await a.call('ask', { model: 'luna', question: 'q', include_session: false, folder: 'no' });
+    assert.equal(api.bodies.length, 0, 'a request left with the key of the shell');
+    assert.equal(r.isError, true, text(r));
+    assert.match(text(r), /missing key OPENROUTER_API_KEY/);
+    await b.start();
+    const ok = await b.call('ask', { model: 'luna', question: 'q', include_session: false, folder: 'no' });
+    assert.ok(!ok.isError, text(ok));
+    assert.equal(api.bodies.length, 1, 'the key a test passes on purpose still works');
+  } finally {
+    a.close(); b.close(); api.srv.close(); rm(d);
+    if (before === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = before;
+  }
+});
