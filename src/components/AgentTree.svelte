@@ -13,6 +13,8 @@
   import { trackStatus } from '../lib/agentcard.ts';
   import type { StatusMark } from '../lib/agentcard.ts';
 
+  /** Super Intelligence mode line of an agent's pane (null = not in the mode). */
+  const siOf = (paneId: string) => { const p = app.paneById(paneId); return p ? app.siLineOf(p) : null; };
   let now = $state(Date.now() / 1000);
   let closed = $state<Record<string, boolean>>({});
   let armedId = $state<string | null>(null);
@@ -146,6 +148,7 @@
         <div class="det">
           {#if consultText(a)}<button class="cur consult" class:open={app.consultView?.paneId === a.paneId} title={`${consultText(a)}
 ${t('agents.live.openTitle')}`} onclick={() => app.openConsult(a)}><Icon name="bot" size={11} /> {consultText(a)}</button>{/if}
+          {#if siOf(a.paneId)}{@const sl = siOf(a.paneId)!}<div class="cur si {sl.tone}" title={sl.title} data-testid="si-row"><b>{sl.badge}</b> {[sl.reason, sl.counts, sl.state, sl.quota].filter(Boolean).join(' · ')}</div>{/if}
           {#if a.current && !(consultText(a) && a.current.startsWith('Second Opinion:'))}<div class="cur"><Icon name="bolt" size={11} /> {a.current}</div>{/if}
           <div class="meta">
             {#if a.ctxTokens}<span>{t('agents.ctx', { n: k(a.ctxTokens) })}</span>{/if}
@@ -247,6 +250,9 @@ ${t('agents.sub.openTitle')}`}>
   .adot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
   .det { padding: 0 8px 6px 26px; display: grid; gap: 3px; }
   .cur { color: var(--accent); font-size: 11.5px; display: flex; gap: 5px; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .cur.si { color: var(--muted); display: block; }
+  .cur.si b { color: var(--accent); font-weight: 700; }
+  .cur.si.warn { color: var(--warn); }
   button.cur.consult { font: inherit; font-size: 11.5px; text-align: left; padding: 0; border-radius: 4px; cursor: pointer; width: 100%; }
   button.cur.consult:hover, button.cur.consult.open { text-decoration: underline; }
   .meta { display: flex; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }

@@ -17,6 +17,8 @@ import { cleanSoundId } from './sounds.ts';
 import type { SoundId } from './sounds.ts';
 import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
+import { SI_DEFAULT_FILES, SI_DEFAULT_GLOBS, SI_DEFAULT_LINES, SI_LEVELS, SI_LIMITS, cleanGlobs, cleanTrigger } from './simode.ts';
+import type { SiLevel, SiTrigger } from './simode.ts';
 
 /** Must match `version` in src-tauri/tauri.conf.json (a test watches it). */
 export const APP_VERSION = '0.5.2';
@@ -129,6 +131,14 @@ export interface Settings {
   mcpEnabled: boolean;
   /** Also show local terminals (shell, Claude, Codex) to agents, read-only. */
   mcpExposeLocal: boolean;
+  /** Super Intelligence mode (simode.ts): default level, when a consult is required, the risk rules and whether new
+   *  Claude terminals are started with the hooks. */
+  siDefault: SiLevel;
+  siTrigger: SiTrigger;
+  siGlobs: string[];
+  siMaxLines: number;
+  siMaxFiles: number;
+  siHooks: boolean;
   // --- SSH keys ---
   /** Fingerprint of servers with a saved password/passphrase: 'confirm' = Orchestra asks with the fingerprint; 'accept-new' = trust the first time. */
   sshHostKeyPolicy: HostKeyPolicy;
@@ -261,6 +271,12 @@ export const DEFAULTS: Settings = {
   autoCompactUserIdleMin: 5,
   mcpEnabled: true,
   mcpExposeLocal: false,
+  siDefault: 'off',
+  siTrigger: 'risk',
+  siGlobs: [...SI_DEFAULT_GLOBS],
+  siMaxLines: SI_DEFAULT_LINES,
+  siMaxFiles: SI_DEFAULT_FILES,
+  siHooks: false,
   sshHostKeyPolicy: 'confirm',
   sftpDownloadDir: '',
   sftpAskDownload: false,
@@ -453,6 +469,12 @@ export function clampSettings(raw: unknown): Settings {
     autoCompactUserIdleMin: num(r.autoCompactUserIdleMin, LIMITS.autoCompactUserIdleMin, D.autoCompactUserIdleMin),
     mcpEnabled: bool(r.mcpEnabled, D.mcpEnabled),
     mcpExposeLocal: bool(r.mcpExposeLocal, D.mcpExposeLocal),
+    siDefault: oneOf(r.siDefault, SI_LEVELS, D.siDefault),
+    siTrigger: cleanTrigger(r.siTrigger),
+    siGlobs: cleanGlobs(r.siGlobs),
+    siMaxLines: num(r.siMaxLines, SI_LIMITS.lines, D.siMaxLines),
+    siMaxFiles: num(r.siMaxFiles, SI_LIMITS.files, D.siMaxFiles),
+    siHooks: bool(r.siHooks, D.siHooks),
     sshHostKeyPolicy: oneOf(r.sshHostKeyPolicy, HOST_KEY_POLICIES, D.sshHostKeyPolicy),
     sftpDownloadDir: typeof r.sftpDownloadDir === 'string' ? r.sftpDownloadDir.slice(0, 500) : D.sftpDownloadDir,
     sftpAskDownload: bool(r.sftpAskDownload, D.sftpAskDownload),

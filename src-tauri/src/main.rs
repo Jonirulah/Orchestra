@@ -27,6 +27,7 @@ mod quota;
 mod remote_metrics;
 mod second_opinion;
 mod sftp;
+mod si_mode;
 mod shells;
 mod so_live;
 mod sshcfg;
@@ -82,6 +83,10 @@ fn main() {
         let args: Vec<String> = std::env::args().collect();
         if vault::is_askpass_invocation(&args) {
             std::process::exit(vault::run_askpass(&args));
+        }
+        // Claude Code runs this exe as the Super Intelligence hook: it reads stdin, prints its decision and exits.
+        if si_mode::is_hook_invocation(&args) {
+            std::process::exit(si_mode::run_hook(&args));
         }
     }
     tauri::Builder::default()
@@ -178,6 +183,10 @@ fn main() {
             second_opinion::so_check_dir,
             second_opinion::so_reveal,
             second_opinion::so_doctor,
+            si_mode::si_prepare,
+            si_mode::si_remove,
+            si_mode::si_sync,
+            si_mode::si_quota,
             metrics::metrics_sample,
             metrics::metrics_reset,
             metrics::metrics_history,

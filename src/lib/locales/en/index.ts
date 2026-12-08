@@ -41,6 +41,7 @@ import files from './files.ts';
 import ports from './ports.ts';
 import consumption from './consumption.ts';
 import addons from './addons.ts';
+import simode from './simode.ts';
 
 export const en = {
   ...app,
@@ -85,4 +86,5 @@ export const en = {
   ...ports,
   ...consumption,
   ...addons,
+  ...simode,
 };
