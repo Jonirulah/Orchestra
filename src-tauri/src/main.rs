@@ -144,6 +144,7 @@ fn main() {
             git::git_available,
             commands::set_close_to_tray,
             commands::set_remote_claude,
+            commands::remote_claude_end,
             glass::set_window_glass,
             set_tray_labels,
             vault::secret_set,

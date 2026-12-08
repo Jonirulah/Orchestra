@@ -17,6 +17,12 @@ impl Sink for ChanSink {
 }
 
 #[derive(Serialize, Clone)]
+struct AccountEvent {
+    id: String,
+    account: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
 struct ExitEvent {
     id: String,
     code: i32,
@@ -31,7 +37,14 @@ pub fn pty_spawn(
     spec: SpawnSpec,
 ) -> Result<u32, String> {
     // A remote Claude spec is checked first: a refused launch leaves the pane's current process alone.
-    let (spec, handshake) = crate::remote_launch::launch(spec, prefs.remote_claude.load(Ordering::SeqCst), &crate::vault::exists)?;
+    let (spec, mut handshake) = crate::remote_launch::launch(spec, prefs.remote_claude.load(Ordering::SeqCst), &crate::vault::exists)?;
+    if let Some(hs) = handshake.as_mut() {
+        // Kept-alive pane reattached: tell the window which account its session was born with (display only).
+        let (app3, pane) = (app.clone(), spec.id.clone());
+        hs.report = Some(Arc::new(move |account: Option<String>| {
+            let _ = app3.emit("remote-account", AccountEvent { id: pane.clone(), account });
+        }));
+    }
     if let Some(old) = state.remove(&spec.id) {
         // Intentional replacement (relaunch, account switch): its exit is not a pane failure.
         old.supersede();
@@ -50,6 +63,14 @@ pub fn pty_spawn(
     let pid = session.pid.unwrap_or(0);
     state.insert(id, session);
     Ok(pid)
+}
+
+/// Ends a kept-alive remote Claude session on its server (and the `claude` in it): one `ssh` with no terminal and no stdin,
+/// the same strict argument shape and known host key as the pane, the host's askpass entry NAME only. Returns whether ssh
+/// reported success. Works with the feature off too (cleaning up must always be possible).
+#[tauri::command]
+pub async fn remote_claude_end(spec: SpawnSpec) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::remote_launch::end_session(&spec)).await.map_err(|e| e.to_string())?
 }
 
 /// Turns remote Claude panes on or off (the frontend sends its setting at startup and on every change). Off by default:

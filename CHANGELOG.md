@@ -47,6 +47,12 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   server, commands Claude runs inherit it) in [docs/SECURITY.md](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host).
   With *Show Claude status from this host* on, the usage it reports goes to the account the pane was opened with.
 
+- **Keep a remote Claude alive (tmux).** *Open Claude here, kept alive* runs Claude inside a named tmux session on the server:
+  it survives a dropped connection or closing Orchestra and the pane reattaches to it (no token is sent on reattach). The
+  session records which account it was born with (the id, never the token); a reattached pane that finds another account shows
+  it and offers *Relaunch with <account>*. Closing the pane ends the session on the server; a normal remote pane leaves nothing
+  running when closed. `allow-passthrough on` lets Claude's status-line OSC sequences through.
+
 ### Changed
 - **Security rules.** "Secrets never go into environment values" now has one stated exception (the remote `claude` of an opt-in
   remote Claude pane), and "the usage query is the only code that reads a Claude OAuth token" now reads "…from Claude's own files".

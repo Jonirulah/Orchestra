@@ -31,4 +31,10 @@ export default {
   'pane.reconnect.barUnlimited': 'Connection lost — reconnecting in {s} s (attempt {n})',
   'pane.reconnect.now': 'Reconnect now',
   'pane.reconnect.cancel': 'Cancel',
+  'pane.keptAlive': "kept alive",
+  'pane.keptAliveTitle': "Claude runs in a tmux session on the server: it survives a dropped connection or closing Orchestra, and this pane reattaches to it. Closing the pane ends it.",
+  'pane.closeKeptTitle': "Close and end the kept-alive session on the server",
+  'pane.closeKeptConfirm': "End on server?",
+  'pane.keptOtherAccount': "This kept-alive session was started with {real}, not {chosen}: Claude keeps using {real}.",
+  'pane.keptRelaunch': "Relaunch with {name}",
 } as const;

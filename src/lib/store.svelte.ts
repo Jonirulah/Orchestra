@@ -23,6 +23,7 @@ import * as TG from './acctags.ts';
 import type { AccountTag, TagError, TagPolicy } from './acctags.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
 import { cleanRemote, newSessionId, nextRemoteSession, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validToken } from './remotelaunch.ts';
+import { liveAccountFor, newTmuxName } from './tmuxaccount.ts';
 import { liveKeys } from './solive.ts';
 import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, agyAccountsToAdd, checkable, shouldRefresh, toProviderEntry } from './providers.ts';
 import type { ProviderEntry } from './providers.ts';
@@ -104,7 +105,7 @@ export type OpenReq =
   | { kind: 'quick'; text: string }
   | { kind: 'sshinstall'; hostId: string; pubPath: string }
   /** Claude Code ON a saved host, with that account's `claude setup-token` token (opt-in; see remotelaunch.ts). */
-  | { kind: 'remoteclaude'; hostId: string; accountId: string }
+  | { kind: 'remoteclaude'; hostId: string; accountId: string; keepAlive?: boolean }
   /** MCP view: sign in to an MCP server with that account (no account = the usual Codex). */
   | { kind: 'mcplogin'; provider: Provider; accountId: string | null; name: string; cwd?: string; hint?: string };
 
@@ -310,6 +311,7 @@ class AppState {
     await this.prepareAgyHooks(); // agents-x (agy-x)
     await this.prepareCodexHooks(); // codex-x
     await this.applyMcp();
+    void be.onRemoteAccount((id, account) => this.onRemoteAccount(id, account));
     void be.onMcpApproval(
       (r) => { if (!this.mcpApprovals.some((x) => x.id === r.id)) this.mcpApprovals = [...this.mcpApprovals, r]; },
       (id) => { this.mcpApprovals = this.mcpApprovals.filter((x) => x.id !== id); },
@@ -1635,7 +1637,8 @@ class AppState {
         const h = this.hosts.find((x) => x.id === req.hostId);
         const acc = tokenAccounts(this.accounts).find((a) => a.id === req.accountId);
         if (!h || !acc) return null;
-        const remote = { accountId: acc.id, cwd: remoteDirOf(h), sessionId: newSessionId() };
+        const remote: Pane['remote'] = { accountId: acc.id, cwd: remoteDirOf(h), sessionId: newSessionId() };
+        if (req.keepAlive) remote.tmux = newTmuxName();
         const pane = this.basePane('ssh', 'bot', t('store.pane.remoteClaude', { name: displayName(acc.name), host: h.name || h.host }), h.id,
           remoteClaudeSpec(h, remote, this.settings.sshHostKeyPolicy));
         pane.remote = remote;
@@ -1762,6 +1765,10 @@ class AppState {
   }
 
   closePane(id: string): void {
+    // A kept-alive pane: closing it ends its session on the server too (it survives a dropped connection or closing
+    // Orchestra, not an explicit close: nothing could reattach it afterwards).
+    const kept = this.paneById(id);
+    if (kept?.remote?.tmux) this.endOnServer(kept);
     this.conn.closed(id);
     this.limitWatch.delete(id);
     this.limitReady.delete(id);
@@ -1778,13 +1785,18 @@ class AppState {
   }
 
   /** The "Restart" path (host fingerprint, vault, refreshSshSpec); automatic reconnection comes in through here. */
-  private restartNow(id: string, banner?: string): void {
+  private restartNow(id: string, banner?: string, fresh = false): void {
     const p = this.paneById(id);
     if (!p) return;
     const h = p.kind === 'ssh' && p.ref && !p.ref.startsWith('cfg:') ? this.hosts.find((x) => x.id === p.ref) : undefined;
     const go = () => {
       this.refreshSshSpec(p);
-      void this.refreshClaudeResume(p).then(() => T.restart($state.snapshot(p) as Pane, banner));
+      void this.refreshClaudeResume(p).then(() => {
+        const snap = $state.snapshot(p) as Pane;
+        // `fresh` only goes into this one launch (never saved): restarts, reconnections and reopening always reattach.
+        if (fresh && snap.spec.remoteClaude?.tmux) snap.spec.remoteClaude.fresh = true;
+        return T.restart(snap, banner);
+      });
     };
     if (h && hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn') {
       void this.hostKeyGate(h).then((ok) => { if (ok) go(); });
@@ -1814,14 +1826,16 @@ class AppState {
   /** A remote Claude pane that ended cleanly (`/exit`: code 0) starts a new conversation next time, like a local one. */
   private endRemoteSession(id: string): void {
     const p = this.paneById(id);
-    if (!p?.remote) return;
+    // Kept alive: exit 0 can also be a failure inside the session or a crash (it can't be told from /exit): keep the id, the
+    // server resumes it only if its transcript exists.
+    if (!p?.remote || p.remote.tmux) return;
     p.remote = nextRemoteSession(p.remote, { setting: true, ended: true });
     this.persist();
   }
 
   /** "Open Claude here": with `accountId`, that account; with `null`, the one the account policy picks among the accounts
    *  that hold a token. */
-  openRemoteClaude(hostId: string, accountId: string | null, target?: { col: number; row: number }): void {
+  openRemoteClaude(hostId: string, accountId: string | null, keepAlive = false, target?: { col: number; row: number }): void {
     if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
     const cands = tokenAccounts(this.accounts);
     let id = accountId;
@@ -1833,7 +1847,53 @@ class AppState {
       id = pick.acc.id;
     }
     if (!cands.some((a) => a.id === id)) { this.toast(t('store.toast.noTokenAccount')); return; }
-    this.open({ kind: 'remoteclaude', hostId, accountId: id }, target);
+    this.open({ kind: 'remoteclaude', hostId, accountId: id, keepAlive }, target);
+  }
+
+  /** Title of a remote pane: the account its session really runs with when the server said so (display only). */
+  private remoteTitle(p: Pane): void {
+    const r = p.remote;
+    const h = this.hosts.find((x) => x.id === p.ref);
+    const acc = r && this.accountById(r.liveAccountId ?? r.accountId);
+    if (r && h && acc) p.title = t('store.pane.remoteClaude', { name: displayName(acc.name), host: h.name || h.host });
+  }
+
+  /** A kept-alive pane reattached and the server said which account its session was born with (Rust checked the nonce). It
+   *  only changes what the pane SHOWS, and only to an account that holds a token; the token stays the chosen account's. */
+  private onRemoteAccount(id: string, account: string | null): void {
+    const p = this.paneById(id);
+    if (!p?.remote?.tmux) return;
+    const live = liveAccountFor(account, p.remote.accountId, tokenAccounts(this.accounts).map((a) => a.id));
+    if (live === p.remote.liveAccountId) return;
+    if (live) p.remote.liveAccountId = live; else delete p.remote.liveAccountId;
+    this.remoteTitle(p);
+    this.persist();
+    const real = live && this.accountById(live);
+    const chosen = this.accountById(p.remote.accountId);
+    if (real && chosen) this.toast(t('store.toast.keptAliveOtherAccount', { real: displayName(real.name), chosen: displayName(chosen.name) }));
+  }
+
+  /** "Relaunch with <chosen account>": ends the kept-alive session on the server and starts a new one with the chosen
+   *  account's token (resuming the conversation when its transcript is there). */
+  relaunchWithChosen(id: string): void {
+    const p = this.paneById(id);
+    if (!p?.remote?.tmux) return;
+    delete p.remote.liveAccountId;
+    this.remoteTitle(p);
+    this.persist();
+    this.conn.userRestarted(id);
+    this.restartNow(id, undefined, true);
+  }
+
+  private endOnServer(p: Pane): void {
+    if (!p.remote?.tmux) return;
+    this.refreshSshSpec(p);
+    const s = $state.snapshot(p.spec) as PaneSpec;
+    if (!s.remoteClaude) return;
+    const name = `${p.title} (${p.remote.tmux})`;
+    void be.remoteClaudeEnd({ id: p.id, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude })
+      .then((ok) => this.toast(ok ? t('store.toast.keptAliveEnded', { name }) : t('store.toast.keptAliveEndFailed', { name, error: '' })))
+      .catch((e) => this.toast(t('store.toast.keptAliveEndFailed', { name, error: String(e) })));
   }
 
   /** Saves an account's `claude setup-token` token in the vault (only the flag stays in the state). */
@@ -1995,7 +2055,8 @@ class AppState {
    */
   private freshPanes(ws: Workspace): void {
     for (const p of ws.panes) {
-      if (p.remote) p.remote = { ...p.remote, sessionId: newSessionId() }; // never two panes on one remote conversation
+      // Never two panes on one remote conversation or one kept-alive session.
+      if (p.remote) p.remote = { ...p.remote, sessionId: newSessionId(), ...(p.remote.tmux ? { tmux: newTmuxName() } : {}) };
       this.refreshSshSpec(p);
       if (p.kind !== 'agent') continue;
       const acc = this.accountById(p.ref);

@@ -248,6 +248,7 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   servidor con una de tus cuentas de Claude, mediante un token de `claude setup-token` guardado en el Administrador de credenciales.
   Orchestra teclea el token en la sesión SSH tras un intercambio (sin eco), nunca en argumentos, ficheros ni en el estado; no se instala
   nada en el servidor. Lee los [riesgos](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) antes de activarlo.
+  Opcionalmente *mantenido vivo* en una sesión tmux del servidor, para que sobreviva a una conexión caída o a cerrar Orchestra.
 - Gestor de claves SSH: lista las claves de `~/.ssh`, genera una clave ed25519, copia la clave pública e instálala en un servidor.
 - **Reconexión automática** con espera creciente cuando se cae una sesión ya establecida (barra con cuenta atrás, *Reconectar
   ya*, *Cancelar*) e **insignia de latencia** en la cabecera de cada panel SSH (verde / ámbar / rojo; el tooltip da última,
