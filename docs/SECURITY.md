@@ -18,7 +18,7 @@ own services, as they do outside Orchestra.
 | MCP audit log | `…\mcp\audit.jsonl` | One line per agent call; rotated at 1 MB. For `run_command` it also holds the command and the first 2 KB of its output. |
 | MCP jobs index and transfer settings | `…\mcp\jobs.json`, `…\mcp\host-ops.json` | Job id → host (no output); optional limits for file transfers and jobs (see below). |
 | Last Claude session per pane | in `state.json` (`lastSession`: session UUID + account folder) | Not secret. Only used to build `claude --resume <id>` on restart (see below). |
-| Claude credentials | untouched | Orchestra never writes Claude's files. By default it never reads OAuth tokens either (only the identity block of `.claude.json`). The one exception is the opt-in usage query below. |
+| Claude credentials | untouched | Orchestra never writes Claude's files on this computer (on an SSH host it writes one `statusLine` entry only when you confirm it, see *Claude status from SSH hosts*). By default it never reads OAuth tokens either (only the identity block of `.claude.json`). The one exception is the opt-in usage query below. |
 
 ## The MCP server
 
@@ -345,11 +345,13 @@ imported switched on: it makes Orchestra answer terminal output of that host.
   status line JSON and must be a UUID), unknown states are ignored, numbers are clamped and texts lose control and
   bidi characters and are cut before they reach the sidebar, toasts or Windows notifications. A sequence only updates the pane it
   arrived on. Rows are rebuilt on the agent scan (~2 s), so a flood changes the sidebar at most once per scan. Worst case of a spoof:
-  a fake agent row and its notifications for that pane, and, on a pane with an Orchestra account, wrong usage bars for that account
-  until newer real data arrives (kept in memory only, never written to the quota files).
+  a fake agent row and its notifications for that pane, and, on a pane with an Orchestra account, wrong usage data for that account
+  until newer real data arrives: bars, the 80/95 % alerts and the automatic account choice for NEW panes read it (kept in memory only,
+  never written to the quota files, gone on restart).
 - **What it writes to the terminal.** Only the answer to Claude Code's probe (the constant `ESC ] 7501 ; ? ESC \`), only on these
   panes, at most once per 5 s per pane, and never through the user-input path. ConPTY drops an OSC written to its input, so it is
-  sent as win32-input-mode key events (the same characters). If a program prints the probe at a shell prompt, those characters
+  sent as win32-input-mode key events (the same characters), only after ConPTY asked for that mode (`CSI ? 9001 h`); otherwise
+  it is written raw (and ConPTY drops it), never as key-event text a terminal would not understand. If a program prints the probe at a shell prompt, those characters
   arrive at the prompt as typed text (not executed by themselves); this is the residual risk of answering a terminal probe, the same
   every terminal that answers device queries has.
 - **What it writes on the server.** Nothing, unless you run *Check the Claude status line on the server…* and confirm. Then exactly

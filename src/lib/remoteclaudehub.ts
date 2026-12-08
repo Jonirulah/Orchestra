@@ -18,6 +18,8 @@ import type { QuotaWindow, RemoteAgent, RemoteCard } from './remoteclaude.ts';
 export const BAR_ONLY_TTL_SEC = 30 * 60;
 /** Minimum time between two transcript reads of one pane (each is a new SSH login). */
 export const CARD_MIN_GAP_MS = 15_000;
+/** After Claude leaves a pane, status lines that arrive within this time are its last words, not a new session. */
+export const CLEAR_QUIET_MS = 5_000;
 
 /** The saved host of an SSH pane, if it has Claude status on (~/.ssh/config aliases and quick connects have no setting). */
 export function claudeStatusHost(p: Pick<Pane, 'kind' | 'ref'> | undefined, hosts: readonly Host[]): Host | undefined {
@@ -69,6 +71,8 @@ export class RemoteClaudeHub {
   /** Hosts whose transcript read failed for a reason a retry won't fix (host key, login). */
   private blocked = new Set<string>();
   private quota = new Map<string, RemoteQuota>();
+  /** When Claude last left each pane (ms): a status line printed while exiting must not bring the row back. */
+  private cleared = new Map<string, number>();
   private deps: HubDeps;
   constructor(deps: HubDeps) { this.deps = deps; }
 
@@ -90,6 +94,7 @@ export class RemoteClaudeHub {
     // answer per pair); that only resets when the pane's process ends or is relaunched (`forget`).
     this.agents.delete(paneId);
     this.cards.delete(paneId);
+    this.cleared.set(paneId, now);
   }
 
   /** An OSC 7502 from a pane. Returns the account whose remote quota changed, if any. */
@@ -98,7 +103,10 @@ export class RemoteClaudeHub {
     if (!tg) return null;
     const bar = parseClaudeBar(data);
     if (!bar) return null;
-    const nowSec = Math.floor(this.deps.nowMs() / 1000);
+    const nowMs = this.deps.nowMs();
+    const left = this.cleared.get(paneId);
+    if (!this.agents.has(paneId) && left !== undefined && nowMs - left >= 0 && nowMs - left < CLEAR_QUIET_MS) return null;
+    const nowSec = Math.floor(nowMs / 1000);
     this.agents.set(paneId, withBar(this.agents.get(paneId) ?? null, bar, nowSec));
     const acc = remotePaneAccount(tg.pane, this.deps.claudeAccountIds());
     if (!acc || (!bar.fiveHour && !bar.sevenDay)) return null;
@@ -113,6 +121,7 @@ export class RemoteClaudeHub {
     this.agents.delete(paneId);
     this.cards.delete(paneId);
     this.probes.delete(paneId);
+    this.cleared.delete(paneId);
   }
 
   /** Agent rows for the running panes (others are forgotten). */
@@ -130,14 +139,15 @@ export class RemoteClaudeHub {
     return out;
   }
 
-  /** The card of a pane is wanted (its card is open): reads the transcript tail if allowed now. Resolves when done. */
-  async wantCard(paneId: string): Promise<void> {
+  /** The card of a pane is wanted (its card is open): reads the transcript tail if allowed now. Resolves to whether it
+   *  read (so the caller only rescans then). */
+  async wantCard(paneId: string): Promise<boolean> {
     const tg = this.deps.target(paneId);
     const r = this.agents.get(paneId);
-    if (!tg || !r?.sessionId || this.blocked.has(tg.host.id)) return;
+    if (!tg || !r?.sessionId || this.blocked.has(tg.host.id)) return false;
     const prev = this.cards.get(paneId);
     const now = this.deps.nowMs();
-    if (prev?.busy || (prev && prev.sessionId === r.sessionId && now - prev.at < CARD_MIN_GAP_MS)) return;
+    if (prev?.busy || (prev && prev.sessionId === r.sessionId && now - prev.at < CARD_MIN_GAP_MS)) return false;
     const sid = r.sessionId;
     const entry: CardEntry = { sessionId: sid, card: prev?.sessionId === sid ? prev.card : null, at: now, busy: true };
     this.cards.set(paneId, entry);
@@ -150,6 +160,7 @@ export class RemoteClaudeHub {
       entry.busy = false;
       entry.at = this.deps.nowMs();
     }
+    return true;
   }
 
   /** The host's settings changed (e.g. its login): its transcript reads may be tried again. */

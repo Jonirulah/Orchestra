@@ -127,7 +127,7 @@ pub fn write_script(expected: Option<&str>, next: &str) -> Result<String, String
          d=\"$HOME/.claude\"; f=\"$d/settings.json\"; t=\"$d/.settings.json.orchestra-$$\"\n\
          if [ -L \"$f\" ]; then echo 'orchestra:link'; exit 0; fi\n\
          mkdir -p \"$d\" || { echo 'orchestra:error'; exit 0; }\n\
-         same() { if command -v cmp >/dev/null 2>&1; then cmp -s \"$1\" \"$2\"; else [ \"$(cat -- \"$1\")\" = \"$(cat -- \"$2\")\" ]; fi; }\n",
+         same() { if command -v cmp >/dev/null 2>&1; then cmp -s \"$1\" \"$2\"; else [ \"$(cksum < \"$1\")\" = \"$(cksum < \"$2\")\" ]; fi; }\n",
     );
     match expected {
         None => s.push_str("if [ -e \"$f\" ]; then echo 'orchestra:changed'; exit 0; fi\n"),

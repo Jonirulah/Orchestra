@@ -171,3 +171,10 @@ test('dialog view: what is offered for each server file, and the compare-and-swa
   assert.ok(old.kind === 'offer' && old.mode === 'update');
   assert.equal(utf8B64('ñ'), 'w7E=');
 });
+
+test('review fixes: a newer Orchestra entry is not downgraded; an unrunnable statusLine is refused with its own reason', () => {
+  const newer = JSON.stringify({ statusLine: { type: 'command', command: `${MARK} v9; echo future` } });
+  assert.deepEqual(statusLineState(newer), { kind: 'ours', current: true, wrapped: false });
+  assert.equal(rslView({ state: 'file', content: newer }).kind, 'installed', 'only removal is offered');
+  assert.deepEqual(rslView({ state: 'file', content: '{"statusLine": "a string"}' }), { kind: 'refuse', why: 'notRunnable' });
+});

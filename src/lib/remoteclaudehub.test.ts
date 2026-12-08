@@ -182,3 +182,14 @@ test('host setting: normalized; never exported, never imported switched on', () 
   assert.ok(back.ok);
   if (back.ok) assert.ok(!('claudeStatus' in back.sections.hosts[0]), 'an imported file never turns on probe answering');
 });
+
+test('review fixes: a status line printed while Claude leaves does not bring the row back', () => {
+  const { hub, tick } = setup();
+  hub.status('p1', 'state=working:app=claude-code', true);
+  hub.status('p1', 'state=clear', true);
+  hub.bar('p1', BAR());
+  assert.equal(hub.rows(['p1']).length, 0);
+  tick(6000);
+  hub.bar('p1', BAR());
+  assert.equal(hub.rows(['p1']).length, 1, 'later it is a new session (e.g. inside tmux, no 7501)');
+});

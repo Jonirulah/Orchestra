@@ -169,7 +169,7 @@ setting). From then on, in that host's SSH panes:
     Orchestra's part only sends the data. *Remove* later puts your entry back exactly as it was.
   - *Remove* when Orchestra's is installed.
 
-  The rest of `settings.json` is kept (re-indented). The write only happens if the file is still what you were shown; a symlinked
+  The rest of `settings.json` is kept (rewritten as formatted JSON: very large integers or `1.0`-style numbers may change form). The write only happens if the file is still what you were shown; a symlinked
   `settings.json` (dotfiles managers) is never replaced. The entry applies to every Claude Code session of that user on the server,
   including ones you start from other terminals (they just get the short line; outside Orchestra the private data is ignored).
 

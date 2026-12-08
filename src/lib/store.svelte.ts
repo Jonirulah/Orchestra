@@ -702,7 +702,7 @@ class AppState {
 
   /** The card of an agent is open: a remote one reads its transcript tail (throttled; see remoteclaudehub.ts). */
   wantAgentCard(paneId: string): void {
-    if (this.agents.some((a) => a.paneId === paneId && a.remote)) void this.remote.wantCard(paneId).then(() => void this.pollAgents());
+    if (this.agents.some((a) => a.paneId === paneId && a.remote)) void this.remote.wantCard(paneId).then((read) => { if (read) void this.pollAgents(); });
   }
 
   /** Warning (once) when an account crosses 80 % and 95 % of its 5 h window. */

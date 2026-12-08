@@ -128,7 +128,7 @@ interface Entry {
   resizeTimer?: number;
   /** Claude markdown rewriter (created with the first output that needs it; see mdcolor.ts). */
   md?: MdColorizer;
-  /** ConPTY's input mode: it asks for win32-input-mode (`CSI ? 9001 h`) at start; assumed on until it says `l`. */
+  /** ConPTY's input mode: on once it asks for win32-input-mode (`CSI ? 9001 h`, sent at start), off until then or after `l`. */
   win32Input: boolean;
 }
 
@@ -226,7 +226,7 @@ function create(id: string): Entry {
   getStash().appendChild(el);
   term.open(el);
 
-  const entry: Entry = { id, term, fit, search, el, glRetry: freshRetry(), mounted: false, lastCols: 0, lastRows: 0, win32Input: true };
+  const entry: Entry = { id, term, fit, search, el, glRetry: freshRetry(), mounted: false, lastCols: 0, lastRows: 0, win32Input: false };
 
   term.onData((d) => { hooks.onInput?.(id, d); be.ptyWrite(id, d); });
   // Mouse in the old encoding (X10, without 1006): xterm delivers it through onBinary, one character per byte. Without this the app

@@ -136,7 +136,9 @@ export function statusLineState(text: string): StatusLineState {
   const command = entry?.command;
   if (entry && isOurs(command)) {
     const wrapped = wrappedEntry(command as string);
-    const current = wrapped ? command === wrapCommand(wrapped) : command === COMMAND;
+    // A NEWER Orchestra wrote it: left as is (never downgraded), only removable.
+    const v = Number(/^: orchestra-statusline v(\d+)/.exec(command as string)?.[1] ?? 0);
+    const current = v > VERSION || (wrapped ? command === wrapCommand(wrapped) : command === COMMAND);
     return { kind: 'ours', current, wrapped: !!wrapped };
   }
   return { kind: 'other', command: typeof command === 'string' ? command : JSON.stringify(sl) };
@@ -190,7 +192,7 @@ export interface SettingsFileRead { state: 'file' | 'none' | 'link' | 'other'; c
 /** What the host dialog offers for that file. `next` / `expected` are what goes to the backend (base64): the write only
  *  happens if the file is still exactly `expected` (`null` = it must still not exist). */
 export type RslView =
-  | { kind: 'refuse'; why: 'link' | 'notFile' | 'invalid'; error?: string }
+  | { kind: 'refuse'; why: 'link' | 'notFile' | 'invalid' | 'notRunnable'; error?: string }
   | { kind: 'offer'; mode: 'install' | 'update' | 'wrap'; foreign?: string; entry: Record<string, unknown>; next: string; expected: string | null }
   | { kind: 'installed'; wrapped: boolean; next: string; expected: string };
 
@@ -206,7 +208,7 @@ export function rslView(file: SettingsFileRead): RslView {
     return { kind: 'installed', wrapped: st.wrapped, next: utf8B64(without ?? content), expected: expected ?? utf8B64('') };
   }
   const r = installStatusLine(content, st.kind === 'other');
-  if (!r.ok) return { kind: 'refuse', why: 'invalid', error: r.reason };
+  if (!r.ok) return { kind: 'refuse', why: r.reason === 'other' ? 'notRunnable' : 'invalid' };
   const mode = st.kind === 'other' ? 'wrap' : st.kind === 'ours' ? 'update' : 'install';
   return { kind: 'offer', mode, ...(st.kind === 'other' ? { foreign: st.command } : {}), entry: r.entry, next: utf8B64(r.text), expected };
 }

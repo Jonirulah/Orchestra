@@ -54,7 +54,7 @@
   {#if error}<p class="err" role="alert">{error}</p>{/if}
   {#if view}
     {#if view.kind === 'refuse'}
-      <p class="msg">{view.why === 'link' ? t('host.dialog.rsl.link') : view.why === 'notFile' ? t('host.dialog.rsl.notFile') : t('host.dialog.rsl.invalid', { error: view.error ?? '' })}</p>
+      <p class="msg">{view.why === 'link' ? t('host.dialog.rsl.link') : view.why === 'notFile' ? t('host.dialog.rsl.notFile') : view.why === 'notRunnable' ? t('host.dialog.rsl.notRunnable') : t('host.dialog.rsl.invalid', { error: view.error ?? '' })}</p>
     {:else if view.kind === 'installed'}
       {@const v = view}
       <p class="msg">{v.wrapped ? t('host.dialog.rsl.installedWrapped') : t('host.dialog.rsl.installed')}</p>
