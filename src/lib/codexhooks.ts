@@ -30,7 +30,8 @@ const PROBLEMS = ['cx-path-chars', 'cx-path-form'];
 export function codexHooksProblem(info: CodexHooksInfo | null | undefined): string | null {
   if (!info) return 'cx-no-answer';
   if (codexHooksUsable(info)) return null;
-  return typeof info.problem === 'string' && PROBLEMS.includes(info.problem) ? info.problem : 'cx-unknown';
+  const problem: unknown = (info as { problem?: unknown }).problem;
+  return typeof problem === 'string' && PROBLEMS.includes(problem) ? problem : 'cx-unknown';
 }
 
 /**

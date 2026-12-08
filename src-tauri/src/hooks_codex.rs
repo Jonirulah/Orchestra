@@ -34,8 +34,9 @@ use crate::si_mode::{self, Level};
 
 /// What the output of a run shows, compiled from the receipts' own file (receipt.rs keeps it private): the shell's
 /// result in Codex has no exit code, so "failed" is read from its output the same way.
+/// Loaded twice on purpose: receipt.rs is not this module's to change.
 #[path = "receipt_evidence.rs"]
-#[allow(dead_code)]
+#[allow(dead_code, clippy::duplicate_mod)]
 mod evidence;
 
 /// The `<kind>` of `--agent-hook <kind> <event> <dir>`.

@@ -1483,10 +1483,12 @@ fn a_test_that_fails_twice_is_seen_from_its_output() {
     assert!(!result_failed(true, &fixture("post_bash")["tool_response"]));
 }
 
+type StubAnswer = dyn Fn(&Value) -> Option<Value>;
+
 /// A decision core that answers what it is told to and remembers what it was asked.
 struct Stub {
     asked: std::cell::RefCell<Vec<Value>>,
-    answer: Box<dyn Fn(&Value) -> Option<Value>>,
+    answer: Box<StubAnswer>,
 }
 
 impl Stub {
