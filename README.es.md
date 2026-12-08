@@ -16,7 +16,7 @@
 </p>
 
 Orchestra coloca tus terminales en una cuadrícula ajustable a la derecha y, a la izquierda, una barra lateral con tus cuentas de
-Claude / Codex / opencode, tus hosts SSH, tus shells locales y, en directo, lo que está haciendo cada agente de IA. Está hecho con
+Claude Code / Codex / Antigravity / opencode, tus hosts SSH, tus shells locales y, en directo, lo que está haciendo cada agente de IA. Está hecho con
 Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
 
 ![Ventana principal de Orchestra (datos de demostración)](docs/screenshots/overview.png)
@@ -26,7 +26,7 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
 
 ## Por qué Orchestra
 
-- **Varias suscripciones de IA, una sola ventana.** Ten todas las cuentas de Claude que tengas (y también de Codex u opencode), mira
+- **Varias suscripciones de IA, una sola ventana.** Ten todas las cuentas de Claude que tengas (y también de Codex, Antigravity u opencode), mira
   cuánta cuota queda en cada ventana de 5 horas / 7 días y abre un terminal con la cuenta correcta con un clic.
 - **Agentes que puedes vigilar.** La barra lateral muestra cada agente en marcha (estado, herramienta actual, tamaño de contexto,
   cuenta atrás de la caché del prompt, tareas, subagentes, tokens). Haz clic en un subagente para seguir su transcripción en directo.
@@ -34,12 +34,13 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
   bandeja y tus sesiones siguen funcionando.
 - **SSH sin fricción.** Usa el `ssh.exe` del sistema, así que tus claves, ssh-agent, `~/.ssh/config` y `ProxyJump` funcionan tal
   cual, y añade una bóveda de contraseñas, reconexión automática y una insignia de latencia.
-- **Claro con la privacidad.** Sin telemetría; la única función de red aparte de SSH es opcional. Mira
+- **Claro con la privacidad.** Sin telemetría; aparte de SSH, Orchestra por sí mismo solo busca actualizaciones (se puede apagar) y, si los activas,
+  consulta tu uso a Anthropic o manda las consultas de Second Opinion a los asesores que elijas. Mira
   [Seguridad y privacidad](#seguridad-y-privacidad).
 
 ## Super Intelligence: tu agente lo discute con otros modelos
 
-> **Novedad de la próxima versión.** El addon Second Opinion ya no es una pregunta suelta: tu agente mantiene una
+> **Novedad de esta versión.** El addon Second Opinion ya no es una pregunta suelta: tu agente mantiene una
 > **conversación** con asesores de otras familias de modelos (Gemini, GPT, Claude, un modelo local) y un **panel de ellos
 > debate entre sí**, todo con las suscripciones que ya tienes.
 
@@ -73,10 +74,12 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
   ahora y cuántos archivos del cambio recibió de verdad un asesor a ciegas) y luego el esfuerzo que se mandó de verdad. Una
   consulta a ciegas sin nada que enseñar dice `NO DELTA SENT` y por qué (si el cambio ya está en un commit: pasa `base_ref` =
   el commit anterior).
-- **Menos de ti en lo que se manda.** Se quitan claves, tokens, contraseñas y correos, y la carpeta de usuario y las de las
-  cuentas de los agentes se escriben como `~` / `.claude-[account-1]`; los archivos nuevos sin seguimiento tienen tope y nunca
-  se mandan si el nombre parece de claves. Los asesores por CLI siguen recibiendo la ruta real de la carpeta, y el nombre de
-  usuario suelto, fuera de una ruta, no se filtra.
+- **Menos de ti en lo que se manda.** Un filtro de privacidad quita claves, tokens, contraseñas (los valores entre comillas
+  enteros, y los bloques PEM privados también dentro de un diff) y correos, y escribe la carpeta de usuario (se escriba como se
+  escriba) y los nombres de las carpetas de cuenta de los agentes como `~` / `.claude-[account-1]`. Los archivos nuevos sin
+  seguimiento tienen tope, y los que suelen guardar secretos no se mandan nunca: archivos `.env`, `auth.json`, el
+  `export_presets.cfg` de Godot, `.aws/`, `.ssh/`, archivos de claves y otros que enumera la guía. Los asesores por CLI siguen
+  recibiendo la ruta real de la carpeta, y el nombre de usuario suelto, fuera de una ruta, no se filtra.
 - **Hilos que se vuelven a encontrar.** La herramienta `threads` lista los hilos de la sesión (modelos y turnos, edad, carpeta,
   tema). Se guardan 14 días.
 - **Modo en segundo plano opcional.** Con **Ajustes → Addons → Second Opinion → Consultas en segundo plano**, los agentes que
@@ -92,8 +95,8 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
   rondas, archivos leídos, búsquedas, tokens en caché y coste.
 - **Sabe qué asesores funcionan.** Una comprobación mira, por proveedor y cuenta, si la CLI está instalada (y es reciente), si
   hay sesión iniciada, cuánta cuota o saldo queda, qué modelos ofrece de verdad la cuenta y qué puede hacer el asesor en la
-  carpeta. **Ajustes → Addons → Second Opinion** muestra una fila por proveedor con un punto de estado, el detalle y el arreglo;
-  la herramienta `providers` da lo mismo a los agentes. Un modelo roto se rechaza de entrada con el motivo (o, si lo permites,
+  carpeta. **Ajustes → Addons → Second Opinion** muestra una fila por proveedor con un punto de estado, el detalle y el arreglo,
+  y si el bloqueo de escritura de cada cuenta se comprobó con una prueba en vivo; la herramienta `providers` da lo mismo a los agentes. Un modelo roto se rechaza de entrada con el motivo (o, si lo permites,
   se sustituye por uno de otro proveedor) en vez de fallar a mitad de consulta.
 
 Pruebas reales, 2026-12-08 (tokens por turno: entrada nueva y, aparte, la parte leída de la caché del proveedor):
@@ -125,8 +128,9 @@ independientes, y pagan todo el contexto otra vez.
 ### Modo Super Intelligence: la consulta ocurre sin que la pidas
 
 Second Opinion solo sirve si el agente se acuerda de usarlo. El **modo Super Intelligence** hace que Orchestra lo compruebe, por
-terminal: pulsa **SI** en la cabecera de un terminal de Claude y elige un nivel (o pon uno por defecto para todos los terminales,
-o por cuenta, en **Ajustes → Addons → Second Opinion**).
+terminal: pulsa **SI** en la cabecera de un terminal de Claude Code (o de uno de Codex o Antigravity con sus hooks activados,
+experimental: ver más abajo) y elige un nivel (o pon uno por defecto para todos los terminales, o por cuenta, en
+**Ajustes → Addons → Second Opinion**).
 
 - **Cuándo salta.** Por defecto solo cuando un turno tiene **riesgo**: ha tocado una ruta sensible (`**/net/**`,
   `**/anticheat/**`, `**/vault/**`, `**/physics/**`, autenticación, migraciones, scripts de publicación; la lista la editas tú),
@@ -136,7 +140,8 @@ o por cuenta, en **Ajustes → Addons → Second Opinion**).
 - **Qué hace.** Hooks de Claude Code que Orchestra añade a las sesiones que lanza (con su propio archivo de `--settings`; los
   ajustes de tu cuenta no se tocan). Si un turno que ha saltado termina sin consulta, se devuelve al agente **una vez** con el
   motivo; lanzar agentes se rechaza **una vez** hasta que se haya consultado el plan. Nunca entra en bucle: a la segunda deja
-  terminar, y si algo falla el hook deja pasar.
+  terminar, y si algo falla el hook deja pasar. Los terminales de Codex y Antigravity llegan a las mismas comprobaciones con
+  sus propios hooks (más abajo).
 - **Qué cuenta.** Una consulta solo cuenta si un asesor
   **respondió** (un error, o un panel en el que no respondió nadie, no cuenta) y solo si llegó **después del último cambio de
   código** del turno: una edición, un comando de shell que escribe un archivo o un subagente que vuelve habiendo cambiado código.
@@ -197,25 +202,25 @@ mismos turnos escritos en un terminal de Orchestra aún no se han ejecutado (ver
 
 ### También nuevo en esta versión
 
-- **Recibos de subagentes y reglas de guarda.** Cuando un subagente vuelve, el agente padre recibe un recibo calculado por
-  código, no por un modelo: últimos comandos de test y de compilación con su código de salida, código editado después de la
-  última pasada correcta, escrituras fuera del árbol de trabajo, comandos que fallaron y no se repitieron, operaciones de git, y
-  si terminó solo o lo cortaron. **Ajustes → Reglas** guarda tus propias reglas `warn` / `block`, que se comprueban antes de que
-  un agente use una herramienta. Van en el mismo archivo `--settings` que los hooks de Super Intelligence, y una llamada que
-  una regla rechazó no cuenta como comando fallido.
-  Una pasada de tests solo cuenta como correcta si su salida enseña que se ejecutó algún test; el recibo avisa también de la
-  erosión de tests (tests borrados, saltados o debilitados por las ediciones del propio subagente) y, en el modo Super
-  Intelligence, de las ediciones de riesgo que ninguna Second Opinion revisó. Tus propios scripts cuentan como tests con
-  `testPatterns` en el archivo de reglas del proyecto.
+- **Recibos de subagentes.** Cuando un subagente de Claude Code vuelve, el agente padre recibe un recibo calculado por código,
+  no por un modelo: últimos comandos de test y de compilación con su código de salida, código editado después de la última
+  pasada correcta, escrituras fuera del árbol de trabajo, comandos que fallaron y no se repitieron, operaciones de git, y si
+  terminó solo o lo cortaron. Una pasada de tests solo cuenta como correcta si su salida enseña que se ejecutó algún test (los
+  resúmenes de los ejecutores de tests habituales se leen aunque una tubería oculte el código de salida); se avisa de la erosión
+  de tests y, en el modo Super Intelligence, de las ediciones de riesgo que ninguna Second Opinion revisó.
+- **Reglas de guarda.** **Ajustes → Reglas** guarda tus propias reglas `warn` / `block`, que se comprueban antes de que un agente
+  use una herramienta (Claude Code, y terminales de Codex y Antigravity con sus hooks activados). Los agentes pueden leer las
+  reglas pero no escribirlas: la protección propia de la carpeta de reglas y de `bin` solo rechaza escrituras, así que leer las
+  reglas desde una shell ya no se rechaza.
 - **Carga de la máquina, con GPU y VRAM.** La barra de estado muestra la VRAM (y, si quieres, el uso de la GPU); los agentes
   pueden llamar a `machine_status` y `wait_for_resources` antes de lanzar algo pesado, para que dos de ellos no llenen la RAM o
   la VRAM a la vez.
 - **Archivos y trabajos largos en hosts SSH, para los agentes.** `upload_file` / `download_file` por SFTP con SHA-256, y
   trabajos desacoplados (`job_start`, `job_status`, `job_tail`, `job_stop`) que sobreviven a un corte de conexión, con el mismo
   permiso por host y la misma auditoría que `run_command`.
-- **Buscar en sesiones pasadas.** Un índice local de texto completo de tus transcripciones de Claude Code, Codex y Antigravity,
-  desde lo alto de **Consumo** y, para los agentes, como `search_history` / `read_history`. Las claves, los tokens y los correos
-  se quitan antes de indexar.
+- **Buscar en sesiones anteriores.** Un índice local de texto completo de tus transcripciones de Claude Code, Codex y
+  Antigravity, desde lo alto de **Consumo** y, para los agentes, como `search_history` / `read_history`. Las claves, los tokens y
+  los correos se quitan antes de indexar; `ORCHESTRA_HISTORY_INDEX=off` apaga el índice.
 
 La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
 
@@ -259,7 +264,12 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
 - Cuentas de **Antigravity CLI (`agy`)**: una carpeta `~\.antigravity-<nombre>` cada una (la sesión es un fichero
   dentro), o tu sesión de siempre en `~/.gemini`; barras de cuota por grupo de modelos (5 h y semanal) con `agy usage`. Límites: las
   órdenes que lance el agente también ven la carpeta de la cuenta como su `USERPROFILE`, y
-  `%APPDATA%\antigravity\credential-user-scope` lo comparten todas las cuentas.
+  `%APPDATA%\antigravity\credential-user-scope` lo comparten todas las cuentas. Los paneles de Antigravity muestran su cuenta, su
+  modelo y el tamaño del contexto, y vuelven a abrir su conversación tras reiniciar (retomarla es *experimental*: sin verificar
+  en vivo).
+- **GitHub Copilot CLI y Qwen Code** como agentes *experimentales* (hechos a partir de su documentación, sin verificar en vivo):
+  una cuenta y paneles cuando su programa está en el `PATH`, nada más. Cada agente es una entrada de `src/lib/agentkinds.json`;
+  cómo añadir uno se explica en la [guía de usuario](docs/USER_GUIDE.md#adding-an-agent).
 - Elige o cambia la cuenta por terminal; al cambiar, se relanza la conversación del panel con la otra cuenta.
 - Las conversaciones de Claude **se retoman tras reiniciar** (`claude --resume <id>`).
 - **Opciones de arranque de Claude**: no preguntar la confianza de la carpeta, arrancar saltando permisos y limitar los
@@ -276,7 +286,7 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   *Necesitan atención* los enseña todos; aviso de Windows opcional cuando Orchestra no está delante. **Visor de subagentes**: un cajón de solo lectura que sigue en directo la transcripción de un subagente,
   con el **recibo** del subagente arriba (lo que de verdad ejecutó y cambió, contado por código).
 - **Reglas de guarda** (Ajustes → Reglas): tus propias reglas `warn` / `block`, que se comprueban antes de que un agente use una herramienta
-  (Claude Code; terminales de Codex y Antigravity con sus hooks activados).
+  (Claude Code; terminales de Codex y Antigravity con sus hooks activados). Los agentes pueden listarlas pero no cambiarlas.
 - **Hooks en terminales de Codex** (Ajustes → Addons; apagado por defecto, *experimental: sin verificar en vivo*): el modo y
   las reglas de guarda para Codex, mediante los hooks del propio Codex en la línea de comandos de arranque. Sin recibos para los subagentes de Codex.
 - **Hooks de Orchestra para Antigravity** (Ajustes → Addons; se instala por cuenta, *experimental: sin verificar en vivo*): el modo y
@@ -296,7 +306,7 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   se envía nada). Por periodo (hoy, 7 o 30 días), sesión, proyecto, modelo y subagente, en equivalentes de token de entrada o en
   USD estimados a precios de la API; un cajón por panel muestra la sesión actual. Las tarjetas de **consejos** señalan los mayores
   derroches (ficheros leídos enteros una y otra vez, cachés que caducan en las pausas, una base fija pesada…) con el ahorro como
-  «antes → después» y la suposición que hay detrás. **Buscar en sesiones pasadas** (texto completo, índice local; los agentes tienen `search_history`). **Copiar informe para tu IA** da un resumen en Markdown para pegar en un chat, y
+  «antes → después» y la suposición que hay detrás. **Buscar en sesiones anteriores** (texto completo, índice local; los agentes tienen `search_history`). **Copiar informe para tu IA** da un resumen en Markdown para pegar en un chat, y
   el servidor MCP ofrece el mismo informe como herramienta `usage_report`.
 
 **Barra de estado**
@@ -350,8 +360,8 @@ Notas:
   apagar) y avisa cuando hay una versión nueva. *Actualizar* descarga el instalador, comprueba su firma, lo instala y reinicia
   Orchestra; tus paneles y sesiones de Claude se restauran. El exe portátil solo ofrece abrir la página de descarga.
 - Para SSH necesitas el cliente OpenSSH (`ssh.exe`, una característica opcional de Windows que suele venir ya instalada). Para la
-  etiqueta de git necesitas `git` en el `PATH`. Para los agentes necesitas la CLI del propio agente (`claude`, `codex`, `opencode`)
-  en el `PATH`.
+  etiqueta de git necesitas `git` en el `PATH`. Para los agentes necesitas la CLI del propio agente (`claude`, `codex`, `opencode`,
+  `agy`) en el `PATH`; Second Opinion necesita además Node.js.
 - **Dónde están tus datos:** `%APPDATA%\dev.orchestra.app\` (`state.json`, `quota\`, `mcp\`, `bin\`). Define la variable de entorno
   `ORCHESTRA_DATA_DIR` con una carpeta para usar esa carpeta en su lugar (útil para uso portátil o para probar sin tocar tus datos).
   Los secretos viven en el Administrador de credenciales de Windows, con el nombre de servicio `dev.orchestra.app`.
@@ -359,8 +369,9 @@ Notas:
 ## Primeros pasos
 
 1. Abre Orchestra. Pulsa `Ctrl+Shift+T` (o haz clic en una casilla **Nuevo terminal** de la cuadrícula) para abrir tu primer shell.
-2. **Añade una cuenta** si usas un agente de IA: el `+` junto a **CUENTAS** en la barra lateral → elige Claude, Codex u opencode →
-   créala y luego inicia sesión en el terminal que se abre (`/login` en Claude, el botón *Iniciar sesión* en Codex y opencode).
+2. **Añade una cuenta** si usas un agente de IA: el `+` junto a **CUENTAS** en la barra lateral → elige Claude, Codex, opencode o
+   Antigravity → créala y luego inicia sesión en el terminal que se abre (`/login` en Claude, el botón *Iniciar sesión* en los
+   demás).
 3. **Añade un host SSH**: el `+` junto a **SSH**, o escribe `usuario@host:puerto` en el cuadro *Conectar* y pulsa Enter. Elige
    *Contraseña (guardada de forma segura)* en el diálogo del host si quieres usar la bóveda.
 4. Cambia el **diseño** con el botón de la cuadrícula arriba a la derecha (por ejemplo 2 × 2) y arrastra hosts, cuentas o paneles a
@@ -396,24 +407,33 @@ Funcionan aunque un terminal tenga el foco. Todavía no se pueden reasignar. La 
 
 Todo está en **Ajustes** (`Ctrl+,`) y se aplica al instante. Pestañas: **General** (cierre de ventana, color de acento, idioma, barra
 de estado), **Terminal** (fuente, cursor, historial, temas, etiqueta de git), **Agentes** (política de cuentas, intervalo de
-escaneo, notificaciones, retomar, captura de uso, consulta de uso, autocompactado), **Cuentas**, **Claves SSH** (política de claves
-de host, reconexión automática, insignia de latencia, gestor de claves), **MCP**, **Atajos** (solo lectura) y **Datos** (archivo de
-estado, importar / exportar ajustes, copia de seguridad completa, restablecer).
+escaneo, notificaciones, retomar, captura de uso, consulta de uso, autocompactado), **Cuentas**, **MCP de tus cuentas**, **Claves
+SSH** (política de claves de host, reconexión automática, insignia de latencia, gestor de claves), **Servidor MCP propio** (acceso
+por host, registro de auditoría), **Addons** (Second Opinion, valores por defecto de Super Intelligence, hooks de Codex y
+Antigravity), **Reglas** (reglas de guarda), **Atajos** (solo lectura) y **Datos** (archivo de estado, importar / exportar
+ajustes, copia de seguridad completa, restablecer).
 
 Haz copia con **Ajustes → Datos → Copia de seguridad completa → Exportar todo**. En la [Guía de usuario](docs/USER_GUIDE.md#backup-and-restore)
 se explica qué entra y qué no.
 
 ## Seguridad y privacidad
 
-Orchestra se ejecuta con los permisos de tu usuario y solo habla con `127.0.0.1` y con los hosts SSH que configures.
+Orchestra se ejecuta con los permisos de tu usuario. Habla con `127.0.0.1`, con los hosts SSH que configures, con la página de
+Releases de GitHub para buscar actualizaciones (Ajustes → General, se puede apagar) y, solo si los activas, con los servicios de
+abajo. Las CLI de agentes que arranca (por ejemplo `agy usage` para las barras de cuota de Antigravity, o un servidor MCP que
+pruebes) hablan con sus propios servicios.
 
-- **Sin telemetría.** La única excepción es la **consulta de uso**, que está **desactivada por defecto**, pide confirmación expresa y
-  hace una petición de solo lectura a `api.anthropic.com` por cada cuenta de Claude con sesión iniciada.
+- **Sin telemetría.** La **consulta de uso** está **desactivada por defecto**, pide confirmación expresa y hace una petición de
+  solo lectura a `api.anthropic.com` por cada cuenta de Claude con sesión iniciada.
+- **Second Opinion** (apagado por defecto) manda la consulta (pregunta, archivos y, según el modo, la transcripción de la sesión o
+  el cambio) a los asesores que hayas activado: a través de sus propias CLI, o a OpenRouter, OpenAI o un servidor local. Antes
+  pasa el filtro de privacidad descrito en [Super Intelligence](#super-intelligence-tu-agente-lo-discute-con-otros-modelos).
 - **El archivo de estado (`state.json`) no contiene secretos**: solo diseño, hosts, cuentas y ajustes.
 - **Las contraseñas y frases de paso SSH** van al Administrador de credenciales de Windows; ningún comando las devuelve a la interfaz.
-- **Las credenciales de Claude / Codex / opencode nunca se copian ni se modifican.** Por defecto Orchestra no lee los tokens OAuth de
+- **Las credenciales de Claude / Codex / opencode / Antigravity nunca se copian ni se modifican.** Por defecto Orchestra no lee los tokens OAuth de
   Claude; solo lo hace la consulta de uso opcional (dos campos de `.credentials.json`, que nunca se guardan ni se registran).
-- El **servidor MCP** escucha solo en `127.0.0.1`, protegido por un token secreto, y solo expone los hosts y terminales que permitas. Las herramientas que pueden cambiar algo (`run_command`, `upload_file`, `download_file`, `job_start`, `job_stop`) siguen la misma regla: los hosts `read` las rechazan, los `ask` necesitan tu aprobación cada vez y los `full` las ejecutan directamente (mira [docs/SECURITY.md](docs/SECURITY.md)).
+- El **servidor MCP** escucha solo en `127.0.0.1`, protegido por un token secreto, y solo expone los hosts y terminales que permitas. Las herramientas que pueden cambiar algo (`run_command`, `upload_file`, `download_file`, `job_start`, `job_stop`) siguen la misma regla: los hosts `read` las rechazan, los `ask` necesitan tu aprobación cada vez y los `full` las ejecutan directamente (mira [docs/SECURITY.md](docs/SECURITY.md)). En este PC esas herramientas de archivos nunca tocan AppData,
+  los datos de Orchestra, `.ssh` ni las carpetas de cuenta de ningún agente (`.claude*`, `.codex*`, `.antigravity*`, `.opencode*` y las demás).
 - Las copias de seguridad y los hosts exportados **no contienen secretos**; una copia importada se trata como dato no fiable y se
   valida.
 
@@ -457,9 +477,10 @@ pueden tenerlo a la vez. Los detalles para contribuir están en [docs/CONTRIBUTI
 ```
 src/                  App Svelte 5 (components/) y lógica TypeScript pura (lib/, probada con node --test)
 src/lib/locales/      Diccionarios de la interfaz: en/ (base) y es/
-src-tauri/src/        Backend en Rust: PTY, ayudantes SSH, bóveda, agentes, cuotas, servidor MCP, git, métricas
+src-tauri/src/        Backend en Rust: PTY, ayudantes SSH, bóveda, agentes, cuotas, servidor MCP, git, métricas, hooks
 src-tauri/tests/      Pruebas de integración de Rust (ayudante askpass)
-scripts/              Comprobador de i18n y sus pruebas
+addons/               Addon Second Opinion (servidor MCP en Node.js), empaquetado en src-tauri/addons/
+scripts/              Herramientas de publicación, i18n y empaquetado del addon, pruebas de extremo a extremo, y sus tests
 docs/                 Arquitectura, seguridad, i18n, guía de usuario, contribución, capturas, notas internas
 .github/              Flujo de CI, plantillas de issues y de pull requests
 ```
@@ -474,14 +495,24 @@ pruebas de Rust) se ejecuta en cada subida. Qué cambió en cada versión, y có
 
 - **Pruebas automáticas**: modelo de la cuadrícula, ajustes, políticas de cuentas, formato del uso, auto-compact, temas, copia de
   seguridad e i18n (TypeScript); PTY, lector de `~/.ssh/config`, cuenta de tokens, protocolo MCP y sus comprobaciones de seguridad,
-  askpass, claves de host, SFTP, reenvío de puertos y consulta de uso (Rust). Las pruebas de seguridad se comprobaron plantando fallos.
+  askpass, claves de host, SFTP, reenvío de puertos y consulta de uso (Rust); recibos, reglas de guarda, los hooks y la barrera
+  de escritura de Super Intelligence (Rust) y el addon Second Opinion (`node --test scripts/*.test.mjs`). Las pruebas de
+  seguridad se comprobaron plantando fallos.
 - **Pendiente de confirmar**: el arreglo del ratón en Windows 10 de la 0.4.8 ([#1](https://github.com/Jonirulah/Orchestra/issues/1))
   se comprobó en Windows 11 forzando el anfitrión de consola incluido, no en un equipo con Windows 10. El autor no usa Windows 10:
   se agradecen los informes desde ahí.
+- **Experimental, sin verificar en vivo**: los hooks de los terminales de Codex y Antigravity (modo Super Intelligence y reglas
+  de guarda), retomar los paneles de Antigravity, el lector de sesiones anteriores de Codex, Second Opinion con un Codex real y
+  los agentes Copilot CLI y Qwen Code. Están hechos a partir de documentación, código fuente o una sesión grabada; se agradecen
+  los informes.
+- **Límites del modo Super Intelligence**: la barrera de escritura alrededor de las carpetas de Orchestra frena la escritura
+  obvia, no todos los rodeos (no es un sandbox); la comprobación del árbol de trabajo necesita un repositorio git y no sabe quién
+  cambió un archivo. Detalles en la [guía de usuario](docs/USER_GUIDE.md#super-intelligence-mode).
 - **Solo Windows.** No hay versión para macOS ni Linux. Los binarios no están firmados, así que SmartScreen puede avisar al abrirlos.
 - **No incluido**: escribir en terminales por MCP (el servidor MCP lista hosts y terminales, lee terminales, ejecuta órdenes,
   mueve archivos y lanza trabajos), fragmentos y difusión, barras de uso de Codex / opencode. Los paneles SSH no muestran la rama de git; las
-  métricas remotas son solo para Linux; las sesiones de Codex / opencode solo se detectan por el nombre del proceso (sin tokens ni datos de sesión).
+  métricas remotas son solo para Linux; las sesiones de Codex / opencode solo se detectan por el nombre del proceso (sin tokens ni datos de sesión); no hay recibos de subagentes para
+  Codex ni Antigravity.
 
 ## Contribuir
 
