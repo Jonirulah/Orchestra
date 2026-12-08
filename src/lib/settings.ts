@@ -84,6 +84,8 @@ export interface Settings {
   // --- Agents ---
   /** How the account is chosen when creating a Claude terminal with "automatic". */
   accountPolicy: AccountPolicy;
+  /** When a Claude pane shows its usage-limit notice, continue its conversation on another account (autorotate.ts). Off by default. */
+  autoRotateOnLimit: boolean;
   /** Working folder of new agents (empty = user folder). */
   agentCwd: string;
   /** Environment variables for EVERY agent terminal (Claude, Codex, opencode, MCP sign-in); see agentenv.ts. */
@@ -248,6 +250,7 @@ export const DEFAULTS: Settings = {
   bell: 'flash',
   theme: 'orchestra',
   accountPolicy: 'manual',
+  autoRotateOnLimit: false,
   agentCwd: '',
   agentEnv: [],
   claudeTrustFolder: false,
@@ -363,7 +366,7 @@ export const LIMITS = {
 export const SECTION_KEYS = {
   general: ['closeToTray', 'confirmClose', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'autoUpdate'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
-  agents: ['accountPolicy', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
+  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
   sshkeys: [
     'sshHostKeyPolicy', 'sftpDownloadDir', 'sftpAskDownload', 'portsDetect', 'portsAutoOpen',
@@ -447,6 +450,7 @@ export function clampSettings(raw: unknown): Settings {
     // A custom theme may come from another machine: the id is accepted and, if it doesn't exist here, themes.resolveTheme falls back to Orchestra Dark.
     theme: isCustomThemeId(r.theme) ? r.theme : oneOf(r.theme, THEME_IDS as readonly string[], D.theme),
     accountPolicy: oneOf(r.accountPolicy, POLICY_IDS, D.accountPolicy),
+    autoRotateOnLimit: bool(r.autoRotateOnLimit, D.autoRotateOnLimit),
     agentCwd: typeof r.agentCwd === 'string' ? r.agentCwd.slice(0, 500) : D.agentCwd,
     agentEnv: cleanEnvRows(r.agentEnv),
     claudeTrustFolder: bool(r.claudeTrustFolder, D.claudeTrustFolder),

@@ -254,6 +254,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   and panes when their program is on the `PATH`, nothing more. Each agent is one entry in `src/lib/agentkinds.json`; adding one
   is described in the [user guide](docs/USER_GUIDE.md#adding-an-agent).
 - Pick or change the account per terminal; switching relaunches the pane's conversation with the other account.
+- Optional **account switch on usage limit**: when a Claude terminal shows its limit notice, its conversation continues on the
+  next free account (off by default).
 - Claude conversations **resume after a restart** (`claude --resume <id>`).
 - **Claude startup options**: skip the folder-trust prompt, start in bypass-permissions mode, and cap subagents (all optional).
 - **Second Opinion addon** (Settings → Addons, off by default): lets your agents ask models of another family (Gemini through
@@ -385,7 +387,7 @@ These work even while a terminal has the focus. They cannot be rebound yet. The 
 ## Configuration
 
 Everything is in **Settings** (`Ctrl+,`) and applies live. Tabs: **General** (closing behavior, accent color, language, status bar),
-**Terminal** (font, cursor, scrollback, themes, git chip), **Agents** (account policy, scan interval, notifications, resume,
+**Terminal** (font, cursor, scrollback, themes, git chip), **Agents** (account policy, switch on usage limit, scan interval, notifications, resume,
 usage capture, usage query, auto-compact), **Accounts**, **MCP in your accounts**, **SSH keys** (host-key policy, auto-reconnect,
 latency badge, key manager), **Built-in MCP server** (per-host access, audit log), **Addons** (Second Opinion, Super Intelligence
 defaults, Codex and Antigravity hooks), **Rules** (guard rules), **Shortcuts** (read-only) and **Data** (state file, settings
@@ -499,4 +501,5 @@ Issues and pull requests are welcome. Read [docs/CONTRIBUTING.md](docs/CONTRIBUT
 Orchestra includes the Windows console host (`conpty.dll` and `OpenConsole.exe`) from Microsoft's
 [Windows Terminal](https://github.com/microsoft/terminal), under the MIT license
 ([notice](src-tauri/vendor/conpty/LICENSE)). It is used on Windows 10, where the system one does not pass mouse clicks
-to terminal apps; set `ORCHESTRA_CONPTY=bundled` or `ORCHESTRA_CONPTY=system` to force either one.
+to terminal apps; set `ORCHESTRA_CONPTY=bundled` or `ORCHESTRA_CONPTY=system` to force either one. Code ported from other
+projects is listed with its notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

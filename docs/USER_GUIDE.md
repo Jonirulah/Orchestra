@@ -390,6 +390,35 @@ and "Night jobs" (a spare account first, the paid ones as reserve, *In order*). 
 - Tags travel in the full backup with *Accounts*. **Merge** adds the new members to a tag with the same name (keeping its policy)
   and adds the other tags; **Replace** brings the file's tags.
 
+### Switch account on usage limit
+
+Settings → Agents → *Switch account on usage limit* (off by default). When a Claude terminal shows Claude Code's usage-limit
+notice (*You've hit your limit · resets 3pm*, *5-hour limit reached*, *Claude usage limit reached*…) after you send a prompt, the
+terminal continues the same conversation on another account with `claude --resume`, the same as switching by hand. The account
+that hit the limit counts as limited until the time the notice gives (when it gives none: the end of the 7-day window for a
+weekly notice if the usage bars know it, otherwise 5 h).
+
+- **Which account:** the *Account selection policy* above (with *Manual*, the next account in the list), among the signed-in Claude
+  accounts, skipping the one that hit the limit, the ones whose usage bars say they are exhausted and the ones that showed the notice
+  earlier. So it never goes back and forth between two exhausted accounts.
+- **All exhausted:** it does not switch; the notice says which account frees up first and when.
+- **When it does not switch:** the terminal has no conversation yet, or no other free account has a copy of it (an account
+  without it is skipped and the next one is tried) (accounts added
+  by Orchestra link the shared `projects` folder, so this is rare; an account folder made by hand without that link never
+  qualifies). A notice says why.
+- **What you see:** a notice (also a Windows notification when Orchestra is not in front and *Warn when an account nears its 5 h
+  limit* is on) saying what happened; when it switches, also a line in the terminal saying from which account to which and
+  why. The prompt that hit the limit is not sent again: type it (or *continue*) yourself.
+- **Safe by design:** only a notice that appears below the line where you pressed Enter in that terminal counts (what is
+  already on screen, the replayed conversation after `--resume` included, never does), and only until that prompt's turn is
+  over; an Enter before the terminal's Claude has settled after starting does not count. At most one switch per prompt and
+  none within 30 s of the last one. It only acts while Claude is idle (never mid-turn), and waits while you have unsent text in
+  the prompt, because the relaunch would lose it (a notice says so; after 10 minutes it gives up). Codex, opencode and
+  Antigravity terminals are never switched.
+- **Limits:** it reads the terminal as Claude Code draws it inline; with Claude Code's full-screen renderer (alternate screen) it
+  does not act, nor when the screen is cleared after the prompt. Prompts that Orchestra types itself (auto-compact) do not arm it. Several terminals on the same account that hit
+  the limit together each move on, in turn, with the same policy (so usually to the same next account).
+
 ## Machine load for agents
 
 Agents often start heavy jobs at the same time (a Godot render, a model in ComfyUI, two `cargo build`) and run out of RAM or VRAM.

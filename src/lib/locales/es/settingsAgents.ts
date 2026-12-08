@@ -26,6 +26,8 @@ export default {
   'settings.agents.tags.error.duplicate': 'Ya hay una etiqueta con ese nombre.',
   'settings.agents.tags.error.tooMany': 'Demasiadas etiquetas ({n} como máximo).',
   'settings.agents.tags.error.missing': 'Esa etiqueta ya no existe.',
+  'settings.agents.autoRotateLabel': 'Cambiar de cuenta al llegar al límite',
+  'settings.agents.autoRotateHint': 'Cuando un terminal de Claude muestra su aviso de límite de uso después de que envíes un prompt, su conversación sigue en otra cuenta con la sesión iniciada (elegida con la política de arriba; «Manual» toma la siguiente en orden), con claude --resume. Se salta las cuentas agotadas o que llegaron antes a su límite, y no cambia cuando todas están en su límite. El siguiente prompt lo sigues enviando tú. Desactivado por defecto.',
   'settings.agents.cwdLabel': 'Carpeta de trabajo predeterminada',
   'settings.agents.cwdHint': 'Dónde empiezan los agentes nuevos. Vacío significa tu carpeta de usuario.',
   'settings.agents.codeModeLabel': 'Modo código experimental de Claude Code',

@@ -271,6 +271,8 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   una cuenta y paneles cuando su programa está en el `PATH`, nada más. Cada agente es una entrada de `src/lib/agentkinds.json`;
   cómo añadir uno se explica en la [guía de usuario](docs/USER_GUIDE.md#adding-an-agent).
 - Elige o cambia la cuenta por terminal; al cambiar, se relanza la conversación del panel con la otra cuenta.
+- **Cambio de cuenta al llegar al límite** (opcional): cuando un terminal de Claude muestra su aviso de límite, su conversación
+  sigue en la siguiente cuenta libre (desactivado por defecto).
 - Las conversaciones de Claude **se retoman tras reiniciar** (`claude --resume <id>`).
 - **Opciones de arranque de Claude**: no preguntar la confianza de la carpeta, arrancar saltando permisos y limitar los
   subagentes (todo opcional).
@@ -407,7 +409,7 @@ Funcionan aunque un terminal tenga el foco. Todavía no se pueden reasignar. La 
 ## Configuración
 
 Todo está en **Ajustes** (`Ctrl+,`) y se aplica al instante. Pestañas: **General** (cierre de ventana, color de acento, idioma, barra
-de estado), **Terminal** (fuente, cursor, historial, temas, etiqueta de git), **Agentes** (política de cuentas, intervalo de
+de estado), **Terminal** (fuente, cursor, historial, temas, etiqueta de git), **Agentes** (política de cuentas, cambio al llegar al límite, intervalo de
 escaneo, notificaciones, retomar, captura de uso, consulta de uso, autocompactado), **Cuentas**, **MCP de tus cuentas**, **Claves
 SSH** (política de claves de host, reconexión automática, insignia de latencia, gestor de claves), **Servidor MCP propio** (acceso
 por host, registro de auditoría), **Addons** (Second Opinion, valores por defecto de Super Intelligence, hooks de Codex y
@@ -527,4 +529,5 @@ van en [CHANGELOG.md](CHANGELOG.md).
 Orchestra incluye el anfitrión de consola de Windows (`conpty.dll` y `OpenConsole.exe`) de
 [Windows Terminal](https://github.com/microsoft/terminal), de Microsoft, con licencia MIT
 ([aviso](src-tauri/vendor/conpty/LICENSE)). Se usa en Windows 10, donde el del sistema no pasa los clics del ratón a las
-apps de terminal; con `ORCHESTRA_CONPTY=bundled` u `ORCHESTRA_CONPTY=system` se fuerza uno u otro.
+apps de terminal; con `ORCHESTRA_CONPTY=bundled` u `ORCHESTRA_CONPTY=system` se fuerza uno u otro. El código portado de
+otros proyectos está, con sus avisos, en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

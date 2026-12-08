@@ -14,6 +14,16 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   three tags). Without a tag nothing changes: the global account selection policy applies as before. Tags hold Claude accounts
   only (the only ones with quota). They travel in the full backup with the accounts section (merge adds new members to a tag
   with the same name; replace brings the file's tags).
+- **Switch account on usage limit** (Settings → Agents, off by default). When a Claude terminal shows Claude Code's usage-limit
+  notice after you send a prompt, its conversation continues on another signed-in account with `claude --resume`. The account is
+  chosen with the account selection policy (*Manual* takes the next one), skipping the one that hit the limit, the ones the usage
+  bars show exhausted and the ones that showed the notice earlier (until the reset time it gave; without one, the end of the
+  7-day window for a weekly notice when known, otherwise 5 h), so it does not bounce between exhausted accounts. With every
+  account exhausted it does not switch and says which one frees up first. A toast (and a Windows notification when Orchestra
+  is not in front and quota warnings are on) and a line in the terminal say from which account to which and why. Only a notice
+  that appears below the line where a prompt was sent counts (never scrollback or the conversation `--resume` draws again), at
+  most one switch per prompt, only while Claude is idle, and it waits while the prompt has unsent text. Notice patterns and reset-time parsing ported from Agentrium (MIT, see
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ## [0.6.0] - 2026-12-08
 
