@@ -7,6 +7,7 @@ export default {
   'store.toast.accountCreated': 'Cuenta «{name}» creada: inicia sesión con /login en el terminal que se abre',
   'store.toast.noAccountLoggedIn': 'Ninguna cuenta tiene la sesión iniciada: añade una o ejecuta /login',
   'store.toast.accountPicked': 'Claude · {name} — {reason}',
+  'store.toast.tagNoAccount': 'Ninguna cuenta de Claude de la etiqueta «{tag}» tiene la sesión iniciada',
   'store.toast.accountRemoved': 'Cuenta «{name}» quitada de Orchestra (no se ha tocado su carpeta)',
   'store.toast.scanFailed': 'Error al analizar: {error}',
   'store.toast.foundAccountsOne': 'Se ha encontrado {n} cuenta nueva',

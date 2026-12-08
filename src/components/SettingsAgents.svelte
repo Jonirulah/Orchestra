@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '../lib/store.svelte.ts';
   import { POLICIES } from '../lib/policy.ts';
+  import SettingsTags from './SettingsTags.svelte';
   import { LIMITS } from '../lib/settings.ts';
   import { t, tk } from '../lib/i18n.ts';
   import { kindOf } from '../lib/agentkinds.ts';
@@ -71,6 +72,8 @@
     {/each}
   </div>
 </div>
+
+<SettingsTags />
 
 <div class="s-row">
   <div class="lbl"><b>{t('settings.agents.cwdLabel')}</b><small>{t('settings.agents.cwdHint')}</small></div>

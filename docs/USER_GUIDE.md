@@ -371,6 +371,25 @@ prompt with unsent text; *Why it is not compacting now* shows the last decision 
 
 ![Settings → Agents, auto-compact](screenshots/settings-autocompact.png)
 
+### Account tags
+
+A **tag** is a group of Claude accounts with its own **queue** and **policy**, for example "Work" (two paid accounts, most free)
+and "Night jobs" (a spare account first, the paid ones as reserve, *In order*). Create them in Settings → Agents → *Account tags*.
+
+- **Members and queue**: add accounts with the chips under each tag; an account can be in several tags. The arrows move an
+  account up or down that tag's queue (each tag keeps its own order); the cross takes it out of the tag.
+- **Policy** of the tag: *Most free* (default; the account that has used the least quota, and one without quota data yet counts as
+  0 % so a new member gets used), *In order* (always the first free account of the queue: the ones below are a reserve),
+  *Round-robin* (the next one in the queue after the last one opened through the tag) or *Soonest reset*. Ties go round the queue.
+  Exhausted and signed-out accounts are skipped; if all are exhausted, the one that frees up first is used (when its limiting
+  window renews).
+- **Open with a tag**: the sidebar shows one row per tag under **Claude · auto**; an empty cell shows a chip per tag when there are
+  three or fewer. **Claude · auto** itself keeps using the global *Account selection policy*, and opening with a tag does not move
+  the global round-robin.
+- Tags hold Claude accounts only: other agents have no quota to choose by. Removing an account takes it out of every tag.
+- Tags travel in the full backup with *Accounts*. **Merge** adds the new members to a tag with the same name (keeping its policy)
+  and adds the other tags; **Replace** brings the file's tags.
+
 ## Machine load for agents
 
 Agents often start heavy jobs at the same time (a Godot render, a model in ComfyUI, two `cargo build`) and run out of RAM or VRAM.
@@ -931,8 +950,8 @@ color and the language (English / Español / System default).
 
 Settings → Data → **Full backup**.
 
-- **Export everything → Save to file…** (or **Copy**): one JSON file with your **settings, SSH hosts, accounts, themes and
-  workspaces** (layout and panes).
+- **Export everything → Save to file…** (or **Copy**): one JSON file with your **settings, SSH hosts, accounts (with their
+  tags), themes and workspaces** (layout and panes).
 - **Not included**: saved passwords and key passphrases (they stay in Windows Credential Manager), your Claude / Codex / opencode
   logins and tokens, the usage-query switch, and the live state of open panes. On the new computer you enter the passwords again and
   sign in to each agent again.

@@ -409,6 +409,10 @@ parsed and checked: size <= 5 MB, `app` and `format` (a newer format is refused)
 or contain spaces are rejected (they would be read by `ssh` as options), host/account/workspace ids are restricted to simple characters,
 and `ORCHESTRA_ASKPASS_KEY` is never taken from a file (it would let a file point a pane at another host's saved secret; panes of a vault
 host get their spec rebuilt from the host at load time anyway). Settings go through `clampSettings`; `usageQuery` is never imported.
+Account tags are capped (30 tags, 100 members, 40-character names without control or bidi characters; more tags reject the file), keep
+only members that are Claude accounts of the same file, and on merge every member is mapped through the imported accounts (an id that
+is not one of the file's accounts is dropped, so a file cannot point a tag at an unrelated local account). The local "last used" mark
+of a tag is neither exported nor imported.
 The summary shows a warning while *Workspaces* is ticked (and when hosts carry a remote command or jump host): only import backups you
 made yourself. *Replace* needs the usual second click.
 

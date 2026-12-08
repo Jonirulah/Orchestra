@@ -123,13 +123,16 @@
     const skipped = report.hostsSkipped + report.accountsSkipped + report.themesSkipped + report.workspacesSkipped + report.savedSkipped;
     const vars = { hosts: report.hostsAdded, accounts: report.accountsAdded, themes: report.themesAdded, workspaces: report.workspacesAdded, panes: report.panesAdded, saved: report.savedAdded, skipped };
     const head = t(mode === 'merge' ? 'settings.data.backup.doneMerge' : 'settings.data.backup.doneReplace', vars);
-    bMsg = { ok: true, text: report.settings ? `${head} ${t('settings.data.backup.doneSettings')}` : head };
+    const withTags = report.tagsAdded + report.tagsMerged > 0 ? `${head} ${t('settings.data.backup.doneTags', { added: report.tagsAdded, merged: report.tagsMerged })}` : head;
+    bMsg = { ok: true, text: report.settings ? `${withTags} ${t('settings.data.backup.doneSettings')}` : withTags };
     discardBackup();
   }
   const sectionRows = $derived(parsed ? ([
     { id: 'settings', label: t('settings.data.backup.secSettings'), n: parsed.summary.hasSettings ? 1 : 0 },
     { id: 'hosts', label: t('settings.data.backup.secHosts', { n: parsed.summary.hosts }), n: parsed.summary.hosts },
-    { id: 'accounts', label: t('settings.data.backup.secAccounts', { n: parsed.summary.accounts }), n: parsed.summary.accounts },
+    { id: 'accounts', label: parsed.summary.tags
+      ? t('settings.data.backup.secAccountsTags', { n: parsed.summary.accounts, tags: parsed.summary.tags })
+      : t('settings.data.backup.secAccounts', { n: parsed.summary.accounts }), n: parsed.summary.accounts },
     { id: 'themes', label: t('settings.data.backup.secThemes', { n: parsed.summary.themes }), n: parsed.summary.themes },
     { id: 'workspaces', label: t('settings.data.backup.secWorkspaces', { n: parsed.summary.workspaces, panes: parsed.summary.panes, saved: parsed.summary.saved }), n: parsed.summary.workspaces + parsed.summary.saved },
   ] as { id: BackupSection; label: string; n: number }[]) : []);

@@ -76,6 +76,13 @@ End-to-end check (no quota used, isolated instance, Claude replaced by a stub): 
 `src/lib/policy.ts` picks an account when a terminal is created (manual / round-robin / soonest reset / most free). It skips
 logged-out and exhausted accounts and falls back to round-robin when no quota data exists.
 
+`src/lib/acctags.ts` holds the account tags: groups of Claude accounts, each with its own queue (ordered account ids) and policy
+(most free / in order / round-robin / soonest reset). `chooseForTag(tag, candidates, now, { exclude, after })` is pure: it only picks
+signed-in Claude members of the tag, skips exhausted ones, and breaks ties by the queue starting after the last account used;
+`exclude` lets a rotation on a limit stay inside the tag without going back to the exhausted account. Tags are top-level data in
+`state.json` (`accountTags`, next to `ignoredDirs`), validated with `normalizeTags` and pruned to existing Claude accounts with
+`pruneTags`; they travel in the backup with the accounts section, members remapped through the account id map.
+
 ## Accounts by provider
 
 `Account.provider` is `'claude' | 'codex' | 'opencode'` (`model.ts`). A state saved before this field existed has accounts without it;

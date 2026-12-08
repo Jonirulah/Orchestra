@@ -8,6 +8,12 @@ export default {
   'policy.resetSoonestHint': 'Gasta primero la cuota que se renueva antes',
   'policy.mostFreeLabel': 'Más libre',
   'policy.mostFreeHint': 'La que ha gastado menos cuota',
+  // Tag policies (Settings → Agents → Account tags): the queue breaks ties
+  'policy.inOrderLabel': 'Por orden',
+  'policy.inOrderHint': 'Siempre la primera libre de la cola; las de abajo son de reserva',
+  'policy.tagMostFreeHint': 'La que ha gastado menos cuota; a igualdad, la siguiente de la cola',
+  'policy.tagRoundRobinHint': 'La siguiente de la cola tras la última usada, dando la vuelta',
+  'policy.tagResetSoonestHint': 'Gasta primero la cuota que se renueva antes; a igualdad, la siguiente de la cola',
   // Why an account was picked automatically (shown in a toast)
   'policy.reason.allExhausted': 'todas agotadas; «{name}» es la primera en liberarse',
   'policy.reason.allExhaustedIn': 'todas agotadas; «{name}» es la primera en liberarse (en {time})',
@@ -15,6 +21,7 @@ export default {
   'policy.reason.mostFree': 'la más libre ({pct} % usado)',
   'policy.reason.roundRobin': 'por turnos',
   'policy.reason.roundRobinNoData': 'por turnos (aún sin datos de cuota)',
+  'policy.reason.inOrder': 'la primera libre de la cola',
   // Usage windows
   'policy.durationNow': 'ahora',
   'policy.window.reset': 'reinicio',

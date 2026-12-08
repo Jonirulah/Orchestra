@@ -7,6 +7,7 @@ export default {
   'store.toast.accountCreated': 'Account «{name}» created: sign in with /login in the terminal that opens',
   'store.toast.noAccountLoggedIn': 'No account is logged in: add one or run /login',
   'store.toast.accountPicked': 'Claude · {name} — {reason}',
+  'store.toast.tagNoAccount': 'No signed-in Claude account in tag «{tag}»',
   'store.toast.accountRemoved': 'Account «{name}» removed from Orchestra (its folder was not touched)',
   'store.toast.scanFailed': 'Scan failed: {error}',
   'store.toast.foundAccountsOne': 'Found {n} new account',

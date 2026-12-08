@@ -17,6 +17,8 @@ import { claudeAccountName, displayName, hostKeyBlockedMsg } from './model.ts';
 import { agentKind, defaultDirOf, kindOf } from './agentkinds.ts'; // kinds: per-agent facts come from the descriptors
 import { fmtDuration, nextAlert, pickAccount } from './policy.ts';
 import type { AccountPolicy, AlertState, Quota } from './policy.ts';
+import * as TG from './acctags.ts';
+import type { AccountTag, TagError, TagPolicy } from './acctags.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
 import { liveKeys } from './solive.ts';
 import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, agyAccountsToAdd, checkable, shouldRefresh, toProviderEntry } from './providers.ts';
@@ -207,6 +209,8 @@ class AppState {
   settingsTab = $state<string>('general');
   /** Account folders the user removed from the list: not re-added when scanning. */
   ignoredDirs = $state<string[]>([]);
+  /** Account tags (acctags.ts): groups of Claude accounts with their own queue and policy. Data, not a setting. */
+  accountTags = $state<AccountTag[]>([]);
   /** Color themes imported by the user. Kept apart from `settings` so "copy settings" doesn't carry them. */
   customThemes = $state<ThemeDef[]>([]);
   /** Claude markdown colors for the current theme (they change with the theme). */
@@ -249,6 +253,7 @@ class AppState {
         this.accounts = normalizeAccounts(st.accounts);
         this.settings = clampSettings(st.settings);
         this.ignoredDirs = Array.isArray(st.ignoredDirs) ? st.ignoredDirs.filter((d: unknown) => typeof d === 'string') : [];
+        this.accountTags = TG.normalizeTags(st.accountTags); // older states: no key = no tags
         this.consumptionDismissed = dismissedFromState(st);
         this.customThemes = sanitizeCustomThemes(st.customThemes);
       }
@@ -268,6 +273,7 @@ class AppState {
     for (const d of be.demoProviderAccounts()) { // browser demo only
       if (!this.accounts.some((a) => a.dir === d.dir)) this.accounts.push({ id: uid('acc'), name: d.name, dir: d.dir, isDefault: false, provider: d.provider, color: d.color });
     }
+    this.accountTags = TG.pruneTags(this.accountTags, this.accounts); // after every account is in: members that no longer exist go
     await this.prepareUsage();
     await this.prepareSi();
     await this.prepareAgyHooks(); // agents-x (agy-x)
@@ -840,7 +846,7 @@ class AppState {
   persistNow(): void {
     const data = $state.snapshot({
       version: 1, workspaces: this.workspaces, activeId: this.activeId,
-      hosts: this.hosts, accounts: this.accounts, settings: this.settings, ignoredDirs: this.ignoredDirs,
+      hosts: this.hosts, accounts: this.accounts, settings: this.settings, ignoredDirs: this.ignoredDirs, accountTags: this.accountTags,
       customThemes: this.customThemes, savedWorkspaces: this.savedWorkspaces, consumptionDismissed: this.consumptionDismissed,
     });
     // A "Sign in" pane must not repeat the login when restored.
@@ -1281,12 +1287,22 @@ class AppState {
     this.agyTimer = window.setInterval(tick, 60_000);
   }
 
-  /** Opens Claude with the account dictated by the chosen policy. */
-  openAuto(target?: { col: number; row: number }): void {
+  /** Opens Claude with the account dictated by the chosen policy, or by a tag's queue and policy when `tagId` is given. */
+  openAuto(target?: { col: number; row: number }, tagId?: string): void {
     const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: this.quota[acc.id] }));
-    const pick = pickAccount(this.settings.accountPolicy, cands, this.settings.lastAccountId, Date.now() / 1000);
-    if (!pick) { this.toast(t('store.toast.noAccountLoggedIn')); return; }
-    this.settings.lastAccountId = pick.acc.id;
+    const now = Date.now() / 1000;
+    let pick;
+    if (tagId) {
+      const tag = this.accountTags.find((x) => x.id === tagId);
+      if (!tag) return;
+      pick = TG.chooseForTag($state.snapshot(tag) as AccountTag, cands, now);
+      if (!pick) { this.toast(t('store.toast.tagNoAccount', { tag: tag.name })); return; }
+      this.setTags(TG.markUsed(this.tagsCopy(), tag.id, pick.acc.id)); // the tag's own pointer; the global one stays as it was
+    } else {
+      pick = pickAccount(this.settings.accountPolicy, cands, this.settings.lastAccountId, now);
+      if (!pick) { this.toast(t('store.toast.noAccountLoggedIn')); return; }
+      this.settings.lastAccountId = pick.acc.id;
+    }
     this.toast(t('store.toast.accountPicked', { name: displayName(pick.acc.name), reason: pick.reason }));
     this.open({ kind: 'claude', accountId: pick.acc.id }, target);
   }
@@ -1300,6 +1316,32 @@ class AppState {
   }
 
   setPolicy(p: AccountPolicy): void { this.settings.accountPolicy = p; this.persist(); }
+
+  // ---------- account tags (the logic is pure: see acctags.ts) ----------
+
+  private tagsCopy(): AccountTag[] { return $state.snapshot(this.accountTags) as AccountTag[]; }
+  private setTags(tags: AccountTag[]): void { this.accountTags = tags; this.persist(); }
+
+  /** Creates a tag; returns its id, or why it wasn't created. */
+  addTag(name: string): { id: string } | { error: TagError } {
+    const r = TG.addTag(this.tagsCopy(), name);
+    if (!r.ok) return { error: r.error };
+    this.setTags(r.tags);
+    return { id: r.id };
+  }
+  renameTag(id: string, name: string): TagError | null {
+    const r = TG.renameTag(this.tagsCopy(), id, name);
+    if (!r.ok) return r.error;
+    this.setTags(r.tags);
+    return null;
+  }
+  removeTag(id: string): void { this.setTags(TG.removeTag(this.tagsCopy(), id)); }
+  setTagPolicy(id: string, p: TagPolicy): void { this.setTags(TG.setTagPolicy(this.tagsCopy(), id, p)); }
+  /** Only Claude accounts can be members (`pruneTags` drops anything else). */
+  setTagMember(id: string, accountId: string, on: boolean): void {
+    this.setTags(TG.pruneTags(TG.setMember(this.tagsCopy(), id, accountId, on), this.accounts));
+  }
+  shiftTagMember(id: string, accountId: string, delta: -1 | 1): void { this.setTags(TG.shiftMember(this.tagsCopy(), id, accountId, delta)); }
 
   renameAccount(id: string, name: string): void {
     const a = this.accountById(id);
@@ -1337,6 +1379,7 @@ class AppState {
     const scanned = kind.account.manager === 'claude' || !!kind.account.ownDirMarker;
     if (scanned && !this.ignoredDirs.includes(acc.dir)) this.ignoredDirs.push(acc.dir);
     if (this.settings.lastAccountId === id) this.settings.lastAccountId = undefined;
+    this.accountTags = TG.pruneTags(this.tagsCopy(), this.accounts);
     this.persist();
     this.toast(t('store.toast.accountRemoved', { name: displayName(acc.name) }));
   }
@@ -1993,6 +2036,7 @@ class AppState {
     return $state.snapshot({
       settings: this.settings, hosts: this.hosts, accounts: this.accounts, customThemes: this.customThemes,
       workspaces: this.workspaces, activeId: this.activeId, ignoredDirs: this.ignoredDirs, savedWorkspaces: this.savedWorkspaces,
+      accountTags: this.accountTags,
     }) as BackupState;
   }
 
@@ -2006,6 +2050,7 @@ class AppState {
     this.hosts = next.hosts;
     this.accounts = next.accounts;
     this.ignoredDirs = next.ignoredDirs;
+    this.accountTags = TG.pruneTags(TG.normalizeTags(next.accountTags ?? this.tagsCopy()), next.accounts);
     this.workspaces = next.workspaces;
     if (next.savedWorkspaces) this.savedWorkspaces = SW.normalizeSaved(next.savedWorkspaces);
     this.activeId = next.workspaces.some((w) => w.id === next.activeId) ? next.activeId : next.workspaces[0].id;
