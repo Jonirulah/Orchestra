@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod agent_kinds; // kinds: one descriptor per agent kind (src/lib/agentkinds.json)
 mod agents;
 mod claude_theme_choice;
 mod claude_trust;
