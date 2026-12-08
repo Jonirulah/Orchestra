@@ -379,9 +379,11 @@ fn all_words_first_then_any_word() {
     let idx = corpus(&d);
     let h = idx.search(&q("deploy staging")).unwrap().hits;
     assert_eq!(h.len(), 1);
-    // «deploy godotq»: no entry has both → falls back to entries with either word.
+    assert!(!h[0].partial);
+    // «deploy godotq»: no entry has both → falls back to entries with either word, marked partial.
     let h = idx.search(&q("deploy godotq")).unwrap().hits;
     assert_eq!(h.len(), 2, "{h:#?}");
+    assert!(h.iter().all(|x| x.partial));
     assert!(idx.search(&q("\"godotq BD_GODOT_FIJO\"")).unwrap().hits.is_empty(), "a quoted phrase must match in order");
     assert_eq!(idx.search(&q("rena*")).unwrap().hits.len(), 1, "prefix");
 }
@@ -656,12 +658,18 @@ fn sources_find_all_three_providers_and_label_without_folder_names() {
     assert!(srcs[2].sub);
 
     // Labels: Orchestra's names when known, otherwise neutral; never the folder name.
-    let state = json!({"accounts": [{"dir": work.to_string_lossy(), "name": "Work", "provider": "claude"}]}).to_string();
+    let state = json!({"accounts": [{"dir": work.to_string_lossy(), "name": "Job", "provider": "claude"}]}).to_string();
     let labels = sources::labels(&accs, Some(&state));
     assert_eq!(labels[&accs[0].key()], "Claude · default");
-    assert_eq!(labels[&accs[1].key()], "Claude · Work");
+    assert_eq!(labels[&accs[1].key()], "Claude · Job");
     assert_eq!(labels[&accs[3].key()], "Antigravity · 1");
     assert!(labels.values().all(|l| !l.contains("two") && !l.contains(".claude")));
+    // A name that only repeats the folder (what Orchestra gives detected accounts) is not used as a label.
+    let agy_dir = accs[3].dir.to_string_lossy().into_owned();
+    for name in ["two", "antigravity-two", ".antigravity-two", "TWO"] {
+        let st2 = json!({"accounts": [{"dir": agy_dir, "name": name, "provider": "antigravity"}]}).to_string();
+        assert_eq!(sources::labels(&accs, Some(&st2))[&accs[3].key()], "Antigravity · 1", "name {name}");
+    }
 
     // Full pass: the session-owner line moves s1 to the account with that accountUuid.
     let d = tmp("pass");
@@ -669,7 +677,7 @@ fn sources_find_all_three_providers_and_label_without_folder_names() {
     let st = idx.pass(&home, None, Some(&state));
     assert_eq!(st.files_read, 5);
     let h = idx.search(&q("PackedByteArray")).unwrap().hits;
-    assert_eq!(h[0].account, "Claude · Work", "{h:#?}");
+    assert_eq!(h[0].account, "Claude · Job", "{h:#?}");
     assert_eq!(h[0].title.as_deref(), Some("Fix the Godot export"));
     let h = idx.search(&q("carpeta padre")).unwrap().hits;
     assert_eq!(h[0].provider, "antigravity");

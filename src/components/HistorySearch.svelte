@@ -82,6 +82,7 @@
       {:else}
         {t('history.notReady')}
       {/if}
+      {#if status?.error}<span class="bad">· {status.error}</span>{/if}
     </span>
   </div>
   <div class="row">

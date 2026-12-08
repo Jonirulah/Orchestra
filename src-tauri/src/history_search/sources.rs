@@ -322,13 +322,26 @@ fn percent_decode(s: &str) -> String {
 
 /// Labels of the accounts: «Claude · <name>» with the name the user gave the account in Orchestra (state.json);
 /// otherwise «Claude · default» / «Claude · 2»… Never the folder name.
+/// A name that only repeats the account folder (`.claude-work` → "work", what Orchestra puts on detected accounts) is not a
+/// label: showing it would show the folder name. Such accounts get the numbered fallback.
+fn folder_like(name: &str, dir: &str) -> bool {
+    let n = name.to_lowercase();
+    let n = n.trim_start_matches('.');
+    Path::new(dir).components().any(|c| {
+        let c = c.as_os_str().to_string_lossy().to_lowercase();
+        let c = c.trim_start_matches('.');
+        let bare = ["claude-", "antigravity-", "codex-", "gemini-", "opencode-"].iter().find_map(|p| c.strip_prefix(p)).unwrap_or(c);
+        !bare.is_empty() && (n == c || n == bare)
+    })
+}
+
 pub fn labels(accounts: &[Account], state_json: Option<&str>) -> HashMap<String, String> {
     let mut named: HashMap<String, String> = HashMap::new();
     if let Some(v) = state_json.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()) {
         for a in v.get("accounts").and_then(|a| a.as_array()).into_iter().flatten() {
             let (Some(dir), Some(name)) = (a.get("dir").and_then(|d| d.as_str()), a.get("name").and_then(|n| n.as_str())) else { continue };
             let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
-            if !name.trim().is_empty() {
+            if !name.trim().is_empty() && !folder_like(name.trim(), dir) {
                 named.insert(norm_dir(Path::new(dir)), name.trim().to_string());
             }
         }

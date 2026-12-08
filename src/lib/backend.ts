@@ -1240,7 +1240,7 @@ export interface HistoryStatus {
 }
 export interface HistoryHit {
   session: string; seq: number; date: string | null; account: string; provider: string; project: string | null; title: string | null;
-  role: 'user' | 'assistant' | 'tool'; tool: string | null; subagent: boolean; snippet: string; before: string | null; after: string | null; score: number;
+  role: 'user' | 'assistant' | 'tool'; tool: string | null; subagent: boolean; snippet: string; before: string | null; after: string | null; score: number; partial?: boolean;
 }
 export interface HistoryEntry { seq: number; date: string | null; role: 'user' | 'assistant' | 'tool'; text: string; tool?: string; result?: boolean }
 export interface HistoryRead { session: string; account: string; provider: string; project: string | null; title: string | null; subagent: boolean; entries: HistoryEntry[] }
