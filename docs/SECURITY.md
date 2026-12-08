@@ -335,7 +335,9 @@ file contents); they are shown only in the local window and are not logged or se
 - **Scrubbed before indexing.** Every indexed text goes through `history_search/scrub.rs`: key-looking words (`sk-…`, `ghp_…`,
   `AKIA…`, JWTs, long letter+digit blocks), values of secret-named settings (`API_KEY=…`, `"token": "…"`, `--password …`,
   `Bearer …`), URLs with a password or a secret query parameter, private key blocks and e-mail addresses. The home folder in
-  project paths is shown as `~`. Account labels are the names given in Orchestra, never folder names.
+  project paths and in every text returned is shown as `~`, and account folders (`.claude-<x>`, `.antigravity-<x>`) as
+  `[<account label>]`. Account labels are the names given in Orchestra, never folder names. The index is capped (1 GB by
+  default, checked after every file) and indexing pauses below 5 GB free on its drive.
 - **Agents are untrusted callers.** Arguments are validated (types, lengths, no control characters, unknown keys rejected); the
   query is turned into quoted FTS5 terms, so FTS syntax and SQL cannot be injected; filters are bound parameters. `read_history`
   takes only a session id returned by a search (`claude:<id>`, `codex:<id>`, `antigravity:<id>`), never a path, and reads from

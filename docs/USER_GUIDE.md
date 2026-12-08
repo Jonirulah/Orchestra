@@ -274,9 +274,12 @@ Codex and Antigravity, every account Orchestra detects. Click a result to read t
 - **What is indexed**: your messages, the agents' replies, tool calls (name and a short input) and tool results (first 1,500
   characters), with date, account, project folder and whether it was a subagent. Injected text that repeats in every session
   (system reminders, CLAUDE.md, environment blocks) and thinking are left out.
-- **Where**: a local SQLite index in `history/index.sqlite` in Orchestra's data folder (at most 2 GB; the oldest sessions are
-  dropped first). It is built in the background a few seconds after start and then updated every few minutes, reading only files
-  that changed. Keys, tokens and e-mail addresses are removed **before** indexing; nothing is sent anywhere.
+- **Where**: a local SQLite index in `history/index.sqlite` in Orchestra's data folder, about 30 MB per GB of transcripts and at
+  most 1 GB (the oldest sessions are dropped first; `ORCHESTRA_HISTORY_CAP_MB` changes the cap and `ORCHESTRA_HISTORY_MAX_DAYS`
+  indexes only recent sessions). Indexing pauses while that drive has less than 5 GB free. It is built in the background a few
+  seconds after start and then updated every few minutes, reading only files that changed. Keys, tokens and e-mail addresses are
+  removed **before** indexing, and results show `~` for your home folder and the account name for account folders; nothing is
+  sent anywhere.
 - **Query syntax**: plain words (all must appear; if nothing matches, any of them), `"an exact phrase"`, `word*` for prefixes and
   `OR` between alternatives. Accents and case are ignored, so `programacion` finds *programación*.
 - **Agents** get the same search from Orchestra's MCP server: `search_history` (with filters by account, project, dates and who
