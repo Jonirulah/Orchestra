@@ -5,6 +5,31 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+Second Opinion becomes a conversation: follow-ups, panel debates and threads ("Super Intelligence" in the README).
+
+### Added
+
+- **Second Opinion follow-ups**: every consult returns a thread id; `follow_up: "<id>"` answers the advisor in the same
+  conversation and sends only the new question, files, images or folder. Antigravity models resume their own conversation on the
+  same account (no rotation: if that account is out of quota the agent is told to start a new consult); Claude and Codex advisors
+  get the earlier turns again as text; HTTP models get the whole message history.
+- **Panel debate**: `ask_panel` creates one thread for all its models; `follow_up` resumes all of them (or the `models` named) in
+  parallel, and `cross: true` gives each the others' latest answers. `rounds` (0-3) runs that many debate rounds on its own and
+  returns every round.
+- **`threads` tool**: lists this session's threads (models × turns, age, folder, topic), or all with `all: true`. Threads are kept
+  14 days in `addons/second-opinion/threads` in the data folder.
+- Advisors are told the consult is a conversation (change your mind only on evidence and say so), to end with
+  "What I need from the agent:" when they need data, and to suggest "Ask <model>:" when another family should check a point.
+- **Consults in the background** (Settings → Addons → Second Opinion, off by default): the tools accept MCP tasks, so agents that
+  support them keep working while a consult runs. Cancelling a consult (plain call or task) stops the model's process tree, and a
+  cancelled or completely failed turn is not recorded in the thread.
+- The live consult drawer labels a follow-up with its turn and thread, and "consulting with" names the models of the thread.
+
+### Security
+
+- Second Opinion rejects a project folder that **contains** one of its protected folders (for example a parent of Orchestra's data
+  folder, where the keys and threads live), not only one inside them.
+
 ## [0.5.2] - 2026-12-07
 
 Second Opinion: see who an agent is consulting and watch the consult live; the addon can be switched off.

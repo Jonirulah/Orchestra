@@ -37,6 +37,45 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
 - **Claro con la privacidad.** Sin telemetría; la única función de red aparte de SSH es opcional. Mira
   [Seguridad y privacidad](#seguridad-y-privacidad).
 
+## Super Intelligence: tu agente lo discute con otros modelos
+
+> **Novedad de la próxima versión.** El addon Second Opinion ya no es una pregunta suelta: tu agente mantiene una
+> **conversación** con asesores de otras familias de modelos (Gemini, GPT, Claude, un modelo local) y un **panel de ellos
+> debate entre sí**, todo con las suscripciones que ya tienes.
+
+- **Responde.** Cada consulta devuelve un id de hilo. Con `follow_up` el agente contesta al asesor en la misma conversación:
+  rebate una afirmación con pruebas del código, le manda los datos que pidió (cada asesor acaba con
+  *"What I need from the agent:"*) o le abre una carpeta del proyecto que ahora puede leer. A los asesores se les pide que
+  cambien de opinión solo ante pruebas, y que lo digan cuando lo hagan.
+- **Un panel que discute.** `ask_panel` pone todos sus modelos en un solo hilo. `follow_up` con `cross: true` le da a cada uno la
+  última respuesta de los demás: tiene que decir en qué no está de acuerdo, qué se les pasó y si cambia su veredicto.
+  `rounds: 1-3` hace esas rondas de debate solo y devuelve todas. Un asesor también puede sugerir `Ask <model>:` para que otra
+  familia revise un punto concreto.
+- **Hilos que se vuelven a encontrar.** La herramienta `threads` lista los hilos de la sesión (modelos y turnos, edad, carpeta,
+  tema). Se guardan 14 días.
+- **Modo en segundo plano opcional.** Con **Ajustes → Addons → Second Opinion → Consultas en segundo plano**, los agentes que
+  admiten tareas MCP siguen trabajando mientras dura la consulta y reciben la respuesta después; cancelar una consulta para el
+  proceso del modelo.
+
+Pruebas reales (Gemini 4 Argon y Neon por Antigravity, 2026-12-08):
+
+| Qué | Primera llamada | Seguimiento |
+|---|---|---|
+| Neon recuerda una palabra clave del primer turno | 9,4 s · 10,1k tokens de entrada | 4,3 s · 12,6k tokens de entrada, la dijo |
+| Neon revisa código y luego responde a un seguimiento | 262 s · 38,7k tokens de entrada (leyó los archivos) | 56 s · 102,8k tokens de entrada, 0 archivos leídos |
+| Panel Argon + Neon, luego `cross` | 16 s / 23 s · 2,6k / 2,3k de entrada | 25 s / 29 s · 6,4k / 6,4k de entrada |
+
+En un debate sobre lockstep frente a sincronización con servidor autoritativo para un juego cooperativo, `cross` hizo que cada
+modelo atacara la respuesta del otro: Argon señaló que la instantánea entera por tick de Neon (1,6-2,4 KB) supera el MTU de UDP
+de ~1200 bytes y se fragmenta, los dos vieron que al otro se le había pasado la compensación de latencia y Neon, ante las
+pruebas, retiró una sospecha que había planteado.
+
+**El coste, sin maquillar:** un seguimiento vuelve a enviar toda la conversación (agy y los modelos HTTP no tienen caché para
+eso; a los asesores Claude y Codex les llegan los turnos anteriores como texto), así que **los tokens de entrada crecen en cada
+turno** (Argon en un debate: 11,1k → 23,5k). A cambio ganas tiempo: el asesor no vuelve a leer el proyecto ni a rehacer su
+razonamiento, y un seguimiento suele ser mucho más rápido que una consulta nueva. Para un tema nuevo, mejor una consulta nueva
+que un seguimiento.
+
 ## Funciones
 
 **Terminales y diseños**
@@ -85,7 +124,8 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
 - **Addon Second Opinion** (Ajustes → Addons, apagado por defecto): tus agentes piden opinión a modelos de otra familia (Gemini
   con Antigravity, GPT con Codex, Claude, OpenRouter o un servidor local) con la conversación, archivos, una carpeta del proyecto
   en solo lectura e imágenes como contexto. Eliges en qué cuentas de agente está, qué cuentas usa (cambia de cuenta si una se
-  queda sin cuota) y qué modelos ofrece. Necesita Node.js. La tarjeta explica qué se envía y a dónde.
+  queda sin cuota) y qué modelos ofrece. Las consultas son conversaciones: seguimientos, debates del panel e hilos (ver
+  [Super Intelligence](#super-intelligence-tu-agente-lo-discute-con-otros-modelos)). Necesita Node.js. La tarjeta explica qué se envía y a dónde.
 - **Barras de uso** (ventanas de 5 horas y 7 días, tiempo hasta el reinicio) tomadas de la línea de estado de Claude Code, y una
   consulta a Anthropic **opcional** que funciona incluso sin ningún terminal abierto.
 - **Árbol de agentes activos** con estado, tareas, subagentes y tokens por sesión (hilo principal y subagentes por separado); clic

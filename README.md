@@ -36,6 +36,42 @@ xterm.js: an executable of about 15 MB, no Electron.
   vault for passwords, auto-reconnect and a latency badge.
 - **Honest about privacy.** No telemetry; the only network feature beyond SSH is opt-in. See [Security and privacy](#security-and-privacy).
 
+## Super Intelligence: your agent talks it over with other models
+
+> **New in the next release.** The Second Opinion addon is no longer a one-shot question: your agent keeps a **conversation**
+> with advisors from other model families (Gemini, GPT, Claude, a local model), and a **panel of them debates itself**, all on
+> the subscriptions you already have.
+
+- **It talks back.** Every consult returns a thread id. With `follow_up` the agent answers the advisor in the same conversation:
+  it rebuts a claim with evidence from the code, sends the data the advisor asked for (each advisor ends with
+  *"What I need from the agent:"*), or shares a project folder it can now read. Advisors are told to change their mind only on
+  evidence, and to say so when they do.
+- **A panel that argues.** `ask_panel` puts all its models in one thread. `follow_up` with `cross: true` gives each one the
+  others' latest answers: it must say where it disagrees, what they missed and whether its verdict changes. `rounds: 1-3` runs
+  those debate rounds on its own and returns every round. An advisor can also suggest `Ask <model>:` to have another
+  family check a concrete point.
+- **Threads you can find again.** The `threads` tool lists this session's threads (models and turns, age, folder, topic). They
+  are kept 14 days.
+- **Optional background mode.** With **Settings → Addons → Second Opinion → Consults in the background**, agents that support MCP
+  tasks keep working while a consult runs and get the answer later; cancelling a consult stops the model's process.
+
+Real runs (Gemini 4 Argon and Neon through Antigravity, 2026-12-08):
+
+| What | First call | Follow-up |
+|---|---|---|
+| Neon remembers a code word from the first turn | 9.4 s · 10.1k input tokens | 4.3 s · 12.6k input tokens, answered it |
+| Neon reviews code, then answers a follow-up about it | 262 s · 38.7k input tokens (read the files) | 56 s · 102.8k input tokens, read 0 files |
+| Panel Argon + Neon, then `cross` | 16 s / 23 s · 2.6k / 2.3k input | 25 s / 29 s · 6.4k / 6.4k input |
+
+In a debate on lockstep against server-authoritative sync for a co-op game, `cross` made each model attack the other's answer:
+Argon pointed out that Neon's whole-state snapshot per tick (1.6-2.4 KB) is over the ~1200-byte UDP MTU and fragments, both
+noticed the other had missed lag compensation, and Neon, shown the evidence, withdrew a suspicion it had raised.
+
+**The honest cost:** a follow-up re-sends the whole conversation (agy and HTTP models have no cache for it; Claude and Codex
+advisors get the earlier turns again as text), so **input tokens grow every turn** (Argon in a debate: 11.1k → 23.5k). What you
+get back is time: the advisor does not re-read the project or rebuild its reasoning, so a follow-up is usually much faster than a
+new consult. For a new topic, start a fresh consult instead of following up.
+
 ## Features
 
 **Terminals and layouts**
@@ -81,7 +117,9 @@ xterm.js: an executable of about 15 MB, no Electron.
 - **Second Opinion addon** (Settings → Addons, off by default): lets your agents ask models of another family (Gemini through
   Antigravity, GPT through Codex, Claude, OpenRouter or a local server) for an opinion with the session transcript, files, a
   read-only project folder and images as context. Pick the agent accounts where it is available, which accounts it uses (it
-  rotates when one runs out of quota) and which models it offers. Needs Node.js. The card explains what is sent where.
+  rotates when one runs out of quota) and which models it offers. Consults are conversations: follow-ups, panel debates and
+  threads (see [Super Intelligence](#super-intelligence-your-agent-talks-it-over-with-other-models)). Needs Node.js. The card
+  explains what is sent where.
 - **Usage bars** (5-hour and 7-day windows, time to reset) captured from Claude Code's status line, and an optional, **opt-in**
   query to Anthropic that works even with no terminal open.
 - **Active-agents tree** with status, tasks, subagents and tokens per session (main thread and subagents separately); click to

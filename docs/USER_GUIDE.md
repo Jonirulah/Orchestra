@@ -226,7 +226,7 @@ and opencode. Each cell says whether the server is there, on or off, and, once t
 
 ## Addons: Second Opinion
 
-**Settings → Addons → Second Opinion** gives your agents two MCP tools, `ask` (one model) and `ask_panel` (several in parallel),
+**Settings → Addons → Second Opinion** gives your agents the MCP tools `ask` (one model), `ask_panel` (several in parallel) and `threads`,
 to get the opinion of a model from another family on what they are doing. It is a small Node.js server (`node <script>`, so
 Node.js must be on PATH) that Orchestra registers at user level in the agent accounts you tick; it keeps working when Orchestra is
 closed. It is **off** until you tick an account and confirm.
@@ -245,6 +245,39 @@ closed. It is **off** until you tick an account and confirm.
   the server is registered, because the server needs it when Orchestra is closed.
 - **Session context**: from Claude Code and Codex the server reads the current session transcript; from Antigravity and opencode
   there is no transcript, so the agent has to put the context in the question or pass files.
+
+### Conversations: follow-ups, debates and threads
+
+A consult is the start of a conversation. Every answer ends with a line like
+`[thread neon-4f2a9c: pass follow_up: "neon-4f2a9c" ...]`; the agent uses that id to answer back.
+
+- **`follow_up: "<id>"`** (on `ask` or `ask_panel`): sends only the new question, plus any new `files`, `images` or `folder`; the
+  advisor already has everything before. Use it to rebut a claim with evidence, to send the data the advisor asked for under
+  *"What I need from the agent:"*, or to open a project folder it could not read before (the folder checks run again on every turn).
+  On a panel thread, `ask` needs `model` to say which member to follow up; `ask_panel` follows up all of them, or the `models` you
+  name, in parallel.
+- **`cross: true`** (panel threads): each model also gets the latest answer of the others and must say where it disagrees, what
+  they missed and whether its verdict changes.
+- **`rounds: 1-3`** (`ask_panel`, also with `follow_up`): runs that many `cross` rounds one after another and returns the first
+  answers and every round (`=== DEBATE ROUND k/N ===`). Each round takes about as long as a consult, so keep it for important
+  decisions. It stops early if a round fails or the call is cancelled.
+- **`threads`**: lists this session's threads (id, models × turns, age, folder, topic); `all: true` lists every thread.
+- Advisors may end with `Ask <model>:` when another family should check a concrete point; the agent decides whether to do it.
+
+**How each provider continues**: Antigravity models resume their own conversation, on the same account (it does not rotate: if
+that account is out of quota or no longer enabled, the agent is told to start a new consult). Claude and Codex advisors get the
+earlier turns again as text (no session is saved in your accounts). HTTP models (OpenRouter, local server) get the whole message
+history.
+
+**Cost and when to start fresh**: a follow-up re-sends the whole conversation, so input tokens grow every turn (Argon in a debate
+went from 11.1k to 23.5k). It is usually much faster than a new consult because the advisor does not read the project again
+(a code review took 262 s; its follow-up 56 s). Start a new consult instead of following up when the topic changes, when the
+thread is long and the earlier turns no longer matter, or when the advisor's account has run out of quota. Threads are kept 14
+days (`addons/second-opinion/threads` in the data folder); a turn that was cancelled or failed for every model is not recorded.
+
+**Consults in the background** (off by default): when ticked, `ask` and `ask_panel` accept MCP tasks, so an agent that supports
+them gets the call back at once and the answer when it is ready; agents that do not support tasks wait as always. It applies to
+agent sessions started after saving. Cancelling a consult, in either mode, stops the model's process.
 
 **Privacy**: when an agent uses it, the session transcript (system reminders, emails and keys stripped) and the question are
 sent to Google (Antigravity), OpenAI (Codex), OpenRouter or your local server, depending on the model. Models with tools may also
