@@ -671,7 +671,11 @@ everything about it says *experimental (not verified live)* until the check at t
   may not know `--no-daemon` or hooks given with `-c`), the terminal shows Codex's own error and you turn the setting off or
   update Codex. **Check** tells you which.
 - **How the hooks get there**: on the terminal's own command line, at every launch: `codex --no-daemon -c hooks.<Event>=[…]`
-  for `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`, each one running Orchestra's own executable. **Orchestra writes
+  for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` and `PreModelRequest`, each one running Orchestra's own
+  executable. `PreToolUse` runs for every tool call (a guard rule may name no tool); `PostToolUse` only for the shell,
+  `apply_patch`, `spawn_agent` and MCP tools, the ones whose result the mode reads, so a reading tool such as `update_plan`
+  starts one program and not two. `PreModelRequest` runs once per request to the model, so that the tool calls of one answer
+  are taken as made together, as in Claude Code. **Orchestra writes
   nothing in `~/.codex` or in an account's folder.** A Codex config folder of Orchestra's own was not used because it would hide
   your settings, sign-in and trust decisions; `-c` values are a layer of their own, which Codex adds to the hooks you already
   have. `--no-daemon` is there because a session that runs in Codex's shared background server does not have the terminal's
@@ -687,10 +691,16 @@ everything about it says *experimental (not verified live)* until the check at t
   with the reason (the second time it always passes); launching agents is refused once until the plan has been consulted.
   Codex's tools are read as the ones your rules already name: its shell tool as `Bash`, `apply_patch` as an `Edit` or `Write`
   of each file in the patch, `spawn_agent` as `Agent`, and MCP tools by their own name (`mcp__second-opinion__ask` is a consult).
+  Each shell call and each file change is also put to the mode's own checks, whether the terminal is in the mode or not: a call
+  that would change Orchestra's own files (the mode's folder, its programs, the guard rules) is refused with code `SI-P1`.
+  When a guard rule and the mode answer the same call, a refusal wins and both notes reach the agent.
 - **What they cannot do**, shown as **unvalidated** and never as held: a turn that Codex or another hook of yours continues
-  anyway. Also: what Codex subagents change is not counted in the turn and gets **no receipts**; *the same test failed twice*
-  never fires (Codex gives a hook no exit code); a shell command passed as a list of words is always treated as work; and an
-  install or data folder with `%`, `^`, `$`, a backtick or quotes in its path gets no hooks at all (the card says so).
+  anyway. Also: a Codex subagent that came back is counted as a change of the turn whatever it did (Codex says nothing of
+  what it changed), and it gets **no receipts**; *the same test failed twice* is read from the command's output (Codex gives a
+  hook no exit code), the way receipts read a run whose exit code is hidden, so a test runner that prints no failure is not
+  seen; a shell command passed as a list of words is always treated as work; and an install or data folder that cannot be
+  written into a hook command (characters such as `%` or quotes, and no short name to use instead) gets no hooks at all: the
+  card and the SI menu say so with a code (`cx-path-chars`, `cx-path-form`).
   As everywhere else, any failure lets the agent continue.
 - **Check** (button on the card) says the first thing that is missing: Codex CLI not found, a Codex older than the release the
   hooks were written for, Codex's `hooks` feature turned off, hooks that Codex has not run yet (not accepted in *Hooks need
