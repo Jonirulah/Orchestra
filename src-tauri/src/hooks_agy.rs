@@ -417,6 +417,11 @@ impl Cx<'_> {
                 }
             }
         }
+        // The advisor's question: the core keeps the work tree as it is now (what the advisor could see) under the
+        // journal's id of the call. It says nothing back.
+        if deny.is_none() && self.journaling() && si_mode::consult_of(&mapped.tool, &mapped.input).is_some() {
+            let _ = (self.cores.si)(&input, &self.si_dir);
+        }
         if self.journaling() {
             // Written before the core is asked, as Claude Code writes the assistant message before its hooks run:
             // the core finds the call it is asked about. Calls of one model answer share the message id.

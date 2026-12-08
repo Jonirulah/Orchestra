@@ -660,9 +660,9 @@ verified live)*.
   call slower than 2 s: no snapshot, and the transcript decides as before (changes made by a script, a program, a shell command it
   does not recognise as a write, or an MCP tool are then neither risk signals nor do they make a consult stale). Consults from
   before this version, or whose call the hook did not see, are judged by the transcript. A subagent working in a separate
-  worktree is seen only through its receipt. Codex terminals pass the hook only the advisor's answer (PostToolUse):
-  the snapshot is taken then, so a change made while the advisor worked counts as seen. Antigravity terminals do not pass the
-  advisor's call to the hook yet: there the work tree feeds the risk signals but consults are judged by the transcript. The indicator in the pane header still reads
+  worktree is seen only through its receipt. Codex and Antigravity terminals pass the advisor's call through their adapters
+  (experimental, not verified live); if only the answer arrives, the snapshot is taken then and a change made while the
+  advisor worked counts as seen. The indicator in the pane header still reads
   the transcript only. It holds a turn once: the second time it lets it go and the turn is recorded as unvalidated.
 - **Orchestra's own files**: in a terminal with the mode's hooks (Claude Code; Codex and Antigravity through their adapters), a call that writes into `si`, `bin` or `guard` of Orchestra's
   data folder is refused with code `SI-P1` (the detail goes to `si/hook.log`), also inside subagents and when the terminal's level

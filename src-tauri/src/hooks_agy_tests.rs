@@ -369,8 +369,8 @@ fn calls_of_one_model_answer_are_one_message() {
     r.tool("c1", "call_mcp_tool", so_ask(json!({})));
     r.call("PreInvocation", &pre_inv(1));
     assert_eq!(r.call("PreToolUse", &pre_tool("c2", "invoke_subagent", launch)), None);
-    // Only the launch was put to the core: the consult and the launch that ran left no line of their own.
-    assert_eq!(r.log(), ["UserPromptSubmit:context", "PreToolUse:allow"]);
+    // The consult's question (its work-tree snapshot) and the launch were put to the core; nothing else left a line.
+    assert_eq!(r.log(), ["UserPromptSubmit:context", "PreToolUse:allow", "PreToolUse:allow"]);
 }
 
 /// The "unvalidated" mark belongs to the conversation it was made in: a pane that moved on to another one shows none.
@@ -806,7 +806,8 @@ fn the_live_turn_replayed_gets_the_same_answers() {
     assert_eq!(events, 45);
     // What the hook answered live (the rest of the 45 calls: nothing on stdout), and its log.
     assert_eq!(said, ["PreInvocation:context", "PreToolUse:deny", "Stop:continue"]);
-    assert_eq!(r.log(), ["UserPromptSubmit:context", "PreToolUse:deny", "Stop:block", "Stop:allow"]);
+    // The two consults after the hold each leave the line of their work-tree snapshot.
+    assert_eq!(r.log(), ["UserPromptSubmit:context", "PreToolUse:deny", "Stop:block", "PreToolUse:allow", "PreToolUse:allow", "Stop:allow"]);
     let log = std::fs::read_to_string(r.data.join("si").join("hook.log")).unwrap();
     assert!(!log.contains("unvalidated") && !log.contains("unreadable"), "the consult counted and the journal was read: {log}");
     // What the indicator shows along the turn.
@@ -1187,5 +1188,28 @@ fn the_write_barrier_holds_in_antigravity_panes_at_every_level() {
         let read = format!("Get-Content '{}'", r.data.join("si").join("hook.log").to_string_lossy());
         assert_eq!(r.call("PreToolUse", &pre_tool("r1", "run_command", json!({ "CommandLine": read, "Cwd": REPO }))), None, "{tag}: reading is allowed");
         assert_eq!(r.call("PreToolUse", &pre_tool("w3", "write_to_file", write_args("C:\\work\\repo\\src\\main.rs", "fn main() {}"))), None, "{tag}: the project's own files are the agent's");
+    }
+}
+
+#[test]
+fn the_advisors_question_gets_the_work_tree_snapshot() {
+    // The mode keeps the work tree as it was when the advisor was asked (what it could see), under the journal's id
+    // of the call, so that a change made while the advisor worked counts as unseen.
+    for (tag, level, kept) in [("treesnap", Level::Consult, true), ("treesnap-off", Level::Off, false)] {
+        let r = Rig::new(tag, level);
+        let repo = r.data.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let out = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", r.data.join("empty.gitconfig"))
+            .output()
+            .expect("git must be installed for this test");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let mut ask = pre_tool("a1", "call_mcp_tool", so_ask(json!({})));
+        ask["cwd"] = json!(repo.to_string_lossy());
+        assert_eq!(r.call("PreToolUse", &ask), None, "{tag}: the question runs");
+        assert_eq!(crate::si_tree::load_consult(&r.data.join("si"), &r.pane, "a1").is_some(), kept, "{tag}: {:?}", r.log());
     }
 }

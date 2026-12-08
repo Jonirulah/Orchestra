@@ -1538,7 +1538,7 @@ fn writes_and_shell_calls_are_put_to_the_mode_core_too() {
         assert_eq!(go("PreToolUse", with(fixture("pre_bash"), json!({ "agent_id": "a1" }))), None);
         assert_eq!(
             si.asked(),
-            ["UserPromptSubmit", "PreToolUse Bash", "PreToolUse Edit", "PreToolUse Write", "PreToolUse Agent", "PostToolUse mcp__second-opinion__ask", "PreToolUse Bash"],
+            ["UserPromptSubmit", "PreToolUse Bash", "PreToolUse Edit", "PreToolUse Write", "PreToolUse Agent", "PreToolUse mcp__second-opinion__ask", "PostToolUse mcp__second-opinion__ask", "PreToolUse Bash"],
             "pane {pane:?} at {level:?}"
         );
         let asked = si.asked.borrow();
@@ -1547,8 +1547,10 @@ fn writes_and_shell_calls_are_put_to_the_mode_core_too() {
         assert_eq!(asked[1]["cwd"], CWD);
         assert_eq!(asked[1]["tool_use_id"], "call_bash_1");
         assert!(asked[2]["tool_input"]["file_path"].as_str().unwrap().starts_with(r"C:\work\repo\"), "{}", asked[2]);
-        assert_eq!(asked[5]["tool_response"], fixture("post_mcp")["tool_response"], "the consult's answer, in memory only");
-        assert_eq!(asked[6]["agent_id"], "a1");
+        assert_eq!(asked[5]["tool_use_id"], fixture("pre_mcp")["tool_use_id"], "the consult's question, with its id and cwd");
+        assert_eq!(asked[5]["cwd"], CWD);
+        assert_eq!(asked[6]["tool_response"], fixture("post_mcp")["tool_response"], "the consult's answer, in memory only");
+        assert_eq!(asked[7]["agent_id"], "a1");
         assert_eq!(asked[0]["prompt"], fixture("user_prompt_submit")["prompt"]);
         // The guard rules still see every call, as before.
         assert_eq!(guard.asked().iter().filter(|a| a.starts_with("PreToolUse")).count(), 8);
@@ -1651,4 +1653,34 @@ fn the_real_mode_core_refuses_writes_into_orchestras_own_folders() {
         assert_eq!(go(with(shell(r"type si\hook.log".into()), here.clone())), None, "a relative read (pane {pane:?})");
         assert_eq!(go(fixture("pre_bash")), None, "elsewhere (pane {pane:?})");
     }
+}
+
+/// A throwaway git repository (no commit) under `data`, isolated from the user's and the system's git config.
+fn git_repo(data: &Path) -> String {
+    let repo = data.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let out = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", data.join("empty.gitconfig"))
+        .output()
+        .expect("git must be installed for this test");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    repo.to_string_lossy().into_owned()
+}
+
+#[test]
+fn the_advisors_question_gets_the_work_tree_snapshot() {
+    // The mode keeps the work tree as it was when the advisor was asked (what it could see), not when it answered:
+    // a change made while the advisor worked was not seen by it.
+    let data = data_at("treesnap", Level::Consult);
+    let repo = git_repo(&data);
+    assert_eq!(call("PreToolUse", &with(fixture("pre_mcp"), json!({ "cwd": repo })), &data), None, "nothing is said to the model");
+    assert!(crate::si_tree::load_consult(&data.join("si"), PANE, "call_mcp_1").is_some(), "no snapshot at the question: {:?}", hook_log(&data));
+    // Out of the mode nothing is kept.
+    let data = data_at("treesnap-off", Level::Off);
+    let repo = git_repo(&data);
+    assert_eq!(call("PreToolUse", &with(fixture("pre_mcp"), json!({ "cwd": repo })), &data), None);
+    assert!(crate::si_tree::load_consult(&data.join("si"), PANE, "call_mcp_1").is_none());
 }

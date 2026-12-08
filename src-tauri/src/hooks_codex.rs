@@ -497,7 +497,10 @@ fn add_note(notes: &mut Vec<String>, h: &Value) {
 /// The Claude-shaped calls the mode's core is asked about on PreToolUse: writes, shell commands, work launches.
 /// Tools that only read are not (the core has nothing to refuse there).
 fn for_the_mode(m: &Mapped) -> bool {
-    matches!(m.tool.as_str(), "Bash" | "PowerShell" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") || si_mode::is_work_launch(&m.tool, &m.input)
+    matches!(m.tool.as_str(), "Bash" | "PowerShell" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit")
+        || si_mode::is_work_launch(&m.tool, &m.input)
+        // The advisor's question: the core keeps the work tree as it is now, what the advisor could see.
+        || si_mode::consult_of(&m.tool, &m.input).is_some()
 }
 
 /// A request id Codex made, as it may go into a file and a transcript line.
