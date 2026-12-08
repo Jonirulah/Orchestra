@@ -685,14 +685,24 @@ verified live)*.
   (experimental, not verified live); if only the answer arrives, the snapshot is taken then and a change made while the
   advisor worked counts as seen. The indicator in the pane header still reads
   the transcript only. It holds a turn once: the second time it lets it go and the turn is recorded as unvalidated.
-- **Orchestra's own files**: in a terminal with the mode's hooks (Claude Code; Codex and Antigravity through their adapters), a call that writes into `si`, `bin` or `guard` of Orchestra's
-  data folder is refused with code `SI-P1` (the detail goes to `si/hook.log`), also inside subagents and when the terminal's level
-  is off. File tools are judged by the path they write (relative, other case, `/` or `\`, `\\?\`, Git Bash `/c/…`, `~`,
-  `%APPDATA%`, `$env:USERPROFILE`…); shell commands by redirections and write or remove verbs (`rm`, `del`, `Remove-Item`, `mv`,
-  the destination of `cp`/`Copy-Item`, `Set-Content`, `Out-File`, `tee`, `sed -i`, `New-Item`, `truncate`, `git checkout`/
-  `restore`/`clean`…). Reading, listing, searching or copying from them is never refused. It is a barrier against the obvious
-  write, not a sandbox: a `cd` in one call and a relative write in the next, paths built from variables, encoded commands, a
-  script that writes the file, 8.3 names and junctions get through. In Codex and Antigravity terminals it is experimental (not
+- **Orchestra's own files**: in a terminal with the mode's hooks (Claude Code; Codex and Antigravity through their adapters), a call that writes into `si`, `bin`, `guard` or `agent-hooks`
+  (where the Codex and Antigravity adapters keep the shadow transcripts the mode reads) of Orchestra's data folder is refused
+  with code `SI-P1` (the detail goes to `si/hook.log`), also inside subagents and when the terminal's level is off. File tools
+  are judged by the path they write (relative, other case, `/` or `\`, `\\?\`, Git Bash `/c/…`, `\Users\…` without a drive
+  letter, `~`, `%APPDATA%`, `$env:USERPROFILE`, `${env:APPDATA}`, `FileSystem::`…). Shell commands are judged by redirections
+  and write or remove verbs: `rm`, `del`, `Remove-Item`, the source of `mv`/`Move-Item`, the destination of `cp`/`Copy-Item`/
+  `mv`/`ln`/`install`/`rsync`, `Set-Content`, `Out-File`, `Export-Csv`, `tee`, `sed -i`/`perl -i`, `New-Item`, `truncate`,
+  `dd of=`, `curl -o`, `Expand-Archive`, `tar -x -C`, `unzip -d`, `7z x -o`, `find -delete`, `xargs rm`, `git checkout`/
+  `restore`/`clean`/`apply`/`reset --hard` (also with `-C`), and .NET calls (`[IO.File]::WriteAllText`/`Open`/`Delete`…,
+  `StreamWriter`). Parameter forms such as `-Path:<p>`, `--output=<p>` and `-o<p>` count, and so do the commands inside
+  `bash -c`, `powershell "…"`, `cmd /c`, `$(…)`, backticks, `( … )`, `{ …; }`, `if`/`for`/`while` bodies, `env`, `sudo` and
+  `xargs`, after `cd /d`, a bare `cd`, `Set-Location` or `pushd` in the same call. Comments and heredoc bodies are not commands.
+  Reading, listing, searching or copying from them is never refused; nor is moving a file into a folder above them (`mv notes.md
+  ~`), a wildcard that cannot reach them (`rm ~/*.tmp`, while `rm -rf ~/*` is refused), or a search for a .NET call (`rg
+  "[IO.File]::Delete(…)"`). It is a barrier against the obvious write, not a sandbox: a `cd` in one call and a relative write in
+  the next, paths built from variables or subexpressions, encoded commands, a script that writes the file, 8.3 names,
+  junctions, abbreviated PowerShell parameter names (`-Pa`), `$(…)` inside double quotes, `env -S`, commands piped or
+  fed as a heredoc into a shell (`… | pwsh -c -`, `bash <<EOF`) and anything after an unclosed `(` get through. In Codex and Antigravity terminals it is experimental (not
   verified live). Each file or shell call now starts the hook once (about 25-30 ms); it decides
   from the call alone, reads no transcript and logs nothing unless it refuses.
 - **The indicator**: the status line of the terminal gets a second line, for example
@@ -743,7 +753,7 @@ everything about it says *experimental (not verified live)* until the check at t
   Codex's tools are read as the ones your rules already name: its shell tool as `Bash`, `apply_patch` as an `Edit` or `Write`
   of each file in the patch, `spawn_agent` as `Agent`, and MCP tools by their own name (`mcp__second-opinion__ask` is a consult).
   Each shell call and each file change is also put to the mode's own checks, whether the terminal is in the mode or not: a call
-  that would change Orchestra's own files (the mode's folder, its programs, the guard rules) is refused with code `SI-P1`.
+  that would change Orchestra's own files (the mode's folder, its programs, the guard rules, the adapters' shadow transcripts) is refused with code `SI-P1`.
   When a guard rule and the mode answer the same call, a refusal wins and both notes reach the agent.
 - **What they cannot do**, shown as **unvalidated** and never as held: a turn that Codex or another hook of yours continues
   anyway. Also: a Codex subagent that came back is counted as a change of the turn whatever it did (Codex says nothing of

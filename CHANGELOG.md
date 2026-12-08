@@ -16,11 +16,19 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   what was reviewed does not. Bounded (2 s per git call, 5000 paths); without git, outside a repository or past the bounds the
   transcript decides as before. A stale blind consult is now told that, not the empty-diff hint.
 - **Super Intelligence mode: Orchestra's own files are off limits.** While a terminal has the mode's hooks (Claude Code; Codex and Antigravity through their adapters), a file or shell call
-  that writes into `si`, `bin` or `guard` of Orchestra's data folder is refused (code `SI-P1`, the detail in `si/hook.log`), in
-  subagents and with the terminal's level off too, so an agent cannot switch the mode off by rewriting its settings. Reading,
-  listing, searching or copying from those folders is never refused. A barrier against the obvious write, not a sandbox: a `cd`
-  in one call and a relative write in the next, paths built from variables, encoded commands, scripts, 8.3 names and junctions
-  get through. The hook now also sees Write, Edit, MultiEdit, NotebookEdit, Bash and PowerShell calls; it answers those from the
+  that writes into `si`, `bin`, `guard` or `agent-hooks` (the Codex and Antigravity adapters' shadow transcripts) of
+  Orchestra's data folder is refused (code `SI-P1`, the detail in `si/hook.log`), in subagents and with the terminal's level off
+  too, so an agent cannot switch the mode off by rewriting its settings. Reading, listing, searching or copying from those
+  folders is never refused, nor is moving a file into a folder above them (`mv notes.md ~`), a wildcard that cannot reach them
+  (`rm ~/*.tmp`; `rm -rf ~/*` is refused), `perl -Ilib`/`sed -e` reads, a shell comment, or a .NET call that is only a
+  search pattern (`rg "[IO.File]::Delete(…)"`). Caught besides the plain forms: `-Path:<p>`, `--opt=<p>`, `curl -o<p>`,
+  `Copy-Item -Path a <dest>`; `bash -c`/`powershell "…"`/`cmd /c`, `$(…)`, backticks, `( … )`, `{ …; }`, `if`/`for`
+  bodies, `env`/`sudo`/`xargs`; `cd /d`, a bare `cd`; `\Users\…` (root of the current drive), `${env:APPDATA}`,
+  `FileSystem::`; `[IO.File]::Open`, `StreamWriter`, `Export-Csv`, `Expand-Archive`, `find -delete`, `git apply`/
+  `reset --hard`, `tar -x -C`, `unzip -d`, `7z x -o`. A barrier against the obvious write, not a sandbox: a `cd` in one call
+  and a relative write in the next, paths built from variables or subexpressions, encoded commands, scripts, 8.3 names,
+  junctions, abbreviated PowerShell parameters, `$(…)` inside double quotes and commands piped into a shell
+  (`… | pwsh -c -`, `pwsh - <<EOF`) get through. The hook now also sees Write, Edit, MultiEdit, NotebookEdit, Bash and PowerShell calls; it answers those from the
   call alone (no transcript read, no log line unless it refuses). In Codex and Antigravity terminals their adapters pass the
   same writes and shell commands to it (experimental, not verified live).
 - **Super Intelligence mode: an empty blind is not cold.** At *max*, a blind advisor that Second Opinion says got no file
