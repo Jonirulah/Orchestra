@@ -340,7 +340,8 @@ with these words".
   `repeat` (a warn rule fires once per session unless `repeat` is true; a block rule always fires).
 - The page shows, for each rule, its switch, how many times it fired and when it last did, plus the recent firings (rule, tool and
   what was stopped). Rules with mistakes are listed and ignored.
-- Agents can read the rules (`list_rules` MCP tool) but cannot add, edit or disable them: writes to the rules folder are denied.
+- Agents can read the rules (`list_rules` MCP tool, or the files themselves) but cannot add, edit or disable them: writes to the rules
+  folder, and to the settings and programs agents start with, are denied (judged by the path they resolve to; reading is never refused).
   This holds as soon as the rules switch is on, before the first rule exists: the hook is there with no rule and says nothing
   to tool calls that do not touch that folder.
 - Rules and receipts reach Claude Code agents **launched from Orchestra** through hooks in Orchestra's own settings file (the one it

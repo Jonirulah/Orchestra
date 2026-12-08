@@ -156,6 +156,10 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 
 ### Changed
 
+- **Guard rules: the folder protection refuses writes only.** Writes to the rules folder and to the settings and programs
+  agents start with (`bin` of Orchestra's data folder) are still refused, judged by the path they resolve to (the same barrier as
+  the Super Intelligence mode); reading the rules through a shell (`cat`, `rg`) or a command that merely names a `guard/` path
+  is no longer refused.
 - Token counts are **per turn**: Antigravity reports the totals of a conversation, so the header, the log and the live drawer
   now show this turn's new input and, apart, what was read from the provider's cache (`2.5k (+8.0k cached)→99 tokens`). HTTP
   models report and bill the cached part apart too.
