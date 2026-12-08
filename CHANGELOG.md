@@ -75,8 +75,10 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 - **Super Intelligence mode and guard rules in Antigravity terminals** (opt-in, per account): Settings → Addons →
   *Antigravity: Orchestra hooks* installs a small plugin for the agy CLI in that account's configuration
   (`.gemini\config\plugins\orchestra\`, four files) and removes it again leaving the configuration byte for byte as it was. The
-  same checks answer agy's hooks, only in terminals opened by Orchestra; the card marks each thing they do as verified live or
-  experimental. Subagent receipts are not available for Antigravity. <!-- agents-x (agy-x) -->
+  same checks answer agy's hooks, only in terminals opened by Orchestra. *Experimental (not verified live)*: one real session of
+  agy 1.5.26 showed the notice, a block rule's refusal, the hold and the consult through `call_mcp_tool` working, and that
+  session is replayed by the tests and through the installed plugin; the same turns typed in an Orchestra terminal have not
+  been run yet (User guide → *Antigravity terminals*). Subagent receipts are not available for Antigravity. <!-- agents-x (agy-x) -->
 - **Machine load for agents.** Two read-only MCP tools: `machine_status` (CPU, RAM, commit, GPU load and VRAM per card, top
   processes with a rough kind and the Orchestra pane they belong to) and `wait_for_resources` (waits until thresholds hold, oldest
   caller first, at most 10 minutes per call). Command lines are never returned. The pane header shows the same reading for its
