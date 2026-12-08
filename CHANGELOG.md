@@ -3,6 +3,18 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- **Account tags** (Settings → Agents → *Account tags*): groups of Claude accounts, each with its own **queue** (the order of
+  its accounts; an account can be in several tags, each with its own order) and its own **policy**: *Most free* (default; an
+  account without quota data yet counts as 0 % so a new member gets used), *In order* (the first free account of the queue; the
+  ones below are a reserve), *Round-robin* (the next one in the queue after the last used) or *Soonest reset*. Ties go round the
+  queue. Open a terminal with a tag from its row under **Claude · auto** in the sidebar, or from its chip in an empty cell (up to
+  three tags). Without a tag nothing changes: the global account selection policy applies as before. Tags hold Claude accounts
+  only (the only ones with quota). They travel in the full backup with the accounts section (merge adds new members to a tag
+  with the same name; replace brings the file's tags).
+
 ## [0.6.0] - 2026-12-08
 
 Second Opinion becomes a conversation (follow-ups, panel debates, threads) that Orchestra can require by itself ("Super

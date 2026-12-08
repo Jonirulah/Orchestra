@@ -276,7 +276,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   the guard rules for Antigravity terminals, through a plugin for the agy CLI that Orchestra installs and removes only when you
   press the button. No receipts for Antigravity subagents.
 - **Machine load for agents**: the MCP tools `machine_status` and `wait_for_resources` (CPU, RAM, GPU and VRAM, top processes).
-- Account selection policy (manual, round-robin, soonest reset, most free quota) and optional **auto-compact** while you are away
+- Account selection policy (manual, round-robin, soonest reset, most free quota), **account tags** (groups of Claude accounts
+  with their own queue and policy, including *in order*), and optional **auto-compact** while you are away
   (types `/compact` into an idle Claude shortly before its prompt cache expires; experimental).
 - A local **MCP server** lets agents see the hosts and terminals you explicitly allow (per-host permission, audit log). Access per host is
   `read` (agents read terminals), `ask` (they can also run a command with `run_command`, but only after you approve that exact
