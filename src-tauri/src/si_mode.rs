@@ -812,6 +812,11 @@ impl Turn {
         best
     }
 
+    /// This consult came after the last change to the code of the turn (it may have reviewed it).
+    fn saw_last_change(&self, c: &ConsultCall, cfg: &Config) -> bool {
+        self.last_change(cfg).is_none_or(|(at, _)| c.at > at)
+    }
+
     /// The message that carries the launch being checked now (PreToolUse), when the transcript already has it.
     fn launch_at(&self, tool_use_id: Option<&str>) -> Option<u32> {
         tool_use_id.and_then(|id| self.pending_launches.get(id)).copied().or_else(|| self.pending_launches.values().copied().max())
@@ -1195,7 +1200,7 @@ fn standing_at(level: Level, turn: &Turn, cfg: &Config, launch: Option<u32>) -> 
         return Standing::default();
     }
     let changed = turn.last_change(cfg).map(|(at, _)| at);
-    let valid: Vec<&ConsultCall> = turn.consults.iter().filter(|c| c.answered() && changed.is_none_or(|at| c.at > at) && launch.is_none_or(|l| c.at < l)).collect();
+    let valid: Vec<&ConsultCall> = turn.consults.iter().filter(|c| c.answered() && turn.saw_last_change(c, cfg) && launch.is_none_or(|l| c.at < l)).collect();
     if valid.is_empty() {
         return unmet(if turn.consults.is_empty() {
             Unmet::NoConsult
@@ -1314,9 +1319,15 @@ pub fn decide(input: &Value, level: Level, cfg: &Config, turn: &Turn) -> Decisio
                 Level::Debate => "a `follow_up` to the panel is enough",
                 _ => "a `follow_up` is enough",
             };
-            // A blind consult that got no file: say how to fix it in one step.
-            let empty = if unmet == Unmet::Cold && turn.consults.iter().any(|c| c.answered() && c.empty_blind()) {
+            // A blind consult that does not count: say why. One that got no file AFTER the last change: how to fix it
+            // in one step; one that came before the last change: just that.
+            let blind = |c: &&ConsultCall| c.answered() && c.is_cold();
+            let empty = if unmet != Unmet::Cold {
+                ""
+            } else if turn.consults.iter().filter(blind).any(|c| c.empty_blind() && turn.saw_last_change(c, cfg)) {
                 " The blind advisor was shown NO file (`delta=0`): you probably committed before consulting, so the diff against HEAD is empty. Ask blind again with `base_ref` set to the commit before your changes, or attach the files you changed."
+            } else if turn.consults.iter().filter(blind).any(|c| !turn.saw_last_change(c, cfg)) {
+                " The blind consult came before your last code change, so it did not see it: ask blind again."
             } else {
                 ""
             };

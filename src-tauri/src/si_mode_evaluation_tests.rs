@@ -345,3 +345,28 @@ fn fix5_first_lines_copied_from_the_servers_rehearsals() {
     assert!(holds(&run(empty)), "the empty blind of the rehearsal reviewed nothing");
     assert!(passes(&run(panel)), "the blind panel got 3 files, one family is all there is: {:?}", run(panel));
 }
+
+// ---------- si-tree: the right reason for a blind consult that does not count ----------
+
+#[test]
+fn tree_hint_a_stale_empty_blind_is_told_it_came_before_the_change() {
+    // The blind consult got no file AND a code change came after it: the reason is the order, not a commit.
+    let mut tx = Tx::new();
+    tx.edit("e1", "src/net/proto.rs")
+        .consult("c1", PANEL, json!({ "question": "q", "context": "blind" }), &so_line("blind by=agent", "families=2 answered=2 failed=0 cross=0 truncated=0 avail=2 delta=0", NO_DELTA))
+        .edit("e2", "src/net/wire.rs")
+        .consult("c2", PANEL, json!({ "follow_up": "t-1", "question": "evidence" }), &so_line("continue by=agent", "families=2 answered=2 failed=0 cross=0 truncated=0 avail=2 delta=0", FOLLOW));
+    let why = reason_text(&at_stop(Level::Max, &tx));
+    assert!(!why.contains("base_ref"), "a stale blind consult is not an empty diff problem: {why}");
+    assert!(why.contains("blind consult came before your last code change"), "the agent is told the real reason: {why}");
+    // The empty blind that IS after the last change keeps the one-step fix.
+    let tx = max_with("families=2 answered=2 failed=0 cross=0 truncated=0 avail=2 delta=0", NO_DELTA);
+    assert!(reason_text(&at_stop(Level::Max, &tx)).contains("base_ref"));
+}
+
+#[test]
+fn tree_matcher_is_an_exact_list() {
+    // Claude Code reads a matcher made only of letters, digits, `_`, `-`, spaces, `,` and `|` as a list of EXACT names
+    // (code.claude.com/docs/en/hooks): `TodoWrite` or `TaskOutput` never start the hook. Keep it that way.
+    assert!(PRE_TOOL_MATCHER.chars().all(|c| c.is_ascii_alphanumeric() || c == '|'), "{PRE_TOOL_MATCHER}");
+}
