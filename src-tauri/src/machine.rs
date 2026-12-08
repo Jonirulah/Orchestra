@@ -487,8 +487,10 @@ fn proc_json(r: &ProcRow, panes: &[PaneMeta], ag: &HashMap<String, AgentNote>, h
         "pid": r.pid, "name": r.name, "kind": r.kind,
         "cpu_pct": r1(r.cpu), "ram_mb": mbv(r.ram), "vram_mb": mbv(r.vram), "gpu_pct": r1(r.gpu),
     });
+    // The folder only goes out for processes of panes the agents may see: that is what maps a job to its pane. Other programs
+    // of the user (games, browsers…) keep their folders to themselves; name and kind say enough.
     let visible = match &r.pane {
-        None => true,
+        None => false,
         Some(p) => panes.iter().any(|m| m.id == *p && m.visible),
     };
     if let Some(p) = &r.pane {
@@ -780,7 +782,11 @@ mod tests {
         // A process inside a hidden pane does not give its cwd away either.
         let r = ProcRow { pid: 9, name: "godot.exe".into(), kind: "godot", pane: Some("p2".into()), cwd: Some("E:\\proj".into()), ..Default::default() };
         assert!(proc_json(&r, &panes, &ag, None).get("cwd").is_none());
+        // Nor a process outside Orchestra (another program of the user).
         let r = ProcRow { pane: None, ..r };
+        assert!(proc_json(&r, &panes, &ag, None).get("cwd").is_none());
+        // A process of a visible pane does.
+        let r = ProcRow { pane: Some("p1".into()), ..r };
         assert_eq!(proc_json(&r, &panes, &ag, None)["cwd"], "E:\\proj");
         // A bad session id is not passed on.
         let bad = HashMap::from([("p1".to_string(), AgentNote { session_id: Some("../../x".into()), ..Default::default() })]);

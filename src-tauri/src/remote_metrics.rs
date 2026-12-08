@@ -1044,6 +1044,29 @@ mod tests {
         assert_eq!(sc.matches("command -v nvidia-smi").count(), 1);
     }
 
+    /// Real run of the script in WSL (a Linux with the NVIDIA driver's `nvidia-smi`): the first line parses and carries the GPU.
+    /// Run alone: `cargo test --bin orchestra -- --ignored --exact remote_metrics::tests::wsl_script_real`.
+    #[test]
+    #[ignore = "needs WSL with nvidia-smi"]
+    fn wsl_script_real() {
+        use std::io::{BufRead, Write};
+        let mut c = std::process::Command::new("wsl")
+            .args(["-e", "sh", "-s"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(remote_script(2).as_bytes()).unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(c.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let _ = c.kill();
+        let _ = c.wait();
+        eprintln!("line: {}", line.trim());
+        let g = parse_line(line.trim()).expect("line parses").gpu.expect("gpu keys present");
+        eprintln!("gpu: {g:?}");
+        assert!(g.2 > 0 && g.1 <= g.2);
+    }
+
     #[test]
     fn the_host_name_is_cleaned_and_is_not_html() {
         let l = line("1,2,3,4,5,6,7,8", 1, 1, 1).replace("h=web-01", "h=<img src=x onerror=1>");
