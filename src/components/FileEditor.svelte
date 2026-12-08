@@ -109,7 +109,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="modal-back" role="presentation" onpointerdown={(e) => { if (e.target === e.currentTarget && !saving) requestClose(); }}>
-  <div class="modal ed" role="dialog" aria-modal="true" aria-label={t('files.editor.aria', { name })} tabindex="-1" bind:this={box} onkeydown={onKey}>
+  <div class="modal ed" class:compact={!!openErr} role="dialog" aria-modal="true" aria-label={t('files.editor.aria', { name })} tabindex="-1" bind:this={box} onkeydown={onKey}>
     <header>
       <Icon name="filetext" size={14} />
       <span class="nm" title={file?.path ?? path}>{file?.path ?? path}</span>
@@ -172,6 +172,8 @@
 <style>
   .modal-back { z-index: 70; }
   .ed { position: relative; width: min(1100px, 96vw); height: min(82vh, 900px); max-height: none; display: flex; flex-direction: column; overflow: hidden; outline: none; }
+  /* Nothing to edit: only the message and its buttons. */
+  .ed.compact { width: min(560px, 92vw); height: auto; }
   header { display: flex; align-items: center; gap: 8px; padding: 9px 10px 9px 14px; border-bottom: 1px solid var(--border); color: var(--accent); flex: none; min-width: 0; }
   .nm { color: var(--text); font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .dirty { width: 8px; height: 8px; border-radius: 50%; background: var(--warn, var(--accent)); flex: none; }
