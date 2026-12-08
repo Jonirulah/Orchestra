@@ -199,8 +199,8 @@ export function setCloseToTray(enabled: boolean): void {
   if (inTauri) void invoke('set_close_to_tray', { enabled });
 }
 /** Remote Claude panes allowed (Rust refuses them until this says so). */
-export function setRemoteClaude(enabled: boolean): void {
-  if (inTauri) void invoke('set_remote_claude', { enabled });
+export async function setRemoteClaude(enabled: boolean): Promise<void> {
+  if (inTauri) await invoke('set_remote_claude', { enabled }).catch(() => {});
 }
 /** Window glass (glass.rs). Returns the effect actually applied (Mica falls back to Acrylic outside Windows 11). */
 export async function setWindowGlass(glass: boolean, effect: WindowEffect): Promise<WindowEffect> {

@@ -299,7 +299,7 @@ class AppState {
     this.syncAccounts();
     // Remote Claude: Rust refuses it until it knows the setting (before any pane mounts), and a token flag only stays if
     // its vault entry still exists (deleted by hand in Credential Manager, or another computer's state).
-    be.setRemoteClaude(this.settings.remoteClaude);
+    await be.setRemoteClaude(this.settings.remoteClaude);
     await this.checkTokens();
     for (const d of be.demoProviderAccounts()) { // browser demo only
       if (!this.accounts.some((a) => a.dir === d.dir)) this.accounts.push({ id: uid('acc'), name: d.name, dir: d.dir, isDefault: false, provider: d.provider, color: d.color });
@@ -1795,7 +1795,9 @@ class AppState {
 
   /** A pane opened from a vault host takes the host's current access method. */
   private refreshSshSpec(p: Pane): void {
-    if (p.kind !== 'ssh' || !p.ref || p.ref.startsWith('cfg:')) return;
+    // Only a pane with a valid `remote`, rebuilt below from its saved host, may carry a token entry name to Rust.
+    if (!p.remote && p.spec.remoteClaude) delete p.spec.remoteClaude;
+    if (p.kind !== 'ssh' || !p.ref || p.ref.startsWith('cfg:')) { if (p.remote) { delete p.remote; delete p.spec.remoteClaude; } return; }
     const h = this.hosts.find((x) => x.id === p.ref);
     if (p.remote !== undefined) {
       // Remote Claude: rebuilt from the saved host and account every time (state.json is not trusted for where the token
@@ -2187,7 +2189,7 @@ class AppState {
     }
     if (keys.includes('language')) this.applyLanguage();
     if (keys.includes('closeToTray')) be.setCloseToTray(this.settings.closeToTray);
-    if (keys.includes('remoteClaude')) be.setRemoteClaude(this.settings.remoteClaude);
+    if (keys.includes('remoteClaude')) void be.setRemoteClaude(this.settings.remoteClaude);
     if (keys.includes('scanIntervalSec')) this.armScan();
     if (keys.includes('captureUsage') || keys.includes('claudeBypass')) void this.prepareUsage();
     if (keys.some((k) => k === 'captureUsage' || k === 'claudeBypass' || k.startsWith('si'))) this.applySi();

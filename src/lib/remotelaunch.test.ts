@@ -39,7 +39,7 @@ test('an invalid folder falls back to ~ (never reaches Rust as is)', () => {
 test('token and folder rules match Rust', () => {
   assert.ok(validToken(CANARY));
   assert.ok(validToken(`  ${CANARY}\n`), 'pasted with spaces around');
-  for (const bad of ['short', 'with space in the middle 0123456789', 'x$0123456789abcdefghijk', `${CANARY}\n${CANARY}`, 'a'.repeat(1001)]) {
+  for (const bad of ['short', 'with space in the middle 0123456789', 'x$0123456789abcdefghijk', `${CANARY}\n${CANARY}`, 'a'.repeat(1001), 'sk-ant-api03-0123456789abcdefghij']) {
     assert.ok(!validToken(bad), bad);
   }
   for (const ok of ['~', '~/a b', '/srv/app']) assert.ok(validRemoteDir(ok), ok);

@@ -303,14 +303,17 @@ Claude Code on the server, in the host's Claude folder, signed in as the chosen 
 with `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`). Nothing is installed on the server.
 
 **Rule change.** Elsewhere, secrets never go into environment values. Here the token goes, by design, into the environment of
-**one remote process**: the `claude` that the remote script `exec`s. It never goes into a local environment value, `ssh`'s
-arguments, `state.json`, backups, logs, error messages, a file on the server or the frontend.
+**one remote process**: the `claude` that the remote script `exec`s (it is set only on that `exec` line, so no other program the
+script runs inherits it). It never goes into a local environment value, `ssh`'s arguments, `state.json`, backups, logs, error
+messages or a file on the server. The frontend only sees it once, when you paste it: it goes from the field to `secret_set` and is
+never returned.
 
 How the token travels (`src-tauri/src/remote_launch.rs`, `pty.rs`):
 
 1. You paste the token once in Settings → Accounts. It goes straight to the vault (`secret_set`), which for `claude-token:` entries
    only accepts a token-shaped value (`sk-ant-oat…`; letters, digits, `-`, `_`). No command returns it to the UI, it can't be
-   copied to or from another entry (`secret_copy` refuses both directions) and the SSH askpass never answers with it.
+   copied to or from another entry (`secret_copy` refuses both directions) and the SSH askpass never answers with it. These
+   guards compare the prefix case-insensitively, as Credential Manager does with names.
 2. The frontend sends Rust only the entry **name**, the remote folder and a conversation id. Rust validates all three, makes a
    fresh nonce per launch (16 bytes from the OS CSPRNG; the launch fails if there is none) and builds the remote command itself:
    one single-quoted `sh -c '…'` word with nothing interpolated that is not validated (no quotes, `$`, backslashes, backticks, `!`).
@@ -321,15 +324,17 @@ How the token travels (`src-tauri/src/remote_launch.rs`, `pty.rs`):
    and every environment variable except the host's own askpass entry name are dropped.
 4. `ssh` sends the remote command only after authentication, so nothing before the login (banner, password prompt) can know the
    nonce. On the server the outer `sh` first turns the echo off and refuses `write`/`wall` messages (`mesg n`). Then, inside an
-   interactive `bash`/`zsh` (so `.bashrc` PATH entries count), the script turns xtrace off, finds `claude`, `cd`s to the folder,
-   turns the echo off again (and exits without a marker if it can't), prints the ready marker `ORCH-<nonce>` (written in two
-   pieces in the script, so the command line never holds it whole) and reads lines until `<nonce>.`.
+   interactive `bash`/`zsh` (so `.bashrc` PATH entries count), the script turns xtrace and allexport off, finds the real `claude`
+   program (not an alias or function), `cd`s to the folder, checks whether the conversation's transcript exists, turns the echo
+   off again (and exits without a marker if it can't), prints the ready marker `ORCH-<nonce>` (written in two pieces in the script,
+   so the command line never holds it whole) and reads lines until `<nonce>.`.
 5. The pane's PTY reader watches the output for that exact marker (escape sequences and line breaks removed, so a wrap in a narrow
    pane doesn't hide it), once, for at most 10 minutes. On the hit, a thread checks that **this same process** is still the pane's
    live one (not replaced by a restart or an account switch, not finished), reads the token from the vault and writes
    `\r<nonce>:T:<token>\r<nonce>.\r` into that PTY in one write. Without a token it writes only `<nonce>.`.
-6. The script keeps the line in a shell variable, turns the echo back on, erases the marker line, exports the token and `exec`s
-   `claude --resume=<id>` (if that conversation's transcript exists on the server) or `claude --session-id <id>`.
+6. The script keeps the line in an unexported shell variable, turns the echo back on, erases the marker line and runs
+   `CLAUDE_CODE_OAUTH_TOKEN="$T" exec <claude> --resume=<id>` (if that conversation's transcript exists on the server) or
+   `… --session-id <id>`.
 
 Why it doesn't show: the echo is off while the token is typed, so it is not in the terminal output, the 2 MiB ring buffer, xterm's
 scrollback or MCP `read_terminal`. It is read by the `read` builtin, not typed at a shell prompt, so it is not in the server's shell
@@ -344,7 +349,9 @@ Residual risks (also stated in the confirmation):
   access to that host; `run_command` on that host can read `/proc`). Only use hosts you trust as much as the account.
 - **A long-lived token.** A `setup-token` token stays valid for a long time and is not tied to a server. If it leaks, revoke it in
   your Claude account and paste a new one. Orchestra doesn't know when it expires.
-- **The nonce is visible on the server** (it is in the `ps` line of the remote `sh`). A process that can write to your terminal could
+- **The frontend decides the destination.** Rust checks the shape of the `ssh` arguments and requires a known host key, but the
+  host itself comes from the saved host the frontend sends; code running in the window could already start any program.
+- **The nonce is visible on the server** (it is in the `ps` line of the remote `sh`, and locally in `ssh.exe`'s command line). A process that can write to your terminal could
   print the marker; `mesg n` blocks other users' `write`/`wall`, the echo is turned off before anything else runs, and root or your own
   user can read the token anyway. A marker forged while the echo is still on is the only way the token could be echoed.
 - **Trust on first use no longer applies** to these panes: an unknown host key makes `ssh` fail. Connect once with a normal pane and
@@ -355,8 +362,8 @@ Residual risks (also stated in the confirmation):
   reports its arguments, folder and whether the variable is set.
 
 What it never does: put the token in `ssh` arguments, in `SendEnv`/`SetEnv` (the local `ssh` has no such variable), in a file on the
-server, in `state.json` (only the vault entry name and `hasToken`), backups, saved workspaces, logs or error texts (they are fixed
-strings). Backups and saved workspaces bring a remote Claude pane back as a plain SSH pane of its host; `hasToken` and the setting
+server, in `state.json` (only the vault entry name and `hasToken`), backups, saved workspaces, logs or error texts (none of them
+contains it). Backups and saved workspaces bring a remote Claude pane back as a plain SSH pane of its host; `hasToken` and the setting
 don't travel. The tests plant each of these bugs.
 
 ## SSH latency probe

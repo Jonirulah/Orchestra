@@ -73,7 +73,7 @@ pub fn delete(key: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub fn secret_set(key: String, value: String) -> Result<(), String> {
-    if key.starts_with(crate::remote_launch::TOKEN_KEY_PREFIX) {
+    if crate::remote_launch::names_token_entry(&key) {
         if !crate::remote_launch::is_token_key(&key) {
             return Err("Invalid secret name".into());
         }
@@ -98,7 +98,7 @@ pub fn secret_delete(key: String) -> Result<(), String> {
 /// into `host:<id>:password` the askpass would hand it to a server as a password.
 #[tauri::command]
 pub fn secret_copy(from: String, to: String) -> Result<(), String> {
-    if from.starts_with(crate::remote_launch::TOKEN_KEY_PREFIX) || to.starts_with(crate::remote_launch::TOKEN_KEY_PREFIX) {
+    if crate::remote_launch::names_token_entry(&from) || crate::remote_launch::names_token_entry(&to) {
         return Err("Account tokens can't be copied".into());
     }
     valid_key(&to)?;
@@ -112,7 +112,7 @@ pub fn secret_copy(from: String, to: String) -> Result<(), String> {
 /// the secret type: never a fingerprint «yes/no» nor 2-factor codes.
 pub fn prompt_matches(prompt: &str, key: &str) -> bool {
     // An account token is never an ssh password, whatever its name ends with.
-    if key.starts_with(crate::remote_launch::TOKEN_KEY_PREFIX) {
+    if crate::remote_launch::names_token_entry(key) {
         return false;
     }
     let p = prompt.to_ascii_lowercase();
@@ -489,6 +489,11 @@ mod tests {
         // Copy, in either direction: refused before touching the store.
         assert!(secret_copy("claude-token:acc-1".into(), "host:h1:password".into()).is_err());
         assert!(secret_copy("host:h1:password".into(), "claude-token:acc-1".into()).is_err());
+        // Credential Manager names are case-insensitive: another spelling is the same entry.
+        assert!(secret_copy("Claude-Token:acc-1".into(), "host:h1:password".into()).is_err());
+        assert!(secret_copy("CLAUDE-TOKEN:acc-1".into(), "host:h1:password".into()).is_err());
+        assert!(!prompt_matches("dev@host's password:", "Claude-Token:x:password"));
+        assert!(secret_set("Claude-Token:acc-test-never".into(), "hunter2".into()).is_err());
         // The askpass never types a token, even for a name crafted to end like a password entry.
         for p in ["", "dev@host's password:", "Enter passphrase for key:"] {
             assert!(!prompt_matches(p, "claude-token:acc-1"));

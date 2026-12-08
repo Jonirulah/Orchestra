@@ -54,6 +54,16 @@ fn token_keys_tokens_folders_and_ids_are_strict() {
 }
 
 #[test]
+fn token_entries_are_recognised_in_any_case() {
+    for k in ["claude-token:a", "Claude-Token:a", "CLAUDE-TOKEN:a", "claude-token:"] {
+        assert!(names_token_entry(k), "{k}");
+    }
+    for k in ["host:h:password", "claude-tokens", "x-claude-token:a", "claude"] {
+        assert!(!names_token_entry(k), "{k}");
+    }
+}
+
+#[test]
 fn nonces_are_fresh_32_hex() {
     let a = new_nonce().unwrap();
     let b = new_nonce().unwrap();
@@ -71,21 +81,25 @@ fn the_remote_command_is_one_quoted_word_and_never_holds_the_whole_marker() {
     assert_eq!(remote.matches('\'').count(), 2, "one word for the login shell");
     assert!(!remote.contains(&ready_marker(NONCE)), "the command line must never contain the whole marker");
     let s = inner_of(&remote);
-    assert!(s.starts_with("set +xv 2>/dev/null; "), "no xtrace of T=<token>: {s}");
+    assert!(s.starts_with("set +xva 2>/dev/null; "), "no xtrace of T=<token>, no allexport: {s}");
     assert!(s.contains("\"ORCH-\" \"0123456789abcdef0123456789abcdef\""), "{s}");
     let at = |needle: &str| s.find(needle).unwrap_or_else(|| panic!("missing {needle}: {s}"));
     let marker = at("printf \"orchestra: delivering");
     // What can fail without the token runs before the marker: a missing claude or folder never receives it.
     assert!(at("claude is not installed on this server") < marker);
     assert!(at("cd ~/\"apps/x\" || exit 1;") < marker);
+    assert!(at("command find") < marker, "the transcript lookup runs before the token exists");
+    assert!(s.contains("type -P claude"), "an alias or a function is not claude: {s}");
     // Echo off right before the marker, and no marker if it cannot be turned off.
     let stty = at("stty -echo 2>/dev/null || {");
     assert!(stty < marker && s[stty..marker].contains("exit 1"), "fail closed when echo cannot be turned off");
     assert!(s.contains(&format!("{NONCE}:T:*) T=\"${{L#{NONCE}:T:}}\";;")), "{s}");
     assert!(s.contains(&format!("{NONCE}.) break;;")), "{s}");
-    assert!(marker < at("export CLAUDE_CODE_OAUTH_TOKEN=\"$T\"; unset T;"));
+    // The token goes only into the environment of the exec'd claude: never `export`ed, nothing runs after it.
+    assert!(!s.contains("export "), "{s}");
+    assert_eq!(s.matches("CLAUDE_CODE_OAUTH_TOKEN=").count(), 2, "{s}");
     assert!(s.ends_with(&format!(
-        "then exec claude --resume={SID}; else exec claude --session-id {SID}; fi"
+        "then CLAUDE_CODE_OAUTH_TOKEN=\"$T\" exec \"$CL\" --resume={SID}; else CLAUDE_CODE_OAUTH_TOKEN=\"$T\" exec \"$CL\" --session-id {SID}; fi"
     )), "{s}");
 }
 
@@ -184,6 +198,10 @@ fn only_the_exact_marker_fires() {
     assert!(!w.feed(b"ORCH-ffffffffffffffffffffffffffffffff"));
     assert!(!w.feed(b"ORCH-0123456789abcdef0123456789abcde"));
     assert!(!w.feed(b"0123456789abcdef0123456789abcdef"));
+    // Charset selection (`ESC ( B`, sent by tmux and others) leaves nothing behind.
+    assert!(!w.feed(b"\x1b(BORCH-0123456789abcdef0123456789abcde"));
+    assert!(w.feed(b"\x1b(Bf"), "ESC ( B in the middle of the marker");
+    let mut w = MarkerWatch::new(NONCE);
     // A sequence cut between two reads hides nothing and invents nothing.
     assert!(!w.feed(b"\x1b["));
     assert!(w.feed(b"31mORCH-0123456789abcdef0123456789abcdef"));

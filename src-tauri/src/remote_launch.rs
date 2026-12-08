@@ -46,6 +46,12 @@ pub struct RemoteClaude {
     pub session_id: String,
 }
 
+/// Any vault entry name that IS an account token, whatever its case (Windows Credential Manager matches target names
+/// case-insensitively): the guards in vault.rs use this, never a plain `starts_with`.
+pub fn names_token_entry(key: &str) -> bool {
+    key.len() >= TOKEN_KEY_PREFIX.len() && key[..TOKEN_KEY_PREFIX.len()].eq_ignore_ascii_case(TOKEN_KEY_PREFIX)
+}
+
 /// `claude-token:` followed by a simple id.
 pub fn is_token_key(key: &str) -> bool {
     key.strip_prefix(TOKEN_KEY_PREFIX).is_some_and(|id| {
@@ -127,18 +133,29 @@ fn dq(s: &str) -> String {
 }
 
 /// The inner script (run by an interactive `bash`/`zsh` when there is one, so `.bashrc` PATH entries such as nvm count).
-/// Everything that can fail without the token (PATH, `claude` missing, the folder) runs BEFORE the marker, so a failed
-/// launch never receives the token.
+/// Everything that can fail without the token (PATH, `claude` missing, the folder, the transcript lookup) runs BEFORE the
+/// marker, so a failed launch never receives it; the token is exported only on the line that `exec`s `claude`, so no other
+/// program on the server inherits it.
 fn inner_script(cwd: &str, session_id: &str, nonce: &str) -> String {
     let n = nonce;
     let mut s = String::new();
-    // A `set -x` in `.bashrc` would trace `T=<token>` to the terminal.
-    s.push_str("set +xv 2>/dev/null; ");
+    // A `set -x` in `.bashrc` would trace `T=<token>` to the terminal; a `set -a` would export it to `stty`.
+    s.push_str("set +xva 2>/dev/null; ");
     // `claude` from the native installer lives in ~/.local/bin, which a non-login shell may lack; npm under nvm needs nvm.sh.
     s.push_str("PATH=\"$PATH:$HOME/.local/bin:$HOME/.claude/local:$HOME/.npm-global/bin\"; ");
-    s.push_str("command -v claude >/dev/null 2>&1 || { [ -s \"$HOME/.nvm/nvm.sh\" ] && . \"$HOME/.nvm/nvm.sh\" >/dev/null 2>&1; }; ");
-    s.push_str("command -v claude >/dev/null 2>&1 || { echo \"orchestra: claude is not installed on this server (or it is not on its PATH).\"; exit 127; }; ");
+    // The real program, not an alias or function (`exec` ignores those): `type -P` (bash), `whence -p` (zsh), `command -v` (sh).
+    let find_claude = "CL=$(type -P claude 2>/dev/null || whence -p claude 2>/dev/null || command -v claude 2>/dev/null); ";
+    s.push_str(find_claude);
+    s.push_str("case \"$CL\" in /*) ;; *) [ -s \"$HOME/.nvm/nvm.sh\" ] && . \"$HOME/.nvm/nvm.sh\" >/dev/null 2>&1; ");
+    s.push_str(find_claude);
+    s.push_str(";; esac; ");
+    s.push_str("case \"$CL\" in /*) ;; *) echo \"orchestra: claude is not installed on this server (or it is not on its PATH).\"; exit 127;; esac; ");
     s.push_str(&format!("cd {} || exit 1; ", cd_arg(cwd)));
+    // One id for both cases: resumed when its transcript exists, otherwise a new conversation with that id. No glob (zsh aborts
+    // on a glob with no match) and `command` so an alias can't stand in.
+    s.push_str(&format!(
+        "R=; command find \"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/projects\" -mindepth 2 -maxdepth 2 -name \"{session_id}.jsonl\" 2>/dev/null | command grep -q . && R=1; "
+    ));
     // Handshake. Echo off (again: `.bashrc` may have turned it on), and no marker (so no token) if it cannot be turned off.
     s.push_str("stty -echo 2>/dev/null || { echo \"orchestra: cannot turn the terminal echo off; the account token was not sent.\"; exit 1; }; ");
     s.push_str(&format!("printf \"orchestra: delivering the account token...\\r\\n%s%s\" \"ORCH-\" \"{n}\"; T=; "));
@@ -146,12 +163,9 @@ fn inner_script(cwd: &str, session_id: &str, nonce: &str) -> String {
         "while IFS= read -r L; do case \"$L\" in {n}.) break;; {n}:T:*) T=\"${{L#{n}:T:}}\";; esac; done; "
     ));
     s.push_str("stty echo 2>/dev/null; printf \"\\r\\033[2K\"; unset L; ");
+    s.push_str("[ -n \"$T\" ] || { echo \"orchestra: the account token did not reach the server.\"; exit 1; }; ");
     s.push_str(&format!(
-        "[ -n \"$T\" ] || {{ echo \"orchestra: the account token did not reach the server.\"; exit 1; }}; export {TOKEN_ENV}=\"$T\"; unset T; "
-    ));
-    // One id for both cases: resumed when its transcript exists, otherwise a new conversation with that id.
-    s.push_str(&format!(
-        "if ls \"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}\"/projects/*/{session_id}.jsonl >/dev/null 2>&1; then exec claude --resume={session_id}; else exec claude --session-id {session_id}; fi"
+        "if [ -n \"$R\" ]; then {TOKEN_ENV}=\"$T\" exec \"$CL\" --resume={session_id}; else {TOKEN_ENV}=\"$T\" exec \"$CL\" --session-id {session_id}; fi"
     ));
     s
 }
@@ -199,7 +213,8 @@ fn plain_word(w: &str) -> bool {
 
 /// Full `ssh` argument list for a remote Claude pane. The frontend's arguments must follow the exact shape `sshArgs`
 /// builds from a saved host (allowed `-o` options, `-p`, `-i`, `-J`, the destination last); anything else (`-F`,
-/// `-o ProxyCommand=`, `-v`, a remote command, extra words) is refused, so the frontend can't point the token elsewhere.
+/// `-o ProxyCommand=`, `-v`, a remote command, extra words) is refused: no option can redirect the connection or the
+/// command. (The destination itself comes from the frontend's saved host; the host key must already be trusted, below.)
 /// Rust then puts `StrictHostKeyChecking=yes` FIRST (ssh keeps the first value: the host key must already be trusted, also
 /// for hosts set to "trust on first use" and on automatic reconnections), a remote TTY (`-t`), and the remote command last.
 pub fn ssh_args(pane_args: &[String], remote: String) -> Result<Vec<String>, String> {
@@ -244,8 +259,9 @@ pub fn clean_env(env: &std::collections::HashMap<String, String>) -> std::collec
 
 /// Remote Claude pane: checks everything BEFORE anything is spawned (feature on, plain `ssh`, a `claude-token:` vault entry
 /// that exists, valid folder and conversation id), makes a fresh nonce, appends the remote command to the ssh arguments
-/// (`remote_launch::ssh_args`) and returns the armed handshake. Any other spec passes through untouched. The token is not
-/// read here: only when the server prints the ready marker (`pty::send_token`).
+/// (`remote_launch::ssh_args`) and returns the armed handshake. Any other spec passes through untouched. The token is only
+/// looked up here (`exists`, nothing is kept); it is read to be sent only when the server prints the ready marker
+/// (`pty::send_token`).
 pub fn launch(
     mut spec: crate::pty::SpawnSpec,
     enabled: bool,
@@ -300,6 +316,8 @@ enum Esc {
     None,
     /// After ESC.
     Start,
+    /// ESC followed by intermediate bytes (`ESC ( B` and the like): until a final byte 0x30..=0x7E.
+    Inter,
     /// CSI: until a final byte 0x40..=0x7E.
     Csi,
     /// OSC/DCS/APC/PM/SOS string: until BEL or ESC \.
@@ -336,7 +354,8 @@ impl MarkerWatch {
                 }
                 (Esc::Start, b'[') => Esc::Csi,
                 (Esc::Start, b']' | b'P' | b'_' | b'^' | b'X') => Esc::Str,
-                (Esc::Start, _) => Esc::None,
+                (Esc::Start, 0x20..=0x2f) | (Esc::Inter, 0x20..=0x2f) => Esc::Inter,
+                (Esc::Start, _) | (Esc::Inter, _) => Esc::None,
                 (Esc::Csi, 0x40..=0x7e) => Esc::None,
                 (Esc::Csi, _) => Esc::Csi,
                 (Esc::Str, 0x07) => Esc::None,

@@ -31,10 +31,10 @@ export function tokenKey(accountId: string): string {
   return `${TOKEN_KEY_PREFIX}${accountId}`;
 }
 
-/** Same rule as Rust (`validate_token`): letters, digits, `-` and `_`, 20..1000 characters. The value is trimmed first. */
+/** Same rule as Rust (`validate_token`): `sk-ant-oat…`, letters, digits, `-` and `_`, 20..1000 characters. Trimmed first. */
 export function validToken(raw: string): boolean {
   const s = raw.trim();
-  return s.length >= 20 && s.length <= 1000 && /^[A-Za-z0-9_-]+$/.test(s);
+  return s.startsWith('sk-ant-oat') && s.length >= 20 && s.length <= 1000 && /^[A-Za-z0-9_-]+$/.test(s);
 }
 
 /** Same rule as Rust (`validate_remote_cwd`): `~`, `~/…` or `/…`, without quotes, `$`, `\`, backtick, `!` or control characters. */
