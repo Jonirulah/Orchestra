@@ -240,6 +240,9 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   Tunnels reconnect on their own and keep the same local port.
 - Optional **server metrics** in the status bar (CPU, RAM, disk, network, uptime of the *server*), read over a second small SSH
   connection; per host, off by default, Linux servers only.
+- Optional **Claude status from SSH hosts**: a Claude Code running in an SSH pane shows under *Active agents* (working, needs
+  permission, idle) with nothing installed; per host, off by default. Optionally, one confirmed `statusLine` entry on the server adds
+  model, context, cost, the agent card and the account's 5 h / 7 d usage.
 
 **AI agents (Claude, Codex, opencode, Antigravity)**
 - Accounts for the four agents. Claude: one `CLAUDE_CONFIG_DIR` per subscription (history, agents, skills and plugins are shared via

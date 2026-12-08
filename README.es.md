@@ -256,6 +256,9 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   la URL, guardarlo para cada conexión, parar). Los túneles se reconectan solos y conservan el mismo puerto local.
 - **Métricas del servidor** opcionales en la barra de estado (CPU, RAM, disco, red y tiempo en marcha del *servidor*), leídas por una
   segunda conexión SSH pequeña; por host, desactivadas por defecto, solo servidores Linux.
+- **Estado de Claude desde hosts SSH**, opcional: un Claude Code que corre en un panel SSH sale en *Agentes activos* (trabajando,
+  pide permiso, en espera) sin instalar nada; por host, desactivado por defecto. Si quieres, una entrada `statusLine` confirmada en
+  el servidor añade modelo, contexto, coste, la tarjeta del agente y el uso de 5 h / 7 d de la cuenta.
 
 **Agentes de IA (Claude, Codex, opencode, Antigravity)**
 - Cuentas para los cuatro agentes. Claude: un `CLAUDE_CONFIG_DIR` por suscripción (historial, agentes, skills y plugins se comparten
