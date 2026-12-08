@@ -851,3 +851,6 @@ fn a_transcript_the_hook_cannot_read_never_holds_anything() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[path = "si_mode_evaluation_tests.rs"]
+mod evaluation_tests;

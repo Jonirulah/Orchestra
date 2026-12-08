@@ -390,13 +390,18 @@ fn ext_of(path: &str) -> String {
     }
 }
 
-/// Notes and state files do not count as code edits.
+/// Notes and state files do not count as code edits: notes by their extension; `_state*`, `_estado*`, `state.*` and
+/// `estado.*` only with a notes or data extension (or none): `state.rs` or `_state.ts` are code. The one rule for the
+/// receipts and for the Super Intelligence hook. `/` or `\` paths.
 pub(crate) fn is_code_file(path: &str, extra_ignore: &[String]) -> bool {
+    let path = &path.replace('\\', "/");
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-    if matches!(ext_of(path).as_str(), "md" | "mdx" | "txt" | "log" | "rst" | "adoc") {
+    let ext = ext_of(path);
+    if matches!(ext.as_str(), "md" | "mdx" | "txt" | "log" | "rst" | "adoc") {
         return false;
     }
-    if name.starts_with("_estado") || name.starts_with("_state") || name.starts_with("estado.") || name.starts_with("state.") {
+    let state = name.starts_with("_estado") || name.starts_with("_state") || name.starts_with("estado.") || name.starts_with("state.");
+    if state && matches!(ext.as_str(), "" | "json" | "yaml" | "yml" | "toml") {
         return false;
     }
     !extra_ignore.iter().any(|g| glob_match(g, path) || glob_match(g, &name))

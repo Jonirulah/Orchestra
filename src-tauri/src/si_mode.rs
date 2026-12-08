@@ -41,8 +41,9 @@ const LOG_MAX: u64 = 256 * 1024;
 const HOOK_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 /// Tool calls that are not reads (shell, edits…) in one turn that count as "long work".
 pub const LONG_WORK_CALLS: u32 = 25;
-/// Subagent types that only read or look things up: launching them is not a risk signal.
-const READ_ONLY_AGENTS: &[&str] = &["explore", "web-fetch", "claude-code-guide", "statusline-setup"];
+/// Subagent types that only read or look things up: launching them is not a risk signal (`statusline-setup` is not
+/// one: it has Edit).
+const READ_ONLY_AGENTS: &[&str] = &["explore", "web-fetch", "claude-code-guide"];
 const MAX_GLOBS: usize = 64;
 const MAX_GLOB_LEN: usize = 200;
 const MAX_PANES: usize = 512;
@@ -272,6 +273,10 @@ pub struct Counts {
     pub failed: u32,
     pub cross: u32,
     pub truncated: u32,
+    /// `avail=`: model families usable right now. `None` = not said (an older Second Opinion).
+    pub avail: Option<u32>,
+    /// `delta=`: files a blind advisor that answered really got (0 = none). `None` = not said.
+    pub delta: Option<u32>,
 }
 
 /// What came back from a consult.
@@ -305,6 +310,8 @@ fn counts_after(tail: &str) -> Option<Counts> {
             "failed" => (c.failed, failed) = (n, true),
             "cross" => c.cross = n,
             "truncated" => c.truncated = n,
+            "avail" => c.avail = Some(n),
+            "delta" => c.delta = Some(n),
             _ => break,
         }
         if digits.len() != val.len() {
@@ -392,10 +399,30 @@ impl ConsultCall {
         }
     }
 
-    /// Second Opinion's own panel (the agent did not pick the models), nobody failed, and one family answered: one
-    /// family is all there is.
+    /// [`Self::is_cold`] for a turn: when the turn changed code, a blind advisor that got NO file (`delta=0`) reviewed
+    /// nothing and is not cold. Without the `delta` counter, what the tag says stands.
+    pub fn is_cold_in(&self, code_changed: bool) -> bool {
+        self.is_cold() && !(code_changed && self.empty_blind())
+    }
+
+    /// Blind, and the answer says the advisor got no file to look at (`delta=0`).
+    fn empty_blind(&self) -> bool {
+        self.answer.as_ref().is_some_and(|a| a.context.is_some_and(|c| c.mode == ContextMode::Blind || c.blind_one)) && self.counts().and_then(|k| k.delta) == Some(0)
+    }
+
+    /// One model family is all there is: the answer says so (`avail=1`, a panel that one family answered); without
+    /// that counter, Second Opinion's own panel (the agent did not pick the models), nobody failed, one family.
     fn alone(&self) -> bool {
-        self.panel && !self.picked && self.counts().is_some_and(|k| k.families == 1 && k.failed == 0)
+        match self.counts() {
+            Some(k) if k.avail.is_some() => self.panel && k.families == 1 && k.avail == Some(1),
+            k => self.panel && !self.picked && k.is_some_and(|k| k.families == 1 && k.failed == 0),
+        }
+    }
+
+    /// This consult shows by itself that one family is all there is (a follow-up goes to whoever is in the thread:
+    /// only its `avail=` says what is available).
+    fn shows_alone(&self) -> bool {
+        self.alone() && (!self.follow_up || self.counts().is_some_and(|k| k.avail.is_some()))
     }
 }
 
@@ -456,15 +483,9 @@ fn count_lines(s: &str) -> u32 {
     }
 }
 
-/// Notes and state files are not code: the rule of the subagent receipts (`receipt::is_code_file`), mirrored.
+/// Notes and state files are not code: the one rule of the subagent receipts (`receipt::is_code_file`).
 fn is_note(path: &str) -> bool {
-    let p = path.replace('\\', "/");
-    let name = p.rsplit('/').next().unwrap_or(&p).to_lowercase();
-    let ext = match name.rfind('.') {
-        Some(i) if i > 0 => &name[i + 1..],
-        _ => "",
-    };
-    matches!(ext, "md" | "mdx" | "txt" | "log" | "rst" | "adoc") || name.starts_with("_estado") || name.starts_with("_state") || name.starts_with("estado.") || name.starts_with("state.")
+    !crate::receipt::is_code_file(path, &[])
 }
 
 /// What changed the code last (for the words the agent gets).
@@ -1190,7 +1211,7 @@ fn standing_at(level: Level, turn: &Turn, cfg: &Config, launch: Option<u32>) -> 
     let families = |c: &ConsultCall| c.counts().map(|k| k.families);
     let one_family = if valid.iter().any(|c| families(c).is_some_and(|n| n >= 2)) {
         false
-    } else if valid.iter().any(|c| c.alone()) && turn.consults.iter().any(|c| c.alone() && !c.follow_up) {
+    } else if valid.iter().any(|c| c.alone()) && turn.consults.iter().any(ConsultCall::shows_alone) {
         // A follow-up goes to whoever is in the thread: one family there says nothing about what is available. It
         // counts once a panel of Second Opinion's own choosing showed, in this turn, that one family is all there is.
         true
@@ -1198,7 +1219,7 @@ fn standing_at(level: Level, turn: &Turn, cfg: &Config, launch: Option<u32>) -> 
         return unmet(if valid.iter().any(|c| c.panel && families(c).is_none()) { Unmet::Counts } else { Unmet::Families });
     };
     if level == Level::Max && launch.is_none() {
-        if !valid.iter().any(|c| c.is_cold()) {
+        if !valid.iter().any(|c| c.is_cold_in(changed.is_some())) {
             return Standing { unmet: Some(Unmet::Cold), one_family };
         }
         if !valid.iter().any(|c| c.follow_up) {
@@ -1293,8 +1314,14 @@ pub fn decide(input: &Value, level: Level, cfg: &Config, turn: &Turn) -> Decisio
                 Level::Debate => "a `follow_up` to the panel is enough",
                 _ => "a `follow_up` is enough",
             };
+            // A blind consult that got no file: say how to fix it in one step.
+            let empty = if unmet == Unmet::Cold && turn.consults.iter().any(|c| c.answered() && c.empty_blind()) {
+                " The blind advisor was shown NO file (`delta=0`): you probably committed before consulting, so the diff against HEAD is empty. Ask blind again with `base_ref` set to the commit before your changes, or attach the files you changed."
+            } else {
+                ""
+            };
             Decision::Block(format!(
-                "{MARKER} Super Intelligence mode (level \"{}\"): this turn needs a second opinion because {}, and {}. {} Then finish. Only a consult that answers without error AFTER your last code change counts: if you change code after it, consult again ({again}). This check runs once per turn; if Second Opinion is unavailable, say so and finish: the turn is then recorded as unvalidated.",
+                "{MARKER} Super Intelligence mode (level \"{}\"): this turn needs a second opinion because {}, and {}.{empty} {} Then finish. Only a consult that answers without error AFTER your last code change counts: if you change code after it, consult again ({again}). This check runs once per turn; if Second Opinion is unavailable, say so and finish: the turn is then recorded as unvalidated.",
                 level.as_str(),
                 reason.sentence(),
                 had(unmet, turn.last_change(cfg).map(|(_, kind)| kind)),
@@ -1408,10 +1435,12 @@ pub fn clear_mark(si_dir: &Path, pane: &str) {
     }
 }
 
-/// Is the pane still "unvalidated"? Until a consult answers after the mark, in the session it was made in.
-fn mark_stands(m: &Mark, session: Option<&str>, turn: &Turn) -> bool {
+/// Is the pane still "unvalidated"? In the session it was made in, until a turn whose consults MEET the level (the
+/// standing the Stop hook judges by) has an answer after the mark. Any consult is not enough: one advisor about
+/// something else does not lift a mark made at "max".
+fn mark_stands(m: &Mark, session: Option<&str>, turn: &Turn, level: Level, cfg: &Config) -> bool {
     let same_session = m.session.is_empty() || session.is_none_or(|s| s == m.session);
-    same_session && turn.last_answer_t <= m.t
+    same_session && !(turn.last_answer_t > m.t && standing(level, turn, cfg).unmet.is_none())
 }
 
 /// Marks of panes that are no longer in the mode.
@@ -1510,6 +1539,18 @@ pub fn hook_decide(input: &Value, dir: &Path) -> Option<Value> {
 
 fn decide_and_record(input: &Value, dir: &Path) -> Option<Value> {
     let started = std::time::Instant::now();
+    if input["hook_event_name"].as_str() == Some("PreToolUse") {
+        let tool = input["tool_name"].as_str().unwrap_or("");
+        // The write barrier: before anything else (subagents and panes whose level is off included), from the call
+        // alone.
+        if let Some(d) = barrier(input, dir, tool) {
+            return Some(d);
+        }
+        // A file or shell call is only looked at for the barrier: no config, no transcript, no log line.
+        if !LAUNCH_TOOLS.contains(&tool) {
+            return None;
+        }
+    }
     let pane = input["orchestra_pane"].as_str().map(str::to_string).or_else(|| std::env::var(PANE_ENV).ok())?;
     let pane = pane.as_str();
     let (d, level, cfg, turn) = decision_of(dir, pane, input)?;
@@ -1536,7 +1577,7 @@ fn decide_and_record(input: &Value, dir: &Path) -> Option<Value> {
         }
         // A consult answered since the hook last let go (or the pane runs another session): no longer unvalidated.
         if let Some(m) = read_mark(dir, pane) {
-            if !mark_stands(&m, Some(&session).filter(|s| !s.is_empty()).map(String::as_str), &turn) {
+            if !mark_stands(&m, Some(&session).filter(|s| !s.is_empty()).map(String::as_str), &turn, level, &cfg) {
                 clear_mark(dir, pane);
             }
         }
@@ -1547,6 +1588,24 @@ fn decide_and_record(input: &Value, dir: &Path) -> Option<Value> {
     line["ms"] = json!(started.elapsed().as_millis() as u64);
     log_line(dir, &line.to_string());
     render(&d).and_then(|s| serde_json::from_str(&s).ok())
+}
+
+/// The write barrier ([`crate::si_protect`]): a refusal with a generic reason and a code; the detail goes to the log.
+fn barrier(input: &Value, dir: &Path, tool: &str) -> Option<Value> {
+    let started = std::time::Instant::now();
+    let cwd = input["cwd"].as_str().unwrap_or("");
+    let hit = crate::si_protect::write_hit(tool, &input["tool_input"], cwd, &crate::si_protect::protected_dirs(dir), &crate::si_protect::Homes::from_env())?;
+    let code = crate::si_protect::DENY_CODE;
+    let pane = input["orchestra_pane"].as_str().map(str::to_string).or_else(|| std::env::var(PANE_ENV).ok()).filter(|p| valid_pane_id(p)).unwrap_or_default();
+    let detail: String = format!("{tool} writes {}", hit.target).chars().filter(|c| !c.is_control()).take(200).collect();
+    let mut line = json!({ "t": now_secs(), "pane": pane, "event": "PreToolUse", "decision": "deny", "code": code, "detail": detail });
+    if input["agent_id"].as_str().is_some_and(|s| !s.is_empty()) {
+        line["subagent"] = json!(true);
+    }
+    line["ms"] = json!(started.elapsed().as_millis() as u64);
+    log_line(dir, &line.to_string());
+    let reason = format!("[Orchestra] Refused: this call would change Orchestra's own files (the Super Intelligence mode, its programs or the guard rules), which agents may not change. Leave them as they are; the user changes them in Orchestra. Code {code}.");
+    render(&Decision::Deny(reason)).and_then(|s| serde_json::from_str(&s).ok())
 }
 
 /// `orchestra.exe --si-hook <si dir>` (Claude Code's hooks): reads the hook JSON on stdin, prints the decision and
@@ -1573,6 +1632,10 @@ pub fn run_hook(args: &[String]) -> i32 {
 
 // ---------- settings file with the hooks ----------
 
+/// The tools the PreToolUse hook sees: launches (the plan check) and the file and shell tools (the write barrier,
+/// decided from the call alone: [`crate::si_protect`]).
+pub const PRE_TOOL_MATCHER: &str = "Agent|Task|Workflow|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell";
+
 /// The `hooks` block: Orchestra's exe in exec form (no shell), with a short timeout.
 pub fn hooks_json(exe: &Path, si_dir: &Path) -> Value {
     let cmd = exe.to_string_lossy().replace('\\', "/");
@@ -1581,7 +1644,7 @@ pub fn hooks_json(exe: &Path, si_dir: &Path) -> Value {
     json!({
         "Stop": [{ "hooks": [hook] }],
         "UserPromptSubmit": [{ "hooks": [hook] }],
-        "PreToolUse": [{ "matcher": "Agent|Task|Workflow", "hooks": [hook] }],
+        "PreToolUse": [{ "matcher": PRE_TOOL_MATCHER, "hooks": [hook] }],
     })
 }
 
@@ -1729,7 +1792,7 @@ pub fn pane_info(base: &Path, pane: &str, session: Option<&str>, turn: &Turn) ->
     let mut info = info_of(level, &cfg, turn, live);
     // The hook let this pane go on without the level being met and no consult answered since: that is what shows,
     // unless the hook is holding the agent again right now.
-    if let Some(m) = read_mark(&si, pane).filter(|m| mark_stands(m, session, turn)) {
+    if let Some(m) = read_mark(&si, pane).filter(|m| mark_stands(m, session, turn, level, &cfg)) {
         if !(info.state == "blocked" && turn.asked_t > m.t) {
             info.state = "unvalidated".into();
             if info.reason.is_none() && !m.reason.is_empty() {

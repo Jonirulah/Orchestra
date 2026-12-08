@@ -614,7 +614,8 @@ verified live)*.
   what the level expects; launching agents is refused once until the plan has been consulted. The second time it always passes.
 - **What counts as a consult**: one that an advisor **answered** (a call that ends in an error, or a panel where nobody
   answered, does not count) **after the last code change** of the turn. Code changes are edits of files that are not notes
-  (`.md`, `.txt` and the like do not count), shell commands that write a file (`>`, `tee`, `sed -i`, `Set-Content`…; a program
+  (`.md`, `.txt` and the like do not count; `state.*`, `_state*`, `estado.*` and `_estado*` are notes only with a notes or data
+  extension such as `.json`, `.yaml`, `.toml`, or none, so `state.rs` is code), shell commands that write a file (`>`, `tee`, `sed -i`, `Set-Content`…; a program
   that writes files by itself is not seen) and a subagent that comes back having changed code. A later change makes the earlier
   consults stale: at *Consult* and *Debate* a follow-up on the same thread covers it, *Max* needs its blind advisor and its
   follow-up again. *Debate* needs a panel in which **two model families** answered (leave `models` out and Second Opinion
@@ -622,13 +623,33 @@ verified live)*.
   plus one advisor asked **blind** and a follow-up answering the objections. Blind means `context: "blind"`, asked for by the
   agent or picked by Second Opinion itself (its default at effort `max`); `fresh`, or leaving the session out, is not blind.
   The hook reads this on the first line of each answer: the `[context_used=…]` tag and the counters after it (`families=`,
-  `answered=`, `failed=`). Answers of an older Second Opinion, without counters, still count for *Consult* when they are not
-  errors, but cannot show two families, so they do not meet *Debate* or *Max*.
+  `answered=`, `failed=`, `avail=`, `delta=`). Answers of an older Second Opinion, without counters, still count for *Consult*
+  when they are not errors, but cannot show two families, so they do not meet *Debate* or *Max*. `avail=` (families usable right
+  now) says whether one family is all there is; without it, a panel of Second Opinion's own choosing in which one family answered
+  and nobody failed is taken as that. A blind advisor with `delta=0` (it was shown no file, usually because the changes were
+  committed before the consult and the diff against HEAD is empty) is not the cold look of *Max* when the turn changed code: ask
+  blind again with `base_ref` set to the commit before your changes, or attach the files. With no code change in the turn (a plan
+  reviewed before any edit) it still counts; without a `delta=` counter the tag decides as before. `cross=`, `rounds` and
+  `truncated=` are read but not checked, and a follow-up counts whatever it says.
+- **What it cannot see**: changes made by a script or program, by a shell command it does not recognise as a write, or by an MCP
+  tool are neither risk signals nor do they make a consult stale (a check of the work tree is planned). It holds a turn once:
+  the second time it lets it go and the turn is recorded as unvalidated.
+- **Orchestra's own files**: in a Claude Code terminal with the mode's hooks, a call that writes into `si`, `bin` or `guard` of Orchestra's
+  data folder is refused with code `SI-P1` (the detail goes to `si/hook.log`), also inside subagents and when the terminal's level
+  is off. File tools are judged by the path they write (relative, other case, `/` or `\`, `\\?\`, Git Bash `/c/…`, `~`,
+  `%APPDATA%`, `$env:USERPROFILE`…); shell commands by redirections and write or remove verbs (`rm`, `del`, `Remove-Item`, `mv`,
+  the destination of `cp`/`Copy-Item`, `Set-Content`, `Out-File`, `tee`, `sed -i`, `New-Item`, `truncate`, `git checkout`/
+  `restore`/`clean`…). Reading, listing, searching or copying from them is never refused. It is a barrier against the obvious
+  write, not a sandbox: a `cd` in one call and a relative write in the next, paths built from variables, encoded commands, a
+  script that writes the file, 8.3 names and junctions get through. Codex and Antigravity terminals do not have it yet (their
+  adapters pass the mode only launches of work). Each file or shell call now starts the hook once (about 25-30 ms); it decides
+  from the call alone, reads no transcript and logs nothing unless it refuses.
 - **The indicator**: the status line of the terminal gets a second line, for example
   `SI · consult · risk: sensitive path · 0 this turn · 2 in session · consult due`. States: *consult due* (the turn fired and no
   consult counts yet), *consult requested* (the hook held the end of the turn once), *consulted*, *consulted (one family)*,
   *objections pending* (the advisor asked for something and no follow-up answered it) and **unvalidated**: the hook had already
-  asked once and the turn (or a launch of agents) went on without the consult. It stays until the next consult answers. Hover the line for the detail (which path, how many lines, what is missing); click it to change the
+  asked once and the turn (or a launch of agents) went on without the consult. It stays until a turn whose consults meet the
+  level answers after it (one advisor about something else does not lift a *Max* mark). Hover the line for the detail (which path, how many lines, what is missing); click it to change the
   level. The same line is in the agent tree. *Google quota low* appears when the Antigravity accounts of Second Opinion are under 15 %.
 - **Your statusline**: the level is in the environment variable `ORCHESTRA_SI_LEVEL` (`consult`, `debate`, `max`; empty when off).
 - **Cost**: each fired turn spends advisor calls from the same subscriptions Second Opinion uses: one answer at *Consult*, two per
