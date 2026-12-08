@@ -280,7 +280,7 @@
               {#if h.quota.length}<small>{h.quota.join(' · ')}</small>{/if}
               {#if h.credit !== null}<small>{t('addons.so.healthCredit', { n: h.credit.toFixed(2) })}</small>{/if}
               {#if h.models.length}<small>{t('addons.so.healthModels', { list: h.models.join(', ') })}</small>{/if}
-              {#each h.problems as pr, i (i)}<small class="so-fix">{pr.msg}. {t('addons.so.healthFix', { fix: pr.fix })}</small>{/each}
+              {#each h.problems as pr, i (i)}<small class="so-fix">{pr.msg.replace(/[.]$/, "")}. {t('addons.so.healthFix', { fix: pr.fix })}</small>{/each}
             </div>
           </details>
         </li>
