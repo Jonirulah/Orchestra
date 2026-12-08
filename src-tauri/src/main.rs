@@ -12,6 +12,7 @@ mod clipimg;
 mod commands;
 mod conpty_bundle;
 mod consumption;
+mod encbackup; // encrypted full backup: the plain one plus Orchestra's vault secrets
 mod fonts;
 mod git;
 mod glass;
@@ -144,6 +145,10 @@ fn main() {
             vault::secret_delete,
             vault::secret_copy,
             vault::ssh_keys_list,
+            encbackup::backup_encrypt,
+            encbackup::backup_decrypt,
+            encbackup::backup_apply_secrets,
+            encbackup::backup_discard_secrets,
             vault::ssh_keygen,
             vault::ssh_key_reveal,
             vault::ssh_key_forget_passphrase,

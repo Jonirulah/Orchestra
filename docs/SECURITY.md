@@ -12,7 +12,7 @@ own services, as they do outside Orchestra.
 | Data | Location | Notes |
 |---|---|---|
 | Layout, hosts, accounts, settings | `%APPDATA%\dev.orchestra.app\state.json` | **No secrets.** Hosts store only flags such as "has a saved password". |
-| SSH passwords / passphrases | Windows Credential Manager, service `dev.orchestra.app` | Write-only from the UI: no command returns a secret to the frontend. |
+| SSH passwords / passphrases | Windows Credential Manager, service `dev.orchestra.app` | Write-only from the UI: no command returns a secret to the frontend. The only copy that can leave the vault is the opt-in **encrypted backup** (below), written by the backend. |
 | Usage snapshots | `…\quota\<account>.json` (+ `.raw.txt`, `.query-raw.txt`) | Percentages and reset times only. `.query-raw.txt` is the body of the last usage-query answer (max 4 KB, never the token). |
 | MCP token and client config | `…\mcp\token`, `…\mcp\claude-mcp.json` | Plain text, but both files and the `mcp` folder are restricted to your Windows user with `icacls` (inheritance removed). If that fails, Settings → MCP shows a warning and the files keep the inherited permissions. |
 | MCP audit log | `…\mcp\audit.jsonl` | One line per agent call; rotated at 1 MB. For `run_command` it also holds the command and the first 2 KB of its output. |
@@ -429,7 +429,7 @@ The backup file is plain JSON in a place you choose, so it is built from allow-l
 passphrases (they stay in Windows Credential Manager; the `hasPassword` / `hasPassphrase` flags and the vault entry name
 `ORCHESTRA_ASKPASS_KEY` are dropped too), nothing from the Claude/Codex account folders (tokens, `.credentials.json`, `.claude.json`),
 no usage-query flag or token, and no live pane state (`lastSession`). Keys whose name looks like a secret are scrubbed as a second layer.
-On the new computer you enter the passwords again and sign in to each agent again.
+On the new computer you enter the passwords again and sign in to each agent again, or use the encrypted backup below.
 
 A file you import is **untrusted data**, because pane specs are executed when the panes launch. Before anything changes, the file is
 parsed and checked: size <= 5 MB, `app` and `format` (a newer format is refused), list sizes, and every pane spec (program string, args
@@ -443,6 +443,69 @@ is not one of the file's accounts is dropped, so a file cannot point a tag at an
 of a tag is neither exported nor imported.
 The summary shows a warning while *Workspaces* is ticked (and when hosts carry a remote command or jump host): only import backups you
 made yourself. *Replace* needs the usual second click.
+
+## Encrypted backup (with saved secrets)
+
+**Rule:** secrets never go into a backup, **except** the opt-in *encrypted backup*, and only encrypted as described here. The plain
+JSON backup above never contains them, whatever you tick (a test plants secret values in the state and checks they are not in it).
+
+What it contains: the plain backup (same allow-lists, same scrubbing) plus the values of Orchestra's own vault entries that belong to
+it, chosen by an allowlist of entry names in `src-tauri/src/encbackup.rs` (`classify`):
+
+| Vault entry | Exported when |
+|---|---|
+| `host:<id>:password`, `host:<id>:passphrase` | `<id>` is a host in this backup |
+| `key:<name>:passphrase` | `~/.ssh/<name>.pub` exists; the file stores that public key's SHA-256 fingerprint |
+| `addon.second-opinion.openrouter` | the Second Opinion OpenRouter key is saved |
+
+Never exported: temporary (`tmp:`) and test (`test:`) entries, any other name, any other application's credentials (the vault only
+reads the service `dev.orchestra.app`), and agent sign-ins: Claude / Codex / opencode / Antigravity tokens and `.credentials.json`
+are not vault entries and are not read. If a future feature stores an agent token in the vault, it must be added to the allowlist on
+purpose (and documented here) to travel.
+
+**Format and crypto** (version 1). The file is ASCII: `-----BEGIN ORCHESTRA ENCRYPTED BACKUP-----`, base64, `-----END …-----`. Inside,
+a 61-byte header (`ORCHBK`, format version, KDF id, Argon2 memory / passes / lanes, a random 16-byte salt, AEAD id, a random 24-byte
+nonce) and the ciphertext with its 16-byte tag. The key is derived from the passphrase (Unicode NFC) with **Argon2id** (v1.3) at
+**64 MiB, 3 passes, 1 lane** (the memory and passes of RFC 9106's second recommended option, which uses 4 lanes; the `argon2`
+crate computes lanes one after another, so 1 lane costs the same time and an attacker gains nothing from parallel lanes), and the JSON payload is encrypted with **XChaCha20-Poly1305**
+with the whole header as associated data, so changing any byte of the header or the body makes decryption fail. Keys, the
+decrypted payload, the normalized passphrase and secret values are kept in `Zeroizing` buffers, wiped when dropped, and the buffers
+that grow are sized up front. This is best effort: JSON parsing of a value with escape sequences, the Credential Manager API (UTF-16
+copies) and the webview make copies that cannot be wiped. Crates: RustCrypto `argon2` and `chacha20poly1305`, `zeroize`, `base64`, `unicode-normalization` (MIT / Apache-2.0).
+
+**Passphrase.** Asked twice on export; at least 12 characters with at least 6 different ones (enforced by the backend), and the
+screen also refuses runs (`abcd`, `4321`, `aaaa`), "orchestra" / "password" and your host or user names. *Generate* makes a
+100-bit one (20 characters from 32 symbols). It is never stored, logged or included in an error; it crosses the IPC once per export
+or decryption as a command argument and is moved into a wiped buffer at once (best effort: the copies the webview and the IPC layer
+make cannot be wiped).
+
+**Secret flow.** No secret value reaches the frontend. Export: the backend reads the allowlisted entries, encrypts and writes the file
+itself behind a native save dialog, and returns only the path and the entry names. Import: the page reads the file text or the
+pasted text (capped at 8 MB, also in the backend) and sends it with the passphrase; the backend refuses an unknown format, a newer version or Argon2 settings outside 19-256 MiB /
+2-10 passes / 1-4 lanes **before** deriving anything, then decrypts and returns the plain backup (validated again by `parseBackup`,
+like any imported file) and the entry **names**. *Discard*, a new file, leaving the Data tab or a decryption that finishes after
+any of those drops them. The values stay in the backend, behind a single-use random token, for at most 10
+minutes or until *Import selected* / *Discard*. A decrypted file with an entry outside the allowlist, a repeated entry, an empty or
+oversized value, or a key passphrase without its fingerprint is refused whole.
+
+**Applying.** The page plans which entry goes where (`planSecrets` in `src/lib/encbackup.ts`): a host secret only goes to a host that
+was actually imported with the same destination (`user@host:port`), jump host and access method; *Merge* writes it to a host it
+adds (replacing any stale entry left under that id) or to an existing duplicate that has no secret of that kind, and never overwrites a
+secret an existing host uses; *Replace* overwrites. Two file hosts that land on the same host here restore one secret. A key passphrase
+goes back only to a key in `~/.ssh` with the same fingerprint. Addon keys (the OpenRouter key decides whose account Second Opinion
+uses) have their own checkbox, off by default, and only go to the same entry. The backend checks every item again (the source is in the
+decrypted file, the target is in the allowlist and of the same kind, no repeated source or target) and refuses the whole plan if one is
+wrong, before writing anything; in that case (or when the 10 minutes ran out) nothing of the backup is imported and the file has to
+be decrypted again. It reports written / kept / skipped / failed entries by name, and the "has a saved secret" flags are
+set only for what was written. A wrong passphrase and a modified file give the same message and nothing is applied. A write the
+Credential Manager refuses halfway is reported by name; the entries already written stay (re-importing with *Replace* is safe).
+
+**Threat model.** The encrypted backup protects the file **at rest**: someone who copies it (a USB stick, a cloud folder, a mail) gets
+nothing without the passphrase, and must guess it offline at the cost of one Argon2id derivation (64 MiB, 3 passes) per guess, so the
+passphrase strength is what matters. It reveals only its approximate size. It does **not** protect against malware running as your
+Windows user (which can read the Credential Manager directly) or a compromised Orchestra window, and a lost passphrase cannot be
+recovered. Someone who has both the file and the passphrase has your saved passwords: treat the pair like the passwords themselves.
+An encrypted file is still imported as untrusted data (its panes run commands), so only import backups you made yourself.
 
 ## Reporting a vulnerability
 

@@ -312,7 +312,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
 - 21 built-in color themes plus import of Windows Terminal, iTerm2, Alacritty and Orchestra themes; export and rename your own.
 - Fonts (with an "installed on this PC" check), cursor, scrollback, accent color, notifications, scan intervals.
 - **Backup / restore**: *Export everything* to one JSON file (settings, SSH hosts, accounts, themes, workspaces; no passwords or
-  logins) and *Import everything* (merge or replace, section by section).
+  logins) and *Import everything* (merge or replace, section by section). Opt-in **encrypted backup** that also carries your saved
+  SSH passwords and key passphrases (Argon2id + XChaCha20-Poly1305, your passphrase; never agent logins).
 - Interface in **English and Spanish** (follows Windows by default).
 
 ## Screenshots
@@ -414,7 +415,8 @@ it starts (for example `agy usage` for the Antigravity quota bars, or an MCP ser
   only the opt-in usage query does (two fields of `.credentials.json`, never stored or logged).
 - The **MCP server** listens on `127.0.0.1` only, behind a secret token, and only exposes hosts and terminals you allow. The tools that can change anything (`run_command`, `upload_file`, `download_file`, `job_start`, `job_stop`) follow the same rule: `read` hosts refuse them, `ask` hosts need your approval each time, `full` hosts run them directly (see [docs/SECURITY.md](docs/SECURITY.md)). On this PC those file tools never touch AppData,
   Orchestra's data, `.ssh` or any agent's account folders (`.claude*`, `.codex*`, `.antigravity*`, `.opencode*` and the rest).
-- Backups and exported hosts contain **no secrets**; an imported backup is treated as untrusted data and validated.
+- Backups and exported hosts contain **no secrets**, except the opt-in **encrypted backup**, which carries the saved SSH passwords
+  and passphrases encrypted with your passphrase (never agent logins); an imported backup is treated as untrusted data and validated.
 
 Full model, per feature: [docs/SECURITY.md](docs/SECURITY.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

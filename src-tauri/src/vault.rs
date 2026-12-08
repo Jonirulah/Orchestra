@@ -2,7 +2,8 @@
 //!
 //! Security rules:
 //! - No command returns a secret to the UI: only write, ask whether it exists, and delete.
-//! - The secret only leaves the vault through `run_askpass` (stdout to the `ssh` that asked for it).
+//! - The secret only leaves the vault through `run_askpass` (stdout to the `ssh` that asked for it) and the opt-in encrypted
+//!   backup (`encbackup.rs`), which encrypts the allowlisted entries into a file it writes itself.
 //! - Environment variables carry the key's NAME, never the value.
 //! - None of this writes secrets to logs or error messages.
 

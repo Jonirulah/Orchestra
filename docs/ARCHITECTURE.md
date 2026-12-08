@@ -236,6 +236,17 @@ content, and gives colliding entries new ids, remapping pane `ref`s. Replace swa
 not with a window reload: the panes being replaced are disposed (`T.dispose` kills their PTY) and the new ones launch when mounted; a reload
 would leave the old PTYs running in the backend. The `format` number gates future changes (a newer file is refused with a clear message).
 
+### Encrypted backup (`encbackup.ts` + `encbackup.rs`)
+
+The opt-in encrypted backup wraps the same plain backup. The page builds it with `buildBackup` and sends it with the passphrase to
+`backup_encrypt`; Rust reads the allowlisted vault entries of that backup (`classify`: `host:<id>:*`, `key:<name>:passphrase` bound to
+the public-key fingerprint, the Second Opinion key), seals `{v, backup, secrets}` (Argon2id 64 MiB/3/1, XChaCha20-Poly1305, the header
+as associated data, base64 armour) and writes the file behind a native save dialog. `backup_decrypt` returns the plain backup JSON
+(the page runs `parseBackup` on it as on any file) and the secret names; the values wait in Rust behind a single-use token.
+After `mergeBackup` / `replaceFromBackup` (which also return the host id map), `planSecrets` maps each secret to the host it belongs to,
+`backup_apply_secrets` checks and writes the plan, and `withSecretFlags` sets `hasPassword` / `hasPassphrase` for what was written
+before the store applies the state. Rules and threat model: [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets).
+
 ## Internationalization
 
 English base + Spanish; `src/lib/i18n.ts` (`t`, `tk`) with per-area dictionaries in `src/lib/locales/`. The UI is re-mounted when

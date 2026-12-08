@@ -527,12 +527,24 @@ test('replace never leaves zero workspaces', () => {
 
 test('replace hosts keeps the vault flag only if the host is the same and the method didn\'t change', () => {
   const cur = blank();
-  cur.hosts = [host('h-1', 'srv1.example.com', { authMethod: 'password', hasPassword: true }), host('h-2', 'srv2.example.com', { authMethod: 'key', hasPassphrase: true })];
+  cur.hosts = [host('h-1', 'srv1.example.com', { user: 'root', port: 2222, authMethod: 'password', hasPassword: true }), host('h-2', 'srv2.example.com', { authMethod: 'key', hasPassphrase: true })];
   const bk = sectionsOf(stateA());
   bk.hosts[1] = { ...bk.hosts[1], authMethod: 'agent' };   // h-2 changes method: the saved secret is no longer used
   const { state } = replaceFromBackup(cur, bk, only('hosts'));
   assert.equal(state.hosts[0].hasPassword, true);
   assert.equal(state.hosts[1].hasPassphrase, undefined);
+});
+
+test('replace hosts: a file reusing a host id for another destination does not inherit its saved password', () => {
+  const cur = blank();
+  cur.hosts = [host('h-1', 'srv1.example.com', { user: 'root', port: 2222, authMethod: 'password', hasPassword: true })];
+  const bk = sectionsOf(stateA());
+  for (const other of [{ host: 'attacker.example.com' }, { user: 'admin' }, { port: 22 }, { proxyJump: 'me@jump.attacker.example' }]) {
+    const b = { ...bk, hosts: [{ ...bk.hosts[0], ...other }] };
+    const { state } = replaceFromBackup(cur, b, only('hosts'));
+    assert.equal(state.hosts[0].id, 'h-1');
+    assert.equal(state.hosts[0].hasPassword, undefined, JSON.stringify(other));
+  }
 });
 
 test('replace settings: usageQuery stays as it was and a custom theme that doesn\'t arrive falls back to the built-in one', () => {
