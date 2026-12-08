@@ -737,7 +737,7 @@ test('HTTP tools: parallel read + grep in one round, then the answer; tree in th
     const r = await s.call('ask', { model: 'qwen', question: 'Where is the answer?', include_session: false, folder: p.proj });
     assert.ok(!r.isError, r.content[0].text);
     const t = r.content[0].text;
-    assert.match(t, /1 tool round · read 1 files · 1 searches/);
+    assert.match(t, /1 tool round · read 1 file · 1 search/);
     assert.match(t, /src\/deep\.rs:2: \/\/ the answer is KESTREL-58/);
     assert.match(t, /2: \/\/ the answer is KESTREL-58/);
     const first = o.bodies[0];

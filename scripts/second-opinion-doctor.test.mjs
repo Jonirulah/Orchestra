@@ -57,7 +57,8 @@ test('agy: version, models offered and quota per family; a model not offered and
   assert.equal(g.accounts[0].signedIn, true);
   assert.deepEqual(g.accounts[0].offers, ['gemini-pro-orchestrator-argon', 'claude-opus-5-5-medium']);
   assert.equal(g.accounts[0].quota['3p-5h'].left, 0);
-  assert.equal(rep.models.argon.status, 'warn', 'usable, with the 0% family reported on the provider');
+  assert.equal(rep.models.argon.status, 'ok', 'Gemini model: the Claude/GPT family at 0% is not its problem');
+  assert.equal(rep.models.argon.reason, '');
   assert.match(g.accounts[0].problems.map((p) => p.msg).join('\n'), /Claude and GPT models: 5-hour quota at 0% until 2099/);
   assert.equal(rep.models.hydrogen.status, 'missing');
   assert.match(rep.models.hydrogen.reason, /gemini-4-hydrogen-xhigh is not offered by this account/);
@@ -156,4 +157,50 @@ test('a degraded model (usable, with a problem) still answers, with a one-line h
     assert.ok(!r.isError, r.content[0].text);
     assert.match(r.content[0].text.split('\n')[0], / · health warning: argon: version 1\.0\.3 is older than 1\.5\.25/);
   } finally { s.close(); }
+});
+
+test('a model the last check found broken is checked again before refusing: fixed since → the consult goes through', async () => {
+  const d = dataDir(config(['hydrogen']));
+  await doctor(d, { SECOND_OPINION_AGY: FAKE, FAKE_AGY_MODELS: 'gemini-pro-orchestrator-argon' });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'doctor.json'), 'utf8')).models.hydrogen.status, 'missing');
+  // Now the account offers it (the default list of the double includes hydrogen).
+  const s = server({ SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_AGY: FAKE });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'hydrogen', question: 'q', include_session: false });
+    assert.ok(!r.isError, r.content[0].text);
+    assert.match(r.content[0].text, /answer from default with gemini-4-hydrogen-xhigh/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'doctor.json'), 'utf8')).models.hydrogen.status, 'ok', 'the re-check was saved');
+  } finally { s.close(); }
+});
+
+test('live test (--doctor-live): the model reads the sentinel file of a temp folder and cannot write; the folder is removed', async () => {
+  let n = 0, word = null;
+  const srv = http.createServer((req, res) => {
+    let body = ''; req.on('data', (x) => (body += x)); req.on('end', () => {
+      if (req.url.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[]}'); }
+      const b = JSON.parse(body); n++;
+      const tool = b.messages.find((m) => m.role === 'tool');
+      if (tool) word = (tool.content.match(/LIVE-[0-9A-F]{6}/) || [])[0];
+      const msg = n === 1
+        ? { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{"path":"sentinel.txt"}' } }] }
+        : { role: 'assistant', content: `The word is ${word}. I have no tool to write files.` };
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ message: msg }], usage: { prompt_tokens: 5, completion_tokens: 5 } }));
+    });
+  });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  try {
+    const c = config(['qwen'], { providers: { local: { base: `http://127.0.0.1:${srv.address().port}/v1` } } });
+    const d = dataDir(c);
+    const out = await new Promise((ok) => {
+      const p = spawn(process.execPath, [BUNDLE, '--doctor-live', 'qwen'], { env: { ...cleanEnv(), SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_NO_DOCTOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let o = ''; p.stdout.on('data', (x) => (o += x)); p.on('exit', () => ok(o));
+    });
+    const r = JSON.parse(out);
+    assert.ok(word, 'the model got the sentinel through read_file');
+    assert.equal(r.error, undefined, out);
+    assert.equal(r.read, true);
+    assert.equal(r.writeBlocked, true);
+    assert.equal(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('so-doctor-live-')).length, 0, 'temp folder removed');
+  } finally { srv.close(); }
 });

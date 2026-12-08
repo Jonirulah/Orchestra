@@ -124,7 +124,7 @@ test('agy through the bundle: the live file grows during the call, has start/ste
     const r = await s.call('ask', { model: 'neon', question: 'What is the secret word? Mail me at bob@example.com', include_session: false, folder });
     clearInterval(watch);
     assert.ok(!r.isError, r.content[0].text);
-    assert.match(r.content[0].text, /## neon \(gemini-4-neon-xhigh\) — [\d.]+ s · 10→5 tokens · Google subscription · read 1 files · 0 searches\n\nanswer from default with gemini-4-neon-xhigh/);
+    assert.match(r.content[0].text, /## neon \(gemini-4-neon-xhigh\) — [\d.]+ s · 10→5 tokens · Google subscription · read 1 file · 0 searches\n\nanswer from default with gemini-4-neon-xhigh/);
     const files = fs.readdirSync(dir);
     assert.equal(files.length, 1);
     assert.match(files[0], /^\d{13}-neon\.jsonl$/);

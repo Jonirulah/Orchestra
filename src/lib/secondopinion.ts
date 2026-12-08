@@ -223,7 +223,7 @@ export function healthRows(rep: DoctorReport | null): HealthRow[] {
 }
 /** "gemini-5h 45%" per quota bucket. */
 function quotaLines(a: DoctorAccount | undefined): string[] {
-  return Object.entries(a?.quota || {}).map(([id, q]) => `${id} ${typeof q.left === 'number' ? Math.round(q.left * 100) + '%' : '?'}`);
+  return Object.entries(a?.quota || {}).map(([id, q]) => `${id} ${typeof q.left === 'number' ? Math.round(q.left * 100) + '%' : '?'}${q.reset ? ` (reset ${q.reset})` : ''}`);
 }
 /** Health of one model by name (null = not checked yet). */
 export function modelHealth(rep: DoctorReport | null, name: string): DoctorModel | null {

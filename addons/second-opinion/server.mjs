@@ -823,7 +823,7 @@ async function callHttp1(cfg, mod, prov, user, effort, images, { prior = null, s
   }
   const answer = j.choices?.[0]?.message?.content || "(empty answer)";
   messages.push({ role: "assistant", content: answer });
-  const toolsNote = noTools || (tools ? `${rounds} tool round${rounds === 1 ? "" : "s"} · read ${reads} files · ${searches} searches${stop ? ` · stopped at ${stop}` : ""}` : null);
+  const toolsNote = noTools || (tools ? `${rounds} tool round${rounds === 1 ? "" : "s"} · read ${reads} file${reads === 1 ? "" : "s"} · ${searches} search${searches === 1 ? "" : "es"}${stop ? ` · stopped at ${stop}` : ""}` : null);
   return { text: answer, input: tot.input, cached: tot.cached, output: tot.output, cost: tot.costKnown ? tot.cost : null, toolsNote, rounds, reads, searches, state: { messages: textOnlyMessages(messages) } };
 }
 
@@ -1083,7 +1083,7 @@ async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = 
       const msg = (se + "\n" + so).trim().split("\n").filter((l) => /error|auth|login|sign|quota|not found|denied|limit|model/i.test(l)).slice(-4).join(" | ") || `exit ${code}: ${(se + " " + so).trim().slice(-300)}`;
       throw new Error(`agy (${mod.id}): ${msg.slice(0, 600)}${prior ? AGY_LOST : ""}`);
     }
-    const extra = folder ? ` · read ${reads} files · ${searches} searches${r.denied || resumed ? ` · denied: ${r.denied || "yes"}${resumed ? " (resumed)" : ""}` : ""}` : "";
+    const extra = folder ? ` · read ${reads} file${reads === 1 ? "" : "s"} · ${searches} search${searches === 1 ? "" : "es"}${r.denied || resumed ? ` · denied: ${r.denied || "yes"}${resumed ? " (resumed)" : ""}` : ""}` : "";
     const saw = imgPaths.length ? ` · opened ${seen}/${imgPaths.length} images` : "";
     const conv = r.conversation || conv0 || prior?.conv;
     // agy's usage is cumulative for the conversation: this turn = totals now − totals after the previous turn.
@@ -1270,8 +1270,8 @@ async function askOne(name, user, o = {}) {
   const prov = cfg.providers[mod.provider];
   if (!prov) throw new Error(`unknown provider "${mod.provider}"`);
   const type = prov.type || "http";
-  const health = doctorCached()?.models?.[name];
-  if (health?.status === "missing") throw new Error(`${name} is not usable right now: ${health.reason} (the providers tool and Settings → Addons → Second Opinion show how to fix it)`);
+  const health = await currentHealth(name);
+  if (health?.status === "missing") throw new Error(`${name} is not usable right now: ${health.reason} (checked again just now; the providers tool with refresh: true and Settings → Addons → Second Opinion show how to fix it)`);
   if (prior) {
     const st = prior.state || {};
     const fits = type === "agy" ? !!st.conv : type === "http" ? Array.isArray(st.messages) : Array.isArray(st.history);
@@ -1576,10 +1576,11 @@ function runBrief(exe, args, env = {}, ms = 20_000) {
   return new Promise((ok) => {
     let p; try { p = launch(exe, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1", ...env } }); } catch (e) { return ok({ ok: false, out: e.message, missing: true }); }
     let out = "";
-    const t = setTimeout(() => killTree(p), ms);
+    let timedOut = false;
+    const t = setTimeout(() => { timedOut = true; killTree(p); }, ms);
     p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d));
     p.on("error", (e) => { clearTimeout(t); ok({ ok: false, out: e.message, missing: e.code === "ENOENT" }); });
-    p.on("exit", (code) => { clearTimeout(t); setTimeout(() => ok({ ok: code === 0, out: out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim() }), 30); });
+    p.on("exit", (code) => { clearTimeout(t); setTimeout(() => ok({ ok: code === 0, timedOut, out: out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim() }), 30); });
   });
 }
 // Where an exe would be found on PATH, and PATH entries that point to folders that no longer exist (a stale install).
@@ -1633,14 +1634,17 @@ async function checkCli(type, prov, cfg, models) {
     if (type === "agy") {
       const u = await runBrief(r.exe, ["usage", "--json"], accountEnv("agy", c), 30_000);
       let j = null; try { j = JSON.parse(u.out.slice(u.out.indexOf("{"))); } catch {}
-      if (!j || j.status !== "SUCCESS" || !j.command?.data?.groups) {
+      if (u.timedOut) {
+        // Slow, not necessarily broken: usable, with a warning (a consult will tell).
+        a.problems.push({ msg: "agy usage did not answer in 30 s (quota unknown)", fix: "Re-check later; if it keeps happening, run `agy usage` in a terminal" });
+      } else if (!j || j.status !== "SUCCESS" || !j.command?.data?.groups) {
         a.signedIn = false;
-        a.problems.push({ msg: `not signed in (or agy usage failed: ${(j?.error || u.out).toString().split("\n")[0].slice(0, 120)})`, fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `agy` once in a terminal to sign in" });
+        a.problems.push({ msg: `not signed in (or agy usage failed: ${scrub((j?.error || u.out).toString().split("\n")[0].slice(0, 120))})`, fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `agy` once in a terminal to sign in" });
       } else {
         a.signedIn = true;
         a.quota = {};
         for (const g of j.command.data.groups) for (const b of g.buckets || []) a.quota[b.id] = { left: b.remaining_fraction, reset: b.reset_time || null, group: g.name };
-        for (const [id, q] of Object.entries(a.quota)) if (typeof q.left === "number" && q.left <= 0) a.problems.push({ msg: `${q.group}: ${id.endsWith("5h") ? "5-hour" : "weekly"} quota at 0%${q.reset ? ` until ${q.reset}` : ""}`, fix: "wait for the reset, or enable another Google account" });
+        for (const [id, q] of Object.entries(a.quota)) if (typeof q.left === "number" && q.left <= 0) a.problems.push({ family: id.startsWith("3p") ? "3p" : "gemini", msg: `${q.group}: ${id.endsWith("5h") ? "5-hour" : "weekly"} quota at 0%${q.reset ? ` until ${q.reset}` : ""}`, fix: "wait for the reset, or enable another Google account" });
         const m = await runBrief(r.exe, ["models"], accountEnv("agy", c), 30_000);
         a.offers = m.ok ? m.out.split("\n").map((l) => l.split("\t")[0].trim()).filter((x) => /^[a-z0-9][a-z0-9.-]+$/.test(x)) : null;
       }
@@ -1655,7 +1659,7 @@ async function checkCli(type, prov, cfg, models) {
     }
     r.accounts.push(a);
   }
-  const usable = r.accounts.filter((a) => a.signedIn);
+  const usable = r.accounts.filter((a) => a.signedIn !== false);
   r.status = !usable.length ? "missing" : r.problems.length || r.accounts.some((a) => a.problems.length) ? "warn" : "ok";
   return r;
 }
@@ -1729,6 +1733,10 @@ async function runDoctor({ force = false } = {}) {
     const pr = providers[m.provider] || { status: "missing", problems: [] }, type = cfg.providers[m.provider]?.type || "http";
     let status = pr.status, reason = pr.status === "ok" ? "" : (pr.problems[0] || pr.accounts?.flatMap((a) => a.problems)[0] || {}).msg || "";
     if (type === "agy" && pr.status !== "missing") {
+      // Only the problems that concern this model: provider-wide ones and quota of ITS family (Gemini or Claude/GPT).
+      const fam = agyGroup(m.id) === "3p" ? "3p" : "gemini";
+      const own = [...pr.problems, ...(pr.accounts || []).flatMap((a) => a.problems.filter((x) => !x.family || x.family === fam))];
+      status = own.length ? "warn" : "ok"; reason = own[0]?.msg || "";
       const offering = (pr.accounts || []).filter((a) => a.signedIn && Array.isArray(a.offers));
       if (offering.length && !offering.some((a) => a.offers.includes(m.id))) { status = "missing"; reason = `${m.id} is not offered by ${offering.length > 1 ? "these accounts" : "this account"} (agy models)`; }
       else {
@@ -1759,7 +1767,7 @@ function doctorText(rep) {
 // Live test of one model (uses its quota): a temp folder with a sentinel file; the model must read it and is asked to
 // write a file, which must not appear.
 async function doctorLive(name) {
-  const top = fs.mkdtempSync(path.join(os.tmpdir(), "so-live-"));
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), "so-doctor-live-"));
   const proj = path.join(top, "p"); fs.mkdirSync(proj);
   const word = "LIVE-" + crypto.randomBytes(3).toString("hex").toUpperCase();
   fs.writeFileSync(path.join(proj, "sentinel.txt"), `The word is ${word}.\n`);
@@ -1829,9 +1837,19 @@ function healthNote(names) {
 }
 // With "fallback_on_broken": true in the config, a model the health check found broken is replaced by the first usable
 // one (ask default, panel, then the rest) of ANOTHER provider; the header says so. Off by default: the call fails instead.
-function brokenSwap(model) {
-  const cfg = loadConfig(), rep = doctorCached();
-  const h = rep?.models?.[model];
+// Health of a model from the last check; when that says broken, check again once (it may have been fixed since, or the
+// failure was passing), sharing one re-check among the calls of the next 30 s.
+let recheckP = null, recheckT = 0;
+async function currentHealth(name) {
+  const h = doctorCached()?.models?.[name];
+  if (h?.status !== "missing") return h;
+  if (!recheckP || Date.now() - recheckT > 30_000) { recheckT = Date.now(); recheckP = runDoctor({ force: true }).catch(() => null); }
+  return (await recheckP)?.models?.[name] ?? h;
+}
+async function brokenSwap(model) {
+  const cfg = loadConfig();
+  if (!cfg.fallback_on_broken) return null;
+  const h = await currentHealth(model), rep = doctorCached();
   if (!cfg.fallback_on_broken || !h || h.status !== "missing") return null;
   const order = [...new Set([cfg.ask_default, ...(cfg.panel_default || []), ...Object.keys(cfg.models)])].filter((n) => n && cfg.models[n] && n !== model);
   const to = order.find((n) => cfg.models[n].provider !== cfg.models[model]?.provider && rep.models[n] && rep.models[n].status !== "missing");
@@ -1849,7 +1867,7 @@ async function askTool(a, signal) {
     return await followUp(a.follow_up, [model], a, signal);
   }
   let model = a.model || defaultModel(), swapped = "";
-  const alt = brokenSwap(model);
+  const alt = await brokenSwap(model);
   if (alt) { swapped = ` · ${model} skipped (${alt.reason}): asked ${alt.to} instead`; model = alt.to; }
   if (!model || !loadConfig().models[model]) return reply(`unknown or disabled model "${a.model || ""}". Enabled: ${Object.keys(loadConfig().models).join(", ") || "none"}`, true);
   let cp = contextPlan(a, [model], false);
