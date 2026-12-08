@@ -25,7 +25,7 @@ import { liveFile, liveWriter, cleanLive, NO_LIVE, questionExcerpt, answerText, 
 import { threadsDir, readThread, createThread, recordTurns, cleanThreads, listThreads, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, age, THREAD_DAYS, turnUsage, sessionKey, findSessionThread, setSession, transcriptDelta, pickMode, roleText, CONTEXT_MODES, ROLES, backendOf, backendChanged, firstBase, crossQuestion, oracleFirstMessage } from "./threads.mjs";
 import { scrub, validSessionId, SECRET } from "./privacy.mjs";
 import { norm, realOf, localPath, forbiddenIn, readFiles as readFilesBounded, BINARY } from "./guards.mjs";
-import { familyOf, hostFamily, familiesOf, defaultPanel, panelSubstitute, countTokens, inert } from "./families.mjs";
+import { familyOf, hostFamily, familiesOf, usableFamilies, defaultPanel, panelSubstitute, countTokens, inert, inertHead } from "./families.mjs";
 import { GIT_SAFE, git as gitRun, gitDelta, gitHead, ownerMessages, ownerRequestBlock } from "./blind.mjs";
 import { CEILING, isDeep, limitsFor, systemAt, budgetHint, DEEP_FOLLOW_UP, httpEffort, effortRejected, codexEffort, agyEffort, cmpVersion } from "./depth.mjs";
 
@@ -1584,21 +1584,27 @@ try { cleanThreads(THREADS); } catch {}
 // Follow-ups in flight: in this process and, through lock files in the threads folder, in any other server that shares
 // the data folder (one server runs per agent session).
 const inFlight = inFlightGuard(THREADS);
-const reply = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+// Every result leaves through one of two doors. `reply` is for what is NOT a consult (a dry run, a refused call, an error,
+// the other tools): its first line may echo what the agent wrote (a model name, a thread id, a folder), so nothing on it
+// can pass for the context tag or the counts (inertHead). `consult`, below, is the only writer of the tag and the counts.
+const result = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+const reply = (t, isError = false) => result(inertHead(t), isError);
 const threadHint = (id) => (id ? `\n\n[thread ${id}: pass follow_up: "${id}" to answer back in this same conversation]` : "");
 
 // ---------- the first line of a consult ----------
-// `[context_used=<mode> by=<who>] families=<n> answered=<n> failed=<n> cross=<0|1> truncated=<0|1> · notes…`
+// `[context_used=<mode> by=<who>] families=<n> answered=<n> failed=<n> cross=<0|1> truncated=<0|1> avail=<n> · notes…`
 // Hooks read the tag and the counts (Orchestra's SI mode decides with them whether a consult counts), so they OPEN the
-// result, on one line, and nothing that came from outside (an error text, a path, a file name) can pass for them
-// (inert). Only a consult that was really sent carries the tag: a dry run or a refused call does not. A consult no
-// advisor answered is isError. The pieces stay on the object (not enumerable: they are not part of the MCP result) so
-// that the crossing rounds can add to them and write the line again.
+// result: the tag is the very first thing of the line, the counts follow its `]` with single spaces, in this order
+// (a new one only ever goes at the end), and nothing that came from outside (an error text, a path, a file name, the
+// agent's own words) can pass for them (inert). Only a consult that was really sent carries the tag: a dry run or a
+// refused call does not. A consult no advisor answered is isError, and only that one: the counts decide, not the
+// caller. The pieces stay on the object (not enumerable: they are not part of the MCP result) so that the crossing
+// rounds, and the end of the call, can add to them and write the line again.
 const FOLLOW_TAG = "[context_used=continue by=agent]"; // an explicit follow_up: the advisor carries on with what it has
-function consult(m, body, isError = false) {
+function consult(m, body) {
   const meta = { tag: m.tag, notes: (m.notes || []).filter(Boolean).map((n) => inert(n)), families: [...(m.families || [])].filter(Boolean), answered: m.answered || 0, failed: m.failed || 0, cross: !!m.cross, truncated: !!m.truncated, body };
-  const counts = countTokens({ families: new Set(meta.families).size, answered: meta.answered, failed: meta.failed, cross: meta.cross, truncated: meta.truncated });
-  const r = reply(`${meta.tag} ${counts}${meta.notes.length ? ` · ${meta.notes.join(" · ")}` : ""}\n\n${body}`, isError);
+  const counts = countTokens({ families: new Set(meta.families).size, answered: meta.answered, failed: meta.failed, cross: meta.cross, truncated: meta.truncated, avail: availNow() });
+  const r = result(`${meta.tag} ${counts}${meta.notes.length ? ` · ${meta.notes.join(" · ")}` : ""}\n\n${body}`, meta.answered === 0);
   Object.defineProperty(r, "meta", { value: meta, enumerable: false });
   return r;
 }
@@ -1703,7 +1709,7 @@ async function followUp(id, names, a, signal, x = {}) {
   const ok = res.filter((r) => r.status === "fulfilled").map((r) => r.value);
   const txt = res.map((r, i) => (r.status === "fulfilled" ? `${r.value.header} · turn ${plan[list[i]].turn}\n\n${r.value.text}` : `## ${list[i]} — FAILED\n${r.reason?.message || r.reason}`)).join("\n\n---\n\n");
   return consult({ tag: x.tag || FOLLOW_TAG, notes: [...lead, info, lost], families: ok.map((v) => v.family), answered: ok.length, failed: list.length - ok.length, cross: cross && ok.length > 0, truncated: fl.cut || !!x.truncated || ok.some((v) => v.truncated) },
-    `${txt}${done.length ? threadHint(h.id) : ""}`, ok.length === 0);
+    `${txt}${done.length ? threadHint(h.id) : ""}`);
 }
 
 // Automatic crossing: `rounds` turns of follow_up + cross on the panel thread, one after another; all of them are
@@ -1926,6 +1932,23 @@ async function runDoctor({ force = false } = {}) {
 }
 // The saved report, if fresh enough (askOne must not spend seconds checking before every consult).
 function doctorCached() { try { const j = JSON.parse(fs.readFileSync(doctorPath(), "utf8")); return Date.now() - j.t < DOCTOR_TTL ? j : null; } catch { return null; } }
+// The saved report expires after DOCTOR_TTL, and a server lives for hours. `healthNow` gives a current one to whoever
+// decides with it (the default panel, the substitutes, the ` avail=` count): the saved report while it is fresh, else a
+// new check, shared among the calls that wait for it. Never in the tests: they set SECOND_OPINION_NO_DOCTOR and plant
+// their own report. `healthSeen` is what is known without waiting: the saved report, else the last one this process saw.
+let lastHealth = null, healthP = null;
+function healthSeen() { const j = doctorCached(); if (j) lastHealth = j; return j || lastHealth; }
+async function healthNow() {
+  const j = doctorCached();
+  if (j) return (lastHealth = j);
+  if (process.env.SECOND_OPINION_NO_DOCTOR) return null;
+  healthP ||= runDoctor().then((r) => (lastHealth = r)).catch((e) => { log("health check failed:", e.message); return null; }).finally(() => { healthP = null; });
+  return await healthP;
+}
+/** Waits for a health check at most `ms`; after that, what is already known has to do. */
+const healthBy = async (p, ms) => { try { await Promise.race([p, new Promise((ok) => setTimeout(ok, ms).unref())]); } catch {} return healthSeen(); };
+/** How many model families can be asked right now (the ` avail=` of the first line). */
+const availNow = () => { try { return usableFamilies(loadConfig(), healthSeen()).length; } catch { return 0; } };
 function doctorText(rep) {
   const pct = (f) => (typeof f === "number" ? `${Math.round(f * 100)}%` : "?");
   const lines = Object.entries(rep.models).map(([n, m]) => `- ${n} (${m.type}): ${m.status.toUpperCase()}${m.reason ? ` — ${m.reason}` : ""} · read ${m.caps.read ? "yes" : "no"}, search ${m.caps.search ? "yes" : "no"}, write-blocked ${m.caps.writeBlocked ? "yes" : "no"}`);
@@ -2086,7 +2109,7 @@ async function askTool(a, signal) {
   const tag = contextTag(cp);
   let x;
   try { x = await askMember(model, p, { effort: a.effort, call: liveCall(a.question), question: a.question, signal }, role); }
-  catch (e) { return consult({ tag, notes: [...head, p.info], answered: 0, failed: 1, truncated: p.cut }, `${model}: ${e.message}`, true); }
+  catch (e) { return consult({ tag, notes: [...head, p.info], answered: 0, failed: 1, truncated: p.cut }, `${model}: ${e.message}`); }
   const id = newThread(model, a, [{ name: model, ok: true, ...x, folder: p.folder }], p.folder, signal);
   markSession(id, cp);
   return consult({ tag, notes: [...head, id ? `thread ${id}` : "", `${p.info}${imageSummary(p.images, p.imageNotes)}`], families: [x.family], answered: 1, failed: 0, truncated: p.cut || x.truncated },
@@ -2123,8 +2146,8 @@ async function panelTool(a, signal) {
   let list;
   if (a.models?.length) list = [...new Set(a.models)].filter((m) => c.models[m]);
   else {
-    // The default panel spans TWO model families whenever two are usable (the last health check says which are).
-    const dp = defaultPanel(c, doctorCached(), hostFam);
+    // The default panel spans TWO model families whenever two are usable: a current health check says which are.
+    const dp = defaultPanel(c, await healthBy(healthNow(), 20_000), hostFam);
     list = dp.list;
     if (dp.note) notes.push(dp.note);
   }
@@ -2134,7 +2157,7 @@ async function panelTool(a, signal) {
     for (const m of [...list]) {
       const h = await currentHealth(m);
       if (h?.status !== "missing") continue;
-      const to = panelSubstitute(c, doctorCached(), m, list, hostFam);
+      const to = panelSubstitute(c, healthSeen(), m, list, hostFam);
       if (!to) continue;
       list = list.map((n) => (n === m ? to : n));
       notes.push(`${m} skipped (${h.reason}): asked ${to} instead`);
@@ -2166,7 +2189,7 @@ async function panelTool(a, signal) {
   const txt = res.map((r, i) => (r.status === "fulfilled" ? `${r.value.header}\n\n${r.value.text}` : `## ${list[i]} — FAILED\n${r.reason?.message || r.reason}`)).join("\n\n---\n\n");
   const first = consult({ tag: contextTag(cp, list.length), notes: [...head, id ? `thread ${id}` : "", `${infos.join(" | ")}${imageSummary(prepared[0].images, prepared[0].imageNotes)}`],
     families: answered.map((d) => d.family), answered: answered.length, failed: list.length - answered.length, truncated: prepared.some((p, i) => p.cut && done[i].ok) || answered.some((d) => d.truncated) },
-    `${txt}${threadHint(id)}`, answered.length === 0);
+    `${txt}${threadHint(id)}`);
   return await debate(first, id, a, signal);
 }
 
@@ -2194,7 +2217,17 @@ const server = BACKGROUND
 const failed = (name, a, e) => reply(e?.cancelled ? `${name}: ${CANCELLED}` : `${a.model || a.follow_up || name}: ${e?.message || e}`, true);
 
 function registerConsult(name, config, fn) {
-  const run = async (a, signal) => { try { return await fn(a, signal); } catch (e) { return failed(name, a, e); } };
+  // A health report that has expired is renewed while the advisors work (a consult takes far longer), so that the
+  // first line can say how many families are usable NOW: the line of a consult is written again with it at the end.
+  const run = async (a, signal) => {
+    const health = a?.dry_run ? null : healthNow();
+    try {
+      const r = await fn(a, signal);
+      if (!r?.meta) return r;
+      await healthBy(health, 4000);
+      return consult(r.meta, r.meta.body);
+    } catch (e) { return failed(name, a, e); }
+  };
   if (!BACKGROUND) return server.registerTool(name, config, (a, extra) => run(a, extra?.signal));
   server.experimental.tasks.registerToolTask(name, { ...config, execution: { taskSupport: "optional" } }, {
     async createTask(a, extra) {

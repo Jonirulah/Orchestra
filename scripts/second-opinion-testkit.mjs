@@ -14,6 +14,8 @@ export const FIX = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion');
 export const FAKE = path.join(FIX, 'fake-agy.mjs');
 export const FAKE_CLAUDE = path.join(FIX, 'fake-claude.mjs');
 export const FAKE_CODEX = path.join(FIX, 'fake-codex.mjs');
+/** What stands for a CLI no test set a double for: it never runs the agy, claude or codex installed on this machine. */
+export const NO_CLI = path.join(FIX, 'no-cli.mjs');
 
 export const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 /** A throwaway folder INSIDE the repository (node_modules/.cache): the folder guards refuse the system temp folder. */
@@ -44,10 +46,14 @@ export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch
 export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 export const text = (r) => r?.content?.[0]?.text ?? '';
 export const firstLine = (r) => text(r).split('\n')[0];
-/** The counts of the first result line: { tag, mode, by, families, answered, failed, cross, truncated } or null. */
+/**
+ * The counts of the first result line, read as strictly as the hook that uses them (the tag opens the line, the counts
+ * follow its `]` with single spaces, in this order): { mode, by, families, answered, failed, cross, truncated, avail }
+ * or null.
+ */
 export function counts(r) {
-  const m = firstLine(r).match(/^\[context_used=([a-z]+(?:\+blind_one)?) by=(agent|default)\] families=(\d+) answered=(\d+) failed=(\d+) cross=([01]) truncated=([01])( |$)/);
-  return m ? { mode: m[1], by: m[2], families: +m[3], answered: +m[4], failed: +m[5], cross: +m[6], truncated: +m[7] } : null;
+  const m = firstLine(r).match(/^\[context_used=([a-z]+(?:\+blind_one)?) by=(agent|default)\] families=(\d+) answered=(\d+) failed=(\d+) cross=([01]) truncated=([01]) avail=(\d+)( |$)/);
+  return m ? { mode: m[1], by: m[2], families: +m[3], answered: +m[4], failed: +m[5], cross: +m[6], truncated: +m[7], avail: +m[8] } : null;
 }
 
 /** OpenAI-style API that answers "<model> saw <n> messages". opts: delay (ms), reply(body, n) → text or message. */
@@ -57,6 +63,8 @@ export function fakeOpenAI({ delay = 0, reply = null } = {}) {
     let b = '';
     req.on('data', (d) => (b += d));
     req.on('end', async () => {
+      // GET /models (the health check of an OpenAI-style provider): an empty list.
+      if (req.method === 'GET') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ data: [] })); }
       const j = JSON.parse(b);
       bodies.push(j);
       if (delay) await sleep(delay);
@@ -67,7 +75,8 @@ export function fakeOpenAI({ delay = 0, reply = null } = {}) {
       res.end(JSON.stringify({ choices: [{ message, finish_reason: message.finish_reason || 'stop' }], usage: message.usage || { prompt_tokens: 100, completion_tokens: 3 } }));
     });
   });
-  return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok({ srv, bodies, base: `http://127.0.0.1:${srv.address().port}/v1` })));
+  // unref: a test that fails before it closes the API must not keep the test process alive.
+  return new Promise((ok) => srv.unref().listen(0, '127.0.0.1', () => ok({ srv, bodies, base: `http://127.0.0.1:${srv.address().port}/v1` })));
 }
 export const toolCall = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 /** Every piece of text a fake API received in a request body (system + user messages + tool outputs). */
@@ -118,10 +127,14 @@ export function write(dir, files) {
 export const commit = (dir, message = 'more') => { git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', message); return git(dir, 'rev-parse', 'HEAD'); };
 
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME|OPENAI_API_KEY|OPENROUTER_API_KEY|FAKE_)/i.test(k)));
-/** Runs `--doctor --force` of the bundle on a data folder; returns { rep, out, err }. */
+/**
+ * Runs `--doctor --force` of the bundle on a data folder; returns { rep, out, err }. A CLI the test gives no double
+ * for is the inert one (found, and broken): the health check never probes the real ones of this machine.
+ */
 export function doctor(d, env = {}) {
   return new Promise((ok, bad) => {
-    const p = spawn(process.execPath, [BUNDLE, '--doctor', '--force'], { env: { ...cleanEnv(), SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_NO_DOCTOR: '1', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const safe = { SECOND_OPINION_NO_DOCTOR: '1', SECOND_OPINION_AGY: NO_CLI, SECOND_OPINION_CLAUDE: NO_CLI, SECOND_OPINION_CODEX: NO_CLI };
+    const p = spawn(process.execPath, [BUNDLE, '--doctor', '--force'], { env: { ...cleanEnv(), SECOND_OPINION_DATA_DIR: d, ...safe, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     p.stdout.on('data', (x) => (out += x)); p.stderr.on('data', (x) => (err += x));
     const t = setTimeout(() => { p.kill(); bad(new Error('doctor timed out\n' + err)); }, 60_000);

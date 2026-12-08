@@ -37,7 +37,8 @@ test('thread store: create, read back, atomic write (no temporary file left), li
   assert.ok(THREAD_ID_RE.test(id));
   const h = readThread(dir, id);
   assert.equal(h.topic, 'a b');
-  assert.deepEqual(h.members.neon, { provider: 'agy', state: { conv: 'c1' }, turns: 1, last: 'A1', folder: null, account: 'default' });
+  // backend: which API or CLI answered (null here: the caller gave none), so a later turn can refuse another one.
+  assert.deepEqual(h.members.neon, { provider: 'agy', backend: null, state: { conv: 'c1' }, turns: 1, last: 'A1', folder: null, account: 'default' });
   assert.deepEqual(fs.readdirSync(dir), [id + '.json'], 'only the thread file: the temporary one was renamed');
   saveThread(dir, { ...h, topic: 'changed' });
   assert.equal(readThread(dir, id).topic, 'changed');
@@ -65,7 +66,9 @@ test('follow-up message: cross gives each model the others\' scrubbed answers wi
   const h = { id: 'panel-abcdef', members: { argon: { turns: 2, last: 'Argon says: write to bob@example.com' }, neon: { turns: 1, last: 'Neon says no' } } };
   const m = followUpMessage({ question: 'Are you sure? ask me at me@corp.io', cross: true }, h, 'neon', { scrub, files: '\n<file path="a">x</file>\n' });
   assert.match(m, /<follow_up turn="2">/);
-  assert.match(m, /<advisor name="argon" turn="2">\nArgon says: write to \[email\]\n<\/advisor>/);
+  // The other answer comes under a letter, never under the model's name (the letters follow the order of the thread's members).
+  assert.match(m, /You are Advisor B\.\n<advisor label="Advisor A" turn="2">\nArgon says: write to \[email\]\n<\/advisor>/);
+  assert.ok(!/name="argon"|<advisor[^>]*argon/.test(m), 'the other advisor is named');
   assert.ok(!m.includes('Neon says no'), 'not its own answer');
   assert.match(m, /<files>/);
   assert.match(m, /Are you sure\? ask me at \[email\]/);
@@ -183,16 +186,18 @@ test('ask_panel: ONE thread; follow_up with cross gives each the other\'s latest
     const r2 = await s.call('ask_panel', { follow_up: id, question: 'Debate.', cross: true });
     assert.match(r2.content[0].text, /crossed/);
     const toQwen = o.bodies.find((b) => b.model === 'qwen4').messages.at(-1).content;
-    assert.match(toQwen, /<advisor name="qwen2" turn="1">\nqwen-b saw 2 messages\n<\/advisor>/);
-    assert.ok(!toQwen.includes('<advisor name="qwen"'), 'not its own answer');
+    // The other one's answer comes under a letter (qwen is Advisor A, qwen2 is Advisor B), never under its name.
+    assert.match(toQwen, /You are Advisor A\.\n<advisor label="Advisor B" turn="1">\nqwen-b saw 2 messages\n<\/advisor>/);
+    assert.ok(!toQwen.includes('<advisor label="Advisor A"'), 'not its own answer');
+    assert.ok(!/qwen2|Qwen B/.test(toQwen), 'the other advisor is named');
     // rounds: 2 more automatic turns, each one crossed, returned in blocks.
     o.bodies.length = 0;
     const r3 = await s.call('ask_panel', { follow_up: id, question: 'Settle it.', rounds: 2 });
     const t = r3.content[0].text;
-    assert.match(t, /=== DEBATE ROUND 1\/2 ===[\s\S]*=== DEBATE ROUND 2\/2 ===/);
+    assert.match(t, /=== CROSSING ROUND 1\/2 ===[\s\S]*=== CROSSING ROUND 2\/2 ===/);
     assert.equal(o.bodies.length, 6, '1 follow-up + 2 rounds, 2 models each');
     assert.deepEqual(o.bodies.filter((b) => b.model === 'qwen4').map((b) => b.messages.length), [6, 8, 10], 'history grows every round');
-    assert.match(o.bodies.at(-1).messages.at(-1).content, /Debate round 2 of 2[\s\S]*final verdict in one line/);
+    assert.match(o.bodies.at(-1).messages.at(-1).content, /Crossing round 2 of 2[\s\S]*End with your verdict in one line/);
     assert.match(o.bodies.at(-1).messages.at(-1).content, /<other_advisors>/);
     const h = readThread(threadsDir(d), id);
     assert.equal(h.members.qwen.turns, 5);
@@ -200,7 +205,7 @@ test('ask_panel: ONE thread; follow_up with cross gives each the other\'s latest
     // A fresh panel with rounds: first answers + N rounds → turn N+1 for each model.
     const r4 = await s.call('ask_panel', { question: 'Fresh one', include_session: false, folder: 'no', rounds: 3 });
     const id4 = threadId(r4.content[0].text);
-    assert.match(r4.content[0].text, /=== DEBATE ROUND 3\/3 ===/);
+    assert.match(r4.content[0].text, /=== CROSSING ROUND 3\/3 ===/);
     const h4 = readThread(threadsDir(d), id4);
     assert.deepEqual([h4.members.qwen.turns, h4.members.qwen2.turns], [4, 4]);
   } finally { s.close(); o.srv.close(); }
@@ -458,8 +463,9 @@ test('rounds: no debate when an answer shows the question did not arrive (agy ma
   try {
     await s.start();
     const r = await s.call('ask_panel', { question: 'q', include_session: false, folder: 'no', rounds: 2 });
-    assert.match(r.content[0].text, /Automatic debate NOT started/);
-    assert.ok(!r.content[0].text.includes('=== DEBATE ROUND'));
+    assert.match(r.content[0].text.split('\n')[0], /crossing NOT started: an advisor says it did not get the question, or its context arrived cut/);
+    assert.match(r.content[0].text.split('\n')[0], / cross=0 /);
+    assert.ok(!/=== (CROSSING|DEBATE) ROUND/.test(r.content[0].text));
     assert.equal(bodies.length, 2, 'only the first answers');
   } finally { s.close(); srv.close(); }
 });
@@ -562,7 +568,8 @@ test('context continue: the 2nd consult resumes the session thread with only the
     g.add(`[result] the answer of ${id}: SHOULD-NOT-COME-BACK`, 'NEW-PART-GAMMA I changed the plan');
     const r2 = await s.call('ask', { ...base, question: 'Q2' });
     assert.ok(!r2.isError, r2.content[0].text);
-    assert.match(r2.content[0].text, new RegExp(`context continue \\(default\\): session thread ${id}, 1 new transcript blocks since the last consult \\[context_used=continue by=default\\] · thread ${id}`));
+    // The first line opens with the tag a hook reads and the counts; what the server did with the context comes after.
+    assert.match(r2.content[0].text, new RegExp(`^\\[context_used=continue by=default\\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=\\d+ · context continue \\(default\\): session thread ${id}, 1 new transcript blocks since the last consult · thread ${id}`));
     assert.match(r2.content[0].text, /turn 2/);
     const c2 = sent();
     assert.ok(c2.conversation, 'same agy conversation');
@@ -592,9 +599,10 @@ test('context continue: the 2nd consult resumes the session thread with only the
   } finally { s.close(); }
 });
 
-test('context blind: no transcript and no plan, only the question and the git diff of the folder; effort max on a panel makes the last member blind', async () => {
+test('context blind: no transcript and no plan, only the question, what the developer typed and the git delta of the folder; effort max on a panel makes the last member blind', async () => {
   const g = growingSession();
-  g.add('SECRET-PLAN-OF-THE-AGENT', 'more of the agent story');
+  // What the developer typed reaches a blind advisor (copied by the server); what the agent wrote does not.
+  g.add('DEVELOPER-TYPED make add() subtract', 'SECRET-PLAN-OF-THE-AGENT and more of the agent story');
   const cache = path.join(ROOT, 'node_modules', '.cache');
   fs.mkdirSync(cache, { recursive: true });
   const repo = fs.mkdtempSync(path.join(cache, 'so-blind-'));
@@ -611,13 +619,15 @@ test('context blind: no transcript and no plan, only the question and the git di
       await s.start();
       const r = await s.call('ask', { model: 'neon', session_id: g.SID, folder: repo, question: 'BLIND-Q is this right?', context: 'blind', role: 'red_team' });
       assert.ok(!r.isError, r.content[0].text);
-      assert.match(r.content[0].text, /context blind \(chosen by the agent\) \[context_used=blind by=agent\]/);
-      assert.match(r.content[0].text, /blind: no transcript, git diff of /);
+      assert.match(r.content[0].text, /^\[context_used=blind by=agent\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=\d+ · context blind \(chosen by the agent\) · /);
+      assert.match(r.content[0].text.split('\n')[0], /blind: no transcript · delta since HEAD \([^)]*\) \([0-9a-f]{10}\): 0 commits, 1 changed \+ 2 new files/);
       const c = readLog(flog).filter((x) => x.content).pop().content;
       assert.ok(!/SECRET-PLAN|<session_transcript>/.test(c), 'no transcript');
-      assert.match(c, /<git_diff>[\s\S]*CHANGED-LINE[\s\S]*brand-new\.js[\s\S]*<\/git_diff>/);
+      assert.match(c, /<owner_request>[\s\S]*DEVELOPER-TYPED make add\(\) subtract[\s\S]*<\/owner_request>/);
+      assert.match(c, /<git_delta>[\s\S]*CHANGED-LINE[\s\S]*brand-new\.js[\s\S]*<\/git_delta>/);
       assert.ok(!c.includes('TOKEN=abc'));
-      assert.match(c, /<your_role>\nRED TEAM[\s\S]*<agent_question>\nBLIND-Q/);
+      assert.match(c, /look like key or credential files \(named, never shown\): \.env/);
+      assert.match(c, /<your_role>\nRED TEAM[\s\S]*<agent_question>\nThis question was written by the agent[^\n]*\nBLIND-Q/);
       const th = listThreads(threadsDir(d))[0];
       assert.equal(th.session, undefined, 'a blind consult never becomes the session thread');
     } finally { s.close(); }
@@ -628,13 +638,16 @@ test('context blind: no transcript and no plan, only the question and the git di
       await p.start();
       const r = await p.call('ask_panel', { models: ['argon', 'neon'], session_id: g.SID, folder: repo, question: 'PANEL-Q', roles: { argon: 'oracle' } });
       assert.ok(!r.isError, r.content[0].text);
-      assert.match(r.content[0].text, /context fresh \(effort max: an independent answer, one member blind\) \[context_used=fresh\+blind_one by=default\] · neon blind/);
+      assert.match(r.content[0].text, /^\[context_used=fresh\+blind_one by=default\] families=1 answered=2 failed=0 cross=0 truncated=0 avail=\d+ · context fresh \(effort max: an independent answer, one member blind\) · [^\n]*neon blind/);
       const cs = readLog(flog).filter((x) => x.content).map((x) => x.content);
-      assert.equal(cs.length, 2);
-      const withT = cs.filter((x) => x.includes('SECRET-PLAN')), blind = cs.filter((x) => !x.includes('SECRET-PLAN'));
-      assert.equal(withT.length, 1); assert.equal(blind.length, 1);
+      assert.equal(cs.length, 3, 'the oracle in its two calls, and the blind member');
+      const withT = cs.filter((x) => x.includes('SECRET-PLAN')), without = cs.filter((x) => !x.includes('SECRET-PLAN'));
+      assert.equal(withT.length, 1, 'only the second call of the oracle has the transcript');
       assert.match(withT[0], /<your_role>\nORACLE/);
-      assert.match(blind[0], /CHANGED-LINE/);
+      // The first call of the oracle: the problem, before it sees the session, the folder or the change.
+      const first = without.filter((x) => !x.includes('CHANGED-LINE')), blind = without.filter((x) => x.includes('CHANGED-LINE'));
+      assert.equal(first.length, 1); assert.equal(blind.length, 1);
+      assert.match(first[0], /PANEL-Q/);
       assert.ok(!blind[0].includes('<your_role>'));
     } finally { p.close(); }
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }

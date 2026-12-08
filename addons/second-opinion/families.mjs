@@ -41,36 +41,48 @@ export function familiesOf(cfg, names) {
 }
 
 const usableIn = (health) => (n) => health?.models?.[n]?.status !== "missing";
+/** Seen by the health check and not broken: the only models that are brought INTO a panel (one nobody checked is not). */
+const knownIn = (health) => (n) => !!health?.models?.[n] && health.models[n].status !== "missing";
+
+/**
+ * The families Second Opinion can ask right now: those of the enabled models the health check has not found broken
+ * (a model nobody checked yet counts: it is asked on trust). This is the ` avail=<n>` of the first line.
+ */
+export function usableFamilies(cfg, health = null) {
+  return familiesOf(cfg, Object.keys(cfg.models || {}).filter(usableIn(health)));
+}
 
 /**
  * The panel asked when `models` is not passed: the configured `panel_default`, made to span TWO different families
- * when two are usable (per the health check; unknown counts as usable). A member that is broken, or one that repeats a
- * family, gives its place to the first usable model of another family (ask_default first, then the order of
- * models.json), never one of the asking agent's own family. Returns { list, note }: `note` says what changed, or that
- * only one family could answer.
+ * when two are usable per the health check. A configured member counts as usable until the health check says it is
+ * broken; a member that is broken, or one that repeats a family, gives its place to the first model of another family
+ * that the health check has SEEN working (ask_default first, then the order of models.json). A family other than the
+ * asking agent's own is preferred; its own family is the last resort (two families debating are still two).
+ * Returns { list, note }: `note` says what changed, or that only one family could answer.
  */
 export function defaultPanel(cfg, health = null, hostFam = null) {
-  const usable = usableIn(health);
+  const usable = usableIn(health), known = knownIn(health);
   const fam = (n) => familyOf(cfg.models[n], cfg.providers?.[cfg.models[n].provider]);
   let list = [...new Set(cfg.panel_default || [])].filter((n) => cfg.models?.[n]);
   const famsOf = (l) => new Set(l.filter(usable).map(fam));
   const changes = [];
   for (let guard = 0; guard < 4 && famsOf(list).size < 2; guard++) {
     const have = famsOf(list);
-    const order = [...new Set([cfg.ask_default, ...Object.keys(cfg.models || {})])].filter((n) => n && cfg.models[n] && !list.includes(n));
-    const cand = order.find((n) => usable(n) && !have.has(fam(n)) && fam(n) !== hostFam);
+    const order = [...new Set([cfg.ask_default, ...Object.keys(cfg.models || {})])].filter((n) => n && cfg.models[n] && !list.includes(n) && known(n) && !have.has(fam(n)));
+    const cand = order.find((n) => fam(n) !== hostFam) || order[0];
     if (!cand) break;
+    const own = fam(cand) === hostFam ? ", the asking agent's own family: no other one is usable" : "";
     const broken = list.find((n) => !usable(n));
     // The member that leaves: a broken one, else the last one whose family another usable member already covers.
     const repeated = [...list].reverse().find((n) => usable(n) && list.some((o) => o !== n && usable(o) && fam(o) === fam(n)));
     const out = broken || repeated || null;
-    if (out) { list = list.map((n) => (n === out ? cand : n)); changes.push(`${cand} (${fam(cand)}) instead of ${out}${broken ? " (not usable now)" : ` (${fam(out)} again)`}`); }
-    else { list = [...list, cand]; changes.push(`${cand} (${fam(cand)}) added`); }
+    if (out) { list = list.map((n) => (n === out ? cand : n)); changes.push(`${cand} (${fam(cand)}${own}) instead of ${out}${broken ? " (not usable now)" : ` (${fam(out)} again)`}`); }
+    else { list = [...list, cand]; changes.push(`${cand} (${fam(cand)}${own}) added`); }
   }
   const fams = [...famsOf(list)];
   const note = fams.length >= 2
     ? (changes.length ? `default panel made of two families: ${changes.join(", ")}` : "")
-    : list.length ? `ONE model family only (${fams.join(", ") || "none usable"}): no usable model of another family is enabled, so this is not a second family` : "";
+    : list.length ? `ONE model family only (${fams.join(", ") || "none usable"}): ${health?.models ? "no usable model of another family is enabled" : "the health check has not run yet, so no model of another family could be added"}, so this is not a second family` : "";
   return { list, note, families: fams };
 }
 
@@ -88,16 +100,29 @@ export function panelSubstitute(cfg, health, model, list, hostFam = null) {
 }
 
 /**
- * The counts that follow the context tag on the FIRST line of a result, for the hooks that read it:
- * ` families=<n> answered=<n> failed=<n> cross=<0|1> truncated=<0|1>`.
+ * The counts that follow the context tag on the FIRST line of a result, for the hooks that read it, right after the
+ * tag's `]`, single spaces, in this order (new ones are only ever added at the END):
+ * ` families=<n> answered=<n> failed=<n> cross=<0|1> truncated=<0|1> avail=<n>`.
  *   families  = different model families among the advisors that answered without error in this call;
  *   answered / failed = advisors asked in this call that answered / did not;
  *   cross     = 1 when at least one advisor answered after reading another advisor's answer in this call;
- *   truncated = 1 when anything meant for an advisor was cut or left out for size, or a limit stopped its reading.
+ *   truncated = 1 when anything meant for an advisor was cut or left out for size, or a limit stopped its reading;
+ *   avail     = model families Second Opinion can ask right now (usableFamilies): with avail=1, one family is all
+ *               there is. Never below `families`.
  */
-export function countTokens({ families = 0, answered = 0, failed = 0, cross = false, truncated = false } = {}) {
-  return `families=${families} answered=${answered} failed=${failed} cross=${cross ? 1 : 0} truncated=${truncated ? 1 : 0}`;
+export function countTokens({ families = 0, answered = 0, failed = 0, cross = false, truncated = false, avail = 0 } = {}) {
+  return `families=${families} answered=${answered} failed=${failed} cross=${cross ? 1 : 0} truncated=${truncated ? 1 : 0} avail=${Math.max(avail, families)}`;
 }
 
+const COUNT_KEYS = /\b(families|answered|failed|cross|truncated|avail)=/gi;
 /** Text that came from outside (a provider error, a file name) on its way into the first line: one line, and nothing in it can pass for the tag. */
-export const inert = (t) => String(t ?? "").replace(/[\r\n]+/g, " ").replace(/\[context_used=/gi, "(context_used=").replace(/\b(families|answered|failed|cross|truncated)=/gi, "$1:");
+export const inert = (t) => String(t ?? "").replace(/[\r\n]+/g, " ").replace(/\[context_used=/gi, "(context_used=").replace(COUNT_KEYS, "$1:");
+/**
+ * A result that is NOT a consult (a dry run, a refused call, an error): its first line can echo what the agent wrote (a
+ * model name, a thread id, a folder), so nothing on it may pass for the tag or the counts. The other lines are left as
+ * they are: hooks read the first line only.
+ */
+export function inertHead(t) {
+  const s = String(t ?? ""), i = s.search(/\r?\n/);
+  return i < 0 ? inert(s) : inert(s.slice(0, i)) + s.slice(i);
+}

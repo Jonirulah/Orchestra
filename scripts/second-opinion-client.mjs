@@ -6,12 +6,16 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BUNDLE = path.join(ROOT, 'src-tauri', 'addons', 'second-opinion.mjs');
+// The CLI of a test that sets no double of its own: one that fails at once. Without it the server would fall back to
+// the agy, claude or codex installed on the machine, and a test could ask a real model by accident.
+const NO_CLI = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion', 'no-cli.mjs');
 
 /** Launches the bundle (or another server script) and talks JSON-RPC over stdio. */
 export function server(env = {}, cwd = os.tmpdir(), script = BUNDLE) {
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME)/i.test(k)));
   // No background health check: it would launch the real CLIs (a test that wants it runs --doctor itself).
-  const p = spawn(process.execPath, [script], { cwd, env: { ...clean, SECOND_OPINION_NO_DOCTOR: '1', ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const safe = { SECOND_OPINION_NO_DOCTOR: '1', SECOND_OPINION_AGY: NO_CLI, SECOND_OPINION_CLAUDE: NO_CLI, SECOND_OPINION_CODEX: NO_CLI };
+  const p = spawn(process.execPath, [script], { cwd, env: { ...clean, ...safe, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '', id = 0;
   const waiting = new Map();
   p.stdout.on('data', (d) => {
