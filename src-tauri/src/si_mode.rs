@@ -728,6 +728,15 @@ pub fn hook_decision(si_dir: &Path, pane: Option<&str>, stdin: &str) -> (Decisio
     (decide(&input, level, &cfg, &turn), level)
 }
 
+/// Entry point for the adapters of other agents (`agent_hook.rs`): a Claude-Code-shaped hook input in, the
+/// Claude-Code-shaped hook output out (`None` = say nothing). `dir` = the folder `--si-hook` takes; the pane comes
+/// from `ORCHESTRA_PANE`, as in [`run_hook`].
+pub fn hook_decide(input: &Value, dir: &Path) -> Option<Value> {
+    let pane = std::env::var(PANE_ENV).ok();
+    let (d, _) = hook_decision(dir, pane.as_deref(), &input.to_string());
+    serde_json::from_str(&render(&d)?).ok()
+}
+
 fn log_line(si_dir: &Path, line: &str) {
     let f = si_dir.join(LOG_NAME);
     if std::fs::metadata(&f).map(|m| m.len() > LOG_MAX).unwrap_or(false) {

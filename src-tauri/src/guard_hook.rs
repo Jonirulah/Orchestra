@@ -75,6 +75,12 @@ pub fn handle(input: &str, data: &Path, diff: &dyn Fn(&str, bool) -> Option<Stri
     }
 }
 
+/// Entry point for the adapters of other agents (`agent_hook.rs`): a Claude-Code-shaped hook input in, the
+/// Claude-Code-shaped hook output out (`None` = say nothing). `dir` = the data folder `--guard-hook` takes.
+pub fn hook_decide(input: &Value, dir: &Path) -> Option<Value> {
+    serde_json::from_str(&handle(&input.to_string(), dir, &staged_diff)?).ok()
+}
+
 /// `finished`: the harness reported a normal end of the subagent.
 fn receipt_context(v: &Value, agent: &str, data: &Path, event: &str, finished: bool) -> Option<String> {
     let cfg = guard::load_config(data);
