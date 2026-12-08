@@ -1888,3 +1888,38 @@ fn a_long_output_kept_as_a_preview_is_read_from_its_file_or_called_truncated() {
     assert_eq!(outcome_of(&r).2.as_deref(), Some("truncated"));
     let _ = std::fs::remove_dir_all(&session);
 }
+
+#[test]
+fn piped_runs_read_every_runners_failure_summary() {
+    // The exit code is hidden by the pipe: the failure lines of each runner must win over its green counts.
+    let table: &[(&str, &str, &str)] = &[
+        // GUT's totals in its several spellings.
+        ("godot --headless -s addons/gut/gut_cmdln.gd -gexit 2>&1 | tail -8", "Tests                 5\nPassing Tests         3\nFailing Tests         2", "fail"),
+        ("godot --headless -s addons/gut/gut_cmdln.gd -gexit 2>&1 | tail -8", "Tests:  5\nPassing Tests: 3\nFailing Tests: 2", "fail"),
+        ("godot --headless -s addons/gut/gut_cmdln.gd -gexit 2>&1 | tail -8", "Tests 5\n  Passing  3\n  Failing  2", "fail"),
+        ("godot --headless -s addons/gut/gut_cmdln.gd -gexit 2>&1 | tail -8", "Tests                 5\nPassing Tests         5\n\n---- All tests passed! ----", "pass"),
+        // node:test: a cancelled test fails the run (exit 1) with "fail 0".
+        ("node --test 2>&1 | tail -8", "\u{2139} tests 3\n\u{2139} pass 1\n\u{2139} fail 0\n\u{2139} cancelled 2\n\u{2139} skipped 0", "fail"),
+        ("node --test 2>&1 | tail -8", "\u{2139} tests 3\n\u{2139} pass 3\n\u{2139} fail 0\n\u{2139} cancelled 0\n\u{2139} skipped 0", "pass"),
+        // nextest: a test that timed out.
+        ("cargo nextest run 2>&1 | tail -2", "     Summary [  60.4s] 10 tests run: 9 passed, 1 timed out, 0 skipped", "fail"),
+        // A green spec reporter whose test names say "failed": those lines are passes, not a summary.
+        ("node --test 2>&1 | tail -12", "\u{2714} retries after 3 failed requests (1.2ms)\n\u{2714} reports 2 failures to the caller (0.4ms)\n\u{2139} tests 2\n\u{2139} pass 2\n\u{2139} fail 0", "pass"),
+        ("npx vitest run --reporter verbose 2>&1 | tail -6", " \u{2713} src/a.test.ts > keeps going after 1 failed write\n Test Files  1 passed (1)\n      Tests  1 passed (1)", "pass"),
+    ];
+    for (cmd, out, outcome) in table {
+        let r = clean_run(cmd, out);
+        assert_eq!(outcome_of(&r).1, *outcome, "{cmd}\n{out}");
+    }
+}
+
+#[test]
+fn go_packages_whose_filter_matched_nothing_are_not_zero_next_to_one_that_ran() {
+    // Another command printed into the same output (alone = false): a package that ran tests is enough.
+    let out = "## main\nok  \texample.com/a/lib\t0.012s\nok  \texample.com/a/cmd\t0.003s [no tests to run]\n?   \texample.com/a/tools\t[no test files]";
+    let r = clean_run("git status -sb && go test -run TestParse ./...", out);
+    assert_eq!(outcome_of(&r).1, "pass", "{:?}", r.last_run);
+    // Every package matched nothing: zero.
+    let r = clean_run("git status -sb && go test -run Nothing ./...", "## main\nok  \texample.com/a/lib\t0.003s [no tests to run]");
+    assert_eq!(outcome_of(&r).2.as_deref(), Some("zero"));
+}

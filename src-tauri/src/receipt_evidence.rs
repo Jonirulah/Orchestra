@@ -34,7 +34,7 @@ const SUMMARY: &str = concat!(
     r"|\bPassed:\s+[1-9]",                                                              // dotnet test, Pester
     r"|tests passed, 0 tests failed out of [1-9]",                                      // ctest
     r"|Tests run: [1-9]\d*, Failures: 0, Errors: 0",                                    // surefire (maven, gradle)
-    r"|^Passing(?: Tests)?:?\s+[1-9]",                                                  // GUT
+    r"|^\s*Passing(?: [Tt]ests)?:?\s+[1-9]",                                            // GUT
     r"|Overall Summary: [1-9]\d* test cases",                                           // gdUnit4
     r"|\bAll (?:[1-9]\d* )?tests passed",                                               // GUT, Catch2, zig
     r"|^\s*[1-9]\d* pass\s*$",                                                          // bun test
@@ -138,7 +138,7 @@ fn shows_zero(text: &str) -> bool {
         return true;
     }
     let empty = re(&CARGO_EMPTY, r"^\s*running 0 tests\s*$|test result: ok\. 0 passed");
-    text.lines().any(|l| zero.is_match(l) && !(cargo_ran && empty.is_match(l)) && !(go_ran && l.contains("[no test files]")))
+    text.lines().any(|l| zero.is_match(l) && !(cargo_ran && empty.is_match(l)) && !(go_ran && (l.contains("[no test files]") || l.contains("[no tests to run]"))))
 }
 
 /// What the output says about a failure (for runs whose exit code is hidden by a pipe or an `||`).
@@ -159,6 +159,16 @@ pub fn failure(text: &str) -> Failure {
     static I: OnceLock<Regex> = OnceLock::new();
     static E: OnceLock<Regex> = OnceLock::new();
     static P: OnceLock<Regex> = OnceLock::new();
+    static PASS_LINE: OnceLock<Regex> = OnceLock::new();
+    // A spec reporter's pass lines name tests ("\u{2714} retries after 3 failed requests"): never a failure summary.
+    let pass_line = re(&PASS_LINE, r"^\s*(?:\x{2714}|\x{2713}|\x{221A})\s");
+    let kept;
+    let text = if text.lines().any(|l| pass_line.is_match(l)) {
+        kept = text.lines().filter(|l| !pass_line.is_match(l)).collect::<Vec<_>>().join("\n");
+        kept.as_str()
+    } else {
+        text
+    };
     let hard = re(
         &H,
         concat!(
@@ -166,7 +176,9 @@ pub fn failure(text: &str) -> Failure {
             r"|\b[1-9]\d* tests? failed\b|^(?:\x{2139}|#) fail\s+[1-9]|\bFailed:\s+[1-9]|\bFailures: [1-9]",
             r"|^FAILED\b|^\s*FAIL\b|npm ERR!|\bfailures:\s*$",
             // vitest's summary block (unhandled errors fail the run), GUT's totals.
-            r"|^\s*Errors\s+[1-9]\d* errors?\b|^Failing Tests\s+[1-9]",
+            r"|^\s*Errors\s+[1-9]\d* errors?\b|^\s*Failing(?: [Tt]ests)?:?\s+[1-9]",
+            // node:test counts a cancelled test as a failure (exit 1 with "fail 0"); nextest's "1 timed out".
+            r"|^(?:\x{2139}|#) cancelled\s+[1-9]|\b[1-9]\d* timed out\b",
         ),
     );
     if hard.is_match(text) {

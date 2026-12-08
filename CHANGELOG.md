@@ -196,6 +196,10 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 
 ### Fixed
 
+- **Receipts: more failures read when the exit code is hidden by a pipe.** GUT's `Failing: 2`, `Failing Tests: 2` and an
+  indented `Failing 2`, a cancelled `node --test` test (`cancelled 2` with `fail 0`) and nextest's `1 timed out` now make
+  the run fail; a spec reporter's pass line whose test name says "3 failed requests" no longer does; a `go test -run`
+  package whose filter matched nothing is not "0 tests" next to one that ran.
 - **Second Opinion with Codex** (tested against a stand-in of its CLI only: not verified with a real Codex): a sign-in kept in the
   OS keyring is no longer reported as "not signed in" (`codex login status` is asked when there is no `auth.json`); the tokens
   Codex reports reach the header (they were looked for in the wrong stream) as the total they are; effort `max` is no longer
