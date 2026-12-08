@@ -21,6 +21,7 @@ mod history;
 mod history_search;
 mod hooks_agy; // agy-x: Antigravity adapter + its opt-in plugin
 mod hostkey;
+mod hooks_codex; // codex-x: Codex CLI adapter (hooks registered per launch with -c)
 mod idle;
 mod machine;
 mod mcp;
@@ -206,6 +207,9 @@ fn main() {
             second_opinion::so_check_dir,
             second_opinion::so_reveal,
             second_opinion::so_doctor,
+            // codex-x: Codex hooks (registered per launch; experimental, not verified live)
+            hooks_codex::codex_hooks_info,
+            hooks_codex::codex_hooks_doctor,
             si_mode::si_prepare,
             si_mode::si_remove,
             si_mode::si_sync,

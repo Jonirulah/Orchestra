@@ -7,6 +7,7 @@
   import Toggle from './Toggle.svelte';
   import SettingsSi from './SettingsSi.svelte';
   import SettingsAgyHooks from './SettingsAgyHooks.svelte'; // agents-x (agy-x)
+  import SettingsCodexHooks from './SettingsCodexHooks.svelte'; // codex-x
   import {
     accountRows, canActivate, configWithRows, effortApplies, EFFORTS, healthRows, modelHealth, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, IMAGE_LIMITS,
     type AccountKind, type DoctorReport, type Health, type AccountRow, type ImageLimitKey, type Issue, type ModelRow, type SoConfig, type SoStatus,
@@ -459,6 +460,7 @@
 </div>
 <SettingsSi />
 <SettingsAgyHooks /> <!-- agents-x (agy-x): Orchestra hooks per Antigravity account -->
+<SettingsCodexHooks />
 
 <style>
   .so-card { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; }

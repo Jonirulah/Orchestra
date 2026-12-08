@@ -299,6 +299,8 @@ with these words".
   already passes with `--settings`). Your Claude settings are not modified. Switching them applies to agents launched afterwards.
   The hooks of the [Super Intelligence mode](#super-intelligence-mode) travel in that same file: a terminal in the mode gets all of
   them, and a rule of yours and the mode can both answer the same tool call (a refusal by either one stands).
+- **Codex terminals** can get the rules too, through Codex's own hooks: opt-in and *experimental (not verified live)*, without
+  receipts. See [Codex terminals: hooks](#codex-terminals-hooks-experimental-not-verified-live).
 - If anything goes wrong (a broken rules file, an unreadable transcript), the agent simply continues: a rule never blocks by
   accident. Shell commands are matched by their text, so a rule is a guard against mistakes, not a sandbox.
 
@@ -528,6 +530,64 @@ verified live)*.
   panel model at *Debate*, six or more at *Max*. The decisions of the hooks are logged in `si/hook.log` in Orchestra's data
   folder, one JSON line each; a turn or a launch that was let through without the consult carries `"unvalidated":true` with the
   reason and what was missing.
+
+### Codex terminals: hooks (experimental, not verified live)
+
+Orchestra can bring the Super Intelligence mode and your guard rules to **Codex** terminals through Codex's own hooks. This part
+was **built from Codex's documentation and source code (Codex CLI 0.174.0) on a machine without Codex installed**: it is tested
+with recorded payloads and with stand-in programs written from that source, and it has **never run against a real Codex**. So
+everything about it says *experimental (not verified live)* until the check at the end of this section passes on your machine.
+
+- **Turn it on**: **Settings → Addons → Hooks in Codex terminals → Start new Codex terminals with Orchestra's hooks**. Off by
+  default; while it is off, a Codex terminal starts exactly as before and its **SI** menu says where to turn this on. Terminals
+  that are already open need a restart. With it on, the **SI** button of a Codex terminal offers the levels, marked experimental.
+  Orchestra does not look at your Codex version when it starts a terminal: if Codex refuses the added options (an older Codex
+  may not know `--no-daemon` or hooks given with `-c`), the terminal shows Codex's own error and you turn the setting off or
+  update Codex. **Check** tells you which.
+- **How the hooks get there**: on the terminal's own command line, at every launch: `codex --no-daemon -c hooks.<Event>=[…]`
+  for `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`, each one running Orchestra's own executable. **Orchestra writes
+  nothing in `~/.codex` or in an account's folder.** A Codex config folder of Orchestra's own was not used because it would hide
+  your settings, sign-in and trust decisions; `-c` values are a layer of their own, which Codex adds to the hooks you already
+  have. `--no-daemon` is there because a session that runs in Codex's shared background server does not have the terminal's
+  environment, and the hook would not know which terminal it answers for. Left as they are: `codex login`, `codex mcp …`, a
+  command with `--remote`, and a command that already sets `-c hooks.…` itself.
+- **The trust step**: the first time, Codex shows **Hooks need review**. Choose *Review hooks* or *Trust all and continue*: with
+  *Continue without trusting* the hooks do not run and Orchestra holds nothing. Codex records your choice in its own
+  configuration and asks again when the hook commands change (Orchestra installed in another folder, for example). Orchestra
+  never skips the review for you, with one exception: a terminal whose command you already run with `--yolo` or
+  `--dangerously-bypass-approvals-and-sandbox` also gets `--dangerously-bypass-hook-trust`.
+- **What the hooks are written to do** once Codex runs them: a `block` guard rule denies the tool call and gives the agent your
+  message; a `warn` rule adds its note to what the agent reads; the end of a turn that calls for a consult is held **once**
+  with the reason (the second time it always passes); launching agents is refused once until the plan has been consulted.
+  Codex's tools are read as the ones your rules already name: its shell tool as `Bash`, `apply_patch` as an `Edit` or `Write`
+  of each file in the patch, `spawn_agent` as `Agent`, and MCP tools by their own name (`mcp__second-opinion__ask` is a consult).
+- **What they cannot do**, shown as **unvalidated** and never as held: a turn that Codex or another hook of yours continues
+  anyway. Also: what Codex subagents change is not counted in the turn and gets **no receipts**; *the same test failed twice*
+  never fires (Codex gives a hook no exit code); a shell command passed as a list of words is always treated as work; and an
+  install or data folder with `%`, `^`, `$`, a backtick or quotes in its path gets no hooks at all (the card says so).
+  As everywhere else, any failure lets the agent continue.
+- **Check** (button on the card) says the first thing that is missing: Codex CLI not found, a Codex older than the release the
+  hooks were written for, Codex's `hooks` feature turned off, hooks that Codex has not run yet (not accepted in *Hooks need
+  review*), hooks that ran without knowing their terminal, or hooks that ran.
+- **Receipts for Codex subagents are not there.** They would need Codex's `SubagentStop` hook with the subagent's own transcript,
+  a reader for Codex's session files (which its documentation calls *not a stable interface for hooks*) and the results of its
+  spawn and wait tools.
+- **Verifying it for real**, once you have installed Codex CLI yourself and signed in a **test** account in a folder of its own:
+
+  ```
+  node scripts/e2e-si-codex.mjs <orchestra.exe> <work folder> <test CODEX_HOME> --preflight
+  node scripts/e2e-si-codex.mjs <orchestra.exe> <work folder> <test CODEX_HOME>
+  ```
+
+  The first line only says what is missing (Codex CLI absent, too old for these hooks, hooks turned off, test account not
+  signed in) and starts nothing. The second opens a separate Orchestra with its own data folder, one Codex terminal in a scratch
+  repository, and types three prompts: a trivial question (must not be held), a small edit of an ordinary file (must not be
+  held) and an edit under `net/` (must be held once until Second Opinion is consulted). It prints each check as PASS or FAIL and
+  writes `result.json` in the work folder. It spends a few thousand tokens of that test account; the script itself writes
+  nothing in the account's folder (Codex keeps its sessions there as always). It runs Codex without approvals in the scratch
+  repository, so Orchestra also passes Codex's flag that skips the hook review; add `--review` to go through *Hooks need
+  review* by hand instead (only the first prompt is run then). `--help` lists the options. Until this has passed, nothing above
+  is known to work with a real Codex.
 
 <!-- agents-x (agy-x): Antigravity section -->
 ### Antigravity terminals (opt-in plugin)

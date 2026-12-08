@@ -10,6 +10,7 @@ import type { MenuItem } from './ctxmenu.ts';
 import { tk } from './i18n.ts';
 import { kindOf } from './agentkinds.ts';
 import { agyHookedPane } from './agyhooks.ts'; // agents-x (agy-x): Antigravity panes whose account has Orchestra's plugin
+import { codexHookedPane } from './codexhooks.ts'; // agents-x (codex-x): Codex panes Orchestra launches with its hooks
 
 export const SI_LEVELS = ['off', 'consult', 'debate', 'max'] as const;
 export type SiLevel = (typeof SI_LEVELS)[number];
@@ -109,6 +110,8 @@ export function siCapabilityOf(p: Pick<SiPane, 'kind' | 'spec'>, caps: SiCaps = 
   const cap = agent ? caps[agent] : undefined;
   // agents-x (agy-x): the plugin's hooks answer only in the panes of an account that has the plugin installed.
   if (cap?.hooks === 'agy-plugin' && !agyHookedPane(p)) return null;
+  // agents-x (codex-x): Codex has the mode only in panes Orchestra launches with its hooks (an opt-in setting).
+  if (cap?.hooks === 'codex' && !codexHookedPane(p)) return null;
   return cap && cap.siMode && cap.hooks !== 'none' ? cap : null;
 }
 

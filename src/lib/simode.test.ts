@@ -11,6 +11,7 @@ import { DEFAULTS, clampSettings } from './settings.ts';
 import { RESERVED_ENV } from './agentenv.ts';
 import { agyCommand, claudeSpec, codexSpec } from './model.ts';
 import { agyHooksSource } from './agyhooks.ts'; // agents-x (agy-x): which Antigravity accounts have Orchestra's plugin
+import { codexHooksSource } from './codexhooks.ts'; // codex-x
 
 const acc = (id: string, si?: unknown) => ({ id, name: id, dir: `C:\\Users\\u\\.claude-${id}`, isDefault: false, color: '#fff', provider: 'claude' as const, si });
 const claudePane = (id: string, accountId: string, si?: unknown) => ({ id, kind: 'agent', ref: accountId, si, spec: claudeSpec(acc(accountId), { settingsPath: 'C:\\d\\bin\\orchestra-settings.json', mcpConfig: 'C:\\d\\mcp.json' }) });
@@ -204,15 +205,18 @@ test('which agent a pane runs is read from its launch command', () => {
 });
 
 test('availability comes from the capability lookup, not from the name of the agent', () => {
-  // In this tree only Claude Code is wired, and it was verified live.
+  // Claude Code is wired and was verified live. codex-x: Codex is wired too (docs-only), but offered only in panes
+  // Orchestra launches with its hooks, an opt-in setting that is off here (codexhooks.test.ts covers the switch).
   assert.deepEqual(si.SI_CAPS.claude, { hooks: 'claude', siMode: true, verified: 'live' });
   assert.deepEqual([siAvailable(claudePane('p-1', 'a')), si.siExperimental(claudePane('p-1', 'a'))], [true, false]);
   assert.deepEqual([siAvailable(cmdPane('& codex')), siAvailable(cmdPane(agyCommand(agyAcc))), siAvailable(cmdPane('& opencode'))], [false, false, false]);
   // agents-x (agy-x): Antigravity is in the table through the opt-in plugin (hooks_agy.rs); a pane of an account that
   // does not have the plugin (the one above) still has no mode. Experimental until its row says 'live'.
   assert.equal(si.SI_CAPS.antigravity?.hooks, 'agy-plugin');
-  assert.equal(si.siAgentNames(), 'Claude Code, Antigravity');
-  assert.equal(si.siExperimentalNames(), si.SI_CAPS.antigravity?.verified === 'live' ? '' : 'Antigravity');
+  assert.equal(si.siAgentNames(), 'Claude Code, Codex, Antigravity');
+  assert.equal(si.siExperimentalNames(), si.SI_CAPS.antigravity?.verified === 'live' ? 'Codex' : 'Codex, Antigravity');
+  assert.deepEqual(si.SI_CAPS.codex, { hooks: 'codex', siMode: true, verified: 'docs-only' });
+  codexHooksSource(() => ({ on: true, info: { commands: [['Stop', 'orchestra.exe --agent-hook codex Stop C:\\d']], timeout: 20 } }));
 
   // With another table (what the shared agent descriptor will supply) the same panes change, and nothing else has to.
   const caps: SiCaps = {
@@ -235,6 +239,7 @@ test('availability comes from the capability lookup, not from the name of the ag
   assert.equal(si.siExperimental(cmdPane('& codex'), { claude: si.SI_CAPS.claude }), false);
   assert.equal(si.siAgentNames(caps), 'Claude Code, Codex, Antigravity');
   assert.equal(si.siExperimentalNames(caps), 'Codex');
+  codexHooksSource(() => ({ on: false, info: null }));
 });
 
 test('a capability built from the documentation alone shows as experimental', () => {
@@ -248,5 +253,5 @@ test('a capability built from the documentation alone shows as experimental', ()
   assert.equal(m.filter((i) => i.id.startsWith('level:')).length, 4);
   // Where the mode is not available the menu says which agents it works with, from the same table.
   const na = siMenu({ level: 'off', source: 'default', own: undefined, inherited: 'off', available: false, set: () => {}, openSettings: () => {} });
-  assert.equal(na[0].label, 'Not available for this agent (works with: Claude Code, Antigravity)'); // agents-x (agy-x): the table has Antigravity now
+  assert.equal(na[0].label, 'Not available for this agent (works with: Claude Code, Codex, Antigravity)'); // agents-x: the table has Codex and Antigravity now
 });
