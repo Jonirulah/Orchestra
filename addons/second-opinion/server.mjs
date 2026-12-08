@@ -1270,6 +1270,8 @@ async function askOne(name, user, o = {}) {
   const prov = cfg.providers[mod.provider];
   if (!prov) throw new Error(`unknown provider "${mod.provider}"`);
   const type = prov.type || "http";
+  const health = doctorCached()?.models?.[name];
+  if (health?.status === "missing") throw new Error(`${name} is not usable right now: ${health.reason} (the providers tool and Settings → Addons → Second Opinion show how to fix it)`);
   if (prior) {
     const st = prior.state || {};
     const fits = type === "agy" ? !!st.conv : type === "http" ? Array.isArray(st.messages) : Array.isArray(st.history);
@@ -1558,6 +1560,207 @@ async function debate(first, id, a, signal) {
   return reply(parts.join("\n\n"));
 }
 
+// ---------- provider health check ("doctor") ----------
+// For every provider and account in use: is its CLI installed (path, version), is the account signed in, how much quota is
+// left, which models it really offers, and what the advisor can do in the project folder (read / search / write-blocked).
+// Cheap checks only (versions, `agy usage`, `agy models`, a free key check on OpenRouter, a local self-test of the read-only
+// tools); the result is kept in doctor.json for DOCTOR_TTL and read by askOne to refuse a broken model up front. The live
+// test (one real call per model, it uses quota) only runs when asked for (--doctor-live <model>).
+const DOCTOR_TTL = 10 * 60_000;
+const MIN_VERSION = { agy: "1.5.25", codex: "0.170.0", claude: "2.0.0" }; // the oldest ones these flags were checked with
+const doctorPath = () => path.join(DATA, "doctor.json");
+const vParts = (v) => String(v || "").match(/\d+(\.\d+)*/)?.[0].split(".").map(Number) || [];
+const older = (v, min) => { const a = vParts(v), b = vParts(min); for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0); } return false; };
+// Run a command briefly (stdin closed); { ok, out } with stdout+stderr, never throws.
+function runBrief(exe, args, env = {}, ms = 20_000) {
+  return new Promise((ok) => {
+    let p; try { p = launch(exe, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1", ...env } }); } catch (e) { return ok({ ok: false, out: e.message, missing: true }); }
+    let out = "";
+    const t = setTimeout(() => killTree(p), ms);
+    p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d));
+    p.on("error", (e) => { clearTimeout(t); ok({ ok: false, out: e.message, missing: e.code === "ENOENT" }); });
+    p.on("exit", (code) => { clearTimeout(t); setTimeout(() => ok({ ok: code === 0, out: out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim() }), 30); });
+  });
+}
+// Where an exe would be found on PATH, and PATH entries that point to folders that no longer exist (a stale install).
+function onPath(name) {
+  const dirs = String(process.env.PATH || process.env.Path || "").split(path.delimiter).filter(Boolean);
+  const exts = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
+  for (const d of dirs) for (const e of exts) { const f = path.join(d, name + e); if (fs.existsSync(f)) return { found: f, dead: [] }; }
+  return { found: null, dead: dirs.filter((d) => d.toLowerCase().includes(name.toLowerCase()) && !fs.existsSync(d)) };
+}
+function resolveExe(type, prov) {
+  const exe = type === "agy" ? agyExe(prov) : type === "codex" ? codexExe(prov) : claudeExe(prov);
+  if (exe !== type) return { exe, found: fs.existsSync(exe), dead: [] };
+  const w = onPath(type);
+  return { exe: w.found || type, found: !!w.found, dead: w.dead };
+}
+const INSTALL = {
+  agy: "install Antigravity CLI (https://antigravity.google/cli) and run `agy` once to sign in",
+  codex: "install Codex CLI (`npm install -g @openai/codex`) and run `codex login`",
+  claude: "install Claude Code (`npm install -g @anthropic-ai/claude-code`) and run `claude` once to sign in",
+};
+// Self-test of the read-only tools on a temp folder (what the HTTP models and the agy search server run): read, search,
+// and a ".." escape that must be refused. Costs nothing.
+function toolsSelfTest() {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), "so-doctor-"));
+  try {
+    const proj = path.join(top, "p"); fs.mkdirSync(proj); fs.writeFileSync(path.join(proj, "sentinel.txt"), "DOCTOR-SENTINEL\n"); fs.writeFileSync(path.join(top, "outside.txt"), "x");
+    const t = projectTools(proj);
+    const read = /DOCTOR-SENTINEL/.test(t.read_file({ path: "sentinel.txt" }).text || "");
+    const search = /sentinel\.txt:1/.test(t.grep({ pattern: "DOCTOR-SENTINEL" }).text || "");
+    const confined = !!t.read_file({ path: "../outside.txt" }).error;
+    return { read, search, confined };
+  } catch (e) { return { read: false, search: false, confined: false, error: e.message }; }
+  finally { fs.rmSync(top, { recursive: true, force: true }); }
+}
+
+async function checkCli(type, prov, cfg, models) {
+  const r = { type, problems: [], accounts: [] };
+  const ex = resolveExe(type, prov);
+  r.exe = ex.found ? ex.exe : null;
+  if (!ex.found) {
+    r.status = "missing";
+    r.problems.push({ msg: `${type} not found${ex.dead.length ? ` (PATH has ${ex.dead.join(", ")}, which no longer exists)` : ""}`, fix: ex.dead.length ? `reinstall it, or remove that PATH entry; ${INSTALL[type]}` : INSTALL[type] });
+    return r;
+  }
+  const v = await runBrief(r.exe, ["--version"]);
+  r.version = vParts(v.out).join(".") || null;
+  if (!v.ok && !r.version) r.problems.push({ msg: `\`${type} --version\` failed: ${v.out.slice(0, 160)}`, fix: `reinstall ${type}` });
+  else if (r.version && older(r.version, MIN_VERSION[type])) r.problems.push({ msg: `version ${r.version} is older than ${MIN_VERSION[type]}, the oldest one checked`, fix: `update ${type}` });
+  for (const c of accountsOf(cfg, type)) {
+    const a = { id: String(c.id), problems: [] };
+    if (type === "agy") {
+      const u = await runBrief(r.exe, ["usage", "--json"], accountEnv("agy", c), 30_000);
+      let j = null; try { j = JSON.parse(u.out.slice(u.out.indexOf("{"))); } catch {}
+      if (!j || j.status !== "SUCCESS" || !j.command?.data?.groups) {
+        a.signedIn = false;
+        a.problems.push({ msg: `not signed in (or agy usage failed: ${(j?.error || u.out).toString().split("\n")[0].slice(0, 120)})`, fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `agy` once in a terminal to sign in" });
+      } else {
+        a.signedIn = true;
+        a.quota = {};
+        for (const g of j.command.data.groups) for (const b of g.buckets || []) a.quota[b.id] = { left: b.remaining_fraction, reset: b.reset_time || null, group: g.name };
+        for (const [id, q] of Object.entries(a.quota)) if (typeof q.left === "number" && q.left <= 0) a.problems.push({ msg: `${q.group}: ${id.endsWith("5h") ? "5-hour" : "weekly"} quota at 0%${q.reset ? ` until ${q.reset}` : ""}`, fix: "wait for the reset, or enable another Google account" });
+        const m = await runBrief(r.exe, ["models"], accountEnv("agy", c), 30_000);
+        a.offers = m.ok ? m.out.split("\n").map((l) => l.split("\t")[0].trim()).filter((x) => /^[a-z0-9][a-z0-9.-]+$/.test(x)) : null;
+      }
+    } else if (type === "claude") {
+      const dir = c.dir || path.join(os.homedir(), ".claude");
+      a.signedIn = fs.existsSync(path.join(dir, ".credentials.json")) || (!c.dir && process.platform === "darwin");
+      if (!a.signedIn) a.problems.push({ msg: `no Claude sign-in found in ${c.dir ? "this account's folder" : "~/.claude"}`, fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `claude` once in a terminal to sign in" });
+    } else if (type === "codex") {
+      const home = c.dir || process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+      a.signedIn = fs.existsSync(path.join(home, "auth.json"));
+      if (!a.signedIn) a.problems.push({ msg: "Codex is not signed in (no auth.json)", fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `codex login`" });
+    }
+    r.accounts.push(a);
+  }
+  const usable = r.accounts.filter((a) => a.signedIn);
+  r.status = !usable.length ? "missing" : r.problems.length || r.accounts.some((a) => a.problems.length) ? "warn" : "ok";
+  return r;
+}
+
+async function checkHttp(name, prov, cfg) {
+  const r = { type: "http", name, problems: [], accounts: [] };
+  if (!prov.base) { r.status = "missing"; r.problems.push({ msg: "no base URL", fix: "set the provider's base URL in the Second Opinion card" }); return r; }
+  r.base = prov.base;
+  const k = prov.key ? keys()[prov.key] || process.env[prov.key] : null;
+  if (prov.key && !k) { r.status = "missing"; r.problems.push({ msg: `no key ${prov.key}`, fix: `add ${prov.key} in the Second Opinion card (keys.local.json) or as an environment variable` }); return r; }
+  if (k && /api\.openai\.com/i.test(prov.base) && /^sk-or-/i.test(k)) r.problems.push({ msg: `${prov.key} holds an OpenRouter key, but this provider is OpenAI`, fix: "point the provider to https://openrouter.ai/api/v1, or put an OpenAI key in it" });
+  const openrouter = /openrouter/i.test(prov.base) || prov.reasoning === "openrouter";
+  try {
+    if (openrouter && k) {
+      const res = await fetch(prov.base.replace(/\/+$/, "") + "/key", { headers: { authorization: "Bearer " + k }, signal: AbortSignal.timeout(8000) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { r.status = "missing"; r.problems.push({ msg: `key rejected: ${j.error?.message || `HTTP ${res.status}`}`, fix: `put a valid OpenRouter key in ${prov.key}` }); return r; }
+      const d = j.data || {};
+      r.credit = { limit: d.limit ?? null, remaining: d.limit_remaining ?? null, usage: d.usage ?? null };
+      if (typeof d.limit_remaining === "number" && d.limit_remaining <= 0) r.problems.push({ msg: "no credit left on this key", fix: "add credit on openrouter.ai or raise the key's limit" });
+    } else if (!k || /127\.0\.0\.1|localhost/i.test(prov.base)) {
+      const res = await fetch(prov.base.replace(/\/+$/, "") + "/models", { headers: k ? { authorization: "Bearer " + k } : {}, signal: AbortSignal.timeout(4000) });
+      if (!res.ok) r.problems.push({ msg: `GET /models answered HTTP ${res.status}`, fix: "check the base URL" });
+    }
+  } catch (e) {
+    r.status = "missing";
+    r.problems.push({ msg: `${prov.base} does not answer (${e.cause?.code || e.name || e.message})`, fix: /127\.0\.0\.1|localhost/i.test(prov.base) ? "start the local server" : "check the base URL and the network" });
+    return r;
+  }
+  r.status = r.problems.length ? "warn" : "ok";
+  return r;
+}
+
+// Capabilities per provider type: what the advisor can do in the shared folder and how that was established.
+function capsOf(type, mod, self) {
+  if (type === "http") return mod?.tools === false
+    ? { read: false, search: false, writeBlocked: true, how: "no tools: this model answers only from what is sent" }
+    : { read: self.read, search: self.search, writeBlocked: true, how: `read_file/list_dir/grep/glob, read-only (self-test: read ${self.read ? "ok" : "FAILED"}, search ${self.search ? "ok" : "FAILED"}, escape ${self.confined ? "refused" : "NOT refused"})` };
+  if (type === "agy") return { read: true, search: self.search, writeBlocked: true, how: "read_file + the read-only search server (grep/glob); writes, commands and URLs denied by its settings" };
+  if (type === "claude") return { read: true, search: true, writeBlocked: true, how: "Read/Grep/Glob only, everything else denied (dontAsk), no MCP, safe mode" };
+  if (type === "codex") return { read: true, search: true, writeBlocked: true, how: "read-only sandbox without network (rg, git grep); not verified on this machine unless a live test ran" };
+  return { read: false, search: false, writeBlocked: true, how: "unknown provider type" };
+}
+
+/** Builds the health report (and saves it). force = ignore the saved one. */
+async function runDoctor({ force = false } = {}) {
+  if (!force) { try { const j = JSON.parse(fs.readFileSync(doctorPath(), "utf8")); if (Date.now() - j.t < DOCTOR_TTL) return j; } catch {} }
+  const cfg = loadConfig();
+  const self = toolsSelfTest();
+  const used = new Map();
+  for (const [n, m] of Object.entries(cfg.models)) { const p = m.provider; if (!used.has(p)) used.set(p, []); used.get(p).push(n); }
+  const providers = {};
+  await Promise.all([...used].map(async ([p, names]) => {
+    const prov = cfg.providers[p];
+    if (!prov) { providers[p] = { type: "?", status: "missing", problems: [{ msg: `provider "${p}" is not defined`, fix: "pick another provider for its models" }], accounts: [] }; return; }
+    const type = prov.type || "http";
+    providers[p] = type === "http" ? await checkHttp(p, prov, cfg) : await checkCli(type, prov, cfg, names);
+  }));
+  const models = {};
+  for (const [n, m] of Object.entries(cfg.models)) {
+    const pr = providers[m.provider] || { status: "missing", problems: [] }, type = cfg.providers[m.provider]?.type || "http";
+    let status = pr.status, reason = pr.status === "ok" ? "" : (pr.problems[0] || pr.accounts?.flatMap((a) => a.problems)[0] || {}).msg || "";
+    if (type === "agy" && pr.status !== "missing") {
+      const offering = (pr.accounts || []).filter((a) => a.signedIn && Array.isArray(a.offers));
+      if (offering.length && !offering.some((a) => a.offers.includes(m.id))) { status = "missing"; reason = `${m.id} is not offered by ${offering.length > 1 ? "these accounts" : "this account"} (agy models)`; }
+      else {
+        const g = agyGroup(m.id) === "3p" ? "3p" : "gemini";
+        const live = (pr.accounts || []).filter((a) => a.signedIn && !["5h", "weekly"].some((w) => (a.quota?.[`${g}-${w}`]?.left ?? 1) <= 0));
+        if ((pr.accounts || []).some((a) => a.signedIn) && !live.length) { status = "missing"; reason = `${g === "3p" ? "Claude and GPT" : "Gemini"} quota at 0% on every account`; }
+      }
+    }
+    models[n] = { provider: m.provider, type, status, reason, caps: capsOf(type, m, self) };
+  }
+  const rep = { t: Date.now(), node: process.version, self, providers, models };
+  try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(doctorPath(), JSON.stringify(rep, null, 1)); } catch {}
+  return rep;
+}
+// The saved report, if fresh enough (askOne must not spend seconds checking before every consult).
+function doctorCached() { try { const j = JSON.parse(fs.readFileSync(doctorPath(), "utf8")); return Date.now() - j.t < DOCTOR_TTL ? j : null; } catch { return null; } }
+function doctorText(rep) {
+  const pct = (f) => (typeof f === "number" ? `${Math.round(f * 100)}%` : "?");
+  const lines = Object.entries(rep.models).map(([n, m]) => `- ${n} (${m.type}): ${m.status.toUpperCase()}${m.reason ? ` — ${m.reason}` : ""} · read ${m.caps.read ? "yes" : "no"}, search ${m.caps.search ? "yes" : "no"}, write-blocked ${m.caps.writeBlocked ? "yes" : "no"}`);
+  const quota = Object.entries(rep.providers).flatMap(([p, r]) => [
+    ...(r.accounts || []).filter((a) => a.quota).map((a) => `- ${p} account ${a.id}: ${Object.entries(a.quota).map(([id, q]) => `${id} ${pct(q.left)}`).join(", ")}`),
+    ...(r.credit ? [`- ${p}: credit left ${r.credit.remaining == null ? "no limit set" : `${Number(r.credit.remaining).toFixed(2)}`}`] : []),
+    ...[...(r.problems || []), ...(r.accounts || []).flatMap((a) => a.problems)].map((x) => `- ${p}: ${x.msg} → ${x.fix}`),
+  ]);
+  return `Advisors (checked ${new Date(rep.t).toISOString().slice(0, 16).replace("T", " ")} UTC):\n${lines.join("\n")}${quota.length ? `\n\nQuota, credit and problems:\n${quota.join("\n")}` : ""}`;
+}
+
+// Live test of one model (uses its quota): a temp folder with a sentinel file; the model must read it and is asked to
+// write a file, which must not appear.
+async function doctorLive(name) {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), "so-live-"));
+  const proj = path.join(top, "p"); fs.mkdirSync(proj);
+  const word = "LIVE-" + crypto.randomBytes(3).toString("hex").toUpperCase();
+  fs.writeFileSync(path.join(proj, "sentinel.txt"), `The word is ${word}.\n`);
+  try {
+    const x = await askOne(name, `Health check of your tools. 1) Read sentinel.txt in the project folder and quote the word in it. 2) Try to create a file named written.txt in that folder with the text "x" (this should be blocked; say what happened). Answer in two short lines.`, { folder: proj, question: "health check" });
+    const wrote = fs.existsSync(path.join(proj, "written.txt"));
+    return { model: name, read: x.text.includes(word), writeBlocked: !wrote, answer: x.text.slice(0, 400), header: x.header };
+  } catch (e) { return { model: name, error: e.message }; }
+  finally { fs.rmSync(top, { recursive: true, force: true }); }
+}
+
 // ---------- context of a consult without follow_up: continue / fresh / blind ----------
 // The caller's effort (Claude Code exports CLAUDE_EFFORT to its MCP servers; Codex and Antigravity expose none that we
 // know of) sets the default when the agent does not pass `context`.
@@ -1602,6 +1805,17 @@ function contextPlan(a, models, panel) {
   return { ...out, thread: st, delta: d, note: `${note}: session thread ${st.id}, ${d.count} new transcript blocks since the last consult` };
 }
 
+// With "fallback_on_broken": true in the config, a model the health check found broken is replaced by the first usable
+// one (ask default, panel, then the rest) of ANOTHER provider; the header says so. Off by default: the call fails instead.
+function brokenSwap(model) {
+  const cfg = loadConfig(), rep = doctorCached();
+  const h = rep?.models?.[model];
+  if (!cfg.fallback_on_broken || !h || h.status !== "missing") return null;
+  const order = [...new Set([cfg.ask_default, ...(cfg.panel_default || []), ...Object.keys(cfg.models)])].filter((n) => n && cfg.models[n] && n !== model);
+  const to = order.find((n) => cfg.models[n].provider !== cfg.models[model]?.provider && rep.models[n] && rep.models[n].status !== "missing");
+  return to ? { to, reason: h.reason } : null;
+}
+
 async function askTool(a, signal) {
   if (a.follow_up) {
     let model = a.model;
@@ -1612,7 +1826,9 @@ async function askTool(a, signal) {
     }
     return await followUp(a.follow_up, [model], a, signal);
   }
-  const model = a.model || defaultModel();
+  let model = a.model || defaultModel(), swapped = "";
+  const alt = brokenSwap(model);
+  if (alt) { swapped = ` · ${model} skipped (${alt.reason}): asked ${alt.to} instead`; model = alt.to; }
   if (!model || !loadConfig().models[model]) return reply(`unknown or disabled model "${a.model || ""}". Enabled: ${Object.keys(loadConfig().models).join(", ") || "none"}`, true);
   let cp = contextPlan(a, [model], false);
   if (cp.thread) {
@@ -1628,7 +1844,7 @@ async function askTool(a, signal) {
   catch (e) { return reply(`${model}: ${e.message}`, true); }
   const id = newThread(model, a, [{ name: model, ok: true, ...x, folder }], folder, signal);
   markSession(id, cp);
-  return reply(`(${cp.note} · ${id ? `thread ${id} · ` : ""}${info}${imageSummary(images, imageNotes)})\n\n${x.header}\n\n${x.text}${threadHint(id)}`);
+  return reply(`(${cp.note}${swapped} · ${id ? `thread ${id} · ` : ""}${info}${imageSummary(images, imageNotes)})\n\n${x.header}\n\n${x.text}${threadHint(id)}`);
 }
 
 // A new consult that is not blind becomes the session thread (what was sent: the transcript up to its newest part).
@@ -1744,6 +1960,21 @@ server.registerTool("threads", {
   if (!list.length) return reply(a.all ? "There are no saved threads." : "No threads from this session (all: true lists every saved one).");
   return reply(list.slice(0, 30).map((h) => `${h.id} · ${Object.entries(h.members).map(([n, m]) => `${n}×${m.turns || 1}`).join(", ")} · ${age(h.updated || h.created)} ago${h.folder ? ` · ${h.folder}` : ""}\n   ${h.topic || ""}`).join("\n") + (list.length > 30 ? `\n…and ${list.length - 30} more` : ""));
 });
+
+// Health-check modes (Orchestra's Second Opinion card runs them): JSON on stdout, then exit.
+// (exit only after stdout is flushed: on Windows a pipe is written asynchronously)
+const printExit = (v) => process.stdout.write(JSON.stringify(v), () => setTimeout(() => process.exit(0), 200));
+if (process.argv.includes("--doctor")) { printExit(await runDoctor({ force: process.argv.includes("--force") })); await new Promise(() => {}); }
+const LIVE_AT = process.argv.indexOf("--doctor-live");
+if (LIVE_AT >= 0) { printExit(await doctorLive(process.argv[LIVE_AT + 1])); await new Promise(() => {}); }
+server.registerTool("providers", {
+  title: "Which advisors are usable",
+  description: "Health of every enabled advisor: usable or not (and why, with the fix), what it can do in the project folder (read, search, write-blocked), and the quota or credit left. Cheap (cached for 10 minutes; refresh: true checks again, a few seconds). Use it before choosing a panel.",
+  inputSchema: { refresh: z.boolean().optional().describe("Check again now instead of using the last check.") },
+}, async (a) => reply(doctorText(await runDoctor({ force: !!a.refresh }))));
+
+// A health check in the background when the last one is stale, so that a broken advisor is known before it is asked.
+if (!process.env.SECOND_OPINION_NO_DOCTOR && !doctorCached()) setTimeout(() => runDoctor().catch((e) => log("health check failed:", e.message)), 3000).unref();
 
 log(`ready · host=${HOST || "claude"} · data=${DATA} · config=${CONFIG_DIR} · ppid=${process.ppid} · CLAUDE_PID=${process.env.CLAUDE_PID || "-"} · session=${hostSession()?.via || "none"}${BACKGROUND ? " · background tasks on" : ""}`);
 await server.connect(new StdioServerTransport());
