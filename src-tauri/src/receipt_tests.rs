@@ -1815,6 +1815,10 @@ fn a_green_summary_wins_over_incidental_failure_words_when_the_exit_code_is_hidd
         ("dotnet test 2>&1 | tail -2", "Failed!  - Failed:     1, Passed:    12, Skipped:     0, Total:    13", "fail"),
         ("ctest 2>&1 | tail -2", "90% tests passed, 1 tests failed out of 10", "fail"),
         ("mvn test 2>&1 | tail -3", "Tests run: 14, Failures: 1, Errors: 0, Skipped: 0", "fail"),
+        // Failure lines of a summary block next to its passed count.
+        ("npx vitest run 2>&1 | tail -8", " Test Files  4 passed (4)\n      Tests  41 passed (41)\n     Errors  1 error", "fail"),
+        ("godot --headless -s addons/gut/gut_cmdln.gd -gexit 2>&1 | tail -12", "SCRIPT ERROR: x\nTests                 5\nPassing Tests         4\nFailing Tests         1", "fail"),
+        ("godot --headless -s res://addons/gdUnit4/bin/GdUnitCmdTool.gd -a test 2>&1 | tail -3", "Overall Summary: 8 test cases | 1 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |", "fail"),
         ("godot --headless -s addons/gut/gut_cmdln.gd -gexit 2>&1 | tail -5", "SCRIPT ERROR: Parse Error: Expected end of statement.", "fail"),
     ];
     for (cmd, out, outcome) in table {

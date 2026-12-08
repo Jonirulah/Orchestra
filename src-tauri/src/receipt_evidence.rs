@@ -165,14 +165,16 @@ pub fn failure(text: &str) -> Failure {
             r"(?m)test result: FAILED|error: could not compile|error: test failed|\b[1-9]\d* (?:failed|failing|failures?)\b",
             r"|\b[1-9]\d* tests? failed\b|^(?:\x{2139}|#) fail\s+[1-9]|\bFailed:\s+[1-9]|\bFailures: [1-9]",
             r"|^FAILED\b|^\s*FAIL\b|npm ERR!|\bfailures:\s*$",
+            // vitest's summary block (unhandled errors fail the run), GUT's totals.
+            r"|^\s*Errors\s+[1-9]\d* errors?\b|^Failing Tests\s+[1-9]",
         ),
     );
     if hard.is_match(text) {
         return Failure::Summary;
     }
-    // "5 passed, 2 errors" (pytest): errors on the summary line itself.
+    // "5 passed, 2 errors" (pytest), "Overall Summary: 8 test cases | 1 errors" (gdUnit4): errors on the summary line.
     let errors = re(&E, r"\b[1-9]\d* errors?\b");
-    let passed = re(&P, r"\b\d+ passed\b");
+    let passed = re(&P, r"\b\d+ passed\b|Overall Summary:");
     if text.lines().any(|l| errors.is_match(l) && passed.is_match(l)) {
         return Failure::Summary;
     }
