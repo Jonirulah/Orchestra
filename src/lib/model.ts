@@ -4,6 +4,7 @@ import { t } from './i18n.ts';
 import type { ItemId } from './statusbar.ts';
 import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
+import type { SiLevel } from './simode.ts';
 
 export type PaneKind = 'shell' | 'ssh' | 'agent';
 
@@ -30,6 +31,10 @@ export interface Pane {
   spec: PaneSpec;
   /** Last Claude session hosted by this pane (seen by the agent scan). Used to resume it on reopen. */
   lastSession?: LastSession;
+  /** Super Intelligence level chosen for this pane (absent = the account's or the global default). See simode.ts. */
+  si?: SiLevel;
+  /** The pane's process was launched with the Super Intelligence hooks (a level set later applies without a restart). */
+  siHooked?: boolean;
 }
 
 /** `id` = session UUID; `dir` = folder of the account where its transcript lives; `ended` = the user closed it (/exit);
@@ -529,6 +534,8 @@ export interface Account {
   provider: Provider;
   /** Environment variables of this account's terminals; they win over the global ones (see agentenv.ts). */
   env?: EnvRow[];
+  /** Default Super Intelligence level of this account's terminals (absent = the global default). See simode.ts. */
+  si?: SiLevel;
 }
 
 /** Product name (not translated). */

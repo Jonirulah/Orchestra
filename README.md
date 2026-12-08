@@ -101,6 +101,35 @@ reasoning) and usually **cheaper**: HTTP models (OpenAI, OpenRouter) and Claude 
 conversation, in another only its own ~8k system prefix, so each turn paid the conversation again. A continued conversation
 also carries the advisor's earlier view; `fresh` and `blind` are independent, and pay the whole context again.
 
+### Super Intelligence mode: the consult happens without you asking
+
+Second Opinion only helps when the agent remembers to use it. **Super Intelligence mode** makes Orchestra check it, per terminal:
+click **SI** in the header of a Claude terminal and choose a level (or set a default for every terminal, or per account, in
+**Settings → Addons → Second Opinion**).
+
+- **When it fires.** By default only when a turn shows **risk**: it touched a sensitive path (`**/net/**`, `**/anticheat/**`,
+  `**/vault/**`, `**/physics/**`, auth, migrations, release scripts; the list is yours to edit), the change is large (150+ lines
+  or 6+ files by default), the same test or build failed twice in a row, or the agent is about to launch subagents or has done
+  long work. A question, a rename or a typo fix is never held back. The other setting, **every turn that changes files**,
+  costs a consult on every edit.
+- **What it does.** Claude Code hooks that Orchestra adds to the sessions it launches (through its own `--settings` file; your
+  account settings are never edited). If a turn that fired ends without a consult, the agent is sent back **once** with the
+  reason; launching agents is refused **once** until the plan has been consulted. It never loops: the second time it lets the
+  agent finish, and if anything fails the hook allows.
+- **What you see.** A second line under the terminal's status: `SI · debate · risk: large diff · 1 this turn · 4 in session ·
+  consulted`, also in the agent tree, with a warning when the Google quota for the advisors is low. It floats over the terminal,
+  so nothing is resized. Your own statusline gets the level in `ORCHESTRA_SI_LEVEL`.
+
+| Level | What the agent must do when it fires | What it costs per fired turn |
+|---|---|---|
+| **consult** | Ask one advisor. It chooses whether to continue the session's thread or ask cold | 1 advisor answer: about 10-30 s; input = the session so far (the 10k-100k tokens of the table above) |
+| **debate** | A panel plus one cross round | 2 answers per panel model (with two models: 4), about 1-2 min; the cross round re-sends the thread |
+| **max** | A panel with a cross round, at least one advisor asked **cold** (only the diff and your request, none of the agent's story), and every objection answered with evidence in a follow-up | A debate plus a cold consult and a follow-up turn: 6 or more advisor answers, 2-4 min or longer when advisors read the project |
+
+It is **off** by default and works only in Claude Code terminals: Codex is not covered, and Antigravity's hooks have no verified
+way to hold back the end of a turn, so those terminals show the mode as unavailable instead of pretending. The mode cannot make a
+weak consult good; it guarantees that one happens when the turn calls for it, and that you can see it did.
+
 ## Features
 
 **Terminals and layouts**

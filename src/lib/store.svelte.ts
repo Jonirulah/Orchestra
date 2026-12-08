@@ -38,6 +38,8 @@ import { isClaudePane, mdPalette } from './mdcolor.ts';
 import type { MdPalette } from './mdcolor.ts';
 import { cleanEnvRows, setCodeMode, spawnEnv } from './agentenv.ts';
 import { isClaudeLaunch, launchArgs, setSubagents, type SubagentEnv } from './claudelaunch.ts';
+import { PANE_ENV, cleanLevel, levelOf, siAvailable, siConfig, siLine, siMenu, withSiSettings, type SiLevel, type SiLineView, type SiSource } from './simode.ts';
+import type { MenuItem } from './ctxmenu.ts';
 import type { EnvRow } from './agentenv.ts';
 import { SshConn } from './sshconn.ts';
 import type { ConnState } from './sshconn.ts';
@@ -160,6 +162,10 @@ class AppState {
   nowSec = $state(Math.floor(Date.now() / 1000));
   /** Path of Orchestra's `--settings` for new Claudes (empty = don't capture). */
   private usageSettings = $state('');
+  /** Path of the `--settings` that carries the Super Intelligence hooks (empty = not armed). */
+  private siSettings = $state('');
+  /** Fraction of Google quota left for Second Opinion (null = unknown). */
+  siQuota = $state<number | null>(null);
   /** State of the local MCP server (null = not queried yet). */
   mcp = $state<be.McpInfo | null>(null);
   /** Commands an agent wants to run on `ask` hosts, waiting for your answer (the first one is shown). */
@@ -255,6 +261,7 @@ class AppState {
       if (!this.accounts.some((a) => a.dir === d.dir)) this.accounts.push({ id: uid('acc'), name: d.name, dir: d.dir, isDefault: false, provider: d.provider, color: d.color });
     }
     await this.prepareUsage();
+    await this.prepareSi();
     await this.applyMcp();
     void be.onMcpApproval(
       (r) => { if (!this.mcpApprovals.some((x) => x.id === r.id)) this.mcpApprovals = [...this.mcpApprovals, r]; },
@@ -295,9 +302,9 @@ class AppState {
         onCwd: (id, cwd) => { if (this.live[id]?.cwd !== cwd) this.setLive(id, { cwd }); },
         trackFolder: () => this.settings.gitTrackFolder,
         mdColors: (id) => this.mdColorsFor(id),
-        spawnEnv: (pane) => spawnEnv(pane, this.settings.agentEnv, this.accounts),
-        launchArgs: (pane, args) => launchArgs(pane, args, { bypass: this.settings.claudeBypass }),
-        beforeSpawn: (pane) => this.trustClaudeFolder(pane),
+        spawnEnv: (pane) => this.siEnv(pane, spawnEnv(pane, this.settings.agentEnv, this.accounts)),
+        launchArgs: (pane, args) => this.siLaunchArgs(pane, launchArgs(pane, args, { bypass: this.settings.claudeBypass })),
+        beforeSpawn: async (pane) => { await this.syncSi(); await this.trustClaudeFolder(pane); },
         onInput: (id, data) => this.drafts.set(id, nextDraft(this.drafts.get(id), data, Date.now())),
       },
       this.termOptions(),
@@ -419,6 +426,100 @@ class AppState {
   }
   /** Receipts or guard rules were switched: the `--settings` file of the Claude panes launched from now on may change. */
   refreshClaudeSettings(): void { void this.prepareUsage(); }
+
+  // ---------- Super Intelligence mode (simode.ts) ----------
+
+  /** Prepares (or removes) the settings file that carries the hooks, according to "start new Claudes with the hooks". */
+  private async prepareSi(): Promise<void> {
+    if (this.settings.siHooks) this.siSettings = (await be.siPrepare(this.settings.captureUsage, this.settings.claudeBypass)) ?? '';
+    else { this.siSettings = ''; await be.siRemove(); }
+  }
+
+  /** A Super Intelligence setting changed: arms the hooks when a level is on, rewrites the hooks' config. */
+  private applySi(): void {
+    if (this.settings.siDefault !== 'off' && !this.settings.siHooks) { this.patchSettings({ siHooks: true }); return; }
+    void this.prepareSi();
+    void this.syncSi();
+  }
+
+  /** Writes the levels per pane and the trigger rules where the hooks read them. */
+  private async syncSi(): Promise<void> {
+    try {
+      await be.siSync(siConfig(this.workspaces.flatMap((w) => w.panes), this.accounts, this.settings));
+    } catch (e) {
+      this.toast(t('simode.toast.failed', { error: e instanceof Error ? e.message : String(e) }));
+    }
+  }
+
+  /** The pane's process gets its pane id: it is how the hooks know which level applies. */
+  private siEnv(pane: Pane, env: Record<string, string> | undefined): Record<string, string> | undefined {
+    return pane.kind === 'agent' ? { ...env, [PANE_ENV]: pane.id } : env;
+  }
+
+  /** Launch command with the hooks' settings file while the mode is armed; remembers whether this process has them. */
+  private siLaunchArgs(pane: Pane, args: string[]): string[] {
+    if (!siAvailable(pane)) return args;
+    const hooked = !!this.siSettings;
+    const own = this.paneById(pane.id);
+    if (own && !!own.siHooked !== hooked) { if (hooked) own.siHooked = true; else delete own.siHooked; this.persist(); }
+    return hooked ? withSiSettings(args, this.siSettings) : args;
+  }
+
+  /** Level in force in a pane and where it comes from (pane, account or the global default). */
+  siLevelOf(pane: Pane): { level: SiLevel; source: SiSource } {
+    return levelOf(pane, this.accounts, this.settings.siDefault);
+  }
+
+  /** Sets a pane's own level (`undefined` = follow the account / the default). Applies at once if its process has the hooks. */
+  setPaneSi(id: string, level: SiLevel | undefined): void {
+    const p = this.paneById(id);
+    if (!p || !siAvailable(p)) return;
+    if (level) p.si = level; else delete p.si;
+    this.persist();
+    const now = this.siLevelOf(p).level;
+    if (now !== 'off' && !this.settings.siHooks) this.patchSettings({ siHooks: true }); // applySi syncs
+    else void this.syncSi();
+    if (now !== 'off' && !p.siHooked && this.live[id]?.state === 'running') this.toast(t('simode.toast.restart'));
+  }
+
+  /** Default level of an account's terminals (`undefined` = follow the global default). */
+  setAccountSi(id: string, level: SiLevel | undefined): void {
+    const a = this.accountById(id);
+    if (!a) return;
+    if (level) a.si = level; else delete a.si;
+    this.persist();
+    if (level && level !== 'off' && !this.settings.siHooks) this.patchSettings({ siHooks: true });
+    else void this.syncSi();
+  }
+
+  /** The mode line of a pane (second line of its indicator, agent tree row), or null when the pane is not in the mode. */
+  siLineOf(pane: Pane): SiLineView | null {
+    return siLine(this.siLevelOf(pane).level, this.agentOf(pane.id)?.si, {
+      quota: this.siQuota, trigger: this.settings.siTrigger,
+      hooked: !!pane.siHooked || this.live[pane.id]?.state !== 'running',
+    });
+  }
+
+  /** Menu of a pane's Super Intelligence button. */
+  siMenuFor(pane: Pane): MenuItem[] {
+    const { level, source } = this.siLevelOf(pane);
+    const own = cleanLevel(pane.si);
+    return siMenu({
+      level, source, own,
+      inherited: levelOf({ ...pane, si: undefined }, this.accounts, this.settings.siDefault).level,
+      available: siAvailable(pane),
+      set: (l) => this.setPaneSi(pane.id, l),
+      openSettings: () => { this.settingsTab = 'addons'; this.settingsOpen = true; },
+    });
+  }
+
+  /** Google quota left for Second Opinion (for the low-quota warning); asked at most once a minute, only while a pane is in the mode. */
+  private siQuotaAt = 0;
+  private async refreshSiQuota(): Promise<void> {
+    if (Date.now() - this.siQuotaAt < 60_000 || !this.agents.some((a) => a.si)) return;
+    this.siQuotaAt = Date.now();
+    this.siQuota = await be.siQuota();
+  }
 
   /** "Don't ask whether you trust the folder": before launching a Claude, its folder is marked trusted in its account's
    *  .claude.json (claude_trust.rs). Time-capped and never blocks the launch: on failure, Claude asks as usual. */
@@ -723,6 +824,7 @@ class AppState {
       if (snd !== 'none') playSound(snd, this.settings.soundVolume / 100);
       if (firstWaiting) this.alertOutside(firstWaiting);
       this.agents = found;
+      void this.refreshSiQuota();
       this.agyEnded(found);
       this.waitSince = trackWaiting(this.waitSince, found.filter((a) => a.status === 'waiting').map((a) => a.paneId), Date.now()).since;
       // A subagent's viewer closes if its agent no longer exists.
@@ -1672,6 +1774,7 @@ class AppState {
     if (keys.includes('closeToTray')) be.setCloseToTray(this.settings.closeToTray);
     if (keys.includes('scanIntervalSec')) this.armScan();
     if (keys.includes('captureUsage') || keys.includes('claudeBypass')) void this.prepareUsage();
+    if (keys.some((k) => k === 'captureUsage' || k === 'claudeBypass' || k.startsWith('si'))) this.applySi();
     if (keys.includes('usageQuery') || keys.includes('usageQueryMin')) this.armUsageQuery();
     if (keys.includes('latencyBadge') || keys.includes('latencyIntervalSec')) this.conn.arm();
     if (keys.includes('mcpEnabled') || keys.includes('mcpExposeLocal')) void this.applyMcp();
@@ -1799,6 +1902,7 @@ class AppState {
     this.syncAccounts();
     this.persistNow();
     void this.prepareUsage();
+    this.applySi();
     void this.applyMcp();
   }
 }

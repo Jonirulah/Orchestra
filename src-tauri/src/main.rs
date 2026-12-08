@@ -32,6 +32,7 @@ mod receipt;
 mod remote_metrics;
 mod second_opinion;
 mod sftp;
+mod si_mode;
 mod shells;
 mod so_live;
 mod sshcfg;
@@ -91,6 +92,10 @@ fn main() {
         // Claude Code runs this exe as a hook (guard rules, subagent receipts): it answers on stdout and exits.
         if guard_hook::is_hook_invocation(&args) {
             std::process::exit(guard_hook::run(&args));
+        }
+        // Claude Code runs this exe as the Super Intelligence hook: it reads stdin, prints its decision and exits.
+        if si_mode::is_hook_invocation(&args) {
+            std::process::exit(si_mode::run_hook(&args));
         }
     }
     tauri::Builder::default()
@@ -194,6 +199,10 @@ fn main() {
             second_opinion::so_check_dir,
             second_opinion::so_reveal,
             second_opinion::so_doctor,
+            si_mode::si_prepare,
+            si_mode::si_remove,
+            si_mode::si_sync,
+            si_mode::si_quota,
             metrics::metrics_sample,
             metrics::metrics_reset,
             metrics::metrics_history,

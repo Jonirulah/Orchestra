@@ -5,6 +5,7 @@
   import * as so from '../lib/secondopinionbe.ts';
   import { app } from '../lib/store.svelte.ts';
   import Toggle from './Toggle.svelte';
+  import SettingsSi from './SettingsSi.svelte';
   import {
     accountRows, canActivate, configWithRows, effortApplies, EFFORTS, healthRows, modelHealth, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, IMAGE_LIMITS,
     type AccountKind, type DoctorReport, type Health, type AccountRow, type ImageLimitKey, type Issue, type ModelRow, type SoConfig, type SoStatus,
@@ -455,6 +456,7 @@
   {/if}
   {#if msg}<p class="s-state" class:ok={msg.ok} class:bad={!msg.ok} data-testid="so-msg">{msg.text}</p>{/if}
 </div>
+<SettingsSi />
 
 <style>
   .so-card { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; }

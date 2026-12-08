@@ -3,7 +3,7 @@
   import { app } from '../lib/store.svelte.ts';
   import * as T from '../lib/terminals.ts';
   import { displayName, providerOf, type Pane } from '../lib/model.ts';
-  import { t } from '../lib/i18n.ts';
+  import { t, tk } from '../lib/i18n.ts';
   import { agentStatusText, consultText } from '../lib/agentstatus.ts';
   import { tokSummary } from '../lib/tokfmt.ts';
   import { paneRes, usePaneRes } from '../lib/paneres.svelte.ts';
@@ -14,6 +14,9 @@
   import { files } from '../lib/files.svelte.ts';
   import GitChip from './GitChip.svelte';
   import PortsChip from './PortsChip.svelte';
+  import SiLine from './SiLine.svelte';
+  import { siAvailable } from '../lib/simode.ts';
+  import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
 
   let { pane, maximized = false }: { pane: Pane; maximized?: boolean } = $props();
 
@@ -31,6 +34,9 @@
   const acc = $derived(pane.kind === 'agent' ? app.accountById(pane.ref) : undefined);
   const exited = $derived(live?.state === 'exited');
   const ag = $derived(app.agentOf(pane.id));
+  /** Super Intelligence level in force in this pane ('off' in anything that is not a Claude terminal). */
+  const si = $derived(app.siLevelOf(pane).level);
+  const siTitle = $derived(siAvailable(pane) ? t('simode.buttonTitle', { level: tk(`simode.level.${si}`) }) : t('simode.buttonUnavailable'));
   /** Text of the agent status (if the status has no key, it is shown as is). */
   /** Session context and tokens, next to the agent status in the header («289k · ↑4.7M ↓1.5M»). */
   /** CPU / RAM / VRAM of the pane's processes, only when significant (a Godot render, a build…). */
@@ -179,6 +185,7 @@
     <span class="grow"></span>
     {#if pane.kind === 'ssh'}<PortsChip {pane} />{/if}
     {#if pane.kind === 'ssh' && pane.ref && !pane.ref.startsWith('cfg:')}<button class="iconbtn" title={t('files.openTitle')} aria-label={t('files.open')} onclick={() => void files.open(pane.ref!, pane.id)}><Icon name="folder" size={13} /></button>{/if}
+    {#if pane.kind === 'agent'}<button class="iconbtn sibtn" class:on={si !== 'off'} title={siTitle} aria-label={siTitle} onclick={(e) => ctxmenu.openBelow(e.currentTarget, app.siMenuFor(pane))}>SI</button>{/if} <!-- i18n-ignore: mode initials -->
     {#if ag?.agent === 'claude'}<button class="iconbtn" class:on={app.consumptionPane === pane.id} title={t('consumption.session.openTitle')} aria-label={t('consumption.session.openTitle')} onclick={() => (app.consumptionPane = app.consumptionPane === pane.id ? null : pane.id)}><Icon name="bars" size={13} /></button>{/if}
     <button class="iconbtn" title={t('pane.searchTitle')} onclick={openSearch}><Icon name="search" size={13} /></button>
     {#if exited}<button class="iconbtn" title={t('pane.restartTitle')} onclick={() => app.restartPane(pane.id)}><Icon name="refresh" size={13} /></button>{/if}
@@ -190,7 +197,8 @@
 
   <div class="body">
     <!-- Floats over the terminal (it does not take height: a resize would make the agent redraw its whole screen). -->
-    {#if ag && consultText(ag)}{@const ct = consultText(ag)}<button class="consult" class:open={app.consultView?.paneId === pane.id} title={`${ct}
+    {#if si !== 'off'}<SiLine {pane} />
+    {:else if ag && consultText(ag)}{@const ct = consultText(ag)}<button class="consult" class:open={app.consultView?.paneId === pane.id} title={`${ct}
 ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon name="bot" size={11} /><span>{ct}</span></button>{/if}
     <div class="term" bind:this={host}></div>
     {#if searching}
@@ -315,6 +323,8 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
   .consult { position: absolute; top: 0; right: 10px; z-index: 3; max-width: calc(100% - 20px); display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 9px; font-size: 10.5px; color: var(--accent); background: var(--panel); border: 1px solid var(--border); border-top: none; border-radius: 0 0 7px 7px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3); white-space: nowrap; overflow: hidden; }
   .consult span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   /* A button now (opens the live viewer): same box as before, still floating, so the terminal never resizes. */
+  .sibtn { width: auto; padding: 0 5px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }
+  .sibtn.on { color: var(--accent); }
   button.consult { font: inherit; font-size: 10.5px; line-height: 1; margin: 0; cursor: pointer; }
   button.consult:hover, button.consult.open { color: var(--text); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
   .body { position: relative; flex: 1; min-height: 0; padding: 4px 0 0 6px; background: var(--term-bg, var(--bg)); }

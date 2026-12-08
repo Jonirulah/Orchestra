@@ -44,6 +44,7 @@ import consumption from './consumption.ts';
 import addons from './addons.ts';
 import guard from './guard.ts';
 import history from './history.ts';
+import simode from './simode.ts';
 
 export const es: Record<Key, string> = {
   ...app,
@@ -90,4 +91,5 @@ export const es: Record<Key, string> = {
   ...addons,
   ...guard,
   ...history,
+  ...simode,
 };

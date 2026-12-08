@@ -1,0 +1,483 @@
+use super::*;
+use serde_json::json;
+
+const SO_ASK: &str = "mcp__second-opinion__ask";
+const SO_PANEL: &str = "mcp__second-opinion__ask_panel";
+
+fn prompt(id: &str, text: &str) -> String {
+    json!({ "type": "user", "promptId": id, "message": { "role": "user", "content": text } }).to_string()
+}
+fn tool(id: &str, name: &str, input: Value) -> String {
+    json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } }).to_string()
+}
+fn result(id: &str, text: &str, is_error: bool) -> String {
+    json!({ "type": "user", "promptId": "p1", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": text, "is_error": is_error }] } }).to_string()
+}
+fn stop_feedback(text: &str) -> String {
+    json!({ "type": "user", "promptId": "p1", "isMeta": true, "message": { "role": "user", "content": format!("Stop hook feedback:\n{text}") } }).to_string()
+}
+fn edit(id: &str, path: &str, lines: usize) -> String {
+    tool(id, "Edit", json!({ "file_path": path, "old_string": "a", "new_string": vec!["x"; lines].join("\n") }))
+}
+fn turn_of(lines: &[String]) -> Turn {
+    let mut t = Turn::default();
+    t.feed_text(&lines.join("\n"));
+    t
+}
+fn cfg_with(pane: &str, level: Level) -> Config {
+    let mut c = Config::default();
+    c.panes.insert(pane.into(), level);
+    c
+}
+fn stop(active: bool) -> Value {
+    json!({ "hook_event_name": "Stop", "stop_hook_active": active, "prompt_id": "p1" })
+}
+fn launch(kind: &str) -> Value {
+    json!({ "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": { "subagent_type": kind, "prompt": "do it" } })
+}
+fn tmpdir(tag: &str) -> PathBuf {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("orchestra-si-{tag}-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+// ---------- level store ----------
+
+#[test]
+fn levels_parse_and_round_trip() {
+    for l in [Level::Off, Level::Consult, Level::Debate, Level::Max] {
+        assert_eq!(Level::parse(l.as_str()), Some(l));
+    }
+    for bad in ["", "MAX", "ultra", "consult ", "1"] {
+        assert_eq!(Level::parse(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn config_drops_what_is_odd() {
+    let c = Config::from_value(&json!({
+        "panes": { "p-abc123": "debate", "p_ok": "max", "../../evil": "max", "p-off": "off", "p-bad": "ultra", "p-num": 3, "": "max" },
+        "trigger": "sometimes",
+        "globs": ["**/net/**", "", 7, "a\u{0}b", "  **/pay/**  ", "*********x"],
+        "maxLines": 0,
+        "maxFiles": "many",
+    }));
+    assert_eq!(c.panes.len(), 2);
+    assert_eq!(c.level_of("p-abc123"), Level::Debate);
+    assert_eq!(c.level_of("p_ok"), Level::Max);
+    assert_eq!(c.level_of("p-off"), Level::Off);
+    assert_eq!(c.level_of("nobody"), Level::Off);
+    assert_eq!(c.trigger, Trigger::Risk);
+    assert_eq!(c.globs, vec!["**/net/**".to_string(), "**/pay/**".to_string()]);
+    assert_eq!((c.max_lines, c.max_files), (DEFAULT_MAX_LINES, DEFAULT_MAX_FILES));
+    // Not an object at all: the defaults, nobody in the mode.
+    for junk in [json!(null), json!([1, 2]), json!("x"), json!({ "panes": [] })] {
+        let c = Config::from_value(&junk);
+        assert!(c.panes.is_empty());
+        assert_eq!(c.globs.len(), DEFAULT_GLOBS.len());
+    }
+}
+
+#[test]
+fn config_store_round_trips_and_survives_garbage() {
+    let d = tmpdir("store");
+    assert_eq!(read_config(&d), Config::default()); // no file
+    let mut c = cfg_with("p-1", Level::Consult);
+    c.trigger = Trigger::Always;
+    c.globs = vec!["**/money/**".into()];
+    c.max_lines = 40;
+    c.max_files = 3;
+    write_config(&d, &c).unwrap();
+    assert_eq!(read_config(&d), c);
+    // Turning the pane off removes it from the file.
+    c.panes.clear();
+    write_config(&d, &c).unwrap();
+    assert!(!std::fs::read_to_string(d.join("config.json")).unwrap().contains("p-1"));
+    std::fs::write(d.join("config.json"), "{ not json").unwrap();
+    assert_eq!(read_config(&d), Config::default());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn pane_ids_are_never_paths() {
+    assert!(valid_pane_id("p-k3j2h1_x"));
+    for bad in ["", "a/b", "..", "a b", "p\\x", "é", &"x".repeat(65)] {
+        assert!(!valid_pane_id(bad), "{bad:?}");
+    }
+}
+
+// ---------- globs ----------
+
+#[test]
+fn sensitive_paths() {
+    let g: Vec<String> = DEFAULT_GLOBS.iter().map(|s| s.to_string()).collect();
+    for p in [
+        "E:\\Game\\src\\net\\socket.rs",
+        "net/socket.rs",
+        "/home/u/proj/server/AntiCheat/scan.cpp",
+        "src/vault.rs",
+        "C:/x/core/physics/body.gd",
+        "app/auth/login.ts",
+        "app/oauth_client.py",
+        "db/migrations/0042_add.sql",
+        "scripts/release.mjs",
+        ".github/workflows/ci.yml",
+    ] {
+        assert!(sensitive_glob(p, &g).is_some(), "{p}");
+    }
+    for p in ["src/internet.rs", "docs/README.md", "src/ui/Button.svelte", "notes/author", "src/planet/x.rs"] {
+        assert!(sensitive_glob(p, &g).is_none(), "{p}");
+    }
+    assert!(sensitive_glob("a/b.rs", &["*.rs".to_string()]).is_none()); // `*` does not cross folders
+    assert!(sensitive_glob("a/b.rs", &["a/?.rs".to_string()]).is_some());
+}
+
+// ---------- the turn ----------
+
+#[test]
+fn turn_collects_edits_launches_and_consults() {
+    let t = turn_of(&[
+        prompt("p0", "earlier"),
+        edit("e0", "old.rs", 500),
+        tool("c0", SO_ASK, json!({ "question": "earlier consult" })),
+        prompt("p1", "do the thing"),
+        tool("r1", "Read", json!({ "file_path": "a.rs" })),
+        edit("e1", "src/a.rs", 3),
+        edit("e2", "src/a.rs", 2),
+        tool("w1", "Write", json!({ "file_path": "src/b.rs", "content": "1\n2\n3\n4" })),
+        tool("a1", "Agent", json!({ "subagent_type": "obrero", "prompt": "x" })),
+        tool("a2", "Agent", json!({ "subagent_type": "Explore", "prompt": "x" })),
+        tool("c1", SO_PANEL, json!({ "question": "q", "rounds": 1, "context": "blind" })),
+        tool("c2", SO_ASK, json!({ "question": "q", "dry_run": true })),
+        tool("x", "mcp__github__ask", json!({ "question": "q" })),
+    ]);
+    assert_eq!(t.prompt_id.as_deref(), Some("p1"));
+    assert_eq!(t.files, vec!["src/a.rs".to_string(), "src/b.rs".to_string()]);
+    assert_eq!(t.lines, 3 + 2 + 4);
+    assert_eq!(t.agents, 1); // Explore only reads
+    assert_eq!(t.consults, vec![ConsultCall { panel: true, follow_up: false, cross: false, rounds: 1, cold: true }]);
+    assert_eq!(t.session_consults, 2); // the earlier turn's one still counts for the session
+}
+
+#[test]
+fn hook_feedback_and_tool_results_do_not_start_a_turn() {
+    let t = turn_of(&[
+        prompt("p1", "go"),
+        edit("e1", "src/a.rs", 1),
+        result("e1", "ok", false),
+        stop_feedback(&format!("{MARKER} consult first")),
+        // A notice with the same prompt id is still the same turn.
+        prompt("p1", "<task-notification>done</task-notification>"),
+    ]);
+    assert_eq!(t.files.len(), 1);
+    assert!(t.stop_blocked);
+    // Somebody else's Stop hook is not ours.
+    let t = turn_of(&[prompt("p1", "go"), stop_feedback("run the tests")]);
+    assert!(!t.stop_blocked);
+}
+
+#[test]
+fn same_test_failing_twice_in_a_row() {
+    let run = |id: &str, cmd: &str| tool(id, "Bash", json!({ "command": cmd }));
+    let t = turn_of(&[
+        prompt("p1", "fix it"),
+        run("b1", "cargo test --bins 2>&1 | tail -5"),
+        result("b1", "Exit code 101", true),
+        run("b2", "cargo  test --bins"),
+        result("b2", "Exit code 101", true),
+    ]);
+    assert_eq!(t.failed_twice.as_deref(), Some("cargo test --bins"));
+    // A pass in between, another command, or a command that is not a test/build: no signal.
+    let t = turn_of(&[
+        prompt("p1", "fix it"),
+        run("b1", "npm test"),
+        result("b1", "Exit code 1", true),
+        run("b2", "npm test"),
+        result("b2", "ok", false),
+        run("b3", "npm test"),
+        result("b3", "Exit code 1", true),
+        run("b4", "npm run build"),
+        result("b4", "Exit code 1", true),
+        run("b5", "ls nope"),
+        result("b5", "Exit code 2", true),
+        run("b6", "ls nope"),
+        result("b6", "Exit code 2", true),
+    ]);
+    assert_eq!(t.failed_twice, None);
+}
+
+#[test]
+fn malformed_transcript_is_an_empty_turn() {
+    let mut t = Turn::default();
+    t.feed_text("not json\n{\"type\":\"user\"\n\n{\"type\":\"assistant\",\"message\":7}\n[1,2]\n{\"type\":\"user\",\"message\":{\"content\":{\"a\":1}}}\n\u{0}\u{1}");
+    assert!(t.files.is_empty() && t.consults.is_empty() && t.agents == 0);
+    assert_eq!(decide(&stop(false), Level::Max, &Config::default(), &t), Decision::Allow);
+}
+
+// ---------- risk ----------
+
+#[test]
+fn risk_signals_in_order() {
+    let cfg = Config::default();
+    let small = turn_of(&[prompt("p1", "x"), edit("e1", "src/ui/a.ts", 5)]);
+    assert_eq!(risk(&small, &cfg), None); // a small edit to an ordinary file: no consult under `risk`
+    let always = Config { trigger: Trigger::Always, ..Config::default() };
+    assert_eq!(risk(&small, &always), Some(Reason::Edits(1)));
+
+    let path = turn_of(&[prompt("p1", "x"), edit("e1", "E:\\g\\src\\net\\sock.rs", 1)]);
+    assert_eq!(risk(&path, &cfg), Some(Reason::Path("E:/g/src/net/sock.rs".into())));
+
+    let lines = turn_of(&[prompt("p1", "x"), edit("e1", "src/ui/a.ts", 150)]);
+    assert_eq!(risk(&lines, &cfg), Some(Reason::Diff { lines: 150, files: 1 }));
+    let files: Vec<String> = std::iter::once(prompt("p1", "x")).chain((0..6).map(|i| edit(&format!("e{i}"), &format!("src/ui/f{i}.ts"), 1))).collect();
+    assert_eq!(risk(&turn_of(&files), &cfg), Some(Reason::Diff { lines: 6, files: 6 }));
+    let tight = Config { max_lines: 5, ..Config::default() };
+    assert_eq!(risk(&small, &tight).map(|r| r.code()), Some("diff"));
+
+    let agents = turn_of(&[prompt("p1", "x"), tool("a1", "Task", json!({ "subagent_type": "obrero" }))]);
+    assert_eq!(risk(&agents, &cfg), Some(Reason::Agents(1)));
+    let explore = turn_of(&[prompt("p1", "x"), tool("a1", "Agent", json!({ "subagent_type": "Explore" }))]);
+    assert_eq!(risk(&explore, &cfg), None);
+
+    let long: Vec<String> = std::iter::once(prompt("p1", "x")).chain((0..LONG_WORK_CALLS).map(|i| tool(&format!("b{i}"), "Bash", json!({ "command": "echo hi" })))).collect();
+    assert_eq!(risk(&turn_of(&long), &cfg), Some(Reason::Long(LONG_WORK_CALLS)));
+    // Reads never add up to long work.
+    let reads: Vec<String> = std::iter::once(prompt("p1", "x")).chain((0..80).map(|i| tool(&format!("r{i}"), "Read", json!({ "file_path": "a" })))).collect();
+    assert_eq!(risk(&turn_of(&reads), &cfg), None);
+}
+
+#[test]
+fn requirement_per_level() {
+    let ask = ConsultCall::default();
+    let panel = ConsultCall { panel: true, rounds: 1, ..Default::default() };
+    let cross = ConsultCall { follow_up: true, cross: true, ..Default::default() };
+    let cold = ConsultCall { cold: true, ..Default::default() };
+    let answer = ConsultCall { follow_up: true, ..Default::default() };
+    assert!(satisfied(Level::Off, &[]));
+    assert!(!satisfied(Level::Consult, &[]));
+    assert!(satisfied(Level::Consult, std::slice::from_ref(&ask)));
+    assert!(!satisfied(Level::Debate, std::slice::from_ref(&ask)));
+    assert!(satisfied(Level::Debate, std::slice::from_ref(&panel)));
+    assert!(satisfied(Level::Debate, &[ask.clone(), cross.clone()]));
+    assert!(!satisfied(Level::Max, std::slice::from_ref(&panel)));
+    assert!(!satisfied(Level::Max, &[panel.clone(), cold.clone()])); // no answer back yet
+    assert!(satisfied(Level::Max, &[panel, cold, answer]));
+}
+
+// ---------- decisions ----------
+
+#[test]
+fn stop_blocks_once_when_a_risky_turn_has_no_consult() {
+    let cfg = Config::default();
+    let risky = [prompt("p1", "x"), edit("e1", "src/net/sock.rs", 2), result("e1", "ok", false)];
+    let t = turn_of(&risky);
+    let Decision::Block(reason) = decide(&stop(false), Level::Consult, &cfg, &t) else { panic!("expected a block") };
+    assert!(reason.starts_with(MARKER) && reason.contains("sensitive path") && reason.contains("`ask`"), "{reason}");
+    // Level off, or already blocked in this turn (flag or transcript): allow.
+    assert_eq!(decide(&stop(false), Level::Off, &cfg, &t), Decision::Allow);
+    assert_eq!(decide(&stop(true), Level::Consult, &cfg, &t), Decision::Allow);
+    let mut again = risky.to_vec();
+    again.push(stop_feedback(&reason));
+    assert_eq!(decide(&stop(false), Level::Consult, &cfg, &turn_of(&again)), Decision::Allow);
+    // The consult happened: allow.
+    let mut done = risky.to_vec();
+    done.push(tool("c1", SO_ASK, json!({ "question": "review" })));
+    assert_eq!(decide(&stop(false), Level::Consult, &cfg, &turn_of(&done)), Decision::Allow);
+    // …but one advisor is not a debate.
+    let Decision::Block(reason) = decide(&stop(false), Level::Debate, &cfg, &turn_of(&done)) else { panic!("expected a block") };
+    assert!(reason.contains("ask_panel") && reason.contains("do not meet"), "{reason}");
+    let Decision::Block(reason) = decide(&stop(false), Level::Max, &cfg, &t) else { panic!("expected a block") };
+    assert!(reason.contains("COLD") && reason.contains("EVERY objection"), "{reason}");
+}
+
+#[test]
+fn trivial_turns_are_not_blocked() {
+    let cfg = Config::default();
+    for lines in [
+        vec![prompt("p1", "what time is it?")],
+        vec![prompt("p1", "look"), tool("r", "Read", json!({ "file_path": "src/net/sock.rs" })), tool("g", "Grep", json!({ "pattern": "x" }))],
+        vec![prompt("p1", "tweak"), edit("e1", "src/ui/a.ts", 4)], // a small ordinary edit under `risk`
+    ] {
+        assert_eq!(decide(&stop(false), Level::Max, &cfg, &turn_of(&lines)), Decision::Allow);
+    }
+    // With `always`, the small edit does call for a consult.
+    let always = Config { trigger: Trigger::Always, ..Config::default() };
+    let t = turn_of(&[prompt("p1", "tweak"), edit("e1", "src/ui/a.ts", 4)]);
+    assert!(matches!(decide(&stop(false), Level::Consult, &always, &t), Decision::Block(_)));
+    // Edits of an EARLIER turn do not count against this one.
+    let t = turn_of(&[prompt("p0", "x"), edit("e0", "src/net/sock.rs", 400), prompt("p1", "thanks!")]);
+    assert_eq!(decide(&stop(false), Level::Max, &cfg, &t), Decision::Allow);
+}
+
+#[test]
+fn launching_work_needs_a_consulted_plan() {
+    let cfg = Config::default();
+    let none = turn_of(&[prompt("p1", "x")]);
+    let Decision::Deny(reason) = decide(&launch("obrero"), Level::Consult, &cfg, &none) else { panic!("expected a deny") };
+    assert!(reason.starts_with(MARKER) && reason.contains("PLAN"), "{reason}");
+    // Read-only kinds, another tool, level off, a subagent's own call: allow.
+    assert_eq!(decide(&launch("Explore"), Level::Consult, &cfg, &none), Decision::Allow);
+    assert_eq!(decide(&json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {} }), Level::Max, &cfg, &none), Decision::Allow);
+    assert_eq!(decide(&launch("obrero"), Level::Off, &cfg, &none), Decision::Allow);
+    let mut sub = launch("obrero");
+    sub["agent_id"] = json!("a1b2");
+    assert_eq!(decide(&sub, Level::Max, &cfg, &none), Decision::Allow);
+    // A consult earlier in the turn: allow.
+    let asked = turn_of(&[prompt("p1", "x"), tool("c1", SO_ASK, json!({ "question": "plan" }))]);
+    assert_eq!(decide(&launch("obrero"), Level::Consult, &cfg, &asked), Decision::Allow);
+    // Already denied once in this turn: allow (never loops).
+    let denied = turn_of(&[
+        prompt("p1", "x"),
+        tool("a1", "Agent", json!({ "subagent_type": "obrero" })),
+        result("a1", &format!("PreToolUse:Agent hook error: {reason}"), true),
+    ]);
+    assert!(denied.launch_denied);
+    assert_eq!(decide(&launch("obrero"), Level::Consult, &cfg, &denied), Decision::Allow);
+}
+
+#[test]
+fn prompt_gets_one_line_with_the_level() {
+    let input = json!({ "hook_event_name": "UserPromptSubmit", "prompt": "hi" });
+    let Decision::Context(text) = decide(&input, Level::Debate, &Config::default(), &Turn::default()) else { panic!("expected context") };
+    assert!(text.starts_with(MARKER) && text.contains("\"debate\"") && !text.contains('\n'), "{text}");
+    assert_eq!(decide(&input, Level::Off, &Config::default(), &Turn::default()), Decision::Allow);
+    assert_eq!(decide(&json!({ "hook_event_name": "SessionStart" }), Level::Max, &Config::default(), &Turn::default()), Decision::Allow);
+}
+
+#[test]
+fn rendered_output_is_the_contract() {
+    assert_eq!(render(&Decision::Allow), None);
+    let v: Value = serde_json::from_str(&render(&Decision::Block("r".into())).unwrap()).unwrap();
+    assert_eq!(v, json!({ "decision": "block", "reason": "r" }));
+    let v: Value = serde_json::from_str(&render(&Decision::Deny("r".into())).unwrap()).unwrap();
+    assert_eq!(v["hookSpecificOutput"], json!({ "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "r" }));
+    let v: Value = serde_json::from_str(&render(&Decision::Context("c".into())).unwrap()).unwrap();
+    assert_eq!(v["hookSpecificOutput"], json!({ "hookEventName": "UserPromptSubmit", "additionalContext": "c" }));
+}
+
+// ---------- the hook end to end (files) ----------
+
+#[test]
+fn hook_reads_config_and_transcript_and_fails_open() {
+    let d = tmpdir("hook");
+    let si = d.join("si");
+    write_config(&si, &cfg_with("p-1", Level::Consult)).unwrap();
+    let tp = d.join("t.jsonl");
+    std::fs::write(&tp, [prompt("p1", "x"), edit("e1", "src/vault.rs", 2)].join("\n")).unwrap();
+    let input = |path: &str| json!({ "hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": path }).to_string();
+    let good = input(&tp.to_string_lossy());
+    assert!(matches!(hook_decision(&si, Some("p-1"), &good), (Decision::Block(_), Level::Consult)));
+    // Another pane, no pane, a pane id that is a path: not in the mode.
+    assert_eq!(hook_decision(&si, Some("p-2"), &good).0, Decision::Allow);
+    assert_eq!(hook_decision(&si, None, &good).0, Decision::Allow);
+    assert_eq!(hook_decision(&si, Some("../p-1"), &good).0, Decision::Allow);
+    // Missing transcript, no transcript field, garbage on stdin, no config folder: allow.
+    assert_eq!(hook_decision(&si, Some("p-1"), &input(&d.join("nope.jsonl").to_string_lossy())).0, Decision::Allow);
+    assert_eq!(hook_decision(&si, Some("p-1"), r#"{"hook_event_name":"Stop"}"#).0, Decision::Allow);
+    assert_eq!(hook_decision(&si, Some("p-1"), "garbage").0, Decision::Allow);
+    assert_eq!(hook_decision(&d.join("nowhere"), Some("p-1"), &good).0, Decision::Allow);
+    // The prompt hook needs no transcript.
+    assert!(matches!(hook_decision(&si, Some("p-1"), r#"{"hook_event_name":"UserPromptSubmit","prompt":"x"}"#).0, Decision::Context(_)));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// ---------- install / remove ----------
+
+#[test]
+fn hooks_install_is_reversible() {
+    let d = tmpdir("install");
+    let bin = d.join("bin");
+    let si = d.join("si");
+    let exe = Path::new("C:\\Program Files\\Orchestra\\orchestra.exe");
+    // The usual settings file (statusline only) exists first.
+    let usual = crate::quota::prepare_in(&bin, true).unwrap();
+    let before = std::fs::read_to_string(&usual).unwrap();
+    assert!(!before.contains("hooks"));
+
+    let with = prepare_in(&bin, &si, exe, true, true).unwrap();
+    assert_ne!(with, usual);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&with).unwrap()).unwrap();
+    // Same statusline and bypass setting as the usual file, plus the three hooks in exec form.
+    let u: Value = serde_json::from_str(&before).unwrap();
+    assert_eq!(v["statusLine"], u["statusLine"]);
+    assert_eq!(v["skipDangerousModePermissionPrompt"], json!(true));
+    for ev in ["Stop", "UserPromptSubmit", "PreToolUse"] {
+        let h = &v["hooks"][ev][0]["hooks"][0];
+        assert_eq!(h["type"], "command");
+        assert_eq!(h["command"], "C:/Program Files/Orchestra/orchestra.exe");
+        assert_eq!(h["args"][0], "--si-hook");
+        assert!(h["args"][1].as_str().unwrap().ends_with("/si"));
+    }
+    assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "Agent|Task|Workflow");
+    assert!(v["hooks"]["Stop"][0].get("matcher").is_none());
+    // The usual file was not touched, and removing leaves exactly what there was.
+    assert_eq!(std::fs::read_to_string(&usual).unwrap(), before);
+    remove_in(&bin);
+    assert!(!with.exists());
+    assert_eq!(std::fs::read_to_string(&usual).unwrap(), before);
+    let mut names: Vec<String> = std::fs::read_dir(&bin).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, vec!["orchestra-settings.json".to_string(), "orchestra-statusline.ps1".to_string()]);
+
+    // Without the statusline capture: hooks only, and no statusline file is created.
+    let d2 = tmpdir("install-plain");
+    let plain = prepare_in(&d2.join("bin"), &d2.join("si"), exe, false, false).unwrap();
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&plain).unwrap()).unwrap();
+    assert!(v.get("statusLine").is_none() && v.get("skipDangerousModePermissionPrompt").is_none());
+    assert!(v["hooks"]["Stop"].is_array());
+    assert_eq!(std::fs::read_dir(d2.join("bin")).unwrap().count(), 1);
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&d2);
+}
+
+#[test]
+fn hook_invocation_is_only_the_flag() {
+    let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(is_hook_invocation(&a(&["orchestra.exe", "--si-hook", "C:/d/si"])));
+    assert!(!is_hook_invocation(&a(&["orchestra.exe"])));
+    assert!(!is_hook_invocation(&a(&["orchestra.exe", "x", "--si-hook"])));
+}
+
+// ---------- indicator ----------
+
+#[test]
+fn indicator_states() {
+    let cfg = Config::default();
+    let idle = turn_of(&[prompt("p1", "hi")]);
+    let i = info_of(Level::Debate, &cfg, &idle, 0);
+    assert_eq!((i.level.as_str(), i.state.as_str(), i.turn, i.session, i.reason.clone()), ("debate", "idle", 0, 0, None));
+
+    let due = turn_of(&[prompt("p1", "x"), edit("e1", "src/ui/a.ts", 300)]);
+    let i = info_of(Level::Debate, &cfg, &due, 0);
+    assert_eq!((i.state.as_str(), i.reason.as_deref(), i.reason_detail.as_deref()), ("due", Some("diff"), Some("300 lines, 1 files")));
+
+    let blocked = turn_of(&[prompt("p1", "x"), edit("e1", "src/ui/a.ts", 300), stop_feedback(&format!("{MARKER} …"))]);
+    assert_eq!(info_of(Level::Debate, &cfg, &blocked, 0).state, "blocked");
+
+    let ok = turn_of(&[prompt("p1", "x"), edit("e1", "src/ui/a.ts", 300), tool("c1", SO_PANEL, json!({ "rounds": 1 })), result("c1", "thread panel-1\nLooks right.", false)]);
+    let i = info_of(Level::Debate, &cfg, &ok, 7);
+    assert_eq!((i.state.as_str(), i.turn, i.session, i.reason.as_deref()), ("ok", 1, 7, Some("diff")));
+
+    // The advisor asked for something: objections pending until a follow-up goes out.
+    let mut lines = vec![prompt("p1", "x"), tool("c1", SO_ASK, json!({})), result("c1", "No.\n\nWhat I need from the agent:\n- the test log", false)];
+    assert_eq!(info_of(Level::Consult, &cfg, &turn_of(&lines), 0).state, "pending");
+    lines.push(tool("c2", SO_ASK, json!({ "follow_up": "ask-1a2b3c", "question": "here is the log" })));
+    assert_eq!(info_of(Level::Consult, &cfg, &turn_of(&lines), 0).state, "ok");
+}
+
+#[test]
+fn google_quota_from_the_addon_cache() {
+    let now = 10_000_000_000u64;
+    let fresh = now - 60_000;
+    let q = json!({
+        "agy:a": { "t": fresh, "buckets": { "pro": { "f": 0.05 }, "flash": { "f": 0.9 } } },
+        "agy:b": { "t": fresh, "buckets": { "pro": { "f": 0.4 } } },
+        "agy:old": { "t": 1, "buckets": { "pro": { "f": 1.0 } } },
+        "other": { "t": fresh, "buckets": { "x": { "f": 1.0 } } },
+    })
+    .to_string();
+    assert_eq!(google_quota_left(&q, now), Some(0.4)); // the best account's lowest bucket
+    assert_eq!(google_quota_left("{}", now), None);
+    assert_eq!(google_quota_left("nope", now), None);
+}

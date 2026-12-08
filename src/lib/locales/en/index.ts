@@ -43,6 +43,7 @@ import consumption from './consumption.ts';
 import addons from './addons.ts';
 import guard from './guard.ts';
 import history from './history.ts';
+import simode from './simode.ts';
 
 export const en = {
   ...app,
@@ -89,4 +90,5 @@ export const en = {
   ...addons,
   ...guard,
   ...history,
+  ...simode,
 };

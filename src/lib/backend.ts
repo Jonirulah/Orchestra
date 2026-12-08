@@ -1,6 +1,7 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { UsageResult } from './usageQuery.ts';
+import type { SiInfo } from './simode.ts';
 import { demoHistory, type HistPoint } from './history.ts';
 import type { InstalledFont } from './fontlist.ts';
 import type { ClaudeThemeFile } from './claudetheme.ts';
@@ -338,6 +339,27 @@ export interface QuotaEntry {
 export async function quotaPrepare(skipBypassPrompt = false): Promise<string | null> {
   if (!inTauri) return 'C:\\Users\\demo\\AppData\\Roaming\\dev.orchestra.app\\bin\\orchestra-settings.json';
   try { return (await invoke<{ settingsPath: string }>('quota_prepare', { skipBypassPrompt })).settingsPath; } catch { return null; }
+}
+
+/** Prepares the settings file that carries the Super Intelligence hooks and returns its `--settings` path (null if it
+ *  couldn't). `statusline`: also keep the usage-limits statusline wrapper (the usual file's content). */
+export async function siPrepare(statusline: boolean, skipBypassPrompt = false): Promise<string | null> {
+  if (!inTauri) return 'C:\Users\demo\AppData\Roaming\dev.orchestra.app\bin\orchestra-settings-si.json';
+  try { return (await invoke<{ settingsPath: string }>('si_prepare', { statusline, skipBypassPrompt })).settingsPath; } catch { return null; }
+}
+/** Removes the settings files with the hooks (the mode is no longer armed). */
+export async function siRemove(): Promise<void> {
+  if (inTauri) await invoke('si_remove').catch(() => undefined);
+}
+/** Saves the levels per pane and the trigger rules where the hooks read them. */
+export async function siSync(config: unknown): Promise<void> {
+  if (inTauri) await invoke('si_sync', { config });
+}
+/** Fraction (0-1) of Google quota left for Second Opinion, or null if unknown. `?siquota=0.08` in demo mode. */
+export async function siQuota(): Promise<number | null> {
+  if (inTauri) return (await invoke<number | null>('si_quota').catch(() => null)) ?? null;
+  const q = Number(demoParam('siquota'));
+  return demoParam('siquota') !== null && Number.isFinite(q) ? q : null;
 }
 
 /** Marks folder `cwd` (empty = Orchestra's) as trusted in the account's .claude.json (`configDir` = CLAUDE_CONFIG_DIR;
@@ -773,6 +795,8 @@ export interface AgentInfo {
   model?: string; lastPrompt?: string; startedAt?: number; waitingFor?: string;
   /** Display names of the models a pending Second Opinion call is asking (only while busy). */
   consulting?: string[];
+  /** Super Intelligence mode line of this pane (absent = the pane is not in the mode). See simode.ts. */
+  si?: SiInfo | null;
 }
 
 /** Does the transcript `<id>.jsonl` of that session exist under `<dir>/projects`? (`dir` = folder of a saved account, `id` = UUID.) Only checks that it exists. */
@@ -796,6 +820,8 @@ export async function agentScan(ids: string[], dirs: string[]): Promise<AgentInf
       : 'Add an SSH host list with a ping badge next to each name',
     // `?consult=1` = the first agent is asking one Second Opinion model; `?consult=2` = several.
     consulting: i !== 0 || waitIdx.has(0) ? undefined : demoParam('consult') === '1' ? ['Gemini 4 Neon'] : demoParam('consult') === '2' ? ['Gemini 4 Neon', 'GPT-6.2 Luna'] : undefined,
+    // `?si=consult|debate|max` = the first agent is in Super Intelligence mode; `?sistate=due|blocked|pending|ok`, `?sireason=diff|path|…`.
+    si: i === 0 && demoParam('si') ? { level: demoParam('si')!, turn: demoParam('sistate') === 'ok' || demoParam('sistate') === 'pending' ? 1 : 0, session: 4, state: demoParam('sistate') ?? 'due', reason: demoParam('sireason') ?? 'diff', reasonDetail: '212 lines, 3 files' } : undefined,
     waitingFor: !waitIdx.has(i) ? undefined : i === 0 ? 'Edit: src/parser.ts' : i === 1 ? 'Bash: ssh-keygen -t ed25519 -f ~/.ssh/orchestra' : 'Bash: npm publish',
     tokens: i === 0 ? { input: 2400, output: 1521000, cacheRead: 230356000, cacheCreate: 4706000, thinking: 312000, requests: 927 }
       : { input: 900, output: 210000, cacheRead: 18000000, cacheCreate: 900000, thinking: 100000, requests: 140 },

@@ -8,6 +8,7 @@ import { ACCOUNT_COLORS, normalizeAccounts, normalizeHost, providerOf, restorabl
 import type { Account, AgentAccess, Host, Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
 import { clampSettings } from './settings.ts';
 import { exportableEnv } from './agentenv.ts';
+import { cleanLevel } from './simode.ts';
 import { cleanOverride } from './statusbar.ts';
 import type { Settings } from './settings.ts';
 import { DEFAULT_THEME, MAX_CUSTOM_THEMES, hasTheme } from './themes.ts';
@@ -151,7 +152,7 @@ function scrub<T>(v: T): T {
 // If someone adds a field to Host or Account and doesn't list it here, svelte-check says so (the backup would silently lose it).
 const HOST_KEYS = ['id', 'name', 'group', 'tags', 'color', 'host', 'user', 'port', 'authMethod', 'identityFile', 'hasPassword', 'hasPassphrase',
   'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'forwards', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
-const ACCOUNT_KEYS = ['id', 'name', 'dir', 'isDefault', 'color', 'provider', 'env'] as const satisfies readonly (keyof Account)[];
+const ACCOUNT_KEYS = ['id', 'name', 'dir', 'isDefault', 'color', 'provider', 'env', 'si'] as const satisfies readonly (keyof Account)[];
 const _hostKeysComplete: Exclude<keyof Host, (typeof HOST_KEYS)[number]> extends never ? true : never = true;
 const _accountKeysComplete: Exclude<keyof Account, (typeof ACCOUNT_KEYS)[number]> extends never ? true : never = true;
 void _hostKeysComplete; void _accountKeysComplete;
@@ -331,6 +332,7 @@ function sanitizeAccounts(raw: unknown): Account[] {
       color: isHex(r.color) ? r.color : ACCOUNT_COLORS[out.length % ACCOUNT_COLORS.length],
       provider: providerOf(r),
       ...(a.env?.length ? { env: a.env } : {}),
+      ...(cleanLevel(r.si) ? { si: cleanLevel(r.si) } : {}),
     });
   }
   return out;

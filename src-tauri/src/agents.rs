@@ -77,6 +77,8 @@ pub struct AgentInfo {
     pub waiting_for: Option<String>,
     /// Display names of the models a pending Second Opinion call is asking right now (only while "busy").
     pub consulting: Vec<String>,
+    /// Super Intelligence mode line of this pane (`None` = the pane is not in the mode).
+    pub si: Option<crate::si_mode::SiInfo>,
     /// Spend of the session (main thread) and of its subagents.
     pub tokens: Tokens,
     pub sub_tokens: Tokens,
@@ -159,6 +161,8 @@ pub struct Parsed {
     pub last_prompt: Option<String>,
     /// Second Opinion calls still without a result (several if Claude fired them in parallel).
     pub consults: Vec<Consult>,
+    /// The current turn as the Super Intelligence mode sees it (edits, launches, consults).
+    pub si: crate::si_mode::Turn,
     calls: Vec<Call>,
 }
 
@@ -294,6 +298,7 @@ pub fn parse_transcript(text: &str) -> Parsed {
         if v["isSidechain"].as_bool() == Some(true) {
             continue;
         }
+        out.si.feed(&v);
         match v["type"].as_str() {
             Some("ai-title") => out.title = v["aiTitle"].as_str().map(str::to_string),
             Some("assistant") => {
@@ -639,6 +644,7 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf], so_bas
                         if info.status == "busy" && !p.consults.is_empty() {
                             info.consulting = crate::second_opinion::consult_labels(so_base, &p.consults);
                         }
+                        info.si = so_base.and_then(|b| crate::si_mode::pane_info(b, pane_id, Some(&sid), &p.si));
                         info.model = p.model;
                         info.last_prompt = p.last_prompt;
                         info.ctx_tokens = p.ctx_tokens;
