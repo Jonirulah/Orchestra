@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CODEX_DOCTOR_STATES, codexDoctorText, codexHookOverride, codexHookedPane, codexHooksMissing, codexHooksSource, codexHooksUsable, codexOffMenu,
+  CODEX_DOCTOR_STATES, codexDoctorKey, codexDoctorText, codexHookOverride, codexHookedPane, codexHooksMissing, codexHooksSource, codexHooksUsable, codexOffMenu,
   codexPane, psWord, withCodexHooks, type CodexDoctor, type CodexHooksInfo,
 } from './codexhooks.ts';
 import { siAvailable, siExperimental } from './simode.ts';
@@ -152,12 +152,13 @@ test('the menu of a Codex pane without the hooks says where they are turned on',
 test('every finding of the doctor has its sentence, in both languages, and none claims a live verification', () => {
   const d = (state: CodexDoctor['state']): CodexDoctor => ({ state, cli: null, version: '0.170.1', checkedVersion: '0.174.0', hooksFeature: null, lastHookSecs: null, verified: 'docs-only' });
   for (const s of CODEX_DOCTOR_STATES) {
-    const key = `codexhooks.doctor.${s}` as keyof typeof en;
+    const key = codexDoctorKey(s) as keyof typeof en;
+    assert.match(key, /^codexhooks\.doctor\.[a-z][A-Za-z]*$/, 'camelCase, as the i18n check asks');
     assert.ok(en[key] && es[key], key);
     assert.equal(codexDoctorText(d(s)), en[key].replace('{version}', '0.170.1').replace('{checked}', '0.174.0'));
   }
   assert.ok(codexDoctorText(d('old')).includes('0.170.1') && codexDoctorText(d('old')).includes('0.174.0'));
-  assert.equal(codexDoctorText({ ...d('ran'), state: 'bogus' as CodexDoctor['state'] }), en['codexhooks.doctor.never-ran']);
+  assert.equal(codexDoctorText({ ...d('ran'), state: 'bogus' as CodexDoctor['state'] }), en['codexhooks.doctor.neverRan']);
   // "ran" proves the wiring, not the behaviour: the text keeps saying experimental.
   assert.match(en['codexhooks.doctor.ran'], /experimental/i);
   assert.match(es['codexhooks.doctor.ran'], /experimental/i);

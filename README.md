@@ -141,6 +141,12 @@ weak consult good; it guarantees that one happens when the turn calls for it, an
 the `[context_used=…]` tag that every answer carries, and next to it the counters of who answered (`families=`, `answered=`). An
 answer from an older Second Opinion without those counters cannot show two families, so it does not meet *debate* or *max*.
 
+**Codex terminals** can get the mode and the guard rules through Codex's own hooks (Settings → Addons → *Hooks in Codex
+terminals*, off by default). This is *experimental (not verified live)*: it was built from Codex's documentation and source
+code and has not run against an installed Codex yet. Orchestra passes the hooks on the terminal's command line and edits nothing
+in your Codex configuration; what it cannot hold shows as *unvalidated*. `scripts/e2e-si-codex.mjs` is the check to run once
+Codex is installed (see the [user guide](docs/USER_GUIDE.md#codex-terminals-hooks-experimental-not-verified-live)).
+
 ### Also new in this release
 
 - **Subagent receipts and guard rules.** When a subagent returns, the parent gets a receipt computed by code, not by a model:
@@ -214,6 +220,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   them all; optional Windows notification when Orchestra is not in front. **Subagent viewer**: a read-only drawer that follows a subagent's transcript live,
   with the subagent's **receipt** at the top (what it really ran and changed, counted by code).
 - **Guard rules** (Settings → Rules): your own `warn` / `block` rules, checked before a Claude Code agent uses a tool.
+- **Hooks in Codex terminals** (Settings → Addons; off by default, *experimental: not verified live*): the mode and the guard
+  rules for Codex, through Codex's own hooks on the launch command line. No receipts for Codex subagents.
 - **Machine load for agents**: the MCP tools `machine_status` and `wait_for_resources` (CPU, RAM, GPU and VRAM, top processes).
 - Account selection policy (manual, round-robin, soonest reset, most free quota) and optional **auto-compact** while you are away
   (types `/compact` into an idle Claude shortly before its prompt cache expires; experimental).

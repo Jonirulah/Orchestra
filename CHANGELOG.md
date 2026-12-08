@@ -99,6 +99,13 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 - **Antigravity panes** show their account, model and context size, and reopen their conversation on restart
   (`agy --conversation <id>`) under the existing *Resume conversations* setting. Read from the files agy writes; no percentage
   (agy does not write the model's window). Resuming in a pane is *experimental*: not verified live.
+- **Hooks in Codex terminals** (Settings → Addons, off by default; *experimental: not verified live*): the Super Intelligence
+  mode and the guard rules for Codex terminals, through Codex's own hooks. Orchestra passes them on the terminal's command line
+  at each launch (`codex --no-daemon -c hooks.<Event>=…`): nothing is written in `~/.codex` or in an account's folder, and
+  Codex's own *Hooks need review* step stays with you. Built from Codex's documentation and source (Codex CLI 0.174.0) on a
+  machine without Codex, so it has never run against a real one: the card's **Check** says what is missing, and
+  `scripts/e2e-si-codex.mjs` is the live check to run once Codex is installed. A turn that Codex or another hook continues
+  anyway shows as *unvalidated*; there are no receipts for Codex subagents (User guide → *Codex terminals: hooks*).
 
 ### Changed
 

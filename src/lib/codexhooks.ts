@@ -138,8 +138,15 @@ export function codexOffMenu(why: 'off' | 'unsupported', openSettings: () => voi
   ];
 }
 
+const camel = (s: string): string => s.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
+
+/** The key of a finding's sentence: the state in camelCase, as the i18n check asks of every key (`no-cli` -> `…doctor.noCli`). */
+export function codexDoctorKey(state: CodexDoctorState): string {
+  return `codexhooks.doctor.${camel(state)}`;
+}
+
 /** The doctor's finding as a sentence (the key of its text and what goes in it). */
 export function codexDoctorText(d: CodexDoctor): string {
   const state = CODEX_DOCTOR_STATES.includes(d.state) ? d.state : 'never-ran';
-  return tk(`codexhooks.doctor.${state}`, { version: d.version ?? '?', checked: d.checkedVersion });
+  return tk(`codexhooks.doctor.${camel(state)}`, { version: d.version ?? '?', checked: d.checkedVersion });
 }

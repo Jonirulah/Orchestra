@@ -148,6 +148,13 @@ panel va a ciegas): el hook lee la etiqueta `[context_used=…]` que lleva cada 
 respondió (`families=`, `answered=`). Una respuesta de un Second Opinion anterior, sin esos contadores, no puede demostrar dos
 familias, así que no cumple *debate* ni *max*.
 
+Los **terminales de Codex** pueden recibir el modo y las reglas de guarda mediante los hooks del propio Codex (Ajustes →
+Addons → *Hooks en terminales de Codex*, apagado por defecto). Es *experimental (sin verificar en vivo)*: está hecho a
+partir de la documentación y el código fuente de Codex y todavía no se ha ejecutado contra un Codex instalado. Orchestra pasa los
+hooks en la línea de comandos del terminal y no edita nada de tu configuración de Codex; lo que no puede retener aparece como
+*sin validar*. `scripts/e2e-si-codex.mjs` es la comprobación que hay que pasar cuando Codex esté instalado (ver la
+[guía de usuario](docs/USER_GUIDE.md#codex-terminals-hooks-experimental-not-verified-live)).
+
 ### También nuevo en esta versión
 
 - **Recibos de subagentes y reglas de guarda.** Cuando un subagente vuelve, el agente padre recibe un recibo calculado por
@@ -225,6 +232,8 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   *Necesitan atención* los enseña todos; aviso de Windows opcional cuando Orchestra no está delante. **Visor de subagentes**: un cajón de solo lectura que sigue en directo la transcripción de un subagente,
   con el **recibo** del subagente arriba (lo que de verdad ejecutó y cambió, contado por código).
 - **Reglas de guarda** (Ajustes → Reglas): tus propias reglas `warn` / `block`, que se comprueban antes de que un agente de Claude Code use una herramienta.
+- **Hooks en terminales de Codex** (Ajustes → Addons; apagado por defecto, *experimental: sin verificar en vivo*): el modo y
+  las reglas de guarda para Codex, mediante los hooks del propio Codex en la línea de comandos de arranque. Sin recibos para los subagentes de Codex.
 - **Carga de la máquina para los agentes**: las herramientas MCP `machine_status` y `wait_for_resources` (CPU, RAM, GPU y VRAM, procesos que más gastan).
 - Política de selección de cuenta (manual, por turnos, reinicio más cercano, más cuota libre) y **autocompactado** opcional mientras
   estás ausente (escribe `/compact` en un Claude inactivo poco antes de que caduque su caché del prompt; experimental).

@@ -913,9 +913,11 @@ fn shell_words(cmd: &str) -> Option<Vec<Vec<Word>>> {
                     return None;
                 }
                 quote = None;
-            } else if q == '"' && (c == '`' || (c == '$' && it.peek() == Some(&'('))) {
-                return None;
-            } else if c == '\\' && matches!(it.peek(), Some('"') | Some('\n') | Some('\r')) {
+            } else if (q == '"' && (c == '`' || (c == '$' && it.peek() == Some(&'('))))
+                || (c == '\\' && matches!(it.peek(), Some('"') | Some('\n') | Some('\r')))
+            {
+                // A substitution inside double quotes runs a command; a backslash before a quote or a line end is
+                // read differently by bash and PowerShell. Neither may be called a read.
                 return None;
             } else {
                 lx.cur.push(c);
