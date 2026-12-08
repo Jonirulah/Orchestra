@@ -331,7 +331,8 @@ fn hook_delivers_the_receipt_to_the_parent() {
     let lines = [
         line(json!({"type": "user", "cwd": "E:\\repo", "timestamp": "2026-12-08T04:00:00.000Z", "message": {"content": "go"}})),
         line(json!({"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "npm test"}}]}})),
-        line(json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok", "is_error": false}]}})),
+        // Its output shows that tests ran: an exit 0 alone is no longer a passing test run (receipt.rs).
+        line(json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": " Tests  3 passed (3)", "is_error": false}]}})),
         line(json!({"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "t2", "name": "Edit", "input": {"file_path": "E:\\repo\\src\\a.ts"}}]}})),
         line(json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "updated"}]}})),
         line(json!({"type": "assistant", "timestamp": "2026-12-08T04:01:05.000Z", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "All green."}]}})),

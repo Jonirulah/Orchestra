@@ -170,6 +170,10 @@ mismos turnos escritos en un terminal de Orchestra aún no se han ejecutado (ver
   si terminó solo o lo cortaron. **Ajustes → Reglas** guarda tus propias reglas `warn` / `block`, que se comprueban antes de que
   un agente use una herramienta. Van en el mismo archivo `--settings` que los hooks de Super Intelligence, y una llamada que
   una regla rechazó no cuenta como comando fallido.
+  Una pasada de tests solo cuenta como correcta si su salida enseña que se ejecutó algún test; el recibo avisa también de la
+  erosión de tests (tests borrados, saltados o debilitados por las ediciones del propio subagente) y, en el modo Super
+  Intelligence, de las ediciones de riesgo que ninguna Second Opinion revisó. Tus propios scripts cuentan como tests con
+  `testPatterns` en el archivo de reglas del proyecto.
 - **Carga de la máquina, con GPU y VRAM.** La barra de estado muestra la VRAM (y, si quieres, el uso de la GPU); los agentes
   pueden llamar a `machine_status` y `wait_for_resources` antes de lanzar algo pesado, para que dos de ellos no llenen la RAM o
   la VRAM a la vez.

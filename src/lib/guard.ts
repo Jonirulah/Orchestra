@@ -1,7 +1,11 @@
 // Subagent receipts and guard rules: types shared with the backend (receipt.rs, guard.rs) and the pure helpers of
 // their UI. No Tauri import here, so it can be tested with `node --test`.
 
-export interface ReceiptRun { cmd: string; kind: 'test' | 'build'; outcome: 'pass' | 'fail' | 'unknown'; exit: number | null; masked: boolean }
+export interface ReceiptRun {
+  cmd: string; kind: 'test' | 'build'; outcome: 'pass' | 'fail' | 'unknown'; exit: number | null; masked: boolean;
+  /** A test run that did not fail and proves nothing: 'zero' (it ran 0 tests) or 'none' (its output shows no test). */
+  evidence?: string | null;
+}
 export interface ReceiptFailed { cmd: string; exit: number | null }
 export interface ReceiptGitOp { op: string; count: number; flags: string[] }
 export interface Receipt {
@@ -20,6 +24,15 @@ export interface Receipt {
   git: ReceiptGitOp[];
   unrecognised: number;
   warnings: string[];
+  // Receipts that a green cannot fool (optional: a receipt of an older backend has none of them).
+  /** The test run that proved nothing and that no passing test run followed. */
+  unproven?: ReceiptRun | null;
+  /** Scripts that look like test gates and are not known runners (first ones) and how many there were. */
+  notCounted?: string[]; notCountedCount?: number;
+  /** What the subagent's own edits did to existing tests (English phrases of the receipt), and in which files. */
+  erosion?: string[]; erosionFiles?: string[]; erosionCount?: number;
+  /** Files of risky edits that no Second Opinion consult followed. */
+  risky?: string[]; riskyCount?: number;
 }
 
 export interface GuardRule {
@@ -44,7 +57,10 @@ export function fmtDuration(secs: number | null | undefined): string {
 }
 
 /** Warning codes that are shown highlighted, in the order they matter. Unknown codes are dropped (never painted raw). */
-export const WARNING_CODES = ['cut', 'last-run-failed', 'dirty-after-test', 'no-tests', 'exit-masked', 'failed-unretried', 'outside-writes', 'force-push', 'reset-hard', 'partial'] as const;
+export const WARNING_CODES = [
+  'cut', 'last-run-failed', 'zero-tests', 'no-test-evidence', 'risky-unvalidated', 'test-erosion', 'dirty-after-test', 'no-tests', 'exit-masked', 'failed-unretried',
+  'outside-writes', 'force-push', 'reset-hard', 'partial',
+] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 
 /** Last part of the i18n key of a warning code: 'dirty-after-test' -> 'dirtyAfterTest' (guard.receipt.w.*). */
