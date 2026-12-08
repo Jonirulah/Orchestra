@@ -31,4 +31,10 @@ export default {
   'pane.reconnect.barUnlimited': 'Conexión perdida — reconectando en {s} s (intento {n})',
   'pane.reconnect.now': 'Reconectar ya',
   'pane.reconnect.cancel': 'Cancelar',
+  'pane.keptAlive': "mantenida viva",
+  'pane.keptAliveTitle': "Claude corre en una sesión tmux del servidor: sobrevive a una conexión caída o a cerrar Orchestra, y este panel se vuelve a enganchar a ella. Cerrar el panel la termina.",
+  'pane.closeKeptTitle': "Cerrar y terminar la sesión mantenida viva en el servidor",
+  'pane.closeKeptConfirm': "¿Terminar en el servidor?",
+  'pane.keptOtherAccount': "Esta sesión mantenida viva se inició con {real}, no con {chosen}: Claude sigue usando {real}.",
+  'pane.keptRelaunch': "Relanzar con {name}",
 } as const;

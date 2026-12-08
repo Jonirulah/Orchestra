@@ -62,4 +62,5 @@ export default {
   'ctx.host.openClaude': "Open Claude here",
   'ctx.host.openClaudeAuto': "Automatic (account policy)",
   'ctx.host.openClaudeNoToken': "no account with a token",
+  'ctx.host.openClaudeKeep': "Open Claude here, kept alive (tmux)",
 } as const;

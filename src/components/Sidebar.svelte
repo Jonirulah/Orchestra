@@ -27,6 +27,7 @@
   import type { Host } from '../lib/model.ts';
   import { accountMenuFor } from '../lib/ctxaccount.ts';
   import { tokenAccounts } from '../lib/remotelaunch.ts';
+  import * as be from '../lib/backend.ts';
 
   let quick = $state('');
   let armedClose = $state<string | null>(null);
@@ -191,7 +192,8 @@
       claude: app.settings.remoteClaude ? {
         accounts: tokenAccounts(app.accounts).map((a) => ({ id: a.id, name: displayName(a.name) })),
         auto: app.settings.accountPolicy !== 'manual',
-        open: (id) => app.openRemoteClaude(h.id, id),
+        keepAlive: be.inTauri, // the browser demo has no server to keep anything alive on
+        open: (id, keep) => app.openRemoteClaude(h.id, id, keep),
       } : undefined,
       edit: () => editHost(h),
       up: () => stepHost(h, -1), down: () => stepHost(h, 1),

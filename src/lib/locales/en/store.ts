@@ -59,4 +59,7 @@ export default {
   'store.toast.tokenSaveFailed': "Could not update the token: {error}",
   'store.toast.tokenSaved': "Token saved for \"{name}\"",
   'store.toast.tokenRemoved': "Token removed from \"{name}\"",
+  'store.toast.keptAliveOtherAccount': "This kept-alive session runs with {real}, not {chosen} (it keeps the account it started with)",
+  'store.toast.keptAliveEnded': "Kept-alive session of \"{name}\" ended on the server",
+  'store.toast.keptAliveEndFailed': "Could not end the kept-alive session of \"{name}\" on the server; end it there with tmux kill-session {error}",
 } as const;

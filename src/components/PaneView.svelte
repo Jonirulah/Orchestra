@@ -104,8 +104,13 @@
 
   $effect(() => { if (focused) T.focus(pane.id); });
 
+  // A kept-alive pane always asks twice: closing it also ends its Claude on the server.
+  const kept = $derived(!!pane.remote?.tmux);
+  const liveAcc = $derived(pane.remote?.liveAccountId ? app.accountById(pane.remote.liveAccountId) : undefined);
+  const chosenAcc = $derived(pane.remote ? app.accountById(pane.remote.accountId) : undefined);
   function close() {
-    if (exited || armed || !app.settings.confirmClose) { app.closePane(pane.id); return; }
+    if (!kept && (exited || armed || !app.settings.confirmClose)) { app.closePane(pane.id); return; }
+    if (kept && armed) { app.closePane(pane.id); return; }
     armed = true;
     clearTimeout(armTimer);
     armTimer = window.setTimeout(() => (armed = false), 2200);
@@ -184,6 +189,7 @@
     {/if}
 
     <span class="grow"></span>
+    {#if kept}<span class="keptchip" title={t('pane.keptAliveTitle')}>{t('pane.keptAlive')}</span>{/if}
     {#if pane.kind === 'ssh'}<PortsChip {pane} />{/if}
     {#if pane.kind === 'ssh' && pane.ref && !pane.ref.startsWith('cfg:')}<button class="iconbtn" title={t('files.openTitle')} aria-label={t('files.open')} onclick={() => void files.open(pane.ref!, pane.id)}><Icon name="folder" size={13} /></button>{/if}
     {#if pane.kind === 'agent'}<button class="iconbtn sibtn" class:on={si !== 'off'} title={siTitle} aria-label={siTitle} onclick={(e) => ctxmenu.openBelow(e.currentTarget, app.siMenuFor(pane))}>SI</button>{/if} <!-- i18n-ignore: mode initials -->
@@ -191,11 +197,17 @@
     <button class="iconbtn" title={t('pane.searchTitle')} onclick={openSearch}><Icon name="search" size={13} /></button>
     {#if exited}<button class="iconbtn" title={t('pane.restartTitle')} onclick={() => app.restartPane(pane.id)}><Icon name="refresh" size={13} /></button>{/if}
     <button class="iconbtn" title={maximized ? t('pane.restoreTitle') : t('pane.maximizeTitle')} onclick={() => app.toggleMaximize(pane.id)}><Icon name={maximized ? 'restore' : 'max'} size={13} /></button>
-    <button class="iconbtn danger" class:armed title={t('pane.closeTitle')} onclick={close}>
-      {#if armed}{t('pane.closeConfirm')}{:else}<Icon name="x" size={13} />{/if}
+    <button class="iconbtn danger" class:armed title={kept ? t('pane.closeKeptTitle') : t('pane.closeTitle')} onclick={close}>
+      {#if armed}{kept ? t('pane.closeKeptConfirm') : t('pane.closeConfirm')}{:else}<Icon name="x" size={13} />{/if}
     </button>
   </div>
 
+  {#if kept && liveAcc && chosenAcc}
+    <div class="keptbar" role="status">
+      <span>{t('pane.keptOtherAccount', { real: liveAcc.name, chosen: chosenAcc.name })}</span>
+      <button class="btn small" onclick={() => app.relaunchWithChosen(pane.id)}>{t('pane.keptRelaunch', { name: chosenAcc.name })}</button>
+    </div>
+  {/if}
   <div class="body">
     <!-- Floats over the terminal (it does not take height: a resize would make the agent redraw its whole screen). -->
     {#if si !== 'off'}<SiLine {pane} />
@@ -253,6 +265,9 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
 </section>
 
 <style>
+  .keptchip { font-size: 10.5px; color: var(--muted); border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 5px; flex: none; }
+  .keptbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 10px; font-size: 12px; background: color-mix(in srgb, var(--warn) 14%, transparent); border-bottom: 1px solid var(--border); }
+  .keptbar .btn { padding: 2px 9px; font-size: 11.5px; }
   .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 3px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; position: relative; }
   .pane.focused { border-color: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent); }
   .pane.bell .head { background: var(--accent-soft); }

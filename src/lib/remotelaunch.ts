@@ -5,6 +5,7 @@
 import { providerOf, sshArgs, sshEnv } from './model.ts';
 import type { Account, Host, HostKeyPolicy, PaneSpec } from './model.ts';
 import { kindOf } from './agentkinds.ts';
+import { isTmuxName } from './tmuxaccount.ts';
 
 /** Prefix of the vault entries holding an account token. Rust refuses any other name for a remote Claude launch. */
 export const TOKEN_KEY_PREFIX = 'claude-token:';
@@ -17,6 +18,12 @@ export interface RemoteClaudePane {
   cwd: string;
   /** Conversation id chosen by Orchestra: resumed on the server if its transcript exists, created otherwise. */
   sessionId: string;
+  /** "Keep alive": Claude runs in this tmux session on the server (`orch-xxxxxxxx`); it survives a dropped connection or
+   *  closing Orchestra and is reattached on reopen. */
+  tmux?: string;
+  /** Display only: the account the reattached kept-alive session was born with, when it is not `accountId` (it keeps that
+   *  account's token). Never used to pick a token: `accountId` stays the user's choice. */
+  liveAccountId?: string;
 }
 
 /** What goes to Rust inside the spawn spec. Built at launch time from the saved host and account, never saved. */
@@ -24,6 +31,9 @@ export interface RemoteClaudeSpawn {
   tokenKey: string;
   cwd: string;
   sessionId: string;
+  tmux?: string;
+  /** Only in a one-off launch (never saved): end the kept-alive session first ("Relaunch with the chosen account"). */
+  fresh?: boolean;
 }
 
 /** Vault entry name of an account's token. */
@@ -76,6 +86,7 @@ export function remoteClaudeSpec(h: Host, r: RemoteClaudePane, policy: HostKeyPo
     args,
     remoteClaude: { tokenKey: tokenKey(r.accountId), cwd: validRemoteDir(r.cwd) ? r.cwd.trim() : '~', sessionId: r.sessionId },
   };
+  if (isTmuxName(r.tmux)) spec.remoteClaude!.tmux = r.tmux;
   const env = sshEnv(h);
   if (env) spec.env = env;
   return spec;
@@ -97,5 +108,10 @@ export function cleanRemote(raw: unknown): RemoteClaudePane | undefined {
   if (typeof r.accountId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(r.accountId)) return undefined;
   if (typeof r.cwd !== 'string' || !validRemoteDir(r.cwd)) return undefined;
   if (!isRemoteSessionId(r.sessionId)) return undefined;
-  return { accountId: r.accountId, cwd: r.cwd.trim(), sessionId: r.sessionId };
+  const out: RemoteClaudePane = { accountId: r.accountId, cwd: r.cwd.trim(), sessionId: r.sessionId };
+  if (isTmuxName(r.tmux)) out.tmux = r.tmux;
+  if (out.tmux && typeof r.liveAccountId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(r.liveAccountId) && r.liveAccountId !== r.accountId) {
+    out.liveAccountId = r.liveAccountId;
+  }
+  return out;
 }

@@ -21,8 +21,9 @@ export interface SpawnSpec {
   env?: Record<string, string>;
   cols: number;
   rows: number;
-  /** Remote Claude pane: vault entry NAME, remote folder and conversation id; Rust does the rest (remote_launch.rs). */
-  remoteClaude?: { tokenKey: string; cwd: string; sessionId: string };
+  /** Remote Claude pane: vault entry NAME, remote folder, conversation id and, kept alive, the tmux session; Rust does the
+   *  rest (remote_launch.rs). */
+  remoteClaude?: { tokenKey: string; cwd: string; sessionId: string; tmux?: string; fresh?: boolean };
 }
 export interface ShellProfile { id: string; name: string; program: string; args: string[] }
 export interface SshConfigHost {
@@ -197,6 +198,16 @@ export function openUrl(url: string): void {
 }
 export function setCloseToTray(enabled: boolean): void {
   if (inTauri) void invoke('set_close_to_tray', { enabled });
+}
+/** Ends a kept-alive remote Claude session on its server (`tmux kill-session`, no terminal). True = ssh succeeded. */
+export async function remoteClaudeEnd(spec: SpawnSpec): Promise<boolean> {
+  if (!inTauri) return true;
+  return invoke<boolean>('remote_claude_end', { spec });
+}
+/** A kept-alive pane reattached: the account its session was born with (checked against the launch's nonce in Rust). */
+export async function onRemoteAccount(cb: (id: string, account: string | null) => void): Promise<UnlistenFn> {
+  if (!inTauri) return () => {};
+  return listen<{ id: string; account: string | null }>('remote-account', (e) => cb(e.payload.id, e.payload.account));
 }
 /** Remote Claude panes allowed (Rust refuses them until this says so). */
 export async function setRemoteClaude(enabled: boolean): Promise<void> {
