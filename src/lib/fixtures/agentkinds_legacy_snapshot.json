@@ -1,0 +1,1087 @@
+{
+  "lists": {
+    "PROVIDERS": [
+      "claude",
+      "codex",
+      "opencode",
+      "antigravity"
+    ],
+    "ADDABLE": [
+      "claude",
+      "codex",
+      "opencode",
+      "antigravity"
+    ],
+    "ACCOUNTS_FILTERS": [
+      "all",
+      "claude",
+      "codex",
+      "opencode",
+      "antigravity"
+    ],
+    "CONSUMPTION_PROVIDERS": [
+      "claude",
+      "codex",
+      "opencode",
+      "antigravity"
+    ],
+    "CONSUMPTION_READY": [
+      "claude"
+    ]
+  },
+  "providerOfUnknown": [
+    "claude",
+    "claude",
+    "claude",
+    "claude",
+    "claude"
+  ],
+  "contextWindow": {
+    "claude": 200000,
+    "claude1m": 1000000,
+    "unknown": null,
+    "none": null
+  },
+  "kinds": {
+    "claude": {
+      "label": "Claude",
+      "of": "claude",
+      "groupKey": "sidebar.accounts.group.claude",
+      "groupText": "Claude",
+      "title": "Claude · Work",
+      "accountDir": "C:\\Users\\u\\.claude-mi-cuenta-n",
+      "envDefault": {
+        "ORCHESTRA_ACCOUNT": "c0"
+      },
+      "envOwn": {
+        "ORCHESTRA_ACCOUNT": "c1",
+        "CLAUDE_CONFIG_DIR": "C:\\Users\\u\\.claude-work"
+      },
+      "agyEnvDefault": {},
+      "agyEnvOwn": {},
+      "specDefault": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& claude"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "c0"
+        }
+      },
+      "specOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& claude"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "CLAUDE_CONFIG_DIR": "C:\\Users\\u\\.claude-work",
+          "ORCHESTRA_ACCOUNT": "c1"
+        }
+      },
+      "specNoExe": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& claude"
+        ],
+        "env": {
+          "CLAUDE_CONFIG_DIR": "C:\\Users\\u\\.claude-work",
+          "ORCHESTRA_ACCOUNT": "c1"
+        }
+      },
+      "loginDefault": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& claude"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "c0"
+        }
+      },
+      "loginOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& claude"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "CLAUDE_CONFIG_DIR": "C:\\Users\\u\\.claude-work",
+          "ORCHESTRA_ACCOUNT": "c1"
+        }
+      },
+      "restorableAgent": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& claude"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "CLAUDE_CONFIG_DIR": "C:\\Users\\u\\.claude-work",
+          "ORCHESTRA_ACCOUNT": "c1"
+        }
+      },
+      "restorableLogin": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& claude"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "CLAUDE_CONFIG_DIR": "C:\\Users\\u\\.claude-work",
+          "ORCHESTRA_ACCOUNT": "c1"
+        }
+      },
+      "mcpLoginOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "Write-Host '/mcp → my server''s → Authenticate' -ForegroundColor Yellow; & claude"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "c1",
+          "CLAUDE_CONFIG_DIR": "C:\\Users\\u\\.claude-work"
+        }
+      },
+      "mcpLoginNoAccount": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "Write-Host 'use /mcp' -ForegroundColor Yellow; & claude"
+        ]
+      },
+      "resumeCandidate": "0a1b2c3d-1111-2222-3333-444455556666",
+      "resumeCandidateSettingOff": null,
+      "restorePlan": {
+        "mode": "resume",
+        "id": "0a1b2c3d-1111-2222-3333-444455556666"
+      },
+      "withResume": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& claude --resume 0a1b2c3d-1111-2222-3333-444455556666"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "CLAUDE_CONFIG_DIR": "C:\\Users\\u\\.claude-work",
+          "ORCHESTRA_ACCOUNT": "c1"
+        }
+      },
+      "stripResume": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& claude"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "CLAUDE_CONFIG_DIR": "C:\\Users\\u\\.claude-work",
+          "ORCHESTRA_ACCOUNT": "c1"
+        }
+      },
+      "compactReason": {
+        "compact": true,
+        "reason": "ok"
+      },
+      "mcpPaneKind": "claude",
+      "claudePane": true,
+      "pasteTarget": {
+        "kind": "claude"
+      },
+      "checkable": false,
+      "autoPick": "c1",
+      "matchesProviderText": true
+    },
+    "codex": {
+      "label": "Codex",
+      "of": "codex",
+      "groupKey": "sidebar.accounts.group.codex",
+      "groupText": "ChatGPT (Codex)",
+      "title": "Codex · Work",
+      "accountDir": "C:\\Users\\u\\.codex-mi-cuenta-n",
+      "envDefault": {
+        "ORCHESTRA_ACCOUNT": "x0"
+      },
+      "envOwn": {
+        "ORCHESTRA_ACCOUNT": "x1",
+        "CODEX_HOME": "C:\\Users\\u\\.codex-work"
+      },
+      "agyEnvDefault": {},
+      "agyEnvOwn": {},
+      "specDefault": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& codex"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "x0"
+        }
+      },
+      "specOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& codex"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "x1",
+          "CODEX_HOME": "C:\\Users\\u\\.codex-work"
+        }
+      },
+      "specNoExe": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& codex"
+        ],
+        "env": {
+          "ORCHESTRA_ACCOUNT": "x1",
+          "CODEX_HOME": "C:\\Users\\u\\.codex-work"
+        }
+      },
+      "loginDefault": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& codex login"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "x0"
+        }
+      },
+      "loginOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& codex login"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "x1",
+          "CODEX_HOME": "C:\\Users\\u\\.codex-work"
+        }
+      },
+      "restorableAgent": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& codex"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "x1",
+          "CODEX_HOME": "C:\\Users\\u\\.codex-work"
+        }
+      },
+      "restorableLogin": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "x1",
+          "CODEX_HOME": "C:\\Users\\u\\.codex-work"
+        }
+      },
+      "mcpLoginOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& codex mcp login 'my server''s'"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "x1",
+          "CODEX_HOME": "C:\\Users\\u\\.codex-work"
+        }
+      },
+      "mcpLoginNoAccount": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& codex mcp login 'srv'"
+        ]
+      },
+      "resumeCandidate": null,
+      "resumeCandidateSettingOff": null,
+      "restorePlan": {
+        "mode": "fresh"
+      },
+      "withResume": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& codex"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "x1",
+          "CODEX_HOME": "C:\\Users\\u\\.codex-work"
+        }
+      },
+      "stripResume": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& codex"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "x1",
+          "CODEX_HOME": "C:\\Users\\u\\.codex-work"
+        }
+      },
+      "compactReason": {
+        "compact": false,
+        "reason": "not-claude"
+      },
+      "mcpPaneKind": "codex",
+      "claudePane": false,
+      "pasteTarget": {
+        "kind": "agent"
+      },
+      "checkable": true,
+      "autoPick": null,
+      "matchesProviderText": true
+    },
+    "opencode": {
+      "label": "opencode",
+      "of": "opencode",
+      "groupKey": "sidebar.accounts.group.opencode",
+      "groupText": "opencode",
+      "title": "opencode · Work",
+      "accountDir": "C:\\Users\\u\\.opencode-mi-cuenta-n",
+      "envDefault": {
+        "ORCHESTRA_ACCOUNT": "o0"
+      },
+      "envOwn": {
+        "ORCHESTRA_ACCOUNT": "o1",
+        "XDG_DATA_HOME": "C:\\Users\\u\\.opencode-work\\data",
+        "XDG_STATE_HOME": "C:\\Users\\u\\.opencode-work\\state"
+      },
+      "agyEnvDefault": {},
+      "agyEnvOwn": {},
+      "specDefault": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& opencode"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "o0"
+        }
+      },
+      "specOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& opencode --standalone"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "o1",
+          "XDG_DATA_HOME": "C:\\Users\\u\\.opencode-work\\data",
+          "XDG_STATE_HOME": "C:\\Users\\u\\.opencode-work\\state"
+        }
+      },
+      "specNoExe": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& opencode --standalone"
+        ],
+        "env": {
+          "ORCHESTRA_ACCOUNT": "o1",
+          "XDG_DATA_HOME": "C:\\Users\\u\\.opencode-work\\data",
+          "XDG_STATE_HOME": "C:\\Users\\u\\.opencode-work\\state"
+        }
+      },
+      "loginDefault": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& opencode auth login"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "o0"
+        }
+      },
+      "loginOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& opencode auth login --standalone"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "o1",
+          "XDG_DATA_HOME": "C:\\Users\\u\\.opencode-work\\data",
+          "XDG_STATE_HOME": "C:\\Users\\u\\.opencode-work\\state"
+        }
+      },
+      "restorableAgent": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& opencode --standalone"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "o1",
+          "XDG_DATA_HOME": "C:\\Users\\u\\.opencode-work\\data",
+          "XDG_STATE_HOME": "C:\\Users\\u\\.opencode-work\\state"
+        }
+      },
+      "restorableLogin": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "o1",
+          "XDG_DATA_HOME": "C:\\Users\\u\\.opencode-work\\data",
+          "XDG_STATE_HOME": "C:\\Users\\u\\.opencode-work\\state"
+        }
+      },
+      "mcpLoginOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& opencode mcp auth 'my server''s' --standalone"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "o1",
+          "XDG_DATA_HOME": "C:\\Users\\u\\.opencode-work\\data",
+          "XDG_STATE_HOME": "C:\\Users\\u\\.opencode-work\\state"
+        }
+      },
+      "mcpLoginNoAccount": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& opencode mcp auth 'srv'"
+        ]
+      },
+      "resumeCandidate": null,
+      "resumeCandidateSettingOff": null,
+      "restorePlan": {
+        "mode": "fresh"
+      },
+      "withResume": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& opencode --standalone"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "o1",
+          "XDG_DATA_HOME": "C:\\Users\\u\\.opencode-work\\data",
+          "XDG_STATE_HOME": "C:\\Users\\u\\.opencode-work\\state"
+        }
+      },
+      "stripResume": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& opencode --standalone"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "o1",
+          "XDG_DATA_HOME": "C:\\Users\\u\\.opencode-work\\data",
+          "XDG_STATE_HOME": "C:\\Users\\u\\.opencode-work\\state"
+        }
+      },
+      "compactReason": {
+        "compact": false,
+        "reason": "not-claude"
+      },
+      "mcpPaneKind": "shell",
+      "claudePane": false,
+      "pasteTarget": {
+        "kind": "agent"
+      },
+      "checkable": true,
+      "autoPick": null,
+      "matchesProviderText": true
+    },
+    "antigravity": {
+      "label": "Antigravity",
+      "of": "antigravity",
+      "groupKey": "sidebar.accounts.group.antigravity",
+      "groupText": "Antigravity",
+      "title": "Antigravity · Work",
+      "accountDir": "C:\\Users\\u\\.antigravity-mi-cuenta-n",
+      "envDefault": {
+        "ORCHESTRA_ACCOUNT": "g0"
+      },
+      "envOwn": {
+        "ORCHESTRA_ACCOUNT": "g1",
+        "HOME": "C:\\Users\\u"
+      },
+      "agyEnvDefault": {},
+      "agyEnvOwn": {
+        "USERPROFILE": "C:\\Users\\u\\.antigravity-work",
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"
+      },
+      "specDefault": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "& 'C:\\Program Files\\agy\\agy.exe'"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "g0"
+        }
+      },
+      "specOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "$__orchUp = $env:USERPROFILE; $env:USERPROFILE = 'C:\\Users\\u\\.antigravity-work'; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; try { & 'C:\\Program Files\\agy\\agy.exe' } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE -ErrorAction Ignore }"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "g1",
+          "HOME": "C:\\Users\\u"
+        }
+      },
+      "specNoExe": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "$__orchUp = $env:USERPROFILE; $env:USERPROFILE = 'C:\\Users\\u\\.antigravity-work'; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; try { & $(if (Get-Command agy -ErrorAction Ignore) { 'agy' } else { \"$env:LOCALAPPDATA\\agy\\bin\\agy.exe\" }) } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE -ErrorAction Ignore }"
+        ],
+        "env": {
+          "ORCHESTRA_ACCOUNT": "g1",
+          "HOME": "C:\\Users\\u"
+        }
+      },
+      "loginDefault": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "$__orchAgyLogin = 1; & 'C:\\Program Files\\agy\\agy.exe'"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "g0"
+        }
+      },
+      "loginOwn": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "$__orchAgyLogin = 1; $__orchUp = $env:USERPROFILE; $env:USERPROFILE = 'C:\\Users\\u\\.antigravity-work'; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; try { & 'C:\\Program Files\\agy\\agy.exe' } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE -ErrorAction Ignore }"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "g1",
+          "HOME": "C:\\Users\\u"
+        }
+      },
+      "restorableAgent": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "$__orchUp = $env:USERPROFILE; $env:USERPROFILE = 'C:\\Users\\u\\.antigravity-work'; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; try { & 'C:\\Program Files\\agy\\agy.exe' } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE -ErrorAction Ignore }"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "g1",
+          "HOME": "C:\\Users\\u"
+        }
+      },
+      "restorableLogin": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "g1",
+          "HOME": "C:\\Users\\u"
+        }
+      },
+      "mcpLoginOwn": null,
+      "mcpLoginNoAccount": null,
+      "resumeCandidate": null,
+      "resumeCandidateSettingOff": null,
+      "restorePlan": {
+        "mode": "fresh"
+      },
+      "withResume": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "$__orchUp = $env:USERPROFILE; $env:USERPROFILE = 'C:\\Users\\u\\.antigravity-work'; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; try { & 'C:\\Program Files\\agy\\agy.exe' } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE -ErrorAction Ignore }"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "g1",
+          "HOME": "C:\\Users\\u"
+        }
+      },
+      "stripResume": {
+        "program": "powershell.exe",
+        "args": [
+          "-NoLogo",
+          "-NoExit",
+          "-Command",
+          "$__orchUp = $env:USERPROFILE; $env:USERPROFILE = 'C:\\Users\\u\\.antigravity-work'; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; try { & 'C:\\Program Files\\agy\\agy.exe' } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE -ErrorAction Ignore }"
+        ],
+        "cwd": "E:\\w",
+        "env": {
+          "ORCHESTRA_ACCOUNT": "g1",
+          "HOME": "C:\\Users\\u"
+        }
+      },
+      "compactReason": {
+        "compact": false,
+        "reason": "not-claude"
+      },
+      "mcpPaneKind": "shell",
+      "claudePane": false,
+      "pasteTarget": {
+        "kind": "agent"
+      },
+      "checkable": true,
+      "autoPick": null,
+      "matchesProviderText": true
+    }
+  },
+  "views": {
+    "grouped": [
+      {
+        "provider": "claude",
+        "labelKey": "sidebar.accounts.group.claude",
+        "heading": true,
+        "accounts": [
+          "c0",
+          "c1"
+        ],
+        "specialRows": [
+          "auto"
+        ]
+      },
+      {
+        "provider": "codex",
+        "labelKey": "sidebar.accounts.group.codex",
+        "heading": true,
+        "accounts": [
+          "x0",
+          "x1"
+        ],
+        "specialRows": []
+      },
+      {
+        "provider": "opencode",
+        "labelKey": "sidebar.accounts.group.opencode",
+        "heading": true,
+        "accounts": [
+          "o0",
+          "o1"
+        ],
+        "specialRows": []
+      },
+      {
+        "provider": "antigravity",
+        "labelKey": "sidebar.accounts.group.antigravity",
+        "heading": true,
+        "accounts": [
+          "g0",
+          "g1"
+        ],
+        "specialRows": []
+      }
+    ],
+    "flat": [
+      {
+        "provider": null,
+        "labelKey": null,
+        "heading": false,
+        "accounts": [
+          "g0",
+          "g1",
+          "c0",
+          "c1",
+          "x0",
+          "x1",
+          "o0",
+          "o1"
+        ],
+        "specialRows": [
+          "auto"
+        ]
+      }
+    ],
+    "noDefaultCodex": [
+      {
+        "provider": "claude",
+        "labelKey": "sidebar.accounts.group.claude",
+        "heading": true,
+        "accounts": [
+          "c0",
+          "c1"
+        ],
+        "specialRows": [
+          "auto"
+        ]
+      },
+      {
+        "provider": "codex",
+        "labelKey": "sidebar.accounts.group.codex",
+        "heading": true,
+        "accounts": [
+          "x1"
+        ],
+        "specialRows": [
+          "codex"
+        ]
+      },
+      {
+        "provider": "opencode",
+        "labelKey": "sidebar.accounts.group.opencode",
+        "heading": true,
+        "accounts": [
+          "o0",
+          "o1"
+        ],
+        "specialRows": []
+      },
+      {
+        "provider": "antigravity",
+        "labelKey": "sidebar.accounts.group.antigravity",
+        "heading": true,
+        "accounts": [
+          "g0",
+          "g1"
+        ],
+        "specialRows": []
+      }
+    ],
+    "filtered": {
+      "claude": [
+        {
+          "provider": "claude",
+          "labelKey": "sidebar.accounts.group.claude",
+          "heading": false,
+          "accounts": [
+            "c0",
+            "c1"
+          ],
+          "specialRows": [
+            "auto"
+          ]
+        }
+      ],
+      "codex": [
+        {
+          "provider": "codex",
+          "labelKey": "sidebar.accounts.group.codex",
+          "heading": false,
+          "accounts": [
+            "x0",
+            "x1"
+          ],
+          "specialRows": []
+        }
+      ],
+      "opencode": [
+        {
+          "provider": "opencode",
+          "labelKey": "sidebar.accounts.group.opencode",
+          "heading": false,
+          "accounts": [
+            "o0",
+            "o1"
+          ],
+          "specialRows": []
+        }
+      ],
+      "antigravity": [
+        {
+          "provider": "antigravity",
+          "labelKey": "sidebar.accounts.group.antigravity",
+          "heading": false,
+          "accounts": [
+            "g0",
+            "g1"
+          ],
+          "specialRows": []
+        }
+      ]
+    },
+    "sortedFree": [
+      "c0",
+      "c1",
+      "x0",
+      "x1",
+      "o0",
+      "o1",
+      "g0",
+      "g1"
+    ],
+    "counts": {
+      "claude": 2,
+      "codex": 2,
+      "opencode": 2,
+      "antigravity": 2
+    },
+    "effectiveFilter": {
+      "claude": "claude",
+      "codex": "codex",
+      "opencode": "opencode",
+      "antigravity": "antigravity",
+      "nope": "all"
+    },
+    "effectiveFilterEmpty": {
+      "claude": "claude",
+      "codex": "all",
+      "opencode": "all",
+      "antigravity": "all"
+    },
+    "menuShow": [
+      {
+        "id": "show:all",
+        "label": "Show: All accounts",
+        "disabled": false
+      },
+      {
+        "id": "show:claude",
+        "label": "Show: Claude",
+        "disabled": false
+      },
+      {
+        "id": "show:codex",
+        "label": "Show: ChatGPT (Codex)",
+        "disabled": false
+      },
+      {
+        "id": "show:opencode",
+        "label": "Show: opencode",
+        "disabled": false
+      },
+      {
+        "id": "show:antigravity",
+        "label": "Show: Antigravity",
+        "disabled": false
+      }
+    ],
+    "sidebarEntries": [
+      "c0",
+      "c1",
+      "x0",
+      "x1",
+      "o0",
+      "o1"
+    ],
+    "sidebarEntriesNoDefaultCodex": [
+      "c0",
+      "c1",
+      "x1",
+      "codexLauncher",
+      "o0",
+      "o1"
+    ],
+    "sidebarEntryNames": [
+      "Main",
+      "Work",
+      "Work",
+      "Codex (ChatGPT)",
+      "Default opencode",
+      "Work"
+    ],
+    "orderColumns": [
+      "claude:C:\\Users\\u\\.claude",
+      "claude:C:\\Users\\u\\.claude-work",
+      "claude:C:\\Users\\u\\.claude-gone",
+      "codex:C:\\Users\\u\\.codex",
+      "codex:C:\\Users\\u\\.codex-work",
+      "opencode:global"
+    ],
+    "sidebarColumns": [
+      "claude:C:\\Users\\u\\.claude",
+      "claude:C:\\Users\\u\\.claude-work",
+      "codex:C:\\Users\\u\\.codex",
+      "codex:C:\\Users\\u\\.codex-work",
+      "opencode:global"
+    ],
+    "sidebarColumnsNoDefaultCodex": [
+      "claude:C:\\Users\\u\\.claude",
+      "claude:C:\\Users\\u\\.claude-work",
+      "codex:C:\\Users\\u\\.codex-work",
+      "none:codex:~/.codex (unreadable)",
+      "opencode:global"
+    ],
+    "columnIdentity": [
+      {
+        "id": "opencode:global",
+        "name": "opencode (all)",
+        "color": "#111111",
+        "tool": "opencode",
+        "accounts": [
+          "o0",
+          "o1"
+        ]
+      },
+      {
+        "id": "codex:C:\\Users\\u\\.codex-work",
+        "name": "Work",
+        "color": "#111111",
+        "tool": "Codex",
+        "accounts": [
+          "x1"
+        ]
+      },
+      {
+        "id": "claude:C:\\Users\\u\\.claude-work",
+        "name": "Work",
+        "color": "#111111",
+        "tool": "Claude",
+        "accounts": [
+          "c1"
+        ]
+      },
+      {
+        "id": "codex:C:\\Users\\u\\.codex",
+        "name": "Default Codex",
+        "color": "#111111",
+        "tool": "Codex",
+        "accounts": [
+          "x0"
+        ]
+      },
+      {
+        "id": "claude:C:\\Users\\u\\.claude",
+        "name": "Main",
+        "color": "#111111",
+        "tool": "Claude",
+        "accounts": [
+          "c0"
+        ]
+      },
+      {
+        "id": "claude:C:\\Users\\u\\.claude-gone",
+        "name": "gone",
+        "color": null,
+        "tool": "Claude",
+        "accounts": []
+      }
+    ],
+    "agyToAdd": [
+      {
+        "dir": "C:\\Users\\u\\.gemini",
+        "isDefault": true,
+        "name": "Default Antigravity"
+      },
+      {
+        "dir": "C:\\Users\\u\\.antigravity-a",
+        "isDefault": false,
+        "name": "a"
+      },
+      {
+        "dir": "C:\\Users\\u\\.ANTIGRAVITY-B",
+        "isDefault": false,
+        "name": "B"
+      }
+    ]
+  }
+}
