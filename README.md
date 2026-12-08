@@ -234,7 +234,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   number is adjustable. A dropped SSH pane is veiled with its state (reconnecting, attempt N, or gave up and why) and, when it comes
   back, a separator marks how long it was down.
 - **Files** (SFTP) drawer per SSH pane: browse, filter, upload (button or drop), download, create folders, rename and delete, with
-  progress and cancel. It talks SFTP over the same `ssh.exe`, so keys, vault and jump hosts work the same.
+  progress and cancel, and **edit** text files up to 2 MB in place (saved atomically, never over a change made on the server
+  meanwhile). It talks SFTP over the same `ssh.exe`, so keys, vault and jump hosts work the same.
 - **Port forwarding**: when a program in an SSH pane starts listening (for example a dev server on `localhost:3000`), a notice
   offers to forward it; the pane's ports chip lists the tunnels (open in browser, copy URL, keep for every connection, stop).
   Tunnels reconnect on their own and keep the same local port.

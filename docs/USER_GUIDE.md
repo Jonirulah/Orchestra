@@ -158,6 +158,18 @@ from `~/.ssh/config` do not have it). It uses SFTP over the same `ssh.exe`, keys
 - Browse, go up, type a path, filter by name, show hidden files, refresh.
 - **Upload…** or drop files from Explorer onto the drawer; download a file to your Downloads folder (*Show in folder* afterwards).
 - New folder, rename and delete (asks first). Transfers show progress and can be cancelled.
+- **Edit** (the text-file button in the selection bar, one file selected) opens a UTF-8 text file of up to 2 MB in a simple
+  editor: a dot in the header marks unsaved changes, **Ctrl+S** or *Save* writes it, *Cancel* or **Esc** closes it (asking first if
+  there are unsaved changes). Binary files, files that are not UTF-8 and bigger files are refused, with a *Download instead*
+  button. Details:
+  - If someone changed (or deleted) the file on the server after you opened it, saving stops and asks: *Overwrite* (or *Save
+    anyway* for a deleted file) or *Keep editing*. The check compares the content, not the date.
+  - Saving is atomic when the server allows it (OpenSSH does): the new content goes to a temporary file in the same folder, gets
+    the original permissions and replaces the file in one step, so a dropped connection never leaves a half-written file. When
+    that would change the file in other ways (the folder is not writable, the file belongs to another user, the server lacks
+    `posix-rename@openssh.com`), it is written in place instead, which keeps owner, permissions and hard links.
+  - Saving through a symlink writes to the file it points to; the link stays a link.
+  - Line endings (LF or CRLF) and a UTF-8 BOM are kept. A file that mixes line endings is saved with LF, and the editor says so.
 
 ### Agents: files and long jobs on a host
 

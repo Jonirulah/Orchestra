@@ -303,6 +303,17 @@ Re-runs the pane's own, already-approved launch spec through the normal Restart 
 unchanged. It never reconnects after a clean exit (code 0), a short/never-established session, an authentication or host-key failure,
 a user action (close, Restart, Cancel) or while the app is closing. The number of attempts is capped (default 8).
 
+## Files drawer text editor
+
+The editor reads a remote file over the drawer's own SFTP connection (same `ssh` options and askpass as the rest). What comes back
+is data: at most 2 MiB is read even if the file grows while it is read, files with a NUL byte or invalid UTF-8 are refused, and the
+text is shown in a plain `<textarea>` (never as HTML). Only regular files are opened or saved, so a FIFO or device cannot hang the
+connection. Saving never overwrites a change made on the server without asking: Rust re-reads the file and compares its SHA-256
+with the one it opened. The atomic route creates the temporary file `0600` (never more readable than the original), applies the
+original mode only after writing, and renames it with `posix-rename@openssh.com`; a symlink is never replaced. It falls back to
+writing in place (truncate + write) when the folder is not writable, when the new file would get another owner, or when the server
+lacks the extension; that route is not atomic, so a connection cut mid-write can leave the file truncated.
+
 ## Status bar metrics
 
 The status bar reads only local, aggregate numbers through `sysinfo`: global CPU %, memory and swap totals, summed disk read/write and

@@ -3,6 +3,17 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- **Edit text files in the Files (SFTP) drawer.** An *Edit* button in the selection bar opens a UTF-8 text file of up to 2 MB
+  in a simple monospace editor (unsaved-changes dot, Save / Cancel, Ctrl+S, Esc asks before discarding). Binary, non-UTF-8 and
+  bigger files are refused with a *Download instead* button. Saving compares the file's current content (SHA-256) with what was
+  opened and, if it changed or was deleted on the server meanwhile, asks whether to overwrite or keep editing. With OpenSSH the
+  save is atomic (temporary file in the same folder, original permissions, `posix-rename@openssh.com`); it writes in place when
+  that would change owner or permissions, or the folder is not writable. Line endings (LF/CRLF) and a BOM are kept; symlinks
+  are followed, not replaced.
+
 ## [0.6.0] - 2026-12-08
 
 Second Opinion becomes a conversation (follow-ups, panel debates, threads) that Orchestra can require by itself ("Super
