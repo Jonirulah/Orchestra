@@ -381,9 +381,11 @@ and "Night jobs" (a spare account first, the paid ones as reserve, *In order*). 
 - **Policy** of the tag: *Most free* (default; the account that has used the least quota, and one without quota data yet counts as
   0 % so a new member gets used), *In order* (always the first free account of the queue: the ones below are a reserve),
   *Round-robin* (the next one in the queue after the last one opened through the tag) or *Soonest reset*. Ties go round the queue.
-  Exhausted and signed-out accounts are skipped; if all are exhausted, the one that frees up first is used.
+  Exhausted and signed-out accounts are skipped; if all are exhausted, the one that frees up first is used (when its limiting
+  window renews).
 - **Open with a tag**: the sidebar shows one row per tag under **Claude · auto**; an empty cell shows a chip per tag when there are
-  three or fewer. **Claude · auto** itself keeps using the global *Account selection policy*.
+  three or fewer. **Claude · auto** itself keeps using the global *Account selection policy*, and opening with a tag does not move
+  the global round-robin.
 - Tags hold Claude accounts only: other agents have no quota to choose by. Removing an account takes it out of every tag.
 - Tags travel in the full backup with *Accounts*. **Merge** adds the new members to a tag with the same name (keeping its policy)
   and adds the other tags; **Replace** brings the file's tags.
