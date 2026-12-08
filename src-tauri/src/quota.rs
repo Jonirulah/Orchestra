@@ -317,7 +317,7 @@ mod tests {
         assert!(!cmd.contains('\\'));
         // second call: rewrites nothing
         assert!(!write_if_changed(&w, WRAPPER).unwrap());
-        assert!(!write_if_changed(&s, &settings_json(&w, false)).unwrap());
+        assert!(!write_if_changed(&s, &crate::guard::with_hooks(settings_json(&w, false), &d)).unwrap());
         assert!(v.get("skipDangerousModePermissionPrompt").is_none(), "without bypass, as always");
         let mtime = std::fs::metadata(&w).unwrap().modified().unwrap();
         prepare_in(&d, false).unwrap();

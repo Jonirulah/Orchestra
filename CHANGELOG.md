@@ -5,6 +5,19 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+### Added
+- **Subagent receipts.** When a subagent returns, Orchestra computes a receipt from its transcript with plain code (no model, no
+  tokens) and hands it to the parent agent in at most 8 lines: last test/build commands and exit codes, `dirty-after-test` (code
+  edited after the last passing run), files written outside the working tree, commands that failed and were never retried, git
+  operations, tool calls, duration and whether it ended by itself or was cut. Also at the top of the subagent viewer (warnings
+  highlighted) and as the `agent_receipt` MCP tool. Unrecognised commands are never counted as passed.
+- **Guard rules (Settings → Rules).** Your own rules, checked before an agent uses a tool: `warn` adds a note, `block` denies the
+  action with your message. Conditions on tool, path glob, command regex, folder and staged diff; optional expiry; global and
+  per-project files that only you edit. The page shows each rule's switch, times fired and last time, and the recent firings.
+  Agents can read them (`list_rules` MCP tool) but cannot change them. Three disabled samples are included.
+- Both use hooks in Orchestra's own `--settings` file for the Claude Code agents it launches; your Claude settings are untouched,
+  and any failure lets the agent continue.
+
 ## [0.5.2] - 2026-12-07
 
 Second Opinion: see who an agent is consulting and watch the consult live; the addon can be switched off.

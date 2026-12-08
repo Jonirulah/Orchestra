@@ -241,10 +241,10 @@ fn split_shell(cmd: &str) -> Vec<Seg> {
         let ch = c[i];
         let next = c.get(i + 1).copied();
         if let Some(q) = quote {
-            if ch == '\\' && q == '"' && next.is_some() {
+            if let (true, Some(n)) = (ch == '\\' && q == '"', next) {
                 if !piped {
                     head.push(ch);
-                    head.push(next.unwrap());
+                    head.push(n);
                 }
                 i += 2;
                 continue;

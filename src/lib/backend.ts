@@ -1231,3 +1231,45 @@ export async function consumptionScan(days?: number, accounts?: string[], onProg
 }
 export async function consumptionCancel(): Promise<void> { if (inTauri) await invoke('consumption_cancel'); else demoCancel = true; }
 let demoCancel = false;
+
+// ---------- subagent receipts and guard rules (receipt.rs, guard.rs) ----------
+import { DEMO_RECEIPT, demoGuardState, type Receipt, type GuardState } from './guard.ts';
+
+/** Receipt of a subagent: facts computed from its transcript by code (read-only). Throws while there is no transcript. */
+export async function agentReceipt(paneId: string, subagentId: string): Promise<Receipt> {
+  if (inTauri) return invoke<Receipt>('agent_receipt', { paneId, subagentId });
+  return { ...DEMO_RECEIPT, agent: subagentId };
+}
+
+let demoGuard: GuardState | null = null;
+/** Guard rules, switches, load errors and recent firings. */
+export async function guardState(): Promise<GuardState> {
+  if (inTauri) return invoke<GuardState>('guard_state');
+  return (demoGuard ??= demoGuardState());
+}
+/** Turns receipts and/or rule enforcement on or off. Returns the new state. */
+export async function guardSetConfig(cfg: { receipts?: boolean; rules?: boolean }): Promise<GuardState> {
+  if (inTauri) return invoke<GuardState>('guard_set_config', { receipts: cfg.receipts ?? null, rules: cfg.rules ?? null });
+  const g = (demoGuard ??= demoGuardState());
+  return (demoGuard = { ...g, receipts: cfg.receipts ?? g.receipts, rulesOn: cfg.rules ?? g.rulesOn });
+}
+/** Turns one rule on or off in its file. Only the user's UI calls this: agents have no way to. */
+export async function guardSetRule(key: string, enabled: boolean): Promise<GuardState> {
+  if (inTauri) return invoke<GuardState>('guard_set_rule', { key, enabled });
+  const g = (demoGuard ??= demoGuardState());
+  return (demoGuard = { ...g, rules: g.rules.map((r) => (r.key === key ? { ...r, enabled } : r)) });
+}
+/** Creates the rules file of a project folder. */
+export async function guardAddProject(folder: string): Promise<GuardState> {
+  if (inTauri) return invoke<GuardState>('guard_add_project', { folder });
+  return (demoGuard ??= demoGuardState());
+}
+/** Opens the rules folder in the file manager. */
+export async function guardOpenDir(): Promise<void> {
+  if (inTauri) await invoke('guard_open_dir');
+}
+/** `--settings` file with only the guard hooks, for when usage capture is off (null = no hook needed). */
+export async function guardSettingsPath(): Promise<string | null> {
+  if (!inTauri) return null;
+  try { return await invoke<string | null>('guard_settings_path'); } catch { return null; }
+}

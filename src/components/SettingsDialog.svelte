@@ -15,8 +15,9 @@
   import SettingsMcpServers from './SettingsMcpServers.svelte';
   import SettingsKeys from './SettingsKeys.svelte';
   import SettingsAddons from './SettingsAddons.svelte';
+  import SettingsGuard from './SettingsGuard.svelte';
 
-  type Tab = 'general' | 'terminal' | 'agents' | 'accounts' | 'mcpservers' | 'sshkeys' | 'mcp' | 'shortcuts' | 'data' | 'addons';
+  type Tab = 'general' | 'terminal' | 'agents' | 'accounts' | 'mcpservers' | 'sshkeys' | 'mcp' | 'shortcuts' | 'data' | 'addons' | 'guard';
   const TABS: { id: Tab; label: string; icon: string; sub: string }[] = [
     { id: 'general', label: t('settings.dialog.tabGeneral'), icon: 'gear', sub: t('settings.dialog.subGeneral') },
     { id: 'terminal', label: t('settings.dialog.tabTerminal'), icon: 'terminal', sub: t('settings.dialog.subTerminal') },
@@ -27,6 +28,7 @@
     { id: 'sshkeys', label: t('settings.dialog.tabSshKeys'), icon: 'key', sub: t('settings.dialog.subSshKeys') },
     { id: 'mcp', label: t('settings.dialog.tabMcp'), icon: 'plug', sub: t('settings.dialog.subMcp') },
     { id: 'addons', label: t('settings.dialog.tabAddons'), icon: 'plug', sub: t('settings.dialog.subAddons') },
+    { id: 'guard', label: t('guard.tab'), icon: 'check', sub: t('guard.tabSub') },
     { id: 'shortcuts', label: t('settings.dialog.tabShortcuts'), icon: 'keyboard', sub: t('settings.dialog.subShortcuts') },
     { id: 'data', label: t('settings.dialog.tabData'), icon: 'database', sub: t('settings.dialog.subData') },
   ];
@@ -98,6 +100,7 @@
           {:else if tab === 'mcp'}<SettingsMcp />
           {:else if tab === 'data'}<SettingsData />
           {:else if tab === 'addons'}<SettingsAddons />
+          {:else if tab === 'guard'}<SettingsGuard />
           {:else}
             {#each SHORTCUTS as g (g.titleKey)}
               <h4 class="s-group">{t(g.titleKey)}</h4>

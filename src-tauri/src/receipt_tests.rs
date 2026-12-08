@@ -435,10 +435,10 @@ fn receipt_from_a_file_finds_the_repo_root_and_the_file_by_id() {
     assert_eq!(r.outside_count, 1, "root is the repo top level, not the cwd: {:?}", r.outside);
     assert!(r.outside[0].ends_with("elsewhere.rs"));
 
-    assert_eq!(find_sub_file(&[cfg.clone()], Some(session), "abc123"), Some(file.clone()));
-    assert_eq!(find_sub_file(&[cfg.clone()], None, "abc123"), Some(file.clone()));
-    assert_eq!(find_sub_file(&[cfg.clone()], None, "nope"), None);
-    assert_eq!(find_sub_file(&[cfg.clone()], None, "../../x"), None);
+    assert_eq!(find_sub_file(std::slice::from_ref(&cfg), Some(session), "abc123"), Some(file.clone()));
+    assert_eq!(find_sub_file(std::slice::from_ref(&cfg), None, "abc123"), Some(file.clone()));
+    assert_eq!(find_sub_file(std::slice::from_ref(&cfg), None, "nope"), None);
+    assert_eq!(find_sub_file(std::slice::from_ref(&cfg), None, "../../x"), None);
     assert!(for_file(&subs.join("agent-missing.jsonl"), "missing", Ctx::default()).is_none());
     let _ = std::fs::remove_dir_all(&base);
 }
