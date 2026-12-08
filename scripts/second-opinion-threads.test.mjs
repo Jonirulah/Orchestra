@@ -681,3 +681,141 @@ test('HTTP session thread: continue re-sends the history (a stable prefix the pr
     assert.ok(Math.abs(last.cost - (last.input_tokens * 0.1 + last.cached_tokens * 0.01 + 3 * 0.5) / 1e6) < 1e-12, String(last.cost));
   } finally { s.close(); o.srv.close(); }
 });
+
+// ---------- HTTP models with tools ----------
+
+// A fake OpenAI-compatible server driven by `turn(body, n)`, which returns the assistant message (or { status, error }).
+function fakeToolServer(turn) {
+  const bodies = [];
+  const srv = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (d) => (b += d));
+    req.on('end', () => {
+      const j = JSON.parse(b);
+      bodies.push(j);
+      const m = turn(j, bodies.length);
+      res.setHeader('content-type', 'application/json');
+      if (m.status) { res.statusCode = m.status; return res.end(JSON.stringify({ error: { message: m.error } })); }
+      res.end(JSON.stringify({ choices: [{ message: m }], usage: m.usage || { prompt_tokens: 100, completion_tokens: 5 } }));
+    });
+  });
+  return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok({ srv, bodies, base: `http://127.0.0.1:${srv.address().port}/v1` })));
+}
+const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+function toolProject() {
+  const cache = path.join(ROOT, 'node_modules', '.cache');
+  fs.mkdirSync(cache, { recursive: true });
+  const top = fs.mkdtempSync(path.join(cache, 'so-http-'));
+  const proj = path.join(top, 'proj'), outside = path.join(top, 'outside');
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true }); fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(proj, 'src', 'deep.rs'), 'fn helper() {}\n// the answer is KESTREL-58\nfn main() { helper(); }\n');
+  fs.writeFileSync(path.join(proj, 'README.md'), 'A small test project.\n');
+  fs.writeFileSync(path.join(proj, '.env'), 'API_TOKEN=do-not-leak-123456');
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'OUTSIDE-SECRET');
+  let junction = true;
+  try { fs.symlinkSync(outside, path.join(proj, 'link'), 'junction'); } catch { junction = false; }
+  return { top, proj, junction };
+}
+function httpToolCfg(base, extra = {}) {
+  const c = template();
+  c.providers.local.base = base;
+  c.models.qwen.enabled = true;
+  Object.assign(c.models.qwen, extra.model || {});
+  Object.assign(c, extra.top || {});
+  return c;
+}
+
+test('HTTP tools: parallel read + grep in one round, then the answer; tree in the context; header and log count rounds, reads and searches; follow-up keeps the tool turns', async () => {
+  const p = toolProject();
+  const o = await fakeToolServer((b, n) => n === 1
+    ? { content: null, tool_calls: [call('c1', 'grep', { pattern: 'answer is' }), call('c2', 'read_file', { path: 'src/deep.rs', start_line: 2, end_line: 2 })] }
+    : { content: `final: ${b.messages.filter((m) => m.role === 'tool').map((m) => m.content).join(' | ')}` });
+  const d = dataDir(httpToolCfg(o.base));
+  const s = server({ SECOND_OPINION_DATA_DIR: d });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'qwen', question: 'Where is the answer?', include_session: false, folder: p.proj });
+    assert.ok(!r.isError, r.content[0].text);
+    const t = r.content[0].text;
+    assert.match(t, /1 tool round · read 1 files · 1 searches/);
+    assert.match(t, /src\/deep\.rs:2: \/\/ the answer is KESTREL-58/);
+    assert.match(t, /2: \/\/ the answer is KESTREL-58/);
+    const first = o.bodies[0];
+    assert.deepEqual(first.tools.map((x) => x.function.name), ['read_file', 'list_dir', 'grep', 'glob']);
+    assert.match(first.messages[0].content, /read_file, list_dir, grep and glob/);
+    assert.match(first.messages[1].content, /<folder_tree[\s\S]*deep\.rs/);
+    assert.ok(!first.messages[1].content.includes('.env'), 'key files are not in the tree');
+    const tools = o.bodies[1].messages.filter((m) => m.role === 'tool');
+    assert.deepEqual(tools.map((m) => m.tool_call_id), ['c1', 'c2'], 'both calls of the round answered, in order');
+    const log = readLog(path.join(d, 'second-opinion.log.jsonl')).at(-1);
+    assert.deepEqual([log.tool_rounds, log.reads, log.searches, log.input_tokens], [1, 1, 1, 200]);
+    const id = threadId(t);
+    const r2 = await s.call('ask', { follow_up: id, question: 'And?' });
+    assert.ok(!r2.isError, r2.content[0].text);
+    const hist = o.bodies[2].messages;
+    assert.ok(hist.some((m) => m.role === 'assistant' && m.tool_calls?.length === 2) && hist.filter((m) => m.role === 'tool').length === 2, 'the tool turns stay in the history');
+  } finally { s.close(); o.srv.close(); fs.rmSync(p.top, { recursive: true, force: true }); }
+});
+
+test('HTTP tools: "..", a junction out of the folder, key files and SKIP folders are refused; list_dir hides key files', async () => {
+  const p = toolProject();
+  const o = await fakeToolServer((b, n) => n === 1
+    ? { content: null, tool_calls: [call('a', 'read_file', { path: '../outside/secret.txt' }), call('b', 'read_file', { path: 'link/secret.txt' }), call('c', 'read_file', { path: '.env' }), call('d', 'list_dir', {}), call('e', 'grep', { pattern: 'OUTSIDE-SECRET|do-not-leak' }), call('f', 'read_file', { path: path.join(p.top, 'outside', 'secret.txt') }), call('g', 'nope', {})] }
+    : { content: 'done' });
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(httpToolCfg(o.base)) });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'qwen', question: 'q', include_session: false, folder: p.proj });
+    assert.ok(!r.isError, r.content[0].text);
+    const out = Object.fromEntries(o.bodies[1].messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m.content]));
+    assert.match(out.a, /^ERROR: .*outside the project folder/);
+    if (p.junction) assert.match(out.b, /^ERROR: .*(points outside|outside the project folder)/);
+    assert.match(out.c, /^ERROR: .*key or credential file/);
+    assert.ok(!out.d.includes('.env') && out.d.includes('src/'), out.d);
+    assert.match(out.e, /^0 matches/);
+    assert.match(out.f, /^ERROR: .*outside the project folder/);
+    assert.match(out.g, /^ERROR: unknown tool "nope"/);
+    const outputs = Object.values(out).join('\n');
+    assert.ok(!/OUTSIDE-SECRET|do-not-leak-123456/.test(outputs), 'no tool output carries what is outside or in .env');
+  } finally { s.close(); o.srv.close(); fs.rmSync(p.top, { recursive: true, force: true }); }
+});
+
+test('HTTP tools: the round limit and the cost cap force a final answer without tools', async () => {
+  const p = toolProject();
+  const greedy = (b) => (b.tool_choice === 'none' ? { content: `forced: ${b.messages.at(-1).content}` } : { content: null, tool_calls: [call(`x${b.messages.length}`, 'list_dir', {})], usage: { prompt_tokens: 1_000_000, completion_tokens: 0 } });
+  for (const [extra, re] of [[{ top: { http_tool_rounds: 2 } }, /stopped at 2 tool rounds/], [{ model: { price: [0.3, 1] } }, /stopped at \$0\.50 of cost/]]) {
+    const o = await fakeToolServer(greedy);
+    const s = server({ SECOND_OPINION_DATA_DIR: dataDir(httpToolCfg(o.base, extra)) });
+    try {
+      await s.start();
+      const r = await s.call('ask', { model: 'qwen', question: 'q', include_session: false, folder: p.proj });
+      assert.ok(!r.isError, r.content[0].text);
+      assert.match(r.content[0].text, re);
+      assert.match(r.content[0].text, /forced: Limit reached .*no more tool calls/);
+      assert.equal(o.bodies.at(-1).tool_choice, 'none');
+      assert.ok(o.bodies.length <= 3, `${o.bodies.length} requests`);
+    } finally { s.close(); o.srv.close(); }
+  }
+  fs.rmSync(p.top, { recursive: true, force: true });
+});
+
+test('HTTP tools: a model without tool support answers without them and the header says so; tools: false sends none', async () => {
+  const p = toolProject();
+  const o = await fakeToolServer((b) => (b.tools ? { status: 400, error: 'This model does not support tools' } : { content: 'plain answer' }));
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(httpToolCfg(o.base)) });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'qwen', question: 'q', include_session: false, folder: p.proj });
+    assert.ok(!r.isError, r.content[0].text);
+    assert.match(r.content[0].text, /no tools: this model answers only from what was sent/);
+    assert.match(r.content[0].text, /plain answer/);
+    assert.match(o.bodies[1].messages[0].content, /You have no tools/);
+  } finally { s.close(); o.srv.close(); }
+  const o2 = await fakeToolServer(() => ({ content: 'ok' }));
+  const s2 = server({ SECOND_OPINION_DATA_DIR: dataDir(httpToolCfg(o2.base, { model: { tools: false } })) });
+  try {
+    await s2.start();
+    const r = await s2.call('ask', { model: 'qwen', question: 'q', include_session: false, folder: p.proj, dry_run: true });
+    assert.match(r.content[0].text, /folder ignored \(this model has no tools\)/);
+  } finally { s2.close(); o2.srv.close(); fs.rmSync(p.top, { recursive: true, force: true }); }
+});

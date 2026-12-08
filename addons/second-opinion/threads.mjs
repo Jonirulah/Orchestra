@@ -165,7 +165,7 @@ export function historyText(history = [], scrub = (t) => t) {
 
 /** Chat messages to keep in an http thread: text only (images, base64, are replaced by a note). */
 export function textOnlyMessages(messages) {
-  return messages.map((m) => (typeof m.content === "string" ? m : {
+  return messages.map((m) => (!Array.isArray(m.content) ? m : {
     ...m,
     content: (Array.isArray(m.content) ? m.content : []).map((p) => (p?.type === "text" ? p.text : p?.type === "image_url" ? "[an image was attached here]" : "")).filter(Boolean).join("\n"),
   }));

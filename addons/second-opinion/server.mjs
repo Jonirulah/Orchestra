@@ -15,9 +15,13 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import v8 from "node:v8";
+// Linear-time regexes (flag "l") for the grep of the HTTP models, which runs in this process: a pattern such as (a+)+$
+// cannot hang the server. The search server of the agy models is also launched with it on the command line.
+v8.setFlagsFromString("--enable-experimental-regexp-engine");
 
 import TEMPLATE from "./models.default.json";
-import { liveFile, liveWriter, cleanLive, NO_LIVE, questionExcerpt, answerText, agyLive, claudeLive, lineSplitter, LIVE_KEY_RE } from "./live.mjs";
+import { liveFile, liveWriter, cleanLive, NO_LIVE, questionExcerpt, answerText, agyLive, claudeLive, lineSplitter, LIVE_KEY_RE, toolSummary } from "./live.mjs";
 import { threadsDir, readThread, createThread, recordTurns, cleanThreads, listThreads, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, age, THREAD_DAYS, turnUsage, sessionKey, findSessionThread, setSession, transcriptDelta, pickMode, roleText, CONTEXT_MODES, ROLES } from "./threads.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -507,15 +511,17 @@ function searchRegex(p, ignoreCase) {
   if (/\)[*+{?]/.test(p)) throw new Error("quantified groups are not supported here; search for a simpler pattern");
   return new RegExp(p, fl);
 }
-async function searchServer(folder) {
-  const bad = !folder || !path.isAbsolute(folder) ? "the folder must be an absolute path" : forbiddenFolder(folder);
-  if (bad) { log(`search server refused: ${bad}`); process.exit(2); }
+/**
+ * The read-only tools over a project folder: grep and glob (the search server of the agy models) and read_file and
+ * list_dir (the HTTP models, which get all four as function calls). ONE implementation, so the guards are the same for
+ * every provider: realpath inside the folder (no "..", links or junctions out), no SKIP folders, no key files (SECRET),
+ * no binaries or big files, capped output and a cap on calls. Each tool returns { text } or { error }.
+ */
+function projectTools(folder, { calls: maxCalls = SEARCH.calls } = {}) {
   const root = fs.realpathSync.native(folder);
   const inside = (p) => { const n = norm(p), r = norm(root); return n === r || n.startsWith(r + "/"); };
   let files = null, calls = 0;
   const list = () => (files ??= projectFiles(root));
-  const text = (t) => ({ content: [{ type: "text", text: t }] });
-  const fail = (t) => ({ isError: true, content: [{ type: "text", text: t }] });
   // Optional path (relative to the folder or absolute inside it) → prefix of the relative paths, or an error.
   const scope = (p) => {
     if (!p || p === ".") return { prefix: "" };
@@ -524,10 +530,97 @@ async function searchServer(folder) {
     let real = abs; try { real = fs.realpathSync.native(abs); } catch {}
     if (!inside(real)) return { error: `"${p}" points outside the project folder` };
     const rel = path.relative(root, abs).replace(/\\/g, "/");
-    return { prefix: rel, exact: rel };
+    return { prefix: rel, exact: rel, abs, real };
   };
   const pick = (sc, g) => list().filter((f) => (!sc.prefix || f === sc.exact || f.toLowerCase().startsWith(sc.prefix.toLowerCase() + "/")) && (!g || g.test(f)));
-  const counted = () => (++calls > SEARCH.calls ? `search limit reached (${SEARCH.calls} calls): answer with what you have.` : null);
+  const counted = () => (++calls > maxCalls ? `tool limit reached (${maxCalls} calls): answer with what you have.` : null);
+  const t = {
+    root,
+    get calls() { return calls; },
+    grep(a = {}) {
+      const over = counted(); if (over) return { error: over };
+      if (!a.pattern || String(a.pattern).length > SEARCH.patternChars) return { error: `pattern empty or longer than ${SEARCH.patternChars} characters` };
+      let re; try { re = searchRegex(a.literal ? reEscape(String(a.pattern)) : String(a.pattern), a.ignore_case); } catch (e) { return { error: `invalid regular expression: ${e.message}` }; }
+      const sc = scope(a.path); if (sc.error) return { error: sc.error };
+      let g = null; try { g = a.glob ? globRe(String(a.glob)) : null; } catch { return { error: "invalid glob" }; }
+      const max = Math.min(SEARCH.hits, Math.max(1, Math.trunc(a.max_results || SEARCH.hits)));
+      const t0 = Date.now(), out = [];
+      let hits = 0, scanned = 0, chars = 0, cut = "";
+      for (const f of pick(sc, g)) {
+        if (Date.now() - t0 > SEARCH.ms) { cut = `stopped after ${SEARCH.ms / 1000} s (narrow it with path or glob)`; break; }
+        if (BINARY.test(f)) continue;
+        const abs = path.join(root, f);
+        let real, st; try { real = fs.realpathSync.native(abs); st = fs.statSync(real); } catch { continue; }
+        if (!inside(real) || !st.isFile() || st.size > SEARCH.fileBytes) continue;
+        let body; try { body = fs.readFileSync(real, "utf8"); } catch { continue; }
+        if (body.includes("\u0000")) continue;
+        scanned++;
+        const lines = body.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          if (!re.test(lines[i])) continue;
+          hits++;
+          if (out.length >= max || chars > SEARCH.outChars) continue;
+          const l = `${f}:${i + 1}: ${lines[i].trim().slice(0, SEARCH.lineChars)}`;
+          out.push(l); chars += l.length + 1;
+        }
+      }
+      const more = hits > out.length ? `\n…[${hits - out.length} more matches not shown: narrow it with path or glob]` : "";
+      return { text: `${hits} matches in ${scanned} files searched${cut ? ` · ${cut}` : ""}\n${out.join("\n")}${more}`.trim() };
+    },
+    glob(a = {}) {
+      const over = counted(); if (over) return { error: over };
+      if (!a.pattern || String(a.pattern).length > SEARCH.patternChars) return { error: `pattern empty or longer than ${SEARCH.patternChars} characters` };
+      const sc = scope(a.path); if (sc.error) return { error: sc.error };
+      let g; try { g = globRe(String(a.pattern)); } catch { return { error: "invalid glob" }; }
+      const found = pick(sc, g);
+      return { text: `${found.length} files\n${found.slice(0, 500).join("\n")}${found.length > 500 ? `\n…[${found.length - 500} more]` : ""}` };
+    },
+    // Lines start_line..end_line (1-based) of a text file of the folder, numbered; at most READ.lines lines / READ.chars.
+    read_file(a = {}) {
+      const over = counted(); if (over) return { error: over };
+      if (!a.path) return { error: "path is required" };
+      const sc = scope(String(a.path)); if (sc.error) return { error: sc.error };
+      if (!sc.prefix) return { error: "that is the folder itself: pass a file (list_dir lists a folder)" };
+      if (SECRET.test(sc.prefix)) return { error: `"${a.path}" looks like a key or credential file: not opened` };
+      if (sc.prefix.split("/").some((p) => SKIP.has(p))) return { error: `"${a.path}" is inside a folder that is not shared (${[...SKIP].filter((s) => sc.prefix.split("/").includes(s)).join(", ")})` };
+      let st; try { st = fs.statSync(sc.real); } catch { return { error: `"${a.path}" does not exist` }; }
+      if (st.isDirectory()) return { error: `"${a.path}" is a folder: use list_dir` };
+      if (BINARY.test(sc.prefix) || st.size > SEARCH.fileBytes * 4) return { error: `"${a.path}" is a binary or a file over ${SEARCH.fileBytes * 4 / (1 << 20)} MB: not opened` };
+      let body; try { body = fs.readFileSync(sc.real, "utf8"); } catch (e) { return { error: `could not read "${a.path}": ${e.code || e.message}` }; }
+      if (body.includes("\u0000")) return { error: `"${a.path}" is binary: not opened` };
+      const lines = body.split(/\r?\n/);
+      const from = Math.max(1, Math.trunc(a.start_line || 1));
+      const to = Math.min(lines.length, Math.trunc(a.end_line || from + READ.lines - 1), from + READ.lines - 1);
+      let out = "", n = from;
+      for (; n <= to; n++) { const l = `${n}: ${lines[n - 1]}\n`; if (out.length + l.length > READ.chars) break; out += l; }
+      const rest = n <= lines.length ? `…[lines ${n}-${lines.length} not shown: ask for them with start_line]` : "";
+      return { text: `${sc.prefix} (${lines.length} lines)\n${out}${rest}`.trim() };
+    },
+    // Files and subfolders right under a folder (the same files as grep and glob: no ignored or key files).
+    list_dir(a = {}) {
+      const over = counted(); if (over) return { error: over };
+      const sc = scope(a.path ? String(a.path) : ""); if (sc.error) return { error: sc.error };
+      const base = sc.prefix ? sc.prefix + "/" : "";
+      const dirs = new Set(), here = [];
+      for (const f of list()) {
+        if (base && !f.toLowerCase().startsWith(base.toLowerCase())) continue;
+        const rest = f.slice(base.length), i = rest.indexOf("/");
+        if (i < 0) here.push(rest); else dirs.add(rest.slice(0, i) + "/");
+      }
+      if (!here.length && !dirs.size) return { error: `"${a.path || "."}" has no shared files (missing, empty, ignored or not a folder)` };
+      const all = [...[...dirs].sort(), ...here.sort()];
+      return { text: `${sc.prefix || "."}/: ${all.length} entries\n${all.slice(0, 1000).join("\n")}${all.length > 1000 ? `\n…[${all.length - 1000} more]` : ""}` };
+    },
+  };
+  return t;
+}
+const READ = { lines: 2000, chars: 60_000 };
+async function searchServer(folder) {
+  const bad = !folder || !path.isAbsolute(folder) ? "the folder must be an absolute path" : forbiddenFolder(folder);
+  if (bad) { log(`search server refused: ${bad}`); process.exit(2); }
+  const tools = projectTools(folder);
+  const root = tools.root;
+  const res = (r) => (r.error ? { isError: true, content: [{ type: "text", text: r.error }] } : { content: [{ type: "text", text: r.text }] });
   const srv = new McpServer({ name: "project-search", version: "1.0.0" });
   srv.registerTool("grep", {
     description: `Searches the CONTENTS of the text files of the project folder ${root} (git-tracked and untracked files, without ignored ones, binaries, files over 1 MB or key files). Returns "path:line: text" (paths relative to the folder), at most ${SEARCH.hits} matches. Use it to find where a symbol is defined or used.`,
@@ -538,49 +631,14 @@ async function searchServer(folder) {
       path: z.string().optional().describe("Only inside this subfolder or file (relative to the project folder)"),
       glob: z.string().optional().describe('Only files whose path matches this glob, e.g. "*.rs" or "src/**/*.ts"'),
     },
-  }, async (a) => {
-    const over = counted(); if (over) return fail(over);
-    if (!a.pattern || a.pattern.length > SEARCH.patternChars) return fail(`pattern empty or longer than ${SEARCH.patternChars} characters`);
-    let re; try { re = searchRegex(a.literal ? reEscape(a.pattern) : a.pattern, a.ignore_case); } catch (e) { return fail(`invalid regular expression: ${e.message}`); }
-    const sc = scope(a.path); if (sc.error) return fail(sc.error);
-    let g = null; try { g = a.glob ? globRe(a.glob) : null; } catch { return fail("invalid glob"); }
-    const t0 = Date.now(), out = [];
-    let hits = 0, scanned = 0, chars = 0, cut = "";
-    for (const f of pick(sc, g)) {
-      if (Date.now() - t0 > SEARCH.ms) { cut = `stopped after ${SEARCH.ms / 1000} s (narrow it with path or glob)`; break; }
-      if (BINARY.test(f)) continue;
-      const abs = path.join(root, f);
-      let real, st; try { real = fs.realpathSync.native(abs); st = fs.statSync(real); } catch { continue; }
-      if (!inside(real) || !st.isFile() || st.size > SEARCH.fileBytes) continue;
-      let body; try { body = fs.readFileSync(real, "utf8"); } catch { continue; }
-      if (body.includes("\u0000")) continue;
-      scanned++;
-      const lines = body.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        if (!re.test(lines[i])) continue;
-        hits++;
-        if (out.length >= SEARCH.hits || chars > SEARCH.outChars) continue;
-        const l = `${f}:${i + 1}: ${lines[i].trim().slice(0, SEARCH.lineChars)}`;
-        out.push(l); chars += l.length + 1;
-      }
-    }
-    const more = hits > out.length ? `\n…[${hits - out.length} more matches not shown: narrow it with path or glob]` : "";
-    return text(`${hits} matches in ${scanned} files searched${cut ? ` · ${cut}` : ""}\n${out.join("\n")}${more}`.trim());
-  });
+  }, async (a) => res(tools.grep(a)));
   srv.registerTool("glob", {
     description: `Lists the files of the project folder ${root} whose relative path matches a glob ("**/*.rs", "src/**/config*", "*test*"), at most 500. Same files as grep (no ignored or key files).`,
     inputSchema: {
       pattern: z.string().describe('Glob over paths relative to the folder; without "/" it matches the file name'),
       path: z.string().optional().describe("Only inside this subfolder (relative to the project folder)"),
     },
-  }, async (a) => {
-    const over = counted(); if (over) return fail(over);
-    if (!a.pattern || a.pattern.length > SEARCH.patternChars) return fail(`pattern empty or longer than ${SEARCH.patternChars} characters`);
-    const sc = scope(a.path); if (sc.error) return fail(sc.error);
-    let g; try { g = globRe(a.pattern); } catch { return fail("invalid glob"); }
-    const found = pick(sc, g);
-    return text(`${found.length} files\n${found.slice(0, 500).join("\n")}${found.length > 500 ? `\n…[${found.length - 500} more]` : ""}`);
-  });
+  }, async (a) => res(tools.glob(a)));
   process.stdin.on("end", () => process.exit(0)); // agy closes the pipe: do not stay behind as an orphan
   process.stdin.on("close", () => process.exit(0));
   await srv.connect(new StdioServerTransport());
@@ -651,29 +709,37 @@ async function callHttp(cfg, mod, prov, user, effort, images = [], o = {}) {
     return { ...r, imagesNote: `images not sent: the model does not take them (${e.message.slice(0, 120)})` };
   }
 }
-// These APIs keep no conversation: a follow-up sends the whole history again (text only; images are not kept).
-async function callHttp1(cfg, mod, prov, user, effort, images, { prior = null, signal = null } = {}) {
-  if (signal?.aborted) throw cancelledError();
-  if (!prov.base) throw new Error(`provider "${mod.provider}" has no base URL (set it in Orchestra → Settings → Addons)`);
-  const k = prov.key ? keys()[prov.key] || process.env[prov.key] : null;
-  if (prov.key && !k) throw new Error(`missing key ${prov.key} (in keys.local.json or an environment variable)`);
-  const imgNote = images.length ? `${IMG_DATA}\n${IMG_ATTACHED}` : "";
-  const text = prior && imgNote ? `${imgNote}\n\n${user}` : user;
-  const content = images.length
-    ? [{ type: "text", text }, ...images.map((im) => ({ type: "image_url", image_url: { url: `data:${im.mime};base64,${im.buf.toString("base64")}` } }))]
-    : text;
-  const system = SYSTEM + "\n" + NO_FOLDER + (imgNote ? "\n" + imgNote : "");
-  const messages = [...(prior?.messages || [{ role: "system", content: system }]), { role: "user", content }];
-  const body = {
-    model: mod.id,
-    messages,
-    max_tokens: cfg.max_output_tokens || 32000,
-    ...(prov.extra || {}),
-  };
-  const eff = effort && ["xhigh", "max"].includes(effort) ? "high" : effort;
-  if (eff && prov.reasoning === "openrouter") body.reasoning = { effort: eff };
-  if (eff && prov.reasoning === "openai") body.reasoning_effort = eff;
-  const timeout = AbortSignal.timeout((cfg.timeout_s || 600) * 1000);
+// ---------- HTTP models with tools (OpenAI-style function calling) ----------
+// With a folder, an HTTP model gets the same read-only tools as the others (projectTools: read_file, list_dir, grep,
+// glob) and runs them in a loop until it answers without tool calls. Limits, all configurable in models.json:
+// http_tool_rounds (20), http_tool_bytes (400 000 bytes of tool output per consult), the consult timeout (timeout_s)
+// and, for models with a price, http_cost_cap ($0.50 per consult). When one is reached, the model is told so and must
+// answer with what it has (tool_choice "none"). A model or endpoint that does not take tools (an HTTP 4xx about
+// tools/functions, or "tools": false on the model) answers without them, and the header says so.
+const HTTP_TOOLS = [
+  { name: "read_file", description: "Reads a text file of the project folder, with line numbers. Long files come in parts: ask for the rest with start_line.", parameters: { type: "object", properties: { path: { type: "string", description: "Path relative to the project folder (or absolute inside it)" }, start_line: { type: "integer", description: "First line, 1-based (default 1)" }, end_line: { type: "integer", description: "Last line (default: 2000 lines from start_line)" } }, required: ["path"] } },
+  { name: "list_dir", description: "Lists the files and subfolders right under a folder of the project (no ignored or key files).", parameters: { type: "object", properties: { path: { type: "string", description: "Folder relative to the project folder (default: the folder itself)" } } } },
+  { name: "grep", description: `Searches the contents of the project's text files with a JavaScript regular expression, line by line. Returns "path:line: text", at most ${SEARCH.hits} matches.`, parameters: { type: "object", properties: { pattern: { type: "string", description: "Regular expression (or plain text with literal: true)" }, literal: { type: "boolean" }, ignore_case: { type: "boolean" }, path: { type: "string", description: "Only inside this subfolder or file" }, glob: { type: "string", description: 'Only files whose path matches, e.g. "*.rs" or "src/**/*.ts"' }, max_results: { type: "integer" } }, required: ["pattern"] } },
+  { name: "glob", description: 'Lists the project files whose relative path matches a glob ("**/*.rs", "src/**/config*"), at most 500.', parameters: { type: "object", properties: { pattern: { type: "string" }, path: { type: "string", description: "Only inside this subfolder" } }, required: ["pattern"] } },
+].map((f) => ({ type: "function", function: f }));
+const HTTP_FOLDER_TOOLS = "with the tools read_file, list_dir, grep and glob (paths relative to the folder; several calls in one turn are fine)";
+const BLOCKED_HTTP = "- The tools only read inside that folder: nothing can be written, run or fetched from the network.\n";
+const NO_TOOLS_HTTP = /tool|function/i;
+const httpToolsOn = (mod) => mod.tools !== false;
+
+// Old tool outputs are trimmed (oldest first) when the history would not fit the model's context; the calls stay.
+function trimToolOutputs(messages, maxChars) {
+  let total = messages.reduce((t, m) => t + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content || "").length) + JSON.stringify(m.tool_calls || "").length, 0);
+  for (const m of messages) {
+    if (total <= maxChars) break;
+    if (m.role !== "tool" || typeof m.content !== "string" || m.content.length < 200) continue;
+    total -= m.content.length - 60;
+    m.content = "[tool output trimmed to fit the context: read it again if you need it]";
+  }
+  return messages;
+}
+
+async function postChat(prov, k, body, signal, timeout) {
   const r = await fetch(prov.base + "/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json", ...(k ? { authorization: "Bearer " + k } : {}), "X-Title": "second-opinion" },
@@ -683,13 +749,82 @@ async function callHttp1(cfg, mod, prov, user, effort, images, { prior = null, s
   const txt = await r.text().catch((e) => { throw signal?.aborted ? cancelledError() : e; });
   let j; try { j = JSON.parse(txt); } catch { throw new Error(`HTTP ${r.status}: ${txt.slice(0, 300)}`); }
   if (!r.ok || j.error) throw new Error(`HTTP ${r.status}: ${j.error?.message || txt.slice(0, 300)}`);
-  const u = j.usage || {};
-  let cost = typeof u.cost === "number" ? u.cost : null;
-  // prompt_tokens includes the cached part (OpenAI / OpenRouter): it is billed at price[2] (cache read) when given.
-  const cachedIn = u.prompt_tokens_details?.cached_tokens || 0;
-  if (cost == null && mod.price) cost = (((u.prompt_tokens || 0) - cachedIn) * mod.price[0] + cachedIn * (mod.price[2] ?? mod.price[0]) + (u.completion_tokens || 0) * mod.price[1]) / 1e6;
+  return j;
+}
+
+// These APIs keep no conversation: a follow-up sends the whole history again (text only; images are not kept), tool
+// calls and their results included, always in the same order so that the provider's prompt cache can serve it.
+async function callHttp1(cfg, mod, prov, user, effort, images, { prior = null, signal = null, folder = null, live = NO_LIVE } = {}) {
+  if (signal?.aborted) throw cancelledError();
+  if (!prov.base) throw new Error(`provider "${mod.provider}" has no base URL (set it in Orchestra → Settings → Addons)`);
+  const k = prov.key ? keys()[prov.key] || process.env[prov.key] : null;
+  if (prov.key && !k) throw new Error(`missing key ${prov.key} (in keys.local.json or an environment variable)`);
+  const tools = folder && httpToolsOn(mod) ? projectTools(folder, { calls: 10_000 }) : null;
+  const imgNote = images.length ? `${IMG_DATA}\n${IMG_ATTACHED}` : "";
+  const text = prior && imgNote ? `${imgNote}\n\n${user}` : user;
+  const content = images.length
+    ? [{ type: "text", text }, ...images.map((im) => ({ type: "image_url", image_url: { url: `data:${im.mime};base64,${im.buf.toString("base64")}` } }))]
+    : text;
+  const system = SYSTEM + "\n" + (tools ? withFolder(tools.root, { tools: HTTP_FOLDER_TOOLS, search: "", blocked: BLOCKED_HTTP }) : NO_FOLDER) + (imgNote ? "\n" + imgNote : "");
+  const cap = (mod.max_kchars || cfg.max_kchars || 320) * 1000 * 1.5;
+  const messages = [...trimToolOutputs(structuredClone(prior?.messages || [{ role: "system", content: system }]), cap), { role: "user", content }];
+  const base = { model: mod.id, max_tokens: cfg.max_output_tokens || 32000, ...(prov.extra || {}) };
+  const eff = effort && ["xhigh", "max"].includes(effort) ? "high" : effort;
+  if (eff && prov.reasoning === "openrouter") base.reasoning = { effort: eff };
+  if (eff && prov.reasoning === "openai") base.reasoning_effort = eff;
+  const timeout = AbortSignal.timeout((cfg.timeout_s || 600) * 1000);
+  const lim = { rounds: cfg.http_tool_rounds ?? 20, bytes: cfg.http_tool_bytes ?? 400_000, cost: cfg.http_cost_cap ?? 0.5 };
+  const tot = { input: 0, cached: 0, output: 0, cost: 0, costKnown: true };
+  let rounds = 0, outBytes = 0, reads = 0, searches = 0, noTools = mod.tools === false && folder ? "no tools (set off for this model): answered only from what was sent" : null;
+  let useTools = !!tools, stop = null, j;
+  for (;;) {
+    const body = { ...base, messages, ...(useTools ? { tools: HTTP_TOOLS, ...(stop ? { tool_choice: "none" } : {}) } : {}) };
+    try { j = await postChat(prov, k, body, signal, timeout); }
+    catch (e) {
+      if (e.cancelled || !useTools || rounds || !/^HTTP 4\d\d/.test(e.message) || !NO_TOOLS_HTTP.test(e.message)) throw e;
+      useTools = false; // the endpoint or model does not take tools: once more without them
+      noTools = `no tools: this model answers only from what was sent (${e.message.slice(0, 120)})`;
+      messages[0] = { role: "system", content: SYSTEM + "\n" + NO_FOLDER + (imgNote ? "\n" + imgNote : "") };
+      continue;
+    }
+    const u = j.usage || {};
+    const cachedIn = u.prompt_tokens_details?.cached_tokens || 0;
+    let cost = typeof u.cost === "number" ? u.cost : null;
+    // prompt_tokens includes the cached part (OpenAI / OpenRouter): it is billed at price[2] (cache read) when given.
+    if (cost == null && mod.price) cost = (((u.prompt_tokens || 0) - cachedIn) * mod.price[0] + cachedIn * (mod.price[2] ?? mod.price[0]) + (u.completion_tokens || 0) * mod.price[1]) / 1e6;
+    tot.input += (u.prompt_tokens || 0) - cachedIn; tot.cached += cachedIn; tot.output += u.completion_tokens || 0;
+    if (cost == null) tot.costKnown = false; else tot.cost += cost;
+    const msg = j.choices?.[0]?.message || {};
+    const calls = useTools && !stop && Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+    if (!calls.length) break;
+    rounds++;
+    messages.push({ role: "assistant", content: msg.content || null, tool_calls: calls });
+    for (const c of calls) { // in order; they are synchronous reads, so "in parallel" only means: all answered in one round
+      let args = {}; try { args = JSON.parse(c.function?.arguments || "{}"); } catch {}
+      const name = c.function?.name;
+      const fn = ["read_file", "list_dir", "grep", "glob"].includes(name) ? tools[name] : null;
+      live.ev("step", { kind: "tool", text: toolSummary(name === "grep" || name === "glob" ? "call_mcp_tool" : name, name === "grep" || name === "glob" ? { ToolName: name, Arguments: args } : args, tools.root) });
+      const r = fn ? fn(args) : { error: `unknown tool "${name}": use read_file, list_dir, grep or glob` };
+      if (!r.error) { if (name === "read_file") reads++; else if (name === "grep" || name === "glob") searches++; }
+      let out = r.error ? `ERROR: ${r.error}` : scrub(r.text);
+      if (outBytes + bytes(out) > lim.bytes) out = `ERROR: tool output limit of this consult reached (${n2kb(lim.bytes)} KB): answer with what you have.`;
+      outBytes += bytes(out);
+      messages.push({ role: "tool", tool_call_id: c.id, content: out });
+    }
+    if (signal?.aborted) throw cancelledError();
+    stop = rounds >= lim.rounds ? `${lim.rounds} tool rounds`
+      : outBytes >= lim.bytes ? `${n2kb(lim.bytes)} KB of tool output`
+      : mod.price && tot.costKnown && tot.cost >= lim.cost ? `$${lim.cost.toFixed(2)} of cost`
+      : null;
+    if (stop) {
+      live.ev("step", { kind: "resume", text: `limit reached (${stop}): answering with what it has` });
+      messages.push({ role: "user", content: `Limit reached (${stop}): no more tool calls. Answer now with what you have read, and say what you could not check.` });
+    }
+  }
   const answer = j.choices?.[0]?.message?.content || "(empty answer)";
-  return { text: answer, input: u.prompt_tokens == null ? undefined : u.prompt_tokens - cachedIn, cached: cachedIn, output: u.completion_tokens, cost, state: { messages: textOnlyMessages([...messages, { role: "assistant", content: answer }]) } };
+  messages.push({ role: "assistant", content: answer });
+  const toolsNote = noTools || (tools ? `${rounds} tool round${rounds === 1 ? "" : "s"} · read ${reads} files · ${searches} searches${stop ? ` · stopped at ${stop}` : ""}` : null);
+  return { text: answer, input: tot.input, cached: tot.cached, output: tot.output, cost: tot.costKnown ? tot.cost : null, toolsNote, rounds, reads, searches, state: { messages: textOnlyMessages(messages) } };
 }
 
 // ---------- cancelling ----------
@@ -1155,7 +1290,7 @@ async function askOne(name, user, o = {}) {
     if (type === "agy") r = await run((env) => callAgy(cfg, mod, prov, user, effort, folder, env, images, live, x));
     else if (type === "codex") r = await run((env) => callCodex(cfg, mod, prov, user, effort, folder, env, images, live, x));
     else if (type === "claude") r = await run((env) => callClaude(cfg, mod, prov, user, effort, folder, env, images, live, x));
-    else r = await callHttp(cfg, mod, prov, user, effort || mod.effort, images, x);
+    else r = await callHttp(cfg, mod, prov, user, effort || mod.effort, images, { ...x, folder, live });
     account = r.account;
     imagesNote ||= r.imagesNote || null;
   } catch (e) { error = e.message; account = e.account; wasCancelled = !!e.cancelled || !!signal?.aborted; }
@@ -1165,7 +1300,7 @@ async function askOne(name, user, o = {}) {
   live.ev("end", { ms: Date.now() - t0, ok: !error, account: account ? String(account) : "", input_tokens: r?.input ?? null, cached_tokens: r?.cached || null, output_tokens: r?.output ?? null, note: r?.note || "" });
   try {
     fs.mkdirSync(DATA, { recursive: true });
-    fs.appendFileSync(path.join(DATA, "second-opinion.log.jsonl"), JSON.stringify({ t: new Date().toISOString(), model: name, id: mod.id, account, skipped: r?.skipped?.length ? r.skipped : undefined, host: HOST || undefined, sec, thread: thread || undefined, turn: turn || undefined, folder: folder || undefined, folder_note: folderNote || undefined, note: r?.note, chars: user.length, images: images.length || undefined, images_note: imagesNote || undefined, input_tokens: r?.input, cached_tokens: r?.cached || undefined, output_tokens: r?.output, cost: r?.cost, cancelled: wasCancelled || undefined, error }) + "\n");
+    fs.appendFileSync(path.join(DATA, "second-opinion.log.jsonl"), JSON.stringify({ t: new Date().toISOString(), model: name, id: mod.id, account, skipped: r?.skipped?.length ? r.skipped : undefined, host: HOST || undefined, sec, thread: thread || undefined, turn: turn || undefined, folder: folder || undefined, folder_note: folderNote || undefined, note: r?.note, chars: user.length, images: images.length || undefined, images_note: imagesNote || undefined, input_tokens: r?.input, cached_tokens: r?.cached || undefined, output_tokens: r?.output, cost: r?.cost, tool_rounds: r?.rounds || undefined, reads: r?.reads || undefined, searches: r?.searches || undefined, cancelled: wasCancelled || undefined, error }) + "\n");
   } catch {}
   if (error) throw Object.assign(new Error(error), { cancelled: wasCancelled });
   const fmt = (n) => (n == null ? "?" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
@@ -1174,7 +1309,7 @@ async function askOne(name, user, o = {}) {
   const img = imagesNote ? ` · ${imagesNote}` : images.length && type !== "agy" && type !== "claude" ? ` · ${images.length} image${images.length === 1 ? "" : "s"} attached` : "";
   let state = r.state || null;
   if (type === "claude" || type === "codex") state = { history: [...(prior?.state?.history || []), { q: scrub(String(question || "")), a: r.text }] };
-  return { header: `## ${name} (${mod.id}) — ${sec.toFixed(1)} s · ${fmt(r.input)}${r.cached ? ` (+${fmt(r.cached)} cached)` : ""}→${fmt(r.output)} tokens · ${cost}${via}${img}${folderNote ? ` · ${folderNote}` : ""}`, text: r.text, state, provider: type, account: type === "agy" ? (account ?? "default") : null };
+  return { header: `## ${name} (${mod.id}) — ${sec.toFixed(1)} s · ${fmt(r.input)}${r.cached ? ` (+${fmt(r.cached)} cached)` : ""}→${fmt(r.output)} tokens · ${cost}${r.toolsNote ? ` · ${r.toolsNote}` : ""}${via}${img}${folderNote ? ` · ${folderNote}` : ""}`, text: r.text, state, provider: type, account: type === "agy" ? (account ?? "default") : null };
 }
 
 // Session of the calling agent: Claude (sessions/<ppid>.json), Codex (rollout in the account's CODEX_HOME).
@@ -1211,8 +1346,8 @@ function tailBytes(text, max) {
 
 function prepareInput({ question, files, include_session, session_id, max_kchars, folder: folderParam, images: imagePaths, session_images }, modelName, { blind = false, role = null } = {}) {
   const cfg = loadConfig();
-  const type = cfg.providers[cfg.models[modelName]?.provider]?.type;
-  const canRead = type === "agy" || type === "codex" || type === "claude"; // the ones that can read the folder on their own
+  const type = cfg.providers[cfg.models[modelName]?.provider]?.type || "http";
+  const canRead = canReadFolder(type, cfg.models[modelName]);
   const noHost = hostWithoutSession();
   // blind: no transcript (nor the agent's plan); the session's folder still counts for the code and the git diff.
   const sessionCwd = include_session === false && !blind ? null : hostSession(session_id)?.cwd;
@@ -1341,15 +1476,19 @@ function newThread(prefix, a, done, folder, signal) {
 // that the CLI would start): something may have been planted since the last one. The member keeps the folder it had
 // unless `folder` changes it; a NEW folder is explained in the message (agy: it cannot learn it from a new system
 // text; claude/codex get the folder text in their system prompt on every call). HTTP models never read folders.
-function followUpFolder(type, member, param) {
+// Every provider can read the folder on its own: agy, codex and claude with their CLI's tools, HTTP models with the
+// function-calling tools of projectTools (unless "tools": false on the model).
+const canReadFolder = (type, mod) => type === "agy" || type === "codex" || type === "claude" || (type === "http" && !!mod && httpToolsOn(mod));
+function followUpFolder(type, member, param, mod) {
   const before = member.folder || null;
-  if (type !== "agy" && type !== "codex" && type !== "claude") return { folder: null, info: param ? "folder ignored (this model has no tools)" : "" };
+  if (!canReadFolder(type, mod)) return { folder: null, info: param ? "folder ignored (this model has no tools)" : "" };
   let rf = param !== undefined ? resolveFolder(param, null) : before ? resolveFolder(before, null) : { folder: null, info: "" };
   let folderNote = null;
   const runs = rf.folder ? folderRunsCode(rf.folder, type) : [];
   if (runs.length) { folderNote = folderNotShared(rf.folder, runs); rf = { folder: null, info: "" }; }
   const isNew = !!rf.folder && (!before || norm(rf.folder) !== norm(before));
-  const newFolder = isNew && type === "agy" ? `${withFolder(rf.folder, { search: searchAgy(`${searchPluginName()}_search`) })}\n<folder_tree path="${rf.folder}">\n${folderTree(rf.folder)}\n</folder_tree>` : null;
+  const how = type === "agy" ? { search: searchAgy(`${searchPluginName()}_search`) } : { tools: HTTP_FOLDER_TOOLS, search: "", blocked: BLOCKED_HTTP };
+  const newFolder = isNew && (type === "agy" || type === "http") ? `${withFolder(rf.folder, how)}\n<folder_tree path="${rf.folder}">\n${folderTree(rf.folder)}\n</folder_tree>` : null;
   return { folder: rf.folder, info: rf.info, folderNote, newFolder, noFolder: !rf.folder && !!before };
 }
 
@@ -1366,7 +1505,7 @@ async function followUp(id, names, a, signal) {
   const files = a.files?.length ? readFiles(a.files) : "";
   const cross = !!a.cross && Object.keys(h.members).length > 1;
   const plan = Object.fromEntries(list.map((n) => {
-    const f = followUpFolder(typeOf(n), h.members[n], a.folder);
+    const f = followUpFolder(typeOf(n), h.members[n], a.folder, cfg.models[n]);
     const user = followUpMessage({ question: a.question, cross }, h, n, { newFolder: f.newFolder, noFolder: f.noFolder, files, images: images.length ? imageList(images) : "", scrub, sessionDelta: a.sessionDelta, role: roleText(roleOf(a, n)) });
     return [n, { ...f, user, turn: (h.members[n].turns || 1) + 1 }];
   }));
