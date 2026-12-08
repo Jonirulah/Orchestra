@@ -465,7 +465,8 @@ export function parseBackup(input: string): ParseBackupResult {
 
 // ---------- import: apply (pure; the store writes the result) ----------
 
-const hostKey = (h: Pick<Host, 'host' | 'user' | 'port'>): string => `${(h.user ?? '').toLowerCase()}@${h.host.toLowerCase()}:${h.port ?? 22}`;
+/** Identity of a host destination (`user@host:port`, lower case): what Merge dedupes by and what a saved secret is bound to. */
+export const hostKey = (h: Pick<Host, 'host' | 'user' | 'port'>): string => `${(h.user ?? '').toLowerCase()}@${h.host.toLowerCase()}:${h.port ?? 22}`;
 const themeSig = (d: ThemeDef): string => JSON.stringify([d.name, d.background, d.foreground, d.cursor, d.selection, d.ansi]);
 
 function emptyReport(mode: BackupReport['mode']): BackupReport {
@@ -495,8 +496,12 @@ function remapPane(p: Pick<Pane, 'ref' | 'kind' | 'spec'>, hostMap: Map<string, 
   }
 }
 
+/** What `mergeBackup` / `replaceFromBackup` return. `hostMap`: file host id -> the id it has now (added, renamed or the existing
+ * duplicate), for the hosts section only; the encrypted backup uses it to put each saved secret on the right host. */
+export interface BackupResult { state: BackupState; report: BackupReport; hostMap: Record<string, string> }
+
 /** Merge: adds what isn't there (dedupe by id, then by destination/folder), with new ids on collisions. Doesn't mutate `current` or `backup`. */
-export function mergeBackup(current: BackupState, backup: BackupSections, picks: BackupPicks): { state: BackupState; report: BackupReport } {
+export function mergeBackup(current: BackupState, backup: BackupSections, picks: BackupPicks): BackupResult {
   const state = clone(current);
   const src = clone(backup);
   const report = emptyReport('merge');
@@ -590,11 +595,11 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
   } else if (!hasTheme(state.settings.theme, state.customThemes)) {
     state.settings = { ...state.settings, theme: DEFAULT_THEME };
   }
-  return { state, report };
+  return { state, report, hostMap: Object.fromEntries(hostMap) };
 }
 
 /** Replaces the checked sections with the file's (the rest stays the same). Doesn't mutate `current` or `backup`. */
-export function replaceFromBackup(current: BackupState, backup: BackupSections, picks: BackupPicks): { state: BackupState; report: BackupReport } {
+export function replaceFromBackup(current: BackupState, backup: BackupSections, picks: BackupPicks): BackupResult {
   const state = clone(current);
   const src = clone(backup);
   const report = emptyReport('replace');
@@ -638,7 +643,8 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
   } else if (!hasTheme(state.settings.theme, state.customThemes)) {
     state.settings = { ...state.settings, theme: DEFAULT_THEME };
   }
-  return { state, report };
+  const hostMap: Record<string, string> = picks.hosts ? Object.fromEntries(state.hosts.map((h) => [h.id, h.id])) : {};
+  return { state, report, hostMap };
 }
 
 /** Is there anything to apply with these checkboxes? (the button is disabled otherwise). */

@@ -1,6 +1,7 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { UsageResult } from './usageQuery.ts';
+import type { SecretItem, SecretName } from './encbackup.ts';
 import type { SiInfo } from './simode.ts';
 import { demoHistory, type HistPoint } from './history.ts';
 import type { InstalledFont } from './fontlist.ts';
@@ -238,6 +239,30 @@ export async function secretDelete(key: string): Promise<void> {
 export async function secretCopy(from: string, to: string): Promise<void> {
   if (!inTauri) { demoSecrets.add(to); return; }
   await invoke('secret_copy', { from, to });
+}
+// ---------- encrypted backup (encbackup.rs): the passphrase goes to Rust, secret values never come back ----------
+
+export interface EncExported { path: string; secrets: string[] }
+export interface EncDecrypted { token: string; backup: string; secrets: SecretName[] }
+export interface EncApplyReport { written: string[]; kept: string[]; mismatched: string[]; failed: string[] }
+
+/** Encrypts the backup plus its vault secrets and saves it where the user picks (native dialog). null = cancelled. */
+export async function backupEncrypt(json: string, passphrase: string, fileName: string): Promise<EncExported | null> {
+  if (!inTauri) throw new Error('encbackup:desktop-only');
+  return invoke<EncExported | null>('backup_encrypt', { json, passphrase, fileName });
+}
+/** Decrypts: the non-secret backup JSON and the NAMES of the secrets (the values stay in Rust until applied). */
+export async function backupDecrypt(armored: string, passphrase: string): Promise<EncDecrypted> {
+  if (!inTauri) throw new Error('encbackup:desktop-only');
+  return invoke<EncDecrypted>('backup_decrypt', { armored, passphrase });
+}
+export async function backupApplySecrets(token: string, items: SecretItem[]): Promise<EncApplyReport> {
+  if (!inTauri) throw new Error('encbackup:desktop-only');
+  return invoke<EncApplyReport>('backup_apply_secrets', { token, items });
+}
+export async function backupDiscardSecrets(): Promise<void> {
+  if (!inTauri) return;
+  await invoke('backup_discard_secrets');
 }
 export async function sshKeysList(): Promise<SshKeyInfo[]> {
   if (!inTauri) return demoKeys.map((k) => ({ ...k }));
