@@ -1363,20 +1363,34 @@ class AppState {
   /** Switches a Claude pane's subscription: relaunches `claude --resume <id>` with the other account if it has the session; otherwise, a new Claude. */
   async switchAccount(paneId: string, accountId: string): Promise<void> {
     const acc = this.accountById(accountId);
-    const pane = this.active.panes.find((p) => p.id === paneId);
+    const pane = this.paneById(paneId); // any tab, not only the active one
     if (!acc || !pane || pane.kind !== 'agent' || providerOf(acc) !== 'claude') return;
     // With a known session and its transcript in the new account's folder, THAT one is resumed (not "the folder's latest").
-    const sid = pane.lastSession && !pane.lastSession.ended && isSessionId(pane.lastSession.id) ? pane.lastSession.id : undefined;
+    const sid = this.liveSessionId(pane);
     let resumeId: string | undefined;
     if (sid) { try { if (await be.claudeSessionExists(acc.dir, sid)) resumeId = sid; } catch { /* new */ } }
     // Without that session in the new account, a NEW conversation: `--continue` would resume "the folder's latest", which with several
     // panes in the same folder is another pane's.
+    await this.relaunchOn(pane, acc, resumeId);
+    this.toast(t(resumeId ? 'store.toast.paneSwitched' : 'store.toast.paneSwitchedFresh', { name: displayName(acc.name) }));
+  }
+
+  /** The conversation the pane has open now (learnt by the agent scan), if any. */
+  private liveSessionId(pane: Pane): string | undefined {
+    return pane.lastSession && !pane.lastSession.ended && isSessionId(pane.lastSession.id) ? pane.lastSession.id : undefined;
+  }
+
+  /** Relaunches a Claude pane on `acc`, resuming `resumeId` when given. `banner` = the local line written above the new process. */
+  private async relaunchOn(pane: Pane, acc: Account, resumeId: string | undefined, banner?: string): Promise<void> {
     pane.spec = claudeSpec(acc, { cwd: pane.spec.cwd, resumeId, settingsPath: this.usageSettings || undefined, mcpConfig: this.mcpConfigPath });
     pane.ref = acc.id;
     pane.title = `Claude · ${acc.name}`;
+    // The resumed conversation now lives under the new account: a Restart (or reopening Orchestra) before the next scan
+    // must still resume it (`resumeCandidate` compares the folder). And the old claude going away is not "the user quit".
+    if (resumeId) pane.lastSession = { id: resumeId, dir: acc.dir, since: Date.now() };
+    this.claudeSeen.delete(pane.id);
     this.persist();
-    await T.restart($state.snapshot(pane) as Pane);
-    this.toast(t(resumeId ? 'store.toast.paneSwitched' : 'store.toast.paneSwitchedFresh', { name: displayName(acc.name) }));
+    await T.restart($state.snapshot(pane) as Pane, banner);
   }
 
   // ---------- opening terminals ----------
