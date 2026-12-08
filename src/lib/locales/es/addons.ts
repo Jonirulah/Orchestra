@@ -73,6 +73,8 @@ export default {
   'addons.so.sessionImages': 'Últimas imágenes de la sesión',
   'addons.so.background': 'Consultas en segundo plano',
   'addons.so.backgroundHint': 'Los agentes que admiten tareas MCP siguen trabajando mientras dura la consulta y reciben la respuesta después. Los demás esperan como siempre. Vale para las sesiones que empiecen tras guardar.',
+  'addons.so.freshAfter': 'Hilo nuevo tras N turnos (esfuerzo xhigh)',
+  'addons.so.freshAfterHint': 'Una consulta sin follow_up sigue el hilo de la sesión con ese modelo. Con esfuerzo xhigh, cuando ese hilo llega a estos turnos, la siguiente consulta empieza una conversación nueva (el asesor deja de arrastrar su opinión anterior).',
   'addons.so.sessionImagesHint': 'Cuántas de las últimas imágenes de la transcripción se envían también (en el texto quedan como [image n]).',
   'addons.so.localBase': 'URL base del servidor local',
   'addons.so.localBaseHint': 'Por ejemplo http://127.0.0.1:8080/v1',

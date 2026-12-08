@@ -101,7 +101,7 @@ test('dry_run without session: question and nothing else, in English; ask withou
     await s.start();
     const r = await s.call('ask', { question: 'hello?', include_session: false, folder: 'no', dry_run: true });
     assert.ok(!r.isError, r.content[0].text);
-    assert.match(r.content[0].text, /^no transcript · no folder \(asked for\)\nTotal to send: \d+ characters/);
+    assert.match(r.content[0].text, /^context continue \(default\): no session transcript to follow, new thread\nno transcript · no folder \(asked for\)\nTotal to send: \d+ characters/);
     assert.match(r.content[0].text, /<agent_question>\nhello\?\n<\/agent_question>/);
     assert.ok(!/image/i.test(r.content[0].text), 'no images: nothing about them');
   } finally { s.close(); }
@@ -151,7 +151,7 @@ test('agy with images: copied with neutral names to a folder given with --add-di
     const r = await s.call('ask', { model: 'argon', question: 'What does it say?', include_session: false, folder: 'no', images: [f.png, f.jpg] });
     assert.ok(!r.isError, r.content[0].text);
     const t = r.content[0].text;
-    assert.match(t, /^\(thread argon-[0-9a-f]{6} · no transcript · no folder \(asked for\) · 2 images\)/);
+    assert.match(t, /^\(context continue \(default\): no session transcript to follow, new thread · thread argon-[0-9a-f]{6} · no transcript · no folder \(asked for\) · 2 images\)/);
     assert.match(t, /opened 2\/2 images/);
     assert.match(t, /saw 2 images/);
     const call = readLog(flog).find((x) => x.args[0] !== 'usage');
@@ -445,7 +445,7 @@ test('launched by Antigravity: no transcript, and it says so', async () => {
     const l = (await s.list()).result.tools;
     assert.match(l.find((t) => t.name === 'ask').description, /transcript is not available/);
     const r = await s.call('ask', { model: 'argon', question: 'x', folder: 'no', dry_run: true });
-    assert.match(r.content[0].text, /^no transcript \(Antigravity does not expose/);
+    assert.match(r.content[0].text, /^context [^\n]*\nno transcript \(Antigravity does not expose/);
   } finally { s.close(); }
 });
 
@@ -476,7 +476,7 @@ test('launched by Codex: builds the transcript from the rollout in its CODEX_HOM
     await s.start();
     const r = await s.call('ask', { model: 'argon', question: 'x', folder: 'no', dry_run: true });
     const t = r.content[0].text;
-    assert.match(t, /^session 0199aaaa via Codex rollout/);
+    assert.match(t, /^context continue \(default\): first consult of this session with argon, new session thread\nsession 0199aaaa via Codex rollout/);
     assert.match(t, /### USER\nFix the test; my mail is \[email\] and API_KEY=\[key\]\n\[image 1\]/);
     assert.match(t, /\[shell\] \{"command":\["ls"\]\}/);
     assert.match(t, /\[result\] a\.txt/);

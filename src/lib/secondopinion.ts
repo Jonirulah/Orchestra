@@ -22,6 +22,8 @@ export interface SoConfig {
   session_images?: number;
   /** Consults may run as MCP background tasks (the agent keeps working and gets the answer later). Off by default. */
   background?: boolean;
+  /** Turns of a session thread after which effort xhigh starts a fresh conversation (default 6). */
+  fresh_after_turns?: number;
   [k: string]: unknown;
 }
 
@@ -30,6 +32,8 @@ export const IMAGE_LIMITS = {
   images_max: { def: 8, lo: 0, hi: 16 },
   images_max_mb: { def: 5, lo: 1, hi: 20 },
   session_images: { def: 3, lo: 0, hi: 8 },
+  // Not an image limit, but the same kind of integer setting: turns of a session thread before effort xhigh starts fresh.
+  fresh_after_turns: { def: 6, lo: 1, hi: 50 },
 } as const;
 export type ImageLimitKey = keyof typeof IMAGE_LIMITS;
 

@@ -10,7 +10,7 @@ import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { server } from './second-opinion-client.mjs';
-import { threadsDir, newThreadId, readThread, saveThread, cleanThreads, listThreads, createThread, recordTurns, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, THREAD_ID_RE, turnUsage } from '../addons/second-opinion/threads.mjs';
+import { threadsDir, newThreadId, readThread, saveThread, cleanThreads, listThreads, createThread, recordTurns, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, THREAD_ID_RE, turnUsage, sessionKey, findSessionThread, transcriptDelta, pickMode, roleText } from '../addons/second-opinion/threads.mjs';
 
 const ROOT = path.join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const FIX = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion');
@@ -491,5 +491,163 @@ test('agy follow_up through the bundle: the header, the log and the live end eve
     const log = readLog(path.join(d, 'second-opinion.log.jsonl')).filter((x) => x.model === 'neon');
     assert.deepEqual(log.map((x) => [x.input_tokens, x.cached_tokens, x.output_tokens]), [[32383, undefined, 900], [2645, 30326, 113], [2335, 30922, 137]]);
     assert.deepEqual(readThread(threadsDir(d), id).members.neon.state.tot, { input: 37363, cached: 61248, output: 1150 });
+  } finally { s.close(); }
+});
+
+// ---------- session threads: context continue / fresh / blind, effort defaults, roles ----------
+
+test('transcriptDelta: only the parts after the mark, the thread\'s own consults left out; a missing mark = compacted', () => {
+  const parts = [{ id: 'a:0', text: 'one' }, { id: 'b:0', text: 'two' }, { id: 'c:0', text: '[result] thread so-x answer' }, { id: 'd:0', text: 'three' }];
+  const d = transcriptDelta(parts, 'a:0', (p) => p.text.includes('so-x'));
+  assert.deepEqual([d.ok, d.text, d.count, d.last], [true, 'two\n\nthree', 2, 'd:0']);
+  assert.deepEqual(transcriptDelta(parts, 'd:0'), { ok: true, text: '', count: 0, last: 'd:0' });
+  assert.match(transcriptDelta(parts, 'gone:0').reason, /compacted or rewound/);
+  assert.equal(transcriptDelta(parts, null).ok, false);
+});
+
+test('pickMode: explicit context wins; effort low-high continue, xhigh fresh after N turns, max fresh (panel: one blind)', () => {
+  for (const e of [null, 'low', 'medium', 'high']) assert.equal(pickMode({ effort: e, turns: 40 }).mode, 'continue', String(e));
+  assert.equal(pickMode({ effort: 'xhigh', turns: 5, freshAfter: 6 }).mode, 'continue');
+  const x = pickMode({ effort: 'xhigh', turns: 6, freshAfter: 6 });
+  assert.equal(x.mode, 'fresh'); assert.match(x.why, /xhigh .* 6 turns/);
+  assert.deepEqual(pickMode({ effort: 'max' }).blindOne, false);
+  assert.deepEqual([pickMode({ effort: 'max', panel: true }).mode, pickMode({ effort: 'max', panel: true }).blindOne], ['fresh', true]);
+  for (const c of ['continue', 'fresh', 'blind']) assert.deepEqual([pickMode({ explicit: c, effort: 'max', panel: true }).mode, pickMode({ explicit: c, effort: 'max', panel: true }).why], [c, 'chosen by the agent']);
+  assert.match(roleText('red_team'), /counter-example/); assert.match(roleText('oracle'), /Before you look/); assert.equal(roleText(null), '');
+});
+
+test('findSessionThread: newest thread of that key, none once it is older than the thread lifetime', () => {
+  const d = tmp('so-st-');
+  const k = sessionKey('S1', ['neon']);
+  assert.equal(k, 'S1|neon'); assert.equal(sessionKey('S1', ['neon', 'argon', 'neon'], true), 'S1|argon,neon|panel');
+  const old = { id: newThreadId('neon'), created: '2026-01-01T00:00:00Z', updated: '2026-01-01T00:00:00Z', members: { neon: { turns: 1 } }, session: { key: k, last: 'x' } };
+  saveThread(d, old);
+  assert.equal(findSessionThread(d, k)?.id, old.id); // saveThread stamps updated = now
+  assert.equal(findSessionThread(d, k, Date.now() + 15 * 86400e3), null, 'expired');
+  assert.equal(findSessionThread(d, 'S2|neon'), null, 'other session');
+});
+
+// A Claude session file the test can grow (append) or compact (rewrite without the old entries).
+function growingSession() {
+  const cc = tmp('so-grow-');
+  const SID = '44444444-3333-4444-8555-666666666666';
+  const file = path.join(cc, 'projects', 'p', SID + '.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let n = 0, prev = null;
+  const entry = (text) => { const type = n % 2 ? 'assistant' : 'user'; const o = { type, uuid: `g${n++}`, parentUuid: prev, message: { role: type, content: [{ type: 'text', text }] } }; prev = o.uuid; return JSON.stringify(o) + '\n'; };
+  const add = (...texts) => fs.appendFileSync(file, texts.map(entry).join(''));
+  const compact = (summary) => { prev = null; fs.writeFileSync(file, JSON.stringify({ type: 'user', isCompactSummary: true, uuid: `g${n++}`, parentUuid: null, message: { role: 'user', content: summary } }) + '\n'); prev = `g${n - 1}`; };
+  return { cc, SID, add, compact };
+}
+
+test('context continue: the 2nd consult resumes the session thread with only the transcript since; compaction, fresh and a too-big delta start a new thread', async () => {
+  const g = growingSession();
+  g.add('OLD-PART-ALPHA plan the cache', 'OLD-PART-BETA first idea');
+  const flog = path.join(tmp('so-log-'), 'agy.jsonl');
+  const d = dataDir();
+  const s = server({ SECOND_OPINION_DATA_DIR: d, CLAUDE_CONFIG_DIR: g.cc, SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog });
+  const sent = () => readLog(flog).filter((x) => x.content).pop();
+  try {
+    await s.start();
+    const base = { model: 'neon', session_id: g.SID, folder: 'no' };
+    const r1 = await s.call('ask', { ...base, question: 'Q1' });
+    assert.ok(!r1.isError, r1.content[0].text);
+    assert.match(r1.content[0].text, /context continue \(default\): first consult of this session with neon, new session thread/);
+    const id = threadId(r1.content[0].text.replace(/^[^\n]*?(thread so-)/, '$1'));
+    assert.match(sent().content, /OLD-PART-ALPHA/);
+    assert.equal(readThread(threadsDir(d), id).session.key, `${g.SID}|neon`);
+
+    g.add(`[result] the answer of ${id}: SHOULD-NOT-COME-BACK`, 'NEW-PART-GAMMA I changed the plan');
+    const r2 = await s.call('ask', { ...base, question: 'Q2' });
+    assert.ok(!r2.isError, r2.content[0].text);
+    assert.match(r2.content[0].text, new RegExp(`context continue \\(default\\): session thread ${id}, 1 new transcript blocks since the last consult · thread ${id}`));
+    assert.match(r2.content[0].text, /turn 2/);
+    const c2 = sent();
+    assert.ok(c2.conversation, 'same agy conversation');
+    assert.match(c2.content, /<session_since_last_consult>[\s\S]*NEW-PART-GAMMA[\s\S]*<\/session_since_last_consult>/);
+    assert.ok(!/OLD-PART-ALPHA|SHOULD-NOT-COME-BACK|<session_transcript>/.test(c2.content), 'neither the old transcript nor its own answer again');
+
+    const r3 = await s.call('ask', { ...base, question: 'Q3' });
+    assert.match(sent().content, /Nothing new in the agent's session/);
+    assert.equal(threadId(r3.content[0].text.replace(/^[^\n]*?· (thread so-)/, '$1')), id);
+
+    g.compact('SUMMARY-AFTER-COMPACT'); g.add('POST-COMPACT-DELTA');
+    const r4 = await s.call('ask', { ...base, question: 'Q4' });
+    assert.match(r4.content[0].text, /new thread, the session was compacted or rewound since the last consult/);
+    const c4 = sent();
+    assert.ok(!c4.conversation && /<session_transcript>[\s\S]*SUMMARY-AFTER-COMPACT/.test(c4.content), 'a new conversation with the whole (compacted) transcript');
+    const id4 = (r4.content[0].text.match(/· thread ([a-z0-9]+-[a-z0-9]+)/) || [])[1];
+    assert.ok(id4 && id4 !== id);
+
+    const r5 = await s.call('ask', { ...base, question: 'Q5', context: 'fresh' });
+    assert.match(r5.content[0].text, /context fresh \(chosen by the agent\)/);
+    assert.ok(!sent().conversation);
+
+    g.add('X'.repeat(60_000), 'Y'.repeat(60_000), 'Z'.repeat(60_000));
+    const r6 = await s.call('ask', { ...base, question: 'Q6' });
+    assert.match(r6.content[0].text, /new thread, the session grew too much since the last consult/);
+    assert.ok(!sent().conversation);
+  } finally { s.close(); }
+});
+
+test('context blind: no transcript and no plan, only the question and the git diff of the folder; effort max on a panel makes the last member blind', async () => {
+  const g = growingSession();
+  g.add('SECRET-PLAN-OF-THE-AGENT', 'more of the agent story');
+  const cache = path.join(ROOT, 'node_modules', '.cache');
+  fs.mkdirSync(cache, { recursive: true });
+  const repo = fs.mkdtempSync(path.join(cache, 'so-blind-'));
+  const git = (...a) => spawnSync('git', ['-C', repo, '-c', 'user.email=t@e.st', '-c', 'user.name=t', ...a], { encoding: 'utf8' });
+  git('init', '-q'); fs.writeFileSync(path.join(repo, 'calc.js'), 'export const add = (a, b) => a + b;\n'); git('add', '.'); git('commit', '-qm', 'one');
+  fs.writeFileSync(path.join(repo, 'calc.js'), 'export const add = (a, b) => a - b; // CHANGED-LINE\n');
+  fs.writeFileSync(path.join(repo, 'brand-new.js'), 'x');
+  fs.writeFileSync(path.join(repo, '.env'), 'TOKEN=abc');
+  const flog = path.join(tmp('so-log-'), 'agy.jsonl');
+  const d = dataDir();
+  try {
+    const s = server({ SECOND_OPINION_DATA_DIR: d, CLAUDE_CONFIG_DIR: g.cc, SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog });
+    try {
+      await s.start();
+      const r = await s.call('ask', { model: 'neon', session_id: g.SID, folder: repo, question: 'BLIND-Q is this right?', context: 'blind', role: 'red_team' });
+      assert.ok(!r.isError, r.content[0].text);
+      assert.match(r.content[0].text, /context blind \(chosen by the agent\)/);
+      assert.match(r.content[0].text, /blind: no transcript, git diff of /);
+      const c = readLog(flog).filter((x) => x.content).pop().content;
+      assert.ok(!/SECRET-PLAN|<session_transcript>/.test(c), 'no transcript');
+      assert.match(c, /<git_diff>[\s\S]*CHANGED-LINE[\s\S]*brand-new\.js[\s\S]*<\/git_diff>/);
+      assert.ok(!c.includes('TOKEN=abc'));
+      assert.match(c, /<your_role>\nRED TEAM[\s\S]*<agent_question>\nBLIND-Q/);
+      const th = listThreads(threadsDir(d))[0];
+      assert.equal(th.session, undefined, 'a blind consult never becomes the session thread');
+    } finally { s.close(); }
+
+    fs.writeFileSync(flog, '');
+    const p = server({ SECOND_OPINION_DATA_DIR: d, CLAUDE_CONFIG_DIR: g.cc, SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog, CLAUDE_EFFORT: 'max' });
+    try {
+      await p.start();
+      const r = await p.call('ask_panel', { models: ['argon', 'neon'], session_id: g.SID, folder: repo, question: 'PANEL-Q', roles: { argon: 'oracle' } });
+      assert.ok(!r.isError, r.content[0].text);
+      assert.match(r.content[0].text, /context fresh \(effort max: an independent answer, one member blind\) · neon blind/);
+      const cs = readLog(flog).filter((x) => x.content).map((x) => x.content);
+      assert.equal(cs.length, 2);
+      const withT = cs.filter((x) => x.includes('SECRET-PLAN')), blind = cs.filter((x) => !x.includes('SECRET-PLAN'));
+      assert.equal(withT.length, 1); assert.equal(blind.length, 1);
+      assert.match(withT[0], /<your_role>\nORACLE/);
+      assert.match(blind[0], /CHANGED-LINE/);
+      assert.ok(!blind[0].includes('<your_role>'));
+    } finally { p.close(); }
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('scrub stays linear: a 300k-character run without spaces in the transcript does not hang the consult (email pattern bounded)', async () => {
+  const g = growingSession();
+  g.add('A'.repeat(300_000), 'mail me at someone.here@example.org please');
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(), CLAUDE_CONFIG_DIR: g.cc, SECOND_OPINION_AGY: FAKE });
+  try {
+    await s.start();
+    const t = Date.now();
+    const r = await s.call('ask', { model: 'neon', session_id: g.SID, folder: 'no', question: 'q', dry_run: true, max_kchars: 2000 });
+    assert.ok(Date.now() - t < 5000, `took ${Date.now() - t} ms`);
+    assert.match(r.content[0].text, /\[email\] please/);
+    assert.ok(!r.content[0].text.includes('someone.here@'));
   } finally { s.close(); }
 });

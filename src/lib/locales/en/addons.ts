@@ -73,6 +73,8 @@ export default {
   'addons.so.sessionImages': 'Latest session images',
   'addons.so.background': 'Consults in the background',
   'addons.so.backgroundHint': 'Let agents that support MCP tasks keep working while a consult runs and get the answer later. Other agents wait as always. Applies to sessions started after saving.',
+  'addons.so.freshAfter': 'Fresh thread after N turns (effort xhigh)',
+  'addons.so.freshAfterHint': 'A consult without follow_up continues the session thread with that model. At effort xhigh, once that thread has this many turns, the next consult starts a fresh conversation instead (the advisor stops carrying its earlier view).',
   'addons.so.sessionImagesHint': 'How many of the latest images in the transcript are sent too (they stay as [image n] in the text).',
   'addons.so.localBase': 'Base URL of the local server',
   'addons.so.localBaseHint': 'For example http://127.0.0.1:8080/v1',

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 import TEMPLATE from "./models.default.json";
 import { liveFile, liveWriter, cleanLive, NO_LIVE, questionExcerpt, answerText, agyLive, claudeLive, lineSplitter, LIVE_KEY_RE } from "./live.mjs";
-import { threadsDir, readThread, createThread, recordTurns, cleanThreads, listThreads, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, age, THREAD_DAYS, turnUsage } from "./threads.mjs";
+import { threadsDir, readThread, createThread, recordTurns, cleanThreads, listThreads, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, age, THREAD_DAYS, turnUsage, sessionKey, findSessionThread, setSession, transcriptDelta, pickMode, roleText, CONTEXT_MODES, ROLES } from "./threads.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.SECOND_OPINION_DATA_DIR || DIR;
@@ -113,7 +113,9 @@ function transcriptPath(id) {
 function scrub(t) {
   return String(t)
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
+    // Bounded (RFC 5321: local part ≤ 64, domain ≤ 253): an unbounded [..]+@ is quadratic on a long run without spaces
+    // (measured: 60k characters 3.2 s, 180k ~30 s, which hung the consult; bounded 13 ms).
+    .replace(/[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/g, "[email]")
     .replace(/\b(sk|rk|pk)-[A-Za-z0-9_-]{16,}/g, "[key]")
     .replace(/\b(ghp|gho|ghs|github_pat|xox[abp]|AIza)[A-Za-z0-9_-]{16,}/g, "[key]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/=-]{12,}/gi, "Bearer [key]")
@@ -137,7 +139,9 @@ function resultText(c, imgs) {
   return c.map((b) => (b.type === "text" ? b.text : b.type === "image" ? imageMark(b, imgs) : b.type === "tool_reference" ? `[loads ${b.tool_name}]` : `[${b.type}]`)).join("\n");
 }
 
-function claudeTranscript(file, maxChars) {
+// Parts of the active branch with a stable id each (entry uuid + block), for the delta of a session thread.
+function claudeTranscript(file, maxChars) { const r = claudeParts(file); return { ...fitToCap(r.parts.map((p) => p.text), maxChars), images: r.images }; }
+function claudeParts(file) {
   const L = fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
   const isConv = (o) => (o.type === "user" || o.type === "assistant") && !o.isSidechain && o.message;
   const byId = new Map(L.filter((o) => o.uuid).map((o) => [o.uuid, o]));
@@ -157,23 +161,24 @@ function claudeTranscript(file, maxChars) {
     if (!o.uuid || !active.has(o.uuid) || !isConv(o) || o.isMeta) continue;
     const m = o.message, who = o.type === "user" ? "USER" : "ASSISTANT";
     const blocks = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content || [];
-    for (const b of blocks) {
+    for (const [k, b] of blocks.entries()) {
       let t = "";
       if (b.type === "text") { const x = scrub(b.text).trim(); if (x) t = `### ${o.isCompactSummary ? "SUMMARY OF WHAT CAME BEFORE" : who}\n${x}`; }
       else if (b.type === "tool_use") t = `[${b.name}] ${clip(scrub(JSON.stringify(b.input)), 1500)}`;
       else if (b.type === "tool_result") t = `[result${b.is_error ? " (ERROR)" : ""}] ${clip(scrub(resultText(b.content, imgs)), 2500)}`;
       else if (b.type === "advisor_tool_result") t = `[advisor] ${clip(scrub(resultText(b.content, imgs)), 2500)}`;
       else if (b.type === "image") t = `### ${who}\n${imageMark(b, imgs)}`; // screenshot pasted into the message
-      if (t) parts.push(t);
+      if (t) parts.push({ id: `${o.uuid}:${k}`, text: t });
     }
   }
-  return { ...fitToCap(parts, maxChars), images: imgs };
+  return { parts, images: imgs };
 }
 // Cap: first user message + the most recent tail that fits.
 function fitToCap(parts, maxChars) {
   const total = parts.reduce((a, t) => a + t.length + 2, 0);
   if (total <= maxChars || !parts.length) return { text: parts.join("\n\n"), cut: false, blocks: parts.length };
-  const first = parts[0], tail = [];
+  // A huge first block (a pasted log, a long brief) is clipped so that it cannot push out the latest messages.
+  const first = clip(parts[0], Math.floor(maxChars / 4)), tail = [];
   let n = first.length + 200;
   for (let i = parts.length - 1; i > 0; i--) { if (n + parts[i].length + 2 > maxChars) break; tail.unshift(parts[i]); n += parts[i].length + 2; }
   return { text: first + `\n\n…[${parts.length - 1 - tail.length} middle blocks left out for size]…\n\n` + tail.join("\n\n"), cut: true, blocks: parts.length };
@@ -224,13 +229,15 @@ function codexText(c, imgs) {
   return c.map((b) => (typeof b === "string" ? b : b.text ?? (b.type?.includes("image") ? codexImageMark(b, imgs) : `[${b.type}]`))).join("\n");
 }
 
-function codexTranscript(file, maxChars) {
+function codexTranscript(file, maxChars) { const r = codexParts(file); return { ...fitToCap(r.parts.map((p) => p.text), maxChars), images: r.images }; }
+function codexParts(file) {
   const L = fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
   // After a compaction, what came before is summarised in the "compacted" entry: start from the last one.
   let from = 0;
   L.forEach((o, i) => { if (o.type === "compacted") from = i; });
   const parts = [], imgs = [];
-  for (const o of L.slice(from)) {
+  for (const [i, o] of L.entries()) {
+    if (i < from) continue;
     const p = o.payload || {};
     let t = "";
     if (o.type === "compacted" && p.message) t = `### SUMMARY OF WHAT CAME BEFORE\n${scrub(p.message).trim()}`;
@@ -245,9 +252,26 @@ function codexTranscript(file, maxChars) {
       const out = typeof p.output === "string" ? p.output : p.output?.content ?? JSON.stringify(p.output);
       t = `[result] ${clip(scrub(codexText(out, imgs)), 2500)}`;
     }
-    if (t) parts.push(t);
+    if (t) parts.push({ id: `L${i}`, text: t });
   }
-  return { ...fitToCap(parts, maxChars), images: imgs };
+  return { parts, images: imgs };
+}
+
+// ---------- git diff (context "blind") ----------
+// Uncommitted changes of a repository (tracked: git diff HEAD; new files: their names). git runs with the repository's
+// own hooks, fsmonitor, external diff and textconv drivers turned off (a planted .git/config must not run anything).
+const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + (process.platform === "win32" ? "NUL" : "/dev/null"), "-c", "diff.external=", "-c", "core.pager=cat", "--no-pager"];
+const DIFF_MAX = 60_000;
+function gitDiff(dir) {
+  const run = (args) => spawnSync("git", [...GIT_SAFE, "-C", dir, ...args], { encoding: "utf8", maxBuffer: 64 << 20, windowsHide: true, timeout: 20_000 });
+  const d = run(["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--", ".", ":(exclude).env*", ":(exclude)*.pem", ":(exclude)*.key"]);
+  if (d.status !== 0) return "";
+  const u = run(["ls-files", "--others", "--exclude-standard"]);
+  const fresh = u.status === 0 ? u.stdout.split("\n").filter(Boolean) : [];
+  let t = scrub(d.stdout || "");
+  if (t.length > DIFF_MAX) t = t.slice(0, DIFF_MAX) + `\n…[diff cut at ${DIFF_MAX / 1000}k characters]`;
+  if (fresh.length) t += `\nNew files not in git yet (read them if you can): ${fresh.slice(0, 50).join(", ")}${fresh.length > 50 ? " …" : ""}`;
+  return t.trim();
 }
 
 // ---------- files ----------
@@ -597,12 +621,16 @@ const IMG_ATTACHED = `- The images in <attached_images> are attached to this mes
 // agy conversation gets cache_read_tokens 0 even for the same 100 KB message sent twice minutes apart (no cache across
 // conversations; follow-ups in the same conversation do read the earlier turns from the cache), so nothing is lost. HTTP, Claude and
 // Codex keep the stable layout (context first, question only at the END) so their prompt-cache prefix hits keep working.
-function buildPrompt({ question, session, files, tree, folder, images, questionFirst = false }) {
-  let u = questionFirst && (session || files || tree) ? `<agent_question>\n${scrub(question)}\n</agent_question>\n(The question is repeated at the end, after the context.)\n\n` : "";
+// diff (context "blind"): the working tree's git diff instead of the transcript. role: an advisor role (red_team, oracle),
+// right before the question so that the context stays a stable prefix.
+function buildPrompt({ question, session, files, tree, folder, images, questionFirst = false, diff = "", role = null }) {
+  let u = questionFirst && (session || files || tree || diff) ? `<agent_question>\n${scrub(question)}\n</agent_question>\n(The question is repeated at the end, after the context.)\n\n` : "";
   if (tree) u += `<folder_tree path="${folder}">\n${tree}\n</folder_tree>\n\n`;
   if (session) u += `<session_transcript>\n${session}\n</session_transcript>\n\n`;
+  if (diff) u += `<git_diff>\nUncommitted changes in the working tree (git diff HEAD). You do NOT get the agent's conversation or plan: judge the change on its own.\n${diff}\n</git_diff>\n\n`;
   if (files) u += `<files>${files}</files>\n\n`;
   if (images?.length) u += `<attached_images>\n${imageList(images)}\n</attached_images>\n\n`;
+  u += roleText(role);
   u += `<agent_question>\n${scrub(question)}\n</agent_question>`;
   return u;
 }
@@ -1180,13 +1208,17 @@ function tailBytes(text, max) {
   return "…[older part left out for size]…\n" + b.subarray(i).toString("utf8");
 }
 
-function prepareInput({ question, files, include_session, session_id, max_kchars, folder: folderParam, images: imagePaths, session_images }, modelName) {
+function prepareInput({ question, files, include_session, session_id, max_kchars, folder: folderParam, images: imagePaths, session_images }, modelName, { blind = false, role = null } = {}) {
   const cfg = loadConfig();
   const type = cfg.providers[cfg.models[modelName]?.provider]?.type;
   const canRead = type === "agy" || type === "codex" || type === "claude"; // the ones that can read the folder on their own
   const noHost = hostWithoutSession();
-  if (noHost) include_session = false;
-  let rf = canRead ? resolveFolder(folderParam, include_session === false ? null : hostSession(session_id)?.cwd) /* subagent: no folder unless it passes one (the session would be the main thread's) */ : { folder: null, info: folderParam ? "folder ignored (this model has no tools)" : "" };
+  // blind: no transcript (nor the agent's plan); the session's folder still counts for the code and the git diff.
+  const sessionCwd = include_session === false && !blind ? null : hostSession(session_id)?.cwd;
+  if (noHost || blind) include_session = false;
+  const diffDir = blind ? resolveFolder(folderParam, sessionCwd).folder : null;
+  const diff = diffDir ? gitDiff(diffDir) : "";
+  let rf = canRead ? resolveFolder(folderParam, sessionCwd) /* subagent: no folder unless it passes one (the session would be the main thread's) */ : { folder: null, info: folderParam ? "folder ignored (this model has no tools)" : "" };
   // A folder whose agent config this CLI would run (see folderRunsCode) is not given to it: it answers without it.
   let folderNote = null;
   const runs = rf.folder ? folderRunsCode(rf.folder, type) : [];
@@ -1196,10 +1228,10 @@ function prepareInput({ question, files, include_session, session_id, max_kchars
   const fileText = files?.length ? readFiles(files) : "";
   // agy: what is not transcript (tree, files, the question twice, the image list, callAgy's own text) counts too.
   const agy = agyStream(cfg, modelName);
-  const fixed = agy ? bytes(buildPrompt({ question, session: null, files: fileText, tree, folder: rf.folder, questionFirst: true })) + bytes(scrub(question)) + 200 + (imagePaths?.length || 0) * 300 + 2000 + agyOverhead(rf.folder) : 0;
+  const fixed = agy ? bytes(buildPrompt({ question, session: null, files: fileText, tree, folder: rf.folder, questionFirst: true, diff, role })) + bytes(scrub(question)) + 200 + (imagePaths?.length || 0) * 300 + 2000 + agyOverhead(rf.folder) : 0;
   const budget = AGY_MAX_BYTES - fixed;
   let tooBig = agy && budget < 0 ? `${tooBigForAgy(modelName, fixed)} without the transcript: pass fewer files (or line ranges path#L10-200) or a smaller folder` : null;
-  let sessionText = null, sessionImages = [], info = noHost ? `no transcript (${noHost})` : "no transcript";
+  let sessionText = null, sessionImages = [], info = blind ? `blind: no transcript${diffDir ? (diff ? `, git diff of ${diffDir} (${n2kb(bytes(diff))} KB)` : `, no uncommitted changes in ${diffDir}`) : ", no repository for a git diff"}` : noHost ? `no transcript (${noHost})` : "no transcript";
   if (include_session !== false && !tooBig) {
     const s = hostSession(session_id);
     const f = s && !s.codex ? transcriptPath(s.id) : null;
@@ -1221,7 +1253,7 @@ function prepareInput({ question, files, include_session, session_id, max_kchars
   if (tooBig) info += ` · NOT SENT to ${modelName}: ${tooBig}`;
   if (rf.info) info += ` · ${rf.info}`;
   const { images, notes } = prepareImages(cfg, imagePaths || [], sessionImages, session_images);
-  const user = buildPrompt({ question, session: sessionText, files: fileText, tree, folder: rf.folder, images, questionFirst: type === "agy" });
+  const user = buildPrompt({ question, session: sessionText, files: fileText, tree, folder: rf.folder, images, questionFirst: type === "agy", diff, role });
   return { user, info, folder: rf.folder, folderNote, images, imageNotes: notes, tooBig };
 }
 
@@ -1264,9 +1296,12 @@ const common = {
   session_images: z.number().int().min(0).max(8).optional().describe("How many of the latest images in this session transcript (pasted screenshots, images read with tools) to send as images too. Default set in Orchestra (3); 0 = none. Not used with follow_up."),
   follow_up: z.string().optional().describe("Thread id of an earlier answer (\"thread …\" at its top) to ANSWER BACK in that same conversation: the model remembers what it read and reasoned. Only question, files, images and folder are sent (not the session again)."),
   cross: z.boolean().optional().describe("With follow_up on a panel thread: each model also gets the latest answer of the others and must say where it disagrees, what they missed and whether it changes its verdict (a debate)."),
+  context: z.enum(CONTEXT_MODES).optional().describe("Without follow_up, what the model gets. \"continue\": carry on this session's thread with that model (or panel): only what happened in the session since the last consult is sent; cheap and fast, but the model keeps its earlier view. Use it to keep iterating on the same work. \"fresh\": a new conversation with the whole transcript; use it when the advisor has committed to a position, the topic changed, or before you declare something important done. \"blind\": a new conversation WITHOUT the transcript or your plan: only the question, files, images and the git diff of the folder; use it to verify a finished change, or when your own framing may be the problem. Default: continue (fresh at effort max, and after fresh_after_turns turns at xhigh). The answer says which one was used and why."),
 };
+const roleEnum = z.enum(ROLES);
+const roleHelp = "\"red_team\": it hunts for the smallest concrete counter-example that breaks your proposal. \"oracle\": it writes the invariants and edge cases a correct solution must meet BEFORE it looks at your code, then checks each one.";
 // The guide agents read: when to follow up and when to start fresh.
-const THREADS_USAGE = `Every answer carries a thread id. Start a NEW consult (no follow_up) when you want an independent verdict. Pass follow_up with that id to answer back in the same conversation: when what it says clashes with what you see in the code (rebut it with file:line evidence), when it ends with "What I need from the agent:" (give it that data), or to make it concrete. It changes its mind only on evidence. A follow-up is cheaper and much faster than starting over: Google (agy) models resume their own conversation and read the earlier turns from the cache (only the new message is uncached input); Claude, Codex and HTTP models get the earlier turns again as text. 1-3 follow-ups are usually enough; a new consult pays the whole context again. The threads tool lists the open ones (they expire after ${THREAD_DAYS} days).`;
+const THREADS_USAGE = `Every answer carries a thread id. A consult without follow_up CONTINUES this session's thread with that model by default (context "continue": only what happened since the last consult is sent); pass context "fresh" or "blind" when you want an independent verdict. Pass follow_up with that id to answer back in the same conversation: when what it says clashes with what you see in the code (rebut it with file:line evidence), when it ends with "What I need from the agent:" (give it that data), or to make it concrete. It changes its mind only on evidence. A follow-up is cheaper and much faster than starting over: Google (agy) models resume their own conversation and read the earlier turns from the cache (only the new message is uncached input); Claude, Codex and HTTP models get the earlier turns again as text. 1-3 follow-ups are usually enough; a new consult pays the whole context again. The threads tool lists the open ones (they expire after ${THREAD_DAYS} days).`;
 
 // Live files: keyed by the CALLING Claude session (sessions/<ppid>.json, never the session_id parameter, which may name
 // another session for its transcript), else by the calling process. One `ms` per tool call: an ask_panel groups by it.
@@ -1331,14 +1366,14 @@ async function followUp(id, names, a, signal) {
   const cross = !!a.cross && Object.keys(h.members).length > 1;
   const plan = Object.fromEntries(list.map((n) => {
     const f = followUpFolder(typeOf(n), h.members[n], a.folder);
-    const user = followUpMessage({ question: a.question, cross }, h, n, { newFolder: f.newFolder, noFolder: f.noFolder, files, images: images.length ? imageList(images) : "", scrub });
+    const user = followUpMessage({ question: a.question, cross }, h, n, { newFolder: f.newFolder, noFolder: f.noFolder, files, images: images.length ? imageList(images) : "", scrub, sessionDelta: a.sessionDelta, role: roleText(roleOf(a, n)) });
     return [n, { ...f, user, turn: (h.members[n].turns || 1) + 1 }];
   }));
   const big = list.find((n) => agyStream(cfg, n) && bytes(plan[n].user) + agyOverhead(plan[n].folder) > AGY_MAX_BYTES);
   if (big && !a.dry_run) return reply(`follow-up not sent: ${tooBigForAgy(big, bytes(plan[big].user) + agyOverhead(plan[big].folder))}: pass fewer files (or line ranges path#L10-200)`, true);
   const folders = [...new Set(list.map((n) => plan[n].folder).filter(Boolean))];
   const notes = [...new Set(list.flatMap((n) => [plan[n].folderNote, !plan[n].folder && a.folder ? plan[n].info : null]).filter(Boolean))];
-  const info = `thread ${h.id} · ${folders.length ? `folder ${folders.join(", ")}` : "no folder"}${notes.length ? ` (${notes.join("; ")})` : ""}${cross ? " · crossed" : a.cross ? " · nothing to cross (one model)" : ""}${imageSummary(images, imageNotes)}`;
+  const info = `${a.contextNote ? `${a.contextNote} · ` : ""}thread ${h.id} · ${folders.length ? `folder ${folders.join(", ")}` : "no folder"}${notes.length ? ` (${notes.join("; ")})` : ""}${cross ? " · crossed" : a.cross ? " · nothing to cross (one model)" : ""}${imageSummary(images, imageNotes)}`;
   if (a.dry_run) {
     const resend = (n) => {
       const st = h.members[n].state || {};
@@ -1383,6 +1418,50 @@ async function debate(first, id, a, signal) {
   return reply(parts.join("\n\n"));
 }
 
+// ---------- context of a consult without follow_up: continue / fresh / blind ----------
+// The caller's effort (Claude Code exports CLAUDE_EFFORT to its MCP servers; Codex and Antigravity expose none that we
+// know of) sets the default when the agent does not pass `context`.
+const hostEffort = () => String(process.env.CLAUDE_EFFORT || process.env.SECOND_OPINION_CALLER_EFFORT || "").trim().toLowerCase() || null;
+const roleOf = (a, name) => (a.roles && typeof a.roles === "object" ? a.roles[name] : null) || a.role || null;
+
+// Transcript parts of the calling session with their ids (null if there is no readable session).
+function sessionParts(s) {
+  if (!s) return null;
+  try {
+    if (s.codex) return codexParts(s.file).parts;
+    const f = transcriptPath(s.id);
+    return f ? claudeParts(f).parts : null;
+  } catch { return null; }
+}
+
+/**
+ * Plan of a consult without follow_up. { mode, note, thread, delta, key, session, parts }:
+ * thread + delta = continue that session thread with only what happened since; otherwise a new consult (fresh or blind)
+ * that, unless blind, becomes the session thread of `key`.
+ */
+function contextPlan(a, models, panel) {
+  const cfg = loadConfig();
+  const s = a.include_session === false || hostWithoutSession() ? null : hostSession(a.session_id);
+  const key = s ? sessionKey(s.id, models, panel) : null;
+  const st = key ? findSessionThread(THREADS, key) : null;
+  const turns = st ? Math.max(...Object.values(st.members).map((m) => m.turns || 1)) : 0;
+  const pm = pickMode({ explicit: a.context, effort: hostEffort(), turns, freshAfter: cfg.fresh_after_turns ?? 6, panel });
+  let note = `context ${pm.mode} (${pm.why})`;
+  const parts = pm.mode === "blind" ? null : sessionParts(s);
+  const out = { mode: pm.mode, blindOne: pm.blindOne, key: pm.blindOne ? null : key, s, parts };
+  if (pm.mode !== "continue") return { ...out, note };
+  if (!s || !parts) return { ...out, mode: "fresh", note: `${note}: no session transcript to follow, new thread` };
+  if (!st) return { ...out, mode: "fresh", note: `${note}: first consult of this session with ${models.join(", ")}, new session thread` };
+  const missing = models.filter((m) => !st.members[m]);
+  if (missing.length) return { ...out, mode: "fresh", note: `${note}: ${missing.join(", ")} not in the session thread ${st.id}, new thread` };
+  const d = transcriptDelta(parts, st.session?.last, (p) => p.text.includes(st.id));
+  if (!d.ok) return { ...out, mode: "fresh", note: `${note}: new thread, ${d.reason}` };
+  const cap = (a.max_kchars || cfg.max_kchars || 320) * 1000;
+  const tooBig = d.text.length > cap || models.some((m) => agyStream(cfg, m) && bytes(d.text) + bytes(a.question) + 20_000 > AGY_MAX_BYTES);
+  if (tooBig) return { ...out, mode: "fresh", note: `${note}: new thread, the session grew too much since the last consult (${n2kb(bytes(d.text))} KB)` };
+  return { ...out, thread: st, delta: d, note: `${note}: session thread ${st.id}, ${d.count} new transcript blocks since the last consult` };
+}
+
 async function askTool(a, signal) {
   if (a.follow_up) {
     let model = a.model;
@@ -1395,14 +1474,44 @@ async function askTool(a, signal) {
   }
   const model = a.model || defaultModel();
   if (!model || !loadConfig().models[model]) return reply(`unknown or disabled model "${a.model || ""}". Enabled: ${Object.keys(loadConfig().models).join(", ") || "none"}`, true);
-  const { user, info, folder, folderNote, images, imageNotes, tooBig } = prepareInput(a, model);
+  let cp = contextPlan(a, [model], false);
+  if (cp.thread) {
+    const r = await continueSession(cp, [model], a, signal);
+    if (!r.isError || signal?.aborted || a.dry_run) return r;
+    cp = resumeFailed(cp, r);
+  }
+  const { user, info, folder, folderNote, images, imageNotes, tooBig } = prepareInput(a, model, { blind: cp.mode === "blind", role: roleOf(a, model) });
   if (tooBig && !a.dry_run) return reply(`${model}: ${tooBig}`, true);
-  if (a.dry_run) return reply(`${info}${folderNote ? ` · ${folderNote}` : ""}${imageSummary(images, imageNotes, true)}\nTotal to send: ${user.length} characters\n\n--- start ---\n${user.slice(0, 1500)}\n…\n--- end ---\n${user.slice(-2500)}`);
+  if (a.dry_run) return reply(`${cp.note}\n${info}${folderNote ? ` · ${folderNote}` : ""}${imageSummary(images, imageNotes, true)}\nTotal to send: ${user.length} characters\n\n--- start ---\n${user.slice(0, 1500)}\n…\n--- end ---\n${user.slice(-2500)}`);
   let x;
   try { x = await askOne(model, user, { effort: a.effort, folder, images, folderNote, call: liveCall(a.question), question: a.question, signal }); }
   catch (e) { return reply(`${model}: ${e.message}`, true); }
   const id = newThread(model, a, [{ name: model, ok: true, ...x, folder }], folder, signal);
-  return reply(`(${id ? `thread ${id} · ` : ""}${info}${imageSummary(images, imageNotes)})\n\n${x.header}\n\n${x.text}${threadHint(id)}`);
+  markSession(id, cp);
+  return reply(`(${cp.note} · ${id ? `thread ${id} · ` : ""}${info}${imageSummary(images, imageNotes)})\n\n${x.header}\n\n${x.text}${threadHint(id)}`);
+}
+
+// A new consult that is not blind becomes the session thread (what was sent: the transcript up to its newest part).
+function markSession(id, cp) {
+  if (!id || !cp.key || cp.mode === "blind" || !cp.parts) return;
+  try { setSession(THREADS, id, { key: cp.key, last: cp.parts.length ? cp.parts[cp.parts.length - 1].id : null }); }
+  catch (e) { log(`could not mark thread ${id}:`, e.message); }
+}
+
+// The session thread could not be resumed at all (its conversation is gone on the provider's side, the account changed…):
+// a new thread with the whole transcript, saying why.
+function resumeFailed(cp, r) {
+  const why = String(r.content?.[0]?.text || "").split("\n").filter(Boolean).pop()?.slice(0, 200) || "error";
+  return { ...cp, thread: null, mode: "fresh", note: `${cp.note.replace(/: session thread .*$/, "")}: could not resume session thread ${cp.thread.id} (${why}), new thread` };
+}
+
+// Continue the session thread: a follow-up turn with what happened in the session since, then move the mark.
+async function continueSession(cp, models, a, signal) {
+  const r = await followUp(cp.thread.id, models, { ...a, cross: false, sessionDelta: cp.delta.text, contextNote: cp.note }, signal);
+  if (!r.isError && !a.dry_run && !signal?.aborted) {
+    try { setSession(THREADS, cp.thread.id, { key: cp.key, last: cp.delta.last }); } catch (e) { log(`could not move the mark of ${cp.thread.id}:`, e.message); }
+  }
+  return r;
 }
 
 async function panelTool(a, signal) {
@@ -1410,14 +1519,26 @@ async function panelTool(a, signal) {
   const c = loadConfig();
   const list = [...new Set(a.models?.length ? a.models : c.panel_default)].filter((m) => c.models[m]);
   if (!list.length) return reply("no enabled models in the panel", true);
-  const prepared = list.map((m) => ({ m, ...prepareInput(a, m) }));
-  if (a.dry_run) return reply(prepared.map((p) => `${p.m}: ${p.info}${p.folderNote ? ` · ${p.folderNote}` : ""}, ${p.user.length} characters`).join("\n") + imageSummary(prepared[0].images, prepared[0].imageNotes, true));
+  let cp = contextPlan(a, list, true);
+  if (cp.thread) {
+    const r = await continueSession(cp, list, a, signal);
+    if (!r.isError || signal?.aborted || a.dry_run) return await debate(r, cp.thread.id, a, signal);
+    cp = resumeFailed(cp, r);
+  }
+  // Effort max: every member fresh and the last one blind (no transcript: it is not anchored by the agent's story).
+  const blindOf = (m) => cp.mode === "blind" || (cp.blindOne && list.length > 1 && m === list[list.length - 1]);
+  const prepared = list.map((m) => ({ m, ...prepareInput(a, m, { blind: blindOf(m), role: roleOf(a, m) }) }));
+  const head = `${cp.note}${cp.blindOne && list.length > 1 ? ` · ${list[list.length - 1]} blind` : ""}`;
+  if (a.dry_run) return reply(`${head}\n` + prepared.map((p) => `${p.m}: ${p.info}${p.folderNote ? ` · ${p.folderNote}` : ""}, ${p.user.length} characters`).join("\n") + imageSummary(prepared[0].images, prepared[0].imageNotes, true));
   const call = liveCall(a.question);
   const res = await Promise.allSettled(prepared.map((p) => p.tooBig ? Promise.reject(new Error(p.tooBig)) : askOne(p.m, p.user, { effort: a.effort, folder: p.folder, images: p.images, folderNote: p.folderNote, call, question: a.question, signal })));
   const done = res.map((r, i) => (r.status === "fulfilled" ? { name: list[i], ok: true, ...r.value, folder: prepared[i].folder } : { name: list[i], ok: false }));
   const id = newThread("panel", a, done, prepared.find((p, i) => p.folder && res[i].status === "fulfilled")?.folder || null, signal);
+  // Only a panel thread where every model answered and none was blind can carry on as the session thread.
+  if (done.every((d) => d.ok) && !list.some(blindOf)) markSession(id, cp);
+  const infos = [...new Set(prepared.map((p) => p.info))];
   const txt = res.map((r, i) => (r.status === "fulfilled" ? `${r.value.header}\n\n${r.value.text}` : `## ${list[i]} — FAILED\n${r.reason?.message || r.reason}`)).join("\n\n---\n\n");
-  return await debate(reply(`(${id ? `thread ${id} · ` : ""}${prepared[0].info}${imageSummary(prepared[0].images, prepared[0].imageNotes)})\n\n${txt}${threadHint(id)}`, res.every((r) => r.status === "rejected")), id, a, signal);
+  return await debate(reply(`(${head} · ${id ? `thread ${id} · ` : ""}${infos.join(" | ")}${imageSummary(prepared[0].images, prepared[0].imageNotes)})\n\n${txt}${threadHint(id)}`, res.every((r) => r.status === "rejected")), id, a, signal);
 }
 
 // Background (MCP tasks, an EXPERIMENTAL API of the SDK). With "background": true in the config (read at start), ask and
@@ -1458,7 +1579,7 @@ function registerConsult(name, config, fn) {
 registerConsult("ask", {
   title: "Ask another model",
   description: `Asks ONE model from another family (different blind spots) for its opinion, like an advisor: by default it gets the transcript of this session. Use it before launching big work, before calling something done or when stuck. ${THREADS_USAGE} Models: ${modelList}. What is sent goes to that provider (system reminders, emails and keys are stripped). Models with tools can also read the project folder (folder parameter). They can also SEE images (images parameter, plus the latest images of the session).${sessionNote}${sameFamily} Answers follow the language of the question.`,
-  inputSchema: { model: alias.optional().describe("Model alias (default: the one set in Orchestra). With follow_up: not needed for a one-model thread; on a panel thread, the one of its models you answer."), ...common },
+  inputSchema: { model: alias.optional().describe("Model alias (default: the one set in Orchestra). With follow_up: not needed for a one-model thread; on a panel thread, the one of its models you answer."), role: roleEnum.optional().describe(`Optional role for the model. ${roleHelp}`), ...common },
 }, askTool);
 
 registerConsult("ask_panel", {
@@ -1466,6 +1587,7 @@ registerConsult("ask_panel", {
   description: `Asks several models the same thing IN PARALLEL and returns each opinion separately (if one fails, the rest go on). Default: ${cfg0.panel_default.join(", ") || "-"}. Use it for design or architecture decisions and important reviews. It returns ONE thread id for all of them: follow_up resumes them all in parallel (or only the ones in models), and cross: true gives each one the latest answer of the others so they debate (where they disagree, what the others missed, whether it changes their verdict). ${THREADS_USAGE} Takes images too (images parameter). Models: ${modelList}.${sessionNote}${sameFamily}`,
   inputSchema: {
     models: z.array(alias).optional().describe("Which models (default: the panel set in Orchestra; with follow_up: every model of the thread)"),
+    roles: z.record(z.string(), roleEnum).optional().describe(`Optional role per model, e.g. {"argon": "red_team", "neon": "oracle"}. ${roleHelp}`),
     rounds: z.number().int().min(0).max(3).optional().describe("Automatic debate: after the answers, N rounds (max 3) in which every model reads what the others said and answers back (follow_up + cross), one round after another; all rounds are returned. Each round takes about as long as a consult: for important decisions. With follow_up, the rounds continue that thread."),
     ...common,
   },

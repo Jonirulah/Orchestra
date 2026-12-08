@@ -144,6 +144,12 @@ export function followUpMessage({ question, cross }, h, name, parts = {}) {
     const others = Object.entries(h.members).filter(([n]) => n !== name);
     if (others.length) u += `<other_advisors>\n${CROSS_INTRO}\n` + others.map(([n, o]) => `<advisor name="${n}" turn="${o.turns || 1}">\n${scrub(o.last || "")}\n</advisor>`).join("\n") + `\n</other_advisors>\n\n`;
   }
+  if (parts.role) u += parts.role;
+  if (parts.sessionDelta != null) {
+    u += parts.sessionDelta
+      ? `<session_since_last_consult>\nWhat happened in the agent's session since its last consult with you:\n${parts.sessionDelta}\n</session_since_last_consult>\n\n`
+      : `<session_since_last_consult>\nNothing new in the agent's session since its last consult with you.\n</session_since_last_consult>\n\n`;
+  }
   if (parts.files) u += `<files>${parts.files}</files>\n\n`;
   if (parts.images) u += `<attached_images>\n${parts.images}\n</attached_images>\n\n`;
   return u + `<agent_question>\n${scrub(question)}\n</agent_question>\n</follow_up>`;
@@ -179,4 +185,67 @@ export function turnUsage(cum, prev) {
   const tot = { input: cum.input || 0, cached: cum.cached || 0, output: cum.output || 0 };
   const p = prev || { input: 0, cached: 0, output: 0 };
   return { input: Math.max(0, tot.input - (p.input || 0)), cached: Math.max(0, tot.cached - (p.cached || 0)), output: Math.max(0, tot.output - (p.output || 0)), tot };
+}
+
+// ---------- session threads: one per calling session + model (or panel set) ----------
+// Without follow_up, a consult continues the calling session's thread with those models (agy reads the earlier turns
+// from its cache; a new conversation never does): the first one sends the transcript, later ones only what happened in
+// the session since the previous consult. The thread keeps `session: { key, last }` (last = id of the newest transcript
+// part already sent).
+
+export const CONTEXT_MODES = ["continue", "fresh", "blind"];
+export const ROLES = ["red_team", "oracle"];
+
+/** Key of a session thread: the session + the sorted models (+ "panel" for ask_panel). */
+export function sessionKey(sessionId, models, panel = false) {
+  return `${sessionId}|${[...new Set(models)].sort().join(",")}${panel ? "|panel" : ""}`;
+}
+
+/** Newest thread that is the session thread of `key` (null if none). */
+export function findSessionThread(dir, key, now = Date.now()) {
+  if (!key) return null;
+  const h = listThreads(dir).find((t) => t.session?.key === key) || null;
+  const age = h ? now - Date.parse(h.updated || h.created || 0) : 0;
+  return h && age < THREAD_DAYS * 86400e3 ? h : null;
+}
+
+/** Marks thread `id` as the session thread of `session.key` (from what was sent up to `session.last`). */
+export function setSession(dir, id, session) {
+  const h = readThread(dir, id);
+  h.session = session;
+  h.updated = new Date().toISOString();
+  saveThread(dir, h);
+}
+
+/**
+ * What happened in the session since the last consult. parts = [{ id, text }] (whole active transcript, in order);
+ * last = id of the newest part already sent. { ok: false, reason } when that part is gone (compacted or rewound).
+ * skip(part): parts left out (the consults of this same thread: the model already has its own answers).
+ */
+export function transcriptDelta(parts, last, skip = () => false) {
+  if (!last) return { ok: false, reason: "no mark of what was sent before" };
+  const i = parts.findIndex((p) => p.id === last);
+  if (i < 0) return { ok: false, reason: "the session was compacted or rewound since the last consult" };
+  const after = parts.slice(i + 1).filter((p) => !skip(p));
+  return { ok: true, text: after.map((p) => p.text).join("\n\n"), count: after.length, last: parts.length ? parts[parts.length - 1].id : last };
+}
+
+/**
+ * Context mode of a consult without follow_up. explicit (the agent's `context`) always wins; otherwise the caller's
+ * effort decides: low/medium/high (or unknown) → continue; xhigh → continue unless the session thread already has
+ * `freshAfter` turns or more; max → fresh, and on a panel one member blind. Returns { mode, why, blindOne }.
+ */
+export function pickMode({ explicit, effort, turns = 0, freshAfter = 6, panel = false }) {
+  if (explicit && CONTEXT_MODES.includes(explicit)) return { mode: explicit, why: "chosen by the agent", blindOne: false };
+  const e = String(effort || "").toLowerCase();
+  if (e === "max") return { mode: "fresh", why: `effort max: an independent answer${panel ? ", one member blind" : ""}`, blindOne: panel };
+  if (e === "xhigh" && turns >= freshAfter) return { mode: "fresh", why: `effort xhigh and the session thread already has ${turns} turns`, blindOne: false };
+  return { mode: "continue", why: e ? `default for effort ${e}` : "default", blindOne: false };
+}
+
+/** Role prompt for an advisor (ask: role; ask_panel: roles). */
+export function roleText(role) {
+  if (role === "red_team") return `<your_role>\nRED TEAM. Your job is to break what the agent proposes: find the smallest concrete counter-example (an input, a sequence of events, a state, a configuration) that makes it fail, and say exactly how it fails. Ignore style. If you cannot break it, say what you tried.\n</your_role>\n\n`;
+  if (role === "oracle") return `<your_role>\nORACLE. Before you look at the agent's code or solution, write down the invariants and edge cases a correct solution must satisfy (numbered). Only then check the solution against each one and say which hold, which break and which you cannot tell.\n</your_role>\n\n`;
+  return "";
 }
