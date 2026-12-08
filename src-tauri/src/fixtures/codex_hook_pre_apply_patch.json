@@ -1,0 +1,23 @@
+{
+  "_source": [
+    "https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/hooks/schema/generated/pre-tool-use.command.input.schema.json",
+    "https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/tests/suite/hooks.rs#L5258-L5326",
+    "https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/apply-patch/src/parser.rs#L1-L24",
+    "https://learn.chatgpt.com/docs/hooks.md (PreToolUse)"
+  ],
+  "_note": "Written from the official schema and source at rust-v0.174.0 (Codex CLI is not installed where this was built): NOT captured from a live run.",
+  "payload": {
+    "session_id": "019b2c4e-7a10-7d43-9c1e-5f2a6b7c8d90",
+    "turn_id": "turn-1",
+    "transcript_path": "C:\\Users\\user\\.codex\\sessions\\2026\\12\\08\\rollout-2026-12-08T10-00-00-019b2c4e-7a10-7d43-9c1e-5f2a6b7c8d90.jsonl",
+    "cwd": "C:\\work\\repo",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5.1-test",
+    "permission_mode": "default",
+    "tool_name": "apply_patch",
+    "tool_input": {
+      "command": "*** Begin Patch\n*** Update File: net/proto.txt\n@@\n-version = 1\n+version = 2\n port = 7777\n*** Add File: docs/notes.md\n+# Notes\n+hello\n*** End Patch"
+    },
+    "tool_use_id": "call_patch_1"
+  }
+}

@@ -44,6 +44,7 @@ import addons from './addons.ts';
 import guard from './guard.ts';
 import history from './history.ts';
 import simode from './simode.ts';
+import codexhooks from './codexhooks.ts'; // codex-x
 
 export const en = {
   ...app,
@@ -91,4 +92,5 @@ export const en = {
   ...guard,
   ...history,
   ...simode,
+  ...codexhooks,
 };

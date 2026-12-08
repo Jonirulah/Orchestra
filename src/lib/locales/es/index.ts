@@ -45,6 +45,7 @@ import addons from './addons.ts';
 import guard from './guard.ts';
 import history from './history.ts';
 import simode from './simode.ts';
+import codexhooks from './codexhooks.ts'; // codex-x
 
 export const es: Record<Key, string> = {
   ...app,
@@ -92,4 +93,5 @@ export const es: Record<Key, string> = {
   ...guard,
   ...history,
   ...simode,
+  ...codexhooks,
 };

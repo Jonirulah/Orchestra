@@ -139,6 +139,8 @@ export interface Settings {
   siMaxLines: number;
   siMaxFiles: number;
   siHooks: boolean;
+  /** codex-x: start new Codex terminals with Orchestra's hooks (experimental: not verified live). */
+  codexHooks: boolean;
   // --- SSH keys ---
   /** Fingerprint of servers with a saved password/passphrase: 'confirm' = Orchestra asks with the fingerprint; 'accept-new' = trust the first time. */
   sshHostKeyPolicy: HostKeyPolicy;
@@ -277,6 +279,7 @@ export const DEFAULTS: Settings = {
   siMaxLines: SI_DEFAULT_LINES,
   siMaxFiles: SI_DEFAULT_FILES,
   siHooks: false,
+  codexHooks: false,
   sshHostKeyPolicy: 'confirm',
   sftpDownloadDir: '',
   sftpAskDownload: false,
@@ -475,6 +478,7 @@ export function clampSettings(raw: unknown): Settings {
     siMaxLines: num(r.siMaxLines, SI_LIMITS.lines, D.siMaxLines),
     siMaxFiles: num(r.siMaxFiles, SI_LIMITS.files, D.siMaxFiles),
     siHooks: bool(r.siHooks, D.siHooks),
+    codexHooks: bool(r.codexHooks, D.codexHooks),
     sshHostKeyPolicy: oneOf(r.sshHostKeyPolicy, HOST_KEY_POLICIES, D.sshHostKeyPolicy),
     sftpDownloadDir: typeof r.sftpDownloadDir === 'string' ? r.sftpDownloadDir.slice(0, 500) : D.sftpDownloadDir,
     sftpAskDownload: bool(r.sftpAskDownload, D.sftpAskDownload),

@@ -108,8 +108,8 @@ test('rules between fields', () => {
   bad(1, (k) => { k.launch.resumeArgs = ['{id}', '{id}']; }, /exactly once/);
   bad(2, (k) => { k.launch.sessions = 'agy-log'; }, /sessions needs resumeArgs/);
   bad(1, (k) => { k.mcp.reader = null; }, /writable needs a reader/);
-  bad(1, (k) => { k.capabilities.siMode = true; }, /hooks is none/);
-  bad(1, (k) => { k.verified = 'live'; }, /hooks is none/);
+  bad(2, (k) => { k.capabilities.siMode = true; }, /hooks is none/); // opencode: Codex has hooks since codex-x
+  bad(2, (k) => { k.verified = 'live'; }, /hooks is none/);
   bad(1, (k) => { k.id = 'claude'; }, /repeats the id or alias "claude"/);
   bad(1, (k) => { k.aliases = ['agy']; }, /repeats the id or alias "agy"/);
   bad(1, (k) => { k.account.dirPrefix = '.claude-'; }, /repeats another agent's prefix/);
