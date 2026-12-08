@@ -36,7 +36,7 @@ const REMOTE_FORBIDDEN: &[char] = &['\'', '"', '$', '\\', '`', '!', '\0', '\n', 
 
 /// What the frontend asks for, inside the pane's spawn spec. Only the vault entry NAME travels, never the token.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteClaude {
     /// Vault entry name, `claude-token:<account id>`.
     pub token_key: String,
@@ -44,6 +44,24 @@ pub struct RemoteClaude {
     pub cwd: String,
     /// Conversation id (lowercase UUID) chosen by Orchestra: resumed if its transcript exists on the server, created otherwise.
     pub session_id: String,
+    /// "Keep alive": the name of the tmux session (`orch-` + 8 lowercase letters/digits) Claude runs in on the server.
+    #[serde(default)]
+    pub tmux: Option<String>,
+    /// Keep alive only, never saved by the frontend: `fresh` ends the existing session first (relaunch with the chosen account).
+    /// Absent = attach to it if it is alive, create it otherwise.
+    #[serde(default)]
+    pub fresh: bool,
+}
+
+/// `orch-` and 8 lowercase letters or digits: the only thing that goes into a `tmux` command.
+pub fn is_tmux_name(s: &str) -> bool {
+    s.strip_prefix("orch-").is_some_and(|r| r.len() == 8 && r.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+}
+
+/// The account id of a token entry (`claude-token:<id>` -> `<id>`): what a kept-alive session records as its account, so the
+/// mark always matches the token that was actually sent.
+pub fn account_of(token_key: &str) -> Option<&str> {
+    if is_token_key(token_key) { token_key.strip_prefix(TOKEN_KEY_PREFIX) } else { None }
 }
 
 /// Any vault entry name that IS an account token, whatever its case (Windows Credential Manager matches target names
@@ -136,11 +154,16 @@ fn dq(s: &str) -> String {
 /// Everything that can fail without the token (PATH, `claude` missing, the folder, the transcript lookup) runs BEFORE the
 /// marker, so a failed launch never receives it; the token is exported only on the line that `exec`s `claude`, so no other
 /// program on the server inherits it.
-fn inner_script(cwd: &str, session_id: &str, nonce: &str) -> String {
+fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>) -> String {
     let n = nonce;
     let mut s = String::new();
     // A `set -x` in `.bashrc` would trace `T=<token>` to the terminal; a `set -a` would export it to `stty`.
     s.push_str("set +xva 2>/dev/null; ");
+    if let Some(name) = tmux {
+        // Inside the kept-alive session's own pty: refuse `write`/`wall` there too, and drop the script copy (`S`, no token)
+        // from this shell and from the session environment.
+        s.push_str(&format!("mesg n 2>/dev/null; unset S; tmux set-environment -t ={name} -u S >/dev/null 2>&1; "));
+    }
     // `claude` from the native installer lives in ~/.local/bin, which a non-login shell may lack; npm under nvm needs nvm.sh.
     s.push_str("PATH=\"$PATH:$HOME/.local/bin:$HOME/.claude/local:$HOME/.npm-global/bin\"; ");
     // The real program, not an alias or function (`exec` ignores those): `type -P` (bash), `whence -p` (zsh), `command -v` (sh).
@@ -164,6 +187,10 @@ fn inner_script(cwd: &str, session_id: &str, nonce: &str) -> String {
     ));
     s.push_str("stty echo 2>/dev/null; printf \"\\r\\033[2K\"; unset L; ");
     s.push_str("[ -n \"$T\" ] || { echo \"orchestra: the account token did not reach the server.\"; exit 1; }; ");
+    if let Some(name) = tmux {
+        // Only a session that got its token is "ready": one left waiting for it (a drop during the handshake) is recreated.
+        s.push_str(&format!("tmux set-environment -t ={name} ORCHESTRA_READY 1 >/dev/null 2>&1; "));
+    }
     s.push_str(&format!(
         "if [ -n \"$R\" ]; then {TOKEN_ENV}=\"$T\" exec \"$CL\" --resume={session_id}; else {TOKEN_ENV}=\"$T\" exec \"$CL\" --session-id {session_id}; fi"
     ));
@@ -182,15 +209,68 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
         return Err("Invalid conversation id.".into());
     }
     let cwd = validate_remote_cwd(&rc.cwd)?;
-    let inner = inner_script(&cwd, &rc.session_id, nonce);
-    let outer = format!(
-        "stty -echo 2>/dev/null; mesg n 2>/dev/null; S={}; if command -v bash >/dev/null 2>&1; then exec bash -ic \"$S\"; elif command -v zsh >/dev/null 2>&1; then exec zsh -ic \"$S\"; fi; eval \"$S\"",
-        dq(&inner)
-    );
+    let tmux = match rc.tmux.as_deref() {
+        Some(t) if !is_tmux_name(t) => return Err("Invalid tmux session name.".into()),
+        t => t,
+    };
+    let inner = inner_script(&cwd, &rc.session_id, nonce, tmux);
+    let outer = match tmux {
+        None => format!(
+            "stty -echo 2>/dev/null; mesg n 2>/dev/null; S={}; if command -v bash >/dev/null 2>&1; then exec bash -ic \"$S\"; elif command -v zsh >/dev/null 2>&1; then exec zsh -ic \"$S\"; fi; eval \"$S\"",
+            dq(&inner)
+        ),
+        Some(name) => {
+            let account = account_of(&rc.token_key).ok_or("Invalid account token name.")?;
+            keep_alive_script(name, account, nonce, &inner, rc.fresh)
+        }
+    };
     if outer.contains('\'') {
         return Err("Internal error building the remote command.".into());
     }
     Ok(format!("sh -c '{outer}'"))
+}
+
+/// The outer script of a kept-alive pane. A session that already holds its token (`ORCHESTRA_READY=1`) is reattached with NO
+/// handshake: the script first prints the report `OSC 7503 ; <nonce> ; <account it was born with> BEL`, which disarms the
+/// pane's watch (nothing will be typed) and tells Orchestra the real account. Otherwise any leftover session is ended and a new
+/// one runs the inner script (the handshake happens inside its window, so the token only ever lives in that window's
+/// `claude`; the tmux server never sees it), recording the account id (never the token) as `ORCHESTRA_ACCOUNT`. Ending: when
+/// claude exits the session is gone and the script exits 0; detached with the session still alive, it exits 3.
+fn keep_alive_script(name: &str, account: &str, nonce: &str, inner: &str, fresh: bool) -> String {
+    let n = nonce;
+    let t = format!("-t ={name}");
+    let mut s = String::from("stty -echo 2>/dev/null; mesg n 2>/dev/null; ");
+    s.push_str("command -v tmux >/dev/null 2>&1 || { echo \"orchestra: tmux is not installed on this server, so the session cannot be kept alive.\"; exit 1; }; ");
+    if fresh {
+        s.push_str(&format!("tmux kill-session {t} >/dev/null 2>&1; "));
+    }
+    s.push_str(&format!("if [ \"$(tmux show-environment {t} ORCHESTRA_READY 2>/dev/null)\" = ORCHESTRA_READY=1 ]; then "));
+    s.push_str(&format!("A=$(tmux show-environment {t} ORCHESTRA_ACCOUNT 2>/dev/null); "));
+    s.push_str(&format!("printf \"\\033]7503;%s;%s\\007\" \"{n}\" \"$A\"; "));
+    s.push_str("else ");
+    s.push_str(&format!("tmux kill-session {t} >/dev/null 2>&1; S={}; ", dq(inner)));
+    s.push_str("if command -v bash >/dev/null 2>&1; then R=\"exec bash -ic \\\"\\$S\\\"\"; elif command -v zsh >/dev/null 2>&1; then R=\"exec zsh -ic \\\"\\$S\\\"\"; else R=\"eval \\\"\\$S\\\"\"; fi; ");
+    s.push_str(&format!(
+        "tmux new-session -d -s {name} -e \"S=$S\" \"$R\" || {{ echo \"orchestra: could not start the tmux session (tmux 3.2 or later is needed).\"; exit 1; }}; "
+    ));
+    s.push_str(&format!("tmux set-environment {t} ORCHESTRA_ACCOUNT {account} >/dev/null 2>&1; unset S R; "));
+    s.push_str("fi; ");
+    // Also on reattach (sessions of an older Orchestra): no tmux status bar, OSC sequences of Claude's status line through
+    // (DCS passthrough), and Claude's title forwarded to the pane header.
+    for o in ["status off", "allow-passthrough on", "set-titles on", "set-titles-string \"#{pane_title}\""] {
+        // Options take a pane target: `=name:` (exact session, its current window); a bare `=name` is refused there.
+        s.push_str(&format!("tmux set-option -t ={name}: {o} >/dev/null 2>&1; "));
+    }
+    s.push_str(&format!("tmux attach-session {t}; tmux has-session {t} 2>/dev/null && exit 3; exit 0"));
+    s
+}
+
+/// The command that ends a kept-alive session (and its `claude`) on the server: run by `remote_claude_end` without a terminal.
+pub fn end_command(name: &str) -> Result<String, String> {
+    if !is_tmux_name(name) {
+        return Err("Invalid tmux session name.".into());
+    }
+    Ok(format!("sh -c 'tmux kill-session -t ={name} 2>/dev/null; exit 0'"))
 }
 
 /// `-o` options the frontend may pass for a remote Claude pane (what `sshArgs` in model.ts builds), with their values.
@@ -293,21 +373,82 @@ pub fn launch(
         nonce,
         token_key: r.token_key,
         deadline: std::time::Instant::now() + WATCH_WINDOW,
+        report: None,
     };
     Ok((spec, Some(hs)))
 }
 
+/// The full `ssh` argument list that ends a kept-alive session: like a pane's ([`ssh_args`], host key already trusted) but
+/// with no terminal (`-T`) and, without a saved secret, `BatchMode=yes` (nothing can prompt).
+pub fn end_args(spec: &crate::pty::SpawnSpec) -> Result<Vec<String>, String> {
+    let r = spec.remote_claude.as_ref().ok_or("Not a remote Claude pane.")?;
+    let name = r.tmux.as_deref().ok_or("This pane is not kept alive.")?;
+    if spec.program != "ssh" {
+        return Err("A remote Claude pane must run ssh.".into());
+    }
+    let mut args = ssh_args(&spec.args, end_command(name)?)?;
+    args[2] = "-T".into();
+    if !clean_env(&spec.env).contains_key(crate::vault::ENV_KEY) {
+        args.splice(0..0, ["-o".to_string(), "BatchMode=yes".to_string()]);
+    }
+    Ok(args)
+}
+
+/// Runs [`end_args`] (20 s at most). Never reads the account token.
+pub fn end_session(spec: &crate::pty::SpawnSpec) -> Result<bool, String> {
+    let args = end_args(spec)?;
+    let mut cmd = std::process::Command::new("ssh");
+    cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    if let Some(key) = clean_env(&spec.env).get(crate::vault::ENV_KEY) {
+        for (k, v) in crate::vault::askpass_env(key) {
+            cmd.env(k, v);
+        }
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("Could not run ssh: {e}"))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
+            return Ok(st.success());
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            return Err("The server did not answer in 20 s.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 // ---------- the marker watch ----------
 
-/// Watches a PTY's output for the ready marker. Pure (no I/O): `pty.rs` feeds it and acts on [`MarkerWatch::feed`].
+/// What the output said, once.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Hit {
+    None,
+    /// The ready marker: send the token.
+    Ready,
+    /// A kept-alive session was reattached: send nothing, ever. `Some(id)` = the account it was born with (a valid id).
+    Report(Option<String>),
+}
+
+/// Watches a PTY's output for the ready marker `ORCH-<nonce>` or the reattach report `OSC 7503 ; <nonce> ; <account> BEL`.
+/// Pure (no I/O): `pty.rs` feeds it and acts on [`MarkerWatch::feed`]. Fires once.
 ///
-/// ConPTY output is a screen redraw: the comparison runs on the text without escape sequences and without CR/LF, so a cursor
-/// move or a wrap in a narrow pane does not split the marker; a sequence cut between two reads is still skipped.
+/// ConPTY output is a screen redraw: the marker is compared on the text without escape sequences and without CR/LF, so a cursor
+/// move or a wrap in a narrow pane does not split it; a sequence cut between two reads is still skipped. The report must carry
+/// THIS launch's nonce, so nothing printed by another program (or replayed from an earlier session) counts.
 pub struct MarkerWatch {
     marker: Vec<u8>,
+    report: Vec<u8>,
     /// Tail of the cleaned output (at most the marker's length), so a marker split between reads still matches.
     seen: Vec<u8>,
     esc: Esc,
+    /// Body of the OSC being read (capped).
+    osc: Vec<u8>,
     fired: bool,
 }
 
@@ -320,23 +461,48 @@ enum Esc {
     Inter,
     /// CSI: until a final byte 0x40..=0x7E.
     Csi,
-    /// OSC/DCS/APC/PM/SOS string: until BEL or ESC \.
+    /// OSC: until BEL or ESC \ (its body is kept, capped).
+    Osc,
+    OscEsc,
+    /// DCS/APC/PM/SOS string: until BEL or ESC \.
     Str,
     /// ESC inside a string (maybe the ST terminator).
     StrEsc,
 }
 
+const OSC_CAP: usize = 256;
+
 impl MarkerWatch {
     pub fn new(nonce: &str) -> Self {
-        Self { marker: ready_marker(nonce).into_bytes(), seen: Vec::new(), esc: Esc::None, fired: false }
+        Self {
+            marker: ready_marker(nonce).into_bytes(),
+            report: format!("7503;{nonce};").into_bytes(),
+            seen: Vec::new(),
+            esc: Esc::None,
+            osc: Vec::new(),
+            fired: false,
+        }
     }
 
-    /// Feeds a chunk of output. Returns `true` exactly once: the first time the marker appears.
-    pub fn feed(&mut self, data: &[u8]) -> bool {
+    fn osc_end(&mut self) -> Hit {
+        let body = std::mem::take(&mut self.osc);
+        match body.strip_prefix(self.report.as_slice()) {
+            Some(rest) => {
+                let v = String::from_utf8_lossy(rest);
+                let id = v.strip_prefix("ORCHESTRA_ACCOUNT=").filter(|id| is_token_key(&format!("{TOKEN_KEY_PREFIX}{id}")));
+                Hit::Report(id.map(str::to_string))
+            }
+            None => Hit::None,
+        }
+    }
+
+    /// Feeds a chunk of output. Returns something other than [`Hit::None`] exactly once.
+    pub fn feed(&mut self, data: &[u8]) -> Hit {
         if self.fired {
-            return false;
+            return Hit::None;
         }
         for &b in data {
+            let mut hit = Hit::None;
             self.esc = match (self.esc, b) {
                 (Esc::None, 0x1b) => Esc::Start,
                 (Esc::None, b'\r' | b'\n') => Esc::None,
@@ -346,26 +512,49 @@ impl MarkerWatch {
                         self.seen.remove(0);
                     }
                     if self.seen == self.marker {
-                        self.fired = true;
-                        self.seen.clear();
-                        return true;
+                        hit = Hit::Ready;
                     }
                     Esc::None
                 }
                 (Esc::Start, b'[') => Esc::Csi,
-                (Esc::Start, b']' | b'P' | b'_' | b'^' | b'X') => Esc::Str,
+                (Esc::Start, b']') => {
+                    self.osc.clear();
+                    Esc::Osc
+                }
+                (Esc::Start, b'P' | b'_' | b'^' | b'X') => Esc::Str,
                 (Esc::Start, 0x20..=0x2f) | (Esc::Inter, 0x20..=0x2f) => Esc::Inter,
                 (Esc::Start, _) | (Esc::Inter, _) => Esc::None,
                 (Esc::Csi, 0x40..=0x7e) => Esc::None,
                 (Esc::Csi, _) => Esc::Csi,
+                (Esc::Osc, 0x07) => {
+                    hit = self.osc_end();
+                    Esc::None
+                }
+                (Esc::Osc, 0x1b) => Esc::OscEsc,
+                (Esc::Osc, _) => {
+                    if self.osc.len() < OSC_CAP {
+                        self.osc.push(b);
+                    }
+                    Esc::Osc
+                }
+                (Esc::OscEsc, b'\\') => {
+                    hit = self.osc_end();
+                    Esc::None
+                }
+                (Esc::OscEsc, _) => Esc::Osc,
                 (Esc::Str, 0x07) => Esc::None,
                 (Esc::Str, 0x1b) => Esc::StrEsc,
                 (Esc::Str, _) => Esc::Str,
                 (Esc::StrEsc, b'\\') => Esc::None,
                 (Esc::StrEsc, _) => Esc::Str,
             };
+            if hit != Hit::None {
+                self.fired = true;
+                self.seen.clear();
+                return hit;
+            }
         }
-        false
+        Hit::None
     }
 }
 

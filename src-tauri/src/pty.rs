@@ -49,6 +49,14 @@ pub struct Handshake {
     pub nonce: String,
     pub token_key: String,
     pub deadline: std::time::Instant,
+    /// Kept-alive pane reattached: told the account its session was born with (`None` = unknown). Nothing is sent then.
+    pub report: Option<Arc<dyn Fn(Option<String>) + Send + Sync>>,
+}
+
+/// What the reader must do after feeding the handshake.
+enum HandshakeStep {
+    Send(String, String),
+    Report(Arc<dyn Fn(Option<String>) + Send + Sync>, Option<String>),
 }
 
 /// Destination of the terminal output (in the real app, a Tauri `Channel`).
@@ -89,17 +97,20 @@ impl Session {
 
     /// Feeds output to the armed handshake. Returns the nonce and vault entry to send when the ready marker shows up (once);
     /// after the deadline the handshake is dropped and nothing is ever sent.
-    fn handshake_hit(&self, chunk: &[u8]) -> Option<(String, String)> {
+    fn handshake_hit(&self, chunk: &[u8]) -> Option<HandshakeStep> {
+        use crate::remote_launch::Hit;
         let mut g = self.handshake.lock();
         let hs = g.as_mut()?;
         if std::time::Instant::now() > hs.deadline {
             *g = None;
             return None;
         }
-        if !hs.watch.feed(chunk) {
-            return None;
+        match hs.watch.feed(chunk) {
+            Hit::None => None,
+            Hit::Ready => g.take().map(|h| HandshakeStep::Send(h.nonce, h.token_key)),
+            // Reattached: the handshake is dropped (the token is never read or sent for this launch).
+            Hit::Report(id) => g.take().and_then(|h| h.report.map(|f| HandshakeStep::Report(f, id))),
         }
-        g.take().map(|h| (h.nonce, h.token_key))
     }
 
     fn push_out(&self, chunk: &[u8]) {
@@ -321,13 +332,21 @@ pub fn spawn_with(
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
                             s.push_out(&buf[..n]);
-                            if let Some((nonce, key)) = s.handshake_hit(&buf[..n]) {
-                                // Own thread: a write into ConPTY can block while its output is not being read.
-                                let s2 = s.clone();
-                                let read = read_secret.clone();
-                                let _ = std::thread::Builder::new()
-                                    .name("pty-handshake".into())
-                                    .spawn(move || send_token(&s2, &nonce, &key, &*read));
+                            match s.handshake_hit(&buf[..n]) {
+                                Some(HandshakeStep::Send(nonce, key)) => {
+                                    // Own thread: a write into ConPTY can block while its output is not being read.
+                                    let s2 = s.clone();
+                                    let read = read_secret.clone();
+                                    let _ = std::thread::Builder::new()
+                                        .name("pty-handshake".into())
+                                        .spawn(move || send_token(&s2, &nonce, &key, &*read));
+                                }
+                                Some(HandshakeStep::Report(f, id)) => {
+                                    if s.is_live() {
+                                        f(id);
+                                    }
+                                }
+                                None => {}
                             }
                         }
                     }
@@ -563,6 +582,7 @@ mod tests {
             nonce: NONCE.into(),
             token_key: "claude-token:acc-1".into(),
             deadline: std::time::Instant::now() + Duration::from_secs(60),
+            report: None,
         }
     }
 
@@ -667,6 +687,8 @@ mod tests {
             token_key: "claude-token:acc-1".into(),
             cwd: "~/my app".into(),
             session_id: "1b4e28ba-2fa1-41d2-883f-0016d3cca427".into(),
+            tmux: None,
+            fresh: false,
         };
         let remote = crate::remote_launch::remote_command(&r, NONCE).unwrap();
         let mut sp = spec(&[]);
@@ -688,5 +710,31 @@ mod tests {
         let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
         let _ = std::fs::remove_file(&out_file);
         assert_eq!(got, vec![remote]);
+    }
+
+    #[test]
+    fn a_reattach_report_disarms_the_handshake_for_good() {
+        // The "server" reports a kept-alive session (this nonce) and then prints the ready marker anyway: the vault is never
+        // asked and the report is delivered once.
+        let script = format!(
+            "Start-Sleep 1; [Console]::Write([char]27 + ']7503;{NONCE};ORCHESTRA_ACCOUNT=acc-b' + [char]7); Start-Sleep 1; Write-Host 'ORCH-{NONCE}'; Start-Sleep 2"
+        );
+        let (calls, read) = recorder();
+        let reports = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let r2 = reports.clone();
+        let mut hs = armed();
+        hs.report = Some(Arc::new(move |a: Option<String>| r2.lock().push(a)));
+        let (tx, rx) = mpsc::channel();
+        let mut sp = spec(&["-NoProfile", "-NonInteractive", "-Command", &script]);
+        sp.program = "powershell.exe".into();
+        let s = spawn_with(sp, Some(hs), Box::new(move |_, c| { let _ = tx.send(c); }), read).unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        rx.recv_timeout(Duration::from_secs(40)).expect("did not exit");
+        let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
+        assert!(out.contains(&format!("ORCH-{NONCE}")), "the ready marker was printed: {out:?}");
+        assert!(calls.lock().is_empty(), "the vault was read after a reattach report");
+        assert_eq!(*reports.lock(), vec![Some("acc-b".to_string())]);
     }
 }

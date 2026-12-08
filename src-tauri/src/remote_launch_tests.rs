@@ -6,7 +6,7 @@ const SID: &str = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 const CANARY: &str = "sk-ant-oat01-CANARYdummyTOKENnotREAL_0123456789";
 
 fn rc(cwd: &str) -> RemoteClaude {
-    RemoteClaude { token_key: "claude-token:a-1".into(), cwd: cwd.into(), session_id: SID.into() }
+    RemoteClaude { token_key: "claude-token:a-1".into(), cwd: cwd.into(), session_id: SID.into(), tmux: None, fresh: false }
 }
 
 /// The inner script as `bash -ic` sees it, after the outer double quotes are undone.
@@ -181,37 +181,37 @@ fn the_payload_is_the_token_line_then_the_end_line() {
 #[test]
 fn the_marker_fires_once_even_split_wrapped_and_painted() {
     let mut w = MarkerWatch::new(NONCE);
-    assert!(!w.feed(b"\x1b[2J\x1b[Horchestra: delivering...\r\nORCH-0123456789"));
+    assert_eq!(w.feed(b"\x1b[2J\x1b[Horchestra: delivering...\r\nORCH-0123456789"), Hit::None);
     // Wrapped in a narrow pane: ConPTY moves the cursor and breaks the line in the middle; an OSC title in between.
-    assert!(!w.feed(b"abcdef\x1b[3;1H\x1b]0;title\x07012345\r\n6789ab"));
-    assert!(w.feed(b"cdef\x1b[0m"));
-    assert!(!w.feed(b"ORCH-0123456789abcdef0123456789abcdef"), "fires once: a later repaint sends nothing");
+    assert_eq!(w.feed(b"abcdef\x1b[3;1H\x1b]0;title\x07012345\r\n6789ab"), Hit::None);
+    assert_eq!(w.feed(b"cdef\x1b[0m"), Hit::Ready);
+    assert_eq!(w.feed(b"ORCH-0123456789abcdef0123456789abcdef"), Hit::None, "fires once: a later repaint sends nothing");
 }
 
 #[test]
 fn only_the_exact_marker_fires() {
     let mut w = MarkerWatch::new(NONCE);
     // The command line pieces (as `ssh -v` "Sending command" or an xtrace would show them), another nonce, a prefix: nothing.
-    assert!(!w.feed(b"printf ... \"ORCH-\" \"0123456789abcdef0123456789abcdef\""));
-    assert!(!w.feed(b"debug1: Sending command: sh -c 'S=\"...\\\"ORCH-\\\" \\\"0123456789abcdef0123456789abcdef\\\"'"));
-    assert!(!w.feed(b"+ printf 'orchestra: ...%s%s' ORCH- 0123456789abcdef0123456789abcdef"));
-    assert!(!w.feed(b"ORCH-ffffffffffffffffffffffffffffffff"));
-    assert!(!w.feed(b"ORCH-0123456789abcdef0123456789abcde"));
-    assert!(!w.feed(b"0123456789abcdef0123456789abcdef"));
+    assert_eq!(w.feed(b"printf ... \"ORCH-\" \"0123456789abcdef0123456789abcdef\""), Hit::None);
+    assert_eq!(w.feed(b"debug1: Sending command: sh -c 'S=\"...\\\"ORCH-\\\" \\\"0123456789abcdef0123456789abcdef\\\"'"), Hit::None);
+    assert_eq!(w.feed(b"+ printf 'orchestra: ...%s%s' ORCH- 0123456789abcdef0123456789abcdef"), Hit::None);
+    assert_eq!(w.feed(b"ORCH-ffffffffffffffffffffffffffffffff"), Hit::None);
+    assert_eq!(w.feed(b"ORCH-0123456789abcdef0123456789abcde"), Hit::None);
+    assert_eq!(w.feed(b"0123456789abcdef0123456789abcdef"), Hit::None);
     // Charset selection (`ESC ( B`, sent by tmux and others) leaves nothing behind.
-    assert!(!w.feed(b"\x1b(BORCH-0123456789abcdef0123456789abcde"));
-    assert!(w.feed(b"\x1b(Bf"), "ESC ( B in the middle of the marker");
+    assert_eq!(w.feed(b"\x1b(BORCH-0123456789abcdef0123456789abcde"), Hit::None);
+    assert_eq!(w.feed(b"\x1b(Bf"), Hit::Ready, "ESC ( B in the middle of the marker");
     let mut w = MarkerWatch::new(NONCE);
     // A sequence cut between two reads hides nothing and invents nothing.
-    assert!(!w.feed(b"\x1b["));
-    assert!(w.feed(b"31mORCH-0123456789abcdef0123456789abcdef"));
+    assert_eq!(w.feed(b"\x1b["), Hit::None);
+    assert_eq!(w.feed(b"31mORCH-0123456789abcdef0123456789abcdef"), Hit::Ready);
 }
 
 #[test]
 fn the_tail_stays_bounded() {
     let mut w = MarkerWatch::new(NONCE);
     for _ in 0..100 {
-        w.feed(&[b'a'; 1000]);
+        let _ = w.feed(&[b'a'; 1000]);
     }
     assert!(w.seen.len() <= ready_marker(NONCE).len());
 }
@@ -280,4 +280,89 @@ fn encrypted_backup_never_carries_an_account_token() {
     }
     assert!(!crate::encbackup::compatible("claude-token:a-1", "host:h1:password"));
     assert!(crate::encbackup::classify("host:h1:password").is_some(), "the allowlist itself still works");
+}
+
+// ---------- keep alive (tmux) ----------
+
+const NAME: &str = "orch-ab12cd34";
+
+fn keep(fresh: bool) -> RemoteClaude {
+    RemoteClaude { tmux: Some(NAME.into()), fresh, ..rc("~/app") }
+}
+
+#[test]
+fn the_keep_alive_script_reattaches_without_a_handshake_and_reports_its_account() {
+    let remote = remote_command(&keep(false), NONCE).unwrap();
+    assert_eq!(remote.matches('\'').count(), 2, "one word for the login shell");
+    assert!(!remote.contains('!'), "no history expansion characters");
+    assert!(!remote.contains(&ready_marker(NONCE)), "the command line never holds the whole marker");
+    assert!(remote.starts_with("sh -c 'stty -echo 2>/dev/null; mesg n 2>/dev/null; command -v tmux"), "{remote}");
+    let at = |needle: &str| remote.find(needle).unwrap_or_else(|| panic!("missing {needle}: {remote}"));
+    // A ready session: the report (with THIS nonce) and no handshake; it is the first thing on that path.
+    let ready = at("if [ \"$(tmux show-environment -t =orch-ab12cd34 ORCHESTRA_READY 2>/dev/null)\" = ORCHESTRA_READY=1 ]; then ");
+    let report = at(&format!("printf \"\\033]7503;%s;%s\\007\" \"{NONCE}\" \"$A\";"));
+    let create = at("tmux new-session -d -s orch-ab12cd34 -e \"S=$S\" \"$R\"");
+    assert!(ready < report && report < create);
+    // Otherwise a leftover (not ready) session is ended and a new one runs the handshake inside its window.
+    assert!(at("else tmux kill-session -t =orch-ab12cd34") < create);
+    // The account mark is the id from the token entry name, never the token; set when the session is created.
+    assert!(remote.contains("tmux set-environment -t =orch-ab12cd34 ORCHESTRA_ACCOUNT a-1 "), "{remote}");
+    assert!(remote.contains("tmux set-option -t =orch-ab12cd34: allow-passthrough on"), "options need a pane target: {remote}");
+    assert!(remote.contains("tmux set-option -t =orch-ab12cd34: status off"), "{remote}");
+    assert!(remote.ends_with("tmux attach-session -t =orch-ab12cd34; tmux has-session -t =orch-ab12cd34 2>/dev/null && exit 3; exit 0'"), "{remote}");
+    // Exact targets only (`=name`): never a prefix match on another session.
+    assert!(!remote.contains("-t orch-"), "{remote}");
+    assert!(!remote.contains(CANARY));
+    // Inside the window: S is dropped, and the session becomes "ready" only after the token arrived.
+    assert!(remote.contains("unset S; tmux set-environment -t =orch-ab12cd34 -u S"), "{remote}");
+    let got = remote.find("did not reach the server").unwrap();
+    let ready_mark = remote.find("tmux set-environment -t =orch-ab12cd34 ORCHESTRA_READY 1").unwrap();
+    assert!(got < ready_mark, "ready only after the token");
+    assert!(!remote.contains("kill-session -t =orch-ab12cd34 >/dev/null 2>&1; if ["), "attach mode never ends a ready session");
+}
+
+#[test]
+fn fresh_ends_the_session_first_and_bad_names_are_refused() {
+    let remote = remote_command(&keep(true), NONCE).unwrap();
+    assert!(remote.contains("exit 1; }; tmux kill-session -t =orch-ab12cd34 >/dev/null 2>&1; if ["), "{remote}");
+    for bad in ["orch-AB12CD34", "orch-ab12", "x-ab12cd34", "orch-ab12cd34;reboot", "orch-ab12cd3$"] {
+        let r = RemoteClaude { tmux: Some(bad.into()), ..keep(false) };
+        assert!(remote_command(&r, NONCE).is_err(), "{bad}");
+    }
+    assert!(end_command("orch-ab12cd34; rm -rf ~").is_err());
+    assert!(serde_json::from_str::<RemoteClaude>(&format!(
+        "{{\"tokenKey\":\"claude-token:a\",\"cwd\":\"~\",\"sessionId\":\"{SID}\",\"token\":\"x\"}}"
+    )).is_err(), "unknown fields are refused, not ignored");
+}
+
+#[test]
+fn the_report_needs_this_nonce_and_disarms_the_watch() {
+    let mut w = MarkerWatch::new(NONCE);
+    // Another nonce, or not our OSC: nothing.
+    assert_eq!(w.feed(b"\x1b]7503;ffffffffffffffffffffffffffffffff;ORCHESTRA_ACCOUNT=acc-x\x07"), Hit::None);
+    assert_eq!(w.feed(b"\x1b]0;title 7503;0123\x07"), Hit::None);
+    // Ours, split across reads, ST-terminated.
+    assert_eq!(w.feed(b"\x1b]7503;0123456789abcdef0123456789abcdef;ORCHESTRA_"), Hit::None);
+    assert_eq!(w.feed(b"ACCOUNT=acc-b\x1b\\"), Hit::Report(Some("acc-b".into())));
+    // Fired: a ready marker afterwards (a reattached Claude printing it, a forged one) sends nothing.
+    assert_eq!(w.feed(format!("ORCH-{NONCE}").as_bytes()), Hit::None);
+    // Unknown or malformed account: a report all the same (it disarms), with no account.
+    for body in ["", "-ORCHESTRA_ACCOUNT", "ORCHESTRA_ACCOUNT=a b", "acc-b", "ORCHESTRA_ACCOUNT=../x"] {
+        let mut w = MarkerWatch::new(NONCE);
+        assert_eq!(w.feed(format!("\x1b]7503;{NONCE};{body}\x07").as_bytes()), Hit::Report(None), "{body}");
+    }
+}
+
+#[test]
+fn ending_a_session_has_no_terminal_no_token_and_a_known_host_key() {
+    let mut sp = spec("ssh", &["-p", "2222", "dev@h"]);
+    sp.remote_claude = Some(keep(false));
+    let a = end_args(&sp).unwrap();
+    assert_eq!(&a[..5], &["-o", "StrictHostKeyChecking=yes", "-T", "-p", "2222"], "{a:?}");
+    assert_eq!(a.last().unwrap(), "sh -c 'tmux kill-session -t =orch-ab12cd34 2>/dev/null; exit 0'");
+    let mut no_secret = sp.clone();
+    no_secret.env.clear();
+    assert_eq!(&end_args(&no_secret).unwrap()[..2], &["-o", "BatchMode=yes"], "nothing can prompt without a saved secret");
+    sp.remote_claude = Some(rc("~"));
+    assert!(end_args(&sp).is_err(), "only kept-alive panes");
 }
