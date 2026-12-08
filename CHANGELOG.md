@@ -48,8 +48,17 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   is sent back once; launching agents without a consulted plan is refused once. A second line under the terminal's status and
   in the agent tree shows the level, why it fired, the consults of the turn and the session, the state and a low Google quota.
   Default level, per-account default, trigger and sensitive paths in Settings → Addons → Second Opinion; the level reaches your
-  statusline as `ORCHESTRA_SI_LEVEL`. At *max* the advisor asked cold may be one Second Opinion picked by itself: the hook reads
+  statusline as `ORCHESTRA_SI_LEVEL`. At *max* the advisor asked blind may be one Second Opinion picked by itself: the hook reads
   the `[context_used=…]` tag of the answer, not only the `context` argument.
+- **Super Intelligence mode cannot be met as a formality.** A consult counts only if an advisor answered (an error, or a panel
+  where nobody answered, does not) and only after the last code change of the turn: an edit, a shell command that writes a
+  file, or a subagent that comes back having changed code or with `UNVALIDATED risky-edits` in its receipt (which is also a
+  risk signal of its own). *Debate* needs answers from two model families, read from the `families=` and `answered=` counters
+  next to the `[context_used=…]` tag; with a single family available the level can still be met and the indicator says *one
+  family*. For *max*, cold means `blind` only: `fresh`, or leaving the session out, no longer counts. When the hook lets a turn
+  or a launch go on without the consult (it never asks twice), the indicator says **unvalidated** until the next consult
+  answers, and `si/hook.log` records it with what was missing. Which agents the mode is offered for comes from a capability
+  lookup, and hooks built from an agent's documentation alone are labelled *experimental (not verified live)*.
 - **Subagent receipts.** When a subagent returns, Orchestra computes a receipt from its transcript with plain code (no model, no
   tokens) and hands it to the parent agent in at most 8 lines: last test/build commands and exit codes, `dirty-after-test` (code
   edited after the last passing run), files written outside the working tree, commands that failed and were never retried, git

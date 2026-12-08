@@ -6,8 +6,11 @@
   import { app } from '../lib/store.svelte.ts';
   import * as so from '../lib/secondopinionbe.ts';
   import { displayName } from '../lib/model.ts';
-  import { SI_DEFAULT_GLOBS, SI_LEVELS, SI_LIMITS, cleanLevel, globsToText, textToGlobs, type SiLevel } from '../lib/simode.ts';
+  import { SI_DEFAULT_GLOBS, SI_LEVELS, SI_LIMITS, cleanLevel, globsToText, siAgentNames, siExperimentalNames, textToGlobs, type SiLevel } from '../lib/simode.ts';
 
+  /** Which agents the mode works with comes from the capability lookup, never from a sentence about each agent. */
+  const agents = siAgentNames();
+  const experimental = siExperimentalNames();
   let globsText = $state(globsToText(app.settings.siGlobs));
   /** Is Second Opinion registered in some Claude account? (null = not known yet). */
   let registered = $state<boolean | null>(null);
@@ -24,6 +27,7 @@
 <div class="si-card" data-testid="addon-si-mode">
   <h4>{t('simode.settings.title')}</h4>
   <p class="hint">{t('simode.settings.hint')}</p>
+  <p class="hint" data-testid="si-agents">{t('simode.settings.agents', { agents })}{#if experimental}{' '}{t('simode.settings.agentsExperimental', { agents: experimental })}{/if}</p>
   {#if registered === false && (app.settings.siDefault !== 'off' || app.settings.siHooks)}<p class="s-state bad" role="alert">{t('simode.settings.needsAddon')}</p>{/if}
 
   <label class="si-row">

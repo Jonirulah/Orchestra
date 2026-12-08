@@ -909,3 +909,22 @@ fn the_hook_log_says_when_one_family_was_all_there_was() {
     assert_eq!((log["decision"].as_str(), log.get("oneFamily")), (Some("block"), None), "{log}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Claude Code writes what a Stop hook said twice: as a meta user line and as an attachment. Either one shows whose
+/// hook held the agent (ours holds once per turn; somebody else's does not use up ours).
+#[test]
+fn a_stop_hook_that_held_the_agent_is_seen_in_the_attachment_too() {
+    let held = |text: &str, event: &str| json!({ "type": "attachment", "attachment": { "type": "hook_blocking_error", "hookName": event, "hookEvent": event, "blockingError": { "blockingError": text, "command": "x" } } }).to_string();
+    let ours = turn_of(&[prompt("p1", "x"), held(&format!("{MARKER} consult first"), "Stop")]);
+    assert!(ours.stop_blocked && !ours.foreign_stop);
+    let theirs = turn_of(&[prompt("p1", "x"), held("run the tests first", "Stop")]);
+    assert!(!theirs.stop_blocked && theirs.foreign_stop);
+    // Another event, or no text: nothing is claimed.
+    for l in [held("run the tests first", "PreToolUse"), held("", "Stop"), held("  ", "Stop")] {
+        let t = turn_of(&[prompt("p1", "x"), l]);
+        assert!(!t.stop_blocked && !t.foreign_stop);
+    }
+    // A new prompt is a new turn: what was held before does not count against it.
+    let next = turn_of(&[prompt("p1", "x"), held(&format!("{MARKER} consult first"), "Stop"), prompt("p2", "y")]);
+    assert!(!next.stop_blocked);
+}

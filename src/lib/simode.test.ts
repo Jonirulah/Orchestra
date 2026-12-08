@@ -4,9 +4,12 @@ import {
   PANE_ENV, SI_DEFAULT_GLOBS, cleanGlobs, cleanLevel, cleanTrigger, globsToText, levelOf, siAvailable, siConfig, siInUse, siLine, siMenu,
   textToGlobs, withSiSettings,
 } from './simode.ts';
+// The capability lookup is read through the namespace: on a tree without it these tests fail one by one.
+import * as si from './simode.ts';
+import type { SiCaps } from './simode.ts';
 import { DEFAULTS, clampSettings } from './settings.ts';
 import { RESERVED_ENV } from './agentenv.ts';
-import { claudeSpec, codexSpec } from './model.ts';
+import { agyCommand, claudeSpec, codexSpec } from './model.ts';
 
 const acc = (id: string, si?: unknown) => ({ id, name: id, dir: `C:\\Users\\u\\.claude-${id}`, isDefault: false, color: '#fff', provider: 'claude' as const, si });
 const claudePane = (id: string, accountId: string, si?: unknown) => ({ id, kind: 'agent', ref: accountId, si, spec: claudeSpec(acc(accountId), { settingsPath: 'C:\\d\\bin\\orchestra-settings.json', mcpConfig: 'C:\\d\\mcp.json' }) });
@@ -131,4 +134,106 @@ test('menu: four levels, follow the default, settings; unavailable outside Claud
   const na = siMenu({ level: 'off', source: 'default', own: undefined, inherited: 'off', available: false, set: () => calls.push('never'), openSettings: () => {} });
   assert.equal(na[0].disabled, true);
   assert.equal(na.some((i) => i.id.startsWith('level:')), false);
+});
+
+// ---------- the mode cannot be met as a formality: what the indicator says ----------
+
+test('indicator: a turn the hook let go without the consult says "unvalidated", and why', () => {
+  const u = siLine('consult', { level: 'consult', turn: 0, session: 2, state: 'unvalidated', reason: 'path', reasonDetail: 'src/net/a.rs', unmet: 'failed' })!;
+  assert.equal(u.text, 'SI · consult · risk: sensitive path · 0 this turn · 2 in session · unvalidated');
+  assert.equal(u.state, 'unvalidated');
+  assert.equal(u.tone, 'warn');
+  assert.match(u.title, /went on without the second opinion/);
+  assert.match(u.title, /Missing: the consults of this turn failed/);
+  // What is missing is explained while the consult is due, never once the level is met, and never as a raw code.
+  const lacking = [
+    ['none', /Missing: no Second Opinion consult/], ['stale', /Missing: the code changed after the last consult/], ['families', /Missing: the answers came from one model family/],
+    ['counts', /Missing: the answer does not say which model families answered/], ['cold', /Missing: no advisor was asked blind/], ['followup', /Missing: no follow-up/],
+  ] as const;
+  for (const [unmet, words] of lacking) {
+    assert.match(siLine('max', { level: 'max', turn: 1, session: 1, state: 'due', reason: 'diff', unmet })!.title, words, unmet);
+  }
+  assert.doesNotMatch(siLine('max', { level: 'max', turn: 1, session: 1, state: 'ok', reason: 'diff', unmet: 'cold' })!.title, /Missing/);
+  assert.doesNotMatch(siLine('max', { level: 'max', turn: 1, session: 1, state: 'due', reason: 'diff', unmet: 'cosmic' })!.title, /Missing|simode\./);
+  // The rule itself is always in the tooltip.
+  assert.match(siLine('consult', undefined)!.title, /after the last code change/);
+});
+
+test('indicator: one family is said, not passed off as a debate', () => {
+  const one = siLine('debate', { level: 'debate', turn: 1, session: 1, state: 'ok', reason: 'diff', oneFamily: true })!;
+  assert.equal(one.state, 'consulted (one family)');
+  assert.equal(one.text, 'SI · debate · risk: large diff · 1 this turn · 1 in session · consulted (one family)');
+  assert.match(one.title, /same model family/);
+  // Two families, or a level that asks for no panel: nothing to add.
+  assert.equal(siLine('debate', { level: 'debate', turn: 1, session: 1, state: 'ok', oneFamily: false })!.state, 'consulted');
+  assert.equal(siLine('consult', { level: 'consult', turn: 1, session: 1, state: 'ok', oneFamily: true })!.state, 'consulted');
+  // While something is still missing, that is what the state says.
+  assert.equal(siLine('max', { level: 'max', turn: 1, session: 1, state: 'due', reason: 'diff', unmet: 'cold', oneFamily: true })!.state, 'consult due');
+});
+
+test('indicator: a subagent that came back with risky edits is a reason of its own', () => {
+  const l = siLine('consult', { level: 'consult', turn: 0, session: 0, state: 'due', reason: 'subagent', reasonDetail: '1', unmet: 'stale' })!;
+  assert.equal(l.reason, 'risk: risky edits by a subagent');
+});
+
+// ---------- which agents can run the mode: a capability lookup ----------
+
+const cmdPane = (cmd: string) => ({ kind: 'agent', spec: { args: ['-NoLogo', '-NoExit', '-Command', cmd] } });
+const agyAcc = { dir: 'C:\\Users\\u\\.antigravity-lab', isDefault: false, provider: 'antigravity' as const };
+
+test('which agent a pane runs is read from its launch command', () => {
+  assert.equal(si.siAgentOf(claudePane('p-1', 'a')), 'claude');
+  assert.equal(si.siAgentOf({ kind: 'agent', spec: codexSpec() }), 'codex');
+  assert.equal(si.siAgentOf(cmdPane('& opencode --standalone')), 'opencode');
+  // Antigravity however it is launched: from PATH, from the detected path, with the account's environment around it.
+  assert.equal(si.siAgentOf(cmdPane(agyCommand(agyAcc))), 'antigravity');
+  assert.equal(si.siAgentOf(cmdPane(agyCommand(agyAcc, { exe: 'C:\\Users\\u\\AppData\\Local\\agy\\bin\\agy.exe' }))), 'antigravity');
+  assert.equal(si.siAgentOf(cmdPane(agyCommand({ ...agyAcc, isDefault: true }, { exe: 'C:/tools/agy.exe' }))), 'antigravity');
+  // Sign-in panes and plain shells run no agent.
+  assert.equal(si.siAgentOf(cmdPane(agyCommand(agyAcc, { login: true }))), null);
+  assert.equal(si.siAgentOf(cmdPane('& codex login')), null);
+  assert.equal(si.siAgentOf(cmdPane('& opencode auth login')), null);
+  assert.equal(si.siAgentOf(cmdPane('& magyar')), null);
+  assert.equal(si.siAgentOf({ kind: 'shell', spec: { args: ['-NoLogo'] } }), null);
+  assert.equal(si.siAgentOf({ kind: 'agent', spec: {} }), null);
+});
+
+test('availability comes from the capability lookup, not from the name of the agent', () => {
+  // In this tree only Claude Code is wired, and it was verified live.
+  assert.deepEqual(si.SI_CAPS.claude, { hooks: 'claude', siMode: true, verified: 'live' });
+  assert.deepEqual([siAvailable(claudePane('p-1', 'a')), si.siExperimental(claudePane('p-1', 'a'))], [true, false]);
+  assert.deepEqual([siAvailable(cmdPane('& codex')), siAvailable(cmdPane(agyCommand(agyAcc))), siAvailable(cmdPane('& opencode'))], [false, false, false]);
+  assert.equal(si.siAgentNames(), 'Claude Code');
+  assert.equal(si.siExperimentalNames(), '');
+
+  // With another table (what the shared agent descriptor will supply) the same panes change, and nothing else has to.
+  const caps: SiCaps = {
+    claude: si.SI_CAPS.claude,
+    codex: { hooks: 'codex', siMode: true, verified: 'docs-only' },
+    antigravity: { hooks: 'agy-plugin', siMode: true, verified: 'live' },
+    opencode: { hooks: 'none', siMode: true, verified: 'live' },
+  };
+  assert.deepEqual([si.siAvailable(cmdPane('& codex'), caps), si.siExperimental(cmdPane('& codex'), caps)], [true, true]);
+  assert.deepEqual([si.siAvailable(cmdPane(agyCommand(agyAcc)), caps), si.siExperimental(cmdPane(agyCommand(agyAcc)), caps)], [true, false]);
+  assert.equal(si.siCapabilityOf(cmdPane('& codex'), caps)?.hooks, 'codex');
+  // No hooks = no mode, whatever the flag says; an agent that is not in the table has no mode either.
+  assert.equal(si.siAvailable(cmdPane('& opencode'), caps), false);
+  assert.equal(si.siAvailable(cmdPane('& codex'), { claude: si.SI_CAPS.claude }), false);
+  assert.equal(si.siExperimental(cmdPane('& codex'), { claude: si.SI_CAPS.claude }), false);
+  assert.equal(si.siAgentNames(caps), 'Claude Code, Codex, Antigravity');
+  assert.equal(si.siExperimentalNames(caps), 'Codex');
+});
+
+test('a capability built from the documentation alone shows as experimental', () => {
+  const l = siLine('consult', { level: 'consult', turn: 0, session: 0, state: 'due', reason: 'path' }, { experimental: true })!;
+  assert.equal(l.note, 'experimental (not verified live)');
+  assert.equal(l.text, 'SI · consult · risk: sensitive path · 0 this turn · 0 in session · consult due · experimental (not verified live)');
+  assert.match(l.title, /built from its documentation/);
+  assert.equal(siLine('consult', undefined)!.note, null);
+  const m = siMenu({ level: 'consult', source: 'pane', own: 'consult', inherited: 'off', available: true, experimental: true, set: () => {}, openSettings: () => {} });
+  assert.deepEqual([m[0].id, m[0].disabled, m[0].label], ['experimental', true, 'Experimental here (not verified live)']);
+  assert.equal(m.filter((i) => i.id.startsWith('level:')).length, 4);
+  // Where the mode is not available the menu says which agents it works with, from the same table.
+  const na = siMenu({ level: 'off', source: 'default', own: undefined, inherited: 'off', available: false, set: () => {}, openSettings: () => {} });
+  assert.equal(na[0].label, 'Not available for this agent (works with: Claude Code)');
 });

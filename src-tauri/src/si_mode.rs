@@ -986,10 +986,10 @@ impl Turn {
                 }
             }
             Some("attachment") => {
-                // What a hook added to the context. Tool results never get here: only this is read for receipts.
                 let a = &v["attachment"];
-                if a["type"] == "hook_additional_context" {
-                    match &a["content"] {
+                match a["type"].as_str() {
+                    // What a hook added to the context. Tool results never get here: only this is read for receipts.
+                    Some("hook_additional_context") => match &a["content"] {
                         Value::String(s) => self.receipts_in(s),
                         Value::Array(items) => {
                             for s in items.iter().filter_map(Value::as_str) {
@@ -997,7 +997,19 @@ impl Turn {
                             }
                         }
                         _ => {}
+                    },
+                    // A Stop hook that held the agent (Claude Code also writes its feedback as a meta user line: either
+                    // one is enough). Text that cannot be read says nothing about whose hook it was.
+                    Some("hook_blocking_error") if a["hookEvent"] == "Stop" => {
+                        let text = a["blockingError"]["blockingError"].as_str().unwrap_or("");
+                        if text.contains(MARKER) {
+                            self.stop_blocked = true;
+                            self.asked_t = self.asked_t.max(line_time(v));
+                        } else if !text.trim().is_empty() {
+                            self.foreign_stop = true;
+                        }
                     }
+                    _ => {}
                 }
             }
             _ => {}
@@ -1477,7 +1489,12 @@ fn now_secs() -> u64 {
 ///   harness or its adapter, never by the model.
 /// - Besides answering it writes one line in the hook log and, when it lets something go without the level being met,
 ///   the pane's "unvalidated" mark (see [`Mark`]).
+/// - It never panics: whatever goes wrong inside is an allow.
 pub fn hook_decide(input: &Value, dir: &Path) -> Option<Value> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decide_and_record(input, dir))).ok().flatten()
+}
+
+fn decide_and_record(input: &Value, dir: &Path) -> Option<Value> {
     let started = std::time::Instant::now();
     let pane = input["orchestra_pane"].as_str().map(str::to_string).or_else(|| std::env::var(PANE_ENV).ok());
     let pane = pane.as_deref().filter(|p| valid_pane_id(p))?;
