@@ -292,13 +292,17 @@ fn agents_cannot_modify_rules() {
         ("Bash", json!({"command": format!("echo '{{}}' > '{msys}'")})),
         ("Bash", json!({"command": format!("sed -i 's/true/false/' \"{}\"", rules_file.replace('\\', "/"))})),
         ("PowerShell", json!({"command": format!("Remove-Item '{rules_file}'")})),
-        ("Bash", json!({"command": "cd \"$APPDATA/dev.orchestra.app\" && rm guard/rules.json"})),
+        ("Bash", json!({"command": format!("cd \"{}\" && rm guard/rules.json", data.to_string_lossy().replace('\\', "/"))})),
     ] {
         let out = hook(&data, &pre(tool, input.clone(), S1)).unwrap_or_else(|| panic!("not blocked: {tool} {input}"));
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny", "{tool} {input}");
         assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("can only be changed by the user"));
     }
     assert!(hook(&data, &pre("Read", json!({"file_path": rules_file}), S1)).is_none(), "reading is allowed");
+    // Reading through a shell, or a command that merely names the folder, is not a write either.
+    for cmd in [format!("cat '{}'", rules_file.replace('\\', "/")), "git add guard/projects/notes.md".to_string(), "rg -n deny guard/".to_string()] {
+        assert!(hook(&data, &pre("Bash", json!({"command": cmd}), S1)).is_none(), "{cmd}");
+    }
     assert!(hook(&data, &pre("Write", json!({"file_path": data.join("other.json").to_string_lossy()}), S1)).is_none());
     assert_eq!(read_log(&data, 1)[0].rule, "guard-files");
 

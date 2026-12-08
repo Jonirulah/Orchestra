@@ -34,7 +34,7 @@ use serde_json::Value;
 #[path = "receipt_erosion.rs"]
 mod erosion;
 #[path = "receipt_evidence.rs"]
-mod evidence;
+pub(crate) mod evidence;
 
 use erosion::Change;
 use evidence::{Evidence, Failure};

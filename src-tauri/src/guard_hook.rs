@@ -144,12 +144,14 @@ fn pre_tool_use(v: &Value, data: &Path, diff: &dyn Fn(&str, bool) -> Option<Stri
         receipt::scrub(raw, &receipt::machine_ctx(), 160)
     };
 
-    if guard::touches_guard_dir(&ev, data) {
+    // The guard rules and the settings and programs agents start with (`<data>/bin`): writes only, judged by the path they
+    // resolve to; reading them is never refused. The same barrier as the Super Intelligence hook, which also covers `<data>/si`.
+    if crate::si_protect::writes_into(tool, &v["tool_input"], cwd, &[guard::guard_dir(data), data.join("bin")]) {
         let hit = Hit {
             key: "builtin/guard-files".into(),
             id: "guard-files".into(),
             action: "block".into(),
-            message: "Orchestra's guard rules can only be changed by the user (Settings > Rules). Agents can read them with the list_rules tool.".into(),
+            message: "Orchestra's own settings and guard rules can only be changed by the user (Settings > Rules). Agents can read the rules with the list_rules tool.".into(),
             scope: "builtin".into(),
         };
         guard::record(data, session, agent, tool, &what(), &[&hit]);

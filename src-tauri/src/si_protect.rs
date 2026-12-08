@@ -43,9 +43,8 @@ pub(crate) struct Hit {
     pub target: String,
 }
 
-/// Does this tool call write into (or remove) one of `dirs`? (For the guard hook, which switches to it at the merge.) `cwd` = the agent's working folder (relative paths are
+/// Does this tool call write into (or remove) one of `dirs`? (Used by the guard hook.) `cwd` = the agent's working folder (relative paths are
 /// resolved against it). Fails open: whatever cannot be read is not a write.
-#[allow(dead_code)]
 pub(crate) fn writes_into(tool: &str, input: &Value, cwd: &str, dirs: &[PathBuf]) -> bool {
     write_hit(tool, input, cwd, dirs, &Homes::from_env()).is_some()
 }
