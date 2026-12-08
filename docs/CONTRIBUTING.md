@@ -66,7 +66,11 @@ area, and say so in the PR. If `cargo test` fails because `orchestra.exe` is run
   happen) as well as the happy path. Tests for pure modules sit next to them as `src/lib/<name>.test.ts`.
 - **Security rules** (full model in [SECURITY.md](SECURITY.md)):
   - Secrets (SSH passwords, passphrases, tokens) never go to `state.json`, logs, command-line arguments, environment values,
-    backups, error messages or any command's return value. Only the vault entry *name* travels.
+    backups, error messages or any command's return value. Only the vault entry *name* travels. The one exception is the opt-in
+    **encrypted backup** (`encbackup.rs`): it may carry the values of the allowlisted vault entries, only inside the encrypted file
+    (Argon2id + XChaCha20-Poly1305), written and read by the backend, never returned to the frontend; the plain backup still never
+    carries a secret. Adding a vault entry to its allowlist is a security change: document it in
+    [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets).
   - Run child processes with an argument array, never through a shell string; validate anything that could be read as an option
     (a leading `-`, whitespace).
   - Treat files the user imports, terminal output, server output and agent transcripts as data: validate, cap sizes, never

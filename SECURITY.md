@@ -24,6 +24,6 @@ SSH askpass helper, backup import and the opt-in usage query are the most sensit
 ## Security model
 
 How Orchestra stores data, what it protects and what it deliberately does not is described in
-[docs/SECURITY.md](docs/SECURITY.md). In short: no telemetry, no secrets in the state file or in backups, secrets live in the
-Windows Credential Manager, the MCP server listens on `127.0.0.1` only, and the only outbound request besides SSH is the opt-in
-usage query.
+[docs/SECURITY.md](docs/SECURITY.md). In short: no telemetry, no secrets in the state file or in plain backups (only the opt-in
+encrypted backup carries them, encrypted with your passphrase), secrets live in the Windows Credential Manager, the MCP server
+listens on `127.0.0.1` only, and the only outbound request besides SSH is the opt-in usage query.
