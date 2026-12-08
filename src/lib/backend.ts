@@ -808,6 +808,30 @@ export interface AgentInfo {
   consulting?: string[];
   /** Super Intelligence mode line of this pane (absent = the pane is not in the mode). See simode.ts. */
   si?: SiInfo | null;
+  /** Claude running on an SSH host, seen through its terminal output (remoteclaude.ts); absent for local agents. */
+  remote?: { host: string; costUsd: number | null; branch: string | null };
+}
+
+// ---------- Claude on SSH hosts (remote_claude.rs) ----------
+
+/** The host's `~/.claude/settings.json`: `state` file | none | link | other. Throws `hostkey`, `auth`, `network: …`, `timeout`… */
+export interface RemoteSettingsFile { state: 'file' | 'none' | 'link' | 'other'; content: string }
+export async function remoteClaudeSettingsRead(dest: import('./imagepaste.ts').UploadDest): Promise<RemoteSettingsFile> {
+  if (inTauri) return invoke<RemoteSettingsFile>('remote_claude_settings_read', { dest });
+  const settings = demoParam('rsl') === 'other'
+    ? { model: 'opus', statusLine: { type: 'command', command: '~/.claude/my-line.sh' } }
+    : { model: 'opus' };
+  return { state: 'file', content: `${JSON.stringify(settings, null, 2)}${String.fromCharCode(10)}` };
+}
+/** Replaces it with `nextB64` only if it still is `expectedB64` (null = it must not exist): `ok` | `changed` | `link`. */
+export async function remoteClaudeSettingsWrite(dest: import('./imagepaste.ts').UploadDest, expectedB64: string | null, nextB64: string): Promise<'ok' | 'changed' | 'link'> {
+  if (inTauri) return invoke<'ok' | 'changed' | 'link'>('remote_claude_settings_write', { dest, expected: expectedB64, next: nextB64 });
+  return 'ok';
+}
+/** Card data of a Claude session on the host (tail of its transcript), or null if the server has no such transcript. Unchecked: pass it through `cleanCard`. */
+export async function remoteAgentCard(dest: import('./imagepaste.ts').UploadDest, sessionId: string): Promise<unknown> {
+  if (inTauri) return invoke<unknown>('remote_agent_card', { dest, sessionId });
+  return null;
 }
 
 /** Does the transcript `<id>.jsonl` of that session exist under `<dir>/projects`? (`dir` = folder of a saved account, `id` = UUID.) Only checks that it exists. */
