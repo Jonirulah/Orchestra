@@ -541,6 +541,9 @@ everything about it says *experimental (not verified live)* until the check at t
 - **Turn it on**: **Settings → Addons → Hooks in Codex terminals → Start new Codex terminals with Orchestra's hooks**. Off by
   default; while it is off, a Codex terminal starts exactly as before and its **SI** menu says where to turn this on. Terminals
   that are already open need a restart. With it on, the **SI** button of a Codex terminal offers the levels, marked experimental.
+  Orchestra does not look at your Codex version when it starts a terminal: if Codex refuses the added options (an older Codex
+  may not know `--no-daemon` or hooks given with `-c`), the terminal shows Codex's own error and you turn the setting off or
+  update Codex. **Check** tells you which.
 - **How the hooks get there**: on the terminal's own command line, at every launch: `codex --no-daemon -c hooks.<Event>=[…]`
   for `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`, each one running Orchestra's own executable. **Orchestra writes
   nothing in `~/.codex` or in an account's folder.** A Codex config folder of Orchestra's own was not used because it would hide
