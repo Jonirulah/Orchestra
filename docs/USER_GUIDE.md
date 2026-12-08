@@ -120,8 +120,9 @@ local terminals, *Claude · auto*, switching account on a usage limit or account
 With the setting off it stays saved but nothing can use it. A backup brings its name and color but not its token: paste the
 token again on the other computer (its card says *no token on this computer*). *Automatic* keeps its own rotation, separate
 from *Claude · auto*; a token-only account only has usage data once one of its panes reported it (hosts with *Claude status*),
-so under *Most free* or *Soonest reset* an account without data comes after the ones with data. Removing it doesn't end a
-Claude kept alive on a server with it, and doesn't revoke the token (do that in your Claude account if it leaked).
+so under *Most free* or *Soonest reset* an account without data comes after the ones with data. Removing it turns its Claude
+panes into plain SSH panes and ends their kept-alive sessions on the server; it doesn't revoke the token (do that in your Claude
+account if it leaked).
 
 What happens: the pane runs `ssh` to the host with a command that finds `claude` (also in `~/.local/bin` and under nvm), goes to the
 folder, turns the echo off and asks for the token; Orchestra types it once and Claude starts with it. If `claude` is missing, the

@@ -230,7 +230,7 @@
   </div>
 {/each}
 {/each}
-{#if !app.accounts.length}<p class="hint">{@html t('settings.accounts.empty')}</p>{/if}
+{#if !app.accounts.length && !app.sshOnlyAccounts.length}<p class="hint">{@html t('settings.accounts.empty')}</p>{/if}
 
 {#if app.sshOnlyAccounts.length}
 <h4 class="acc-grp">{t('settings.accounts.sshOnlyHead', { n: app.sshOnlyAccounts.length })}</h4>

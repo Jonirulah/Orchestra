@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { exportSshOnly, freeId, isSshOnly, normalizeSshOnly, SSH_ONLY_LIMITS } from './sshonly.ts';
 import type { SshOnlyAccount } from './sshonly.ts';
-import { remoteAccountById, tokenAccounts } from './remotelaunch.ts';
+import { launchableAccount, remoteAccountById, tokenAccounts } from './remotelaunch.ts';
 import { normalizeAccounts } from './model.ts';
 import type { Account } from './model.ts';
 import { pickAccount } from './policy.ts';
@@ -282,7 +282,47 @@ test('backup replace: a file that moves a folder account\'s id into the SSH-only
   // Here: folder account acc-s1 holds a token. The file replaces the folder accounts (acc-1 only) and brings acc-s1 as SSH-only.
   const here: BackupState = { ...state(), accounts: [local('acc-s1', { hasToken: true })], sshOnlyAccounts: [] };
   const next = replaceFromBackup(here, { ...r.sections, accounts: [local('acc-1')] }, accountsOnly).state;
-  const moved = next.sshOnlyAccounts?.find((a) => a.id === 'acc-s1');
+  const moved = next.sshOnlyAccounts?.find((a) => a.name === 'Remote');
   assert.ok(moved);
   assert.equal(moved.hasToken, undefined, 'the flag is only kept for an id that was SSH-only here');
+  assert.notEqual(moved.id.toLowerCase(), 'acc-s1', 'that vault entry is still the folder account’s: the card must not name it');
+  assert.equal(launchableAccount(next.accounts, next.sshOnlyAccounts ?? [], 'acc-s1'), undefined, 'and no pane can launch with it');
+});
+
+test('backup replace: a file without SSH-only accounts (empty section) keeps the current ones and their tokens', () => {
+  const s = state();
+  s.sshOnlyAccounts = [];
+  const r = parseBackup(fileOf(s));
+  assert.ok(r.ok);
+  assert.deepEqual(r.sections.sshOnlyAccounts, []);
+  const here: BackupState = { ...state(), sshOnlyAccounts: [sshOnly('acc-s1', { hasToken: true }), sshOnly('acc-flagless')] };
+  const next = replaceFromBackup(here, r.sections, accountsOnly).state;
+  assert.deepEqual(next.sshOnlyAccounts?.map((a) => [a.id, a.hasToken]), [['acc-s1', true], ['acc-flagless', undefined]]);
+});
+
+test('backup replace never drops an SSH-only account that holds a token here; one without a token is replaced', () => {
+  const s = state();
+  s.sshOnlyAccounts = [sshOnly('acc-file', { name: 'FromFile' })];
+  const r = parseBackup(fileOf(s));
+  assert.ok(r.ok);
+  const here: BackupState = { ...state(), sshOnlyAccounts: [sshOnly('acc-tok', { hasToken: true }), sshOnly('acc-flagless')] };
+  const next = replaceFromBackup(here, r.sections, accountsOnly).state;
+  assert.deepEqual(next.sshOnlyAccounts?.map((a) => a.id), ['acc-file', 'acc-tok']);
+});
+
+test('backup merge: the same SSH-only id in another case is the same account (skipped, not a duplicate)', () => {
+  const s = state();
+  s.sshOnlyAccounts = [sshOnly('ACC-S1', { name: 'Upper' })];
+  const r = parseBackup(fileOf(s));
+  assert.ok(r.ok);
+  const next = mergeBackup(state(), r.sections, accountsOnly).state;
+  assert.deepEqual(next.sshOnlyAccounts?.map((a) => a.id), ['acc-s1']);
+});
+
+test('launchableAccount: only an existing account that holds a token, from either list', () => {
+  const accs = [local('l1', { hasToken: true }), local('l2')];
+  const ssh = [sshOnly('s1', { hasToken: true }), sshOnly('s2')];
+  assert.equal(launchableAccount(accs, ssh, 'l1')?.id, 'l1');
+  assert.equal(launchableAccount(accs, ssh, 's1')?.id, 's1');
+  for (const id of ['l2', 's2', 'gone', undefined]) assert.equal(launchableAccount(accs, ssh, id), undefined, String(id));
 });

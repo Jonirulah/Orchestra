@@ -366,29 +366,37 @@ Residual risks (also stated in the confirmation):
 An account can exist only as its token (*Add account → Claude → Token only (SSH hosts)*, offered only while the setting is on).
 It changes nothing in how the token travels; it only removes the local side:
 
-- **Its own list.** These accounts are saved under `sshOnlyAccounts` in `state.json` (id, name, color, marker, `hasToken`),
-  never in `accounts`, and their type has no folder field. Everything that works with local accounts (launching Claude, the
-  folder scans, quota files, the usage query and its token reader, hooks and the status line wrapper, Super Intelligence, tags,
-  automatic choice and switching on a usage limit, and the Rust code that reads `accounts` from `state.json`) never sees them. An
-  `accounts` entry marked `sshOnly`/`tokenOnly` is dropped when the state loads, so it can't turn into a folder account.
+- **Its own list.** These accounts are saved under `sshOnlyAccounts` in `state.json` (id, name, color, `provider: 'claude'`,
+  the `sshOnly` marker and `hasToken`), never in `accounts`, and their type has no folder field. Everything that works with
+  local accounts (launching Claude, the folder scans, quota files, the usage query and its token reader, hooks and the status
+  line wrapper, Super Intelligence, tags, automatic choice and switching on a usage limit, and the Rust code that reads
+  `accounts` from `state.json`) never sees them. An `accounts` entry marked `sshOnly`/`tokenOnly` is dropped when the state
+  loads, so it can't turn into a folder account.
 - **The token first.** Creating one writes the token to the vault first (same `claude-token:` validation in Rust) and saves the
   state at once; the account is added only if that worked (at most 100). No folder is created and no process starts. Removing
   it deletes the vault entry first; if that fails, the account stays, so no token is left behind without a card to remove it
-  from. A backup restore that drops one deletes its entry too. Removing does not end a Claude kept alive on a server (it keeps
-  the token in its environment until it exits) and does not revoke the token: only your Claude account can.
-- **No unreachable tokens.** A remote pane whose account is in neither list any more (removed, dropped by a restore, or
-  forgotten by an older Orchestra that doesn't know the list) becomes a plain SSH pane of its host at its next launch, so it
-  can't keep sending a token no card shows.
+  from. Removing it does not revoke the token (only your Claude account can), and a Claude running in an open pane keeps it in
+  its environment until it exits.
+- **No token without a card.** A remote pane launches only if its account exists in one of the two lists and holds a token.
+  Otherwise (the account was removed, its token was removed, a restore dropped it or gave its id to another account, or an older
+  Orchestra forgot the list) the pane becomes a plain SSH pane of its host, at once for a removal and otherwise at its next
+  launch, and a kept-alive session of it is ended on the server first (one `ssh` running `tmux kill-session`, as when such a
+  pane is closed; it never reads the token).
 - **Ids.** An id must be a simple id (as for any token entry) and unique across both lists, compared case-insensitively like
-  Credential Manager compares names (`ACC-x` and `acc-x` are one entry). An SSH-only account whose id a folder account already
-  uses is dropped when the state loads, and gets a new id (without the token flag) on import; a folder account from a backup
-  never takes an SSH-only account's id. So two accounts never share one vault entry, and a folder account's token flag never
-  moves to an SSH-only one (a restore keeps the flag only for an id that was SSH-only here).
+  Credential Manager compares names (`ACC-x` and `acc-x` are one entry). A token-only account whose id a folder account uses is
+  dropped when the state loads and when a backup file gives that id to one of its own folder accounts; on Merge or Replace it
+  gets a new id (without the token flag) if a folder account here uses it, and a folder account from the file never takes a
+  token-only account's id. So two accounts never share one vault entry, and a folder account's token never ends up behind a
+  token-only card (Replace keeps the flag only for an id that was token-only here).
 - **Off switch.** With the setting off they stay saved, Settings → Accounts shows them dimmed with only rename, color and
   Remove, and nothing can launch them (the store and Rust refuse as for any remote Claude pane).
-- **Backups** (plain and encrypted) carry `sshOnlyAccounts` with id, name, color and the marker only: never `hasToken`, never the
-  token (`claude-token:` entries stay outside the encrypted backup's allowlist). On import they are matched by id only, never by
-  folder, and never become folder accounts. Their usage, when a remote pane reports it, stays in memory.
+- **Backups** (plain and encrypted) carry `sshOnlyAccounts` with id, name, color, `provider` and the marker only: never
+  `hasToken`, never the token (`claude-token:` entries stay outside the encrypted backup's allowlist). On import they are
+  matched by id only, never by folder, and never become folder accounts. A restore never deletes a token: Replace keeps the
+  token-only accounts here when the file has none, and keeps those that hold a token here when the file brings others. Their
+  usage, when a remote pane reports it, stays in memory.
+- **Downgrade.** An older Orchestra doesn't know the list and drops it on its next save; the tokens stay in Credential Manager
+  (`claude-token:<id>`), unreachable (their panes become plain SSH panes). Delete them there by hand if you don't go back.
 
 ### Kept alive (tmux)
 

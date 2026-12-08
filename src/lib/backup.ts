@@ -610,14 +610,14 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
     // SSH-only accounts: by id only (there is no folder to compare). Same id as one here = the same account (skipped); an id
     // a folder account uses here gets a new one. Never `hasToken`: the token is pasted on this computer.
     const sshOnly = state.sshOnlyAccounts ?? [];
-    const sshIds = new Set(sshOnly.map((a) => a.id));
+    const sshIds = new Set(sshOnly.map((a) => idKey(a.id)));
     for (const a of src.sshOnlyAccounts ?? []) {
-      if (sshIds.has(a.id)) { report.accountsSkipped++; continue; }
+      if (sshIds.has(idKey(a.id))) { report.accountsSkipped++; continue; }
       if (sshOnly.length >= SSH_ONLY_LIMITS.count) { report.accountsSkipped++; continue; }
       const used = [...state.accounts.map((x) => x.id), ...sshOnly.map((x) => x.id)];
       const id = used.some((x) => idKey(x) === idKey(a.id)) ? freeId(used, () => uid('acc')) : a.id;
       sshOnly.push({ id, name: a.name, color: a.color, provider: 'claude', sshOnly: true });
-      sshIds.add(id);
+      sshIds.add(idKey(id));
       report.accountsAdded++;
     }
     if (sshOnly.length) state.sshOnlyAccounts = sshOnly;
@@ -705,15 +705,21 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     report.hostsAdded = state.hosts.length;
   }
   if (picks.accounts) {
-    // Each list is replaced only when the file brings it: a file with only SSH-only accounts keeps the folder accounts (and
-    // their tags and ignored folders), and an older file without the SSH-only section keeps the current ones.
+    // Each list is replaced only when the file brings some: a file with only SSH-only accounts keeps the folder accounts
+    // (and their tags and ignored folders), and one without SSH-only accounts (or an older file) keeps the current ones.
     const replaceLocal = src.accounts.length > 0 || !src.sshOnlyAccounts?.length;
-    // SSH-only: the flag stays only for an id that already held a token here AS AN SSH-ONLY account (never a folder
-    // account's: a file could otherwise move that id here and inherit its token under another name).
-    const sshHad = new Set((current.sshOnlyAccounts ?? []).filter((a) => a.hasToken).map((a) => a.id));
-    const ssh = src.sshOnlyAccounts
-      ? src.sshOnlyAccounts.map((a) => (sshHad.has(a.id) ? { ...a, hasToken: true } : a))
-      : current.sshOnlyAccounts ?? [];
+    const cur = current.sshOnlyAccounts ?? [];
+    let ssh: SshOnlyAccount[] = cur;
+    if (src.sshOnlyAccounts?.length) {
+      // The flag stays only for an id that already held a token here AS AN SSH-ONLY account; a file id that a folder
+      // account uses here gets a new one (that vault entry is the folder account's, even if this restore drops it).
+      const sshHad = new Set(cur.filter((a) => a.hasToken).map((a) => a.id));
+      const fileSsh = reIdAgainst(src.sshOnlyAccounts, current.accounts.map((a) => a.id), () => uid('acc'))
+        .map((a) => (sshHad.has(a.id) ? { ...a, hasToken: true } : a));
+      // A restore never deletes a token: the SSH-only accounts here that hold one and aren't in the file stay.
+      const inFile = new Set(fileSsh.map((a) => idKey(a.id)));
+      ssh = [...fileSsh, ...cur.filter((a) => a.hasToken && !inFile.has(idKey(a.id)))];
+    }
     if (replaceLocal) {
       // Same id as an account that already holds a token here: its vault entry (`claude-token:<id>`) is still valid.
       const hadToken = new Set(current.accounts.filter((a) => a.hasToken).map((a) => a.id));

@@ -22,8 +22,8 @@ import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import * as TG from './acctags.ts';
 import type { AccountTag, TagError, TagPolicy } from './acctags.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
-import { cleanRemote, newSessionId, nextRemoteSession, remoteAccountById, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validToken } from './remotelaunch.ts';
-import { cleanName, freeId, idKey, normalizeSshOnly, SSH_ONLY_LIMITS } from './sshonly.ts';
+import { cleanRemote, launchableAccount, newSessionId, nextRemoteSession, remoteAccountById, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validToken } from './remotelaunch.ts';
+import { cleanName, freeId, normalizeSshOnly, SSH_ONLY_LIMITS } from './sshonly.ts';
 import type { RemoteAccount, SshOnlyAccount } from './sshonly.ts';
 import { liveAccountFor, newTmuxName } from './tmuxaccount.ts';
 import { liveKeys } from './solive.ts';
@@ -1462,6 +1462,7 @@ class AppState {
     if (this.settings.lastAccountId === id) this.settings.lastAccountId = undefined;
     if (this.settings.lastRemoteAccountId === id) this.settings.lastRemoteAccountId = undefined;
     this.accountTags = TG.pruneTags(this.tagsCopy(), this.accounts);
+    this.demoteOrphans();
     this.persist();
     this.toast(t('store.toast.accountRemoved', { name: displayName(acc.name) }));
   }
@@ -1830,12 +1831,20 @@ class AppState {
     const h = this.hosts.find((x) => x.id === p.ref);
     if (p.remote !== undefined) {
       // Remote Claude: rebuilt from the saved host and account every time (state.json is not trusted for where the token
-      // goes). The account must still hold a token; without it the pane asks Rust anyway and shows why it can't start.
+      // goes). An account that no longer exists or holds no token (removed, its token removed, dropped by a restore, or a
+      // token-only account an older Orchestra forgot) makes it a plain SSH pane: no token entry is reachable without a card
+      // that holds it. A kept-alive session is ended on the server first: its Claude still has the token.
       const r = cleanRemote(p.remote);
-      // An account that no longer exists in either list (removed, dropped by a backup restore, or a token-only account an
-      // older Orchestra forgot) makes it a plain SSH pane: its token entry must not be reachable without a card for it.
-      if (!r || !h || !this.remoteAccountById(r.accountId)) {
-        delete p.remote; delete p.spec.remoteClaude; if (h) p.spec = sshSpec(h, this.settings.sshHostKeyPolicy); return;
+      if (!r || !h || !launchableAccount(this.accounts, this.sshOnlyAccounts, r.accountId)) {
+        if (r?.tmux && h) this.endOnServer(p);
+        delete p.remote; delete p.spec.remoteClaude;
+        if (h) {
+          p.spec = sshSpec(h, this.settings.sshHostKeyPolicy);
+          p.title = h.name || h.host;
+          p.icon = 'server';
+          if (r) this.toast(t('store.toast.remoteDemoted', { host: h.name || h.host }));
+        }
+        return;
       }
       p.remote = nextRemoteSession(r, { setting: this.settings.restoreClaudeSessions, ended: false });
       p.spec = remoteClaudeSpec(h, p.remote, this.settings.sshHostKeyPolicy);
@@ -1906,10 +1915,22 @@ class AppState {
     this.restartNow(id, undefined, true);
   }
 
+  /** Remote panes whose account can no longer launch (just removed, or its token removed) become plain SSH panes now, and a
+   *  kept-alive one has its session ended on the server (see refreshSshSpec). */
+  private demoteOrphans(): void {
+    for (const w of this.workspaces) for (const p of w.panes) {
+      if (p.remote && !launchableAccount(this.accounts, this.sshOnlyAccounts, p.remote.accountId)) this.refreshSshSpec(p);
+    }
+  }
+
   private endOnServer(p: Pane): void {
     if (!p.remote?.tmux) return;
-    this.refreshSshSpec(p);
-    const s = $state.snapshot(p.spec) as PaneSpec;
+    // Built here, not through refreshSshSpec: that one turns the pane of a removed account into a plain SSH pane, and the
+    // kept-alive Claude of a removed account (which still holds its token on the server) must be ended all the more.
+    const h = p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined;
+    const r = cleanRemote($state.snapshot(p.remote));
+    if (!h || !r?.tmux) return;
+    const s = remoteClaudeSpec(h, r, this.settings.sshHostKeyPolicy);
     if (!s.remoteClaude) return;
     const name = `${p.title} (${p.remote.tmux})`;
     void be.remoteClaudeEnd({ id: p.id, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude })
@@ -1933,6 +1954,7 @@ class AppState {
     if (!a) return;
     try { await be.secretDelete(tokenKey(a.id)); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return; }
     delete a.hasToken;
+    this.demoteOrphans();
     this.persist();
     this.toast(t('store.toast.tokenRemoved', { name: displayName(a.name) }));
   }
@@ -1984,6 +2006,8 @@ class AppState {
     try { await be.secretDelete(tokenKey(a.id)); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return; }
     this.sshOnlyAccounts = this.sshOnlyAccounts.filter((x) => x.id !== id);
     if (this.settings.lastRemoteAccountId === id) this.settings.lastRemoteAccountId = undefined;
+    if (this.quota[id]) { const q = { ...this.quota }; delete q[id]; this.quota = q; }
+    this.demoteOrphans();
     this.persistNow();
     this.toast(t('store.toast.accountRemoved', { name: displayName(a.name) }));
   }
@@ -2435,13 +2459,9 @@ class AppState {
     for (const id of closePanes) { this.conn.closed(id); T.dispose(id); delete this.live[id]; }
     this.customThemes = next.customThemes;
     this.hosts = next.hosts;
-    // SSH-only accounts a restore drops take their token with them (it is all they are), unless an account that stays
-    // uses that vault name.
-    const before = $state.snapshot(this.sshOnlyAccounts) as SshOnlyAccount[];
     this.accounts = next.accounts;
-    this.sshOnlyAccounts = normalizeSshOnly(next.sshOnlyAccounts ?? [], next.accounts.map((a) => a.id));
-    const stays = new Set([...this.accounts, ...this.sshOnlyAccounts].map((a) => idKey(a.id)));
-    for (const a of before) if (!stays.has(idKey(a.id))) void be.secretDelete(tokenKey(a.id)).catch(() => {});
+    // A restore never deletes a token (backup.ts keeps the SSH-only accounts that hold one here).
+    this.sshOnlyAccounts = normalizeSshOnly(next.sshOnlyAccounts ?? $state.snapshot(this.sshOnlyAccounts), next.accounts.map((a) => a.id));
     this.ignoredDirs = next.ignoredDirs;
     this.accountTags = TG.pruneTags(TG.normalizeTags(next.accountTags ?? this.tagsCopy()), next.accounts);
     this.workspaces = next.workspaces;
