@@ -3,7 +3,10 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
-## [Unreleased]
+## [0.6.2] - 2026-12-08
+
+Second Opinion tells the agent when to consult by itself, and the Super Intelligence level that enforces nothing is now
+called *On demand*.
 
 ### Added
 - **Second Opinion tells the agent when to consult.** The addon now sends MCP server instructions: the agent asks on its own

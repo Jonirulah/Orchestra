@@ -21,7 +21,7 @@ import { SI_DEFAULT_FILES, SI_DEFAULT_GLOBS, SI_DEFAULT_LINES, SI_LEVELS, SI_LIM
 import type { SiLevel, SiTrigger } from './simode.ts';
 
 /** Must match `version` in src-tauri/tauri.conf.json (a test watches it). */
-export const APP_VERSION = '0.6.1';
+export const APP_VERSION = '0.6.2';
 
 export type CursorStyle = 'bar' | 'block' | 'underline';
 export type RightClick = 'smart' | 'paste' | 'none';
