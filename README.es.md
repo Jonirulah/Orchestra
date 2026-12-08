@@ -51,17 +51,32 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
   esta sesión con él: solo se envía lo que ha pasado en la sesión desde la última consulta, no toda la transcripción otra vez.
   El agente elige otro modo cuando importa: `"fresh"` empieza una conversación nueva con toda la transcripción (cuando el
   asesor ya se ha casado con una postura, cambia el tema o antes de dar por terminado algo importante) y `"blind"` no manda
-  ni transcripción ni plan, solo la pregunta, los archivos y el `git diff` de la carpeta (para verificar un cambio terminado
-  o cuando el problema puede ser el propio enfoque del agente). El esfuerzo del agente decide el modo por defecto: con `max`
+  ni transcripción ni plan: el asesor recibe la pregunta, los archivos, todo lo que ha cambiado en el repositorio desde un
+  commit base (commits, cambios sin confirmar y archivos nuevos; `base_ref` fija la base) y tu propia petición, copiada por
+  Orchestra palabra por palabra (para verificar un cambio terminado o cuando el problema puede ser el propio enfoque del
+  agente). El esfuerzo del agente decide el modo por defecto: con `max`
   cada consulta es nueva y un miembro del panel va a ciegas; con `xhigh` el hilo empieza de nuevo tras 6 turnos (se puede
   cambiar). Cada respuesta dice qué modo se usó y por qué. Si la sesión se compactó, el hilo caducó o la sesión ha crecido
   demasiado desde la última consulta, empieza un hilo nuevo solo y lo dice.
 - **Papeles.** `role` (o `roles` por modelo en un panel): `red_team` busca el contraejemplo más pequeño que rompe la
-  propuesta; `oracle` escribe los invariantes y casos límite que debe cumplir una solución correcta antes de mirar el código.
-- **Un panel que discute.** `ask_panel` pone todos sus modelos en un solo hilo. `follow_up` con `cross: true` le da a cada uno la
-  última respuesta de los demás: tiene que decir en qué no está de acuerdo, qué se les pasó y si cambia su veredicto.
-  `rounds: 1-3` hace esas rondas de debate solo y devuelve todas. Un asesor también puede sugerir `Ask <model>:` para que otra
-  familia revise un punto concreto.
+  propuesta; `oracle` escribe los invariantes y casos límite que debe cumplir una solución correcta antes de mirar el código
+  (dos llamadas: la primera solo recibe el problema).
+- **Un panel que discute.** `ask_panel` pone todos sus modelos en un solo hilo; sin `models` pregunta a dos familias de modelos
+  distintas siempre que haya dos que funcionen, y lo dice cuando solo hay una. `follow_up` con `cross: true` le da a cada uno
+  la última respuesta de los demás sin sus nombres (*Advisor A/B*): tiene que decir qué está mal o falta en ellas y si cambia
+  su veredicto. `rounds: 1` hace ese cruce solo (2 o 3 únicamente si pides más) y devuelve todas las rondas. Un asesor también
+  puede sugerir `Ask <model>:` para que otra familia revise un punto concreto.
+- **Tan a fondo como pidas, y dice lo que hizo.** Con esfuerzo `xhigh` / `max` los asesores no tienen límite de longitud, pueden
+  leer y buscar más y reciben el nivel de esfuerzo real allí donde su proveedor lo admite. Cada consulta empieza con una línea
+  que se puede contar: `[context_used=blind by=agent] families=2 answered=2 failed=0 cross=1 truncated=0 avail=2 delta=3` (las
+  familias que respondieron, los fallos, si se cruzaron respuestas, si se recortó algo, cuántas familias se pueden consultar
+  ahora y cuántos archivos del cambio recibió de verdad un asesor a ciegas) y luego el esfuerzo que se mandó de verdad. Una
+  consulta a ciegas sin nada que enseñar dice `NO DELTA SENT` y por qué (si el cambio ya está en un commit: pasa `base_ref` =
+  el commit anterior).
+- **Menos de ti en lo que se manda.** Se quitan claves, tokens, contraseñas y correos, y la carpeta de usuario y las de las
+  cuentas de los agentes se escriben como `~` / `.claude-[account-1]`; los archivos nuevos sin seguimiento tienen tope y nunca
+  se mandan si el nombre parece de claves. Los asesores por CLI siguen recibiendo la ruta real de la carpeta, y el nombre de
+  usuario suelto, fuera de una ruta, no se filtra.
 - **Hilos que se vuelven a encontrar.** La herramienta `threads` lista los hilos de la sesión (modelos y turnos, edad, carpeta,
   tema). Se guardan 14 días.
 - **Modo en segundo plano opcional.** Con **Ajustes → Addons → Second Opinion → Consultas en segundo plano**, los agentes que
@@ -71,8 +86,9 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
   modelos de Antigravity con `read_file` y el buscador de Orchestra, Claude con Read/Grep/Glob, Codex en su sandbox de solo
   lectura y, ahora, los modelos de estilo OpenAI (OpenRouter, OpenAI, un servidor local) con un bucle de herramientas
   `read_file`, `list_dir`, `grep` y `glob` encerrado en esa carpeta (sin escribir ni ejecutar; secretos y salidas por `..` o
-  uniones, rechazados). El bucle para a las 20 rondas, 400 KB de salida de herramientas o 0,50 $ por consulta (todo
-  configurable); un modelo sin herramientas responde con lo enviado y la cabecera lo dice. La cabecera y el registro cuentan
+  uniones, rechazados). El bucle para a las 20 rondas, 400 KB de salida de herramientas o 0,50 $ por consulta (60 rondas, 1,2 MB y 2 $
+  con esfuerzo `xhigh` / `max`; todo configurable, bajo topes fijados en el código); un modelo sin herramientas responde con
+  lo enviado y la cabecera lo dice. La cabecera y el registro cuentan
   rondas, archivos leídos, búsquedas, tokens en caché y coste.
 - **Sabe qué asesores funcionan.** Una comprobación mira, por proveedor y cuenta, si la CLI está instalada (y es reciente), si
   hay sesión iniciada, cuánta cuota o saldo queda, qué modelos ofrece de verdad la cuenta y qué puede hacer el asesor en la

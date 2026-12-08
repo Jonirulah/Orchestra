@@ -1,0 +1,123 @@
+// Codex as an advisor (`codex exec`): what the server passes to the CLI, what it reads back, and the health check of a
+// Codex account. EVERY test here runs against the double (fixtures/second-opinion/fake-codex.mjs), which behaves like
+// what is known of the real CLI: none of this was checked with a real Codex (it was not installed where this was
+// written). Each test fails on the release before the fix (rel-060).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { server } from './second-opinion-client.mjs';
+import { FAKE_CODEX, tmp, config, dataDir, readLog, text, doctor } from './second-opinion-testkit.mjs';
+
+/** A Codex home signed in with a file, a log for the double and a data folder with only `codex` enabled. */
+function setup(extra = {}) {
+  const home = tmp('so-codex-'), flog = path.join(tmp('so-log-'), 'codex.jsonl');
+  fs.writeFileSync(path.join(home, 'auth.json'), '{}');
+  const d = dataDir(config(['codex']));
+  return { home, flog, d, env: { SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_CODEX: FAKE_CODEX, FAKE_CODEX_LOG: flog, CODEX_HOME: home, ...extra } };
+}
+const header = (r) => text(r).split('\n').find((l) => l.startsWith('## ')) || '';
+/** One consult to `codex` in a server of its own; returns the reply and the calls the double got. */
+async function consult(a, extra = {}) {
+  const s = server(a.env);
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'codex', question: 'q', include_session: false, folder: 'no', ...extra });
+    return { r, calls: readLog(a.flog) };
+  } finally { s.close(); }
+}
+
+test('Codex: the consult is not kept in its sessions folder when the CLI can run without it (--ephemeral, read from its --help)', async () => {
+  const a = setup();
+  const { r, calls } = await consult(a);
+  assert.ok(!r.isError, text(r));
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].args.includes('--ephemeral'), 'the consult (with the context of the session) was left in the sessions folder of Codex');
+  assert.equal(calls[0].persisted, null);
+  assert.equal(fs.existsSync(path.join(a.home, 'sessions')), false);
+  assert.equal(calls[0].args[0], 'exec');
+  assert.equal(calls[0].args.at(-1), '-', 'the prompt still comes through stdin');
+  assert.ok(!/session kept/.test(header(r)));
+  // An older CLI without the flag: it is not passed (no failed attempt), the consult answers, and the header says
+  // where the consult stayed.
+  const b = setup({ FAKE_CODEX_OLD: '1' });
+  const o = await consult(b);
+  assert.ok(!o.r.isError, text(o.r));
+  assert.equal(o.calls.length, 1, 'a failed attempt with a flag this CLI does not have');
+  assert.ok(!o.calls[0].args.includes('--ephemeral'));
+  assert.match(header(o.r), /session kept by Codex in its own folder \(this CLI has no --ephemeral\)/);
+});
+
+test('Codex: the tokens it reports (on stderr, not on stdout) reach the header, as the total they are', async () => {
+  const a = setup({ FAKE_CODEX_TOKENS: '12,345' });
+  const { r } = await consult(a);
+  assert.ok(!r.isError, text(r));
+  assert.match(header(r), /ChatGPT subscription · 12\.3k tokens in all/);
+  assert.match(header(r), / \?→\? tokens /, 'a total is not an output count');
+  const b = setup({ FAKE_CODEX_TOKENS: '987' });
+  assert.match(header((await consult(b)).r), /ChatGPT subscription · 987 tokens in all/);
+});
+
+test('Codex: effort max goes as max to a CLI that takes it; an older one gets xhigh and the header says so; a refusal is asked again with xhigh', async () => {
+  // 0.174.0 takes it: sent as it is, nothing to say.
+  const a = setup();
+  const one = await consult(a, { effort: 'max' });
+  assert.ok(!one.r.isError, text(one.r));
+  assert.deepEqual(one.calls.map((c) => c.effort), ['max'], 'max was lowered without a word');
+  assert.ok(!/sent as xhigh|refused/.test(header(one.r)), header(one.r));
+  // An older one does not know the level: xhigh, and said.
+  const b = setup({ FAKE_CODEX_VERSION: '0.170.0' });
+  const two = await consult(b, { effort: 'max' });
+  assert.ok(!two.r.isError, text(two.r));
+  assert.deepEqual(two.calls.map((c) => c.effort), ['xhigh']);
+  assert.match(header(two.r), /effort max sent as xhigh \(Codex 0\.170\.0 does not take max; 0\.174\.0 or later does\)/);
+  // A CLI that says 0.174.0 and still refuses it: once more with xhigh, and said (never a failed consult for this).
+  const c = setup({ FAKE_CODEX_REJECT_MAX: '1' });
+  const three = await consult(c, { effort: 'max' });
+  assert.ok(!three.r.isError, text(three.r));
+  assert.deepEqual(three.calls.map((x) => [x.effort, x.refused || null]), [['max', 'max'], ['xhigh', null]]);
+  assert.match(header(three.r), /effort max refused by this Codex: xhigh was used/);
+  // Another level is not touched.
+  const d = setup();
+  assert.deepEqual((await consult(d, { effort: 'high' })).calls.map((x) => x.effort), ['high']);
+});
+
+test('health check of Codex: a sign-in kept in the OS keyring counts, and what its config starts next to the advisor is said (names only)', async () => {
+  const home = tmp('so-codex-');
+  fs.writeFileSync(path.join(home, 'keyring.marker'), '');
+  const d = dataDir(config(['codex']));
+  const env = { SECOND_OPINION_CODEX: FAKE_CODEX, CODEX_HOME: home };
+  const a = await doctor(d, env);
+  assert.equal(a.rep.providers.codex.accounts[0].signedIn, true, 'no auth.json, but `codex login status` says it is signed in');
+  assert.equal(a.rep.models.codex.status, 'ok', JSON.stringify(a.rep.providers.codex));
+  assert.ok(!a.out.includes('sk-FAKE'), 'what `login status` prints is never passed on (it can show a masked key)');
+  // Not signed in anywhere.
+  fs.rmSync(path.join(home, 'keyring.marker'));
+  const b = await doctor(d, env);
+  assert.equal(b.rep.providers.codex.accounts[0].signedIn, false);
+  assert.match(b.rep.models.codex.reason, /Codex is not signed in/);
+  // An older CLI without `login status`: the file decides, as before.
+  fs.writeFileSync(path.join(home, 'auth.json'), '{}');
+  const c = await doctor(d, { ...env, FAKE_CODEX_OLD: '1' });
+  assert.equal(c.rep.providers.codex.accounts[0].signedIn, true);
+  assert.equal(c.rep.models.codex.status, 'ok');
+  // Its config starts MCP servers and a notify program with every `codex exec`, the advisor's too.
+  fs.writeFileSync(path.join(home, 'config.toml'), [
+    'model = "gpt-6"', '# [mcp_servers.commented_out]', 'notify = ["node", "C:/tools/notify-771.js"]',
+    '[mcp_servers.files]', 'command = "npx"', '[mcp_servers.files.env]', 'TOKEN = "SECRET-VALUE-771"',
+    '[mcp_servers."git hub"]', 'command = "gh-mcp"', '[mcp_servers.off]', 'command = "x"', 'enabled = false',
+  ].join('\n'));
+  const e = await doctor(d, env);
+  const acc = e.rep.providers.codex.accounts[0];
+  assert.deepEqual(acc.loads, { mcp: ['files', 'git hub'], hooks: true });
+  assert.match(acc.problems[0].msg, /its Codex config starts 2 MCP servers \(files, git hub\) and a notify or hook program with every consult/);
+  assert.match(acc.problems[0].fix, /enabled = false/);
+  assert.equal(e.rep.models.codex.status, 'warn');
+  assert.match(e.rep.models.codex.caps.how, /the MCP servers and hooks of the Codex config are NOT covered/);
+  assert.ok(!e.out.includes('SECRET-VALUE-771') && !e.out.includes('notify-771'), 'names only: no value of the config is passed on');
+  // Nothing of the kind in the config: nothing to say.
+  fs.writeFileSync(path.join(home, 'config.toml'), 'model = "gpt-6"\n');
+  const f = await doctor(d, env);
+  assert.deepEqual(f.rep.providers.codex.accounts[0].loads, { mcp: [], hooks: false });
+  assert.equal(f.rep.models.codex.status, 'ok');
+});
