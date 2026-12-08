@@ -1,8 +1,11 @@
 # Security model
 
 Orchestra runs on your machine, with your user's permissions, and talks only to `127.0.0.1` and to the SSH hosts you configure.
-It sends no telemetry. The single exception is the **opt-in usage query** (off by default, see below), which makes one read-only
-request to `api.anthropic.com` per signed-in account when you turn it on.
+It sends no telemetry. The exceptions: the **update check** (reads `latest.json` of the GitHub release), the **opt-in usage
+query** (off by default, see below), which makes one read-only request to `api.anthropic.com` per signed-in account when you
+turn it on, and the **Second Opinion** addon when you enable it (it sends the question and the context you allow to the model
+providers you configured, after its privacy filter). The agent CLIs you launch (Claude Code, Codex, Antigravity…) talk to their
+own services, as they do outside Orchestra.
 
 ## What is stored and where
 
@@ -103,7 +106,8 @@ and job stop, `full` runs them directly.
   and junctions followed, and the result must be inside the allowed roots: by default every fixed non-system disk plus your
   Desktop, Documents and Downloads. Always refused, whatever the roots: `%USERPROFILE%\AppData` (and `%APPDATA%`,
   `%LOCALAPPDATA%`), Orchestra's data folder, `~\.ssh`, Program Files, ProgramData, Windows, and any folder named `.ssh`,
-  `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.codex`, `.gemini`, `.claude*`, `.antigravity*` (or files such as `.netrc`,
+  `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.gemini`, `.claude*`, `.antigravity*`, `.codex*`, `.opencode*`, `.copilot*`,
+  `.qwen*`, `~\.local\share\opencode` (or files such as `.netrc`,
   `.git-credentials`, `.npmrc`). A download never writes through an existing link or junction and never replaces a file unless
   `overwrite` is set. Size limit 2 GiB by default.
 - `job_start(host, cmd, name?, cwd?)` runs the command detached (`setsid nohup`, own process group, no stdin, no time limit) and

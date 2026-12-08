@@ -140,7 +140,8 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   subagent. Keys, tokens and e-mails are removed before indexing; built in the background and updated incrementally (only
   files that changed). Search it from the top of **Consumption** (a result opens the stretch of the session around it) or, for
   agents, with the new MCP tools `search_history` and `read_history`; the calling session is left out of its own results.
-  The Codex parser is built from the documented format and is not yet verified against a live install.
+  The Codex parser is built from the documented format and is not yet verified against a live install. Set the environment
+  variable `ORCHESTRA_HISTORY_INDEX=off` to start Orchestra without the index (no indexing, no index file).
 - **One descriptor per agent** (`src/lib/agentkinds.json`): what Orchestra knows about each terminal agent (program, process
   names, launch, sign-in and resume arguments, config home and its environment, session check, transcripts, MCP reader, usage,
   hooks and capabilities) is one entry read by the interface and the backend, instead of lists spread over the code. Adding an
@@ -224,6 +225,9 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 
 ### Security
 
+- **Host file tools refuse every agent's account folders.** `upload_file` and `download_file` refuse, as local paths,
+  `.codex*`, `.opencode*`, `.copilot*`, `.qwen*` and `~/.local/share/opencode` too, as they already refused `.claude*`,
+  `.antigravity*` and `.gemini`.
 - **Second Opinion's privacy filter and blind delta close the leaks an independent review found.** A quoted secret goes whole
   (`MY_PASSWORD="two words 123"` used to lose only its first word; also single, backtick and `\"…\"` quotes, YAML, PowerShell,
   `set "X=…"`, `--password …`, short values such as Godot's `release_password="abc123"`). Private PEM blocks go also as
@@ -252,7 +256,7 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   form of it as `[home]` and agent account folders (`.claude-<name>`, `.codex-<name>`…) as `.claude-[account-1]`… in the
   transcript, the delta, file headers and tool errors; API advisors are shown the folder filtered. Not covered: CLI advisors
   get the real folder path (they open files by it) and Antigravity the real paths of attached images; a user name on its
-  own outside a path; Windows 8.3 short names.
+  own outside a path.
 
 ## [0.5.2] - 2026-12-07
 
