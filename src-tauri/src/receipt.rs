@@ -111,7 +111,13 @@ pub struct Ctx {
     pub running: bool,
     /// Only the end of a very large transcript was analysed.
     pub partial: bool,
+    /// The harness itself reported a normal end (status "completed" of the Agent tool or of the task notification):
+    /// stronger evidence than the transcript, whose last line may be a report tool or not flushed yet.
+    pub finished: bool,
 }
+
+/// Tools a subagent calls to hand its final report to its caller: not work, and a delivered one is a normal end.
+const REPORT_TOOLS: [&str; 1] = ["SubagentHandback"];
 
 // ───────────────────────────── paths ─────────────────────────────
 
@@ -851,7 +857,11 @@ pub fn compute(text: &str, ctx: &Ctx) -> Receipt {
         }
     }
 
-    let ended = if ctx.running {
+    // The last call was the report tool and it was delivered: a normal end without a final text.
+    let handed_back = calls.last().is_some_and(|c| REPORT_TOOLS.contains(&c.name.as_str()) && c.error == Some(false));
+    let ended = if ctx.finished || (handed_back && !ctx.running) {
+        "self"
+    } else if ctx.running {
         "running"
     } else {
         match &last_line {
@@ -899,7 +909,7 @@ pub fn compute(text: &str, ctx: &Ctx) -> Receipt {
     Receipt {
         agent: crate::mcp::clean_text(&ctx.agent, 64),
         ended: ended.into(),
-        tool_calls: calls.len() as u32,
+        tool_calls: calls.iter().filter(|c| !REPORT_TOOLS.contains(&c.name.as_str())).count() as u32,
         duration_secs: match (first_ts, last_ts) {
             (Some(a), Some(b)) if b >= a => Some((b - a) as u64),
             _ => None,

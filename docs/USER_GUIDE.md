@@ -256,7 +256,8 @@ with these words".
 - A rule has an `id`, `action` (`warn` or `block`), `message`, and `when`: one condition or a list (any of them). Inside a condition
   every field must match: `tool` (name or glob), `path` (glob on the file a tool writes, or on the write targets of a shell
   command), `command` and `commandNot` (regular expressions on a shell command), `cwd` (glob) and `diff` (regular expression on the
-  added lines of the staged diff). Optional: `source`, `date`, `expires` (`YYYY-MM-DD`, the rule stops after that day) and
+  added lines of the staged diff). A regular expression matches anywhere in the command: `node` also matches `node --test`; write
+  `^node +--version$` to match only that. Optional: `source`, `date`, `expires` (`YYYY-MM-DD`, the rule stops after that day) and
   `repeat` (a warn rule fires once per session unless `repeat` is true; a block rule always fires).
 - The page shows, for each rule, its switch, how many times it fired and when it last did, plus the recent firings (rule, tool and
   what was stopped). Rules with mistakes are listed and ignored.
