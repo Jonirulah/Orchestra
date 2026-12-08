@@ -680,7 +680,8 @@ verified live)*.
   ~`), a wildcard that cannot reach them (`rm ~/*.tmp`, while `rm -rf ~/*` is refused), or a search for a .NET call (`rg
   "[IO.File]::Delete(…)"`). It is a barrier against the obvious write, not a sandbox: a `cd` in one call and a relative write in
   the next, paths built from variables or subexpressions, encoded commands, a script that writes the file, 8.3 names,
-  junctions, abbreviated PowerShell parameter names (`-Pa`), `$(…)` inside double quotes and `env -S` get through. In Codex and Antigravity terminals it is experimental (not
+  junctions, abbreviated PowerShell parameter names (`-Pa`), `$(…)` inside double quotes, `env -S`, commands piped or
+  fed as a heredoc into a shell (`… | pwsh -c -`, `bash <<EOF`) and anything after an unclosed `(` get through. In Codex and Antigravity terminals it is experimental (not
   verified live). Each file or shell call now starts the hook once (about 25-30 ms); it decides
   from the call alone, reads no transcript and logs nothing unless it refuses.
 - **The indicator**: the status line of the terminal gets a second line, for example

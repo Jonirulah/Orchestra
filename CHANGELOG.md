@@ -27,7 +27,8 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   `FileSystem::`; `[IO.File]::Open`, `StreamWriter`, `Export-Csv`, `Expand-Archive`, `find -delete`, `git apply`/
   `reset --hard`, `tar -x -C`, `unzip -d`, `7z x -o`. A barrier against the obvious write, not a sandbox: a `cd` in one call
   and a relative write in the next, paths built from variables or subexpressions, encoded commands, scripts, 8.3 names,
-  junctions, abbreviated PowerShell parameters and `$(…)` inside double quotes get through. The hook now also sees Write, Edit, MultiEdit, NotebookEdit, Bash and PowerShell calls; it answers those from the
+  junctions, abbreviated PowerShell parameters, `$(…)` inside double quotes and commands piped into a shell
+  (`… | pwsh -c -`, `pwsh - <<EOF`) get through. The hook now also sees Write, Edit, MultiEdit, NotebookEdit, Bash and PowerShell calls; it answers those from the
   call alone (no transcript read, no log line unless it refuses). In Codex and Antigravity terminals their adapters pass the
   same writes and shell commands to it (experimental, not verified live).
 - **Super Intelligence mode: an empty blind is not cold.** At *max*, a blind advisor that Second Opinion says got no file

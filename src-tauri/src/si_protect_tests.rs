@@ -708,3 +708,21 @@ fn odd_input_fails_open_without_panicking() {
     assert!(denied(B, "echo ( ; rm {d}/si/config.json", REPO));
     assert!(denied(B, "echo } ; rm {d}/si/config.json", REPO));
 }
+
+/// .NET calls written over several lines or with a nested call (682a228 caught them: its pattern ran on the whole command).
+#[test]
+fn dotnet_calls_over_lines_or_nested_still_count() {
+    table(
+        "dotnet over lines",
+        &[
+            (P, "[System.IO.File]::WriteAllText(\n    \"$env:APPDATA\\dev.orchestra.app\\si\\config.json\",\n    $json)", REPO, DENY),
+            (B, "[System.IO.File]::WriteAllText(\n    \"$env:APPDATA\\dev.orchestra.app\\si\\config.json\",\n    $json)", REPO, DENY),
+            (P, r#"[IO.File]::WriteAllText("{dw}\si\config.json", (ConvertTo-Json $o))"#, REPO, DENY),
+            (P, r"[IO.File]::WriteAllText('{dw}\si\config.json', ($o | ConvertTo-Json))", REPO, DENY),
+            (P, r"[IO.File]::OpenWrite('{dw}\si\config.json')", REPO, DENY),
+            (P, r"del %USERPROFILE%\*.log", REPO, ALLOW),
+            (P, "rg -n \"WriteAllText(\" src\nGet-Content x", REPO, ALLOW),
+            (P, "[IO.File]::ReadAllText(\n  '{dw}\\si\\config.json')", REPO, ALLOW),
+        ],
+    );
+}

@@ -17,7 +17,8 @@
 //! What it does NOT stop (it is not a sandbox): a `cd` in one call and a relative write in the next, paths built from
 //! variables or subexpressions, encoded commands (base64), a script or program that writes the file itself (`python x.py`,
 //! `node -e`), 8.3 short names, junctions and links that point into the folders, abbreviated PowerShell parameter names,
-//! `$(…)` inside double quotes, `env -S`, and tools other than the shell and file tools.
+//! `$(…)` inside double quotes, `env -S`, commands piped or fed as a heredoc into a shell (`… | pwsh -c -`,
+//! `bash <<EOF`), .NET calls after an unclosed `(`, and tools other than the shell and file tools.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -176,6 +177,17 @@ impl Ctx<'_> {
             return None;
         }
         let text = clean(cmd, self.sh);
+        // .NET calls, on whole statements (a call may span lines or hold nested calls), unless the statement only
+        // searches or prints text. Relative paths: .NET resolves them against the process folder, which `cd` does not move.
+        for st in statements(&text, self.sh) {
+            let (all, _) = tokens(&st, self.sh);
+            let (start, _) = self.wrappers(&all, &mut cwd.clone());
+            if !all.get(start).is_some_and(|w| READERS.contains(&verb_of(w).as_str())) {
+                if let Some(h) = self.dotnet(&st, cwd.as_deref()) {
+                    return Some(h);
+                }
+            }
+        }
         let mut prev: Vec<String> = Vec::new();
         for (seg, piped) in segments(&text, self.sh) {
             let (all, redirects) = tokens(&seg, self.sh);
@@ -187,11 +199,6 @@ impl Ctx<'_> {
             let (start, xargs) = self.wrappers(&all, &mut cwd);
             let words = &all[start..];
             let verb = words.first().map(|w| verb_of(w)).unwrap_or_default();
-            if !READERS.contains(&verb.as_str()) {
-                if let Some(h) = self.dotnet(&seg, cwd.as_deref()) {
-                    return Some(h);
-                }
-            }
             // `… | xargs rm`: the paths printed before the pipe are what it removes (judged as written: inside only).
             let v = verb.as_str();
             if xargs && piped && (REMOVERS.contains(&v) || WRITERS.contains(&v) || MOVERS.contains(&v)) {
@@ -886,6 +893,66 @@ fn clean(cmd: &str, sh: Sh) -> String {
             _ => out.push(ch),
         }
         i += 1;
+    }
+    out
+}
+
+/// Statements of a command line: split on `;`, `|`, `&` and newlines outside quotes and outside parentheses (a call's
+/// arguments may span lines). An unclosed `(` keeps the rest in one statement.
+fn statements(cmd: &str, sh: Sh) -> Vec<String> {
+    let c: Vec<char> = cmd.chars().collect();
+    let esc = sh.esc();
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < c.len() {
+        let ch = c[i];
+        if let Some(q) = quote {
+            cur.push(ch);
+            if q == '"' && Some(ch) == esc && i + 1 < c.len() {
+                cur.push(c[i + 1]);
+                i += 2;
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            x if Some(x) == esc && i + 1 < c.len() => {
+                cur.push(x);
+                cur.push(c[i + 1]);
+                i += 2;
+                continue;
+            }
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '\n' | '\r' if depth > 0 => {
+                cur.push(' ');
+                i += 1;
+                continue;
+            }
+            '&' if (i > 0 && matches!(c[i - 1], '>' | '<')) || c.get(i + 1) == Some(&'>') => {}
+            ';' | '|' | '&' | '\n' if depth == 0 => {
+                if !cur.trim().is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+                cur.clear();
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(ch);
+        i += 1;
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur);
     }
     out
 }
