@@ -636,7 +636,7 @@ fn fx(agent: &str) -> Ctx {
     Ctx { agent: agent.into(), root: ROOT.into(), ..Default::default() }
 }
 
-/// A real transcript: the filter of `cargo test` matched nothing ("0 passed; 259 filtered out"), the line went through
+/// Cut from a real transcript (its code replaced by synthetic code): the filter of `cargo test` matched nothing ("0 passed; 259 filtered out"), the line went through
 /// `grep | head`, and the subagent ended with "ran it: the test passes".
 const ZERO_PASSED: &str = include_str!("fixtures/receipt_zero_passed.jsonl");
 
@@ -814,7 +814,7 @@ fn the_output_is_read_from_the_tool_use_result_when_the_content_is_empty() {
 
 // ───────────────────────────── generic scripts and the project's own list ─────────────────────────────
 
-/// A real transcript: `bash tools/release/test_release_tools.sh <dir>` with a clean exit 0, and "all green" as the
+/// Cut from a real transcript (its code replaced by synthetic code): `bash tools/release/test_release_tools.sh <dir>` with a clean exit 0, and "all green" as the
 /// final answer. (Its output is in `toolUseResult.stdout`: Claude Code 2.1.332.)
 const GENERIC_SCRIPT: &str = include_str!("fixtures/receipt_generic_script.jsonl");
 
@@ -976,7 +976,7 @@ fn project_patterns_come_from_the_owners_project_files() {
 
 /// Adapted from a real transcript (there the attribute came with a NEW test; here it goes on a test that existed).
 const EROSION_IGNORE: &str = include_str!("fixtures/receipt_erosion_ignore.jsonl");
-/// A real transcript: the cases of a test file were moved into another one and the first went with `git rm`.
+/// Cut from a real transcript (its code replaced by synthetic code): the cases of a test file were moved into another one and the first went with `git rm`.
 const EROSION_DELETED: &str = include_str!("fixtures/receipt_erosion_deleted.jsonl");
 /// Three real edits: an assertion replaced by a comment, a `match` with four assertions cut to two, and
 /// `#[allow(...)]` put on an enum that existed, in a tests folder.
@@ -1305,7 +1305,7 @@ fn erosion_is_seen_in_whole_file_writes_and_multi_edits() {
 
 // ───────────────────────────── risky edits without a consult ─────────────────────────────
 
-/// A real transcript: an edit of `server/net/src/server.rs` (a risk path of the Super Intelligence mode), another of
+/// Cut from a real transcript (its code replaced by synthetic code): an edit of `server/net/src/server.rs` (a risk path of the Super Intelligence mode), another of
 /// an API file, one test run that passed, and no consult.
 const RISKY: &str = include_str!("fixtures/receipt_risky_no_consult.jsonl");
 
