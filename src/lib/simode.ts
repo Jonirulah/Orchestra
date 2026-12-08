@@ -233,8 +233,8 @@ const REASONS = ['path', 'subagent', 'diff', 'failures', 'agents', 'long', 'edit
 const STATES = ['due', 'blocked', 'pending', 'ok', 'unvalidated'];
 /** What the level still lacks (si_mode.rs → `Unmet::code`). */
 const UNMET = ['none', 'failed', 'stale', 'families', 'counts', 'cold', 'followup'];
-/** States in which "what is missing" explains the state. */
-const LACKING = ['due', 'blocked', 'unvalidated'];
+/** States in which "what is missing" explains the state ("pending" too: objections open and the level not met). */
+const LACKING = ['due', 'blocked', 'pending', 'unvalidated'];
 
 /**
  * The mode line of a pane. `info` = what the scan saw (absent: no session yet, or the scan has not run). `quota` =

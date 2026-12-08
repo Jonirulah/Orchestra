@@ -153,6 +153,10 @@ test('indicator: a turn the hook let go without the consult says "unvalidated", 
   for (const [unmet, words] of lacking) {
     assert.match(siLine('max', { level: 'max', turn: 1, session: 1, state: 'due', reason: 'diff', unmet })!.title, words, unmet);
   }
+  // Objections open and the level not met: both are said.
+  const open = siLine('max', { level: 'max', turn: 1, session: 1, state: 'pending', reason: 'diff', unmet: 'followup' })!;
+  assert.equal(open.state, 'objections pending');
+  assert.match(open.title, /Missing: no follow-up/);
   assert.doesNotMatch(siLine('max', { level: 'max', turn: 1, session: 1, state: 'ok', reason: 'diff', unmet: 'cold' })!.title, /Missing/);
   assert.doesNotMatch(siLine('max', { level: 'max', turn: 1, session: 1, state: 'due', reason: 'diff', unmet: 'cosmic' })!.title, /Missing|simode\./);
   // The rule itself is always in the tooltip.

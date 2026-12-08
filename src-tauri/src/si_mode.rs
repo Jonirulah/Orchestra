@@ -343,7 +343,9 @@ pub fn answer_head(result: &str) -> (Option<ContextUsed>, Option<Counts>) {
 }
 
 /// `Some(true)` = the tag says an advisor was asked BLIND (the whole call, or one member of the panel). A fresh thread
-/// is not blind. `None` = no tag. Whether that advisor answered is for [`ConsultCall::is_cold`] to say.
+/// is not blind. `None` = no tag. Whether that advisor answered is for [`ConsultCall::is_cold`] to say. (The hook
+/// reads the tag through [`answer_head`]; this view of it is what the tests of the tag pin.)
+#[cfg(test)]
 pub fn context_used_cold(result: &str) -> Option<bool> {
     answer_head(result).0.map(|c| c.mode == ContextMode::Blind || c.blind_one)
 }
@@ -1453,16 +1455,28 @@ fn turn_for(input: &Value) -> Turn {
     turn
 }
 
-/// The decision for one hook call, reading the config and the transcript. Pure but for those two reads.
-pub fn hook_decision(si_dir: &Path, pane: Option<&str>, stdin: &str) -> (Decision, Level) {
-    let Some(pane) = pane.filter(|p| valid_pane_id(p)) else { return (Decision::Allow, Level::Off) };
+/// What one hook call decides, reading the config and the transcript; pure but for those two reads (no log line, no
+/// mark). `None` = the pane is not in the mode. With the decision go the level, the config and the turn it was taken on.
+fn decision_of(si_dir: &Path, pane: &str, input: &Value) -> Option<(Decision, Level, Config, Turn)> {
+    if !valid_pane_id(pane) {
+        return None;
+    }
     let cfg = read_config(si_dir);
     let level = cfg.level_of(pane);
     if level == Level::Off {
-        return (Decision::Allow, level);
+        return None;
     }
-    let Ok(input) = serde_json::from_str::<Value>(stdin) else { return (Decision::Allow, level) };
-    (decide(&input, level, &cfg, &turn_for(&input)), level)
+    let turn = turn_for(input);
+    let d = decide(input, level, &cfg, &turn);
+    Some((d, level, cfg, turn))
+}
+
+/// [`decision_of`] for a hook input still in text, for the tests that only look at the decision.
+#[cfg(test)]
+pub fn hook_decision(si_dir: &Path, pane: Option<&str>, stdin: &str) -> (Decision, Level) {
+    let off = (Decision::Allow, Level::Off);
+    let (Some(pane), Ok(input)) = (pane, serde_json::from_str::<Value>(stdin)) else { return off };
+    decision_of(si_dir, pane, &input).map_or(off, |(d, level, ..)| (d, level))
 }
 
 fn log_line(si_dir: &Path, line: &str) {
@@ -1496,16 +1510,10 @@ pub fn hook_decide(input: &Value, dir: &Path) -> Option<Value> {
 
 fn decide_and_record(input: &Value, dir: &Path) -> Option<Value> {
     let started = std::time::Instant::now();
-    let pane = input["orchestra_pane"].as_str().map(str::to_string).or_else(|| std::env::var(PANE_ENV).ok());
-    let pane = pane.as_deref().filter(|p| valid_pane_id(p))?;
-    let cfg = read_config(dir);
-    let level = cfg.level_of(pane);
-    if level == Level::Off {
-        return None;
-    }
+    let pane = input["orchestra_pane"].as_str().map(str::to_string).or_else(|| std::env::var(PANE_ENV).ok())?;
+    let pane = pane.as_str();
+    let (d, level, cfg, turn) = decision_of(dir, pane, input)?;
     let event = input["hook_event_name"].as_str().unwrap_or("");
-    let turn = turn_for(input);
-    let d = decide(input, level, &cfg, &turn);
     let what = match &d {
         Decision::Allow | Decision::Yield(_) => "allow",
         Decision::Block(_) => "block",

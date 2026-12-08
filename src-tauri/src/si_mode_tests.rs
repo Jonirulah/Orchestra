@@ -281,13 +281,13 @@ fn requirement_per_level() {
     let answer = (SO_PANEL, json!({ "follow_up": "panel-1", "question": "my answers" }), TWO);
     assert_eq!(unmet(Level::Off, &[]), None);
     assert_eq!(unmet(Level::Consult, &[]), Some(Unmet::NoConsult));
-    assert_eq!(unmet(Level::Consult, &[ask.clone()]), None);
+    assert_eq!(unmet(Level::Consult, std::slice::from_ref(&ask)), None);
     // One advisor is not a debate, however often it is asked.
-    assert_eq!(unmet(Level::Debate, &[ask.clone()]), Some(Unmet::Families));
+    assert_eq!(unmet(Level::Debate, std::slice::from_ref(&ask)), Some(Unmet::Families));
     assert_eq!(unmet(Level::Debate, &[ask.clone(), cold.clone()]), Some(Unmet::Families));
-    assert_eq!(unmet(Level::Debate, &[panel.clone()]), None);
+    assert_eq!(unmet(Level::Debate, std::slice::from_ref(&panel)), None);
     assert_eq!(unmet(Level::Debate, &[ask.clone(), cross]), None);
-    assert_eq!(unmet(Level::Max, &[panel.clone()]), Some(Unmet::Cold));
+    assert_eq!(unmet(Level::Max, std::slice::from_ref(&panel)), Some(Unmet::Cold));
     assert_eq!(unmet(Level::Max, &[panel.clone(), cold.clone()]), Some(Unmet::FollowUp)); // no answer back yet
     assert_eq!(unmet(Level::Max, &[panel, cold, answer]), None);
 }
@@ -927,4 +927,21 @@ fn a_stop_hook_that_held_the_agent_is_seen_in_the_attachment_too() {
     // A new prompt is a new turn: what was held before does not count against it.
     let next = turn_of(&[prompt("p1", "x"), held(&format!("{MARKER} consult first"), "Stop"), prompt("p2", "y")]);
     assert!(!next.stop_blocked);
+}
+
+/// Every code the indicator can get has a text in both languages (the UI shows nothing for a code it does not know),
+/// and the lists a mark file is checked against are the codes the hook really writes.
+#[test]
+fn every_code_the_indicator_gets_has_a_text_in_both_languages() {
+    let reasons = [Reason::Path(String::new()), Reason::Subagent(1), Reason::Diff { lines: 1, files: 1 }, Reason::Failures(String::new()), Reason::Agents(1), Reason::Long(1), Reason::Edits(1)];
+    let unmet = [Unmet::NoConsult, Unmet::Failed, Unmet::Stale, Unmet::Families, Unmet::Counts, Unmet::Cold, Unmet::FollowUp];
+    assert_eq!(reasons.iter().map(Reason::code).collect::<Vec<_>>(), REASON_CODES);
+    assert_eq!(unmet.iter().map(|u| u.code()).collect::<Vec<_>>(), UNMET_CODES);
+    for (lang, text) in [("en", include_str!("../../src/lib/locales/en/simode.ts")), ("es", include_str!("../../src/lib/locales/es/simode.ts"))] {
+        let has = |key: String| assert!(text.contains(&format!("'{key}':")), "{lang}: no text for {key}");
+        REASON_CODES.iter().for_each(|c| has(format!("simode.reason.{c}")));
+        UNMET_CODES.iter().for_each(|c| has(format!("simode.unmet.{c}")));
+        // "idle" is the one state that shows nothing.
+        ["due", "blocked", "pending", "ok", "unvalidated"].iter().for_each(|s| has(format!("simode.state.{s}")));
+    }
 }
