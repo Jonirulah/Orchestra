@@ -58,6 +58,19 @@ test('tk handles dynamic keys and never returns inherited properties', () => {
   assert.equal(tk('toString'), 'toString');
 });
 
+test('tk: a third argument replaces the key when no catalogue has it (texts that exist only for some ids)', () => {
+  // A key that exists: the argument is ignored.
+  const s = 'show';
+  assert.equal(tk(`tray.${s}`, undefined, 'fallback'), 'Show Orchestra');
+  // A key nobody has: the given text, as is (it is not a template); '' lets the caller chain with ||.
+  assert.equal(tk('nope.missing', undefined, 'Copilot CLI'), 'Copilot CLI');
+  assert.equal(tk('nope.missing', { x: 1 }, 'keeps {x}'), 'keeps {x}');
+  assert.equal(tk('nope.missing', undefined, ''), '');
+  // Without it, as always: the key itself.
+  assert.equal(tk('nope.missing'), 'nope.missing');
+  assert.equal(tk('constructor', undefined, 'none'), 'none');
+});
+
 test('resolveLanguage: explicit choices win, system follows the browser language', () => {
   assert.equal(resolveLanguage('en', 'es-ES'), 'en');
   assert.equal(resolveLanguage('es', 'en-US'), 'es');

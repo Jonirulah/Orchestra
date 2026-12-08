@@ -3,6 +3,7 @@
   import { POLICIES } from '../lib/policy.ts';
   import { LIMITS } from '../lib/settings.ts';
   import { t, tk } from '../lib/i18n.ts';
+  import { kindOf } from '../lib/agentkinds.ts';
   import Toggle from './Toggle.svelte';
   import Slider from './Slider.svelte';
   import EnvList from './EnvList.svelte';
@@ -46,7 +47,7 @@
   }
 
   // Auto-compact: latest reason of each running Claude agent, in words.
-  const claudeAgents = $derived(app.agents.filter((a) => a.agent === 'claude'));
+  const claudeAgents = $derived(app.agents.filter((a) => kindOf(a.agent).autoCompact)); // kinds: the ones that can be compacted
   function compactWhy(a: (typeof app.agents)[number]): string {
     const r = app.compactReasons[a.paneId] ?? (s.autoCompact ? 'needs-idle-check' : 'disabled');
     const dev = app.compactDev;

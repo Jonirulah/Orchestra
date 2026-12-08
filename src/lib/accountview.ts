@@ -4,14 +4,17 @@ import { PROVIDERS, accountTitle, providerOf } from './model.ts';
 import type { Account, Provider } from './model.ts';
 import { nextReset, pressure } from './policy.ts';
 import type { Quota } from './policy.ts';
+import { tk } from './i18n.ts';
 import type { Key } from './i18n.ts';
+import { kindOf } from './agentkinds.ts';
 
 /** Which provider is shown: all or one. */
 export type AccountsFilter = 'all' | Provider;
 /** Order within each group (or the flat list). `free` and `reset` only make sense for Claude (the only one with quota). */
 export type AccountsSort = 'manual' | 'name' | 'free' | 'reset';
 
-export const ACCOUNTS_FILTERS: readonly AccountsFilter[] = ['all', 'claude', 'codex', 'opencode', 'antigravity'];
+// kinds: one filter, one group and one counter per agent kind of the descriptors (agentkinds.json), in the order of the file.
+export const ACCOUNTS_FILTERS: readonly AccountsFilter[] = ['all', ...PROVIDERS];
 export const ACCOUNTS_SORTS: readonly AccountsSort[] = ['manual', 'name', 'free', 'reset'];
 
 /** Loose rows that aren't an account: `auto` = "Claude · auto"; `codex` = the "Codex (ChatGPT)" launcher (only without a Default Codex account). */
@@ -36,21 +39,35 @@ export interface ViewCtx {
 export interface Section {
   /** `null` = flat list (grouping off). */
   provider: Provider | null;
-  /** Key of the group title (`null` in the flat list). */
+  /** Key of the group title (`null` in the flat list). A kind without a string of its own has no such key: paint `label`. */
   labelKey: Key | null;
+  /** Group title, ready to paint (`null` in the flat list). */
+  label: string | null;
   /** Is the heading painted? Only with effective grouping: ≥ 2 providers with accounts and more than one visible section. */
   heading: boolean;
   accounts: Account[];
   specialRows: SpecialRow[];
 }
 
-export const providerGroupKey = (p: Provider): Key =>
-  p === 'codex' ? 'sidebar.accounts.group.codex' : p === 'opencode' ? 'sidebar.accounts.group.opencode'
-    : p === 'antigravity' ? 'sidebar.accounts.group.antigravity' : 'sidebar.accounts.group.claude';
+/** Key of a group title (`sidebar.accounts.group.<kind>`). A kind added to the descriptors has no such string: paint
+ *  `providerGroupLabel`, which falls back to its product name. */
+export const providerGroupKey = (p: Provider): Key => `sidebar.accounts.group.${kindOf(p).id}` as Key;
+
+/** Title of a provider's group: its string of the locales ("ChatGPT (Codex)") or, without one, its product name. */
+export const providerGroupLabel = (p: Provider): string => {
+  const k = kindOf(p);
+  return tk(`sidebar.accounts.group.${k.id}`, undefined, k.name);
+};
+
+/** Short name of a provider on its filter chip ("ChatGPT"), or its product name. */
+export const providerChipLabel = (p: Provider): string => {
+  const k = kindOf(p);
+  return tk(`sidebar.accounts.chip.${k.id}`, undefined, k.name);
+};
 
 /** How many accounts each provider has (no filters of any kind). */
 export function providerCounts(accounts: readonly Account[]): Record<Provider, number> {
-  const n: Record<Provider, number> = { claude: 0, codex: 0, opencode: 0, antigravity: 0 };
+  const n: Record<Provider, number> = Object.fromEntries(PROVIDERS.map((p) => [p, 0]));
   for (const a of accounts) n[providerOf(a)]++;
   return n;
 }
@@ -65,7 +82,7 @@ export function effectiveFilter(filter: AccountsFilter, accounts: readonly Accou
 export function matchesText(a: Account, text: string, email?: string): boolean {
   const q = text.trim().toLowerCase();
   if (!q) return true;
-  return [a.name, email, providerOf(a)].some((x) => x?.toLowerCase().includes(q));
+  return [a.name, email, providerOf(a), kindOf(providerOf(a)).name].some((x) => x?.toLowerCase().includes(q));
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -79,7 +96,7 @@ export function sortAccounts(list: readonly Account[], sort: AccountsSort, ctx: 
   if (sort === 'name') return out.sort((a, b) => collator.compare(accountTitle(a), accountTitle(b)) || byIdx(a, b));
   // free / reset: only Claude with data takes part in the order; the rest (other providers or no data) goes last as it was.
   const key = (a: Account): number => {
-    if (providerOf(a) !== 'claude') return Infinity;
+    if (kindOf(providerOf(a)).usage !== 'claude') return Infinity;
     const q = ctx.quota[a.id];
     return sort === 'free' ? pressure(q, ctx.now) : nextReset(q, ctx.now);
   };
@@ -107,7 +124,7 @@ export function buildAccountView(accounts: readonly Account[], opts: ViewOpts, c
 
   if (!opts.group) {
     const rows = PROVIDERS.flatMap(rowsFor);
-    return [{ provider: null, labelKey: null, heading: false, accounts: sortAccounts(shown, opts.sort, ctx), specialRows: rows }];
+    return [{ provider: null, labelKey: null, label: null, heading: false, accounts: sortAccounts(shown, opts.sort, ctx), specialRows: rows }];
   }
 
   const sections: Section[] = [];
@@ -115,7 +132,7 @@ export function buildAccountView(accounts: readonly Account[], opts: ViewOpts, c
     const mine = shown.filter((a) => providerOf(a) === p);
     const rows = rowsFor(p);
     if (!mine.length && !rows.length) continue; // nothing to show: no empty group
-    sections.push({ provider: p, labelKey: providerGroupKey(p), heading: false, accounts: sortAccounts(mine, opts.sort, ctx), specialRows: rows });
+    sections.push({ provider: p, labelKey: providerGroupKey(p), label: providerGroupLabel(p), heading: false, accounts: sortAccounts(mine, opts.sort, ctx), specialRows: rows });
   }
   // Headings only if there really are several providers with accounts and several groups are shown (with only one they're redundant).
   const providersWithAccounts = PROVIDERS.filter((p) => providerCounts(accounts)[p] > 0).length;

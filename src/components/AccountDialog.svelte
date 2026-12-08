@@ -2,8 +2,10 @@
   import { app } from '../lib/store.svelte.ts';
   import { accountDir, displayName, providerLabel } from '../lib/model.ts';
   import type { Account, Provider } from '../lib/model.ts';
-  import { ADDABLE } from '../lib/providers.ts';
-  import { t } from '../lib/i18n.ts';
+  import { addable } from '../lib/providers.ts';
+  import { kindOf } from '../lib/agentkinds.ts';
+  import { capName, kindOwnText } from '../lib/kindtext.ts';
+  import { t, tk } from '../lib/i18n.ts';
   import Seg from './Seg.svelte';
 
   // Sentences with markup: {dir}, {login}, {line} and {flag} are painted as <code>; **...** as bold (see locales/en/dialogs.ts).
@@ -20,6 +22,9 @@
   const agyFolder = t('dialogs.account.agyHintFolder', { dir: SPLIT }).split(SPLIT);
   const agyStore = t('dialogs.account.agyHintStore', { var: SPLIT }).split(SPLIT);
   const agyLogin = t('dialogs.account.agyHintLogin', { login: SPLIT }).split(SPLIT);
+  // kinds: an agent kind without wording of its own (a new entry of agentkinds.json) gets these, filled from its descriptor.
+  const otherLogin = t('dialogs.account.otherHintLogin', { login: SPLIT }).split(SPLIT);
+  const otherLoginInside = t('dialogs.account.otherHintLoginInside', { login: SPLIT }).split(SPLIT);
 
   let provider = $state<Provider>('claude');
   let name = $state('');
@@ -29,18 +34,39 @@
   /** Codex/opencode/Antigravity account already created: the dialog switches to offering «Sign in». */
   let created = $state<Account | null>(null);
 
-  const isClaude = $derived(provider === 'claude');
+  // kinds: who manages the account, its names, whether it is installed and which agents are offered come from the
+  // descriptor of the chosen kind (agentkinds.json); only the long explanations of each agent are written here.
+  const kind = $derived(kindOf(provider));
+  const isClaude = $derived(kind.account.manager === 'claude');
+  /** The descriptor says only the usual folder can be an account (a second folder would not keep a separate sign-in). */
+  const onlyDefault = $derived(!isClaude && !kind.account.ownFolders);
   const dir = $derived(accountDir(provider, app.home, name || 'name'));
   const defaultTaken = $derived(!isClaude && useDefault && app.hasDefaultAccount(provider));
-  const defaultName = $derived(provider === 'codex' ? t('dialogs.account.defaultNameCodex')
-    : provider === 'antigravity' ? t('dialogs.account.defaultNameAntigravity') : t('dialogs.account.defaultNameOpencode'));
+  const defaultName = $derived(kindOwnText(provider, (n) => tk(`dialogs.account.defaultName${capName(n)}`, undefined, ''))
+    ?? t('dialogs.account.defaultNameOther', { name: kind.name }));
+  const useDefaultLabel = $derived(kindOwnText(provider, (n) => tk(`dialogs.account.${n}UseDefault`, undefined, ''))
+    ?? t('dialogs.account.otherUseDefault', { name: kind.name, dir: `~/${kind.account.defaultDir}` }));
+  const useDefaultHint = $derived(kindOwnText(provider, (n) => tk(`dialogs.account.${n}UseDefaultHint`, undefined, ''))
+    ?? t('dialogs.account.otherUseDefaultHint', { name: kind.name }));
+  /** Has this agent a long explanation of its own below? (Codex, opencode, Antigravity.) */
+  const ownHints = $derived(provider === 'codex' || provider === 'opencode' || provider === 'antigravity');
+  const loginCommand = $derived([kind.launch.command, ...(kind.launch.loginArgs ?? [])].join(' '));
   const finalName = $derived(name.trim() || (useDefault ? defaultName : ''));
   const clash = $derived(!(useDefault && !isClaude) && app.accounts.some((a) => a.dir.toLowerCase() === dir.toLowerCase()));
-  const installed = $derived(provider === 'codex' ? app.providers?.codexInstalled : provider === 'opencode' ? app.providers?.opencodeInstalled
-    : provider === 'antigravity' ? app.providers?.antigravityInstalled : true);
-  const options = $derived(ADDABLE.map((p) => ({ id: p, label: p === 'codex' ? 'Codex (ChatGPT)' : providerLabel(p) }))); // i18n-ignore: product names
+  const installed = $derived(isClaude ? true : app.providers?.kinds?.[provider]?.installed);
+  // The stable agents always; an experimental one only when its program was found on PATH (or it already has an account).
+  const options = $derived(addable(app.providers?.kinds, app.accounts).map((p) => {
+    const k = kindOf(p);
+    const label = tk(`dialogs.account.option.${k.id}`, undefined, providerLabel(p));
+    return { id: p, label: k.status === 'experimental' ? t('dialogs.account.optionExperimental', { name: label }) : label };
+  }));
 
-  function pick(p: Provider) { provider = p; useDefault = false; error = ''; }
+  function pick(p: Provider) {
+    const k = kindOf(p);
+    provider = p;
+    useDefault = k.account.manager !== 'claude' && !k.account.ownFolders; // only its usual folder: nothing else to choose
+    error = '';
+  }
 
   async function create() {
     if (!finalName || clash || defaultTaken || busy) return;
@@ -85,12 +111,13 @@
         <div class="field"><span>{t('dialogs.account.providerLabel')}</span><Seg {options} value={provider} onchange={pick} /></div>
         {#if !isClaude}
           <label class="chk">
-            <input type="checkbox" bind:checked={useDefault} disabled={app.hasDefaultAccount(provider)} />
-            {provider === 'codex' ? t('dialogs.account.codexUseDefault') : provider === 'antigravity' ? t('dialogs.account.agyUseDefault') : t('dialogs.account.opencodeUseDefault')}
+            <input type="checkbox" bind:checked={useDefault} disabled={app.hasDefaultAccount(provider) || onlyDefault} />
+            {useDefaultLabel}
           </label>
           {#if useDefault}
-            <p class="hint">{provider === 'codex' ? t('dialogs.account.codexUseDefaultHint') : provider === 'antigravity' ? t('dialogs.account.agyUseDefaultHint') : t('dialogs.account.opencodeUseDefaultHint')}</p>
+            <p class="hint">{useDefaultHint}</p>
           {/if}
+          {#if onlyDefault}<p class="hint">{t('dialogs.account.otherOnlyDefault', { name: kind.name })}</p>{/if}
         {/if}
         <label class="field"><span>{t('dialogs.account.nameLabel')}</span><input bind:value={name} placeholder={useDefault && !isClaude ? defaultName : t('dialogs.account.namePlaceholder')} onkeydown={(e) => e.key === 'Enter' && create()} /></label>
 
@@ -113,7 +140,18 @@
           <p class="hint">{agyStore[0]}<code>AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1</code>{agyStore[1]}<!-- i18n-ignore: env var --></p>
           <p class="hint">{agyLogin[0]}<code>agy</code>{agyLogin[1]}<!-- i18n-ignore: command name --></p>
           <p class="hint">{t('dialogs.account.agyHintLimits')}</p>
+        {:else if !ownHints}
+          <!-- kinds: generic explanation, from the descriptor: the folder and its variables, then how to sign in. -->
+          {#if !useDefault}
+            <p class="hint">{t('dialogs.account.otherHintFolder', { dir, name: kind.name, vars: kind.account.env.map((r) => r.var).join(', ') })}</p>
+          {/if}
+          {#if kind.launch.loginArgs}
+            <p class="hint">{otherLogin[0]}<code>{loginCommand}</code>{otherLogin[1]}</p>
+          {:else}
+            <p class="hint">{otherLoginInside[0]}<code>{loginCommand}</code>{otherLoginInside[1]}</p>
+          {/if}
         {/if}
+        {#if kind.status === 'experimental'}<p class="hint" style="color:var(--warn)">{t('dialogs.account.experimental', { name: kind.name })}</p>{/if}
         {#if !isClaude && installed === false}<p class="hint" style="color:var(--warn)">{t('dialogs.account.notInstalled')}</p>{/if}
         {#if clash}<p class="hint" style="color:var(--bad)">{t('dialogs.account.clash')}</p>{/if}
         {#if defaultTaken}<p class="hint" style="color:var(--bad)">{t('dialogs.account.defaultTaken')}</p>{/if}

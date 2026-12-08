@@ -1,0 +1,88 @@
+{
+  "ids": [
+    "claude",
+    "codex",
+    "opencode",
+    "antigravity",
+    "copilot",
+    "qwen"
+  ],
+  "stable": [
+    "claude",
+    "codex",
+    "opencode",
+    "antigravity"
+  ],
+  "kinds": {
+    "claude": {
+      "ownDir": "C:\\Users\\u\\.claude-work",
+      "defaultDir": "C:\\Users\\u\\.claude",
+      "env": [
+        "CLAUDE_CONFIG_DIR=C:\\Users\\u\\.claude-work"
+      ],
+      "processEnv": [],
+      "launch": "claude",
+      "login": null,
+      "resume": "--resume ID"
+    },
+    "codex": {
+      "ownDir": "C:\\Users\\u\\.codex-work",
+      "defaultDir": "C:\\Users\\u\\.codex",
+      "env": [
+        "CODEX_HOME=C:\\Users\\u\\.codex-work"
+      ],
+      "processEnv": [],
+      "launch": "codex",
+      "login": "codex login",
+      "resume": "resume ID"
+    },
+    "opencode": {
+      "ownDir": "C:\\Users\\u\\.opencode-work",
+      "defaultDir": "C:\\Users\\u\\.local\\share\\opencode",
+      "env": [
+        "XDG_DATA_HOME=C:\\Users\\u\\.opencode-work\\data",
+        "XDG_STATE_HOME=C:\\Users\\u\\.opencode-work\\state"
+      ],
+      "processEnv": [],
+      "launch": "opencode --standalone",
+      "login": "opencode auth login --standalone",
+      "resume": null
+    },
+    "antigravity": {
+      "ownDir": "C:\\Users\\u\\.antigravity-work",
+      "defaultDir": "C:\\Users\\u\\.gemini",
+      "env": [
+        "HOME=C:\\Users\\u"
+      ],
+      "processEnv": [
+        "USERPROFILE=C:\\Users\\u\\.antigravity-work",
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1"
+      ],
+      "launch": "agy",
+      "login": null,
+      "resume": "--conversation ID"
+    },
+    "copilot": {
+      "ownDir": "C:\\Users\\u\\.copilot-work",
+      "defaultDir": "C:\\Users\\u\\.copilot",
+      "env": [
+        "COPILOT_HOME=C:\\Users\\u\\.copilot-work"
+      ],
+      "processEnv": [],
+      "launch": "copilot",
+      "login": "copilot login",
+      "resume": "--resume=ID"
+    },
+    "qwen": {
+      "ownDir": "C:\\Users\\u\\.qwen-work",
+      "defaultDir": "C:\\Users\\u\\.qwen",
+      "env": [
+        "QWEN_HOME=C:\\Users\\u\\.qwen-work"
+      ],
+      "processEnv": [],
+      "launch": "qwen",
+      "login": null,
+      "resume": "--resume ID"
+    }
+  }
+}

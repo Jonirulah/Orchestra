@@ -7,6 +7,7 @@ import type { InstalledFont } from './fontlist.ts';
 import type { ClaudeThemeFile } from './claudetheme.ts';
 import type { WindowEffect } from './settings.ts';
 import { demoAccounts, demoMcpBase, demoMcpDef, demoQuery, DEMO_CODEX_DEFAULT } from './demodata.ts';
+import type { KindDetect } from './agentkinds.ts';
 import { demoScanReport, demoSessionReport, demoAdvice, demoReport } from './consumptiondemo.ts';
 
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -323,7 +324,7 @@ export async function claudeProfiles(): Promise<ClaudeProfile[]> {
   return invoke('claude_profiles');
 }
 /** Demo mode only (browser): made-up Codex, opencode and Antigravity accounts to show the sidebar grouped by provider. Empty in the real app. */
-export function demoProviderAccounts(): { name: string; dir: string; provider: 'codex' | 'opencode' | 'antigravity'; color: string }[] {
+export function demoProviderAccounts(): { name: string; dir: string; provider: string; color: string }[] {
   if (inTauri) return [];
   return demoAccounts().flatMap((a) => (a.provider !== 'claude' && a.name && a.color ? [{ name: a.name, dir: a.dir, provider: a.provider, color: a.color }] : []));
 }
@@ -448,17 +449,26 @@ export interface ProviderDetect {
   opencodeInstalled: boolean; opencodeDir?: string;
   /** `antigravityExe`: absolute path of agy.exe (PATH or %LOCALAPPDATA%\agy\bin); `antigravityDir`: ~/.gemini if it has antigravity-cli. */
   antigravityInstalled: boolean; antigravityExe?: string; antigravityDir?: string;
-  /** Each ~/.antigravity-<name> with `.geminintigravity-cli` inside (accounts agy signed in to), sorted. */
+  /** Each ~/.antigravity-<name> with `.gemini\antigravity-cli` inside (accounts agy signed in to), sorted. */
   antigravityDirs?: string[];
+  // kinds: the same facts for EVERY agent kind of the descriptors (agentkinds.json), by kind id. The fields above are
+  // the ones of the four agents Orchestra has always had; a new kind only appears here.
+  kinds?: Record<string, KindDetect>;
 }
 export async function providerDetect(): Promise<ProviderDetect> {
-  if (!inTauri) return { codexInstalled: !demoQuery()?.has('mcpnone'), codexDir: DEMO_CODEX_DEFAULT, opencodeInstalled: true, opencodeDir: 'C:/Users/demo/.local/share/opencode', antigravityInstalled: true, antigravityDir: 'C:/Users/demo/.gemini' };
+  if (!inTauri) {
+    const d: ProviderDetect = { codexInstalled: !demoQuery()?.has('mcpnone'), codexDir: DEMO_CODEX_DEFAULT, opencodeInstalled: true, opencodeDir: 'C:/Users/demo/.local/share/opencode', antigravityInstalled: true, antigravityDir: 'C:/Users/demo/.gemini' };
+    // kinds: the same made-up facts by kind id, as the real backend returns them.
+    const one = (installed: boolean, dir?: string): KindDetect => ({ installed, exe: null, dir: dir ?? null, dirs: [] });
+    d.kinds = { claude: one(true), codex: one(d.codexInstalled, d.codexDir), opencode: one(true, d.opencodeDir), antigravity: one(true, d.antigravityDir) };
+    return d;
+  }
   return invoke<ProviderDetect>('provider_detect');
 }
 /** Creates the folder of a Codex, opencode or Antigravity account (only inside your user folder and with the expected prefix).
  *  Codex: if the folder is new, writes the line cli_auth_credentials_store = "file" into ITS config.toml. */
 export interface ProviderPrepared { created: boolean; wroteConfig: boolean }
-export async function providerPrepare(provider: 'codex' | 'opencode' | 'antigravity', dir: string): Promise<ProviderPrepared> {
+export async function providerPrepare(provider: string, dir: string): Promise<ProviderPrepared> {
   if (!inTauri) return { created: true, wroteConfig: provider === 'codex' };
   return invoke<ProviderPrepared>('provider_prepare', { provider, dir });
 }
@@ -470,7 +480,7 @@ export interface ProviderStatus {
   /** Antigravity: group, window, remaining fraction and reset (epoch seconds; 0 = no window). */
   buckets?: { group: string; window: '5h' | 'weekly'; remaining: number; resetsAt: number }[];
 }
-export async function providerStatus(provider: 'codex' | 'opencode' | 'antigravity', dir: string, isDefault: boolean): Promise<ProviderStatus> {
+export async function providerStatus(provider: string, dir: string, isDefault: boolean): Promise<ProviderStatus> {
   if (!inTauri && provider === 'antigravity') {
     const now = Math.floor(Date.now() / 1000);
     return { status: 'signedIn', buckets: [
@@ -517,7 +527,8 @@ export interface McpDef {
 export interface McpAccount {
   /** `claude:<dir>` | `codex:<dir>` | `opencode:global` */
   id: string;
-  provider: 'claude' | 'codex' | 'opencode';
+  /** Id of the agent kind (agentkinds.json) whose MCP configuration this is: the kinds with an `mcp.reader`. */
+  provider: string;
   dir: string;
   isDefault: boolean;
   label: string | null;
@@ -784,7 +795,7 @@ export interface AgentTodo { content: string; status: string; activeForm?: strin
 export interface AgentSub { id: string; kind: string; description: string; state: 'running' | 'done'; background: boolean }
 export interface Tokens { input: number; output: number; cacheRead: number; cacheCreate: number; thinking: number; requests: number }
 export interface AgentInfo {
-  paneId: string; agent: 'claude' | 'codex' | 'opencode' | 'antigravity'; pid: number;
+  paneId: string; /** Id of the agent kind (agentkinds.json). */ agent: string; pid: number;
   sessionId?: string; name?: string; title?: string; cwd?: string;
   status: 'busy' | 'idle' | 'waiting' | 'running' | 'shell' | 'new';
   configDir?: string; current?: string; ctxTokens: number;
@@ -803,6 +814,14 @@ export interface AgentInfo {
 export async function claudeSessionExists(dir: string, id: string): Promise<boolean> {
   if (!inTauri) return true; // demo mode: no disk to look at
   return invoke<boolean>('claude_session_exists', { dir, id });
+}
+/** kinds: is the conversation still on disk for the agent of that account? Asked before relaunching a pane resuming it.
+ *  `source` is `launch.sessions` of the agent's descriptor (how Orchestra learns its conversation). Unknown source: no. */
+export async function sessionExists(source: string, dir: string, id: string): Promise<boolean> {
+  if (source === 'claude') return claudeSessionExists(dir, id);
+  if (source !== 'agy-log') return false;
+  if (!inTauri) return true; // demo mode: no disk to look at
+  return invoke<boolean>('agy_conversation_exists', { dir, id });
 }
 export async function agentScan(ids: string[], dirs: string[]): Promise<AgentInfo[]> {
   if (inTauri) return invoke('agent_scan', { ids, dirs });

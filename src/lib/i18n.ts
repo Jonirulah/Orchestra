@@ -46,7 +46,11 @@ export function tn(base: string, n: number, vars?: Record<string, string | numbe
   return tk(`${base}.${n === 1 ? 'one' : 'other'}`, { n: n.toLocaleString(current === 'es' ? 'es-ES' : 'en-US', { useGrouping: 'always' } as unknown as Intl.NumberFormatOptions), ...vars });
 }
 
-/** Same as `t` but for keys built at runtime, e.g. tk(`agent.status.${s}`). */
-export function tk(key: string, vars?: Record<string, string | number>): string {
-  return fill(lookup(current, key) || lookup('en', key) || key, vars);
+/** Same as `t` but for keys built at runtime, e.g. tk(`agent.status.${s}`).
+ *  `missing`: what to return, as is, when no catalogue has the key (by default the key itself). For texts that exist only
+ *  for some ids, e.g. one per agent kind: tk(`sidebar.accounts.group.${kind.id}`, undefined, kind.name). */
+export function tk(key: string, vars?: Record<string, string | number>, missing?: string): string {
+  const text = lookup(current, key) || lookup('en', key);
+  if (!text && missing !== undefined) return missing;
+  return fill(text || key, vars);
 }

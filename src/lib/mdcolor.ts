@@ -22,6 +22,7 @@
 import { contrast, hex, luminance, mix, parseColor } from './claudetheme.ts';
 import type { TermTheme } from './themes.ts';
 import { providerOf } from './model.ts';
+import { kindOf } from './agentkinds.ts';
 import type { Account, Pane } from './model.ts';
 import type { ClaudeMdColors } from './settings.ts';
 
@@ -108,7 +109,7 @@ export function mdPalette(t: TermTheme, own?: Partial<ClaudeMdColors> | null): M
  */
 export function isClaudePane(p: Pick<Pane, 'kind' | 'ref'>, accounts: readonly Pick<Account, 'id' | 'provider'>[]): boolean {
   if (p.kind !== 'agent' || p.ref === 'codex') return false;
-  return providerOf(accounts.find((a) => a.id === p.ref)) === 'claude';
+  return kindOf(providerOf(accounts.find((a) => a.id === p.ref))).launch.adapter === 'claude'; // kinds: the Claude Code TUI
 }
 
 // ---------- 256-color palette slots ----------

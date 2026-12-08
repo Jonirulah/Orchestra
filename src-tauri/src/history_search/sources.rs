@@ -66,38 +66,43 @@ fn sorted_dirs(home: &Path, prefix: &str) -> Vec<PathBuf> {
     v
 }
 
-/// Accounts of the three providers found under `home` (+ `codex_home` = `CODEX_HOME` if set).
+/// The variable whose folder `accounts` receives apart (`transcripts.envHome` of Codex's descriptor).
+pub const ENV_HOME_PASSED: &str = "CODEX_HOME";
+
+/// Accounts of the agents whose conversations are read, found under `home` (+ `codex_home` = `CODEX_HOME` if set).
+/// Which agents, their usual folder, the prefix of their own folders and what must exist inside come from the agent
+/// descriptors (crate::agent_kinds): the kinds that name a transcript parser, in the order of the file.
 pub fn accounts(home: &Path, codex_home: Option<&Path>) -> Vec<Account> {
     let mut out = Vec::new();
-    let claude = home.join(".claude");
-    if claude.is_dir() {
-        out.push(Account { fmt: Fmt::Claude, dir: claude, is_default: true });
-    }
-    for d in sorted_dirs(home, ".claude-") {
-        out.push(Account { fmt: Fmt::Claude, dir: d, is_default: false });
-    }
-    let codex = home.join(".codex");
-    if codex.is_dir() {
-        out.push(Account { fmt: Fmt::Codex, dir: codex, is_default: true });
-    }
-    for d in sorted_dirs(home, ".codex-") {
-        out.push(Account { fmt: Fmt::Codex, dir: d, is_default: false });
-    }
-    if let Some(ch) = codex_home.filter(|p| p.is_dir()) {
-        if !out.iter().any(|a| a.fmt == Fmt::Codex && norm_dir(&a.dir) == norm_dir(ch)) {
-            out.push(Account { fmt: Fmt::Codex, dir: ch.to_path_buf(), is_default: false });
+    for kind in crate::agent_kinds::all() {
+        let Some(tr) = kind.transcripts.as_ref() else { continue };
+        let Some(fmt) = tr.parser.as_deref().and_then(Fmt::of_parser) else { continue };
+        let usual = kind.default_dir(home);
+        if usual.is_dir() && kind.account.default_dir_marker.as_ref().is_none_or(|m| home.join(m).is_dir()) {
+            out.push(Account { fmt, dir: usual, is_default: true });
         }
-    }
-    let gemini = home.join(".gemini");
-    if gemini.join("antigravity-cli").is_dir() {
-        out.push(Account { fmt: Fmt::Agy, dir: gemini, is_default: true });
-    }
-    for d in sorted_dirs(home, ".antigravity-") {
-        if d.join(".gemini").join("antigravity-cli").is_dir() {
-            out.push(Account { fmt: Fmt::Agy, dir: d, is_default: false });
+        for d in sorted_dirs(home, &kind.account.dir_prefix) {
+            if kind.account.own_dir_marker.as_ref().is_none_or(|m| d.join(m).is_dir()) {
+                out.push(Account { fmt, dir: d, is_default: false });
+            }
+        }
+        let extra = if tr.env_home.as_deref() == Some(ENV_HOME_PASSED) { codex_home } else { None };
+        if let Some(ch) = extra.filter(|p| p.is_dir()) {
+            if !out.iter().any(|a| a.fmt == fmt && norm_dir(&a.dir) == norm_dir(ch)) {
+                out.push(Account { fmt, dir: ch.to_path_buf(), is_default: false });
+            }
         }
     }
     out
+}
+
+/// First folder name of each of those agents' usual folder (`.claude`, `.codex`, `.gemini`): public names, never an account's.
+pub fn usual_folder_names() -> Vec<String> {
+    crate::agent_kinds::all()
+        .iter()
+        .filter(|k| k.transcripts.as_ref().is_some_and(|t| t.parser.is_some()))
+        .filter_map(|k| k.account.default_dir.split('/').next().map(str::to_ascii_lowercase))
+        .collect()
 }
 
 /// Folder with agy's data for an account (`~/.gemini/antigravity-cli` or `<acc>/.gemini/antigravity-cli`).
@@ -330,7 +335,9 @@ fn folder_like(name: &str, dir: &str) -> bool {
     Path::new(dir).components().any(|c| {
         let c = c.as_os_str().to_string_lossy().to_lowercase();
         let c = c.trim_start_matches('.');
-        let bare = ["claude-", "antigravity-", "codex-", "gemini-", "opencode-"].iter().find_map(|p| c.strip_prefix(p)).unwrap_or(c);
+        // kinds: the folder prefix of every agent kind (`.claude-`, `.codex-`...) without its dot, plus `gemini-`.
+        let mut prefixes = crate::agent_kinds::all().iter().map(|k| k.account.dir_prefix.trim_start_matches('.')).chain(["gemini-"]);
+        let bare = prefixes.find_map(|p| c.strip_prefix(p)).unwrap_or(c);
         !bare.is_empty() && (n == c || n == bare)
     })
 }

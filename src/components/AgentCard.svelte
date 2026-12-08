@@ -3,6 +3,7 @@
   // Attached to <body> (`portal` action) so that no transform of the sidebar changes its `position: fixed`.
   import type { AgentInfo, Tokens } from '../lib/backend.ts';
   import { t } from '../lib/i18n.ts';
+  import { kindOf } from '../lib/agentkinds.ts';
   import { tokK } from '../lib/tokfmt.ts';
   import Icon from './Icon.svelte';
   import {
@@ -43,7 +44,8 @@
 
   const fresh = (x: Tokens) => x.input + x.cacheCreate;
   const sec = $derived(cardSections(a, branch));
-  const win = $derived(contextWindow(a.model, a.ctxTokens));
+  // kinds: the window is only known for Claude's models (a name rule); another agent shows its tokens, not a made-up percentage.
+  const win = $derived(kindOf(a.agent).launch.adapter === 'claude' ? contextWindow(a.model, a.ctxTokens) : null);
   const bar = $derived(ctxBar(a.ctxTokens, win, compactAt));
   const prompt = $derived(clampPrompt(a.lastPrompt));
   const model = $derived(prettyModel(a.model));

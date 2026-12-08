@@ -18,6 +18,7 @@
   import { buildMcpRows, canProbe, cellVersionLabel, columnMinWidth, tableLayout, windowFor, cellView, classifyProbeError, compactTokens, defStatus, diffDefs, diffPieces, wordPieces, probeKey, rowTokens, shouldProbe, thirdPartyPackage, totalBreakdown, variantOf, columnTotal } from '../lib/mcpmatrix.ts';
   import type { CellParts, Density, DiffPiece, McpRow, McpVariant, ProbeLike, StatusView } from '../lib/mcpmatrix.ts';
   import { displayName, providerLabel } from '../lib/model.ts';
+  import { kindOf } from '../lib/agentkinds.ts';
   import { getLocale, t, tk, tn } from '../lib/i18n.ts';
   import Icon from './Icon.svelte';
   import { winPath } from '../lib/mcpcols.ts';
@@ -185,8 +186,8 @@
   const accSub = (a: McpAccount) => a.label ?? winPath(a.dir).replace(/^[A-Za-z]:\\Users\\[^\\]+/i, '~');
   function headTip(a: McpAccount): string {
     const id = ident(a);
-    const l = [`${id.name} · ${id.tool}${a.isDefault && a.provider !== 'opencode' ? ` · ${t('settings.mcp.servers.defaultTag')}` : ''}`, accSub(a), t('settings.mcp.servers.fromFile', { file: a.source })];
-    if (a.provider === 'opencode' && id.accounts.length) l.push(t('mcp.view.opencodeShared', { list: id.accounts.map((x) => displayName(x.name)).join(', ') }));
+    const l = [`${id.name} · ${id.tool}${a.isDefault && !kindOf(a.provider).mcp.shared ? ` · ${t('settings.mcp.servers.defaultTag')}` : ''}`, accSub(a), t('settings.mcp.servers.fromFile', { file: a.source })];
+    if (kindOf(a.provider).mcp.shared && id.accounts.length) l.push(t('mcp.view.opencodeShared', { list: id.accounts.map((x) => displayName(x.name)).join(', ') }));
     if (!a.servers.length) l.push(t('mcp.view.noMcp'));
     if (a.error) l.push(`⚠ ${a.error}`);
     return l.join('\n');

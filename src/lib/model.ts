@@ -5,6 +5,7 @@ import type { ItemId } from './statusbar.ts';
 import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
 import type { SiLevel } from './simode.ts';
+import { KIND_IDS, commandHead, expandEnv, isLoginCommand, joinWin, kindOf, plainCommand, resumePattern, resumeSuffix } from './agentkinds.ts';
 
 export type PaneKind = 'shell' | 'ssh' | 'agent';
 
@@ -512,9 +513,15 @@ export function parseQuickConnect(text: string): Partial<Host> | null {
 
 // ---------- Agent accounts ----------
 
-/** Who the agent of an account is. Only Claude ones enter the automatic policy, usage and limits. */
-export type Provider = 'claude' | 'codex' | 'opencode' | 'antigravity';
-export const PROVIDERS: readonly Provider[] = ['claude', 'codex', 'opencode', 'antigravity'];
+// kinds: everything that used to be a per-agent list or `if` below (names, folders, environment, commands, sign-in, resume)
+// is read from the agent descriptors (agentkinds.json through agentkinds.ts). Adding an agent = one entry there.
+
+/** Who the agent of an account is: the id of an agent kind (`claude`, `codex`, `opencode`, `antigravity`...; see
+ *  agentkinds.json). Only Claude ones enter the automatic policy, usage and limits. */
+export type Provider = string;
+/** Every kind Orchestra knows, in the order of the file. What the UI OFFERS is `shownKinds` (agentkinds.ts): an
+ *  experimental kind stays hidden until its program is found. */
+export const PROVIDERS: readonly Provider[] = KIND_IDS;
 
 /**
  * An agent account = an isolated folder per provider:
@@ -540,12 +547,11 @@ export interface Account {
 
 /** Product name (not translated). */
 export function providerLabel(p: Provider): string {
-  return p === 'codex' ? 'Codex' : p === 'opencode' ? 'opencode' : p === 'antigravity' ? 'Antigravity' : 'Claude';
+  return kindOf(p).name;
 }
 
-/** Provider of a saved account (in case something arrives unnormalized). */
-export const providerOf = (a: { provider?: unknown } | undefined): Provider =>
-  a && (a.provider === 'codex' || a.provider === 'opencode' || a.provider === 'antigravity') ? a.provider : 'claude';
+/** Provider of a saved account (in case something arrives unnormalized): anything that is not a known kind is Claude. */
+export const providerOf = (a: { provider?: unknown } | undefined): Provider => kindOf(a?.provider).id;
 
 /** Saved state -> valid accounts. Old ones (without `provider`) are Claude's and load as is. */
 export function normalizeAccounts(raw: unknown): Account[] {
@@ -581,7 +587,8 @@ const normDir = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
 
 /** Session id this pane can resume, or null. Only the part that doesn't need to look at the disk. */
 export function resumeCandidate(pane: Pick<Pane, 'kind' | 'lastSession'>, setting: boolean, account: Pick<Account, 'dir' | 'provider'> | undefined): string | null {
-  if (!setting || pane.kind !== 'agent' || !account || providerOf(account) !== 'claude') return null;
+  // Only the agents whose conversation Orchestra learns (`launch.sessions` of their descriptor): today, Claude.
+  if (!setting || pane.kind !== 'agent' || !account || kindOf(providerOf(account)).launch.sessions === 'none') return null;
   const ls = pane.lastSession;
   if (!ls || ls.ended || !isSessionId(ls.id) || typeof ls.dir !== 'string') return null;
   return normDir(ls.dir) === normDir(account.dir) ? ls.id : null;
@@ -635,20 +642,25 @@ export function restoreSpecFor(
 /** Removes `--resume <id>` and `--continue` from a Claude pane's command (the pane restarts "fresh"). Without removing
  *  `--continue`, a pane that ever carried it (account switch without a known session) resumed "the folder's latest" on
  *  reopen, which with several panes in the same folder is another pane's. */
-export function stripResume(spec: PaneSpec): PaneSpec {
+export function stripResume(spec: PaneSpec, provider: Provider = 'claude'): PaneSpec {
+  const k = kindOf(provider);
   const args = spec.args ?? [];
   const last = args[args.length - 1] ?? '';
-  const next = last.replace(/ --resume [0-9a-f-]{36}(?= |$)/g, '').replace(/ --continue(?= |$)/g, '');
+  const re = resumePattern(k);
+  let next = re ? last.replace(re, '') : last;
+  if (k.launch.adapter === 'claude') next = next.replace(/ --continue(?= |$)/g, '');
   return next === last ? spec : { ...spec, args: [...args.slice(0, -1), next] };
 }
 
-/** A Claude pane's command resuming `id` (or new with `null`), leaving the rest untouched (`--settings`, `--mcp-config`, environment). */
-export function withResume(spec: PaneSpec, id: string | null): PaneSpec {
-  const s = stripResume(spec);
-  if (!isSessionId(id)) return s;
+/** An agent pane's command resuming `id` (or new with `null`), leaving the rest untouched (`--settings`, `--mcp-config`,
+ *  environment). The arguments are the ones of the kind's descriptor (`claude --resume <id>`). */
+export function withResume(spec: PaneSpec, id: string | null, provider: Provider = 'claude'): PaneSpec {
+  const k = kindOf(provider);
+  const s = stripResume(spec, provider);
+  if (!isSessionId(id) || !k.launch.resumeArgs) return s;
   const args = s.args ?? [];
   const last = args[args.length - 1] ?? '';
-  const next = last.replace(/^(&\s*claude)(?= |$)/, `$1 --resume ${id}`);
+  const next = last.replace(commandHead(k), `$1${resumeSuffix(k, id)}`);
   return next === last ? s : { ...s, args: [...args.slice(0, -1), next] };
 }
 
@@ -660,26 +672,25 @@ export function claudeSpec(acc: Account, opts: { cwd?: string; resume?: boolean;
   const mcp = opts.mcpConfig ? ` --mcp-config ${psq(opts.mcpConfig)}` : '';
   // `resumeId` (a valid UUID) resumes THAT conversation; plain `resume` = `--continue` (the folder's latest).
   // `--resume <id>` goes before `--settings` and `--mcp-config`, which is variadic and swallows whatever follows: it goes last.
-  const again = isSessionId(opts.resumeId) ? ` --resume ${opts.resumeId}` : opts.resume ? ' --continue' : '';
-  const cmd = `& claude${again}${settings}${mcp}`;
+  const k = kindOf('claude');
+  const again = isSessionId(opts.resumeId) ? resumeSuffix(k, opts.resumeId) : opts.resume ? ' --continue' : '';
+  const cmd = `& ${k.launch.command}${again}${settings}${mcp}`;
   return {
     program: 'powershell.exe',
     args: ['-NoLogo', '-NoExit', '-Command', cmd],
     cwd: opts.cwd,
-    env: acc.isDefault ? { ORCHESTRA_ACCOUNT: acc.id } : { CLAUDE_CONFIG_DIR: acc.dir, ORCHESTRA_ACCOUNT: acc.id },
+    env: { ...(acc.isDefault ? {} : expandEnv(k.account.env, acc.dir)), ORCHESTRA_ACCOUNT: acc.id },
   };
 }
 
 /** Codex without an account (the usual standalone launcher): uses the user's ~/.codex. */
 export function codexSpec(opts: { cwd?: string } = {}): PaneSpec {
-  return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', '& codex'], cwd: opts.cwd };
+  return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', plainCommand(kindOf('codex'))], cwd: opts.cwd };
 }
 
-const joinWin = (dir: string, name: string): string => `${dir.replace(/[\\/]+$/, '')}\\${name}`;
-
-/** Suggested folder of a new account: `~\.claude-x`, `~\.codex-x`, `~\.opencode-x`, `~\.antigravity-x`. */
+/** Suggested folder of a new account: `~\.claude-x`, `~\.codex-x`, `~\.opencode-x`, `~\.antigravity-x` (the kind's prefix). */
 export function accountDir(provider: Provider, home: string, name: string): string {
-  return joinWin(home, `.${provider}-${slug(name)}`);
+  return joinWin(home, `${kindOf(provider).account.dirPrefix}${slug(name)}`);
 }
 
 /**
@@ -692,20 +703,8 @@ export function accountDir(provider: Provider, home: string, name: string): stri
  */
 export function providerEnv(acc: Pick<Account, 'id' | 'dir' | 'isDefault' | 'provider'>): Record<string, string> {
   const env: Record<string, string> = { ORCHESTRA_ACCOUNT: acc.id };
-  const p = providerOf(acc);
   if (acc.isDefault) return env;
-  if (p === 'claude') env.CLAUDE_CONFIG_DIR = acc.dir;
-  else if (p === 'codex') env.CODEX_HOME = acc.dir;
-  else if (p === 'antigravity') env.HOME = parentWin(acc.dir);
-  else { env.XDG_DATA_HOME = joinWin(acc.dir, 'data'); env.XDG_STATE_HOME = joinWin(acc.dir, 'state'); }
-  return env;
-}
-
-/** Parent folder of a Windows path (`C:\Users\x\.antigravity-a` -> `C:\Users\x`). */
-function parentWin(dir: string): string {
-  const d = dir.replace(/\//g, '\\').replace(/\\+$/, '');
-  const i = d.lastIndexOf('\\');
-  return i > 0 ? d.slice(0, i) : d;
+  return Object.assign(env, expandEnv(kindOf(providerOf(acc)).account.env, acc.dir));
 }
 
 /** agy variable: the session goes to a file inside ITS USERPROFILE and not to the Windows keyring. */
@@ -717,8 +716,9 @@ export const AGY_FILE_TOKEN_ENV = 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE';
  * (measured), and the user's profile wouldn't load. "Default" (keyring) carries nothing.
  */
 export function agyEnv(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>): Record<string, string> {
-  if (acc.isDefault || providerOf(acc) !== 'antigravity') return {};
-  return { USERPROFILE: acc.dir, [AGY_FILE_TOKEN_ENV]: '1' };
+  const k = kindOf(providerOf(acc));
+  if (acc.isDefault || k.launch.adapter !== 'agy') return {};
+  return expandEnv(k.account.processEnv, acc.dir); // USERPROFILE = the account folder, AGY_CLI_FORCE_FILE_TOKEN_STORAGE = 1
 }
 
 /** Marker of the Antigravity "Sign in" pane (plain `agy` is both agent and login): see `restorableSpec`. */
@@ -728,15 +728,17 @@ const AGY_LOGIN_MARK = '$__orchAgyLogin = 1; ';
  * PowerShell command that launches `agy` (detected absolute path, or `agy` from PATH) with the account environment only during
  * agy: the pane's USERPROFILE is saved, the account's is set, and on exit (also with Ctrl+C) it is restored.
  */
-export function agyCommand(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>, opts: { exe?: string; login?: boolean } = {}): string {
+export function agyCommand(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>, opts: { exe?: string; login?: boolean; resumeId?: string } = {}): string {
   // No detected path (e.g. when restoring before detection): `agy` from PATH or the per-user install.
   const run = opts.exe ? `& ${psq(opts.exe)}`
     : `& $(if (Get-Command agy -ErrorAction Ignore) { 'agy' } else { "$env:LOCALAPPDATA\\agy\\bin\\agy.exe" })`;
+  // kinds: resuming a conversation = the resume arguments of the descriptor right after the program (`--conversation <id>`).
+  const resume = !opts.login && isSessionId(opts.resumeId) ? resumeSuffix(kindOf(providerOf(acc)), opts.resumeId) : '';
   const env = agyEnv(acc);
   const body = env.USERPROFILE
     ? `$__orchUp = $env:USERPROFILE; $env:USERPROFILE = ${psq(env.USERPROFILE)}; $env:${AGY_FILE_TOKEN_ENV} = '1'; ` +
-      `try { ${run} } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:${AGY_FILE_TOKEN_ENV} -ErrorAction Ignore }`
-    : run;
+      `try { ${run}${resume} } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:${AGY_FILE_TOKEN_ENV} -ErrorAction Ignore }`
+    : run + resume;
   return (opts.login ? AGY_LOGIN_MARK : '') + body;
 }
 
@@ -746,17 +748,18 @@ export function agyCommand(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>,
  * opencode v2 shares a background service between processes: with another data folder it does NOT isolate, which is why custom
  * accounts launch `--standalone` (private server). "Default" uses the usual service.
  */
-export function providerSpec(acc: Account, opts: { cwd?: string; login?: boolean; agyExe?: string } = {}): PaneSpec {
-  const p = providerOf(acc);
-  if (p === 'claude') return claudeSpec(acc, { cwd: opts.cwd });
-  if (p === 'antigravity') {
+export function providerSpec(acc: Account, opts: { cwd?: string; login?: boolean; agyExe?: string; resumeId?: string } = {}): PaneSpec {
+  const k = kindOf(providerOf(acc));
+  if (k.launch.adapter === 'claude') return claudeSpec(acc, { cwd: opts.cwd });
+  if (k.launch.adapter === 'agy') {
     // Antigravity: plain `agy` is the agent and, without a session, opens the sign-in in the browser.
-    return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', agyCommand(acc, { exe: opts.agyExe, login: opts.login })], cwd: opts.cwd, env: providerEnv(acc) };
+    // kinds: `resumeId` = the conversation to reopen (only for a kind whose conversation Orchestra learns: `launch.sessions`).
+    const resumeId = k.launch.sessions === 'none' ? undefined : opts.resumeId;
+    return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', agyCommand(acc, { exe: opts.agyExe, login: opts.login, resumeId })], cwd: opts.cwd, env: providerEnv(acc) };
   }
-  const standalone = p === 'opencode' && !acc.isDefault ? ' --standalone' : '';
-  const cmd = p === 'codex'
-    ? (opts.login ? '& codex login' : '& codex')
-    : (opts.login ? `& opencode auth login${standalone}` : `& opencode${standalone}`);
+  // `& codex [login]`, `& opencode [auth login] [--standalone]`: command, sign-in and isolation arguments of the descriptor.
+  // A kind without a sign-in subcommand signs in inside the agent: "Sign in" opens the agent itself.
+  const cmd = plainCommand(k, { login: opts.login, isolated: !acc.isDefault });
   return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', cmd], cwd: opts.cwd, env: providerEnv(acc) };
 }
 
@@ -767,7 +770,7 @@ export function providerSpec(acc: Account, opts: { cwd?: string; login?: boolean
  */
 export function restorableSpec(spec: PaneSpec): PaneSpec {
   const last = spec.args?.[spec.args.length - 1] ?? '';
-  if (spec.program === 'powershell.exe' && (/^&\s*(codex\s+login|opencode\s+auth\s+login)\b/.test(last) || last.startsWith(AGY_LOGIN_MARK))) {
+  if (spec.program === 'powershell.exe' && (isLoginCommand(last) || last.startsWith(AGY_LOGIN_MARK))) {
     return { ...spec, args: ['-NoLogo'] };
   }
   return spec;
@@ -779,10 +782,9 @@ export function restorableSpec(spec: PaneSpec): PaneSpec {
  * Without an account (`acc` null: the usual "Codex" launcher) it uses the usual configuration.
  */
 export function mcpLoginSpec(provider: Provider, acc: Pick<Account, 'id' | 'dir' | 'isDefault' | 'provider'> | null, name: string, opts: { cwd?: string; hint?: string } = {}): PaneSpec {
-  const n = psq(name);
-  const standalone = provider === 'opencode' && acc && !acc.isDefault ? ' --standalone' : '';
-  const cmd = provider === 'codex' ? `& codex mcp login ${n}`
-    : provider === 'opencode' ? `& opencode mcp auth ${n}${standalone}`
-    : `Write-Host ${psq(opts.hint ?? `/mcp → ${name} → Authenticate`)} -ForegroundColor Yellow; & claude`;
+  const k = kindOf(provider);
+  const cmd = k.mcp.loginArgs
+    ? plainCommand(k, { extra: [...k.mcp.loginArgs, psq(name)], isolated: !!acc && !acc.isDefault })
+    : `Write-Host ${psq(opts.hint ?? `/mcp → ${name} → Authenticate`)} -ForegroundColor Yellow; & ${kindOf('claude').launch.command}`;
   return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', cmd], cwd: opts.cwd, env: acc ? providerEnv(acc) : undefined };
 }

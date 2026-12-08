@@ -658,7 +658,9 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf], so_bas
         }
     }
     // Claude already started but there is no session yet (e.g. it waits on "do you trust this folder?").
-    if let Some((pid, _)) = tree.iter().find(|(_, n)| n.starts_with("claude")) {
+    // kinds: Claude's process names come from its descriptor (crate::agent_kinds).
+    let claude = crate::agent_kinds::get("claude");
+    if let Some((pid, _)) = tree.iter().find(|(_, n)| claude.is_some_and(|k| k.is_process(n))) {
         return Some(AgentInfo {
             pane_id: pane_id.into(),
             agent: "claude".into(),
@@ -667,7 +669,11 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf], so_bas
             ..Default::default()
         });
     }
-    detect_plain(&tree, pane_id)
+    // kinds: an agent whose descriptor says its conversation is learned from its own log (`launch.sessions`) also says
+    // which conversation, model and context it has (crate::agy_pane); the others are only "running".
+    let mut info = detect_plain(&tree, pane_id)?;
+    crate::agy_pane::fill(&mut info, &tree, sys, dirs);
+    Some(info)
 }
 
 /// Agents with no session to watch (Codex, opencode): we only detect that they run, by process name.
@@ -675,15 +681,12 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf], so_bas
 /// Codex is `codex.exe` (and `codex-*.exe` helpers); Antigravity is `agy.exe` (exact name: the "agy" prefix is too short).
 /// The pane's whole tree is checked.
 pub(crate) fn detect_plain(tree: &[(u32, String)], pane_id: &str) -> Option<AgentInfo> {
-    let matches = |agent: &str, n: &str| match agent {
-        "antigravity" => n.eq_ignore_ascii_case("agy.exe") || n.eq_ignore_ascii_case("agy"),
-        _ => n.starts_with(agent),
-    };
-    for agent in ["codex", "opencode", "antigravity"] {
-        if let Some((pid, _)) = tree.iter().find(|(_, n)| matches(agent, n)) {
+    // kinds: which agents and which process names come from the descriptors (crate::agent_kinds), in the order of the file.
+    for kind in crate::agent_kinds::plain_process_kinds() {
+        if let Some((pid, _)) = tree.iter().find(|(_, n)| kind.is_process(n)) {
             return Some(AgentInfo {
                 pane_id: pane_id.into(),
-                agent: agent.into(),
+                agent: kind.id.clone(),
                 pid: *pid,
                 status: "running".into(),
                 ..Default::default()

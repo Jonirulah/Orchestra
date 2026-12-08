@@ -4,6 +4,7 @@
   import type { UsageResult } from '../lib/usageQuery.ts';
   import { onMount } from 'svelte';
   import { ACCOUNT_COLORS, providerLabel, providerOf } from '../lib/model.ts';
+  import { kindOf } from '../lib/agentkinds.ts';
   import type { Account } from '../lib/model.ts';
   import { statusLabel, statusTone as loginTone } from '../lib/providers.ts';
   import { t } from '../lib/i18n.ts';
@@ -23,7 +24,7 @@
 
   // On opening Settings → Accounts it asks (at most every 30 s per account) whether Codex / opencode are signed in.
   onMount(() => { void app.refreshProviderStatus(); });
-  const hasOther = $derived(app.accounts.some((a) => providerOf(a) !== 'claude'));
+  const hasOther = $derived(app.accounts.some((a) => kindOf(providerOf(a)).account.manager !== 'claude'));
   // Same order and grouping as the sidebar; the provider filter is NOT applied here (this screen manages all accounts).
   const sections = $derived(buildAccountView(
     app.accounts,
@@ -73,7 +74,7 @@
   const pct = (w?: { used: number }) => (w ? t('settings.usage.testPct', { pct: Math.round(w.used) }) : t('settings.usage.testNoData'));
   /** Context menu of the card header: same as in the sidebar; «Rename» focuses the name field. */
   function cardMenu(a: Account, head: HTMLElement) {
-    const sig = providerOf(a) !== 'claude';
+    const sig = kindOf(providerOf(a)).account.manager !== 'claude';
     return accountMenuFor(a, () => { const el = head.querySelector<HTMLInputElement>('input.name'); el?.focus(); el?.select(); }, {
       openTerminal: () => (sig ? openAccount(a.id) : openClaude(a.id)),
       signIn: () => (sig ? openAccount(a.id, true) : openClaude(a.id)),
@@ -109,29 +110,33 @@
 </div>
 
 {#each sections as sec (sec.provider ?? 'flat')}
-{#if sec.heading && sec.labelKey}<h4 class="acc-grp">{t('sidebar.accounts.groupHead', { label: t(sec.labelKey), n: sec.accounts.length })}</h4>{/if}
+{#if sec.heading && sec.label}<h4 class="acc-grp">{t('sidebar.accounts.groupHead', { label: sec.label, n: sec.accounts.length })}</h4>{/if}
 {#each sec.accounts as a (a.id)}
   {@const pr = app.profileOf(a)}
   {@const prov = providerOf(a)}
+  <!-- kinds: what a card shows comes from the account's kind (agentkinds.json): who manages it, its usage source and
+       whether its session can be asked. -->
+  {@const kind = kindOf(prov)}
+  {@const claude = kind.account.manager === 'claude'}
   <div class="s-acct">
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="top" oncontextmenu={(e) => headCtx(e, a)} onkeydown={(e) => headKey(e, a)}>
       <span class="cdot" style:background={a.color}></span>
       <input class="name" value={a.name} aria-label={t('settings.accounts.nameAria')} spellcheck="false"
         onchange={(e) => rename(a.id, e)} onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
-      <span class="tag">{providerLabel(providerOf(a))}</span>
-      {#if prov === 'claude'}
+      <span class="tag">{kind.status === 'experimental' ? t('dialogs.account.optionExperimental', { name: providerLabel(prov) }) : providerLabel(prov)}</span>
+      {#if claude}
         <span class="status" class:ok={pr?.loggedIn}>
           {pr?.loggedIn ? [pr.email, pr.plan].filter(Boolean).join(' · ') || t('settings.accounts.signedIn') : t('settings.accounts.notSignedIn')}
         </span>
-      {:else}
+      {:else if kind.sessionStatus}
         {@const e = app.providerStatus[a.id]}
         <span class="status" class:ok={loginTone(e) === 'ok'} class:warn={loginTone(e) === 'warn'}>{statusLabel(e, !!app.statusChecking[a.id])}</span>
       {/if}
     </div>
-    {#if prov === 'claude'}<div style="max-width: 340px"><UsageBars accountId={a.id} /></div>{/if}
-    {#if prov === 'antigravity'}<div style="max-width: 340px"><AgyBars accountId={a.id} /></div>{/if}
-    {#if prov === 'claude' && app.settings.usageQuery}
+    {#if kind.usage === 'claude'}<div style="max-width: 340px"><UsageBars accountId={a.id} /></div>{/if}
+    {#if kind.usage === 'agy'}<div style="max-width: 340px"><AgyBars accountId={a.id} /></div>{/if}
+    {#if kind.usage === 'claude' && app.settings.usageQuery}
       {@const q = app.usageStatus[a.id]}
       {@const r = tested[a.id]}
       <div class="uq">
@@ -162,15 +167,17 @@
       <EnvList rows={a.env ?? []} label={t('settings.accounts.envLabel', { n: a.env?.length ?? 0 })} onchange={(rows) => app.setAccountEnv(a.id, rows)} />
     </details>
     <div class="acts">
-      {#if prov === 'claude'}
+      {#if claude}
         <button class="btn" onclick={() => openClaude(a.id)}><Icon name="bot" size={13} /> {pr?.loggedIn ? t('settings.accounts.openClaude') : t('settings.accounts.openLogin')}</button>
       {:else}
         {@const e = app.providerStatus[a.id]}
         <button class="btn" onclick={() => openAccount(a.id)}><Icon name="bot" size={13} /> {t('settings.accounts.openAgent', { name: providerLabel(prov) })}</button>
         {#if e?.status !== 'signedIn'}<button class="btn" onclick={() => openAccount(a.id, true)}>{t('settings.accounts.signIn')}</button>{/if}
+        {#if kind.sessionStatus}
         <button class="btn ghost" disabled={!!app.statusChecking[a.id]} title={t('settings.accounts.checkTitle')} onclick={() => void app.refreshProviderStatus({ id: a.id, force: true })}>
           {app.statusChecking[a.id] ? t('settings.accounts.checking') : t('settings.accounts.check')}
         </button>
+        {/if}
       {/if}
       <button class="btn ghost danger" class:armed={armed === a.id} onclick={() => remove(a.id)}
         title={t('settings.accounts.removeTitle')}>

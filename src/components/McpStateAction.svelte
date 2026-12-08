@@ -5,6 +5,7 @@
   import type { McpAccount, McpApplyResult, McpChange, McpDef, McpPlanStep } from '../lib/backend.ts';
   import { winPath } from '../lib/mcpcols.ts';
   import { t, tk } from '../lib/i18n.ts';
+  import { kindOf } from '../lib/agentkinds.ts';
 
   export type StateAction = { kind: 'approve' | 'on' | 'off' | 'login'; account: McpAccount; def: McpDef };
   interface Props {
@@ -32,7 +33,9 @@
       : kind === 'on' || kind === 'off' ? { kind: 'setEnabled', accountId: a.id, name: d.name, scope: d.scope, projectPath: d.projectPath ?? (d.disabledIn[0] ?? null), on: kind === 'on' }
       : null;
   /** Exact sign-in command of that MCP with that tool. */
-  const loginCmd = a.provider === 'codex' ? `codex mcp login ${d.name}` : a.provider === 'opencode' ? `opencode mcp auth ${d.name}` : 'claude';
+  // kinds: `codex mcp login <name>` / `opencode mcp auth <name>` from the descriptor; Claude signs in from inside (`/mcp`).
+  const tool = kindOf(a.provider);
+  const loginCmd = tool.mcp.loginArgs ? [tool.launch.command, ...tool.mcp.loginArgs, d.name].join(' ') : kindOf('claude').launch.command;
   const where = d.projectPath ? winPath(d.projectPath) : '';
 
   $effect(() => {

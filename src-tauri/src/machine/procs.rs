@@ -76,12 +76,9 @@ pub fn kind_of(name: &str, comfy_hint: bool) -> &'static str {
         "node"
     } else if n.starts_with("python") || n == "py" {
         if comfy_hint { "comfyui" } else { "python" }
-    } else if n == "agy" || n.starts_with("antigravity") {
-        "agy"
-    } else if n == "claude" {
-        "claude"
-    } else if n.starts_with("codex") {
-        "codex"
+    } else if let Some(kind) = crate::agent_kinds::machine_kind(n) {
+        // kinds: "agy" | "claude" | "codex", from `process.machine` of the agent descriptors.
+        kind
     } else {
         "other"
     }

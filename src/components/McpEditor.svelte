@@ -14,6 +14,7 @@
   import { winPath } from '../lib/mcpcols.ts';
   import type { McpRow, McpRowLike, McpVariant, ProbeLike } from '../lib/mcpmatrix.ts';
   import { providerLabel } from '../lib/model.ts';
+  import { kindOf } from '../lib/agentkinds.ts';
   import { t, tk, tn } from '../lib/i18n.ts';
 
   export type EditorMode =
@@ -230,7 +231,7 @@
     if (/could not start|not recognized|program not found/i.test(m)) return t('settings.mcp.edit.msg.noCli');
     return null;
   }
-  const scopeOf = (id: string) => (mode.kind === 'add' && form.scope !== 'user' ? form.scope : accById(id)?.provider === 'opencode' ? 'global' : 'user');
+  const scopeOf = (id: string) => (mode.kind === 'add' && form.scope !== 'user' ? form.scope : kindOf(accById(id)?.provider).mcp.shared ? 'global' : 'user'); // kinds: one configuration for all its accounts = global
   /** Sentence for a step's result, translated (the raw CLI output goes in «Show details»). */
   function resultText(r: McpApplyResult['steps'][number]): string {
     const act = plan.find((p) => p.accountId === r.accountId)?.action ?? 'add';
@@ -283,7 +284,7 @@
       <span class="lbl">{mode.kind === 'remove' ? t('settings.mcp.edit.targetsRemove') : t('settings.mcp.edit.targets')}</span>
       <div class="tl">
         {#each accounts as a (a.id)}
-          <label class="tg acc"><input type="checkbox" checked={targets.includes(a.id)} onchange={() => toggle(a.id)} /><span class="tn">{colName(a)}</span><small>{providerLabel(a.provider)}{a.isDefault && a.provider !== 'opencode' ? ` · ${t('settings.mcp.servers.defaultTag')}` : ''}</small></label>
+          <label class="tg acc"><input type="checkbox" checked={targets.includes(a.id)} onchange={() => toggle(a.id)} /><span class="tn">{colName(a)}</span><small>{providerLabel(a.provider)}{a.isDefault && !kindOf(a.provider).mcp.shared ? ` · ${t('settings.mcp.servers.defaultTag')}` : ''}</small></label>
         {/each}
       </div>
       {#if fieldErr('targets')}<small class="bad">{t('settings.mcp.edit.err.targets')}</small>{/if}

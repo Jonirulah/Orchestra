@@ -40,6 +40,15 @@ impl Fmt {
             Fmt::Agy => 2,
         }
     }
+    /// The reader an agent descriptor names (`transcripts.parser` in agentkinds.json).
+    pub fn of_parser(parser: &str) -> Option<Fmt> {
+        match parser {
+            "claude" => Some(Fmt::Claude),
+            "codex" => Some(Fmt::Codex),
+            "agy" => Some(Fmt::Agy),
+            _ => None,
+        }
+    }
     pub fn provider(self) -> &'static str {
         match self {
             Fmt::Claude => "claude",

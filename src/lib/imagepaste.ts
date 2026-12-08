@@ -8,6 +8,7 @@
 //    ~/.ssh/config aliases have no connection data of their own: notice that it isn't available.
 // With text in the clipboard everything stays the same (xterm pastes it, with bracketed paste).
 import { activeSecretKey, providerOf } from './model.ts';
+import { kindOf } from './agentkinds.ts';
 import type { Account, Host, Pane } from './model.ts';
 
 /** Claude Code shortcut to paste an image: on Windows/WSL it's Alt+V (its binary: `m ? "alt+v" : "ctrl+v"`), which a
@@ -143,7 +144,7 @@ export function shellFlavor(p: Pick<Pane, 'ref' | 'spec'>): ShellFlavor {
 export function pasteTarget(p: Pick<Pane, 'kind' | 'ref' | 'spec'>, accounts: readonly Account[], hosts: readonly Host[]): PasteTarget {
   if (p.kind === 'agent') {
     const acc = accounts.find((a) => a.id === p.ref);
-    return providerOf(acc) === 'claude' ? { kind: 'claude' } : { kind: 'agent' };
+    return kindOf(providerOf(acc)).launch.adapter === 'claude' ? { kind: 'claude' } : { kind: 'agent' }; // kinds: the Claude Code TUI
   }
   if (p.kind === 'ssh') {
     const host = p.ref && !p.ref.startsWith('cfg:') ? hosts.find((h) => h.id === p.ref) : undefined;
