@@ -1732,3 +1732,137 @@ fn a_syntax_check_or_an_import_is_not_listed_as_a_script_that_was_not_counted() 
     assert_eq!(r.not_counted_count, 0, "{:?}", r.not_counted);
     assert!(!render(&r).contains("not counted as a test"));
 }
+
+// ───────────────────────────── rcpt-b: findings of the reviews ─────────────────────────────
+
+#[test]
+fn a_program_in_a_dot_folder_is_not_setup_but_sourcing_a_file_is() {
+    for head in [". ./env.sh", ". env.sh", "source ./env.sh", "cd src", "export A=1", "set -e", "Set-Location src"] {
+        assert!(is_setup(head), "{head}");
+    }
+    for head in [".venv/bin/pytest -q", ".cargo/bin/cargo test", "./gradlew test", ".\\tools\\run.ps1", ".venv\\Scripts\\python.exe -m pytest", "Set-Content out.txt x"] {
+        assert!(!is_setup(head), "{head}");
+    }
+    // The user's own pattern recognises a runner launched from a dot folder.
+    let mut t = T::new();
+    t.sh(".venv/bin/pytest -q", 0, "5 passed in 0.12s").done("ok");
+    let r = t.receipt_with(|c| c.extra_tests = vec!["pytest".into()]);
+    assert_eq!((r.runs_total, r.runs_passed), (1, 1), "{:?}", r.runs);
+    // A failure of a program in a dot folder is a failed command, never retried.
+    let mut t = T::new();
+    t.sh(".venv/bin/python -m pytest -q", 1, "1 failed, 4 passed in 0.31s").done("ok");
+    assert_eq!(t.receipt().failed_count, 1);
+    // `. ./env.sh` before a test run is setup: the run is the only command.
+    let mut t = T::new();
+    t.sh(". ./env.sh && cargo test", 0, PASSED).done("ok");
+    let r = t.receipt();
+    assert_eq!((r.runs_total, r.runs_passed, r.unrecognised), (1, 1, 0));
+}
+
+#[test]
+fn text_printed_by_echo_or_another_command_is_no_evidence() {
+    let zero = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s\n";
+    let table: &[(&str, String)] = &[
+        ("cargo test nomatch && echo \"3 passed\"", format!("{zero}3 passed")),
+        ("cargo test nomatch && echo PASSED", format!("{zero}PASSED")),
+        ("cargo test nomatch && printf '%s\\n' \"all 9 passed\"", format!("{zero}all 9 passed")),
+        ("cargo test nomatch && echo \"result: $n passed\"", format!("{zero}result: 4 passed")),
+        // Another command's output in the same call cannot be told apart: the runner's own zero wins.
+        ("cargo test nomatch && cat notes/summary.txt", format!("{zero}last week: 5 passed")),
+        ("pytest -k nomatch && git log --oneline -1", "no tests ran in 0.01s\nabc1234 fix: 7 passed after the change".to_string()),
+    ];
+    for (cmd, out) in table {
+        let r = clean_run(cmd, out);
+        assert_eq!(outcome_of(&r), ("test".to_string(), "unknown".to_string(), Some("zero".to_string())), "{cmd}\n{out}");
+        assert!(has(&r, "zero-tests"), "{cmd}: {:?}", r.warnings);
+    }
+    // PowerShell's own printing.
+    for (cmd, said) in [("npx vitest run nomatch; Write-Output \"12 passed\"", "12 passed"), ("npx vitest run nomatch; Write-Host 'Tests 12 passed'", "Tests 12 passed")] {
+        let mut t = T::new();
+        t.tool("PowerShell", json!({"command": cmd}), &format!("No test files found, exiting with code 0\n{said}"), false).done("ok");
+        let r = t.receipt();
+        assert_ne!(r.last_run.as_ref().map(|l| l.outcome.as_str()), Some("pass"), "{cmd}: {:?}", r.last_run);
+    }
+    // What must stay a pass: cargo's empty doc-test target next to the real summary, also when another command
+    // follows; an echo of the exit code; go packages without tests next to one that has them.
+    let green = "running 9 tests\ntest a ... ok\n\ntest result: ok. 9 passed; 0 failed; 0 ignored\n\n   Doc-tests app\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored\n";
+    for (cmd, out) in [
+        ("cargo test", green.to_string()),
+        ("cargo test && git status --short", format!("{green} M src/a.rs")),
+        ("cargo test && echo \"exit=$?\"", format!("{green}exit=0")),
+        ("go test ./... && git status --short", "?   \texample.com/a/cmd\t[no test files]\nok  \texample.com/a/lib\t0.012s\n M a.go".to_string()),
+    ] {
+        let r = clean_run(cmd, &out);
+        assert_eq!(outcome_of(&r).1, "pass", "{cmd}\n{out}");
+    }
+}
+
+#[test]
+fn a_green_summary_wins_over_incidental_failure_words_when_the_exit_code_is_hidden() {
+    let table: &[(&str, &str, &str)] = &[
+        // A `#[should_panic]` test with its output shown.
+        ("cargo test -- --nocapture 2>&1 | tail -20", "thread 'a::b' panicked at src/a.rs:3:5:\nboom\ntest a::b - should panic ... ok\n\ntest result: ok. 9 passed; 0 failed; 0 ignored", "pass"),
+        // Godot prints SCRIPT ERROR for the errors a test expects.
+        ("godot --headless -s addons/gut/gut_cmdln.gd -gexit 2>&1 | tail -15", "SCRIPT ERROR: Invalid call. Nonexistent function 'x'.\n   at: res://test/test_a.gd:12\nTests                 5\nPassing Tests         5\n\n---- All tests passed! ----", "pass"),
+        ("npm test 2>&1 | tail -6", "[log] retry: 2 errors ignored\n      Tests  41 passed (41)", "pass"),
+        // The summary says failed, or there is no summary: fail.
+        ("cargo test 2>&1 | tail -20", "thread 'a::c' panicked at src/a.rs:9:5:\ntest a::c ... FAILED\n\ntest result: FAILED. 8 passed; 1 failed", "fail"),
+        ("cargo test 2>&1 | tail -20", "test result: ok. 4 passed; 0 failed\n\nthread 'b::d' panicked at src/b.rs:2:1:\ntest result: FAILED. 2 passed; 1 failed", "fail"),
+        ("cargo test 2>&1 | tail -5", "thread 'a::c' panicked at src/a.rs:9:5:\nassertion failed", "fail"),
+        ("pytest -q 2>&1 | tail -3", "5 passed, 2 errors in 0.40s", "fail"),
+        ("pytest -q 2>&1 | tail -3", "1 failed, 3 passed in 0.20s", "fail"),
+        ("godot --headless -s addons/gut/gut_cmdln.gd -gexit 2>&1 | tail -5", "SCRIPT ERROR: Parse Error: Expected end of statement.", "fail"),
+    ];
+    for (cmd, out, outcome) in table {
+        let r = clean_run(cmd, out);
+        assert_eq!(outcome_of(&r).1, *outcome, "{cmd}\n{out}");
+        assert!(r.last_run.clone().unwrap().masked, "{cmd}");
+    }
+    // The owner's evidence pattern of a project suite is its summary too.
+    let mut t = T::new();
+    t.sh("tools/tests/run_suite.sh 2>&1 | tail -8", 0, "SCRIPT ERROR: expected in test_bad_input\nSUITE OK 23/23").done("ok");
+    let r = t.receipt_with(|c| c.project_tests = vec![TestPattern { command: r"run_suite\.sh".into(), kind: "test".into(), evidence: r"(?m)^SUITE OK (\d+)/".into() }]);
+    assert_eq!(outcome_of(&r).1, "pass", "{:?}", r.last_run);
+}
+
+/// A long output as Claude Code keeps it: a 2 KB preview in the message, the start in `toolUseResult.stdout` and the
+/// whole text in a file of the session's `tool-results` folder.
+fn persisted_run(cmd: &str, start: &str, full_path: &str) -> T {
+    let mut t = T::new();
+    let preview = format!("<persisted-output>\nOutput too large (41.3KB). Full output saved to: {full_path}\n\nPreview (first 2KB):\n{start}\n...\n</persisted-output>");
+    let id = t.call("Bash", json!({"command": cmd}));
+    t.result_with(&id, &preview, false, json!({"stdout": start, "stderr": "", "interrupted": false, "persistedOutputPath": full_path, "persistedOutputSize": 42291}));
+    t.done("ok");
+    t
+}
+
+#[test]
+fn a_long_output_kept_as_a_preview_is_read_from_its_file_or_called_truncated() {
+    let compiling: String = (0..60).map(|i| format!("   Compiling crate{i} v0.1.{i}\n")).collect();
+    let session = tmp_dir("persisted");
+    let outputs = session.join("tool-results");
+    std::fs::create_dir_all(&outputs).unwrap();
+    let file = outputs.join("b1x2y3z4w.txt");
+    std::fs::write(&file, format!("{compiling}{}\nrunning 259 tests\ntest a ... ok\n\ntest result: ok. 259 passed; 0 failed; 0 ignored\n", "x".repeat(70_000))).unwrap();
+    let path = file.to_string_lossy().replace('/', "\\");
+
+    // The file is readable: its end shows the summary.
+    let r = persisted_run("cargo test --bins", &compiling, &path).receipt_with(|c| c.outputs_dir = Some(outputs.clone()));
+    assert_eq!(outcome_of(&r), ("test".to_string(), "pass".to_string(), None), "{:?}", r.warnings);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+
+    // Not readable (no folder given, or a file outside it): unknown because the output was cut, not "no evidence".
+    for (dir, p) in [(None, path.clone()), (Some(outputs.clone()), session.join("elsewhere.txt").to_string_lossy().into_owned())] {
+        let r = persisted_run("cargo test --bins", &compiling, &p).receipt_with(|c| c.outputs_dir = dir.clone());
+        assert_eq!(outcome_of(&r), ("test".to_string(), "unknown".to_string(), Some("truncated".to_string())), "{p}");
+        assert!(has(&r, "output-truncated") && !has(&r, "no-test-evidence"), "{:?}", r.warnings);
+        let text = render(&r);
+        assert!(text.contains("- WARNING output-truncated: `cargo test --bins`"), "{text}");
+        assert!(text.contains("(exit 0, output truncated: result unknown)"), "{text}");
+    }
+    // An empty first test binary at the start of a cut output is not "ran 0 tests".
+    let start = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored\n";
+    let r = persisted_run("cargo test", start, "C:\\nowhere\\tool-results\\b0.txt").receipt();
+    assert_eq!(outcome_of(&r).2.as_deref(), Some("truncated"));
+    let _ = std::fs::remove_dir_all(&session);
+}

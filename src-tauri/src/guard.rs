@@ -612,12 +612,12 @@ fn prune_sessions(data: &Path) {
 
 // ───────────────────────────── hooks in Orchestra's settings ─────────────────────────────
 
-/// Which hooks the current config and rules need: (receipts, rules).
+/// Which hooks the current config needs: (receipts, rules). The rules hook (PreToolUse) is there whenever the rules
+/// switch is on, also with no enabled rule: it keeps agents from writing the guard folder (a first rule, a project
+/// file) and says nothing otherwise.
 pub fn wanted(data: &Path) -> (bool, bool) {
     let cfg = load_config(data);
-    let today = today_utc();
-    let any_rule = cfg.rules && load_rules(data).0.iter().any(|l| l.rule.enabled && !l.rule.expired(&today));
-    (cfg.receipts, any_rule)
+    (cfg.receipts, cfg.rules)
 }
 
 fn is_ours(entry: &Value) -> bool {

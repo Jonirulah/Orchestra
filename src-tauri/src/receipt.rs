@@ -37,12 +37,15 @@ mod erosion;
 mod evidence;
 
 use erosion::Change;
-use evidence::Evidence;
+use evidence::{Evidence, Failure};
 
 /// Max bytes of a transcript that are analysed (the END of the file when it is larger).
 pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 const CMD_MAX: usize = 70;
 const LIST_MAX: usize = 3;
+/// Saved full outputs read per receipt (the hook must stay quick) and how much of the end of each.
+const MAX_READS: usize = 16;
+const TAIL_BYTES: u64 = 64 * 1024;
 /// Longest pattern (a regex) taken from the owner's lists.
 const PATTERN_MAX: usize = 300;
 /// Bounds on what is read from the guard folder for the project patterns.
@@ -62,8 +65,9 @@ pub struct Run {
     pub exit: Option<i32>,
     /// The exit code did not belong to this command (pipe, `;`, `||`, background).
     pub masked: bool,
-    /// Why a test run that did not fail is not a pass: "zero" (its output says that no test ran) or "none" (exit 0, but
-    /// nothing in its output shows that a test ran).
+    /// Why a test run that did not fail is not a pass: "zero" (its output says that no test ran), "none" (exit 0, but
+    /// nothing in its output shows that a test ran) or "truncated" (Claude Code kept only the start of a long output and
+    /// the whole could not be read).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
 }
@@ -136,7 +140,7 @@ pub struct Receipt {
     /// Size of the subagent's whole diff as the Super Intelligence mode counts it (set when risky edits are looked at).
     pub diff_lines: u32,
     pub diff_files: u32,
-    /// Machine codes: dirty-after-test, last-run-failed, no-tests, exit-masked, zero-tests, no-test-evidence,
+    /// Machine codes: dirty-after-test, last-run-failed, no-tests, exit-masked, zero-tests, no-test-evidence, output-truncated,
     /// test-erosion, risky-unvalidated, outside-writes, failed-unretried, cut, force-push, reset-hard, partial.
     pub warnings: Vec<String>,
 }
@@ -170,6 +174,9 @@ pub struct Ctx {
     pub risk: Option<Risk>,
     /// Orchestra's data folder. `for_file` reads the project's own test patterns from it (`compute` reads nothing).
     pub data_dir: Option<PathBuf>,
+    /// The session's `tool-results` folder, where Claude Code saves the whole output of a command whose result it kept
+    /// as a preview. `compute` reads the end of such a file only when it is inside this folder. `None` = never.
+    pub outputs_dir: Option<PathBuf>,
 }
 
 /// One command of the project's own list: a generic script (`run_all.sh`, `check_x.ps1`) counts as a test or build run
@@ -582,9 +589,164 @@ fn is_probe(head: &str) -> bool {
     .is_match(strip_wrappers(head))
 }
 
+/// `cd`, `export`, `set -e`, `source x` / `. x` (a lone dot or `set` and a space: `.venv/bin/pytest`, `.cargo/bin/cargo`
+/// and `Set-Content` are programs).
 fn is_setup(head: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
-    re(&R, r"(?i)^(?:cd|pushd|popd|export|set|source|\.|set-location|sl|echo)\b").is_match(strip_wrappers(head))
+    re(&R, r"(?i)^(?:(?:cd|pushd|popd|export|source|set-location|sl|echo)\b|(?:set|\.)(?:\s|$))").is_match(strip_wrappers(head))
+}
+
+/// Programs that print what they are given: their output is the command's own text, never a runner's.
+fn is_printer(head: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let bare = head.starts_with(['"', '\'']) && split_args(head).len() == 1;
+    bare || re(&R, r"(?i)^(?:echo|printf|write-output|write-host|write)\b").is_match(strip_wrappers(head))
+}
+
+/// Commands that print nothing worth reading when they work.
+fn is_quiet(head: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    re(&R, r"(?i)^(?:(?:mkdir|rm|rmdir|cp|mv|touch|sleep|chmod|true|false|exit|wait|test|start-sleep|remove-item|git\s+add)\b|\[\[?\s)").is_match(strip_wrappers(head))
+}
+
+/// Shell words, quotes removed (`"a b"` and `'a b'` are one word; `\"` inside double quotes is a quote).
+fn split_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut quote, mut any) = (None::<char>, false);
+    let mut it = s.chars().peekable();
+    while let Some(ch) = it.next() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some('"') if ch == '\\' && it.peek().is_some_and(|n| *n == '"' || *n == '\\') => cur.extend(it.next()),
+            Some(_) => cur.push(ch),
+            None if ch == '"' || ch == '\'' => {
+                quote = Some(ch);
+                any = true;
+            }
+            None if ch.is_whitespace() => {
+                if any || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+                any = false;
+            }
+            None => cur.push(ch),
+        }
+    }
+    if any || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Whole-line regexes of what the call's printers (`echo`, `printf`, `Write-Output`, `Write-Host`, a bare string in
+/// PowerShell) print: literal text, with variables and format specifiers as "anything". Lines with almost no literal
+/// text (`echo $?`, `echo ---`) are left alone.
+fn printed_lines(segs: &[Seg], powershell: bool) -> Vec<Regex> {
+    static VARS: OnceLock<Regex> = OnceLock::new();
+    static REDIR: OnceLock<Regex> = OnceLock::new();
+    let vars = re(&VARS, r"\$\([^)]*\)|\$\{[^}]*\}|\$[A-Za-z_?][\w:]*|`[^`]*`|%[-+ 0#]*\d*(?:\.\d+)?[sdifgxXcbu]");
+    let redir = re(&REDIR, r#"\s*\d*>{1,2}\s*&?\d*"#);
+    let template = |line: &str| -> Option<Regex> {
+        let (mut pat, mut last, mut lit) = (String::from(r"^\s*"), 0, 0);
+        let mut literal = |pat: &mut String, t: &str| {
+            lit += t.chars().filter(|c| c.is_alphanumeric()).count();
+            pat.push_str(&t.split_whitespace().map(regex::escape).collect::<Vec<_>>().join(r"\s+"));
+            if t.ends_with(char::is_whitespace) && !t.trim().is_empty() {
+                pat.push_str(r"\s*");
+            }
+        };
+        for m in vars.find_iter(line) {
+            literal(&mut pat, &line[last..m.start()]);
+            pat.push_str(".*");
+            last = m.end();
+        }
+        literal(&mut pat, &line[last..]);
+        pat.push_str(r"\s*$");
+        (lit >= 3).then(|| Regex::new(&pat).ok()).flatten()
+    };
+    let mut out = Vec::new();
+    for s in segs {
+        if !is_printer(&s.head) || (!powershell && s.head.starts_with(['"', '\''])) || !redirect_targets(&s.head).is_empty() {
+            continue;
+        }
+        let head = strip_wrappers(&s.head);
+        let bare = s.head.starts_with(['"', '\'']);
+        let mut args = split_args(&redir.replace_all(if bare { &s.head } else { head }, " "));
+        let program = if bare { String::new() } else { args.remove(0).to_lowercase() };
+        // Flags of the printers (`echo -n`, `Write-Host -ForegroundColor Red`).
+        let mut words = Vec::new();
+        let mut i = 0;
+        while i < args.len() {
+            let a = &args[i];
+            let low = a.to_lowercase();
+            let echo_flag = program == "echo" && words.is_empty() && matches!(low.as_str(), "-n" | "-e" | "-ne" | "-en");
+            let write_flag = program.starts_with("write") && low.len() > 1 && low.starts_with('-') && low[1..].chars().all(char::is_alphabetic);
+            if write_flag && matches!(low.as_str(), "-foregroundcolor" | "-backgroundcolor" | "-separator") {
+                i += 1;
+            }
+            if !echo_flag && !write_flag {
+                words.push(a.clone());
+            }
+            i += 1;
+        }
+        let lines: Vec<String> = if program == "printf" && !words.is_empty() {
+            let format = words.remove(0);
+            if vars.replace_all(&format, "").replace("\\n", "").chars().filter(|c| c.is_alphanumeric()).count() < 3 {
+                words
+            } else {
+                format.split("\\n").map(str::to_string).collect()
+            }
+        } else {
+            words.join(" ").split("\\n").map(str::to_string).collect()
+        };
+        out.extend(lines.iter().filter_map(|l| template(l)));
+    }
+    out
+}
+
+/// `out` without the lines that one of `printed` matches.
+fn without_printed<'a>(out: &'a str, printed: &[Regex]) -> std::borrow::Cow<'a, str> {
+    if printed.is_empty() {
+        return std::borrow::Cow::Borrowed(out);
+    }
+    std::borrow::Cow::Owned(out.lines().filter(|l| !printed.iter().any(|r| r.is_match(l))).collect::<Vec<_>>().join("\n"))
+}
+
+/// Claude Code kept only a preview of a long output (`<persisted-output>`).
+fn is_preview(result: &str) -> bool {
+    result.trim_start().starts_with("<persisted-output>")
+}
+
+/// Where Claude Code saved the whole output of a preview.
+fn preview_path(c: &Call) -> Option<String> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    c.full_output.clone().or_else(|| re(&R, r"Full output saved to: (\S+)").captures(&c.result).map(|m| m[1].to_string()))
+}
+
+/// The last `TAIL_BYTES` of a saved output, only for a `.txt` file inside `dir`.
+fn read_tail(dir: &Path, file: &str) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let dir = std::fs::canonicalize(dir).ok()?;
+    let p = std::fs::canonicalize(file).ok()?;
+    if !p.starts_with(&dir) || !p.is_file() || p.extension().is_none_or(|e| e != "txt") {
+        return None;
+    }
+    let mut f = std::fs::File::open(&p).ok()?;
+    let len = f.metadata().ok()?.len();
+    let cut = len > TAIL_BYTES;
+    if cut {
+        f.seek(SeekFrom::Start(len - TAIL_BYTES)).ok()?;
+    }
+    let mut buf = Vec::new();
+    f.take(TAIL_BYTES).read_to_end(&mut buf).ok()?;
+    let mut t = String::from_utf8_lossy(&buf).into_owned();
+    if cut {
+        if let Some(i) = t.find('\n') {
+            t.drain(..=i);
+        }
+    }
+    Some(t)
 }
 
 fn squash(s: &str) -> String {
@@ -773,6 +935,10 @@ struct Call {
     patch: Option<(String, String)>,
     /// Edit / MultiEdit of a Rust file, per replaced piece: the place is inside the test module of the file.
     in_test: Vec<bool>,
+    /// A shell command whose long output Claude Code kept as a preview: the longer start it keeps in
+    /// `toolUseResult.stdout`, and the file with the whole output.
+    start: String,
+    full_output: Option<String>,
 }
 
 /// What Claude Code records about a call next to its result (`toolUseResult` of the transcript line).
@@ -782,6 +948,10 @@ fn read_tool_use_result(c: &mut Call, extra: &Value) {
             // Claude Code 2.1.332 keeps the output of a command that did not fail only here.
             if c.result.trim().is_empty() {
                 c.result = ["stdout", "stderr"].iter().filter_map(|k| extra[*k].as_str()).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n");
+            }
+            if is_preview(&c.result) {
+                c.start = extra["stdout"].as_str().unwrap_or("").to_string();
+                c.full_output = extra["persistedOutputPath"].as_str().map(str::to_string);
             }
         }
         "Write" => {
@@ -1018,6 +1188,7 @@ pub fn compute(text: &str, ctx: &Ctx) -> Receipt {
     let mut unrecognised = 0u32;
     let mut not_counted: Vec<String> = Vec::new();
     let mut opaque_calls = 0u32;
+    let mut reads = 0usize;
     static GIT: OnceLock<Regex> = OnceLock::new();
     let git_re = re(
         &GIT,
@@ -1097,7 +1268,31 @@ pub fn compute(text: &str, ctx: &Ctx) -> Receipt {
                         && rec.iter().all(|(k, _)| !segs[*k].piped && segs[*k..].iter().all(|s| s.sep != Sep::Other && s.sep != Sep::Bg));
                     let label = rec.iter().map(|(k, _)| cmd_key(&segs[*k].head)).collect::<Vec<_>>().join(" && ");
                     let kind = if rec.iter().any(|(_, k)| *k == "test") { "test" } else { "build" };
-                    let out = c.result.as_str();
+                    // A long output kept as a preview: the start, plus the end of the whole output when it can be read.
+                    let mut unread = false;
+                    let mut text = std::borrow::Cow::Borrowed(c.result.as_str());
+                    if is_preview(&c.result) && c.error.is_some() && !background && !(reliable && is_err) {
+                        let start = if c.start.len() > c.result.len() { c.start.as_str() } else { c.result.as_str() };
+                        let tail = match (ctx.outputs_dir.as_deref(), preview_path(c)) {
+                            (Some(dir), Some(p)) if reads < MAX_READS => {
+                                reads += 1;
+                                read_tail(dir, &p)
+                            }
+                            _ => None,
+                        };
+                        unread = tail.is_none();
+                        text = std::borrow::Cow::Owned(match tail {
+                            Some(t) => format!("{start}
+{t}"),
+                            None => start.to_string(),
+                        });
+                    }
+                    // What the call's own echo / printf / Write-Host printed is not the runner's output.
+                    let out = without_printed(&text, &printed_lines(&segs, c.name == "PowerShell"));
+                    let out = out.as_ref();
+                    // The test commands are the only ones whose output is in `out` (others are setup, printing, quiet or
+                    // write to a file).
+                    let alone = segs.iter().enumerate().all(|(k, s)| rec.iter().any(|(j, _)| *j == k) || is_setup(&s.head) || is_printer(&s.head) || is_quiet(&s.head) || !redirect_targets(&s.head).is_empty());
                     let (outcome, proof): (&str, Option<&str>) = if c.error.is_none() || background {
                         ("unknown", None)
                     } else if kind == "build" {
@@ -1111,15 +1306,21 @@ pub fn compute(text: &str, ctx: &Ctx) -> Receipt {
                         } else {
                             ("unknown", None)
                         }
-                    } else if (reliable && is_err) || (!reliable && evidence::shows_failure(out)) {
-                        ("fail", None)
                     } else {
-                        // A test run that did not fail is a pass only when its output shows that a test ran.
-                        match evidence::of(out, reliable, &own) {
-                            Evidence::Ran => ("pass", None),
-                            Evidence::Zero => ("unknown", Some("zero")),
-                            Evidence::Nothing if reliable => ("unknown", Some("none")),
-                            Evidence::Nothing => ("unknown", None),
+                        let failure = evidence::failure(out);
+                        if (reliable && is_err) || (!reliable && failure == Failure::Summary) {
+                            ("fail", None)
+                        } else {
+                            // A test run that did not fail is a pass only when its output shows that a test ran. With the
+                            // exit code hidden, a summary that counts passed tests wins over incidental failure words.
+                            match evidence::of(out, reliable, &own, alone) {
+                                Evidence::Ran => ("pass", None),
+                                _ if unread => ("unknown", Some("truncated")),
+                                _ if !reliable && failure == Failure::Incidental => ("fail", None),
+                                Evidence::Zero => ("unknown", Some("zero")),
+                                Evidence::Nothing if reliable => ("unknown", Some("none")),
+                                Evidence::Nothing => ("unknown", None),
+                            }
                         }
                     };
                     runs.push(RunAt {
@@ -1330,6 +1531,7 @@ pub fn compute(text: &str, ctx: &Ctx) -> Receipt {
     }
     match unproven.as_ref().and_then(|r| r.evidence.as_deref()) {
         Some("zero") => warn("zero-tests"),
+        Some("truncated") => warn("output-truncated"),
         Some(_) => warn("no-test-evidence"),
         None => {}
     }
@@ -1424,6 +1626,8 @@ fn dur(secs: u64) -> String {
 fn run_text(r: &Run) -> String {
     let how = match (r.outcome.as_str(), r.masked, r.exit, r.evidence.as_deref()) {
         (_, _, _, Some("zero")) => "ran 0 tests: not a pass".to_string(),
+        (_, false, _, Some("truncated")) => "exit 0, output truncated: result unknown".to_string(),
+        (_, true, _, Some("truncated")) => "output truncated and exit code masked: result unknown".to_string(),
         (_, _, _, Some(_)) => "exit 0, but its output does not show that any test ran".to_string(),
         ("pass", false, _, _) => "exit 0".to_string(),
         ("fail", false, Some(c), _) => format!("FAILED, exit {c}"),
@@ -1498,6 +1702,11 @@ pub fn render(r: &Receipt) -> String {
     if let Some(u) = &r.unproven {
         l.push(if u.evidence.as_deref() == Some("zero") {
             (format!("- WARNING zero-tests: `{}` ran 0 tests, and no test run passed after it: exit 0 is not a pass", u.cmd), "a test run ran 0 tests".into())
+        } else if u.evidence.as_deref() == Some("truncated") {
+            (
+                format!("- WARNING output-truncated: `{}` kept only the start of its long output and the rest could not be read: not known whether a test ran (no test run passed after it)", u.cmd),
+                "a test run's output was cut".into(),
+            )
         } else {
             (
                 format!("- WARNING no-test-evidence: `{}` exited 0 but its output does not show that any test ran, and no test run passed after it", u.cmd),
@@ -1650,6 +1859,9 @@ pub fn for_file(path: &Path, agent: &str, mut ctx: Ctx) -> Option<Receipt> {
         return None;
     }
     ctx.agent = agent.to_string();
+    if ctx.outputs_dir.is_none() {
+        ctx.outputs_dir = outputs_dir_of(path);
+    }
     let cwd = first_cwd(&text);
     if ctx.root.is_empty() {
         if let Some(cwd) = &cwd {
@@ -1668,6 +1880,14 @@ pub fn for_file(path: &Path, agent: &str, mut ctx: Ctx) -> Option<Receipt> {
         ctx.project_tests.extend(project_test_patterns(&data, &dirs));
     }
     Some(compute(&text, &ctx))
+}
+
+/// The `tool-results` folder of the session of a transcript: `<session>/subagents/agent-x.jsonl` and `<session>.jsonl`
+/// both keep their long outputs in `<session>/tool-results`.
+fn outputs_dir_of(transcript: &Path) -> Option<PathBuf> {
+    let parent = transcript.parent()?;
+    let session = if parent.file_name().is_some_and(|n| n == "subagents") { parent.parent()?.to_path_buf() } else { transcript.with_extension("") };
+    Some(session.join("tool-results"))
 }
 
 /// Transcript of subagent `agent` of session `session` next to the session transcript `transcript`. Ids are validated
