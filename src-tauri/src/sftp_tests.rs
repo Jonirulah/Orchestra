@@ -59,8 +59,27 @@ enum Node {
     File(Vec<u8>),
 }
 
+/// Behaviour switches of the fake server.
+#[derive(Clone, Copy)]
+struct Fake {
+    /// Offers `posix-rename@openssh.com` in VERSION (OpenSSH does).
+    posix_rename: bool,
+    /// Owner of the files the client creates (the existing ones belong to 1000).
+    new_uid: u32,
+}
+impl Default for Fake {
+    fn default() -> Self {
+        Fake { posix_rename: false, new_uid: 1000 }
+    }
+}
+
 /// Fake server. `short` = max bytes per DATA (short reads). The responses of each burst go out IN REVERSE.
-fn fake_server(mut fs: HashMap<String, Node>, short: usize, page: usize) -> (Client<PipeR, PipeW>, std::thread::JoinHandle<HashMap<String, Node>>) {
+/// Creating a file under a folder named `ro` is denied (folder not writable); existing files there can be written.
+fn fake_server(fs: HashMap<String, Node>, short: usize, page: usize) -> (Client<PipeR, PipeW>, std::thread::JoinHandle<HashMap<String, Node>>) {
+    fake_server_with(fs, short, page, Fake::default())
+}
+
+fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, opts: Fake) -> (Client<PipeR, PipeW>, std::thread::JoinHandle<HashMap<String, Node>>) {
     let (ctx, srx) = channel::<Vec<u8>>();
     let (stx, crx) = channel::<Vec<u8>>();
     let h = std::thread::spawn(move || {
@@ -69,6 +88,9 @@ fn fake_server(mut fs: HashMap<String, Node>, short: usize, page: usize) -> (Cli
         let mut handles: HashMap<Vec<u8>, (String, usize)> = HashMap::new(); // path, readdir position
         let mut nh = 0u32;
         let mut queued: Vec<Vec<u8>> = vec![];
+        // Mode and owner of files that differ from the defaults (0o100644, uid 1000).
+        let mut modes: HashMap<String, u32> = HashMap::new();
+        let mut owners: HashMap<String, u32> = HashMap::new();
         let send = |q: &mut Vec<Vec<u8>>, t: u8, body: Vec<u8>| {
             let mut b = ((body.len() + 1) as u32).to_be_bytes().to_vec();
             b.push(t);
@@ -83,13 +105,15 @@ fn fake_server(mut fs: HashMap<String, Node>, short: usize, page: usize) -> (Cli
             b.extend(0u32.to_be_bytes());
             b
         };
-        let attrs = |n: &Node| -> Vec<u8> {
-            let mut b = (ATTR_SIZE | ATTR_PERM | ATTR_TIME).to_be_bytes().to_vec();
+        let attrs = |n: &Node, mode: Option<&u32>, uid: Option<&u32>| -> Vec<u8> {
+            let mut b = (ATTR_SIZE | ATTR_UIDGID | ATTR_PERM | ATTR_TIME).to_be_bytes().to_vec();
             let (size, perm) = match n {
                 Node::Dir => (4096u64, S_IFDIR | 0o755),
-                Node::File(d) => (d.len() as u64, 0o100644),
+                Node::File(d) => (d.len() as u64, *mode.unwrap_or(&0o100644)),
             };
             b.extend(size.to_be_bytes());
+            b.extend(uid.copied().unwrap_or(1000).to_be_bytes());
+            b.extend(1000u32.to_be_bytes());
             b.extend(perm.to_be_bytes());
             b.extend(1_700_000_000u32.to_be_bytes());
             b.extend(1_700_000_000u32.to_be_bytes());
@@ -112,7 +136,12 @@ fn fake_server(mut fs: HashMap<String, Node>, short: usize, page: usize) -> (Cli
             }
             let t = p[0];
             if t == FXP_INIT {
-                send(&mut queued, FXP_VERSION, 3u32.to_be_bytes().to_vec());
+                let mut b = 3u32.to_be_bytes().to_vec();
+                if opts.posix_rename {
+                    b.extend(s("posix-rename@openssh.com"));
+                    b.extend(s("1"));
+                }
+                send(&mut queued, FXP_VERSION, b);
             } else {
                 let mut rd = Rd::new(&p[1..]);
                 let id = rd.u32().unwrap();
@@ -137,7 +166,7 @@ fn fake_server(mut fs: HashMap<String, Node>, short: usize, page: usize) -> (Cli
                         match fs.get(&path) {
                             Some(nd) => {
                                 let mut b = idb.clone();
-                                b.extend(attrs(nd));
+                                b.extend(attrs(nd, modes.get(&path), owners.get(&path)));
                                 send(&mut queued, FXP_ATTRS, b);
                             }
                             None => send(&mut queued, FXP_STATUS, status(id, ST_NO_SUCH_FILE, "No such file")),
@@ -149,10 +178,20 @@ fn fake_server(mut fs: HashMap<String, Node>, short: usize, page: usize) -> (Cli
                             matches!(fs.get(&path), Some(Node::Dir))
                         } else {
                             let fl = rd.u32().unwrap();
+                            let a = rd.attrs().unwrap();
+                            let ro = path.contains("/ro/") && !fs.contains_key(&path);
                             if fl & FLAG_WRITE != 0 {
-                                if fl & FLAG_EXCL != 0 && fs.contains_key(&path) {
+                                if (fl & FLAG_EXCL != 0 && fs.contains_key(&path)) || ro {
                                     false
                                 } else {
+                                    if !fs.contains_key(&path) {
+                                        if let Some(m) = a.perm {
+                                            modes.insert(path.clone(), 0o100000 | (m & 0o7777));
+                                        }
+                                        if opts.new_uid != 1000 {
+                                            owners.insert(path.clone(), opts.new_uid);
+                                        }
+                                    }
                                     if fl & FLAG_TRUNC != 0 || !fs.contains_key(&path) {
                                         fs.insert(path.clone(), Node::File(vec![]));
                                     }
@@ -200,7 +239,7 @@ fn fake_server(mut fs: HashMap<String, Node>, short: usize, page: usize) -> (Cli
                             for (name, nd) in &slice {
                                 b.extend(s(name));
                                 b.extend(s(&format!("-rw-r--r-- 1 u u 0 Jan 1 00:00 {name}")));
-                                b.extend(attrs(nd));
+                                b.extend(attrs(nd, None, None));
                             }
                             send(&mut queued, FXP_NAME, b);
                         }
@@ -258,6 +297,8 @@ fn fake_server(mut fs: HashMap<String, Node>, short: usize, page: usize) -> (Cli
                         };
                         if ok {
                             fs.remove(&path);
+                            modes.remove(&path);
+                            owners.remove(&path);
                             send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
                         } else if path.contains("locked") {
                             send(&mut queued, FXP_STATUS, status(id, ST_PERMISSION_DENIED, "Permission denied"));
@@ -265,15 +306,43 @@ fn fake_server(mut fs: HashMap<String, Node>, short: usize, page: usize) -> (Cli
                             send(&mut queued, FXP_STATUS, status(id, 4, "Failure"));
                         }
                     }
-                    FXP_RENAME => {
-                        let a = rd.string().unwrap();
-                        let b2 = rd.string().unwrap();
-                        match fs.remove(&a) {
-                            Some(nd) => {
-                                fs.insert(b2, nd);
+                    FXP_RENAME | FXP_EXTENDED => {
+                        // Plain RENAME refuses an existing target (OpenSSH: link + unlink); posix-rename replaces it.
+                        let posix = t == FXP_EXTENDED;
+                        if posix && rd.string().unwrap() != "posix-rename@openssh.com" {
+                            send(&mut queued, FXP_STATUS, status(id, 8, "Unsupported"));
+                        } else {
+                            let a = rd.string().unwrap();
+                            let b2 = rd.string().unwrap();
+                            if !fs.contains_key(&a) {
+                                send(&mut queued, FXP_STATUS, status(id, ST_NO_SUCH_FILE, "No such file"));
+                            } else if (!posix && fs.contains_key(&b2)) || b2.contains("locked") {
+                                send(&mut queued, FXP_STATUS, status(id, 4, "Failure"));
+                            } else {
+                                let nd = fs.remove(&a).unwrap();
+                                fs.insert(b2.clone(), nd);
+                                modes.remove(&b2);
+                                owners.remove(&b2);
+                                if let Some(m) = modes.remove(&a) {
+                                    modes.insert(b2.clone(), m);
+                                }
+                                if let Some(u) = owners.remove(&a) {
+                                    owners.insert(b2, u);
+                                }
                                 send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
                             }
-                            None => send(&mut queued, FXP_STATUS, status(id, ST_NO_SUCH_FILE, "No such file")),
+                        }
+                    }
+                    FXP_SETSTAT => {
+                        let path = rd.string().unwrap();
+                        let a = rd.attrs().unwrap();
+                        match (fs.get(&path), a.perm) {
+                            (Some(Node::File(_)), Some(m)) => {
+                                modes.insert(path, 0o100000 | (m & 0o7777));
+                                send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
+                            }
+                            (Some(_), _) => send(&mut queued, FXP_STATUS, status(id, ST_OK, "")),
+                            (None, _) => send(&mut queued, FXP_STATUS, status(id, ST_NO_SUCH_FILE, "No such file")),
                         }
                     }
                     _ => send(&mut queued, FXP_STATUS, status(id, 8, "Unsupported")),
@@ -568,4 +637,225 @@ fn real_server() {
     assert!(outcome.error.as_deref().unwrap_or("").starts_with(E_NET), "{:?}", outcome.error);
     let _ = std::fs::remove_file(&local);
     let _ = std::fs::remove_dir_all(&ddir);
+}
+
+// ---------- text editor (sftp_text.rs) ----------
+
+use super::text::{decode_text, encode_text, parent_dir, sha256_hex, temp_name, valid_text_path, MAX_TEXT};
+
+fn text_fs() -> HashMap<String, Node> {
+    let mut fs = base_fs();
+    fs.insert("/home/u/conf.ini".into(), Node::File(b"a=1\r\nb=2\r\n".to_vec()));
+    fs.insert("/home/u/bom.txt".into(), Node::File(b"\xEF\xBB\xBFhola".to_vec()));
+    fs.insert("/home/u/ro".into(), Node::Dir);
+    fs.insert("/home/u/ro/app.conf".into(), Node::File(b"old".to_vec()));
+    fs.insert("/home/u/locked.txt".into(), Node::File(b"old".to_vec()));
+    fs
+}
+
+fn file_of(fs: &HashMap<String, Node>, p: &str) -> Vec<u8> {
+    match &fs[p] {
+        Node::File(d) => d.clone(),
+        _ => panic!("{p} is not a file"),
+    }
+}
+
+fn no_temp_left(fs: &HashMap<String, Node>) {
+    let left: Vec<_> = fs.keys().filter(|k| k.contains(".orchestra-")).collect();
+    assert!(left.is_empty(), "temporary files left: {left:?}");
+}
+
+#[test]
+fn text_read_decodes_and_refuses_what_it_cannot_edit() {
+    let mut fs = text_fs();
+    fs.insert("/home/u/bin".into(), Node::File(b"ab\0cd".to_vec()));
+    fs.insert("/home/u/latin1.txt".into(), Node::File(b"caf\xE9".to_vec()));
+    fs.insert("/home/u/exact".into(), Node::File(vec![b'a'; MAX_TEXT as usize]));
+    fs.insert("/home/u/big".into(), Node::File(vec![b'a'; MAX_TEXT as usize + 1]));
+    let (mut c, _h) = fake_server(fs, usize::MAX, 50);
+    c.init().unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    assert_eq!((t.path.as_str(), t.text.as_str(), t.bom, t.size), ("/home/u/conf.ini", "a=1\r\nb=2\r\n", false, 10));
+    assert_eq!(t.sha256, sha256_hex(b"a=1\r\nb=2\r\n"));
+    let b = c.read_text("/home/u/bom.txt").unwrap();
+    assert_eq!((b.text.as_str(), b.bom), ("hola", true));
+    assert_eq!(b.sha256, sha256_hex(b"\xEF\xBB\xBFhola"), "the hash covers the bytes on disk, BOM included");
+    assert_eq!(c.read_text("/home/u/exact").unwrap().size, MAX_TEXT);
+    for (p, code) in [("/home/u/bin", E_BINARY), ("/home/u/latin1.txt", E_NOTUTF8), ("/home/u/big", E_TOOBIG), ("/home/u/docs", E_NOTFILE), ("/home/u/nope", E_NOFILE)] {
+        let e = c.read_text(p).unwrap_err();
+        assert!(e.starts_with(code), "{p}: {e}");
+    }
+}
+
+#[test]
+fn text_save_atomic_keeps_mode_and_leaves_no_temp() {
+    let (mut c, h) = fake_server_with(text_fs(), usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    c.setstat_perm("/home/u/conf.ini", 0o4755).unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    let saved = c.write_text(&t.path, b"a=9\r\n", Some(&t.sha256), false, ".conf.ini.orchestra-00000001.tmp").unwrap();
+    assert_eq!(saved.size, 5);
+    assert_eq!(saved.sha256, sha256_hex(b"a=9\r\n"));
+    let a = c.stat("/home/u/conf.ini").unwrap().unwrap();
+    assert_eq!(a.perm.unwrap() & 0o7777, 0o4755, "the original mode (setuid included) is kept");
+    drop(c);
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, "/home/u/conf.ini"), b"a=9\r\n");
+    no_temp_left(&fs);
+}
+
+#[test]
+fn text_save_writes_in_place_without_posix_rename() {
+    // Plain RENAME never overwrites (OpenSSH), so without the extension the only way is truncate + write.
+    let (mut c, h) = fake_server(text_fs(), usize::MAX, 50);
+    c.init().unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    c.write_text(&t.path, b"new", Some(&t.sha256), false, ".conf.ini.orchestra-00000002.tmp").unwrap();
+    drop(c);
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, "/home/u/conf.ini"), b"new");
+    no_temp_left(&fs);
+}
+
+#[test]
+fn text_save_falls_back_in_place_when_folder_is_read_only_or_owner_differs() {
+    let (mut c, h) = fake_server_with(text_fs(), usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    let t = c.read_text("/home/u/ro/app.conf").unwrap();
+    c.write_text(&t.path, b"new", Some(&t.sha256), false, ".app.conf.orchestra-00000003.tmp").unwrap();
+    drop(c);
+    assert_eq!(file_of(&h.join().unwrap(), "/home/u/ro/app.conf"), b"new");
+    // The temporary file would belong to someone else (uid 0 here): the file keeps its owner.
+    let (mut c, h) = fake_server_with(text_fs(), usize::MAX, 50, Fake { posix_rename: true, new_uid: 0 });
+    c.init().unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    c.write_text(&t.path, b"mine", Some(&t.sha256), false, ".conf.ini.orchestra-00000004.tmp").unwrap();
+    assert_eq!(c.stat("/home/u/conf.ini").unwrap().unwrap().uid, Some(1000));
+    drop(c);
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, "/home/u/conf.ini"), b"mine");
+    no_temp_left(&fs);
+}
+
+#[test]
+fn text_save_detects_changes_and_deletion_and_force_overwrites() {
+    let (mut c, h) = fake_server_with(text_fs(), usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    // Someone else changes it meanwhile (same size: only the content tells).
+    c.upload(&mut &b"a=1\r\nb=3\r\n"[..], "/home/u/conf.ini", true, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let e = c.write_text(&t.path, b"mine", Some(&t.sha256), false, ".conf.ini.orchestra-00000005.tmp").unwrap_err();
+    assert!(e.starts_with(E_CHANGED), "{e}");
+    c.write_text(&t.path, b"mine", Some(&t.sha256), true, ".conf.ini.orchestra-00000005.tmp").unwrap();
+    // Deleted meanwhile: E_GONE; forcing recreates it.
+    let b = c.read_text("/home/u/bom.txt").unwrap();
+    c.remove("/home/u/bom.txt").unwrap();
+    let e = c.write_text(&b.path, &encode_text("x", true), Some(&b.sha256), false, ".bom.txt.orchestra-00000006.tmp").unwrap_err();
+    assert!(e.starts_with(E_GONE), "{e}");
+    c.write_text(&b.path, &encode_text("x", true), Some(&b.sha256), true, ".bom.txt.orchestra-00000006.tmp").unwrap();
+    drop(c);
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, "/home/u/conf.ini"), b"mine");
+    assert_eq!(file_of(&fs, "/home/u/bom.txt"), b"\xEF\xBB\xBFx");
+    no_temp_left(&fs);
+}
+
+#[test]
+fn text_save_retry_after_a_lost_reply_is_not_a_conflict() {
+    let (mut c, h) = fake_server_with(text_fs(), usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    let tmp = ".conf.ini.orchestra-00000007.tmp";
+    c.write_text(&t.path, b"v2", Some(&t.sha256), false, tmp).unwrap();
+    // A cut attempt left its temporary file; the retry (same name, same stale hash) succeeds and removes it.
+    c.upload(&mut &b"partial"[..], &format!("/home/u/{tmp}"), false, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let again = c.write_text(&t.path, b"v2", Some(&t.sha256), false, tmp).unwrap();
+    assert_eq!(again.sha256, sha256_hex(b"v2"));
+    // Other content with the stale hash is still a conflict.
+    let e = c.write_text(&t.path, b"v3", Some(&t.sha256), false, tmp).unwrap_err();
+    assert!(e.starts_with(E_CHANGED), "{e}");
+    drop(c);
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, "/home/u/conf.ini"), b"v2");
+    no_temp_left(&fs);
+}
+
+#[test]
+fn text_save_failed_rename_keeps_original_and_removes_temp() {
+    let (mut c, h) = fake_server_with(text_fs(), usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    let t = c.read_text("/home/u/locked.txt").unwrap();
+    assert!(c.write_text(&t.path, b"new", Some(&t.sha256), false, ".locked.txt.orchestra-00000008.tmp").is_err());
+    let e = c.write_text(&t.path, &vec![b'a'; MAX_TEXT as usize + 1], Some(&t.sha256), true, ".locked.txt.orchestra-00000008.tmp").unwrap_err();
+    assert!(e.starts_with(E_TOOBIG), "{e}");
+    drop(c);
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, "/home/u/locked.txt"), b"old");
+    no_temp_left(&fs);
+}
+
+#[test]
+fn text_reads_never_go_past_the_cap() {
+    // What the size check before reading can't see: a file that grows afterwards. The read stops at cap + 1.
+    let mut fs = text_fs();
+    fs.insert("/home/u/log".into(), Node::File(pattern(CHUNK as usize * 3)));
+    let (mut c, _h) = fake_server(fs, 10_000, 50);
+    c.init().unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    assert_eq!(c.download_upto("/home/u/log", &mut out, 100, &AtomicBool::new(false), &mut |_| {}).unwrap(), 100);
+    assert_eq!(out.into_inner(), pattern(100));
+    assert!(c.read_capped("/home/u/log", 99).unwrap_err().starts_with(E_TOOBIG));
+    assert_eq!(c.read_capped("/home/u/log", 100_000).unwrap(), pattern(CHUNK as usize * 3));
+}
+
+#[test]
+fn text_pure_helpers() {
+    assert_eq!(decode_text(b"\xEF\xBB\xBF").unwrap(), (String::new(), true));
+    assert!(decode_text(b"\xEF\xBB\xBFa\xFF").unwrap_err().starts_with(E_NOTUTF8));
+    assert_eq!(encode_text("é", true), b"\xEF\xBB\xBF\xC3\xA9");
+    assert_eq!(parent_dir("/a/b"), "/a");
+    assert_eq!(parent_dir("/b"), "/");
+    assert_eq!(parent_dir("b"), ".");
+    assert!(valid_text_path("/etc/hosts"));
+    assert!(!valid_text_path("etc/hosts") && !valid_text_path("/etc/") && !valid_text_path("/a\0b") && !valid_text_path("/a/.."));
+    let long = "ñ".repeat(127); // 254 bytes
+    let n = temp_name(&long, 0xdead_beef);
+    assert!(n.len() <= 255 && valid_name(&n) && n.ends_with(".orchestra-deadbeef.tmp"), "{n}");
+    assert_eq!(temp_name("a.txt", 1), ".a.txt.orchestra-00000001.tmp");
+}
+
+/// Text editor against a REAL server (`ORCH_SFTP_TEST` as in `real_server`): through a symlink, keeping the mode, conflict,
+/// and no temporary file left. Needs OpenSSH's `posix-rename@openssh.com` for the atomic route.
+#[test]
+#[ignore]
+fn real_server_text_editor() {
+    let spec = std::env::var("ORCH_SFTP_TEST").expect("ORCH_SFTP_TEST");
+    let mut it = spec.splitn(4, ':');
+    let (uh, port, key) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap().to_string() + &it.next().map(|r| format!(":{r}")).unwrap_or_default());
+    let (user, host) = uh.split_once('@').unwrap();
+    let d = Dest { user: Some(user.into()), host: host.into(), port: port.parse().unwrap(), identity: Some(key), identities_only: true, ..Default::default() };
+    let mut c = Conn::open(&d).expect("open");
+    assert!(c.cli.posix_rename, "OpenSSH offers posix-rename");
+    let root = join(&c.home, "orch edit ñ");
+    let mut n = 0;
+    let _ = c.cli.remove_tree(&root, &mut n);
+    c.cli.mkdir(&root).unwrap();
+    let file = join(&root, "app.conf");
+    c.cli.upload(&mut &b"\xEF\xBB\xBFa=1\r\n"[..], &file, false, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    c.cli.setstat_perm(&file, 0o640).unwrap();
+    // SSH_FXP_SYMLINK (20); OpenSSH takes (target, link), the reverse of the draft.
+    c.cli.expect_ok(20, Pkt::new().str(&file).str(&join(&root, "link.conf"))).unwrap();
+    let t = c.cli.read_text(&join(&root, "link.conf")).unwrap();
+    assert_eq!((t.path.as_str(), t.text.as_str(), t.bom), (file.as_str(), "a=1\r\n", true));
+    c.cli.write_text(&t.path, &encode_text("a=2\r\n", t.bom), Some(&t.sha256), false, &temp_name("app.conf", 1)).unwrap();
+    assert!(c.cli.lstat(&join(&root, "link.conf")).unwrap().unwrap().is_link(), "the link is still a link");
+    let a = c.cli.stat(&file).unwrap().unwrap();
+    assert_eq!(a.perm.unwrap() & 0o7777, 0o640);
+    assert_eq!(c.cli.read_text(&file).unwrap().text, "a=2\r\n");
+    let e = c.cli.write_text(&t.path, b"x", Some(&t.sha256), false, &temp_name("app.conf", 2)).unwrap_err();
+    assert!(e.starts_with(E_CHANGED), "{e}");
+    let names: Vec<_> = c.cli.readdir(&root).unwrap().into_iter().map(|e| e.name).collect();
+    assert!(!names.iter().any(|n| n.contains(".orchestra-")), "{names:?}");
+    let mut n = 0;
+    c.cli.remove_tree(&root, &mut n).unwrap();
 }
