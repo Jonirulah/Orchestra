@@ -1092,7 +1092,7 @@ fn a_pane_gets_the_hook_variables_only_from_its_own_environment() {
     let run = |env: HashMap<String, String>| -> String {
         let (tx, rx) = mpsc::channel();
         let args = vec!["/c".to_string(), format!("echo M[%{MARKER_ENV}%] E[%{EXE_ENV}%] D[%{DIR_ENV}%]")];
-        let spec = crate::pty::SpawnSpec { id: "t".into(), program: "cmd.exe".into(), args, cwd: None, env, cols: 200, rows: 24 };
+        let spec = crate::pty::SpawnSpec { id: "t".into(), program: "cmd.exe".into(), args, cwd: None, env, cols: 200, rows: 24, remote_claude: None };
         let s = crate::pty::spawn(
             spec,
             Box::new(move |_id, code| {

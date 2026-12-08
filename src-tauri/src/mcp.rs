@@ -3362,6 +3362,7 @@ mod tests {
             env: Default::default(),
             cols: 80,
             rows: 24,
+            remote_claude: None,
         };
         let s = spawn(spec, Box::new(move |_, code| { let _ = tx.send(code); })).unwrap();
         let sink = Arc::new(Collect(Mutex::new(vec![])));
@@ -4324,6 +4325,7 @@ mod tests {
             env: Default::default(),
             cols: 100,
             rows: 30,
+            remote_claude: None,
         };
         let scripts = [
             (

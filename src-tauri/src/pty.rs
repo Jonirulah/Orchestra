@@ -37,6 +37,18 @@ pub struct SpawnSpec {
     pub cols: u16,
     #[serde(default = "d_rows")]
     pub rows: u16,
+    /// Remote Claude pane (opt-in): `pty_spawn` appends the remote command to the ssh arguments and arms the token
+    /// handshake (see `remote_launch.rs`). Only the vault entry NAME comes from the frontend.
+    #[serde(default)]
+    pub remote_claude: Option<crate::remote_launch::RemoteClaude>,
+}
+
+/// Armed token handshake of a remote Claude pane: what to watch for, until when, and which vault entry to send.
+pub struct Handshake {
+    pub watch: crate::remote_launch::MarkerWatch,
+    pub nonce: String,
+    pub token_key: String,
+    pub deadline: std::time::Instant,
 }
 
 /// Destination of the terminal output (in the real app, a Tauri `Channel`).
@@ -59,6 +71,8 @@ pub struct Session {
     /// It was replaced by another process with the same id (relaunch, account switch): nobody cares about its output
     /// or its exit anymore. Without this, the old process's exit marked the new one as «finished».
     superseded: AtomicBool,
+    /// Remote Claude: the armed token handshake (fires once, then `None`). See `remote_launch.rs`.
+    handshake: Mutex<Option<Handshake>>,
 }
 
 impl Session {
@@ -66,6 +80,26 @@ impl Session {
     pub fn supersede(&self) {
         self.superseded.store(true, Ordering::SeqCst);
         self.out.lock().sink = None;
+    }
+
+    /// Is this still the pane's live process (not replaced, not finished)?
+    pub fn is_live(&self) -> bool {
+        !self.superseded.load(Ordering::SeqCst) && self.exit.lock().is_none()
+    }
+
+    /// Feeds output to the armed handshake. Returns the nonce and vault entry to send when the ready marker shows up (once);
+    /// after the deadline the handshake is dropped and nothing is ever sent.
+    fn handshake_hit(&self, chunk: &[u8]) -> Option<(String, String)> {
+        let mut g = self.handshake.lock();
+        let hs = g.as_mut()?;
+        if std::time::Instant::now() > hs.deadline {
+            *g = None;
+            return None;
+        }
+        if !hs.watch.feed(chunk) {
+            return None;
+        }
+        g.take().map(|h| (h.nonce, h.token_key))
     }
 
     fn push_out(&self, chunk: &[u8]) {
@@ -159,9 +193,43 @@ pub(crate) fn is_session_marker(name: &str) -> bool {
     )
 }
 
+/// Sends the token of a remote Claude pane after its ready marker: only to `session` itself (never looked up by pane id, so
+/// a restarted pane's new process can't receive an old launch's token), only while it is still live, read from the vault at
+/// that moment, validated, and written in ONE write. Errors are fixed texts written to the pane (never the token).
+fn send_token(session: &Session, nonce: &str, token_key: &str, read: &dyn Fn(&str) -> Option<String>) {
+    if !session.is_live() {
+        return;
+    }
+    let token = match read(token_key) {
+        Some(t) if crate::remote_launch::validate_token(&t).is_ok() => t,
+        _ => {
+            // Ends the remote read loop without a token: the script reports it and exits.
+            let _ = session.write(format!("{nonce}.\r").as_bytes());
+            return;
+        }
+    };
+    let payload = crate::remote_launch::handshake_payload(nonce, &token);
+    drop(token);
+    if session.is_live() {
+        let _ = session.write(payload.as_bytes());
+    }
+}
+
+/// `spawn_with` without a handshake and with the real vault (tests).
+#[cfg(test)]
 pub fn spawn(
     spec: SpawnSpec,
     on_exit: Box<dyn Fn(String, i32) + Send + Sync>,
+) -> Result<Arc<Session>, String> {
+    spawn_with(spec, None, on_exit, Arc::new(|k: &str| crate::vault::get(k)))
+}
+
+/// `spawn` with an armed token handshake (remote Claude) and the vault reader (tests pass a fake one).
+pub fn spawn_with(
+    spec: SpawnSpec,
+    handshake: Option<Handshake>,
+    on_exit: Box<dyn Fn(String, i32) + Send + Sync>,
+    read_secret: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
 ) -> Result<Arc<Session>, String> {
     // main() doesn't run in tests: ORCHESTRA_CONPTY=bundled makes the whole suite use the bundled ConPTY.
     #[cfg(test)]
@@ -237,6 +305,7 @@ pub fn spawn(
         }),
         exit: Mutex::new(None),
         superseded: AtomicBool::new(false),
+        handshake: Mutex::new(handshake),
     });
 
     // Reader thread: PTY -> ring -> destination.
@@ -250,7 +319,17 @@ pub fn spawn(
                 loop {
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
-                        Ok(n) => s.push_out(&buf[..n]),
+                        Ok(n) => {
+                            s.push_out(&buf[..n]);
+                            if let Some((nonce, key)) = s.handshake_hit(&buf[..n]) {
+                                // Own thread: a write into ConPTY can block while its output is not being read.
+                                let s2 = s.clone();
+                                let read = read_secret.clone();
+                                let _ = std::thread::Builder::new()
+                                    .name("pty-handshake".into())
+                                    .spawn(move || send_token(&s2, &nonce, &key, &*read));
+                            }
+                        }
                     }
                 }
             })
@@ -340,6 +419,7 @@ mod tests {
             env: HashMap::new(),
             cols: 80,
             rows: 24,
+            remote_claude: None,
         }
     }
 
@@ -470,5 +550,143 @@ mod tests {
         std::thread::sleep(Duration::from_millis(500));
         s.kill();
         rx.recv_timeout(Duration::from_secs(15)).expect("did not die");
+    }
+
+    // ---------- remote Claude token handshake (real ConPTY, a cmd.exe stands in for the server script) ----------
+
+    const NONCE: &str = "0123456789abcdef0123456789abcdef";
+    const CANARY: &str = "sk-ant-oat01-CANARYdummyTOKENnotREAL_0123456789";
+
+    fn armed() -> Handshake {
+        Handshake {
+            watch: crate::remote_launch::MarkerWatch::new(NONCE),
+            nonce: NONCE.into(),
+            token_key: "claude-token:acc-1".into(),
+            deadline: std::time::Instant::now() + Duration::from_secs(60),
+        }
+    }
+
+    /// Fake vault: records WHEN it was asked (the only way the token is read) and answers the canary.
+    fn recorder() -> (Arc<Mutex<Vec<std::time::Instant>>>, Arc<dyn Fn(&str) -> Option<String> + Send + Sync>) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let c2 = calls.clone();
+        (calls, Arc::new(move |k: &str| {
+            assert_eq!(k, "claude-token:acc-1");
+            c2.lock().push(std::time::Instant::now());
+            Some(CANARY.to_string())
+        }))
+    }
+
+    #[test]
+    fn the_token_is_read_and_typed_only_after_the_exact_marker() {
+        // A decoy marker (other nonce) first, then 2 s of nothing, then the real marker, then the "server" reads two lines
+        // (the leading bare CR and the token line) and shows what it got.
+        let script = format!(
+            "echo ORCH-ffffffffffffffffffffffffffffffff & ping -n 3 127.0.0.1 >nul & echo ORCH-{NONCE} & set /p A= & set /p L= & echo GOT[!L!] & ping -n 2 127.0.0.1 >nul"
+        );
+        let (calls, read) = recorder();
+        let (tx, rx) = mpsc::channel();
+        let start = std::time::Instant::now();
+        let s = spawn_with(
+            spec(&["/v:on", "/c", &script]),
+            Some(armed()),
+            Box::new(move |_id, code| {
+                let _ = tx.send(code);
+            }),
+            read,
+        )
+        .unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        rx.recv_timeout(Duration::from_secs(30)).expect("did not exit");
+        let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
+        let calls = calls.lock();
+        assert_eq!(calls.len(), 1, "read once: {out:?}");
+        assert!(calls[0] - start >= Duration::from_millis(1500), "read before the real marker (decoy or too early)");
+        assert!(out.contains(&format!("GOT[{NONCE}:T:{CANARY}]")), "the line reached the process: {out:?}");
+    }
+
+    #[test]
+    fn a_superseded_or_finished_session_never_gets_the_token() {
+        let script = format!("ping -n 3 127.0.0.1 >nul & echo ORCH-{NONCE} & ping -n 3 127.0.0.1 >nul");
+        let (calls, read) = recorder();
+        let s = spawn_with(spec(&["/c", &script]), Some(armed()), Box::new(|_, _| {}), read).unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        // Relaunch/account switch before the marker: the old process is superseded (pty_spawn does this) and must get nothing.
+        s.supersede();
+        std::thread::sleep(Duration::from_secs(5));
+        s.kill();
+        assert!(calls.lock().is_empty(), "a superseded session asked the vault");
+    }
+
+    #[test]
+    fn an_expired_handshake_sends_nothing() {
+        let script = format!("echo ORCH-{NONCE} & ping -n 2 127.0.0.1 >nul");
+        let (calls, read) = recorder();
+        let mut hs = armed();
+        hs.deadline = std::time::Instant::now(); // already past when the marker arrives
+        let (tx, rx) = mpsc::channel();
+        let s = spawn_with(spec(&["/c", &script]), Some(hs), Box::new(move |_, c| { let _ = tx.send(c); }), read).unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        rx.recv_timeout(Duration::from_secs(20)).expect("did not exit");
+        assert!(String::from_utf8_lossy(&sink.0.lock()).contains(&format!("ORCH-{NONCE}")));
+        assert!(calls.lock().is_empty(), "the vault was asked after the deadline");
+    }
+
+    #[test]
+    fn a_missing_token_ends_the_read_loop_without_sending_anything_else() {
+        let script = format!("echo ORCH-{NONCE} & set /p A= & set /p L= & echo GOT[!L!]");
+        let read: Arc<dyn Fn(&str) -> Option<String> + Send + Sync> = Arc::new(|_| None);
+        let (tx, rx) = mpsc::channel();
+        let s = spawn_with(spec(&["/v:on", "/c", &script]), Some(armed()), Box::new(move |_, c| { let _ = tx.send(c); }), read).unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        // Only `<nonce>.` is typed: the first read takes it; the second gets nothing and the process is killed.
+        std::thread::sleep(Duration::from_secs(4));
+        s.kill();
+        let _ = rx.recv_timeout(Duration::from_secs(15));
+        let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
+        assert!(!out.contains(":T:"), "{out:?}");
+    }
+
+    /// The remote command (single and double quotes, `$`, backslashes) must reach `ssh.exe` byte for byte through
+    /// portable-pty's Windows command-line quoting. A node one-liner prints its argv as JSON (skipped without node).
+    #[test]
+    fn the_remote_command_survives_windows_argv_quoting() {
+        if std::process::Command::new("node").arg("-v").output().is_err() {
+            eprintln!("node not found: skipped");
+            return;
+        }
+        let r = crate::remote_launch::RemoteClaude {
+            token_key: "claude-token:acc-1".into(),
+            cwd: "~/my app".into(),
+            session_id: "1b4e28ba-2fa1-41d2-883f-0016d3cca427".into(),
+        };
+        let remote = crate::remote_launch::remote_command(&r, NONCE).unwrap();
+        let mut sp = spec(&[]);
+        sp.program = "node".into();
+        sp.args = vec![
+            "-e".into(),
+            "require('fs').writeFileSync(process.argv[1], JSON.stringify(process.argv.slice(2)))".into(),
+        ];
+        let dir = std::env::temp_dir().join(format!("orch-argv-{}", std::process::id()));
+        let out_file = dir.with_extension("json");
+        sp.args.push(out_file.to_string_lossy().into_owned());
+        sp.args.push(remote.clone());
+        let (tx, rx) = mpsc::channel();
+        let s = spawn_with(sp, None, Box::new(move |_, c| { let _ = tx.send(c); }), Arc::new(|_| None)).unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        rx.recv_timeout(Duration::from_secs(20)).expect("node did not exit");
+        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
+        let _ = std::fs::remove_file(&out_file);
+        assert_eq!(got, vec![remote]);
     }
 }

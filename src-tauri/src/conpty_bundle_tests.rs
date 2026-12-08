@@ -470,7 +470,7 @@ fn with_the_variable_the_whole_suite_uses_the_bundled_one() {
     if decide(22000, std::env::var(ENV_VAR).ok().as_deref()) != Choice::Bundled {
         return;
     }
-    let spec = crate::pty::SpawnSpec { id: "conpty".into(), program: "cmd.exe".into(), args: vec![], cwd: None, env: Default::default(), cols: 80, rows: 24 };
+    let spec = crate::pty::SpawnSpec { id: "conpty".into(), program: "cmd.exe".into(), args: vec![], cwd: None, env: Default::default(), cols: 80, rows: 24, remote_claude: None };
     let s = crate::pty::spawn(spec, Box::new(|_, _| {})).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let hs = hosts();
