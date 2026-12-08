@@ -459,7 +459,7 @@ fn hooks_install_is_reversible() {
         assert_eq!(h["args"][0], "--si-hook");
         assert!(h["args"][1].as_str().unwrap().ends_with("/si"));
     }
-    assert_eq!(si_entries(&v, "PreToolUse")[0]["matcher"], "Agent|Task|Workflow");
+    assert_eq!(si_entries(&v, "PreToolUse")[0]["matcher"], PRE_TOOL_MATCHER);
     assert!(si_entries(&v, "Stop")[0].get("matcher").is_none());
     // The usual file was not touched, and removing leaves exactly what there was.
     assert_eq!(std::fs::read_to_string(&usual).unwrap(), before);
@@ -580,7 +580,7 @@ fn the_si_settings_files_carry_both_hook_families() {
         assert_eq!(v["hooks"].as_object().unwrap().len(), 4);
         assert!(guard_entries(&v, "PreToolUse")[0].get("matcher").is_none()); // the rules see every tool
         assert_eq!(guard_entries(&v, "PostToolUse")[0]["matcher"], "Agent|Task");
-        assert_eq!(si_entries(&v, "PreToolUse")[0]["matcher"], "Agent|Task|Workflow");
+        assert_eq!(si_entries(&v, "PreToolUse")[0]["matcher"], PRE_TOOL_MATCHER);
         for ev in ["PreToolUse", "UserPromptSubmit"] {
             assert_eq!(v["hooks"][ev][0]["hooks"][0]["args"][0], "--guard-hook");
             assert_eq!(v["hooks"][ev][1]["hooks"][0]["args"][0], "--si-hook");
