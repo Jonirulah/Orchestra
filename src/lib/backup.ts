@@ -19,6 +19,8 @@ import { mergeSaved, normalizeSaved, SAVED_LIMITS } from './savedws.ts';
 import type { SavedWorkspace } from './savedws.ts';
 import { normalizeTags, pruneTags, tagNameKey, TAG_LIMITS } from './acctags.ts';
 import type { AccountTag } from './acctags.ts';
+import { exportSshOnly, freeId, idKey, normalizeSshOnly, reIdAgainst, SSH_ONLY_LIMITS } from './sshonly.ts';
+import type { SshOnlyAccount } from './sshonly.ts';
 
 export const BACKUP_APP = 'orchestra-backup';
 export const BACKUP_FORMAT = 1;
@@ -48,6 +50,8 @@ export interface BackupState {
   savedWorkspaces?: SavedWorkspace[];
   /** Account tags (acctags.ts). Optional: older states don't have it. */
   accountTags?: AccountTag[];
+  /** Accounts that exist only as a token for SSH hosts (sshonly.ts). Optional: older states don't have it. */
+  sshOnlyAccounts?: SshOnlyAccount[];
 }
 
 export interface BackupFile {
@@ -65,6 +69,8 @@ export interface BackupFile {
   savedWorkspaces: SavedWorkspace[];
   /** Account tags, members by account id, without `last`. Travels with the accounts section. */
   accountTags: AccountTag[];
+  /** SSH-only accounts (id, name, color, marker; never the token or `hasToken`). Travels with the accounts section. */
+  sshOnlyAccounts: SshOnlyAccount[];
 }
 
 /** Already validated and clean: what the import dialog offers. */
@@ -80,6 +86,8 @@ export interface BackupSections {
   savedWorkspaces?: SavedWorkspace[];
   /** Absent = the file predates account tags (when replacing accounts, the current tags stay, pruned to the new accounts). */
   accountTags?: AccountTag[];
+  /** Absent = the file predates SSH-only accounts (when replacing accounts, the current ones stay). Never with `hasToken`. */
+  sshOnlyAccounts?: SshOnlyAccount[];
 }
 
 export interface BackupSummary {
@@ -408,6 +416,8 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     savedWorkspaces: normalizeSaved(clone(state.savedWorkspaces ?? [])),
     // `last` is local (which account this PC opened last): it doesn't travel.
     accountTags: normalizeTags(pruneTags(state.accountTags ?? [], state.accounts), { keepLast: false }),
+    // Name, color and marker only: the token stays in this computer's vault, `hasToken` doesn't travel.
+    sshOnlyAccounts: exportSshOnly(state.sshOnlyAccounts ?? []),
   });
 }
 
@@ -444,6 +454,7 @@ export function parseBackup(input: string): ParseBackupResult {
   if (!wsRaw) return fail(t('settings.data.backup.errTooMany', { what: 'workspaces' }));
   if (Array.isArray(raw.savedWorkspaces) && raw.savedWorkspaces.length > SAVED_LIMITS.count) return fail(t('settings.data.backup.errTooMany', { what: 'savedWorkspaces' }));
   if (Array.isArray(raw.accountTags) && raw.accountTags.length > TAG_LIMITS.tags) return fail(t('settings.data.backup.errTooMany', { what: 'accountTags' }));
+  if (Array.isArray(raw.sshOnlyAccounts) && raw.sshOnlyAccounts.length > SSH_ONLY_LIMITS.count) return fail(t('settings.data.backup.errTooMany', { what: 'sshOnlyAccounts' }));
 
   let ws: WsResult;
   try { ws = sanitizeWorkspaces(wsRaw); } catch { return fail(t('settings.data.backup.errTooMany', { what: 'panes' })); }
@@ -472,9 +483,12 @@ export function parseBackup(input: string): ParseBackupResult {
   if (Array.isArray(raw.savedWorkspaces)) sections.savedWorkspaces = normalizeSaved(raw.savedWorkspaces);
   // Members only among the file's own Claude accounts (by their id in the file); the store maps them when applying.
   if (Array.isArray(raw.accountTags)) sections.accountTags = pruneTags(normalizeTags(raw.accountTags, { keepLast: false }), sections.accounts);
+  // SSH-only accounts: their own list, never a folder account; never `hasToken` (the token doesn't travel); an id the file
+  // also gives a folder account is dropped (one id = one vault entry).
+  if (Array.isArray(raw.sshOnlyAccounts)) sections.sshOnlyAccounts = normalizeSshOnly(raw.sshOnlyAccounts, sections.accounts.map((a) => a.id), { keepToken: false });
 
   const summary: BackupSummary = {
-    hosts: hosts.length, accounts: sections.accounts.length, tags: sections.accountTags?.length ?? 0, themes: sections.customThemes.length,
+    hosts: hosts.length, accounts: sections.accounts.length + (sections.sshOnlyAccounts?.length ?? 0), tags: sections.accountTags?.length ?? 0, themes: sections.customThemes.length,
     workspaces: ws.workspaces.length, panes: ws.workspaces.reduce((n, w) => n + w.panes.length, 0),
     saved: sections.savedWorkspaces?.length ?? 0,
     hasSettings: sections.settings !== null, droppedPanes: ws.dropped, droppedHosts,
@@ -575,6 +589,9 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
   if (picks.accounts) {
     const byId = new Map(state.accounts.map((a) => [a.id, a]));
     const byDir = new Map(state.accounts.map((a) => [`${providerOf(a)}|${normDir(a.dir)}`, a]));
+    // Ids of the SSH-only accounts here, as vault names: a folder account from the file never takes one (it would share
+    // that account's `claude-token:` entry).
+    const sshHere = new Set((state.sshOnlyAccounts ?? []).map((a) => idKey(a.id)));
     for (const a of src.accounts) {
       const p = providerOf(a);
       const same = byId.get(a.id);
@@ -583,13 +600,27 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
       if (!dupe && a.isDefault) dupe = state.accounts.find((x) => x.isDefault && providerOf(x) === p);
       if (dupe) { accMap.set(a.id, dupe.id); report.accountsSkipped++; continue; }
       const oldId = a.id;
-      if (byId.has(a.id)) a.id = uid('acc');
+      if (byId.has(a.id) || sshHere.has(idKey(a.id))) a.id = freeId([...byId.keys(), ...sshHere], () => uid('acc'));
       accMap.set(oldId, a.id);
       state.accounts.push(a); byId.set(a.id, a); byDir.set(`${p}|${normDir(a.dir)}`, a);
       report.accountsAdded++;
     }
     const have = new Set(state.ignoredDirs.map(normDir));
     for (const d of src.ignoredDirs) if (!have.has(normDir(d))) { state.ignoredDirs.push(d); have.add(normDir(d)); }
+    // SSH-only accounts: by id only (there is no folder to compare). Same id as one here = the same account (skipped); an id
+    // a folder account uses here gets a new one. Never `hasToken`: the token is pasted on this computer.
+    const sshOnly = state.sshOnlyAccounts ?? [];
+    const sshIds = new Set(sshOnly.map((a) => a.id));
+    for (const a of src.sshOnlyAccounts ?? []) {
+      if (sshIds.has(a.id)) { report.accountsSkipped++; continue; }
+      if (sshOnly.length >= SSH_ONLY_LIMITS.count) { report.accountsSkipped++; continue; }
+      const used = [...state.accounts.map((x) => x.id), ...sshOnly.map((x) => x.id)];
+      const id = used.some((x) => idKey(x) === idKey(a.id)) ? freeId(used, () => uid('acc')) : a.id;
+      sshOnly.push({ id, name: a.name, color: a.color, provider: 'claude', sshOnly: true });
+      sshIds.add(id);
+      report.accountsAdded++;
+    }
+    if (sshOnly.length) state.sshOnlyAccounts = sshOnly;
     if (src.accountTags?.length) {
       const m = mergeTags(state.accountTags ?? [], src.accountTags, accMap, state.accounts);
       state.accountTags = m.tags;
@@ -674,14 +705,33 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     report.hostsAdded = state.hosts.length;
   }
   if (picks.accounts) {
-    // Same id as an account that already holds a token here: its vault entry (`claude-token:<id>`) is still valid.
-    const hadToken = new Set(current.accounts.filter((a) => a.hasToken).map((a) => a.id));
-    state.accounts = src.accounts.map((a) => (hadToken.has(a.id) && providerOf(a) === 'claude' ? { ...a, hasToken: true } : a));
-    state.ignoredDirs = src.ignoredDirs;
-    report.accountsAdded = src.accounts.length;
-    // A file without tags (older Orchestra) keeps the current ones, with only the members that still exist.
-    state.accountTags = pruneTags(src.accountTags ?? current.accountTags ?? [], src.accounts);
-    report.tagsAdded = src.accountTags?.length ?? 0;
+    // Each list is replaced only when the file brings it: a file with only SSH-only accounts keeps the folder accounts (and
+    // their tags and ignored folders), and an older file without the SSH-only section keeps the current ones.
+    const replaceLocal = src.accounts.length > 0 || !src.sshOnlyAccounts?.length;
+    // SSH-only: the flag stays only for an id that already held a token here AS AN SSH-ONLY account (never a folder
+    // account's: a file could otherwise move that id here and inherit its token under another name).
+    const sshHad = new Set((current.sshOnlyAccounts ?? []).filter((a) => a.hasToken).map((a) => a.id));
+    const ssh = src.sshOnlyAccounts
+      ? src.sshOnlyAccounts.map((a) => (sshHad.has(a.id) ? { ...a, hasToken: true } : a))
+      : current.sshOnlyAccounts ?? [];
+    if (replaceLocal) {
+      // Same id as an account that already holds a token here: its vault entry (`claude-token:<id>`) is still valid.
+      const hadToken = new Set(current.accounts.filter((a) => a.hasToken).map((a) => a.id));
+      // A folder account never takes an SSH-only account's id (as a vault name): it gets a new one.
+      const sshKeys = new Set(ssh.map((a) => idKey(a.id)));
+      const taken = [...src.accounts.map((a) => a.id), ...ssh.map((a) => a.id)];
+      state.accounts = src.accounts.map((a) => {
+        if (sshKeys.has(idKey(a.id))) { const id = freeId(taken, () => uid('acc')); taken.push(id); return { ...a, id, hasToken: undefined }; }
+        return hadToken.has(a.id) && providerOf(a) === 'claude' ? { ...a, hasToken: true } : a;
+      }).map((a) => { if (a.hasToken === undefined) delete a.hasToken; return a; });
+      state.ignoredDirs = src.ignoredDirs;
+      report.accountsAdded = src.accounts.length;
+      // A file without tags (older Orchestra) keeps the current ones, with only the members that still exist.
+      state.accountTags = pruneTags(src.accountTags ?? current.accountTags ?? [], state.accounts);
+      report.tagsAdded = src.accountTags?.length ?? 0;
+    }
+    state.sshOnlyAccounts = reIdAgainst(ssh, state.accounts.map((a) => a.id), () => uid('acc'));
+    report.accountsAdded += src.sshOnlyAccounts?.length ?? 0;
   }
   if (picks.themes) {
     state.customThemes = src.customThemes;
@@ -709,6 +759,6 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
 
 /** Is there anything to apply with these checkboxes? (the button is disabled otherwise). */
 export function anyPicked(sections: BackupSections, picks: BackupPicks): boolean {
-  return (picks.settings && !!sections.settings) || (picks.hosts && sections.hosts.length > 0) || (picks.accounts && sections.accounts.length > 0)
+  return (picks.settings && !!sections.settings) || (picks.hosts && sections.hosts.length > 0) || (picks.accounts && (sections.accounts.length > 0 || (sections.sshOnlyAccounts?.length ?? 0) > 0))
     || (picks.themes && sections.customThemes.length > 0) || (picks.workspaces && (sections.workspaces.length > 0 || (sections.savedWorkspaces?.length ?? 0) > 0));
 }

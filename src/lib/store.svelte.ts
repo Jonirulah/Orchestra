@@ -22,7 +22,9 @@ import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import * as TG from './acctags.ts';
 import type { AccountTag, TagError, TagPolicy } from './acctags.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
-import { cleanRemote, newSessionId, nextRemoteSession, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validToken } from './remotelaunch.ts';
+import { cleanRemote, newSessionId, nextRemoteSession, remoteAccountById, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validToken } from './remotelaunch.ts';
+import { cleanName, freeId, idKey, normalizeSshOnly, SSH_ONLY_LIMITS } from './sshonly.ts';
+import type { RemoteAccount, SshOnlyAccount } from './sshonly.ts';
 import { liveAccountFor, newTmuxName } from './tmuxaccount.ts';
 import { liveKeys } from './solive.ts';
 import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, agyAccountsToAdd, checkable, shouldRefresh, toProviderEntry } from './providers.ts';
@@ -117,6 +119,8 @@ class AppState {
   hosts = $state<Host[]>([]);
   /** All accounts, from any provider. Claude-only features (quota, policy, profiles) use `claudeAccounts`. */
   accounts = $state<Account[]>([]);
+  /** Claude accounts that exist only as a token for SSH hosts (sshonly.ts). Their own list: nothing local iterates it. */
+  sshOnlyAccounts = $state<SshOnlyAccount[]>([]);
   /** What is installed of Codex / opencode (null = not queried yet). */
   providers = $state<be.ProviderDetect | null>(null);
   /** Session of each Codex / opencode account, by id (verdict only; refreshed when opening Settings → Accounts or on demand). */
@@ -203,7 +207,8 @@ class AppState {
       const host = claudeStatusHost(pane, this.hosts);
       return pane && host ? { pane, host } : undefined;
     },
-    claudeAccountIds: () => this.claudeAccounts.map((a) => a.id),
+    // Local Claude accounts and SSH-only ones: a remote pane of either reports its account's quota (memory only).
+    claudeAccountIds: () => [...this.claudeAccounts.map((a) => a.id), ...this.sshOnlyAccounts.map((a) => a.id)],
     write: (id, data) => be.ptyWrite(id, data),
     fetchCard: async (host, sid) => cleanCard(await be.remoteAgentCard(uploadDest(host), sid)),
     nowMs: () => Date.now(),
@@ -279,6 +284,7 @@ class AppState {
         this.activeId = st.activeId ?? st.workspaces[0].id;
         this.hosts = Array.isArray(st.hosts) ? st.hosts.map(normalizeHost) : [];
         this.accounts = normalizeAccounts(st.accounts);
+        this.sshOnlyAccounts = normalizeSshOnly(st.sshOnlyAccounts, this.accounts.map((a) => a.id)); // older states: none
         this.settings = clampSettings(st.settings);
         this.ignoredDirs = Array.isArray(st.ignoredDirs) ? st.ignoredDirs.filter((d: unknown) => typeof d === 'string') : [];
         this.accountTags = TG.normalizeTags(st.accountTags); // older states: no key = no tags
@@ -716,6 +722,11 @@ class AppState {
         const q = mergeQuota(next[a.id], this.remote.remoteQuota(a.id));
         if (q) next[a.id] = q;
       }
+      // SSH-only accounts have no quota file: only what their remote panes reported.
+      for (const a of this.sshOnlyAccounts) {
+        const q = mergeQuota(undefined, this.remote.remoteQuota(a.id));
+        if (q) next[a.id] = q;
+      }
       if (JSON.stringify(next) !== JSON.stringify($state.snapshot(this.quota))) this.quota = next;
       this.checkQuotaAlerts();
     } catch { /* no data: bars are not shown */ }
@@ -906,7 +917,7 @@ class AppState {
   persistNow(): void {
     const data = $state.snapshot({
       version: 1, workspaces: this.workspaces, activeId: this.activeId,
-      hosts: this.hosts, accounts: this.accounts, settings: this.settings, ignoredDirs: this.ignoredDirs, accountTags: this.accountTags,
+      hosts: this.hosts, accounts: this.accounts, sshOnlyAccounts: this.sshOnlyAccounts, settings: this.settings, ignoredDirs: this.ignoredDirs, accountTags: this.accountTags,
       customThemes: this.customThemes, savedWorkspaces: this.savedWorkspaces, consumptionDismissed: this.consumptionDismissed,
     });
     // A "Sign in" pane must not repeat the login when restored.
@@ -1186,6 +1197,11 @@ class AppState {
     return this.accounts.find((a) => a.id === id);
   }
 
+  /** The account a remote Claude pane names: a local Claude account or an SSH-only one (never used for a local launch). */
+  remoteAccountById(id?: string): RemoteAccount | undefined {
+    return remoteAccountById(this.accounts, this.sshOnlyAccounts, id);
+  }
+
   /** Is there a live Claude terminal for this account? (to say "send a message to see usage") */
   hasLiveClaude(accountId: string): boolean {
     return this.workspaces.some((w) => w.panes.some((p) => p.kind === 'agent' && p.ref === accountId && this.live[p.id]?.state === 'running'));
@@ -1444,6 +1460,7 @@ class AppState {
     const scanned = kind.account.manager === 'claude' || !!kind.account.ownDirMarker;
     if (scanned && !this.ignoredDirs.includes(acc.dir)) this.ignoredDirs.push(acc.dir);
     if (this.settings.lastAccountId === id) this.settings.lastAccountId = undefined;
+    if (this.settings.lastRemoteAccountId === id) this.settings.lastRemoteAccountId = undefined;
     this.accountTags = TG.pruneTags(this.tagsCopy(), this.accounts);
     this.persist();
     this.toast(t('store.toast.accountRemoved', { name: displayName(acc.name) }));
@@ -1635,7 +1652,7 @@ class AppState {
         return this.basePane('ssh', 'server', req.alias, `cfg:${req.alias}`, { program: 'ssh', args: sshAliasArgs(req.alias) });
       case 'remoteclaude': {
         const h = this.hosts.find((x) => x.id === req.hostId);
-        const acc = tokenAccounts(this.accounts).find((a) => a.id === req.accountId);
+        const acc = tokenAccounts(this.accounts, this.sshOnlyAccounts).find((a) => a.id === req.accountId);
         if (!h || !acc) return null;
         const remote: Pane['remote'] = { accountId: acc.id, cwd: remoteDirOf(h), sessionId: newSessionId() };
         if (req.keepAlive) remote.tmux = newTmuxName();
@@ -1815,7 +1832,11 @@ class AppState {
       // Remote Claude: rebuilt from the saved host and account every time (state.json is not trusted for where the token
       // goes). The account must still hold a token; without it the pane asks Rust anyway and shows why it can't start.
       const r = cleanRemote(p.remote);
-      if (!r || !h) { delete p.remote; delete p.spec.remoteClaude; if (h) p.spec = sshSpec(h, this.settings.sshHostKeyPolicy); return; }
+      // An account that no longer exists in either list (removed, dropped by a backup restore, or a token-only account an
+      // older Orchestra forgot) makes it a plain SSH pane: its token entry must not be reachable without a card for it.
+      if (!r || !h || !this.remoteAccountById(r.accountId)) {
+        delete p.remote; delete p.spec.remoteClaude; if (h) p.spec = sshSpec(h, this.settings.sshHostKeyPolicy); return;
+      }
       p.remote = nextRemoteSession(r, { setting: this.settings.restoreClaudeSessions, ended: false });
       p.spec = remoteClaudeSpec(h, p.remote, this.settings.sshHostKeyPolicy);
       return;
@@ -1837,12 +1858,12 @@ class AppState {
    *  that hold a token. */
   openRemoteClaude(hostId: string, accountId: string | null, keepAlive = false, target?: { col: number; row: number }): void {
     if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
-    const cands = tokenAccounts(this.accounts);
+    const cands = tokenAccounts(this.accounts, this.sshOnlyAccounts);
     let id = accountId;
     if (id === null) {
-      const pick = pickAccount(this.settings.accountPolicy, cands.map((acc) => ({ acc, loggedIn: true, quota: this.quota[acc.id] })), this.settings.lastAccountId, Date.now() / 1000);
+      const pick = pickAccount(this.settings.accountPolicy, cands.map((acc) => ({ acc, loggedIn: true, quota: this.quota[acc.id] })), this.settings.lastRemoteAccountId, Date.now() / 1000);
       if (!pick) { this.toast(t('store.toast.noTokenAccount')); return; }
-      this.settings.lastAccountId = pick.acc.id;
+      this.settings.lastRemoteAccountId = pick.acc.id;
       this.toast(t('store.toast.accountPicked', { name: displayName(pick.acc.name), reason: pick.reason }));
       id = pick.acc.id;
     }
@@ -1854,7 +1875,7 @@ class AppState {
   private remoteTitle(p: Pane): void {
     const r = p.remote;
     const h = this.hosts.find((x) => x.id === p.ref);
-    const acc = r && this.accountById(r.liveAccountId ?? r.accountId);
+    const acc = r && this.remoteAccountById(r.liveAccountId ?? r.accountId);
     if (r && h && acc) p.title = t('store.pane.remoteClaude', { name: displayName(acc.name), host: h.name || h.host });
   }
 
@@ -1863,13 +1884,13 @@ class AppState {
   private onRemoteAccount(id: string, account: string | null): void {
     const p = this.paneById(id);
     if (!p?.remote?.tmux) return;
-    const live = liveAccountFor(account, p.remote.accountId, tokenAccounts(this.accounts).map((a) => a.id));
+    const live = liveAccountFor(account, p.remote.accountId, tokenAccounts(this.accounts, this.sshOnlyAccounts).map((a) => a.id));
     if (live === p.remote.liveAccountId) return;
     if (live) p.remote.liveAccountId = live; else delete p.remote.liveAccountId;
     this.remoteTitle(p);
     this.persist();
-    const real = live && this.accountById(live);
-    const chosen = this.accountById(p.remote.accountId);
+    const real = live && this.remoteAccountById(live);
+    const chosen = this.remoteAccountById(p.remote.accountId);
     if (real && chosen) this.toast(t('store.toast.keptAliveOtherAccount', { real: displayName(real.name), chosen: displayName(chosen.name) }));
   }
 
@@ -1898,7 +1919,7 @@ class AppState {
 
   /** Saves an account's `claude setup-token` token in the vault (only the flag stays in the state). */
   async saveAccountToken(id: string, token: string): Promise<boolean> {
-    const a = this.accountById(id);
+    const a = this.remoteAccountById(id);
     if (!a || !validToken(token)) { this.toast(t('store.toast.tokenInvalid')); return false; }
     try { await be.secretSet(tokenKey(a.id), token.trim()); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return false; }
     a.hasToken = true;
@@ -1908,7 +1929,7 @@ class AppState {
   }
 
   async removeAccountToken(id: string): Promise<void> {
-    const a = this.accountById(id);
+    const a = this.accountById(id); // local accounts only: an SSH-only account without its token is removed whole
     if (!a) return;
     try { await be.secretDelete(tokenKey(a.id)); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return; }
     delete a.hasToken;
@@ -1918,9 +1939,53 @@ class AppState {
 
   /** Drops the token flag of accounts whose vault entry is gone. */
   private async checkTokens(): Promise<void> {
-    await Promise.all(this.accounts.filter((a) => a.hasToken).map(async (a) => {
+    await Promise.all([...this.accounts, ...this.sshOnlyAccounts].filter((a) => a.hasToken).map(async (a) => {
       try { if (!(await be.secretExists(tokenKey(a.id)))) delete a.hasToken; } catch { /* keep: checked again at the next start */ }
     }));
+  }
+
+  // ---------- SSH-only accounts (only a token; see sshonly.ts) ----------
+
+  /** "Token only (SSH hosts)": an account that exists only as its token. No folder, no login terminal, nothing local. The
+   *  token goes to the vault first (same validation as any account token); the account is added only if that worked. */
+  async addSshOnlyAccount(rawName: string, token: string): Promise<boolean> {
+    if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return false; }
+    const name = cleanName(rawName);
+    if (!name) return false;
+    if (!validToken(token)) { this.toast(t('store.toast.tokenInvalid')); return false; }
+    if (this.sshOnlyAccounts.length >= SSH_ONLY_LIMITS.count) { this.toast(t('store.toast.sshOnlyFull', { n: SSH_ONLY_LIMITS.count })); return false; }
+    const id = freeId([...this.accounts, ...this.sshOnlyAccounts].map((a) => a.id), () => uid('acc'));
+    try { await be.secretSet(tokenKey(id), token.trim()); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return false; }
+    this.sshOnlyAccounts.push({
+      id, name, provider: 'claude', sshOnly: true, hasToken: true,
+      color: ACCOUNT_COLORS[(this.accounts.length + this.sshOnlyAccounts.length) % ACCOUNT_COLORS.length],
+    });
+    this.persistNow(); // at once: the vault entry already exists, it must not outlive a crash without its account
+    this.toast(t('store.toast.sshOnlyCreated', { name }));
+    return true;
+  }
+
+  renameSshOnlyAccount(id: string, rawName: string): void {
+    const a = this.sshOnlyAccounts.find((x) => x.id === id);
+    const name = cleanName(rawName);
+    if (a && name) { a.name = name; this.persist(); }
+  }
+
+  setSshOnlyColor(id: string, color: string): void {
+    const a = this.sshOnlyAccounts.find((x) => x.id === id);
+    if (a && ACCOUNT_COLORS.includes(color)) { a.color = color; this.persist(); }
+  }
+
+  /** Removes an SSH-only account and its token. Its token is all it is, so removing the token removes the account. If the
+   *  vault entry can't be deleted the account stays (no orphaned token left behind without a way to remove it). */
+  async removeSshOnlyAccount(id: string): Promise<void> {
+    const a = this.sshOnlyAccounts.find((x) => x.id === id);
+    if (!a) return;
+    try { await be.secretDelete(tokenKey(a.id)); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return; }
+    this.sshOnlyAccounts = this.sshOnlyAccounts.filter((x) => x.id !== id);
+    if (this.settings.lastRemoteAccountId === id) this.settings.lastRemoteAccountId = undefined;
+    this.persistNow();
+    this.toast(t('store.toast.accountRemoved', { name: displayName(a.name) }));
   }
 
   toggleMaximize(id: string): void {
@@ -2356,7 +2421,7 @@ class AppState {
   /** Flat copy of what goes into a backup. */
   backupState(): BackupState {
     return $state.snapshot({
-      settings: this.settings, hosts: this.hosts, accounts: this.accounts, customThemes: this.customThemes,
+      settings: this.settings, hosts: this.hosts, accounts: this.accounts, sshOnlyAccounts: this.sshOnlyAccounts, customThemes: this.customThemes,
       workspaces: this.workspaces, activeId: this.activeId, ignoredDirs: this.ignoredDirs, savedWorkspaces: this.savedWorkspaces,
       accountTags: this.accountTags,
     }) as BackupState;
@@ -2370,7 +2435,13 @@ class AppState {
     for (const id of closePanes) { this.conn.closed(id); T.dispose(id); delete this.live[id]; }
     this.customThemes = next.customThemes;
     this.hosts = next.hosts;
+    // SSH-only accounts a restore drops take their token with them (it is all they are), unless an account that stays
+    // uses that vault name.
+    const before = $state.snapshot(this.sshOnlyAccounts) as SshOnlyAccount[];
     this.accounts = next.accounts;
+    this.sshOnlyAccounts = normalizeSshOnly(next.sshOnlyAccounts ?? [], next.accounts.map((a) => a.id));
+    const stays = new Set([...this.accounts, ...this.sshOnlyAccounts].map((a) => idKey(a.id)));
+    for (const a of before) if (!stays.has(idKey(a.id))) void be.secretDelete(tokenKey(a.id)).catch(() => {});
     this.ignoredDirs = next.ignoredDirs;
     this.accountTags = TG.pruneTags(TG.normalizeTags(next.accountTags ?? this.tagsCopy()), next.accounts);
     this.workspaces = next.workspaces;

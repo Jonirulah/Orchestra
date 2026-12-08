@@ -41,8 +41,11 @@ const policyEntry = (id: AccountPolicy): { id: AccountPolicy; label: string; hin
 export const POLICIES: { id: AccountPolicy; label: string; hint: string }[] =
   (['manual', 'round-robin', 'reset-soonest', 'most-free'] as const).map(policyEntry);
 
-export interface Candidate { acc: Account; loggedIn: boolean; quota?: Quota }
-export interface Pick { acc: Account; reason: string }
+/** What a policy needs of an account. Local accounts (`Account`) and SSH-only ones (sshonly.ts, for "Open Claude here")
+ *  both fit; the policy never reads a folder. */
+export interface PolicyAccount { id: Account['id']; name: Account['name']; provider: Account['provider'] }
+export interface Candidate<A extends PolicyAccount = Account> { acc: A; loggedIn: boolean; quota?: Quota }
+export interface Pick<A extends PolicyAccount = Account> { acc: A; reason: string }
 
 const EXHAUSTED = 99;
 
@@ -148,7 +151,7 @@ export function usageViews(q: Quota | undefined, now: number): { five: WindowVie
 }
 
 /** Returns the account to use, or null in manual mode / if none has a session. */
-export function pickAccount(policy: AccountPolicy, cands: Candidate[], lastId: string | undefined, now: number): Pick | null {
+export function pickAccount<A extends PolicyAccount = Account>(policy: AccountPolicy, cands: Candidate<A>[], lastId: string | undefined, now: number): Pick<A> | null {
   if (policy === 'manual') return null;
   // Claude accounts only: Codex and opencode have no quota or policy (they're never chosen automatically).
   cands = cands.filter((c) => kindOf(providerOf(c.acc)).usage === 'claude'); // kinds: the quota source of the descriptor

@@ -106,8 +106,8 @@
 
   // A kept-alive pane always asks twice: closing it also ends its Claude on the server.
   const kept = $derived(!!pane.remote?.tmux);
-  const liveAcc = $derived(pane.remote?.liveAccountId ? app.accountById(pane.remote.liveAccountId) : undefined);
-  const chosenAcc = $derived(pane.remote ? app.accountById(pane.remote.accountId) : undefined);
+  const liveAcc = $derived(pane.remote?.liveAccountId ? app.remoteAccountById(pane.remote.liveAccountId) : undefined);
+  const chosenAcc = $derived(pane.remote ? app.remoteAccountById(pane.remote.accountId) : undefined);
   function close() {
     if (!kept && (exited || armed || !app.settings.confirmClose)) { app.closePane(pane.id); return; }
     if (kept && armed) { app.closePane(pane.id); return; }

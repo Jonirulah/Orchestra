@@ -111,6 +111,18 @@ in there and without installing anything.
 5. Optional: in the host dialog, **Claude folder on this host** (`~`, `~/app` or `/srv/app`; empty = `~`).
 6. Right-click the host → **Open Claude here** → *Automatic* (your account policy, among the accounts with a token) or an account.
 
+**An account that is only a token.** If the Claude account is signed in somewhere else (another computer, the server) and you
+don't want a folder for it here, use **Add account → Claude → Token only (SSH hosts)**: give it a name and paste the token made
+with `claude setup-token`. No folder is created, no terminal opens and nothing of it runs on this computer. It shows up only in
+*Open Claude here* (marked *token only*) and in Settings → Accounts under *Token only · SSH hosts*, where you can rename it,
+change its color, replace its token or remove it (removing it deletes its token: the token is all it is). It is never offered for
+local terminals, *Claude · auto*, switching account on a usage limit or account tags, and has no usage bars in the sidebar.
+With the setting off it stays saved but nothing can use it. A backup brings its name and color but not its token: paste the
+token again on the other computer (its card says *no token on this computer*). *Automatic* keeps its own rotation, separate
+from *Claude · auto*; a token-only account only has usage data once one of its panes reported it (hosts with *Claude status*),
+so under *Most free* or *Soonest reset* an account without data comes after the ones with data. Removing it doesn't end a
+Claude kept alive on a server with it, and doesn't revoke the token (do that in your Claude account if it leaked).
+
 What happens: the pane runs `ssh` to the host with a command that finds `claude` (also in `~/.local/bin` and under nvm), goes to the
 folder, turns the echo off and asks for the token; Orchestra types it once and Claude starts with it. If `claude` is missing, the
 folder doesn't exist or no token arrives, the pane says so in one line and nothing is sent.

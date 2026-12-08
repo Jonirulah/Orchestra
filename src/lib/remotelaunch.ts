@@ -6,6 +6,7 @@ import { providerOf, sshArgs, sshEnv } from './model.ts';
 import type { Account, Host, HostKeyPolicy, PaneSpec } from './model.ts';
 import { kindOf } from './agentkinds.ts';
 import { isTmuxName } from './tmuxaccount.ts';
+import type { RemoteAccount, SshOnlyAccount } from './sshonly.ts';
 
 /** Prefix of the vault entries holding an account token. Rust refuses any other name for a remote Claude launch. */
 export const TOKEN_KEY_PREFIX = 'claude-token:';
@@ -69,9 +70,17 @@ export function newSessionId(rand: () => string = () => crypto.randomUUID()): st
   return rand().toLowerCase();
 }
 
-/** Claude accounts that hold a token: the only ones a remote Claude pane can use. */
-export function tokenAccounts(accounts: readonly Account[]): Account[] {
-  return accounts.filter((a) => a.hasToken === true && kindOf(providerOf(a)).launch.adapter === 'claude');
+/** Claude accounts that hold a token: the only ones a remote Claude pane can use. The local ones first, then the SSH-only
+ *  ones (accounts that exist only as a token; see sshonly.ts). */
+export function tokenAccounts(accounts: readonly Account[], sshOnly: readonly SshOnlyAccount[] = []): RemoteAccount[] {
+  return [...accounts.filter((a) => a.hasToken === true && kindOf(providerOf(a)).launch.adapter === 'claude'), ...sshOnly.filter((a) => a.hasToken === true)];
+}
+
+/** The account a remote pane names (`accountId` / `liveAccountId`), with or without a token: a local Claude account or an
+ *  SSH-only one. For what the pane SHOWS and for saving its token; launching still needs `tokenAccounts`. */
+export function remoteAccountById(accounts: readonly Account[], sshOnly: readonly SshOnlyAccount[], id: string | undefined): RemoteAccount | undefined {
+  if (!id) return undefined;
+  return accounts.find((a) => a.id === id && kindOf(providerOf(a)).launch.adapter === 'claude') ?? sshOnly.find((a) => a.id === id);
 }
 
 /**

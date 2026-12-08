@@ -226,6 +226,14 @@ a new id (`endRemoteSession`). Kept alive: `pane.remote.tmux` names a tmux sessi
 display only: `pane.remote.liveAccountId`) or creates it with the handshake inside; `remote_claude_end` ends it when the pane is
 closed. Security model: [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host).
 
+Token-only accounts (`sshonly.ts`): `AppState.sshOnlyAccounts`, saved as `sshOnlyAccounts` next to `accounts`, with no `dir`.
+Only the remote paths read them: `tokenAccounts(accounts, sshOnly)` (host menu, `build('remoteclaude')`, the policy pick in
+`openRemoteClaude`, `onRemoteAccount`), `remoteAccountById` (titles, the kept-alive strip, saving a token) and the remote quota
+(`RemoteClaudeHub.claudeAccountIds`, merged in `pollQuota`). Everything else keeps iterating `accounts` / `claudeAccounts`. The
+name is `sshOnly` because the backup's `scrub` drops any key matching `/token/i`. Ids share one namespace with `accounts`,
+compared with `idKey` (lower case, as Credential Manager compares names). `refreshSshSpec` turns a remote pane whose account is in
+neither list into a plain SSH pane. *Automatic* on a host rotates with `settings.lastRemoteAccountId`, not `lastAccountId`.
+
 ## SSH vault (`vault.rs`)
 
 Secrets are stored in the Windows Credential Manager (`keyring` crate, service `dev.orchestra.app`) and are write-only from

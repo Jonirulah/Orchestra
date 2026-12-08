@@ -62,4 +62,6 @@ export default {
   'store.toast.keptAliveOtherAccount': "This kept-alive session runs with {real}, not {chosen} (it keeps the account it started with)",
   'store.toast.keptAliveEnded': "Kept-alive session of \"{name}\" ended on the server",
   'store.toast.keptAliveEndFailed': "Could not end the kept-alive session of \"{name}\" on the server; end it there with tmux -L orchestra kill-session -t <name> {error}",
+  'store.toast.sshOnlyCreated': "Token-only account \"{name}\" added: use it from a saved host with Open Claude here",
+  'store.toast.sshOnlyFull': "There are already {n} token-only accounts; remove one first",
 } as const;

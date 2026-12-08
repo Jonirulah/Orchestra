@@ -221,6 +221,9 @@ export interface Settings {
   sidebarWidth: number;
   sidebarOpen: boolean;
   lastAccountId?: string;
+  /** Last account "Open Claude here → Automatic" picked (round-robin and ties among the accounts with a token). Its own
+   *  pointer, so a remote pick (maybe a token-only account) never moves the local rotation. */
+  lastRemoteAccountId?: string;
 }
 
 export const DEFAULTS: Settings = {
@@ -526,6 +529,7 @@ export function clampSettings(raw: unknown): Settings {
   // The badge thresholds are ordered: "bad" always above "warn".
   if (s.latencyBadMs <= s.latencyWarnMs) s.latencyBadMs = s.latencyWarnMs + 1; // warn ≤ 2000 < 5000: always fits
   if (typeof r.lastAccountId === 'string' && r.lastAccountId) s.lastAccountId = r.lastAccountId.slice(0, 100);
+  if (typeof r.lastRemoteAccountId === 'string' && r.lastRemoteAccountId) s.lastRemoteAccountId = r.lastRemoteAccountId.slice(0, 100);
   return s;
 }
 

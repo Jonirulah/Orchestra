@@ -237,7 +237,7 @@ export interface HostMenuCtx {
   /** "Forward a port…" (SSH tunnel). Without it, it doesn't show. */
   forward?: () => void;
   /** "Open Claude here" (remote Claude, opt-in). Without it, it doesn't show. `auto` = the account policy is not manual. */
-  claude?: { accounts: readonly { id: string; name: string }[]; auto: boolean; keepAlive: boolean; open(accountId: string | null, keepAlive: boolean): void };
+  claude?: { accounts: readonly { id: string; name: string; sshOnly?: boolean }[]; auto: boolean; keepAlive: boolean; open(accountId: string | null, keepAlive: boolean): void };
   /** Current folder ('' = no folder). */
   folder: string;
   /** Named folders, in the order they're shown. */
@@ -265,7 +265,8 @@ function remoteClaudeItem(c: NonNullable<HostMenuCtx['claude']>, keep: boolean):
     label,
     children: [
       ...(c.auto ? [{ id: `${id}:auto`, label: t('ctx.host.openClaudeAuto'), run: () => c.open(null, keep) }, sep(`${id}s`)] : []),
-      ...c.accounts.map((a): MenuItem => ({ id: `${id}:${a.id}`, label: a.name, run: () => c.open(a.id, keep) })),
+      // An account that exists only as a token (no folder on this computer) says so.
+      ...c.accounts.map((a): MenuItem => ({ id: `${id}:${a.id}`, label: a.name, ...(a.sshOnly ? { hint: t('ctx.host.sshOnlyHint') } : {}), run: () => c.open(a.id, keep) })),
     ],
   };
 }

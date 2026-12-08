@@ -62,4 +62,6 @@ export default {
   'store.toast.keptAliveOtherAccount': "Esta sesión mantenida viva usa {real}, no {chosen} (conserva la cuenta con la que se inició)",
   'store.toast.keptAliveEnded': "Sesión mantenida viva de \"{name}\" terminada en el servidor",
   'store.toast.keptAliveEndFailed': "No se pudo terminar la sesión mantenida viva de \"{name}\" en el servidor; termínala allí con tmux -L orchestra kill-session -t <nombre> {error}",
+  'store.toast.sshOnlyCreated': "Cuenta solo con token \"{name}\" añadida: úsala desde un servidor guardado con Abrir Claude aquí",
+  'store.toast.sshOnlyFull': "Ya hay {n} cuentas solo con token; quita una primero",
 } as const;

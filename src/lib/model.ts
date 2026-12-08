@@ -581,6 +581,9 @@ export function normalizeAccounts(raw: unknown): Account[] {
     if (!a || typeof a !== 'object') continue;
     const r = a as Record<string, unknown>;
     if (typeof r.id !== 'string' || typeof r.dir !== 'string') continue;
+    // An account that exists only as a token (sshonly.ts) has no folder and lives in its own list: one that shows up here
+    // (a hand-edited state) is never taken as a folder account.
+    if (r.sshOnly === true || r.tokenOnly === true) continue;
     const acc: Account = { ...(r as unknown as Account), provider: providerOf(r) };
     const env = cleanEnvRows(r.env);
     if (env.length) acc.env = env; else delete acc.env;

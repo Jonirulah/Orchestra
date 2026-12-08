@@ -104,6 +104,19 @@
     await app.removeAccountToken(id);
   }
 
+  // Accounts that exist only as a token (sshonly.ts): their own cards. Removing one deletes its token, which is all it is.
+  let sshArmed = $state<string | null>(null);
+  function removeSshOnly(id: string) {
+    if (sshArmed !== id) { sshArmed = id; setTimeout(() => { if (sshArmed === id) sshArmed = null; }, 2600); return; }
+    sshArmed = null;
+    void app.removeSshOnlyAccount(id);
+  }
+  function renameSshOnly(id: string, ev: Event) {
+    const el = ev.currentTarget as HTMLInputElement;
+    app.renameSshOnlyAccount(id, el.value);
+    el.value = app.sshOnlyAccounts.find((a) => a.id === id)?.name ?? el.value;
+  }
+
   async function rescan() {
     busy = true;
     try { await app.rescanAccounts(); } finally { busy = false; }
@@ -219,6 +232,44 @@
 {/each}
 {#if !app.accounts.length}<p class="hint">{@html t('settings.accounts.empty')}</p>{/if}
 
+{#if app.sshOnlyAccounts.length}
+<h4 class="acc-grp">{t('settings.accounts.sshOnlyHead', { n: app.sshOnlyAccounts.length })}</h4>
+{#if !app.settings.remoteClaude}<p class="hint warn">{t('settings.accounts.sshOnlyOff')}</p>{/if}
+{#each app.sshOnlyAccounts as a (a.id)}
+  <div class="s-acct" class:off={!app.settings.remoteClaude} data-testid="ssh-only-account">
+    <div class="top">
+      <span class="cdot" style:background={a.color}></span>
+      <input class="name" value={a.name} aria-label={t('settings.accounts.nameAria')} spellcheck="false"
+        onchange={(e) => renameSshOnly(a.id, e)} onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+      <span class="tag">{t('settings.accounts.sshOnlyTag')}</span>
+      <span class="status" class:ok={a.hasToken}>{a.hasToken ? t('settings.accounts.tokenSaved') : t('settings.accounts.sshOnlyNoToken')}</span>
+    </div>
+    <div class="s-swatches small">
+      {#each ACCOUNT_COLORS as c (c)}
+        <button type="button" class="sw" class:on={a.color === c} style:background={c} title={c} aria-label={t('settings.accounts.colorAria', { color: c })} onclick={() => app.setSshOnlyColor(a.id, c)}>
+          {#if a.color === c}<Icon name="check" size={11} />{/if}
+        </button>
+      {/each}
+    </div>
+    {#if app.settings.remoteClaude}
+      <div class="tok">
+        <span class="tok-lbl">{t('settings.accounts.tokenLabel')}</span>
+        <input type="password" autocomplete="off" spellcheck="false" placeholder={a.hasToken ? t('settings.accounts.tokenReplacePlaceholder') : t('settings.accounts.tokenPlaceholder')}
+          aria-label={t('settings.accounts.tokenLabel')} value={tokenDraft[a.id] ?? ''} oninput={(e) => (tokenDraft[a.id] = e.currentTarget.value)}
+          onkeydown={(e) => { if (e.key === 'Enter') void saveToken(a.id); }} />
+        <button class="btn small" disabled={tokenBusy === a.id || !(tokenDraft[a.id] ?? '').trim()} onclick={() => void saveToken(a.id)}>{t('settings.accounts.tokenSave')}</button>
+      </div>
+    {/if}
+    <div class="acts">
+      <button class="btn ghost danger" class:armed={sshArmed === a.id} onclick={() => removeSshOnly(a.id)} title={t('settings.accounts.sshOnlyRemoveTitle')}>
+        {sshArmed === a.id ? t('settings.accounts.removeConfirm') : t('settings.accounts.remove')}
+      </button>
+    </div>
+  </div>
+{/each}
+<p class="hint">{t('settings.accounts.sshOnlyHint')}</p>
+{/if}
+
 <div class="s-actions">
   <button class="btn" disabled={busy} onclick={rescan}><Icon name="refresh" size={13} /> {t('settings.accounts.rescan')}</button>
   <button class="btn primary" onclick={() => (app.accountDialog = true)}><Icon name="plus" size={13} /> {t('settings.accounts.add')}</button>
@@ -250,4 +301,6 @@
   .tok-st.ok { color: var(--ok); }
   .tok input { flex: 1; min-width: 160px; }
   .tok .btn { padding: 2px 9px; font-size: 11.5px; }
+  .s-acct.off { opacity: 0.6; }
+  .hint.warn { color: var(--warn); }
 </style>
