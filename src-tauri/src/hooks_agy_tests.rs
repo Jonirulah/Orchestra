@@ -1,8 +1,8 @@
 use super::*;
 use serde_json::json;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
-/// The Super Intelligence core reads the pane from the process environment (`ORCHESTRA_PANE`): one test at a time.
+/// For the one test that changes the process environment.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 const CONV: &str = "3cd9bd23-534d-448e-a6d1-0cfe0d4a4d6a";
@@ -21,12 +21,10 @@ struct Rig {
     data: PathBuf,
     pane: String,
     env: HookEnv,
-    _lock: MutexGuard<'static, ()>,
 }
 
 impl Rig {
     fn new(tag: &str, level: Level) -> Rig {
-        let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let data = tmpdir(tag);
         let pane = format!("p-{tag}");
         let mut cfg = si_mode::Config::default();
@@ -34,9 +32,9 @@ impl Rig {
             cfg.panes.insert(pane.clone(), level);
         }
         si_mode::write_config(&data.join("si"), &cfg).unwrap();
-        std::env::set_var(si_mode::PANE_ENV, &pane);
+        // The pane reaches the core inside the input the adapter builds: nothing is set in this process's environment.
         let env = HookEnv { marker: Some(KIND.into()), pane: Some(pane.clone()), advisor: false };
-        Rig { data, pane, env, _lock: lock }
+        Rig { data, pane, env }
     }
 
     fn rules(&self, rules: Value) {
@@ -184,43 +182,194 @@ fn odd_input_says_nothing() {
 
 #[test]
 fn a_risky_turn_is_held_once_then_released() {
-    let r = Rig::new("hold", Level::Consult);
-    let ctx = r.call("PreInvocation", &pre_inv(0)).expect("the mode says it is on");
-    assert!(ctx["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap().starts_with(si_mode::MARKER));
-    r.tool("c1", "replace_file_content", json!({ "TargetFile": "C:\\work\\repo\\net\\proto.txt", "TargetContent": "version = 1", "ReplacementContent": "version = 2" }));
+    // After a "continue" agy calls the model again. Whether it numbers that call 0 again or goes on counting, it
+    // is the same turn: both are played here.
+    for restart in [0u64, 2] {
+        let r = Rig::new(&format!("hold{restart}"), Level::Consult);
+        let ctx = r.call("PreInvocation", &pre_inv(0)).expect("the mode says it is on");
+        assert!(ctx["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap().starts_with(si_mode::MARKER));
+        r.tool("c1", "replace_file_content", json!({ "TargetFile": "C:\\work\\repo\\net\\proto.txt", "TargetContent": "version = 1", "ReplacementContent": "version = 2" }));
+        assert_eq!(r.call("PreInvocation", &pre_inv(1)), None);
 
-    let held = r.call("Stop", &stop()).expect("a turn that touched net/ with no consult is held");
-    assert_eq!(held["decision"], "continue");
-    let reason = held["reason"].as_str().unwrap();
-    assert!(reason.starts_with(si_mode::MARKER) && reason.contains("second opinion") && reason.contains("net/proto.txt"), "{reason}");
-    assert_eq!(held.as_object().unwrap().len(), 2, "only decision and reason: {held}");
+        let held = r.call("Stop", &stop()).expect("a turn that touched net/ with no consult is held");
+        assert_eq!(held["decision"], "continue");
+        let reason = held["reason"].as_str().unwrap();
+        assert!(reason.starts_with(si_mode::MARKER) && reason.contains("second opinion") && reason.contains("net/proto.txt"), "{reason}");
+        assert_eq!(held.as_object().unwrap().len(), 2, "only decision and reason: {held}");
 
-    // agy re-enters the loop (a new model call, not a new turn) and stops again: released, even though the live
-    // run showed `continuationActive` false on that second Stop.
-    assert_eq!(r.call("PreInvocation", &pre_inv(1)), None);
-    assert_eq!(r.call("Stop", &stop()), None);
-    assert_eq!(r.call("Stop", &stop_with("NO_TOOL_CALL", true, "")), None);
-    assert_eq!(r.log(), ["PreInvocation:context", "Stop:block", "Stop:allow", "Stop:allow"]);
+        // agy re-enters the loop (a new model call, not a new turn) and stops again without consulting: released,
+        // even though the live run showed `continuationActive` false on that second Stop.
+        assert_eq!(r.call("PreInvocation", &pre_inv(restart)), None, "no second notice of the mode: it is the same turn");
+        assert_eq!(r.call("Stop", &stop()), None);
+        assert_eq!(r.call("Stop", &stop_with("NO_TOOL_CALL", true, "")), None);
+        // One line per decision, written by the core itself (the adapter adds none of its own for these).
+        assert_eq!(r.log(), ["UserPromptSubmit:context", "Stop:block", "Stop:allow", "Stop:allow"], "restart {restart}");
+        // Let go without a consult: said in the log and on the pane's line, as for Claude Code.
+        let log = std::fs::read_to_string(r.data.join("si").join("hook.log")).unwrap();
+        assert!(log.lines().nth(2).unwrap().contains("\"unvalidated\":true"), "{log}");
+        assert_eq!(pane_si(&r.data, &r.pane).expect("in the mode").state, "unvalidated");
+        assert_eq!(r.journal().matches("\"promptId\"").count(), 1, "one turn in the journal");
+    }
 }
 
 #[test]
 fn a_consulted_turn_ends_and_the_next_turn_starts_clean() {
-    let r = Rig::new("consult", Level::Consult);
+    for restart in [0u64, 2] {
+        let r = Rig::new(&format!("consult{restart}"), Level::Consult);
+        r.call("PreInvocation", &pre_inv(0));
+        r.tool("c1", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "version = 2\n"));
+        r.call("PreInvocation", &pre_inv(1));
+        assert_eq!(r.call("Stop", &stop()).expect("held")["decision"], "continue");
+        r.call("PreInvocation", &pre_inv(restart));
+        r.tool("c2", "call_mcp_tool", so_ask(json!({})));
+        r.call("PreInvocation", &pre_inv(restart + 1));
+        assert_eq!(r.call("Stop", &stop()), None, "consulted: the turn ends");
+        // Ended because the consult counts, not because the hook gave up.
+        let log = std::fs::read_to_string(r.data.join("si").join("hook.log")).unwrap();
+        assert!(!log.contains("unvalidated"), "{log}");
+        assert_eq!(pane_si(&r.data, &r.pane).unwrap().state, "ok");
+
+        // Next user turn, nothing risky: not held, and the risk of the turn before does not carry over.
+        r.call("PreInvocation", &pre_inv(0));
+        assert_eq!(pane_si(&r.data, &r.pane).unwrap().state, "idle");
+        assert_eq!(r.call("Stop", &stop()), None);
+        // And a turn that consults BEFORE stopping (in a later model answer than its last change) is never held.
+        r.call("PreInvocation", &pre_inv(0));
+        r.tool("c3", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "version = 3\n"));
+        r.call("PreInvocation", &pre_inv(1));
+        r.tool("c4", "call_mcp_tool", so_ask(json!({})));
+        r.call("PreInvocation", &pre_inv(2));
+        assert_eq!(r.call("Stop", &stop()), None);
+        assert_eq!(r.log().iter().filter(|l| *l == "Stop:block").count(), 1);
+        assert!(!std::fs::read_to_string(r.data.join("si").join("hook.log")).unwrap().contains("unvalidated"));
+    }
+}
+
+/// A consult sent in the same model answer as the change it should review was not shown that change (the calls of
+/// one answer are one message for the core, as in Claude Code): it does not count.
+#[test]
+fn a_consult_sent_with_the_change_does_not_count() {
+    let r = Rig::new("same", Level::Consult);
+    r.call("PreInvocation", &pre_inv(0));
+    r.tool("c1", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "version = 3\n"));
+    r.tool("c2", "call_mcp_tool", so_ask(json!({})));
+    r.call("PreInvocation", &pre_inv(1));
+    let held = r.call("Stop", &stop()).expect("held: nobody saw the change");
+    assert!(held["reason"].as_str().unwrap().contains("before your last code change"), "{held}");
+}
+
+/// The hook's own "continue" is what makes the next model call part of the held turn. A prompt the user types after
+/// the turn ended starts a new one, also when agy numbers its first call 0 as it did the continuation's.
+#[test]
+fn a_prompt_after_a_released_turn_is_a_new_turn() {
+    let r = Rig::new("after", Level::Consult);
     r.call("PreInvocation", &pre_inv(0));
     r.tool("c1", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "version = 2\n"));
-    assert_eq!(r.call("Stop", &stop()).expect("held")["decision"], "continue");
-    r.tool("c2", "call_mcp_tool", so_ask(json!({})));
-    assert_eq!(r.call("Stop", &stop()), None, "consulted: the turn ends");
+    assert!(r.call("Stop", &stop()).is_some());
+    r.call("PreInvocation", &pre_inv(0));
+    assert_eq!(r.call("Stop", &stop()), None, "released");
+    assert_eq!(r.journal().matches("\"promptId\"").count(), 1);
 
-    // Next user turn, nothing risky: not held, and the risk of the turn before does not carry over.
-    r.call("PreInvocation", &pre_inv(0));
-    assert_eq!(r.call("Stop", &stop()), None);
-    // And a turn that consults BEFORE stopping is never held at all.
-    r.call("PreInvocation", &pre_inv(0));
-    r.tool("c3", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "version = 3\n"));
-    r.tool("c4", "call_mcp_tool", so_ask(json!({})));
-    assert_eq!(r.call("Stop", &stop()), None);
+    assert!(r.call("PreInvocation", &pre_inv(0)).is_some(), "a new turn: the mode's notice again");
+    assert_eq!(r.journal().matches("\"promptId\"").count(), 2);
+    assert_eq!(r.call("Stop", &stop()), None, "nothing risky in the new turn");
     assert_eq!(r.log().iter().filter(|l| *l == "Stop:block").count(), 1);
+
+    // A hold that agy answered with an error or a cancel (no model call came of it) leaves nothing behind either.
+    r.call("PreInvocation", &pre_inv(0));
+    r.tool("c2", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "version = 3\n"));
+    assert!(r.call("Stop", &stop()).is_some());
+    assert_eq!(r.call("Stop", &stop_with("USER_CANCELED", false, "")), None);
+    assert!(r.call("PreInvocation", &pre_inv(0)).is_some(), "a new turn after the cancel");
+    assert_eq!(r.journal().matches("\"promptId\"").count(), 4);
+}
+
+/// The pane is the one of the hook process's environment, handed to the core inside the input: a field of that name
+/// in agy's payload changes nothing.
+#[test]
+fn the_pane_is_the_one_of_the_environment_whatever_the_payload_says() {
+    let r = Rig::new("pane", Level::Consult);
+    let hostile = |mut v: Value| {
+        v["orchestra_pane"] = json!("p-somebody-else");
+        v
+    };
+    r.call("PreInvocation", &hostile(pre_inv(0)));
+    r.tool("c1", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "version = 2\n"));
+    assert_eq!(r.call("Stop", &hostile(stop())).expect("held for the real pane")["decision"], "continue");
+    let log = std::fs::read_to_string(r.data.join("si").join("hook.log")).unwrap();
+    assert!(log.contains(&format!("\"pane\":\"{}\"", r.pane)) && !log.contains("p-somebody-else"), "{log}");
+
+    // A pane that is not in the mode stays out of it even when the payload names one that is.
+    let out = Rig::new("pane-off", Level::Off);
+    let mut cfg = si_mode::Config::default();
+    cfg.panes.insert("p-in-the-mode".into(), Level::Consult);
+    si_mode::write_config(&out.data.join("si"), &cfg).unwrap();
+    let naming = |mut v: Value| {
+        v["orchestra_pane"] = json!("p-in-the-mode");
+        v
+    };
+    assert_eq!(out.call("PreInvocation", &naming(pre_inv(0))), None);
+    assert_eq!(out.call("PreToolUse", &naming(pre_tool("c1", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "x")))), None);
+    assert_eq!(out.call("Stop", &naming(stop())), None);
+    assert!(out.log().is_empty() && out.journal().is_empty());
+}
+
+/// Claude Code's transcript lines carry the time they were written; the core measures "a consult answered after the
+/// hook let go" on it. The journal's lines carry one it can read.
+#[test]
+fn journal_lines_carry_a_time_the_core_reads() {
+    for t in [0u64, 951_782_400, 1_796_715_630, 4_102_444_799] {
+        assert_eq!(crate::agents::iso_to_epoch(&iso_of(t)), Some(t), "{}", iso_of(t));
+    }
+    assert_eq!(iso_of(951_782_400), "2000-02-29T00:00:00Z");
+    let r = Rig::new("time", Level::Consult);
+    r.call("PreInvocation", &pre_inv(0));
+    r.tool("c1", "call_mcp_tool", so_ask(json!({})));
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    for line in r.journal().lines() {
+        let v: Value = serde_json::from_str(line).unwrap();
+        let t = v["timestamp"].as_str().and_then(crate::agents::iso_to_epoch).unwrap_or_else(|| panic!("no time in {line}"));
+        assert!(now.abs_diff(t) <= 5, "{line}");
+    }
+}
+
+/// Tool calls of ONE model answer are one message for the core: a consult asked in the same answer as the launch was
+/// not read before launching, so it does not count as the plan having been consulted.
+#[test]
+fn calls_of_one_model_answer_are_one_message() {
+    let launch = json!({ "Subagents": [{ "TypeName": "coder", "Role": "Fixer", "Prompt": "fix y" }] });
+    let r = Rig::new("batch", Level::Consult);
+    r.call("PreInvocation", &pre_inv(0));
+    r.tool("c1", "call_mcp_tool", so_ask(json!({})));
+    let out = r.call("PreToolUse", &pre_tool("c2", "invoke_subagent", launch.clone())).expect("the consult came with the launch: refused");
+    assert_eq!(out["decision"], "deny");
+    assert!(out["reason"].as_str().unwrap().starts_with(si_mode::MARKER), "{out}");
+
+    // Asked in one answer, launched in the next: the plan was consulted.
+    let r = Rig::new("batch-next", Level::Consult);
+    r.call("PreInvocation", &pre_inv(0));
+    r.tool("c1", "call_mcp_tool", so_ask(json!({})));
+    r.call("PreInvocation", &pre_inv(1));
+    assert_eq!(r.call("PreToolUse", &pre_tool("c2", "invoke_subagent", launch)), None);
+    // Only the launch was put to the core: the consult and the launch that ran left no line of their own.
+    assert_eq!(r.log(), ["UserPromptSubmit:context", "PreToolUse:allow"]);
+}
+
+/// The "unvalidated" mark belongs to the conversation it was made in: a pane that moved on to another one shows none.
+#[test]
+fn the_pane_line_of_a_new_conversation_starts_clean() {
+    let r = Rig::new("moved", Level::Consult);
+    r.call("PreInvocation", &pre_inv(0));
+    r.tool("c1", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "version = 2\n"));
+    assert!(r.call("Stop", &stop()).is_some());
+    assert_eq!(r.call("Stop", &stop()), None);
+    assert_eq!(pane_si(&r.data, &r.pane).unwrap().state, "unvalidated");
+
+    let mut next = pre_inv(0);
+    next["conversationId"] = json!(SUB);
+    next["rootConversationId"] = json!(SUB);
+    r.call("PreInvocation", &next);
+    assert_eq!(pane_si(&r.data, &r.pane).unwrap().state, "idle");
 }
 
 #[test]
@@ -516,10 +665,14 @@ fn the_pane_line_follows_the_turn() {
     r.call("PreInvocation", &pre_inv(0));
     r.tool("c1", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "x"));
     assert_eq!(state(&r), Some(("consult".into(), "due".into(), 0, Some("path".into()))));
+    r.call("PreInvocation", &pre_inv(1));
     r.call("Stop", &stop());
     assert_eq!(state(&r).unwrap().1, "blocked");
+    r.call("PreInvocation", &pre_inv(0)); // the continuation the hook asked for
     r.tool("c2", "call_mcp_tool", so_ask(json!({})));
     assert_eq!(state(&r), Some(("consult".into(), "ok".into(), 1, Some("path".into()))));
+    r.call("PreInvocation", &pre_inv(1));
+    assert_eq!(r.call("Stop", &stop()), None);
     r.call("PreInvocation", &pre_inv(0));
     let next = pane_si(&r.data, &r.pane).unwrap();
     assert_eq!((next.state.as_str(), next.turn, next.session), ("idle", 0, 1), "a new turn; the session count stays");

@@ -58,6 +58,8 @@ const JOURNAL_MAX: u64 = 8 * 1024 * 1024;
 const JOURNAL_DAYS: u64 = 14;
 const NOTES_MAX: usize = 20;
 const NOTE_CHARS: usize = 2000;
+/// How long after this hook asked agy to go on a model call still counts as that continuation.
+const HELD_SECS: u64 = 30;
 const LOG_MAX: u64 = 256 * 1024;
 
 // ───────────────────────────── capabilities ─────────────────────────────
@@ -177,8 +179,25 @@ struct Cx<'a> {
     cores: &'a Cores<'a>,
 }
 
-/// What an event handler returns: the text for stdout and the word for the hook log (`None` = not logged).
-type Answer = (Option<String>, Option<&'static str>);
+/// What an event handler returns: the text for stdout and, for what the adapter decided WITHOUT the Super Intelligence
+/// core, the fields of its line in the hook log (`decision` and why). The core writes its own line for every call it
+/// is asked about, so those get none here.
+type Answer = (Option<String>, Option<Value>);
+
+/// Epoch seconds -> "2026-12-08T07:50:00Z" (what `agents::iso_to_epoch` reads back). No dependencies.
+fn iso_of(t: u64) -> String {
+    let (days, rem) = ((t / 86_400) as i64, t % 86_400);
+    // civil-from-days (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
 
 /// One hook call: agy's payload in, the text for stdout out (`None` = print nothing).
 pub fn handle(event: &str, payload: &str, data: &Path, env: &HookEnv, cores: &Cores) -> Option<String> {
@@ -200,8 +219,11 @@ pub fn handle(event: &str, payload: &str, data: &Path, env: &HookEnv, cores: &Co
         "Stop" => cx.stop(),
         _ => return None,
     };
-    if let Some(word) = word {
-        let line = json!({ "t": now_secs(), "pane": pane, "level": level.as_str(), "event": event, "decision": word, "ms": started.elapsed().as_millis() as u64, "agent": KIND });
+    if let Some(Value::Object(own)) = word {
+        let mut line = json!({ "t": now_secs(), "pane": pane, "level": level.as_str(), "event": event, "ms": started.elapsed().as_millis() as u64, "agent": KIND });
+        for (k, v) in own {
+            line[k] = v;
+        }
         log_line(&cx.si_dir, &line.to_string());
     }
     out
@@ -220,13 +242,34 @@ impl Cx<'_> {
         self.dir.join(format!("{}.notes", self.conv))
     }
 
-    /// The Claude-Code-shaped input every event starts from.
+    fn call_file(&self) -> PathBuf {
+        self.dir.join(format!("{}.call.json", self.conv))
+    }
+
+    /// Present from the moment this hook asks agy to go on at a Stop until agy's next model call (or next Stop).
+    fn held_file(&self) -> PathBuf {
+        self.dir.join(format!("{}.held", self.conv))
+    }
+
+    /// Was the model call that starts now asked for by this hook's own "continue"? Then it belongs to the turn that
+    /// was held, whatever number agy gives it. Asking consumes the answer.
+    fn take_continuation(&self) -> bool {
+        let f = self.held_file();
+        let fresh = std::fs::read_to_string(&f).ok().and_then(|s| s.trim().parse::<u64>().ok()).is_some_and(|t| now_secs().saturating_sub(t) <= HELD_SECS);
+        let _ = std::fs::remove_file(&f);
+        fresh
+    }
+
+    /// The Claude-Code-shaped input every event starts from. It is built field by field: nothing of agy's payload
+    /// gets in under a name of its own choosing.
     fn base(&self, event: &str) -> Value {
         let mut o = json!({
             "hook_event_name": event,
             "session_id": self.root,
             "transcript_path": self.journal().to_string_lossy(),
             "cwd": self.v["cwd"].as_str().unwrap_or(""),
+            // The pane of this hook process's own environment (`HookEnv`): the core takes it from here.
+            "orchestra_pane": self.pane,
         });
         if self.sub() {
             // Inside a subagent the mode enforces nothing (its work is not the pane's turn); guard rules still apply.
@@ -239,10 +282,13 @@ impl Cx<'_> {
         self.level != Level::Off && !self.sub()
     }
 
+    /// One more line of the journal, with the time it was written (the core measures "answered after …" on it).
     fn append(&self, line: &Value) {
         if std::fs::create_dir_all(&self.dir).is_err() {
             return;
         }
+        let mut line = line.clone();
+        line["timestamp"] = json!(iso_of(now_secs()));
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.journal()) {
             let _ = writeln!(f, "{line}");
         }
@@ -251,27 +297,37 @@ impl Cx<'_> {
     // ---------- PreInvocation ----------
 
     fn pre_invocation(&self) -> Answer {
-        let first = self.v["invocationNum"].as_u64().unwrap_or(0) == 0;
+        let n = self.v["invocationNum"].as_u64().unwrap_or(0);
         let mut messages: Vec<String> = Vec::new();
-        let mut word = None;
         if !self.sub() {
             self.point_pane();
-            if first && self.level != Level::Off {
+        }
+        if self.journaling() {
+            let continued = self.take_continuation();
+            if n == 0 && !continued {
                 self.new_turn();
                 let mut input = self.base("UserPromptSubmit");
                 input["prompt"] = json!(self.v["lastUserInput"].as_str().unwrap_or(""));
-                let context = (self.cores.si)(&input, &self.si_dir).and_then(|o| o["hookSpecificOutput"]["additionalContext"].as_str().map(str::to_string));
-                word = Some(if context.is_some() { "context" } else { "allow" });
-                messages.extend(context);
+                messages.extend((self.cores.si)(&input, &self.si_dir).and_then(|o| o["hookSpecificOutput"]["additionalContext"].as_str().map(str::to_string)));
             }
+            // Which model call the tool calls that follow belong to: calls of one answer are one message for the core.
+            let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+            let _ = std::fs::create_dir_all(&self.dir);
+            let _ = std::fs::write(self.call_file(), json!({ "id": format!("m{ms}-{n}") }).to_string());
         }
         messages.extend(self.take_notes());
         if messages.is_empty() {
-            return (None, word);
+            return (None, None);
         }
         // Exactly this shape: an unknown top-level key makes agy drop the whole answer (hooks.md, "PreInvocation").
         let steps: Vec<Value> = messages.iter().map(|m| json!({ "systemMessage": { "systemMessage": m } })).collect();
-        (Some(json!({ "injectSteps": steps }).to_string()), word)
+        (Some(json!({ "injectSteps": steps }).to_string()), None)
+    }
+
+    /// The model call the current tool calls belong to (written by the last `PreInvocation`).
+    fn model_call(&self) -> Option<String> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(self.call_file()).ok()?).ok()?;
+        v["id"].as_str().filter(|s| !s.is_empty() && s.len() <= 40).map(str::to_string)
     }
 
     /// A new user turn: the journal gets a prompt line (it resets the turn for the core) and old files are cleared.
@@ -324,31 +380,39 @@ impl Cx<'_> {
             input["cwd"] = json!(cwd);
         }
 
+        let id = call_id(self.v);
+        input["tool_use_id"] = json!(id);
+
         let mut deny: Option<String> = None;
         let mut word = None;
         if let Some(g) = (self.cores.guard)(&input, self.data) {
             let h = &g["hookSpecificOutput"];
             if h["permissionDecision"].as_str() == Some("deny") {
                 deny = Some(h["permissionDecisionReason"].as_str().unwrap_or("Blocked by an Orchestra guard rule.").to_string());
-                word = Some("deny");
+                word = Some(json!({ "decision": "deny", "by": "guard" }));
             } else if let Some(note) = h["additionalContext"].as_str().filter(|n| !n.trim().is_empty()) {
                 // agy's PreToolUse has no way to add context: the note goes with the next model call.
                 self.queue_note(note);
-                word = Some("context");
-            }
-        }
-        if deny.is_none() && self.level != Level::Off && !self.sub() {
-            if let Some(s) = (self.cores.si)(&input, &self.si_dir) {
-                let h = &s["hookSpecificOutput"];
-                if h["permissionDecision"].as_str() == Some("deny") {
-                    deny = Some(h["permissionDecisionReason"].as_str().unwrap_or(si_mode::MARKER).to_string());
-                    word = Some("deny");
-                }
+                word = Some(json!({ "decision": "context", "by": "guard" }));
             }
         }
         if self.journaling() {
-            let id = call_id(self.v);
-            self.append(&json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": mapped.tool, "input": slim(&mapped.tool, &mapped.input) }] } }));
+            // Written before the core is asked, as Claude Code writes the assistant message before its hooks run:
+            // the core finds the call it is asked about. Calls of one model answer share the message id.
+            let mut message = json!({ "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": mapped.tool, "input": slim(&mapped.tool, &mapped.input) }] });
+            if let Some(call) = self.model_call() {
+                message["id"] = json!(call);
+            }
+            self.append(&json!({ "type": "assistant", "message": message }));
+            // The mode has a say on launching work only (the plan must have been consulted); the core logs its answer.
+            if deny.is_none() && si_mode::is_work_launch(&mapped.tool, &mapped.input) {
+                if let Some(s) = (self.cores.si)(&input, &self.si_dir) {
+                    let h = &s["hookSpecificOutput"];
+                    if h["permissionDecision"].as_str() == Some("deny") {
+                        deny = Some(h["permissionDecisionReason"].as_str().unwrap_or(si_mode::MARKER).to_string());
+                    }
+                }
+            }
             if let Some(r) = &deny {
                 // The refused call never runs: its result is the refusal (the core tells its own denial by it).
                 self.append(&tool_result(&id, true, r));
@@ -406,17 +470,20 @@ impl Cx<'_> {
         // Verified live: asked to continue after an ERROR stop, agy re-enters the loop and fails again.
         let reason = self.v["terminationReason"].as_str().unwrap_or("");
         let normal = matches!(reason, "" | "NO_TOOL_CALL" | "TERMINAL_STEP_TYPE") && self.v["error"].as_str().is_none_or(|e| e.trim().is_empty());
+        let _ = std::fs::remove_file(self.held_file());
         if !normal {
-            return (None, Some("allow"));
+            // The core is not asked: this line is the only trace of the stop.
+            return (None, Some(json!({ "decision": "allow", "termination": clip(reason, 40) })));
         }
         let mut input = self.base("Stop");
         input["stop_hook_active"] = json!(self.v["continuationActive"].as_bool() == Some(true));
         let held = (self.cores.si)(&input, &self.si_dir).filter(|o| o["decision"].as_str() == Some("block")).and_then(|o| o["reason"].as_str().map(str::to_string));
-        let Some(reason) = held else { return (None, Some("allow")) };
+        let Some(reason) = held else { return (None, None) };
         // The core's "once per turn" memory: Claude Code writes this line itself, agy does not (and the live run
         // showed `continuationActive` false on the second Stop).
         self.append(&json!({ "type": "user", "isMeta": true, "message": { "role": "user", "content": format!("Stop hook feedback:\n{reason}") } }));
-        (Some(json!({ "decision": "continue", "reason": reason }).to_string()), Some("block"))
+        let _ = std::fs::write(self.held_file(), now_secs().to_string());
+        (Some(json!({ "decision": "continue", "reason": reason }).to_string()), None)
     }
 }
 
@@ -447,7 +514,7 @@ fn prune(dir: &Path) {
     let old = Duration::from_secs(JOURNAL_DAYS * 24 * 3600);
     for e in rd.flatten().take(5000) {
         let p = e.path();
-        let ours = p.extension().and_then(|x| x.to_str()).is_some_and(|x| matches!(x, "jsonl" | "notes" | "json"));
+        let ours = p.extension().and_then(|x| x.to_str()).is_some_and(|x| matches!(x, "jsonl" | "notes" | "json" | "held"));
         let stale = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > old);
         if ours && stale {
             let _ = std::fs::remove_file(&p);
@@ -675,10 +742,11 @@ pub fn pane_si(base: &Path, pane: &str) -> Option<si_mode::SiInfo> {
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|p| p["conversation"].as_str().filter(|c| valid_id(c)).map(str::to_string));
-    if let Some(text) = conv.and_then(|c| read_tail(&dir.join(format!("{c}.jsonl")), TAIL_BYTES)) {
+    if let Some(text) = conv.as_deref().and_then(|c| read_tail(&dir.join(format!("{c}.jsonl")), TAIL_BYTES)) {
         turn.feed_text(&text);
     }
-    si_mode::pane_info(base, pane, None, &turn)
+    // The conversation is the session: what the hook let go in another one is not this one's state.
+    si_mode::pane_info(base, pane, conv.as_deref(), &turn)
 }
 
 // ───────────────────────────── the plugin (opt-in, reversible) ─────────────────────────────

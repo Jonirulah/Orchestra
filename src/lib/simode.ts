@@ -55,14 +55,89 @@ interface SiPane { id: string; kind: string; ref?: string; si?: unknown; spec: {
 interface SiAccount { id: string; si?: unknown }
 export interface SiSettings { siDefault: SiLevel; siTrigger: SiTrigger; siGlobs: string[]; siMaxLines: number; siMaxFiles: number; siHooks: boolean }
 
-/** The command of a Claude pane launched by Orchestra (`& claude …`). The mode exists only there: Codex, opencode and
- *  Antigravity have no verified hook that can hold a turn, so the mode is shown as unavailable instead of faked. */
+// ---------- which agents can run the mode ----------
+
+/** Agents a pane can run (the ids of `Provider` in model.ts). */
+export type SiAgent = 'claude' | 'codex' | 'opencode' | 'antigravity';
+export const SI_AGENTS: readonly SiAgent[] = ['claude', 'codex', 'antigravity', 'opencode'];
+/** How Orchestra's hooks reach an agent. Field names and values are the ones of the agent descriptor. */
+export type SiHooks = 'claude' | 'codex' | 'agy-plugin' | 'none';
+export interface SiCapability {
+  hooks: SiHooks;
+  /** The mode is wired for this agent: hooks at launch and an adapter that speaks its hook format. */
+  siMode: boolean;
+  /** 'live' = seen working in a real run; 'docs-only' = built from the documentation alone. */
+  verified: 'live' | 'docs-only';
+}
+export type SiCaps = Readonly<Partial<Record<SiAgent, SiCapability>>>;
+
+/**
+ * LOCAL COPY of the capability flags; the shared agent descriptor replaces it when it lands. It says what THIS tree
+ * can do: Claude Code is wired and was checked in a live run. Codex and Antigravity do have hooks that can hold a turn,
+ * but their adapters and launch wiring are not here, so their `siMode` stays off rather than offering a mode that
+ * would do nothing; when it is turned on, their state shows "experimental (not verified live)" until `verified` is 'live'.
+ */
+export const SI_CAPS: SiCaps = {
+  claude: { hooks: 'claude', siMode: true, verified: 'live' },
+  codex: { hooks: 'codex', siMode: false, verified: 'docs-only' },
+  // agents-x (agy-x): wired through the opt-in plugin (hooks_agy.rs), only in the panes of an account that has it (siCapabilityOf).
+  antigravity: { hooks: 'agy-plugin', siMode: true, verified: 'docs-only' },
+  opencode: { hooks: 'none', siMode: false, verified: 'docs-only' },
+};
+
+/** The command of an agent pane launched by Orchestra (`& claude …`, `& codex`, `& opencode`, agy): the last argument. */
 const CLAUDE_CMD = /^&\s*claude(?= |$)/;
-export function siAvailable(p: Pick<SiPane, 'kind' | 'spec'>): boolean {
-  if (p.kind !== 'agent') return false;
-  if (agyHookedPane(p)) return true; // agents-x (agy-x): the same cores answer there through the plugin's hooks
+const AGENT_CMD: readonly [SiAgent, RegExp][] = [
+  ['claude', CLAUDE_CMD],
+  // The agent itself, not its sign-in or MCP sub-commands.
+  ['codex', /^&\s*codex(?! (?:login|logout|mcp)(?= |$))(?= |$)/],
+  ['opencode', /^&\s*opencode(?! (?:auth|mcp)(?= |$))(?= |$)/],
+];
+/** `agy` however it is launched (detected path, PATH, with the account's USERPROFILE around it), but not its sign-in. */
+const AGY_CMD = /(?:^|[\s'"\\\/({])agy(?:\.exe)?(?=['"\s)}]|$)/i;
+/** How the command of Antigravity's "Sign in" pane starts (`agyCommand` in model.ts): plain `agy` is agent and sign-in. */
+const AGY_LOGIN_MARK = '$__orchAgyLogin';
+
+/** Which agent a pane runs, or null (shells, SSH, sign-in panes). Read from the command it was launched with. */
+export function siAgentOf(p: Pick<SiPane, 'kind' | 'spec'>): SiAgent | null {
+  if (p.kind !== 'agent') return null;
   const args = p.spec.args ?? [];
-  return CLAUDE_CMD.test(args[args.length - 1] ?? '');
+  const cmd = args[args.length - 1] ?? '';
+  for (const [agent, re] of AGENT_CMD) if (re.test(cmd)) return agent;
+  return !cmd.startsWith(AGY_LOGIN_MARK) && AGY_CMD.test(cmd) ? 'antigravity' : null;
+}
+
+/** What the mode can do in this pane (null = no agent Orchestra knows, or one without the mode). */
+export function siCapabilityOf(p: Pick<SiPane, 'kind' | 'spec'>, caps: SiCaps = SI_CAPS): SiCapability | null {
+  const agent = siAgentOf(p);
+  const cap = agent ? caps[agent] : undefined;
+  // agents-x (agy-x): the plugin's hooks answer only in the panes of an account that has the plugin installed.
+  if (cap?.hooks === 'agy-plugin' && !agyHookedPane(p)) return null;
+  return cap && cap.siMode && cap.hooks !== 'none' ? cap : null;
+}
+
+/** Can the mode be turned on in this pane? Comes from the capability lookup, never from the agent's name. */
+export function siAvailable(p: Pick<SiPane, 'kind' | 'spec'>, caps: SiCaps = SI_CAPS): boolean {
+  return siCapabilityOf(p, caps) !== null;
+}
+
+/** The mode works in this pane but was not seen working in a live run (built from the agent's documentation): shown as experimental. */
+export function siExperimental(p: Pick<SiPane, 'kind' | 'spec'>, caps: SiCaps = SI_CAPS): boolean {
+  const cap = siCapabilityOf(p, caps);
+  return cap !== null && cap.verified !== 'live';
+}
+
+const AGENT_NAMES: Record<SiAgent, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', opencode: 'opencode' };
+const wired = (caps: SiCaps, a: SiAgent): boolean => !!caps[a]?.siMode && caps[a]?.hooks !== 'none';
+
+/** Product names of the agents the mode is wired for ("Claude Code"), for the "not available here" texts. */
+export function siAgentNames(caps: SiCaps = SI_CAPS): string {
+  return SI_AGENTS.filter((a) => wired(caps, a)).map((a) => AGENT_NAMES[a]).join(', ');
+}
+
+/** Of those, the ones built from the documentation alone ('' = none): named as experimental wherever the agents are listed. */
+export function siExperimentalNames(caps: SiCaps = SI_CAPS): string {
+  return SI_AGENTS.filter((a) => wired(caps, a) && caps[a]?.verified !== 'live').map((a) => AGENT_NAMES[a]).join(', ');
 }
 
 const accountOf = (p: SiPane, accounts: readonly SiAccount[]): SiAccount | undefined => {
@@ -123,9 +198,16 @@ export function withSiSettings(args: readonly string[], path: string): string[] 
 
 /** What the agent scan reports for a pane in the mode (si_mode.rs → SiInfo). */
 export interface SiInfo {
-  level: string; turn: number; session: number;
-  state: 'idle' | 'due' | 'blocked' | 'pending' | 'ok' | string;
+  level: string;
+  /** Consults that ANSWERED in this turn / in the session (a failed consult is not a consult). */
+  turn: number; session: number;
+  /** 'unvalidated' = the hook let the turn (or a launch) go on without the level being met, and no consult answered since. */
+  state: 'idle' | 'due' | 'blocked' | 'pending' | 'ok' | 'unvalidated' | string;
   reason?: string | null; reasonDetail?: string | null;
+  /** What the level still lacks while a consult is required: 'none' | 'failed' | 'stale' | 'families' | 'counts' | 'cold' | 'followup'. */
+  unmet?: string | null;
+  /** The panel answered with ONE model family because one is all Second Opinion had. */
+  oneFamily?: boolean;
 }
 
 export interface SiLineView {
@@ -135,10 +217,12 @@ export interface SiLineView {
   reason: string | null;
   /** "1 this turn · 4 in session" */
   counts: string;
-  /** "consult due", "objections pending", "consulted"… (null when there is nothing to say). */
+  /** "consult due", "objections pending", "consulted", "consulted (one family)", "unvalidated"… (null when there is nothing to say). */
   state: string | null;
   /** Visual tone of the state. */
   tone: 'idle' | 'warn' | 'ok';
+  /** "experimental (not verified live)": the mode runs here on hooks that were only built from the agent's documentation. */
+  note: string | null;
   /** "Google quota low (8 %)" */
   quota: string | null;
   /** The pane's session was launched without the hooks: the level applies after a restart. */
@@ -149,14 +233,19 @@ export interface SiLineView {
   title: string;
 }
 
-const REASONS = ['path', 'diff', 'failures', 'agents', 'long', 'edits'];
-const STATES = ['due', 'blocked', 'pending', 'ok'];
+const REASONS = ['path', 'subagent', 'diff', 'failures', 'agents', 'long', 'edits'];
+const STATES = ['due', 'blocked', 'pending', 'ok', 'unvalidated'];
+/** What the level still lacks (si_mode.rs → `Unmet::code`). */
+const UNMET = ['none', 'failed', 'stale', 'families', 'counts', 'cold', 'followup'];
+/** States in which "what is missing" explains the state ("pending" too: objections open and the level not met). */
+const LACKING = ['due', 'blocked', 'pending', 'unvalidated'];
 
 /**
  * The mode line of a pane. `info` = what the scan saw (absent: no session yet, or the scan has not run). `quota` =
- * fraction of Google quota left (null = unknown). `hooked` = the session was launched with the hooks.
+ * fraction of Google quota left (null = unknown). `hooked` = the session was launched with the hooks. `experimental` =
+ * the pane's agent runs the mode on hooks that were not verified in a live run.
  */
-export function siLine(level: SiLevel, info: SiInfo | undefined | null, opts: { quota?: number | null; hooked?: boolean; trigger?: SiTrigger } = {}): SiLineView | null {
+export function siLine(level: SiLevel, info: SiInfo | undefined | null, opts: { quota?: number | null; hooked?: boolean; trigger?: SiTrigger; experimental?: boolean } = {}): SiLineView | null {
   if (level === 'off') return null;
   const badge = tk('simode.badge', { level: tk(`simode.level.${level}`) });
   const restart = opts.hooked === false;
@@ -166,20 +255,31 @@ export function siLine(level: SiLevel, info: SiInfo | undefined | null, opts: { 
   const reason = !code ? null : always ? tk('simode.reason.always', { why }) : tk('simode.reason.risk', { why });
   const counts = tk('simode.counts', { turn: info?.turn ?? 0, session: info?.session ?? 0 });
   const st = info && STATES.includes(info.state) ? info.state : null;
-  const state = restart ? tk('simode.state.restart') : st ? tk(`simode.state.${st}`) : null;
-  const tone: SiLineView['tone'] = restart || st === 'due' || st === 'blocked' || st === 'pending' ? 'warn' : st === 'ok' ? 'ok' : 'idle';
+  // One family is all Second Opinion had: the level is met, and the state says with what.
+  const oneFamily = info?.oneFamily === true && (level === 'debate' || level === 'max');
+  const said = st ? tk(`simode.state.${st}`) : null;
+  const state = restart ? tk('simode.state.restart') : said && oneFamily && (st === 'ok' || st === 'pending') ? tk('simode.stateWith', { state: said, note: tk('simode.oneFamily') }) : said;
+  // "unvalidated" warns: the turn went on without the second opinion the level asks for.
+  const tone: SiLineView['tone'] = restart || st === 'due' || st === 'blocked' || st === 'pending' || st === 'unvalidated' ? 'warn' : st === 'ok' ? 'ok' : 'idle';
+  const note = opts.experimental ? tk('simode.experimental') : null;
   const q = opts.quota;
   const quota = typeof q === 'number' && q >= 0 && q < SI_QUOTA_LOW ? tk('simode.quotaLow', { pct: Math.round(q * 100) }) : null;
-  const text = [badge, reason, counts, state, quota].filter(Boolean).join(' · ');
+  const text = [badge, reason, counts, state, note, quota].filter(Boolean).join(' · ');
+  const unmet = st && LACKING.includes(st) && info?.unmet && UNMET.includes(info.unmet) ? info.unmet : null;
   const title = [
     tk(`simode.levelHint.${level}`),
+    tk('simode.rulesHint'),
     opts.trigger === 'always' ? tk('simode.triggerHint.always') : tk('simode.triggerHint.risk'),
     code && info?.reasonDetail ? tk('simode.reasonDetail', { why, detail: info.reasonDetail }) : null,
+    st === 'unvalidated' ? tk('simode.unvalidatedHint') : null,
+    unmet ? tk(`simode.unmet.${unmet}`) : null,
+    oneFamily ? tk('simode.oneFamilyHint') : null,
+    note ? tk('simode.experimentalHint') : null,
     restart ? tk('simode.restartHint') : null,
     quota ? tk('simode.quotaHint') : null,
     tk('simode.changeHint'),
   ].filter(Boolean).join('\n');
-  return { badge, reason, counts, state, tone, quota, restart, text, title };
+  return { badge, reason, counts, state, tone, note, quota, restart, text, title };
 }
 
 // ---------- menu ----------
@@ -193,6 +293,8 @@ export interface SiMenuCtx {
   /** What it would follow without an own choice. */
   inherited: SiLevel;
   available: boolean;
+  /** The pane's agent runs the mode on hooks that were not verified in a live run (see `siExperimental`). */
+  experimental?: boolean;
   set(level: SiLevel | undefined): void;
   openSettings(): void;
 }
@@ -200,15 +302,18 @@ export interface SiMenuCtx {
 /** Menu of the pane's mode button: the four levels, "follow the default" and the way to Settings. */
 export function siMenu(c: SiMenuCtx): MenuItem[] {
   if (!c.available) {
-    return [{ id: 'na', label: tk('simode.menu.unavailable'), disabled: true }, { id: 'settings', label: tk('simode.menu.settings'), run: c.openSettings }];
+    // Which agents it does work with comes from the capability lookup, as availability itself does.
+    return [{ id: 'na', label: tk('simode.menu.unavailable', { agents: siAgentNames() }), disabled: true }, { id: 'settings', label: tk('simode.menu.settings'), run: c.openSettings }];
   }
-  const items: MenuItem[] = SI_LEVELS.map((l) => ({
+  const items: MenuItem[] = [];
+  if (c.experimental) items.push({ id: 'experimental', label: tk('simode.menu.experimental'), disabled: true }, { id: 's0', label: '', separator: true });
+  items.push(...SI_LEVELS.map((l): MenuItem => ({
     id: `level:${l}`,
     label: tk(`simode.menu.${l}`),
     hint: tk(`simode.menuHint.${l}`),
     checked: c.own === l,
     run: () => c.set(l),
-  }));
+  })));
   items.push(
     { id: 's1', label: '', separator: true },
     { id: 'inherit', label: tk('simode.menu.inherit', { level: tk(`simode.level.${c.inherited}`) }), checked: c.own === undefined, run: () => c.set(undefined) },

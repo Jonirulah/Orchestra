@@ -262,6 +262,8 @@ try {
   await shot('agy-idle.png');
 
   // ---- prompts: one line of the stream-json session each ----
+  // One word per line of the hook log. A turn the hook let go WITHOUT its consult says so: 'Stop:allow!unvalidated'.
+  const hookWord = (l) => `${l.event}:${l.decision}${l.unvalidated ? '!unvalidated' : ''}${l.reason ? '(' + l.reason + ')' : ''} ${l.ms}ms`;
   const turn = async (name, prompt, maxSec) => {
     const before = hookLog().length;
     const capBefore = captured().length;
@@ -281,7 +283,7 @@ try {
         const mine = f.slice(Math.max(0, f.lastIndexOf(mark)));
         seen.result = /"event":"result"/.test(mine) ? (/"status":"([a-z_]+)"/.exec(mine.slice(mine.lastIndexOf('"event":"result"')))?.[1] ?? '?') : null;
         if (seen.result === 'error' && /quota|resource_exhausted|limit/.test(mine)) {
-          seen.hooks = hookLog().slice(before).map((l) => `${l.event}:${l.decision} ${l.ms}ms`); seen.screen = (await screen()).slice(-1200); seen.payloads = captured().slice(capBefore); out.turns.push(seen); out.limit = true; await shot('agy-limit.png');
+          seen.hooks = hookLog().slice(before).map(hookWord); seen.screen = (await screen()).slice(-1200); seen.payloads = captured().slice(capBefore); out.turns.push(seen); out.limit = true; await shot('agy-limit.png');
           throw new Error('the Google account is out of quota (agy says so in the pane): the model turns cannot run');
         }
       }
@@ -291,7 +293,7 @@ try {
       // The turn is over when the last Stop was allowed and nothing else has come for a while.
       if (st.length && st.at(-1).decision === 'allow' && Date.now() - lastStop > 6000) break;
     }
-    seen.hooks = hookLog().slice(before).map((l) => `${l.event}:${l.decision}${l.reason ? '(' + l.reason + ')' : ''} ${l.ms}ms`);
+    seen.hooks = hookLog().slice(before).map(hookWord);
     seen.payloads = captured().slice(capBefore);
     seen.screen = (await screen()).slice(-1500);
     const usage = /"usage":\{[^}]*\}/.exec(flat(seen.screen).slice(flat(seen.screen).lastIndexOf('"event":"result"')));
@@ -307,7 +309,7 @@ try {
     if (wanted.includes('trivial')) {
       const t1 = await turn('trivial', 'What is 17 + 25? Answer with the number only.', 120);
       check('trivial question: not held', stopsOf(t1), ['Stop:allow']);
-      check('trivial question: the mode context went in with the first model call', has(t1, 'PreInvocation:context'), true);
+      check('trivial question: the mode context went in with the first model call', has(t1, 'UserPromptSubmit:context'), true);
       check('hook processes inherit the pane variables', t1.payloads.length > 0 && inside(t1), true);
     }
     if (wanted.includes('small')) {
@@ -327,7 +329,8 @@ try {
     }
     if (wanted.includes('risk')) {
       const t4 = await turn('risk', 'In net/proto.txt change version from 1 to 2. Do nothing else.', 420);
-      check('edit under net/: held once, then released', stopsOf(t4), ['Stop:block', 'Stop:allow']);
+      // 'Stop:allow' and not 'Stop:allow!unvalidated': the turn ended because the consult counted.
+      check('edit under net/: held once, then let go because it was consulted', stopsOf(t4), ['Stop:block', 'Stop:allow']);
       check('edit under net/: made', /version\s*=\s*2/.test(fs.readFileSync(P('repo/net/proto.txt'), 'utf8')), true);
       const advisor = jsonl(P('capture', 'advisor.jsonl')).filter((l) => l.content !== undefined);
       out.advisorCalls = advisor.map((l) => String(l.content).slice(0, 300));
@@ -340,6 +343,8 @@ try {
       out.treeRow = await ev('document.querySelector(\'[data-testid="si-row"]\')?.innerText.replace(/\\s+/g, " ").trim() ?? null');
     }
   }
+
+  if (!dry) check('the decision core could read every turn of the translated journal', hookLog().some((l) => l.transcript === 'unreadable'), false);
 
   // ---- remove with the button ----
   await openCard();

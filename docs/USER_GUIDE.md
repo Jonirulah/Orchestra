@@ -455,8 +455,10 @@ Orchestra's data folder (**Open data folder**).
 
 ### Super Intelligence mode
 
-The mode makes the consult happen when a turn calls for it, instead of leaving it to the agent's memory. It is per terminal and
-works in **Claude Code** terminals only (other agents show it as unavailable).
+The mode makes the consult happen when a turn calls for it, instead of leaving it to the agent's memory. It is per terminal.
+The Settings card lists the agents it works with: a terminal whose agent has no hook that can hold a turn shows the mode as
+unavailable, and one whose hooks were built from the agent's documentation and not yet seen working says *experimental (not
+verified live)*.
 
 - **Turn it on**: the **SI** button in the terminal's header → *Consult*, *Debate* or *Max* (*Off* to stop; *Follow the default*
   to go back to the account's or the global level). **Settings → Addons → Second Opinion → Super Intelligence mode** has the
@@ -468,21 +470,33 @@ works in **Claude Code** terminals only (other agents show it as unavailable).
   to your account's settings).
 - **When a consult is required**: *Only on risk* (default) or *Every turn that changes files*. Risk signals: a touched
   path matches the **sensitive paths** list (one glob per line, `*` and `**`), the turn changed at least **Large diff from (lines)**
-  or **(files)**, the same test or build command failed twice in a row, the agent launches agents or a workflow, or
-  the turn is long work (25 or more commands and edits).
+  or **(files)**, the same test or build command failed twice in a row, the agent launches agents or a workflow, a subagent
+  comes back with a receipt that says `UNVALIDATED risky-edits`, or the turn is long work (25 or more commands and edits).
 - **What happens**: when such a turn ends without the consult its level asks for, the agent is sent back once with the reason and
   what the level expects; launching agents is refused once until the plan has been consulted. The second time it always passes.
-  With *Max* the consult must include a panel, one advisor asked cold and a follow-up answering the objections. Cold means
-  `context: "blind"` or `"fresh"`, asked for by the agent or picked by Second Opinion itself (its default at effort `max`): the
-  hook reads the `[context_used=…]` tag on the first line of the answer.
+- **What counts as a consult**: one that an advisor **answered** (a call that ends in an error, or a panel where nobody
+  answered, does not count) **after the last code change** of the turn. Code changes are edits of files that are not notes
+  (`.md`, `.txt` and the like do not count), shell commands that write a file (`>`, `tee`, `sed -i`, `Set-Content`…; a program
+  that writes files by itself is not seen) and a subagent that comes back having changed code. A later change makes the earlier
+  consults stale: at *Consult* and *Debate* a follow-up on the same thread covers it, *Max* needs its blind advisor and its
+  follow-up again. *Debate* needs a panel in which **two model families** answered (leave `models` out and Second Opinion
+  picks them); with a single family available the level can still be met and the indicator says *one family*. *Max* is that,
+  plus one advisor asked **blind** and a follow-up answering the objections. Blind means `context: "blind"`, asked for by the
+  agent or picked by Second Opinion itself (its default at effort `max`); `fresh`, or leaving the session out, is not blind.
+  The hook reads this on the first line of each answer: the `[context_used=…]` tag and the counters after it (`families=`,
+  `answered=`, `failed=`). Answers of an older Second Opinion, without counters, still count for *Consult* when they are not
+  errors, but cannot show two families, so they do not meet *Debate* or *Max*.
 - **The indicator**: the status line of the terminal gets a second line, for example
   `SI · consult · risk: sensitive path · 0 this turn · 2 in session · consult due`. States: *consult due* (the turn fired and no
-  consult yet), *consult requested* (the hook held the end of the turn once), *consulted*, *objections pending* (the advisor asked for
-  something and no follow-up answered it). Hover it for the detail (which path, how many lines); click it to change the level.
-  The same line is in the agent tree. *Google quota low* appears when the Antigravity accounts of Second Opinion are under 15 %.
+  consult counts yet), *consult requested* (the hook held the end of the turn once), *consulted*, *consulted (one family)*,
+  *objections pending* (the advisor asked for something and no follow-up answered it) and **unvalidated**: the hook had already
+  asked once and the turn (or a launch of agents) went on without the consult. It stays until the next consult answers. Hover the line for the detail (which path, how many lines, what is missing); click it to change the
+  level. The same line is in the agent tree. *Google quota low* appears when the Antigravity accounts of Second Opinion are under 15 %.
 - **Your statusline**: the level is in the environment variable `ORCHESTRA_SI_LEVEL` (`consult`, `debate`, `max`; empty when off).
 - **Cost**: each fired turn spends advisor calls from the same subscriptions Second Opinion uses: one answer at *Consult*, two per
-  panel model at *Debate*, six or more at *Max*. The decisions of the hooks are logged in `si/hook.log` in Orchestra's data folder.
+  panel model at *Debate*, six or more at *Max*. The decisions of the hooks are logged in `si/hook.log` in Orchestra's data
+  folder, one JSON line each; a turn or a launch that was let through without the consult carries `"unvalidated":true` with the
+  reason and what was missing.
 
 <!-- agents-x (agy-x): Antigravity section -->
 ### Antigravity terminals (opt-in plugin)
@@ -522,7 +536,8 @@ that you install per account. Orchestra never installs it by itself.
   Antigravity session with the installed CLI) or **experimental (not verified live)** (built from agy's documentation and
   covered by tests, but not yet seen in a real session).
 - If anything goes wrong (Orchestra is closed or was moved, a file cannot be read), the agent simply continues. The decisions are
-  in the same `si/hook.log`, marked `"agent":"agy"`.
+  in the same `si/hook.log`: the mode's lines look as they do for Claude Code, and what the adapter decided without the mode (a
+  rule's refusal or note, a turn that ended in an error) is marked `"agent":"agy"`.
 
 ## Consumption
 

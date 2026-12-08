@@ -38,7 +38,7 @@ import { isClaudePane, mdPalette } from './mdcolor.ts';
 import type { MdPalette } from './mdcolor.ts';
 import { cleanEnvRows, setCodeMode, spawnEnv } from './agentenv.ts';
 import { isClaudeLaunch, launchArgs, setSubagents, type SubagentEnv } from './claudelaunch.ts';
-import { PANE_ENV, cleanLevel, levelOf, siAvailable, siConfig, siLine, siMenu, withSiSettings, type SiLevel, type SiLineView, type SiSource } from './simode.ts';
+import { PANE_ENV, cleanLevel, levelOf, siAvailable, siConfig, siExperimental, siLine, siMenu, withSiSettings, type SiLevel, type SiLineView, type SiSource } from './simode.ts';
 import type { MenuItem } from './ctxmenu.ts';
 // agents-x (agy-x): Orchestra's hooks for Antigravity (opt-in plugin per account)
 import { agyAccountOf, agyHookedPane, agyHooksSource, agyInstalled, agyMenu, agyPaneEnv, type AgyHooksInfo, type AgyHooksStatus } from './agyhooks.ts';
@@ -503,6 +503,7 @@ class AppState {
     return siLine(this.siLevelOf(pane).level, this.agentOf(pane.id)?.si, {
       quota: this.siQuota, trigger: this.settings.siTrigger,
       hooked: !!pane.siHooked || this.live[pane.id]?.state !== 'running',
+      experimental: siExperimental(pane), // si-a: from the capability lookup ("experimental (not verified live)")
     });
   }
 
@@ -516,6 +517,7 @@ class AppState {
       level, source, own,
       inherited: levelOf({ ...pane, si: undefined }, this.accounts, this.settings.siDefault).level,
       available: siAvailable(pane),
+      experimental: siExperimental(pane), // si-a: from the capability lookup
       set: (l) => this.setPaneSi(pane.id, l),
       openSettings: () => { this.settingsTab = 'addons'; this.settingsOpen = true; },
     });
