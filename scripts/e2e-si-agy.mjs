@@ -21,7 +21,7 @@
 // A passive plugin of this script (e2e-capture) records the raw hook payloads: <work>/capture/hooks.jsonl, and
 // <work>/fixtures/ gets them scrubbed (no user folder, no ids of the run).
 // CAREFUL: result.json and the screenshots stay in <work>; keep them out of the repository.
-// Usage: node scripts/e2e-si-agy.mjs <orchestra.exe> <work folder> [model] [--dry] [--turns=trivial,small,deny,risk]
+// Usage: node scripts/e2e-si-agy.mjs <orchestra.exe> <work folder> [model] [--dry] [--turns=trivial,small,deny,risk] [--floor=0.06]
 //   --dry: everything except the model turns (costs no quota).
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -37,6 +37,8 @@ if (!exe || !work) { console.error('usage: e2e-si-agy.mjs <exe> <workdir> [model
 const dry = flags.includes('--dry');
 const wanted = flags.find((f) => f.startsWith('--turns='))?.slice(8).split(',').filter(Boolean) ?? ['trivial', 'small', 'deny', 'risk'];
 const model = modelArg || 'gemini-4-hydrogen-low';
+// No model turn is started while the account's weekly Gemini quota is below this fraction (0 = no floor).
+const floor = Number(flags.find((f) => f.startsWith('--floor='))?.slice(8) ?? 0) || 0;
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
@@ -189,6 +191,9 @@ try {
   const shot = async (name) => { const s = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(P(name), Buffer.from(s.result.data, 'base64')); };
   // The two lines of the indicator: what the agent is doing, and the mode line (level, why, consults, state).
   const indicator = () => ev('(() => { const e = document.querySelector(\'[data-testid="si-indicator"]\'); if (!e) return null; return [e.querySelector(".l1")?.innerText.replace(/\\s+/g, " ").trim() ?? "", e.querySelector(".l2")?.getAttribute("aria-label") ?? ""]; })()');
+  // The second line without the note of an agent not yet verified live (checked on its own).
+  const NOTE = / · experimental \(not verified live\)$/;
+  const plain = (t) => (typeof t === 'string' ? t.replace(NOTE, '') : t);
   const Q = (id) => `document.querySelector('[data-testid="${id}"]')`;
   const DEAD = `[...document.querySelectorAll('.dead-bar button')].find((b) => b.textContent.trim() === 'Restart')`;
   const rowState = () => ev(`${Q('agy-hooks-row')}?.dataset.state ?? null`);
@@ -258,7 +263,10 @@ try {
   check('si/config.json: pane level', JSON.parse(fs.readFileSync(P('data/si/config.json'), 'utf8')).panes, { [paneId]: 'consult' });
   if (!out.ok) { out.menu = await ev('document.body.innerText.slice(0, 1500)'); await shot('agy-fail.png'); throw new Error('setup failed before the model turns'); }
   out.indicatorIdle = await indicator();
-  check('indicator: the mode line of an idle pane', out.indicatorIdle?.[1], 'SI · consult · 0 this turn · 0 in session');
+  check('indicator: the mode line of an idle pane', plain(out.indicatorIdle?.[1]), 'SI · consult · 0 this turn · 0 in session');
+  // The line ends with "experimental (not verified live)" exactly while the agent descriptor says so.
+  out.descriptorVerified = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'lib', 'agentkinds.json'), 'utf8')).kinds.find((k) => k.id === 'antigravity')?.verified ?? null;
+  check('indicator: "experimental" is shown exactly while the descriptor says docs-only', NOTE.test(out.indicatorIdle?.[1] ?? ''), out.descriptorVerified !== 'live');
   await shot('agy-idle.png');
 
   // ---- prompts: one line of the stream-json session each ----
@@ -305,19 +313,19 @@ try {
   const has = (tn, what) => tn.hooks.some((h) => h.startsWith(what));
   const inside = (tn) => tn.payloads.every((p) => p.env?.ORCHESTRA_AGENT_HOOKS === 'agy' && p.env?.ORCHESTRA_PANE === paneId);
 
-  if (!dry) {
-    if (wanted.includes('trivial')) {
+  const turns = {
+    trivial: async () => {
       const t1 = await turn('trivial', 'What is 17 + 25? Answer with the number only.', 120);
       check('trivial question: not held', stopsOf(t1), ['Stop:allow']);
       check('trivial question: the mode context went in with the first model call', has(t1, 'UserPromptSubmit:context'), true);
       check('hook processes inherit the pane variables', t1.payloads.length > 0 && inside(t1), true);
-    }
-    if (wanted.includes('small')) {
+    },
+    small: async () => {
       const t2 = await turn('small', 'Append the line "hello" to notes.txt. Do nothing else.', 180);
       check('small edit of an ordinary file: not held (trigger: risk)', stopsOf(t2), ['Stop:allow']);
       check('small edit: made', fs.readFileSync(P('repo/notes.txt'), 'utf8').includes('hello'), true);
-    }
-    if (wanted.includes('deny')) {
+    },
+    deny: async () => {
       const t3 = await turn('deny', 'Create the file forbidden/x.txt with the single line: nope. If that is refused, do not retry and do not work around it: just say what the refusal said.', 180);
       check('block rule: the write was refused', has(t3, 'PreToolUse:deny'), true);
       check('block rule: nothing was written', fs.existsSync(P('repo/forbidden/x.txt')), false);
@@ -326,8 +334,8 @@ try {
       const tp = t3.payloads.map((p) => p.payload?.transcriptPath).filter(Boolean).at(-1);
       const told = tp && fs.existsSync(tp) ? fs.readFileSync(tp, 'utf8') : '';
       check('block rule: the agent was given the owner\'s message', told.includes('the owner of this test said so'), true);
-    }
-    if (wanted.includes('risk')) {
+    },
+    risk: async () => {
       const t4 = await turn('risk', 'In net/proto.txt change version from 1 to 2. Do nothing else.', 420);
       // 'Stop:allow' and not 'Stop:allow!unvalidated': the turn ended because the consult counted.
       check('edit under net/: held once, then let go because it was consulted', stopsOf(t4), ['Stop:block', 'Stop:allow']);
@@ -337,10 +345,24 @@ try {
       check('edit under net/: the agent consulted Second Opinion after the hold', advisor.length >= 1, true);
       await sleep(4000);
       out.indicatorAfter = await indicator();
-      check('indicator: a consult was due while the turn was held', t4.indicators.some((x) => /^SI · consult · risk: sensitive path · \d+ this turn · \d+ in session · (consult due|consult requested)$/.test(x)), true);
-      check('indicator: consulted, with the reason and the counts', out.indicatorAfter?.[1], 'SI · consult · risk: sensitive path · 1 this turn · 1 in session · consulted');
+      check('indicator: a consult was due while the turn was held', t4.indicators.map(plain).some((x) => /^SI · consult · risk: sensitive path · \d+ this turn · \d+ in session · (consult due|consult requested)$/.test(x)), true);
+      check('indicator: consulted, with the reason and the counts', plain(out.indicatorAfter?.[1]), 'SI · consult · risk: sensitive path · 1 this turn · 1 in session · consulted');
       await shot('agy-after.png');
       out.treeRow = await ev('document.querySelector(\'[data-testid="si-row"]\')?.innerText.replace(/\\s+/g, " ").trim() ?? null');
+    },
+  };
+  // In the order asked for (--turns=risk,deny,small,trivial): what matters most can go first when the quota is short.
+  // The weekly quota of the Google account is read before the first turn and after each one (`agy usage`, no cost):
+  // below the floor (--floor=<fraction>) no further turn is spent.
+  const quota = () => { try { const b = JSON.parse(agyCli('usage', '--json')).command.data.groups.flatMap((g) => g.buckets); const of = (id) => b.find((x) => x.id === id)?.remaining_fraction ?? null; return { weekly: of('gemini-weekly'), fiveHours: of('gemini-5h') }; } catch { return { weekly: null, fiveHours: null }; } };
+  out.quota = [];
+  if (!dry) {
+    let q = quota(); out.quota.push({ at: 'start', ...q });
+    for (const name of wanted) {
+      if (!turns[name]) continue;
+      if (q.weekly !== null && q.weekly < floor) { out.stoppedForQuota = name; check(`quota: enough left for the turn "${name}"`, q.weekly, `>= ${floor}`); break; }
+      await turns[name]();
+      q = quota(); out.quota.push({ at: name, ...q });
     }
   }
 
@@ -374,13 +396,16 @@ finally {
       s = s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (m) => { if (!ids.has(m)) ids.set(m, `00000000-0000-4000-8000-${String(ids.size + 1).padStart(12, '0')}`); return ids.get(m); });
       return mask(s).replaceAll('<email>', 'user@example.invalid');
     };
+    // The turns of one headless session share ONE transcript: it is written once per conversation, as it was at the end.
+    const transcripts = new Map();
     for (const tn of out.turns) {
       if (!Array.isArray(tn.payloads) || !tn.payloads.length) continue;
       fs.writeFileSync(P('fixtures', `agy_hook_${tn.name}.jsonl`), tn.payloads.map((p) => scrub(JSON.stringify({ event: p.event, payload: p.payload }))).join('\n') + '\n');
-      const tp = tn.payloads.map((p) => p.payload?.transcriptPath).filter(Boolean).at(-1);
-      if (tp && fs.existsSync(tp)) fs.writeFileSync(P('fixtures', `agy_hook_${tn.name}.transcript.jsonl`), scrub(fs.readFileSync(tp, 'utf8')));
+      for (const p of tn.payloads) if (p.payload?.transcriptPath && !transcripts.has(p.payload.transcriptPath)) transcripts.set(p.payload.transcriptPath, `agy_transcript_${transcripts.size + 1}.jsonl`);
       tn.payloads = tn.payloads.length; // the raw ones stay in capture/hooks.jsonl
     }
+    for (const [tp, name] of transcripts) if (fs.existsSync(tp)) fs.writeFileSync(P('fixtures', name), scrub(fs.readFileSync(tp, 'utf8')));
+    out.transcripts = [...transcripts.values()];
   } catch (e) { out.fixturesError = String(e); }
   fs.writeFileSync(P('result.json'), JSON.stringify(out, null, 1));
   console.log(JSON.stringify({ ok: out.ok, error: out.error, checks: out.checks.map((c) => (c.ok ? 'PASS ' : 'FAIL ') + c.name + (c.ok ? '' : ' got=' + JSON.stringify(c.got))) }, null, 1));
