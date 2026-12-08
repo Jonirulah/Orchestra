@@ -141,7 +141,7 @@ test('agy through the bundle: the live file grows during the call, has start/ste
     assert.deepEqual(ev.filter((e) => e.type === 'step').map((e) => `${e.kind}:${e.text ?? e.tokens ?? e.account}`), ['account:default', 'thinking:83', 'tool:read note.txt']);
     assert.match(ev.filter((e) => e.type === 'answer' && !e.final).map((e) => e.text).join(''), /is PELICAN\.\n$/);
     const fin = ev.find((e) => e.type === 'answer' && e.final);
-    assert.ok(r.content[0].text.endsWith('\n\n' + fin.text), 'the final answer in the file is the one the caller got');
+    assert.ok(r.content[0].text.replace(/\n\n\[thread [^\]]+\]$/, '').endsWith('\n\n' + fin.text), 'the final answer in the file is the one the caller got (before the thread footer)');
     assert.match(fin.text, /^answer from default with gemini-4-neon-xhigh/);
     const end = ev.at(-1);
     assert.equal(end.type, 'end');

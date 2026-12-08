@@ -1,0 +1,367 @@
+// Threads of the Second Opinion addon (addons/second-opinion/threads.mjs + server.mjs): the pure parts imported directly,
+// and the whole path through the bundle with the doubles (no quota): follow_up on agy (same conversation, same account),
+// HTTP history growth, claude history re-send, cross, rounds, the in-flight guard, cancelling and the folder guards.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { server } from './second-opinion-client.mjs';
+import { threadsDir, newThreadId, readThread, saveThread, cleanThreads, listThreads, createThread, recordTurns, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, THREAD_ID_RE } from '../addons/second-opinion/threads.mjs';
+
+const ROOT = path.join(fileURLToPath(new URL('.', import.meta.url)), '..');
+const FIX = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion');
+const FAKE = path.join(FIX, 'fake-agy.mjs');
+const FAKE_CLAUDE = path.join(FIX, 'fake-claude.mjs');
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const template = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'addons', 'second-opinion', 'models.default.json'), 'utf8'));
+function dataDir(config) {
+  const d = tmp('so-data-');
+  if (config) fs.writeFileSync(path.join(d, 'models.json'), JSON.stringify(config));
+  return d;
+}
+const readLog = (f) => fs.readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+const scrub = (t) => String(t).replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
+const threadId = (text) => (text.match(/thread ([a-z0-9-]+)/) || [])[1];
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+// ---------- pure parts ----------
+
+test('thread store: create, read back, atomic write (no temporary file left), list, ids that are never paths', () => {
+  const dir = threadsDir(tmp('so-th-'));
+  const id = createThread(dir, { prefix: 'Neon 4/../x', key: 'pid-1', topic: '  a   b ', folder: null, results: [{ name: 'neon', provider: 'agy', ok: true, state: { conv: 'c1' }, text: 'A1', account: 'default' }] });
+  assert.match(id, /^neon-4-x-[0-9a-f]{6}$/);
+  assert.ok(THREAD_ID_RE.test(id));
+  const h = readThread(dir, id);
+  assert.equal(h.topic, 'a b');
+  assert.deepEqual(h.members.neon, { provider: 'agy', state: { conv: 'c1' }, turns: 1, last: 'A1', folder: null, account: 'default' });
+  assert.deepEqual(fs.readdirSync(dir), [id + '.json'], 'only the thread file: the temporary one was renamed');
+  saveThread(dir, { ...h, topic: 'changed' });
+  assert.equal(readThread(dir, id).topic, 'changed');
+  assert.deepEqual(listThreads(dir).map((x) => x.id), [id]);
+  for (const bad of ['../x', '..', 'a/b', 'ab', 'A-B-C', 'x'.repeat(50), '', null, '..\\..\\keys.local']) assert.throws(() => readThread(dir, bad), /not a valid thread id/, String(bad));
+  assert.throws(() => readThread(dir, 'neon-000000'), /no thread "neon-000000"/);
+  assert.equal(newThreadId('').startsWith('t-'), true);
+  // Every model failed (or none can be continued): no thread.
+  assert.equal(createThread(dir, { prefix: 'panel', results: [{ name: 'a', ok: false }, { name: 'b', ok: true, state: null, text: 'x' }] }), null);
+});
+
+test('thread store: expiry after 14 days (and stale temporary files after a day)', () => {
+  const dir = threadsDir(tmp('so-th-'));
+  const old = createThread(dir, { prefix: 'old', results: [{ name: 'neon', ok: true, state: { conv: 'c' }, text: 'x' }] });
+  const fresh = createThread(dir, { prefix: 'new', results: [{ name: 'neon', ok: true, state: { conv: 'c' }, text: 'x' }] });
+  fs.writeFileSync(path.join(dir, 'x.json.1.ab.tmp'), '{');
+  const t = (Date.now() - 15 * 864e5) / 1000;
+  fs.utimesSync(path.join(dir, old + '.json'), t, t);
+  fs.utimesSync(path.join(dir, 'x.json.1.ab.tmp'), t, t);
+  assert.equal(cleanThreads(dir), 2);
+  assert.deepEqual(fs.readdirSync(dir), [fresh + '.json']);
+});
+
+test('follow-up message: cross gives each model the others\' scrubbed answers with their turn; nothing to cross on one model', () => {
+  const h = { id: 'panel-abcdef', members: { argon: { turns: 2, last: 'Argon says: write to bob@example.com' }, neon: { turns: 1, last: 'Neon says no' } } };
+  const m = followUpMessage({ question: 'Are you sure? ask me at me@corp.io', cross: true }, h, 'neon', { scrub, files: '\n<file path="a">x</file>\n' });
+  assert.match(m, /<follow_up turn="2">/);
+  assert.match(m, /<advisor name="argon" turn="2">\nArgon says: write to \[email\]\n<\/advisor>/);
+  assert.ok(!m.includes('Neon says no'), 'not its own answer');
+  assert.match(m, /<files>/);
+  assert.match(m, /Are you sure\? ask me at \[email\]/);
+  assert.ok(!m.includes('me@corp.io'));
+  const solo = followUpMessage({ question: 'q', cross: true }, { members: { neon: { turns: 3, last: 'x' } } }, 'neon', { scrub });
+  assert.ok(!solo.includes('<other_advisors>'));
+  assert.match(solo, /turn="4"/);
+  const nf = followUpMessage({ question: 'q' }, h, 'neon', { newFolder: 'READ C:/p' });
+  assert.match(nf, /<new_folder>\nFrom now on you can read another folder:\nREAD C:\/p/);
+  assert.match(followUpMessage({ question: 'q' }, h, 'neon', { noFolder: true }), /can no longer read the project folder/);
+  assert.equal(historyText([]), '');
+  assert.match(historyText([{ q: 'q1 x@y.zz', a: 'a1' }], scrub), /<turn n="1">\n<agent_question>\nq1 \[email\]\n<\/agent_question>\n<your_answer>\na1/);
+});
+
+test('members: deduplicated, unknown ones reported; in-flight guard per (thread, model); turns recorded only for answers', () => {
+  const h = { members: { argon: {}, neon: {} } };
+  assert.deepEqual(pickMembers(h, ['neon', 'neon']), { list: ['neon'], missing: [] });
+  assert.deepEqual(pickMembers(h, null).list, ['argon', 'neon']);
+  assert.deepEqual(pickMembers(h, ['grok']).missing, ['grok']);
+  const g = inFlightGuard();
+  assert.deepEqual(g.claim('t1', ['neon']), []);
+  assert.deepEqual(g.claim('t1', ['argon', 'neon']), ['neon'], 'busy: nothing else claimed');
+  assert.deepEqual(g.claim('t2', ['neon']), [], 'another thread is free');
+  g.release('t1', ['neon']);
+  assert.deepEqual(g.claim('t1', ['argon', 'neon']), []);
+  const dir = threadsDir(tmp('so-th-'));
+  const id = createThread(dir, { prefix: 'p', results: [{ name: 'argon', ok: true, state: { conv: 'a' }, text: 'A' }, { name: 'neon', ok: true, state: { conv: 'n' }, text: 'N' }] });
+  const before = fs.readFileSync(path.join(dir, id + '.json'), 'utf8');
+  assert.equal(recordTurns(dir, id, []), null);
+  assert.equal(fs.readFileSync(path.join(dir, id + '.json'), 'utf8'), before, 'cancelled / all failed: untouched');
+  recordTurns(dir, id, [{ name: 'neon', text: 'N2', state: { conv: 'n' }, folder: null }]);
+  const h2 = readThread(dir, id);
+  assert.equal(h2.members.neon.turns, 2);
+  assert.equal(h2.members.neon.last, 'N2');
+  assert.equal(h2.members.argon.turns, 1);
+  assert.deepEqual(textOnlyMessages([{ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'image_url', image_url: { url: 'data:x' } }] }]), [{ role: 'user', content: 'hi\n[an image was attached here]' }]);
+});
+
+// ---------- through the bundle ----------
+
+// Fake OpenAI-compatible server: records each body and answers with the model and how many messages it got.
+function fakeOpenAI() {
+  const bodies = [];
+  const srv = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (d) => (b += d));
+    req.on('end', () => {
+      const j = JSON.parse(b);
+      bodies.push(j);
+      res.setHeader('content-type', 'application/json');
+      const chars = j.messages.reduce((t, m) => t + JSON.stringify(m.content).length, 0);
+      res.end(JSON.stringify({ choices: [{ message: { content: `${j.model} saw ${j.messages.length} messages` } }], usage: { prompt_tokens: chars, completion_tokens: 3 } }));
+    });
+  });
+  return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok({ srv, bodies, base: `http://127.0.0.1:${srv.address().port}/v1` })));
+}
+function httpPanelCfg(base) {
+  const c = template();
+  c.providers.local.base = base;
+  c.models.qwen.enabled = true;
+  c.models.qwen2 = { ...c.models.qwen, id: 'qwen-b', label: 'Qwen B' };
+  c.panel_default = ['qwen', 'qwen2'];
+  return c;
+}
+
+test('HTTP follow_up: the whole history is sent again and grows each turn; the threads tool lists it', async () => {
+  const o = await fakeOpenAI();
+  const d = dataDir(httpPanelCfg(o.base));
+  const s = server({ SECOND_OPINION_DATA_DIR: d });
+  try {
+    await s.start();
+    const r1 = await s.call('ask', { model: 'qwen', question: 'Codeword is HERON. Ok?', include_session: false, folder: 'no' });
+    const id = threadId(r1.content[0].text);
+    assert.match(id, /^qwen-[0-9a-f]{6}$/, r1.content[0].text);
+    assert.match(r1.content[0].text, /pass follow_up: "qwen-/);
+    const r2 = await s.call('ask', { follow_up: id, question: 'Repeat the codeword.' });
+    assert.ok(!r2.isError, r2.content[0].text);
+    assert.match(r2.content[0].text, /qwen4 saw 4 messages/);
+    assert.match(r2.content[0].text, /turn 2/);
+    const r3 = await s.call('ask', { follow_up: id, question: 'Again.' });
+    assert.match(r3.content[0].text, /saw 6 messages · |saw 6 messages/);
+    assert.deepEqual(o.bodies.map((b) => b.messages.length), [2, 4, 6]);
+    const last = o.bodies[2].messages;
+    assert.equal(last[0].role, 'system');
+    assert.match(last[1].content, /Codeword is HERON/);
+    assert.equal(last[2].content, 'qwen4 saw 2 messages');
+    assert.match(last[3].content, /<follow_up turn="2">[\s\S]*Repeat the codeword/);
+    assert.ok(!/<new_folder>|folder/i.test(last[5].content.replace(/<\/?follow_up[^>]*>/g, '')), 'HTTP models never get folder text');
+    const usage = o.bodies.map((b) => b.messages.reduce((t, m) => t + JSON.stringify(m.content).length, 0));
+    assert.ok(usage[0] < usage[1] && usage[1] < usage[2], 'input grows every turn');
+    assert.equal(readThread(threadsDir(d), id).members.qwen.turns, 3);
+    const l = await s.call('threads', {});
+    assert.match(l.content[0].text, new RegExp(`${id} · qwen×3 · \\d+ min ago`));
+    assert.match(l.content[0].text, /Codeword is HERON/);
+    // A thread that does not exist, and a path as id.
+    assert.match((await s.call('ask', { follow_up: 'qwen-000000', question: 'x' })).content[0].text, /no thread "qwen-000000"/);
+    assert.match((await s.call('ask', { follow_up: '../models', question: 'x' })).content[0].text, /not a valid thread id/);
+  } finally { s.close(); o.srv.close(); }
+});
+
+test('ask_panel: ONE thread; follow_up with cross gives each the other\'s latest answer; rounds = N automatic cross turns', async () => {
+  const o = await fakeOpenAI();
+  const d = dataDir(httpPanelCfg(o.base));
+  const s = server({ SECOND_OPINION_DATA_DIR: d });
+  try {
+    await s.start();
+    const r1 = await s.call('ask_panel', { question: 'Lockstep or server-authoritative?', include_session: false, folder: 'no' });
+    const id = threadId(r1.content[0].text);
+    assert.match(id, /^panel-/);
+    // On a panel thread, ask needs to know which model.
+    assert.match((await s.call('ask', { follow_up: id, question: 'x' })).content[0].text, /several models \(qwen, qwen2\)/);
+    o.bodies.length = 0;
+    const r2 = await s.call('ask_panel', { follow_up: id, question: 'Debate.', cross: true });
+    assert.match(r2.content[0].text, /crossed/);
+    const toQwen = o.bodies.find((b) => b.model === 'qwen4').messages.at(-1).content;
+    assert.match(toQwen, /<advisor name="qwen2" turn="1">\nqwen-b saw 2 messages\n<\/advisor>/);
+    assert.ok(!toQwen.includes('<advisor name="qwen"'), 'not its own answer');
+    // rounds: 2 more automatic turns, each one crossed, returned in blocks.
+    o.bodies.length = 0;
+    const r3 = await s.call('ask_panel', { follow_up: id, question: 'Settle it.', rounds: 2 });
+    const t = r3.content[0].text;
+    assert.match(t, /=== DEBATE ROUND 1\/2 ===[\s\S]*=== DEBATE ROUND 2\/2 ===/);
+    assert.equal(o.bodies.length, 6, '1 follow-up + 2 rounds, 2 models each');
+    assert.deepEqual(o.bodies.filter((b) => b.model === 'qwen4').map((b) => b.messages.length), [6, 8, 10], 'history grows every round');
+    assert.match(o.bodies.at(-1).messages.at(-1).content, /Debate round 2 of 2[\s\S]*final verdict in one line/);
+    assert.match(o.bodies.at(-1).messages.at(-1).content, /<other_advisors>/);
+    const h = readThread(threadsDir(d), id);
+    assert.equal(h.members.qwen.turns, 5);
+    assert.equal(h.members.qwen2.turns, 5);
+    // A fresh panel with rounds: first answers + N rounds → turn N+1 for each model.
+    const r4 = await s.call('ask_panel', { question: 'Fresh one', include_session: false, folder: 'no', rounds: 3 });
+    const id4 = threadId(r4.content[0].text);
+    assert.match(r4.content[0].text, /=== DEBATE ROUND 3\/3 ===/);
+    const h4 = readThread(threadsDir(d), id4);
+    assert.deepEqual([h4.members.qwen.turns, h4.members.qwen2.turns], [4, 4]);
+  } finally { s.close(); o.srv.close(); }
+});
+
+test('agy follow_up: same conversation (--conversation, no system text again), same account without rotating, error instead of moving', async () => {
+  const root = tmp('so-acc-');
+  const good = path.join(root, 'so-account-good'), broke = path.join(root, 'so-account-quota-fails');
+  for (const x of [good, broke]) fs.mkdirSync(x);
+  const c = template();
+  c.accounts = [{ id: 'default', dir: null, enabled: true, type: 'agy' }, { id: 'g', dir: good, enabled: true, type: 'agy' }];
+  const d = dataDir(c);
+  const flog = path.join(root, 'agy.jsonl');
+  const s = server({ SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_AGY: FAKE, FAKE_AGY_DEFAULT: 'default-exhausted', FAKE_AGY_LOG: flog });
+  try {
+    await s.start();
+    const r1 = await s.call('ask', { model: 'neon', question: 'Remember HERON', include_session: false, folder: 'no' });
+    const id = threadId(r1.content[0].text);
+    assert.match(r1.content[0].text, /answer from so-account-good/);
+    const th = readThread(threadsDir(d), id);
+    assert.equal(th.members.neon.account, 'g');
+    assert.match(th.members.neon.state.conv, /^conv-so-account-good-/);
+    fs.writeFileSync(flog, '');
+    const r2 = await s.call('ask', { follow_up: id, question: 'Which word?' });
+    assert.ok(!r2.isError, r2.content[0].text);
+    assert.match(r2.content[0].text, new RegExp(`resuming ${th.members.neon.state.conv}`));
+    const calls = readLog(flog);
+    assert.deepEqual(calls.map((x) => x.account), ['so-account-good'], 'straight to its account: no usage check, no default');
+    const a = calls[0].allArgs;
+    assert.equal(a[a.indexOf('--conversation') + 1], th.members.neon.state.conv);
+    for (const f of ['--sandbox', '--settings', '--model', '--disable-slash-commands']) assert.ok(a.includes(f), f);
+    assert.ok(!calls[0].content.includes('independent ADVISOR'), 'the system text is not sent again');
+    assert.match(calls[0].content, /<follow_up turn="2">[\s\S]*Which word\?/);
+    // Its account now out of quota: an error that says to start over, never another account.
+    c.accounts[1].dir = broke;
+    fs.writeFileSync(path.join(d, 'models.json'), JSON.stringify(c));
+    fs.writeFileSync(flog, '');
+    const r3 = await s.call('ask', { follow_up: id, question: 'Still there?' });
+    assert.ok(r3.isError);
+    assert.match(r3.content[0].text, /account "g" that holds this conversation is out of quota[\s\S]*start a new consult/);
+    assert.deepEqual(readLog(flog).map((x) => x.account), ['so-account-quota-fails']);
+    assert.equal(readThread(threadsDir(d), id).members.neon.turns, 2, 'failed turn not recorded');
+    // Account no longer enabled.
+    c.accounts[1].enabled = false;
+    fs.writeFileSync(path.join(d, 'models.json'), JSON.stringify(c));
+    assert.match((await s.call('ask', { follow_up: id, question: 'x' })).content[0].text, /lives in the agy account "g", which is not enabled any more/);
+  } finally { s.close(); }
+});
+
+test('agy follow_up with a NEW folder: explained with its tree and --add-dir; the folder guards run again', async () => {
+  // Not under %TEMP% (it is inside AppData, a protected folder): a scratch folder of the repo, like the other tests.
+  const cache = path.join(ROOT, 'node_modules', '.cache');
+  fs.mkdirSync(cache, { recursive: true });
+  const proj = fs.mkdtempSync(path.join(cache, 'so-proj-'));
+  fs.writeFileSync(path.join(proj, 'main.rs'), 'fn main() {}');
+  const flog = path.join(tmp('so-log-'), 'agy.jsonl');
+  const d = dataDir();
+  const s = server({ SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog });
+  try {
+    await s.start();
+    const id = threadId((await s.call('ask', { model: 'neon', question: 'q', include_session: false, folder: 'no' })).content[0].text);
+    fs.writeFileSync(flog, '');
+    const r = await s.call('ask', { follow_up: id, question: 'Now read it', folder: proj });
+    assert.ok(!r.isError, r.content[0].text);
+    const call = readLog(flog)[0];
+    assert.ok(call.allArgs.includes(fs.realpathSync.native(proj)), '--add-dir of the new folder');
+    assert.match(call.content, /<new_folder>[\s\S]*You can READ files in the project folder[\s\S]*main\.rs[\s\S]*<\/new_folder>/);
+    assert.equal(readThread(threadsDir(d), id).members.neon.folder, fs.realpathSync.native(proj));
+    // Same folder again: not explained again, still given.
+    fs.writeFileSync(flog, '');
+    await s.call('ask', { follow_up: id, question: 'And now?' });
+    const c2 = readLog(flog)[0];
+    assert.ok(!c2.content.includes('<new_folder>'));
+    assert.ok(c2.allArgs.includes(fs.realpathSync.native(proj)));
+    // A hook planted since then: the folder is held back this turn.
+    fs.mkdirSync(path.join(proj, '.agents'));
+    fs.writeFileSync(path.join(proj, '.agents', 'hooks.json'), '{}');
+    fs.writeFileSync(flog, '');
+    const r3 = await s.call('ask', { follow_up: id, question: 'Again' });
+    assert.match(r3.content[0].text, /folder not shared: it contains agent plugins\/hooks/);
+    const c3 = readLog(flog)[0];
+    assert.ok(!c3.allArgs.includes(fs.realpathSync.native(proj)));
+    assert.match(c3.content, /can no longer read the project folder/);
+  } finally { s.close(); fs.rmSync(proj, { recursive: true, force: true }); }
+});
+
+test('claude follow_up: no session to resume, so the earlier turns go again as text; the folder text stays in its system prompt', async () => {
+  const flog = path.join(tmp('so-log-'), 'claude.jsonl');
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(), SECOND_OPINION_CLAUDE: FAKE_CLAUDE, FAKE_CLAUDE_LOG: flog });
+  try {
+    await s.start();
+    const id = threadId((await s.call('ask', { model: 'claude-sonnet', question: 'The codeword is OTTER', include_session: false, folder: 'no' })).content[0].text);
+    assert.match(id, /^claude-sonnet-/);
+    const r = await s.call('ask', { follow_up: id, question: 'Codeword?' });
+    assert.ok(!r.isError, r.content[0].text);
+    const second = readLog(flog)[1];
+    assert.match(second.input, /<conversation_so_far>[\s\S]*The codeword is OTTER[\s\S]*claude answer from default[\s\S]*<\/conversation_so_far>[\s\S]*<follow_up turn="2">[\s\S]*Codeword\?/);
+    assert.ok(second.args.includes('--no-session-persistence'), 'still no session saved');
+  } finally { s.close(); }
+});
+
+test('cancelling: the agy process is killed, the log says cancelled, no thread is created; a busy follow-up is refused', async () => {
+  const flog = path.join(tmp('so-log-'), 'agy.jsonl');
+  const d = dataDir();
+  const s = server({ SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog, FAKE_AGY_SLEEP: '20000' });
+  try {
+    await s.start();
+    const c = s.begin('ask', { model: 'neon', question: 'slow', include_session: false, folder: 'no' });
+    c.done.catch(() => {}); // a cancelled request gets no response (MCP spec): the client times out on it
+
+    let pid = null;
+    for (let i = 0; i < 100 && !pid; i++) { await new Promise((ok) => setTimeout(ok, 100)); try { pid = readLog(flog).find((x) => x.pid && x.args[0] !== 'usage')?.pid; } catch {} }
+    assert.ok(pid && alive(pid), 'the fake agy is running');
+    s.notify('notifications/cancelled', { requestId: c.id, reason: 'test' });
+    for (let i = 0; i < 50 && alive(pid); i++) await new Promise((ok) => setTimeout(ok, 100));
+    assert.ok(!alive(pid), 'agy killed');
+    let log = [];
+    for (let i = 0; i < 50 && !log.length; i++) { await new Promise((ok) => setTimeout(ok, 100)); try { log = readLog(path.join(d, 'second-opinion.log.jsonl')); } catch {} }
+    assert.equal(log[0].cancelled, true);
+    assert.match(log[0].error, /cancelled/);
+    assert.deepEqual(fs.existsSync(threadsDir(d)) ? fs.readdirSync(threadsDir(d)) : [], [], 'no thread for a cancelled consult');
+  } finally { s.close(); }
+  // In-flight guard: two follow-ups at once to the same model of a thread.
+  const s2 = server({ SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_AGY: FAKE, FAKE_AGY_SLEEP: '1500' });
+  try {
+    await s2.start();
+    const id = threadId((await s2.call('ask', { model: 'neon', question: 'q', include_session: false, folder: 'no' })).content[0].text);
+    const first = s2.begin('ask', { follow_up: id, question: 'one' });
+    await new Promise((ok) => setTimeout(ok, 300));
+    const second = await s2.call('ask', { follow_up: id, question: 'two' });
+    assert.ok(second.isError);
+    assert.match(second.content[0].text, /already running/);
+    assert.ok(!(await first.done).isError);
+    assert.equal(readThread(threadsDir(d), id).members.neon.turns, 2);
+  } finally { s2.close(); }
+});
+
+test('folder guard: a folder that contains the data folder is rejected, also with the data next to the script (no data folder given)', async () => {
+  // Without SECOND_OPINION_DATA_DIR the data lives next to the script: a copy of the bundle in a temp folder.
+  // Outside %TEMP% (inside AppData, already protected): a scratch folder of the repo.
+  const cache = path.join(ROOT, 'node_modules', '.cache');
+  fs.mkdirSync(cache, { recursive: true });
+  const base = fs.mkdtempSync(path.join(cache, 'so-nodata-'));
+  const addons = path.join(base, 'addons');
+  fs.mkdirSync(addons);
+  fs.copyFileSync(path.join(ROOT, 'src-tauri', 'addons', 'second-opinion.mjs'), path.join(addons, 'second-opinion.mjs'));
+  const s = server({}, os.tmpdir(), path.join(addons, 'second-opinion.mjs'));
+  try {
+    await s.start();
+    const parent = await s.call('ask', { model: 'neon', question: 'x', include_session: false, folder: base, dry_run: true });
+    assert.match(parent.content[0].text, /rejected \(it contains /, 'the parent of the data folder');
+    const own = await s.call('ask', { model: 'neon', question: 'x', include_session: false, folder: addons, dry_run: true });
+    assert.match(own.content[0].text, /rejected \(it is inside /);
+  } finally { s.close(); }
+  // With a data folder given (how Orchestra runs it): its parent holds keys.local.json and the threads too.
+  const data = path.join(base, 'orchestra', 'addons', 'second-opinion');
+  fs.mkdirSync(data, { recursive: true });
+  const s2 = server({ SECOND_OPINION_DATA_DIR: data });
+  try {
+    await s2.start();
+    for (const f of [path.join(base, 'orchestra'), path.join(base, 'orchestra', 'addons')]) {
+      const r = await s2.call('ask', { model: 'neon', question: 'x', include_session: false, folder: f, dry_run: true });
+      assert.match(r.content[0].text, /rejected \(it contains /, f);
+    }
+  } finally { s2.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});

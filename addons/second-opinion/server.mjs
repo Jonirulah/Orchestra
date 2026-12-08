@@ -6,6 +6,7 @@
 // Data (models.json, keys.local.json, log, quota cache) lives in SECOND_OPINION_DATA_DIR, not next to the script.
 // stdout is ONLY JSON-RPC: every diagnostic goes to stderr.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { InMemoryTaskStore } from "@modelcontextprotocol/sdk/experimental/tasks/stores/in-memory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import fs from "node:fs";
@@ -17,6 +18,7 @@ import { fileURLToPath } from "node:url";
 
 import TEMPLATE from "./models.default.json";
 import { liveFile, liveWriter, cleanLive, NO_LIVE, questionExcerpt, answerText, agyLive, claudeLive, lineSplitter, LIVE_KEY_RE } from "./live.mjs";
+import { threadsDir, readThread, createThread, recordTurns, cleanThreads, listThreads, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, age, THREAD_DAYS } from "./threads.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.SECOND_OPINION_DATA_DIR || DIR;
@@ -334,8 +336,14 @@ function forbiddenFolder(c) {
   // Also the folders of the agy/Codex accounts in use (they hold their tokens).
   let accounts = []; try { accounts = (loadConfig().accounts || []).map((a) => a.dir); } catch {}
   const extra = [DATA, process.env.SECOND_OPINION_ORCHESTRA_DIR, CODEX_HOME, ...accounts].filter(Boolean);
-  for (const x of [CONFIG_DIR, path.join(os.homedir(), ".gemini"), path.join(os.homedir(), ".ssh"), path.join(os.homedir(), "AppData"), DIR, ...extra])
+  const guarded = [CONFIG_DIR, path.join(os.homedir(), ".gemini"), path.join(os.homedir(), ".ssh"), path.join(os.homedir(), "AppData"), DIR, ...extra];
+  for (const x of guarded)
     if (n === norm(x) || n.startsWith(norm(x) + "/")) return `it is inside ${x}`;
+  // A folder that CONTAINS one of them would let the model read it too (e.g. the parent of the data folder, which holds
+  // the keys and the threads). The script's own folder only matters when the data lives in it (no data folder given):
+  // in a repo checkout the bundle sits in src-tauri/addons and the repo must stay usable as a folder.
+  for (const x of guarded)
+    if ((x !== DIR || norm(DIR) === norm(DATA)) && norm(x).startsWith(n + "/")) return `it contains ${x}`;
   return null;
 }
 function gitRoot(from) {
@@ -563,7 +571,10 @@ Your value lies in NOT thinking like the agent: look for what it has missed.
 - Point out mistakes, unchecked assumptions, risks, better paths and what you would check before going on.
 - If something is fine, say so in one line and do not invent problems.
 - Tell what you know apart from what you suspect. Quote file/line or the transcript step when you can.
-- Answer in the language of the question, in fewer than ~500 words unless the question asks for more.`;
+- Answer in the language of the question, in fewer than ~500 words unless the question asks for more.
+- This is a conversation: the agent may answer back (rebut you with evidence, give you data you asked for, or pass you what other advisors said). Change your mind only on evidence, never out of courtesy; if you still think the same, say so and why.
+- If a grounded opinion needs something only the agent can get (grep, run, measure, look at a screenshot), end with "What I need from the agent:" and a short, concrete list.
+- If another advisor should cross-check a concrete point, end with "Ask <model>:" (its alias) and what it should look at; the agent decides whether to do it.`;
 const NO_FOLDER = `- You have no tools: do not ask to run anything, propose what the agent should run.`;
 // How each advisor can search the folder (agy: the search server of callAgy; Claude: its Grep/Glob; Codex: read-only
 // commands in its sandbox). Without any: say what the agent should search for.
@@ -587,7 +598,7 @@ function buildPrompt({ question, session, files, tree, folder, images }) {
   if (session) u += `<session_transcript>\n${session}\n</session_transcript>\n\n`;
   if (files) u += `<files>${files}</files>\n\n`;
   if (images?.length) u += `<attached_images>\n${imageList(images)}\n</attached_images>\n\n`;
-  u += `<agent_question>\n${question}\n</agent_question>`;
+  u += `<agent_question>\n${scrub(question)}\n</agent_question>`;
   return u;
 }
 const withoutImages = (u) => u.replace(/<attached_images>[\s\S]*?<\/attached_images>/, "<attached_images>\nThey could not be sent: this model does not take images. Do not talk about them as if you could see them.\n</attached_images>");
@@ -596,46 +607,75 @@ const withoutImages = (u) => u.replace(/<attached_images>[\s\S]*?<\/attached_ima
 // Images OpenAI-style (OpenRouter and compatible local servers): image_url parts with a data URL.
 // If the model does not take them (an HTTP 4xx error that talks about images/vision), it is repeated without them and the note says so.
 const NO_VISION = /image|vision|multimodal|modalit/i;
-async function callHttp(cfg, mod, prov, user, effort, images = []) {
-  if (!images.length) return callHttp1(cfg, mod, prov, user, effort, []);
+// o = { prior, signal }: prior = the thread state of this model ({ messages }) to continue it; signal cancels the call.
+async function callHttp(cfg, mod, prov, user, effort, images = [], o = {}) {
+  if (!images.length) return callHttp1(cfg, mod, prov, user, effort, [], o);
   try {
-    return await callHttp1(cfg, mod, prov, user, effort, images);
+    return await callHttp1(cfg, mod, prov, user, effort, images, o);
   } catch (e) {
-    if (!/^HTTP 4\d\d/.test(e.message) || !NO_VISION.test(e.message)) throw e;
-    const r = await callHttp1(cfg, mod, prov, withoutImages(user), effort, []);
+    if (e.cancelled || !/^HTTP 4\d\d/.test(e.message) || !NO_VISION.test(e.message)) throw e;
+    const r = await callHttp1(cfg, mod, prov, withoutImages(user), effort, [], o);
     return { ...r, imagesNote: `images not sent: the model does not take them (${e.message.slice(0, 120)})` };
   }
 }
-async function callHttp1(cfg, mod, prov, user, effort, images) {
+// These APIs keep no conversation: a follow-up sends the whole history again (text only; images are not kept).
+async function callHttp1(cfg, mod, prov, user, effort, images, { prior = null, signal = null } = {}) {
+  if (signal?.aborted) throw cancelledError();
   if (!prov.base) throw new Error(`provider "${mod.provider}" has no base URL (set it in Orchestra → Settings → Addons)`);
   const k = prov.key ? keys()[prov.key] || process.env[prov.key] : null;
   if (prov.key && !k) throw new Error(`missing key ${prov.key} (in keys.local.json or an environment variable)`);
+  const imgNote = images.length ? `${IMG_DATA}\n${IMG_ATTACHED}` : "";
+  const text = prior && imgNote ? `${imgNote}\n\n${user}` : user;
   const content = images.length
-    ? [{ type: "text", text: user }, ...images.map((im) => ({ type: "image_url", image_url: { url: `data:${im.mime};base64,${im.buf.toString("base64")}` } }))]
-    : user;
-  const system = SYSTEM + "\n" + NO_FOLDER + (images.length ? `\n${IMG_DATA}\n${IMG_ATTACHED}` : "");
+    ? [{ type: "text", text }, ...images.map((im) => ({ type: "image_url", image_url: { url: `data:${im.mime};base64,${im.buf.toString("base64")}` } }))]
+    : text;
+  const system = SYSTEM + "\n" + NO_FOLDER + (imgNote ? "\n" + imgNote : "");
+  const messages = [...(prior?.messages || [{ role: "system", content: system }]), { role: "user", content }];
   const body = {
     model: mod.id,
-    messages: [{ role: "system", content: system }, { role: "user", content }],
+    messages,
     max_tokens: cfg.max_output_tokens || 32000,
     ...(prov.extra || {}),
   };
   const eff = effort && ["xhigh", "max"].includes(effort) ? "high" : effort;
   if (eff && prov.reasoning === "openrouter") body.reasoning = { effort: eff };
   if (eff && prov.reasoning === "openai") body.reasoning_effort = eff;
+  const timeout = AbortSignal.timeout((cfg.timeout_s || 600) * 1000);
   const r = await fetch(prov.base + "/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json", ...(k ? { authorization: "Bearer " + k } : {}), "X-Title": "second-opinion" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout((cfg.timeout_s || 600) * 1000),
-  }).catch((e) => { throw new Error(prov.base.includes("127.0.0.1") ? `${prov.base} does not answer (is the local server running?): ${e.cause?.code || e.message}` : e.message); });
-  const txt = await r.text();
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  }).catch((e) => { if (signal?.aborted) throw cancelledError(); throw new Error(prov.base.includes("127.0.0.1") ? `${prov.base} does not answer (is the local server running?): ${e.cause?.code || e.message}` : e.message); });
+  const txt = await r.text().catch((e) => { throw signal?.aborted ? cancelledError() : e; });
   let j; try { j = JSON.parse(txt); } catch { throw new Error(`HTTP ${r.status}: ${txt.slice(0, 300)}`); }
   if (!r.ok || j.error) throw new Error(`HTTP ${r.status}: ${j.error?.message || txt.slice(0, 300)}`);
   const u = j.usage || {};
   let cost = typeof u.cost === "number" ? u.cost : null;
   if (cost == null && mod.price) cost = ((u.prompt_tokens || 0) * mod.price[0] + (u.completion_tokens || 0) * mod.price[1]) / 1e6;
-  return { text: j.choices?.[0]?.message?.content || "(empty answer)", input: u.prompt_tokens, output: u.completion_tokens, cost };
+  const answer = j.choices?.[0]?.message?.content || "(empty answer)";
+  return { text: answer, input: u.prompt_tokens, output: u.completion_tokens, cost, state: { messages: textOnlyMessages([...messages, { role: "assistant", content: answer }]) } };
+}
+
+// ---------- cancelling ----------
+// The tool call's signal (a cancel notification, or the MCP task set to "cancelled") stops the provider: the process is
+// killed with its children (on Windows, p.kill() would leave what agy started), and the call fails with this error.
+const CANCELLED = "cancelled by the caller";
+const cancelledError = () => Object.assign(new Error(CANCELLED), { cancelled: true });
+function killTree(p) {
+  if (!p || p.exitCode != null) return;
+  if (process.platform === "win32" && p.pid) {
+    const r = spawnSync("taskkill", ["/pid", String(p.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    if (r.status === 0) return;
+  }
+  try { p.kill(); } catch {}
+}
+/** Calls `onAbort` once when `signal` aborts; returns the function that stops listening. */
+function onAbort(signal, fn) {
+  if (!signal) return () => {};
+  if (signal.aborted) { fn(); return () => {}; }
+  signal.addEventListener("abort", fn, { once: true });
+  return () => signal.removeEventListener("abort", fn);
 }
 
 // Antigravity CLI (agy) with the Google session: subscription quota, no cost per token.
@@ -749,12 +789,15 @@ function foreignMcp(line, searchSrv) {
   const prm = (j.step_update || j).tool_info?.parameters || {};
   return searchSrv && prm.ServerName === searchSrv && SEARCH_TOOLS.has(prm.ToolName) ? null : `call_mcp_tool (${prm.ServerName || "?"}/${prm.ToolName || "?"})`;
 }
-function runAgy(cfg, prov, args, stdinInput, cwd, env = {}, searchSrv = null, onLine = null) {
+function runAgy(cfg, prov, args, stdinInput, cwd, env = {}, searchSrv = null, onLine = null, signal = null) {
   return new Promise((ok, bad) => {
+    if (signal?.aborted) return bad(cancelledError());
     const p = launch(agyExe(prov), args, { cwd, windowsHide: true, env: { ...process.env, NO_COLOR: "1", SECOND_OPINION_DEPTH: "1", ...env } });
     let so = "", se = "", cutOff = null, pending = "";
-    const t = setTimeout(() => { cutOff = `timed out (${cfg.timeout_s || 600} s)`; p.kill(); }, (cfg.timeout_s || 600) * 1000);
-    const cut = (what) => { cutOff = `it tried to use ${what} and was cut off (possible injection in the context)`; p.kill(); };
+    // The first reason to stop the process wins (a timeout is not rewritten as a cancel, or the other way round).
+    const t = setTimeout(() => { cutOff ??= `timed out (${cfg.timeout_s || 600} s)`; killTree(p); }, (cfg.timeout_s || 600) * 1000);
+    const stopWatching = onAbort(signal, () => { cutOff ??= CANCELLED; killTree(p); });
+    const cut = (what) => { cutOff ??= `it tried to use ${what} and was cut off (possible injection in the context)`; p.kill(); };
     p.stdout.on("data", (d) => {
       const tail = so.slice(-300); // in case the notice arrives split between two chunks
       so += d;
@@ -766,9 +809,9 @@ function runAgy(cfg, prov, args, stdinInput, cwd, env = {}, searchSrv = null, on
     });
     p.stderr.on("data", (d) => (se += d));
     p.stdin.on("error", () => {}); // if agy exits before reading everything (EPIPE), its exit code will say so
-    p.on("error", (e) => { clearTimeout(t); bad(new Error(e.code === "ENOENT" ? "agy is not installed (irm https://antigravity.google/cli/install.ps1 | iex, then run \"agy\" once to sign in)" : "could not launch agy: " + e.message)); });
+    p.on("error", (e) => { clearTimeout(t); stopWatching(); bad(new Error(e.code === "ENOENT" ? "agy is not installed (irm https://antigravity.google/cli/install.ps1 | iex, then run \"agy\" once to sign in)" : "could not launch agy: " + e.message)); });
     p.on("close", (code) => {
-      clearTimeout(t);
+      clearTimeout(t); stopWatching();
       const f = !cutOff && foreignMcp(pending, searchSrv);
       if (f) cutOff = `it tried to use ${f} and was cut off (possible injection in the context)`;
       if (onLine && pending) try { onLine(pending); } catch {}
@@ -808,11 +851,14 @@ const agySettings = (searchSrv) => searchSrv
 // Images in agy (checked 12-06, agy 1.5.25): stream-json only takes "text" blocks (image blocks are rejected before
 // calling the model); what works is copying them to a folder, giving it --add-dir and asking the model to open them
 // with read_file (the model SEES them: it got the text and colour of the test image right).
-async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = [], live = NO_LIVE) {
+// o = { prior, signal }: prior = { conv } resumes that agy conversation with --conversation (checked 12-08, agy 1.5.25: it
+// works from another working folder, so this call's temporary folder can go as always; every flag is passed again).
+// A follow-up turn sends only the new message: the system text and the context are already in the conversation.
+async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = [], live = NO_LIVE, { prior = null, signal = null } = {}) {
   const steps = agyLive(live.ev, folder);
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "second-opinion-"));
   try {
-    const byFile = prov.input === "file";
+    const byFile = prov.input === "file" && !prior; // a follow-up is short: always through stdin
     const imgDir = path.join(empty, "images");
     const imgPaths = images.length ? writeImages(imgDir, images) : [];
     // With a folder: the search server as a workspace plugin of this empty folder (random name, so that a plugin planted
@@ -837,14 +883,16 @@ async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = 
       fs.writeFileSync(path.join(empty, "CONTEXT.md"), system + "\n\n" + user);
       args = ["-p", "Read the file CONTEXT.md in this folder: it holds your instructions, the context and, at the end, the <agent_question>. " + closing, "--output-format", "json", ...common];
     } else {
-      args = ["--input-format", "stream-json", "--output-format", "stream-json", ...common, "-p="];
-      stdinInput = JSON.stringify({ event: "user", message: { role: "user", content: system + "\n\n" + user + "\n\n" + closing } }) + "\n";
+      args = [...(prior ? ["--conversation", prior.conv] : []), "--input-format", "stream-json", "--output-format", "stream-json", ...common, "-p="];
+      stdinInput = JSON.stringify({ event: "user", message: { role: "user", content: (prior ? "" : system + "\n\n") + user + "\n\n" + closing } }) + "\n";
     }
-    let { so, se, code, cutOff } = await runAgy(cfg, prov, args, stdinInput, empty, env, searchSrv, steps.line);
+    let { so, se, code, cutOff } = await runAgy(cfg, prov, args, stdinInput, empty, env, searchSrv, steps.line, signal);
     steps.end();
+    if (cutOff === CANCELLED) throw cancelledError();
     if (cutOff) throw new Error(`agy (${mod.id}): ${cutOff}`);
     let r;
-    try { r = parseAgyOutput(so); } catch (e) { throw new Error(`agy (${mod.id}): ${e.message.slice(0, 600)}`); }
+    try { r = parseAgyOutput(so); } catch (e) { throw new Error(`agy (${mod.id}): ${e.message.slice(0, 600)}${prior ? AGY_LOST : ""}`); }
+    const conv0 = r.conversation; // a resumed (denied) turn may not repeat it
     let reads = readCount(so), searches = searchCount(so), resumed = false;
     const soLow = so.toLowerCase(); // images opened with read_file (what was read before resuming still counts)
     const seen = imgPaths.filter((p) => soLow.includes(('"Path":' + JSON.stringify(p)).toLowerCase())).length;
@@ -853,8 +901,9 @@ async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = 
     if (!r.text && r.denied && r.conversation && !byFile) {
       const msg = JSON.stringify({ event: "user", message: { role: "user", content: `This was denied: ${r.denied}. It is blocked and cannot be repeated. Do not use any more tools: answer the <agent_question> now with what you have and what you could read.` } }) + "\n";
       live.ev("step", { kind: "resume", text: String(r.denied) });
-      const r2 = await runAgy(cfg, prov, ["--conversation", r.conversation, "--input-format", "stream-json", "--output-format", "stream-json", ...common, "-p="], msg, empty, env, searchSrv, steps.line);
+      const r2 = await runAgy(cfg, prov, ["--conversation", r.conversation, "--input-format", "stream-json", "--output-format", "stream-json", ...common, "-p="], msg, empty, env, searchSrv, steps.line, signal);
       steps.end();
+      if (r2.cutOff === CANCELLED) throw cancelledError();
       if (r2.cutOff) throw new Error(`agy (${mod.id}): ${r2.cutOff}`);
       try { r = parseAgyOutput(r2.so); } catch (e) { throw new Error(`agy (${mod.id}) when resuming: ${e.message.slice(0, 600)}`); }
       ({ so, se, code } = r2); resumed = true;
@@ -862,15 +911,18 @@ async function callAgy(cfg, mod, prov, user, effort, folder, env = {}, images = 
     if (!r.text && r.denied) throw new Error(`agy (${mod.id}): no answer; it tried to use ${r.denied} and was denied`);
     if (code !== 0 || !r.text) {
       const msg = (se + "\n" + so).trim().split("\n").filter((l) => /error|auth|login|sign|quota|not found|denied|limit|model/i.test(l)).slice(-4).join(" | ") || `exit ${code}: ${(se + " " + so).trim().slice(-300)}`;
-      throw new Error(`agy (${mod.id}): ${msg.slice(0, 600)}`);
+      throw new Error(`agy (${mod.id}): ${msg.slice(0, 600)}${prior ? AGY_LOST : ""}`);
     }
     const extra = folder ? ` · read ${reads} files · ${searches} searches${r.denied || resumed ? ` · denied: ${r.denied || "yes"}${resumed ? " (resumed)" : ""}` : ""}` : "";
     const saw = imgPaths.length ? ` · opened ${seen}/${imgPaths.length} images` : "";
-    return { ...r, cost: 0, note: "Google subscription" + extra + saw };
+    const conv = r.conversation || conv0 || prior?.conv;
+    return { ...r, cost: 0, note: "Google subscription" + extra + saw, state: conv ? { conv } : null };
   } finally {
     try { fs.rmSync(empty, { recursive: true, force: true }); } catch {}
   }
 }
+
+const AGY_LOST = " (following up a thread: if agy no longer has that conversation, start a new consult without follow_up)";
 
 // Codex CLI (`codex exec`) with the ChatGPT subscription: no key. Read-only sandbox (no network, no writes), in an empty
 // temporary folder or, with a folder, with --cd into it so that it can read it. Question + context through stdin;
@@ -882,7 +934,7 @@ function codexExe(prov) {
 // Images: `codex exec --image <file>` (the -i/--image flag of the shared options, seen in the 0.174.0 binary; NOT TESTED
 // for real: Codex is not installed on the development machine). They go before --sandbox: --image takes several values
 // and would swallow the trailing "-".
-async function callCodex(cfg, mod, prov, user, effort, folder, env = {}, images = [], live = NO_LIVE) {
+async function callCodex(cfg, mod, prov, user, effort, folder, env = {}, images = [], live = NO_LIVE, { signal = null } = {}) {
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "second-opinion-"));
   try {
     const out = path.join(empty, "answer.txt");
@@ -894,16 +946,19 @@ async function callCodex(cfg, mod, prov, user, effort, folder, env = {}, images 
       ...(mod.id ? ["-m", mod.id] : []), ...(eff ? ["-c", `model_reasoning_effort=${eff === "max" ? "xhigh" : eff}`] : []), ...(prov.args || []), "-"];
     const closing = folder ? "Look in the folder at whatever you need and answer the <agent_question>. Do not modify anything." : "Answer the <agent_question> now with what you have here: do not use tools.";
     const { so, se, code, cutOff } = await new Promise((ok, bad) => {
+      if (signal?.aborted) return bad(cancelledError());
       const p = launch(codexExe(prov), args, { cwd: empty, windowsHide: true, env: { ...process.env, NO_COLOR: "1", SECOND_OPINION_DEPTH: "1", ...env } });
       let so = "", se = "", cutOff = null;
-      const t = setTimeout(() => { cutOff = `timed out (${cfg.timeout_s || 600} s)`; p.kill(); }, (cfg.timeout_s || 600) * 1000);
+      const t = setTimeout(() => { cutOff ??= `timed out (${cfg.timeout_s || 600} s)`; killTree(p); }, (cfg.timeout_s || 600) * 1000);
+      const stopWatching = onAbort(signal, () => { cutOff ??= CANCELLED; killTree(p); });
       p.stdout.on("data", (d) => (so += d));
       p.stderr.on("data", (d) => (se += d));
       p.stdin.on("error", () => {});
-      p.on("error", (e) => { clearTimeout(t); bad(new Error(e.code === "ENOENT" ? "codex is not installed (npm i -g @openai/codex, then \"codex login\")" : "could not launch codex: " + e.message)); });
-      p.on("close", (code) => { clearTimeout(t); ok({ so, se, code, cutOff }); });
+      p.on("error", (e) => { clearTimeout(t); stopWatching(); bad(new Error(e.code === "ENOENT" ? "codex is not installed (npm i -g @openai/codex, then \"codex login\")" : "could not launch codex: " + e.message)); });
+      p.on("close", (code) => { clearTimeout(t); stopWatching(); ok({ so, se, code, cutOff }); });
       p.stdin.end(system + "\n\n" + user + "\n\n" + closing);
     });
+    if (cutOff === CANCELLED) throw cancelledError();
     if (cutOff) throw new Error(`codex (${mod.id || "default"}): ${cutOff}`);
     let text = ""; try { text = fs.readFileSync(out, "utf8").trim(); } catch {}
     if (code !== 0 || !text) {
@@ -937,7 +992,7 @@ function claudeArgs(mod, effort, folder, imgDir, system) {
     ...(folder ? ["--add-dir", folder] : []), ...(imgDir ? ["--add-dir", imgDir] : []),
     "--system-prompt", system];
 }
-async function callClaude(cfg, mod, prov, user, effort, folder, env = {}, images = [], live = NO_LIVE) {
+async function callClaude(cfg, mod, prov, user, effort, folder, env = {}, images = [], live = NO_LIVE, { signal = null } = {}) {
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "second-opinion-"));
   try {
     const imgDir = images.length ? path.join(empty, "images") : null;
@@ -951,17 +1006,20 @@ async function callClaude(cfg, mod, prov, user, effort, folder, env = {}, images
     const childEnv = { ...process.env, NO_COLOR: "1", SECOND_OPINION_DEPTH: "1", ...env };
     for (const k of Object.keys(childEnv)) if (childEnv[k] === undefined || /^CLAUDE_CODE_(SSE_PORT|ENTRYPOINT)$|^CLAUDECODE$/.test(k)) delete childEnv[k];
     const { so, se, code, cutOff } = await new Promise((ok, bad) => {
+      if (signal?.aborted) return bad(cancelledError());
       const p = launch(claudeExe(prov), args, { cwd: empty, windowsHide: true, env: childEnv });
       let so = "", se = "", cutOff = null;
       const steps = claudeLive(live.ev, folder), lines = lineSplitter((l) => { try { steps.line(l); } catch {} });
-      const t = setTimeout(() => { cutOff = `timed out (${cfg.timeout_s || 600} s)`; p.kill(); }, (cfg.timeout_s || 600) * 1000);
+      const t = setTimeout(() => { cutOff ??= `timed out (${cfg.timeout_s || 600} s)`; killTree(p); }, (cfg.timeout_s || 600) * 1000);
+      const stopWatching = onAbort(signal, () => { cutOff ??= CANCELLED; killTree(p); });
       p.stdout.on("data", (d) => { so += d; lines.push(String(d)); });
       p.stderr.on("data", (d) => (se += d));
       p.stdin.on("error", () => {});
-      p.on("error", (e) => { clearTimeout(t); bad(new Error(e.code === "ENOENT" ? "Claude Code is not installed (claude CLI not found)" : "could not launch claude: " + e.message)); });
-      p.on("close", (code) => { clearTimeout(t); lines.end(); ok({ so, se, code, cutOff }); });
+      p.on("error", (e) => { clearTimeout(t); stopWatching(); bad(new Error(e.code === "ENOENT" ? "Claude Code is not installed (claude CLI not found)" : "could not launch claude: " + e.message)); });
+      p.on("close", (code) => { clearTimeout(t); stopWatching(); lines.end(); ok({ so, se, code, cutOff }); });
       p.stdin.end(user + "\n\n" + closing);
     });
+    if (cutOff === CANCELLED) throw cancelledError();
     if (cutOff) throw new Error(`claude (${mod.id || "default"}): ${cutOff}`);
     let j = null;
     try { j = JSON.parse(so.trim().split("\n").filter((l) => l.startsWith("{")).pop() || "null"); } catch {}
@@ -979,12 +1037,13 @@ async function callClaude(cfg, mod, prov, user, effort, folder, env = {}, images
 }
 
 // Tries the enabled accounts in order; with the quota used up (checked first with `agy usage`, or from the error) it moves on.
-async function withRotation(cfg, mod, prov, fn, live = NO_LIVE) {
+async function withRotation(cfg, mod, prov, fn, live = NO_LIVE, signal = null) {
   const type = prov.type;
   const tried = [];
   // Live events name the account by its id, never by its label (it may be an e-mail).
   const skip = (c, reason) => { tried.push(`${c.id} (${reason})`); live.ev("rotate", { account: String(c.id), reason: scrub(String(reason)).slice(0, 200) }); };
   for (const c of accountsOf(cfg, type)) {
+    if (signal?.aborted) throw cancelledError();
     const k = `${type}:${c.id}`, e = readCache()[k];
     if (e?.exhausted && Date.now() - e.exhausted < 10 * 60_000) { skip(c, "quota exhausted recently"); continue; }
     if (type === "agy") {
@@ -996,6 +1055,7 @@ async function withRotation(cfg, mod, prov, fn, live = NO_LIVE) {
       const r = await fn(accountEnv(type, c));
       return { ...r, account: c.id, skipped: tried.slice() };
     } catch (err) {
+      if (err.cancelled) throw err;
       // Each account has its models according to its plan: if this one does not have it, try the next (without marking it exhausted).
       if (NO_MODEL.test(err.message)) { skip(c, "model not available in this account"); continue; }
       if (!QUOTA.test(err.message)) throw Object.assign(err, { account: c.id });
@@ -1005,48 +1065,78 @@ async function withRotation(cfg, mod, prov, fn, live = NO_LIVE) {
   }
   throw new Error(`no ${type} account with quota left. Tried: ${tried.join("; ") || "none enabled"}`);
 }
+// A follow-up to an agy conversation: it lives in the account (its home folder) that started it, so it goes there and
+// nowhere else. Without quota there, rotating would reach an account that does not have the conversation: it says so.
+async function withAccount(cfg, type, id, fn, live = NO_LIVE) {
+  const c = accountsOf(cfg, type).find((x) => String(x.id) === String(id));
+  if (!c) throw new Error(`this conversation lives in the ${type} account "${id}", which is not enabled any more: start a new consult (without follow_up)`);
+  live.ev("step", { kind: "account", account: String(c.id) });
+  try {
+    return { ...(await fn(accountEnv(type, c))), account: c.id, skipped: [] };
+  } catch (err) {
+    if (err.cancelled || !QUOTA.test(err.message)) throw Object.assign(err, { account: c.id });
+    markExhausted(type, c);
+    throw Object.assign(new Error(`the ${type} account "${c.id}" that holds this conversation is out of quota (${err.message.slice(0, 160)}). A conversation cannot move to another account: start a new consult (without follow_up)`), { account: c.id });
+  }
+}
 
 // Started by a model that is itself giving a second opinion (its CLI loaded its MCP servers): never call out again.
 const DEPTH = process.env.SECOND_OPINION_DEPTH;
 const DEPTH_ERROR = "refused: this second-opinion server runs inside a model that is already giving a second opinion (SECOND_OPINION_DEPTH is set), so it does not call out again";
 
-// `call` = { key, ms, question } of the tool call (see liveCall): where the live file of this model goes.
-async function askOne(name, user, effort, folder, images = [], folderNote = null, call = null) {
+// One model, one turn. o = { effort, folder, images, folderNote, call, question, signal, prior, thread, turn }:
+//   call = { key, ms, question } of the tool call (see liveCall): where the live file of this model goes;
+//   prior = the thread member to continue ({ provider, state, account }) or null for a new consult.
+// Returns { header, text, state, provider, account }; `state` is what a later follow-up needs (null = cannot continue).
+async function askOne(name, user, o = {}) {
+  let { effort, folder = null, images = [], folderNote = null, call = null, question = "", signal = null, prior = null, thread = null, turn = null } = o;
   if (DEPTH) throw new Error(DEPTH_ERROR);
   const cfg = loadConfig();
   const mod = cfg.models[name];
   if (!mod) throw new Error(`unknown model "${name}". Available: ${Object.keys(cfg.models).join(", ")}`);
   const prov = cfg.providers[mod.provider];
   if (!prov) throw new Error(`unknown provider "${mod.provider}"`);
+  const type = prov.type || "http";
+  if (prior) {
+    const st = prior.state || {};
+    const fits = type === "agy" ? !!st.conv : type === "http" ? Array.isArray(st.messages) : Array.isArray(st.history);
+    if ((prior.provider && prior.provider !== type) || !fits) throw new Error(`the thread of ${name} cannot be continued with its current provider (${type}): start a new consult (without follow_up)`);
+  }
+  // claude and codex keep no conversation (their CLIs run with no session saved): the earlier turns go again as text.
+  if (prior && (type === "claude" || type === "codex")) user = historyText(prior.state.history, scrub) + user;
   const live = call ? liveWriter(liveFile(DATA, call.key, call.ms, name), scrub) : NO_LIVE;
   // Model set as text-only in the config (images: false): it goes without them and says so, without failing.
   let imagesNote = null;
   if (images.length && mod.images === false) { imagesNote = "images not sent: this model is set as text-only"; user = withoutImages(user); images = []; }
   const t0 = Date.now();
-  live.ev("start", { model: name, label: mod.label || (TEMPLATE.models?.[name]?.id === mod.id && TEMPLATE.models[name].label) || name, id: mod.id || "", provider: prov.type || "http", effort: effort || mod.effort || "", chars: user.length, folder: folder || "", folder_note: folderNote || "", images: images.length, images_note: imagesNote || "", question: questionExcerpt(scrub(call?.question || "")) });
-  let r, error = null, account;
+  live.ev("start", { model: name, label: mod.label || (TEMPLATE.models?.[name]?.id === mod.id && TEMPLATE.models[name].label) || name, id: mod.id || "", provider: type, effort: effort || mod.effort || "", chars: user.length, folder: folder || "", folder_note: folderNote || "", images: images.length, images_note: imagesNote || "", question: questionExcerpt(scrub(call?.question || "")), ...(thread ? { thread, turn } : {}) });
+  const x = { prior: prior?.state || null, signal };
+  let r, error = null, account, wasCancelled = false;
   try {
-    if (prov.type === "agy") r = await withRotation(cfg, mod, prov, (env) => callAgy(cfg, mod, prov, user, effort, folder, env, images, live), live);
-    else if (prov.type === "codex") r = await withRotation(cfg, mod, prov, (env) => callCodex(cfg, mod, prov, user, effort, folder, env, images, live), live);
-    else if (prov.type === "claude") r = await withRotation(cfg, mod, prov, (env) => callClaude(cfg, mod, prov, user, effort, folder, env, images, live), live);
-    else r = await callHttp(cfg, mod, prov, user, effort || mod.effort, images);
+    const run = (fn) => (prior && type === "agy" ? withAccount(cfg, type, prior.account ?? "default", fn, live) : withRotation(cfg, mod, prov, fn, live, signal));
+    if (type === "agy") r = await run((env) => callAgy(cfg, mod, prov, user, effort, folder, env, images, live, x));
+    else if (type === "codex") r = await run((env) => callCodex(cfg, mod, prov, user, effort, folder, env, images, live, x));
+    else if (type === "claude") r = await run((env) => callClaude(cfg, mod, prov, user, effort, folder, env, images, live, x));
+    else r = await callHttp(cfg, mod, prov, user, effort || mod.effort, images, x);
     account = r.account;
     imagesNote ||= r.imagesNote || null;
-  } catch (e) { error = e.message; account = e.account; }
+  } catch (e) { error = e.message; account = e.account; wasCancelled = !!e.cancelled || !!signal?.aborted; }
   const sec = (Date.now() - t0) / 1000;
   if (error) live.ev("error", { msg: scrub(String(error)).slice(0, 1000) });
   else live.ev("answer", { text: answerText(scrub(r.text)), final: true });
   live.ev("end", { ms: Date.now() - t0, ok: !error, account: account ? String(account) : "", input_tokens: r?.input ?? null, output_tokens: r?.output ?? null, note: r?.note || "" });
   try {
     fs.mkdirSync(DATA, { recursive: true });
-    fs.appendFileSync(path.join(DATA, "second-opinion.log.jsonl"), JSON.stringify({ t: new Date().toISOString(), model: name, id: mod.id, account, skipped: r?.skipped?.length ? r.skipped : undefined, host: HOST || undefined, sec, folder: folder || undefined, folder_note: folderNote || undefined, note: r?.note, chars: user.length, images: images.length || undefined, images_note: imagesNote || undefined, input_tokens: r?.input, output_tokens: r?.output, cost: r?.cost, error }) + "\n");
+    fs.appendFileSync(path.join(DATA, "second-opinion.log.jsonl"), JSON.stringify({ t: new Date().toISOString(), model: name, id: mod.id, account, skipped: r?.skipped?.length ? r.skipped : undefined, host: HOST || undefined, sec, thread: thread || undefined, turn: turn || undefined, folder: folder || undefined, folder_note: folderNote || undefined, note: r?.note, chars: user.length, images: images.length || undefined, images_note: imagesNote || undefined, input_tokens: r?.input, output_tokens: r?.output, cost: r?.cost, cancelled: wasCancelled || undefined, error }) + "\n");
   } catch {}
-  if (error) throw new Error(error);
+  if (error) throw Object.assign(new Error(error), { cancelled: wasCancelled });
   const fmt = (n) => (n == null ? "?" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
   const cost = r.note || (r.cost == null ? "cost ?" : `$${r.cost.toFixed(4)}`);
   const via = account && account !== "default" ? ` · account ${account}` : "";
-  const img = imagesNote ? ` · ${imagesNote}` : images.length && prov.type !== "agy" && prov.type !== "claude" ? ` · ${images.length} image${images.length === 1 ? "" : "s"} attached` : "";
-  return `## ${name} (${mod.id}) — ${sec.toFixed(1)} s · ${fmt(r.input)}→${fmt(r.output)} tokens · ${cost}${via}${img}${folderNote ? ` · ${folderNote}` : ""}\n\n${r.text}`;
+  const img = imagesNote ? ` · ${imagesNote}` : images.length && type !== "agy" && type !== "claude" ? ` · ${images.length} image${images.length === 1 ? "" : "s"} attached` : "";
+  let state = r.state || null;
+  if (type === "claude" || type === "codex") state = { history: [...(prior?.state?.history || []), { q: scrub(String(question || "")), a: r.text }] };
+  return { header: `## ${name} (${mod.id}) — ${sec.toFixed(1)} s · ${fmt(r.input)}→${fmt(r.output)} tokens · ${cost}${via}${img}${folderNote ? ` · ${folderNote}` : ""}`, text: r.text, state, provider: type, account: type === "agy" ? (account ?? "default") : null };
 }
 
 // Session of the calling agent: Claude (sessions/<ppid>.json), Codex (rollout in the account's CODEX_HOME).
@@ -1110,7 +1200,7 @@ function imageSummary(images, notes, detail = false) {
 // ---------- MCP server ----------
 // Equivalences with the "consejo" MCP it comes from: consultar→ask, consejo→ask_panel, modelo→model, modelos→models,
 // pregunta→question, archivos→files, con_sesion→include_session, carpeta→folder, sesion_id→session_id,
-// esfuerzo→effort, solo_ver→dry_run.
+// esfuerzo→effort, solo_ver→dry_run, seguir→follow_up, cruzar→cross, hilos→threads.
 // Search-server mode (launched by agy through the plugin that callAgy writes): only grep and glob, nothing below runs.
 const SEARCH_AT = process.argv.indexOf("--search-server");
 if (SEARCH_AT >= 0) { await searchServer(process.argv[SEARCH_AT + 1]); await new Promise(() => {}); }
@@ -1125,20 +1215,25 @@ const sameFamily = !HOST && names.some((n) => cfg0.providers[cfg0.models[n].prov
 const sessionNote = hostWithoutSession() ? ` Here (${HOST}) the session transcript is not available: pass the relevant context in question/files.` : "";
 
 const common = {
-  question: z.string().describe("What you want them to tell you. Be concrete: the plan, the doubt or what has to be reviewed."),
+  question: z.string().describe("What you want them to tell you. Be concrete: the plan, the doubt or what has to be reviewed. With follow_up: your reply (evidence as file:line, the data it asked for, what you want it to make concrete)."),
   files: z.array(z.string()).optional().describe("Absolute paths to include. Optional range: path#L10-200."),
-  include_session: z.boolean().optional().describe("Include the transcript of THIS session (default yes). Subagents must set false and pass files: they would see the main thread's session."),
-  folder: z.string().optional().describe("Project folder that the models with tools (Antigravity/Google, Codex, Claude) may READ on their own to check what they say (read only: no commands, no writes, no URLs). Default: the git repo of the session's directory. Pass the absolute path of the repo/worktree you are working in if it is not that one; \"no\" for none. Careful: they can read any file in it, including ones with secrets."),
+  include_session: z.boolean().optional().describe("Include the transcript of THIS session (default yes). Subagents must set false and pass files: they would see the main thread's session. Not used with follow_up (the model already has the context)."),
+  folder: z.string().optional().describe("Project folder that the models with tools (Antigravity/Google, Codex, Claude) may READ on their own to check what they say (read only: no commands, no writes, no URLs). Default: the git repo of the session's directory (with follow_up: the folder each model of the thread already had). Pass the absolute path of the repo/worktree you are working in if it is not that one; \"no\" for none. Careful: they can read any file in it, including ones with secrets."),
   session_id: z.string().optional().describe("Force another session by id."),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional().describe("Reasoning effort for OpenRouter/OpenAI/Codex/Claude. Google models carry it in their name and ignore it."),
   max_kchars: z.number().optional().describe("Cap of the transcript in thousands of characters."),
   dry_run: z.boolean().optional().describe("Sends nothing: returns what would be sent (size and excerpt, and which images). To check privacy or size."),
   images: z.array(z.string()).optional().describe("Absolute paths of images the models should SEE: screenshots, renders, photos or diagrams to judge (png, jpg, webp, gif; limits set in Orchestra, by default up to 8 images of 5 MB each). Use it whenever the question is about how something looks."),
-  session_images: z.number().int().min(0).max(8).optional().describe("How many of the latest images in this session transcript (pasted screenshots, images read with tools) to send as images too. Default set in Orchestra (3); 0 = none."),
+  session_images: z.number().int().min(0).max(8).optional().describe("How many of the latest images in this session transcript (pasted screenshots, images read with tools) to send as images too. Default set in Orchestra (3); 0 = none. Not used with follow_up."),
+  follow_up: z.string().optional().describe("Thread id of an earlier answer (\"thread …\" at its top) to ANSWER BACK in that same conversation: the model remembers what it read and reasoned. Only question, files, images and folder are sent (not the session again)."),
+  cross: z.boolean().optional().describe("With follow_up on a panel thread: each model also gets the latest answer of the others and must say where it disagrees, what they missed and whether it changes its verdict (a debate)."),
 };
+// The guide agents read: when to follow up and when to start fresh.
+const THREADS_USAGE = `Every answer carries a thread id. Start a NEW consult (no follow_up) when you want an independent verdict. Pass follow_up with that id to answer back in the same conversation: when what it says clashes with what you see in the code (rebut it with file:line evidence), when it ends with "What I need from the agent:" (give it that data), or to make it concrete. It changes its mind only on evidence. Each turn re-sends the conversation to the provider (more input tokens, much less time than starting over); 1-3 follow-ups are usually enough. Google (agy) models resume their own conversation; Claude, Codex and HTTP models get the earlier turns again as text. The threads tool lists the open ones (they expire after ${THREAD_DAYS} days).`;
 
 // Live files: keyed by the CALLING Claude session (sessions/<ppid>.json, never the session_id parameter, which may name
 // another session for its transcript), else by the calling process. One `ms` per tool call: an ask_panel groups by it.
+// The same key marks the threads this session started (the threads tool lists those by default).
 function liveKey() {
   if (!HOST) {
     for (const pid of [process.ppid, process.env.CLAUDE_PID]) {
@@ -1155,39 +1250,194 @@ function liveCall(question) {
 }
 try { cleanLive(DATA); } catch {}
 
-const server = new McpServer({ name: "second-opinion", version: "1.1.0" });
+// ---------- threads (threads.mjs): first consult, follow-ups, list ----------
+const THREADS = threadsDir(DATA);
+try { cleanThreads(THREADS); } catch {}
+const inFlight = inFlightGuard();
+const reply = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+const threadHint = (id) => (id ? `\n\n[thread ${id}: pass follow_up: "${id}" to answer back in this same conversation]` : "");
 
-server.registerTool("ask", {
-  title: "Ask another model",
-  description: `Asks ONE model from another family (different blind spots) for its opinion, like an advisor: by default it gets the transcript of this session. Use it before launching big work, before calling something done or when stuck. Models: ${modelList}. What is sent goes to that provider (system reminders, emails and keys are stripped). Models with tools can also read the project folder (folder parameter). They can also SEE images (images parameter, plus the latest images of the session).${sessionNote}${sameFamily} Answers follow the language of the question.`,
-  inputSchema: { model: alias.optional().describe("Model alias (default: the one set in Orchestra)"), ...common },
-}, async (a) => {
-  const model = a.model || defaultModel();
-  if (!model || !loadConfig().models[model]) return { isError: true, content: [{ type: "text", text: `unknown or disabled model "${a.model || ""}". Enabled: ${Object.keys(loadConfig().models).join(", ") || "none"}` }] };
-  const { user, info, folder, folderNote, images, imageNotes } = prepareInput(a, model);
-  if (a.dry_run) return { content: [{ type: "text", text: `${info}${folderNote ? ` · ${folderNote}` : ""}${imageSummary(images, imageNotes, true)}\nTotal to send: ${user.length} characters\n\n--- start ---\n${user.slice(0, 1500)}\n…\n--- end ---\n${user.slice(-2500)}` }] };
-  try {
-    return { content: [{ type: "text", text: `(${info}${imageSummary(images, imageNotes)})\n\n` + (await askOne(model, user, a.effort, folder, images, folderNote, liveCall(a.question))) }] };
-  } catch (e) {
-    return { isError: true, content: [{ type: "text", text: `${model}: ${e.message}` }] };
+/** Thread of a first consult (none if it was cancelled or no model answered). `done` = [{ name, ok, text, state, provider, folder, account }]. */
+function newThread(prefix, a, done, folder, signal) {
+  if (signal?.aborted) return null;
+  try { return createThread(THREADS, { prefix, key: liveKey(), topic: scrub(a.question || ""), folder, results: done }); }
+  catch (e) { log("could not save the thread:", e.message); return null; }
+}
+
+// Folder of one member in a follow-up turn. The guards run AGAIN every turn (realpath, forbidden folders, agent config
+// that the CLI would start): something may have been planted since the last one. The member keeps the folder it had
+// unless `folder` changes it; a NEW folder is explained in the message (agy: it cannot learn it from a new system
+// text; claude/codex get the folder text in their system prompt on every call). HTTP models never read folders.
+function followUpFolder(type, member, param) {
+  const before = member.folder || null;
+  if (type !== "agy" && type !== "codex" && type !== "claude") return { folder: null, info: param ? "folder ignored (this model has no tools)" : "" };
+  let rf = param !== undefined ? resolveFolder(param, null) : before ? resolveFolder(before, null) : { folder: null, info: "" };
+  let folderNote = null;
+  const runs = rf.folder ? folderRunsCode(rf.folder, type) : [];
+  if (runs.length) { folderNote = folderNotShared(rf.folder, runs); rf = { folder: null, info: "" }; }
+  const isNew = !!rf.folder && (!before || norm(rf.folder) !== norm(before));
+  const newFolder = isNew && type === "agy" ? `${withFolder(rf.folder, { search: searchAgy(`${searchPluginName()}_search`) })}\n<folder_tree path="${rf.folder}">\n${folderTree(rf.folder)}\n</folder_tree>` : null;
+  return { folder: rf.folder, info: rf.info, folderNote, newFolder, noFolder: !rf.folder && !!before };
+}
+
+/** Resumes one or several models of a thread in parallel and records the turn. `names` null = every member. */
+async function followUp(id, names, a, signal) {
+  const h = readThread(THREADS, id);
+  const { list, missing } = pickMembers(h, names);
+  if (missing.length) return reply(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not in thread ${h.id} (members: ${Object.keys(h.members).join(", ")}). To bring in another model, start a new consult.`, true);
+  const cfg = loadConfig();
+  const off = list.filter((n) => !cfg.models[n]);
+  if (off.length) return reply(`${off.join(", ")}: disabled or unknown now. Enabled: ${Object.keys(cfg.models).join(", ") || "none"}`, true);
+  const typeOf = (n) => cfg.providers[cfg.models[n].provider]?.type || "http";
+  const { images, notes: imageNotes } = prepareImages(cfg, a.images || [], [], 0);
+  const files = a.files?.length ? readFiles(a.files) : "";
+  const cross = !!a.cross && Object.keys(h.members).length > 1;
+  const plan = Object.fromEntries(list.map((n) => {
+    const f = followUpFolder(typeOf(n), h.members[n], a.folder);
+    const user = followUpMessage({ question: a.question, cross }, h, n, { newFolder: f.newFolder, noFolder: f.noFolder, files, images: images.length ? imageList(images) : "", scrub });
+    return [n, { ...f, user, turn: (h.members[n].turns || 1) + 1 }];
+  }));
+  const folders = [...new Set(list.map((n) => plan[n].folder).filter(Boolean))];
+  const notes = [...new Set(list.flatMap((n) => [plan[n].folderNote, !plan[n].folder && a.folder ? plan[n].info : null]).filter(Boolean))];
+  const info = `thread ${h.id} · ${folders.length ? `folder ${folders.join(", ")}` : "no folder"}${notes.length ? ` (${notes.join("; ")})` : ""}${cross ? " · crossed" : a.cross ? " · nothing to cross (one model)" : ""}${imageSummary(images, imageNotes)}`;
+  if (a.dry_run) {
+    const resend = (n) => {
+      const st = h.members[n].state || {};
+      if (Array.isArray(st.messages)) return ` + history re-sent: ${st.messages.reduce((t, m) => t + String(m.content || "").length, 0)} characters`;
+      if (Array.isArray(st.history)) return ` + earlier turns re-sent: ${historyText(st.history, scrub).length} characters`;
+      return " (agy keeps the conversation)";
+    };
+    return reply(`${info}\n` + list.map((n) => `${n}: turn ${plan[n].turn}, ${plan[n].user.length} new characters${resend(n)}${plan[n].newFolder ? " · new folder" : plan[n].noFolder ? " · no folder now" : ""}`).join("\n") + `\n\n--- ${list[0]} ---\n${plan[list[0]].user.slice(0, 4000)}`);
   }
-});
+  const busy = inFlight.claim(h.id, list);
+  if (busy.length) return reply(`a follow-up to ${busy.join(", ")} in thread ${h.id} is already running: wait for its answer.`, true);
+  let res;
+  try {
+    const call = liveCall(a.question);
+    res = await Promise.allSettled(list.map((n) => askOne(n, plan[n].user, { effort: a.effort, folder: plan[n].folder, images, folderNote: plan[n].folderNote, call, question: a.question, signal, prior: h.members[n], thread: h.id, turn: plan[n].turn })));
+  } finally { inFlight.release(h.id, list); }
+  // Cancelled: the agent never sees these answers, so they are not recorded (the history stays as it saw it).
+  if (signal?.aborted) res = res.map((r) => (r.status === "fulfilled" ? { status: "rejected", reason: cancelledError() } : r));
+  const done = res.flatMap((r, i) => (r.status === "fulfilled" ? [{ name: list[i], text: r.value.text, state: r.value.state, folder: plan[list[i]].folder }] : []));
+  try { if (done.length) recordTurns(THREADS, h.id, done, h); } catch (e) { log(`could not save thread ${h.id}:`, e.message); }
+  const txt = res.map((r, i) => (r.status === "fulfilled" ? `${r.value.header} · turn ${plan[list[i]].turn}\n\n${r.value.text}` : `## ${list[i]} — FAILED\n${r.reason?.message || r.reason}`)).join("\n\n---\n\n");
+  return reply(`(${info})\n\n${txt}${done.length ? threadHint(h.id) : ""}`, res.every((r) => r.status === "rejected"));
+}
 
-server.registerTool("ask_panel", {
-  title: "Ask a panel of models",
-  description: `Asks several models the same thing IN PARALLEL and returns each opinion separately (if one fails, the rest go on). Default: ${cfg0.panel_default.join(", ") || "-"}. Use it for design or architecture decisions and important reviews. Takes images too (images parameter). Models: ${modelList}.${sessionNote}${sameFamily}`,
-  inputSchema: { models: z.array(alias).optional().describe("Which models (default: the panel set in Orchestra)"), ...common },
-}, async (a) => {
+// Automatic debate: `rounds` turns of follow_up + cross on the panel thread, one after another; all of them are returned.
+// Stops early if a round fails completely or the call is cancelled.
+const roundPrompt = (k, n) => `Debate round ${k} of ${n}: read what the other advisors said. Say where you disagree and why, what they missed and whether your verdict changes; if you agree, say so in one line and add only what is new. End with your final verdict in one line.`;
+async function debate(first, id, a, signal) {
+  const n = Math.min(Math.max(0, Math.trunc(a.rounds || 0)), 3);
+  if (!n || !id || first.isError || a.dry_run) return first;
+  const parts = [first.content[0].text];
+  for (let k = 1; k <= n; k++) {
+    if (signal?.aborted) { parts.push(`=== DEBATE ROUND ${k}/${n} ===\n${CANCELLED}`); break; }
+    const r = await followUp(id, a.follow_up ? a.models : null, { question: roundPrompt(k, n), cross: true, effort: a.effort }, signal);
+    parts.push(`=== DEBATE ROUND ${k}/${n} ===\n${r.content[0].text}`);
+    if (r.isError) break;
+  }
+  return reply(parts.join("\n\n"));
+}
+
+async function askTool(a, signal) {
+  if (a.follow_up) {
+    let model = a.model;
+    if (!model) {
+      const ms = Object.keys(readThread(THREADS, a.follow_up).members);
+      if (ms.length !== 1) return reply(`thread ${a.follow_up} has several models (${ms.join(", ")}): pass model to answer one of them, or use ask_panel with follow_up to answer all of them`, true);
+      model = ms[0];
+    }
+    return await followUp(a.follow_up, [model], a, signal);
+  }
+  const model = a.model || defaultModel();
+  if (!model || !loadConfig().models[model]) return reply(`unknown or disabled model "${a.model || ""}". Enabled: ${Object.keys(loadConfig().models).join(", ") || "none"}`, true);
+  const { user, info, folder, folderNote, images, imageNotes } = prepareInput(a, model);
+  if (a.dry_run) return reply(`${info}${folderNote ? ` · ${folderNote}` : ""}${imageSummary(images, imageNotes, true)}\nTotal to send: ${user.length} characters\n\n--- start ---\n${user.slice(0, 1500)}\n…\n--- end ---\n${user.slice(-2500)}`);
+  let x;
+  try { x = await askOne(model, user, { effort: a.effort, folder, images, folderNote, call: liveCall(a.question), question: a.question, signal }); }
+  catch (e) { return reply(`${model}: ${e.message}`, true); }
+  const id = newThread(model, a, [{ name: model, ok: true, ...x, folder }], folder, signal);
+  return reply(`(${id ? `thread ${id} · ` : ""}${info}${imageSummary(images, imageNotes)})\n\n${x.header}\n\n${x.text}${threadHint(id)}`);
+}
+
+async function panelTool(a, signal) {
+  if (a.follow_up) return await debate(await followUp(a.follow_up, a.models, a, signal), a.follow_up, a, signal);
   const c = loadConfig();
-  const list = (a.models?.length ? a.models : c.panel_default).filter((m) => c.models[m]);
-  if (!list.length) return { isError: true, content: [{ type: "text", text: "no enabled models in the panel" }] };
+  const list = [...new Set(a.models?.length ? a.models : c.panel_default)].filter((m) => c.models[m]);
+  if (!list.length) return reply("no enabled models in the panel", true);
   const prepared = list.map((m) => ({ m, ...prepareInput(a, m) }));
-  if (a.dry_run) return { content: [{ type: "text", text: prepared.map((p) => `${p.m}: ${p.info}${p.folderNote ? ` · ${p.folderNote}` : ""}, ${p.user.length} characters`).join("\n") + imageSummary(prepared[0].images, prepared[0].imageNotes, true) }] };
+  if (a.dry_run) return reply(prepared.map((p) => `${p.m}: ${p.info}${p.folderNote ? ` · ${p.folderNote}` : ""}, ${p.user.length} characters`).join("\n") + imageSummary(prepared[0].images, prepared[0].imageNotes, true));
   const call = liveCall(a.question);
-  const res = await Promise.allSettled(prepared.map((p) => askOne(p.m, p.user, a.effort, p.folder, p.images, p.folderNote, call)));
-  const txt = res.map((r, i) => (r.status === "fulfilled" ? r.value : `## ${list[i]} — FAILED\n${r.reason?.message || r.reason}`)).join("\n\n---\n\n");
-  return { content: [{ type: "text", text: `(${prepared[0].info}${imageSummary(prepared[0].images, prepared[0].imageNotes)})\n\n${txt}` }], isError: res.every((r) => r.status === "rejected") };
+  const res = await Promise.allSettled(prepared.map((p) => askOne(p.m, p.user, { effort: a.effort, folder: p.folder, images: p.images, folderNote: p.folderNote, call, question: a.question, signal })));
+  const done = res.map((r, i) => (r.status === "fulfilled" ? { name: list[i], ok: true, ...r.value, folder: prepared[i].folder } : { name: list[i], ok: false }));
+  const id = newThread("panel", a, done, prepared.find((p, i) => p.folder && res[i].status === "fulfilled")?.folder || null, signal);
+  const txt = res.map((r, i) => (r.status === "fulfilled" ? `${r.value.header}\n\n${r.value.text}` : `## ${list[i]} — FAILED\n${r.reason?.message || r.reason}`)).join("\n\n---\n\n");
+  return await debate(reply(`(${id ? `thread ${id} · ` : ""}${prepared[0].info}${imageSummary(prepared[0].images, prepared[0].imageNotes)})\n\n${txt}${threadHint(id)}`, res.every((r) => r.status === "rejected")), id, a, signal);
+}
+
+// Background (MCP tasks, an EXPERIMENTAL API of the SDK). With "background": true in the config (read at start), ask and
+// ask_panel are registered with taskSupport "optional": a client that asks for a task gets the call back at once and a
+// notification when it ends; a client that does not gets the same result as always (the SDK polls the task for it).
+// Cancelling: a plain call through its request signal (notifications/cancelled); a task through its status "cancelled"
+// in the store (looked at every second). Either one aborts the signal, which kills the provider process.
+const BACKGROUND = cfg0.background === true;
+const server = BACKGROUND
+  ? new McpServer({ name: "second-opinion", version: "1.1.0" }, { capabilities: { tasks: { requests: { tools: { call: {} } }, cancel: {} } }, taskStore: new InMemoryTaskStore() })
+  : new McpServer({ name: "second-opinion", version: "1.1.0" });
+const failed = (name, a, e) => reply(e?.cancelled ? `${name}: ${CANCELLED}` : `${a.model || a.follow_up || name}: ${e?.message || e}`, true);
+
+function registerConsult(name, config, fn) {
+  const run = async (a, signal) => { try { return await fn(a, signal); } catch (e) { return failed(name, a, e); } };
+  if (!BACKGROUND) return server.registerTool(name, config, (a, extra) => run(a, extra?.signal));
+  server.experimental.tasks.registerToolTask(name, { ...config, execution: { taskSupport: "optional" } }, {
+    async createTask(a, extra) {
+      const task = await extra.taskStore.createTask({ ttl: Math.max(extra.taskRequestedTtl || 0, 6 * 3600_000), pollInterval: 1000 });
+      const ac = new AbortController();
+      const watch = setInterval(async () => {
+        const t = await extra.taskStore.getTask(task.taskId).catch(() => null);
+        if (!t || t.status === "cancelled") { ac.abort(); clearInterval(watch); }
+      }, 1000);
+      const signal = extra.signal ? AbortSignal.any([extra.signal, ac.signal]) : ac.signal;
+      (async () => {
+        const res = await run(a, signal);
+        clearInterval(watch);
+        try { await extra.taskStore.storeTaskResult(task.taskId, "completed", res); } catch {} // already cancelled or expired
+      })();
+      return { task };
+    },
+    getTask: (_a, extra) => extra.taskStore.getTask(extra.taskId),
+    getTaskResult: (_a, extra) => extra.taskStore.getTaskResult(extra.taskId),
+  });
+}
+
+registerConsult("ask", {
+  title: "Ask another model",
+  description: `Asks ONE model from another family (different blind spots) for its opinion, like an advisor: by default it gets the transcript of this session. Use it before launching big work, before calling something done or when stuck. ${THREADS_USAGE} Models: ${modelList}. What is sent goes to that provider (system reminders, emails and keys are stripped). Models with tools can also read the project folder (folder parameter). They can also SEE images (images parameter, plus the latest images of the session).${sessionNote}${sameFamily} Answers follow the language of the question.`,
+  inputSchema: { model: alias.optional().describe("Model alias (default: the one set in Orchestra). With follow_up: not needed for a one-model thread; on a panel thread, the one of its models you answer."), ...common },
+}, askTool);
+
+registerConsult("ask_panel", {
+  title: "Ask a panel of models",
+  description: `Asks several models the same thing IN PARALLEL and returns each opinion separately (if one fails, the rest go on). Default: ${cfg0.panel_default.join(", ") || "-"}. Use it for design or architecture decisions and important reviews. It returns ONE thread id for all of them: follow_up resumes them all in parallel (or only the ones in models), and cross: true gives each one the latest answer of the others so they debate (where they disagree, what the others missed, whether it changes their verdict). ${THREADS_USAGE} Takes images too (images parameter). Models: ${modelList}.${sessionNote}${sameFamily}`,
+  inputSchema: {
+    models: z.array(alias).optional().describe("Which models (default: the panel set in Orchestra; with follow_up: every model of the thread)"),
+    rounds: z.number().int().min(0).max(3).optional().describe("Automatic debate: after the answers, N rounds (max 3) in which every model reads what the others said and answers back (follow_up + cross), one round after another; all rounds are returned. Each round takes about as long as a consult and re-sends the conversation: for important decisions. With follow_up, the rounds continue that thread."),
+    ...common,
+  },
+}, panelTool);
+
+server.registerTool("threads", {
+  title: "Open threads with other models",
+  description: `Lists the Second Opinion threads (consults you can continue with follow_up): id, models × turns, age, folder and topic. By default the ones started from this session. Threads expire after ${THREAD_DAYS} days.`,
+  inputSchema: { all: z.boolean().optional().describe("Every saved thread, not only the ones of this session.") },
+}, async (a) => {
+  try { cleanThreads(THREADS); } catch {}
+  const key = liveKey();
+  const list = listThreads(THREADS).filter((h) => a.all || h.key === key);
+  if (!list.length) return reply(a.all ? "There are no saved threads." : "No threads from this session (all: true lists every saved one).");
+  return reply(list.slice(0, 30).map((h) => `${h.id} · ${Object.entries(h.members).map(([n, m]) => `${n}×${m.turns || 1}`).join(", ")} · ${age(h.updated || h.created)} ago${h.folder ? ` · ${h.folder}` : ""}\n   ${h.topic || ""}`).join("\n") + (list.length > 30 ? `\n…and ${list.length - 30} more` : ""));
 });
 
-log(`ready · host=${HOST || "claude"} · data=${DATA} · config=${CONFIG_DIR} · ppid=${process.ppid} · CLAUDE_PID=${process.env.CLAUDE_PID || "-"} · session=${hostSession()?.via || "none"}`);
+log(`ready · host=${HOST || "claude"} · data=${DATA} · config=${CONFIG_DIR} · ppid=${process.ppid} · CLAUDE_PID=${process.env.CLAUDE_PID || "-"} · session=${hostSession()?.via || "none"}${BACKGROUND ? " · background tasks on" : ""}`);
 await server.connect(new StdioServerTransport());

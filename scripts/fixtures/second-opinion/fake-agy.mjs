@@ -14,6 +14,8 @@ import { spawn } from 'node:child_process';
 const up = process.env.USERPROFILE || '';
 const account = up.includes('so-account-') ? path.basename(up) : process.env.FAKE_AGY_DEFAULT || 'default';
 const args = process.argv.slice(2);
+// --conversation <id>: a resumed conversation (like the real agy, the result keeps that id).
+const conversation = args.includes('--conversation') ? args[args.indexOf('--conversation') + 1] : null;
 const addDirs = args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : []));
 const imgDirs = addDirs.filter((d) => path.basename(d) === 'images');
 const images = imgDirs.flatMap((d) => fs.readdirSync(d).sort().map((f) => {
@@ -63,7 +65,9 @@ async function mcpCalls(cfg, calls) {
 process.stdin.on('end', async () => {
   let content = '';
   try { content = JSON.parse(input.split('\n')[0]).message.content; } catch {}
-  logLine({ content, plugins, settings, cwd: process.cwd(), launchedFromFolders });
+  logLine({ content, plugins, settings, cwd: process.cwd(), launchedFromFolders, conversation, pid: process.pid });
+  // FAKE_AGY_SLEEP ms: a slow model (the tests cancel it meanwhile and check that this process is gone).
+  if (process.env.FAKE_AGY_SLEEP) await new Promise((ok) => setTimeout(ok, +process.env.FAKE_AGY_SLEEP));
   if (process.env.FAKE_AGY_FOREIGN_MCP) {
     console.log(JSON.stringify({ event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { Arguments: { ServerName: plugins[0] ? plugins[0].name + '_search' : 'x' }, ServerName: 'other_server', ToolName: 'grep' } } } }));
     await new Promise((ok) => setTimeout(ok, 20_000));
@@ -95,5 +99,5 @@ process.stdin.on('end', async () => {
     }
   }
   const m = args.includes('--model') ? args[args.indexOf('--model') + 1] : '?';
-  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `answer from ${account} with ${m} (${input.length} bytes, saw ${images.length} images)${searched}`, usage: { input_tokens: 10, output_tokens: 5 } } }));
+  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `answer from ${account} with ${m} (${input.length} bytes, saw ${images.length} images)${conversation ? ` resuming ${conversation}` : ''}${searched}`, usage: { input_tokens: 10, output_tokens: 5 }, conversation_id: conversation || `conv-${account}-${process.pid}` } }));
 });
