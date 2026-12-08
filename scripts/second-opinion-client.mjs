@@ -10,7 +10,8 @@ const BUNDLE = path.join(ROOT, 'src-tauri', 'addons', 'second-opinion.mjs');
 /** Launches the bundle (or another server script) and talks JSON-RPC over stdio. */
 export function server(env = {}, cwd = os.tmpdir(), script = BUNDLE) {
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME)/i.test(k)));
-  const p = spawn(process.execPath, [script], { cwd, env: { ...clean, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  // No background health check: it would launch the real CLIs (a test that wants it runs --doctor itself).
+  const p = spawn(process.execPath, [script], { cwd, env: { ...clean, SECOND_OPINION_NO_DOCTOR: '1', ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '', id = 0;
   const waiting = new Map();
   p.stdout.on('data', (d) => {

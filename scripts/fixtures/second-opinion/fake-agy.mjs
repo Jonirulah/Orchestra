@@ -26,10 +26,21 @@ let input = '';
 const logLine = (extra = {}) => {
   if (process.env.FAKE_AGY_LOG) fs.appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ account, args: args.slice(0, 2), allArgs: args, forced: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE || null, images, ...extra }) + '\n');
 };
+// Health check: `--version`, `models` (FAKE_AGY_MODELS = comma list, default below) and `usage`. Account name with
+// "signedout": usage fails like the real agy without a sign-in; with "3pzero": the Claude/GPT 5-hour bucket is at 0.
+if (args[0] === '--version') { console.log(process.env.FAKE_AGY_VERSION || '1.5.26'); process.exit(0); }
+if (args[0] === 'models') {
+  if (account.includes('signedout')) { console.error('Error: not signed in'); process.exit(1); }
+  console.log('Fetching available models...');
+  for (const m of (process.env.FAKE_AGY_MODELS || 'gemini-pro-orchestrator-argon,gemini-4-neon-xhigh,gemini-4-hydrogen-xhigh,claude-opus-5-5-medium').split(',')) console.log(`${m}\t${m}`);
+  process.exit(0);
+}
 if (args[0] === 'usage') {
   logLine();
+  if (account.includes('signedout')) { console.log(JSON.stringify({ status: 'ERROR', error: 'not signed in: run agy to sign in' })); process.exit(1); }
   const f = account.includes('exhausted') ? 0 : 0.5;
-  console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.7 }, { id: 'gemini-5h', window: '5h', remaining_fraction: f, reset_time: '2099-01-01T00:00:00Z' }] }] } } }));
+  const p3 = account.includes('3pzero') ? 0 : 1;
+  console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.7 }, { id: 'gemini-5h', window: '5h', remaining_fraction: f, reset_time: '2099-01-01T00:00:00Z' }] }, { name: 'Claude and GPT models', buckets: [{ id: '3p-weekly', window: 'weekly', remaining_fraction: 1 }, { id: '3p-5h', window: '5h', remaining_fraction: p3, reset_time: '2099-01-01T00:00:00Z' }] }] } } }));
   process.exit(0);
 }
 // FAKE_AGY_USAGE_SEQ: a JSON list of usage objects given one per call, in order (the counter lives in FAKE_AGY_SEQ_FILE),

@@ -39,18 +39,19 @@ function imageFiles() {
   return f;
 }
 
-test('bundle: initialize + tools/list with ask, ask_panel and threads (and the image and thread parameters)', async () => {
+test('bundle: initialize + tools/list with ask, ask_panel, providers and threads (and the image and thread parameters)', async () => {
   const s = server({ SECOND_OPINION_DATA_DIR: dataDir() });
   try {
     const ini = await s.start();
     assert.equal(ini.result.serverInfo.name, 'second-opinion');
     const l = (await s.list()).result.tools;
-    assert.deepEqual(l.map((t) => t.name).sort(), ['ask', 'ask_panel', 'threads']);
+    assert.deepEqual(l.map((t) => t.name).sort(), ['ask', 'ask_panel', 'providers', 'threads']);
     assert.ok('all' in l.find((t) => t.name === 'threads').inputSchema.properties);
+    assert.ok('refresh' in l.find((t) => t.name === 'providers').inputSchema.properties);
     assert.ok('rounds' in l.find((t) => t.name === 'ask_panel').inputSchema.properties);
     // background is off by default: no task execution is announced.
     for (const tool of l) assert.ok([undefined, 'forbidden'].includes(tool.execution?.taskSupport), tool.name);
-    for (const tool of l.filter((t) => t.name !== 'threads')) {
+    for (const tool of l.filter((t) => !['threads', 'providers'].includes(t.name))) {
       for (const k of ['question', 'files', 'include_session', 'folder', 'session_id', 'effort', 'max_kchars', 'dry_run', 'images', 'session_images', 'follow_up', 'cross']) assert.ok(k in tool.inputSchema.properties, `${tool.name}.${k}`);
       assert.match(tool.inputSchema.properties.images.description, /screenshots, renders, photos/);
     }

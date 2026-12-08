@@ -392,3 +392,35 @@ fn consult_labels_of_a_follow_up_read_the_thread() {
     assert!(valid_thread_id("neon-4f2a9c"));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn doctor_without_node_is_the_report() {
+    let p = paths(&tmp("doctor-nonode"));
+    let v = doctor_in(&p, None, Some("sk-or-secret"), false, None);
+    assert_eq!(v["error"], "node-missing");
+    assert!(v["node"].is_null());
+}
+
+#[test]
+fn doctor_report_is_the_first_line() {
+    let v = parse_doctor("{\"t\":1,\"models\":{}}\n[second-opinion] ready\n");
+    assert_eq!(v["t"], 1);
+    let e = parse_doctor("\nTypeError: boom\n");
+    assert!(e["error"].as_str().unwrap().contains("TypeError: boom"), "{e}");
+    assert!(parse_doctor("")["error"].is_string());
+}
+
+/// The real server through Node (skipped where there is no Node): the report comes back and is parsed.
+#[test]
+fn doctor_runs_the_server() {
+    let Some(node) = find_node(std::env::var_os("PATH").as_deref()) else { return };
+    let p = paths(&tmp("doctor-run"));
+    ensure_files(&p).unwrap();
+    // No enabled model: nothing is launched or asked over the network, only the self-test of the read-only tools runs.
+    std::fs::write(p.data.join("models.json"), r#"{"providers":{},"models":{}}"#).unwrap();
+    let v = doctor_in(&p, Some(&node), None, true, None);
+    assert_eq!(v["self"]["read"], true, "{v}");
+    assert_eq!(v["self"]["confined"], true, "{v}");
+    assert!(v["models"].as_object().is_some_and(|m| m.is_empty()), "{v}");
+    assert!(p.data.join("doctor.json").exists());
+}

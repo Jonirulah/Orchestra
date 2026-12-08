@@ -1666,8 +1666,9 @@ async function checkHttp(name, prov, cfg) {
   r.base = prov.base;
   const k = prov.key ? keys()[prov.key] || process.env[prov.key] : null;
   if (prov.key && !k) { r.status = "missing"; r.problems.push({ msg: `no key ${prov.key}`, fix: `add ${prov.key} in the Second Opinion card (keys.local.json) or as an environment variable` }); return r; }
-  if (k && /api\.openai\.com/i.test(prov.base) && /^sk-or-/i.test(k)) r.problems.push({ msg: `${prov.key} holds an OpenRouter key, but this provider is OpenAI`, fix: "point the provider to https://openrouter.ai/api/v1, or put an OpenAI key in it" });
   const openrouter = /openrouter/i.test(prov.base) || prov.reasoning === "openrouter";
+  // An OpenRouter key (sk-or-...) sent to another API is the usual cause of a 401 there.
+  const orKeyElsewhere = !!k && !openrouter && /^sk-or-/i.test(k);
   try {
     if (openrouter && k) {
       const res = await fetch(prov.base.replace(/\/+$/, "") + "/key", { headers: { authorization: "Bearer " + k }, signal: AbortSignal.timeout(8000) });
@@ -1676,8 +1677,17 @@ async function checkHttp(name, prov, cfg) {
       const d = j.data || {};
       r.credit = { limit: d.limit ?? null, remaining: d.limit_remaining ?? null, usage: d.usage ?? null };
       if (typeof d.limit_remaining === "number" && d.limit_remaining <= 0) r.problems.push({ msg: "no credit left on this key", fix: "add credit on openrouter.ai or raise the key's limit" });
-    } else if (!k || /127\.0\.0\.1|localhost/i.test(prov.base)) {
-      const res = await fetch(prov.base.replace(/\/+$/, "") + "/models", { headers: k ? { authorization: "Bearer " + k } : {}, signal: AbortSignal.timeout(4000) });
+    } else {
+      // GET /models costs nothing on OpenAI-compatible APIs and needs a valid key.
+      const res = await fetch(prov.base.replace(/\/+$/, "") + "/models", { headers: k ? { authorization: "Bearer " + k } : {}, signal: AbortSignal.timeout(8000) });
+      if (res.status === 401 || res.status === 403) {
+        const j = await res.json().catch(() => ({}));
+        r.status = "missing";
+        r.problems.push(orKeyElsewhere
+          ? { msg: `${prov.key} holds an OpenRouter key, but this provider is ${prov.base} (HTTP ${res.status})`, fix: "point the provider to https://openrouter.ai/api/v1, or put this API's own key in it" }
+          : { msg: `key rejected: ${j.error?.message || `HTTP ${res.status}`}`, fix: `put a valid key in ${prov.key || "the provider"}` });
+        return r;
+      }
       if (!res.ok) r.problems.push({ msg: `GET /models answered HTTP ${res.status}`, fix: "check the base URL" });
     }
   } catch (e) {

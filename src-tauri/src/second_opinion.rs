@@ -870,6 +870,58 @@ pub async fn so_agy_models(dir: Option<String>) -> Result<Vec<(String, String)>,
     .map_err(|e| e.to_string())?
 }
 
+// ---------- health check of the advisors ----------
+
+/// Runs the server with `--doctor` (cheap checks, cached by the server for 10 minutes; `force` checks again) or with
+/// `--doctor-live <model>` (one real call, uses quota) and returns its JSON report. Without Node the server cannot run
+/// at all, and that is the report.
+pub(crate) fn doctor_in(p: &Paths, node: Option<&Path>, key: Option<&str>, force: bool, live: Option<&str>) -> Value {
+    let Some(node) = node else {
+        return serde_json::json!({ "node": null, "error": "node-missing" });
+    };
+    let script = p.script.to_string_lossy().into_owned();
+    let mut args = vec![script.as_str()];
+    match live {
+        Some(m) => args.extend(["--doctor-live", m]),
+        None if force => args.extend(["--doctor", "--force"]),
+        None => args.push("--doctor"),
+    }
+    let mut env = vec![(MARKER.to_string(), p.data.to_string_lossy().into_owned())];
+    if let Some(k) = key.filter(|k| !k.is_empty()) {
+        env.push(("OPENROUTER_API_KEY".into(), k.into()));
+    }
+    let timeout = Duration::from_secs(if live.is_some() { 900 } else { 120 });
+    match crate::providers::run_capture_exe(node, &args, &env, &[], timeout) {
+        None => serde_json::json!({ "error": "the health check timed out" }),
+        Some((_, text)) => parse_doctor(&text),
+    }
+}
+
+/// The report is the first line of stdout (stderr follows it); anything else is an error with the last line of output.
+pub(crate) fn parse_doctor(text: &str) -> Value {
+    let first = text.lines().next().unwrap_or("");
+    match serde_json::from_str::<Value>(first) {
+        Ok(v) if v.is_object() => v,
+        _ => {
+            let last = text.trim().lines().last().unwrap_or("no output");
+            serde_json::json!({ "error": format!("the health check failed: {}", crate::mcp_manager::scrub_msg(last, &[])) })
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn so_doctor(app: tauri::AppHandle, force: bool, live: Option<String>) -> Result<Value, String> {
+    let base = crate::store::base_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = paths(&base);
+        ensure_files(&p)?;
+        let node = find_node(std::env::var_os("PATH").as_deref());
+        Ok(doctor_in(&p, node.as_deref(), crate::vault::get(KEY_OPENROUTER).as_deref(), force, live.as_deref()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Is this folder valid as an account? kind = "agy" | "codex". Returns the id it would have.
 #[tauri::command]
 pub fn so_check_dir(kind: String, dir: String) -> Result<String, String> {
