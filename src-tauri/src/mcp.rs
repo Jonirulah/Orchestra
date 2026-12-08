@@ -30,6 +30,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
+/// File transfers and detached jobs on saved hosts (upload_file, download_file, job_*).
+pub(crate) mod host_ops;
+
 pub const DEFAULT_PORT: u16 = 47821;
 pub const MAX_BODY: usize = 256 * 1024;
 const MAX_OUTPUT: usize = 64 * 1024;
@@ -215,6 +218,8 @@ pub struct ApprovalRequest {
     pub address: String,
     pub command: String,
     pub timeout_secs: u64,
+    /// Transfer or job details for the dialog (None for run_command).
+    pub op: Option<host_ops::OpInfo>,
 }
 
 /// Usage report (`usage_report`): read-only, local. `detail` = `summary` | `full`.
@@ -240,6 +245,7 @@ pub struct McpCore {
     approval_wait: Duration,
     running: AtomicUsize,
     pending: AtomicUsize,
+    ops: host_ops::Ops,
 }
 
 impl McpCore {
@@ -255,6 +261,7 @@ impl McpCore {
             approval_wait: APPROVAL_WAIT,
             running: AtomicUsize::new(0),
             pending: AtomicUsize::new(0),
+            ops: Default::default(),
         }
     }
     /// Wires `run_command`: who launches `ssh` and who asks the user. Without them the tool answers that it's unavailable.
@@ -421,7 +428,7 @@ fn dispatch(core: &McpCore, method: &str, params: &Value) -> RpcResult {
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": tool_defs()})),
+        "tools/list" => Ok(json!({"tools": host_ops::with_tools(tool_defs())})),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Err((-32602, "Invalid params: 'name' is required".into()));
@@ -526,6 +533,7 @@ fn call_tool(core: &McpCore, name: &str, args: &Value) -> RpcResult {
         "read_terminal" => Ok(tool_read_terminal(core, args)),
         "run_command" => Ok(tool_run_command(core, args)),
         "usage_report" => Ok(tool_usage_report(core, args)),
+        n if host_ops::handles(n) => Ok(host_ops::call(core, n, args)),
         _ => {
             core.log(name, None, None, false, 0, Some("unknown tool"));
             Err((-32602, format!("Unknown tool: {}", clean_for_log(name))))
@@ -889,6 +897,7 @@ fn tool_run_command(core: &McpCore, args: &Value) -> Value {
             },
             command: cmd.to_string(),
             timeout_secs,
+            op: None,
         };
         match approver.ask(&req, wait) {
             Decision::Approved => decision = "approved",
@@ -2044,6 +2053,8 @@ struct ApprovalEvent {
     command: String,
     timeout_secs: u64,
     expires_in_secs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    op: Option<host_ops::OpInfo>,
 }
 
 /// Pending `ask`-level approvals: the agent's thread waits on a channel until the UI answers.
@@ -2082,6 +2093,7 @@ impl Approver for ApprovalHub {
             command: req.command.clone(),
             timeout_secs: req.timeout_secs,
             expires_in_secs: wait.as_secs(),
+            op: req.op.clone(),
         };
         if self.app.emit("mcp-approval", ev).is_err() {
             self.pending.lock().remove(&id);
@@ -2130,6 +2142,7 @@ impl McpManager {
         let approvals = Arc::new(ApprovalHub::new(app.clone()));
         core.set_exec(crate::mcp_exec::ssh_runner(), approvals.clone());
         core.set_usage(Arc::new(AppUsage(app.clone())));
+        core.ops.setup(host_ops::Setup { mcp_dir: dir.clone(), data_dir: crate::store::base_dir(app).ok(), mover: Arc::new(host_ops::SftpMover) });
         let (token, error) = match load_or_create_token(&dir) {
             Ok(t) => (t, None),
             Err(e) => (String::new(), Some(format!("Could not read or create the MCP token: {e}"))),
@@ -2449,7 +2462,8 @@ mod tests {
         let r = rpc(&core, json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
         let tools = r["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list_hosts", "list_terminals", "read_terminal", "run_command", "usage_report"]);
+        assert_eq!(&names[..5], ["list_hosts", "list_terminals", "read_terminal", "run_command", "usage_report"]);
+        assert_eq!(&names[5..], ["upload_file", "download_file", "transfer_status", "job_start", "job_status", "job_tail", "job_stop", "job_list"]);
         for t in tools {
             assert_eq!(t["inputSchema"]["type"], "object");
             // Only run_command executes things: the rest stay read-only.
@@ -3113,7 +3127,7 @@ mod tests {
         assert_eq!(st, 200, "{head}");
         assert!(head.contains("application/json"), "{head}");
         let v: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 13);
         println!("TOOLS_LIST_RESPONSE={body}");
 
         // read_terminal end to end over HTTP
@@ -3623,7 +3637,7 @@ mod tests {
         };
         let (st, _, body) = send(&auth(&srv), &chunked(LIST, 7));
         assert_eq!(st, 200);
-        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["tools"].as_array().unwrap().len(), 13);
         // without a token: 401 without reading the body
         assert_eq!(send("", &chunked(LIST, 7)).0, 401);
         // chunked body exceeding the cap: 413
