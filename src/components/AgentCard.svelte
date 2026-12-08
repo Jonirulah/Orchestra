@@ -58,6 +58,8 @@
   const subRun = $derived(a.subagents.filter((s) => s.state === 'running').length);
   const cwd = $derived(shortCwd(a.cwd));
   const hasTok = (x?: Tokens) => !!x && (x.requests > 0 || x.output > 0 || fresh(x) > 0);
+  /** Session cost a remote Claude reports in its status line ("$1.23"; below a cent "<$0.01"). */
+  const fmtUsd = (usd: number) => (usd > 0 && usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`);
 </script>
 
 <svelte:window bind:innerWidth={vw} bind:innerHeight={vh} />
@@ -76,10 +78,12 @@
 >
   <div class="head">
     <div class="title">{a.title || label}</div>
-    {#if showPane || account || model}<div class="who">
+    {#if showPane || account || model || a.remote}<div class="who">
+      {#if a.remote}<span class="host" title={t('agents.card.remoteTitle')}>{t('agents.card.onHost', { host: a.remote.host })}</span>{#if showPane || account || model}<span class="sep">·</span>{/if}{/if}
       {#if showPane}<span class="pane">{label}</span>{/if}
       {#if account}{#if showPane}<span class="sep">·</span>{/if}<span class="adot" style:background={account.color}></span><span class="acc">{account.name}</span>{/if}
       {#if model}{#if account || showPane}<span class="sep">·</span>{/if}<span class="model">{model}</span>{/if}
+      {#if a.remote?.costUsd != null}<span class="sep">·</span><span class="cost">{fmtUsd(a.remote.costUsd)}</span>{/if}
     </div>{/if}
     <div class="state" class:wait={a.status === 'waiting'}>
       <span class="st" class:busy={a.status === 'busy'} class:waiting={a.status === 'waiting'} class:idle={a.status === 'idle'}></span>
@@ -170,6 +174,7 @@
   .adot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
   .acc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .model { color: var(--text); white-space: nowrap; }
+  .host, .cost { color: var(--text); white-space: nowrap; }
   .sep { color: var(--faint); }
   .st { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
   .st.busy { background: var(--accent); }

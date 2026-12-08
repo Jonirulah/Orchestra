@@ -73,6 +73,8 @@ export default {
   'agents.card.aria': 'Agent details',
   'agents.card.since': '{status} · for {d}',
   'agents.card.asks': 'Asks for',
+  'agents.card.onHost': 'on {host}',
+  'agents.card.remoteTitle': 'Claude running on this SSH host, seen through its terminal output (Claude status from this host)',
   'agents.card.ctx': 'CONTEXT',
   'agents.card.ctxOf': '{n} of {w} · {pct}%',
   'agents.card.compactMark': 'auto-compact {n}',

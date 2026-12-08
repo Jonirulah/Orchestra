@@ -56,6 +56,9 @@ import type { BackupState } from './backup.ts';
 import * as SW from './savedws.ts';
 import type { SavedWorkspace } from './savedws.ts';
 import * as HV from './hostview.ts';
+import { RemoteClaudeHub, claudeStatusHost, mergeQuota } from './remoteclaudehub.ts';
+import { cleanCard } from './remoteclaude.ts';
+import { uploadDest } from './imagepaste.ts';
 
 export type { Settings };
 
@@ -185,6 +188,18 @@ class AppState {
   private usageTimer: number | undefined;
   private usageBusy = false;
   private quotaAlerts = new Map<string, AlertState>();
+  /** Claude on SSH hosts with «Claude status» on: per-pane state from their terminal output (remoteclaudehub.ts). */
+  readonly remote = new RemoteClaudeHub({
+    target: (id) => {
+      const pane = this.paneById(id);
+      const host = claudeStatusHost(pane, this.hosts);
+      return pane && host ? { pane, host } : undefined;
+    },
+    claudeAccountIds: () => this.claudeAccounts.map((a) => a.id),
+    write: (id, data) => be.ptyWrite(id, data),
+    fetchCard: async (host, sid) => cleanCard(await be.remoteAgentCard(uploadDest(host), sid)),
+    nowMs: () => Date.now(),
+  });
   filter = $state('');
   paletteOpen = $state(false);
   hostDialog = $state<Host | null>(null);
@@ -294,11 +309,13 @@ class AppState {
         onTitle: (id, t) => this.setLive(id, { title: t }),
         onState: (id, state, code) => {
           const was = this.live[id]?.state;
+          if (state === 'exited') this.remote.forget(id); // no `state=clear` comes from a dropped connection
           this.setLive(id, { state, code });
           if (state === 'exited' && was !== 'exited') void this.conn.onExit(id, code); // SSH: reconnect? (the exit sometimes arrives twice)
         },
         onBell: (id) => this.setLive(id, { bell: Date.now() }),
         onOutput: (id, seen) => {
+          if (!seen) this.remote.forget(id); // (re)launch: a new process says everything again
           this.setLive(id, seen ? { output: true, firstOutputAt: Date.now() } : { output: false, state: 'starting', code: undefined, startedAt: Date.now(), firstOutputAt: undefined });
           if (seen) this.conn.outputSeen(id);
         },
@@ -310,6 +327,8 @@ class AppState {
           : r.chars === 1 ? t('terminals.copy.doneOne') : t('terminals.copy.done', { n: r.chars })),
         onShiftHint: () => this.toast(t('terminals.copy.shiftHint')),
         onCwd: (id, cwd) => { if (this.live[id]?.cwd !== cwd) this.setLive(id, { cwd }); },
+        onProgramStatus: (id, data, win32) => this.remote.status(id, data, win32),
+        onClaudeBar: (id, data) => { const acc = this.remote.bar(id, data); if (acc) this.applyRemoteQuota(acc); },
         trackFolder: () => this.settings.gitTrackFolder,
         mdColors: (id) => this.mdColorsFor(id),
         // agents-x (agy-x): agyEnv adds the hook variables of an Antigravity pane whose account has the plugin
@@ -663,9 +682,27 @@ class AppState {
       for (const e of list) {
         if (this.accountById(e.accountId)) next[e.accountId] = { fiveHour: e.fiveHour, sevenDay: e.sevenDay, at: e.at, limits: e.limits };
       }
+      // Claude on SSH hosts reports the quota of the pane's account in memory only; the newer of the two wins.
+      for (const a of this.claudeAccounts) {
+        const q = mergeQuota(next[a.id], this.remote.remoteQuota(a.id));
+        if (q) next[a.id] = q;
+      }
       if (JSON.stringify(next) !== JSON.stringify($state.snapshot(this.quota))) this.quota = next;
       this.checkQuotaAlerts();
     } catch { /* no data: bars are not shown */ }
+  }
+
+  /** A remote Claude reported its account's quota: shown at once (pollQuota keeps merging it). */
+  private applyRemoteQuota(accountId: string): void {
+    const q = mergeQuota(this.quota[accountId], this.remote.remoteQuota(accountId));
+    if (!q || JSON.stringify(q) === JSON.stringify($state.snapshot(this.quota[accountId] ?? null))) return;
+    this.quota = { ...this.quota, [accountId]: q };
+    this.checkQuotaAlerts();
+  }
+
+  /** The card of an agent is open: a remote one reads its transcript tail (throttled; see remoteclaudehub.ts). */
+  wantAgentCard(paneId: string): void {
+    if (this.agents.some((a) => a.paneId === paneId && a.remote)) void this.remote.wantCard(paneId).then(() => void this.pollAgents());
   }
 
   /** Warning (once) when an account crosses 80 % and 95 % of its 5 h window. */
@@ -920,9 +957,12 @@ class AppState {
     try {
       // kinds: the folders of the accounts whose agent says its conversation (Claude: sessions/<pid>.json; Antigravity: its log).
       const found = await be.agentScan(ids, this.accounts.filter((a) => kindOf(providerOf(a)).launch.sessions !== 'none').map((a) => a.dir));
+      // Claude on SSH hosts (remote: no process, no files here). They notify like local ones, but nothing below that
+      // acts on a pane (auto-compact, resume, Super Intelligence, Antigravity) sees them: those use `found`.
+      const remote = this.remote.rows(ids).filter((r) => !found.some((a) => a.paneId === r.paneId));
       let needsYou = false, finished = false;
       let firstWaiting: be.AgentInfo | undefined;
-      for (const a of found) {
+      for (const a of [...found, ...remote]) {
         const was = this.prevStatus.get(a.paneId);
         const pane = this.paneById(a.paneId);
         const name = pane?.title ?? t('store.agentFallback');
@@ -936,10 +976,10 @@ class AppState {
       const snd = needsYou ? this.settings.soundAttention : finished ? this.settings.soundDone : 'none';
       if (snd !== 'none') playSound(snd, this.settings.soundVolume / 100);
       if (firstWaiting) this.alertOutside(firstWaiting);
-      this.agents = found;
+      this.agents = [...found, ...remote];
       void this.refreshSiQuota();
       this.agyEnded(found);
-      this.waitSince = trackWaiting(this.waitSince, found.filter((a) => a.status === 'waiting').map((a) => a.paneId), Date.now()).since;
+      this.waitSince = trackWaiting(this.waitSince, [...found, ...remote].filter((a) => a.status === 'waiting').map((a) => a.paneId), Date.now()).since;
       // A subagent's viewer closes if its agent no longer exists.
       if (this.subagentView && !found.some((a) => a.paneId === this.subagentView!.paneId)) this.subagentView = null;
       if (this.consultView && !found.some((a) => a.paneId === this.consultView!.paneId)) this.consultView = null;
@@ -1739,6 +1779,7 @@ class AppState {
   saveHost(h: Host): void {
     const i = this.hosts.findIndex((x) => x.id === h.id);
     if (i >= 0) this.hosts[i] = h; else this.hosts.push(h);
+    this.remote.unblock(h.id); // its login may have changed: the agent card may read again
     this.persist();
   }
   deleteHost(id: string): void {

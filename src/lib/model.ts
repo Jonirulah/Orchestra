@@ -92,6 +92,9 @@ export interface Host {
   tmux?: boolean;
   /** Opens a second small (non-interactive) SSH connection to show the server's CPU/RAM/disk/network in the status bar. Off by default. */
   remoteMetrics?: boolean;
+  /** Claude status from this host: answer Claude Code's status probe and read its OSC 7501/7502 in this host's SSH panes
+   *  (remoteclaude.ts). Off by default. Installing the status line on the server is a separate, confirmed action. */
+  claudeStatus?: boolean;
   /** Remote ports forwarded automatically on connect (`ssh -L` tunnel to 127.0.0.1; see portdetect.ts / portfwd.rs). */
   forwards?: SavedForward[];
   notes?: string;
@@ -467,15 +470,17 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
   if (h.hostKeyPolicy !== 'confirm' && h.hostKeyPolicy !== 'accept-new') delete h.hostKeyPolicy;
   // Only `true` counts; anything else = off (field absent).
   if ((raw as { remoteMetrics?: unknown }).remoteMetrics === true) h.remoteMetrics = true; else delete h.remoteMetrics;
+  if ((raw as { claudeStatus?: unknown }).claudeStatus === true) h.claudeStatus = true; else delete h.claudeStatus;
   const fw = cleanForwards((raw as { forwards?: unknown }).forwards);
   if (fw) h.forwards = fw; else delete h.forwards;
   return h;
 }
 
-/** What is exported from a host: no internal id or vault flags, and never secrets. */
+/** What is exported from a host: no internal id or vault flags, and never secrets. Nor `claudeStatus`: only the user turns
+ *  it on, on this machine (it makes Orchestra answer that host's terminal output). */
 export function exportHosts(hosts: Host[]): string {
   const out = hosts.map((h) => {
-    const { id: _id, hasPassword: _p, hasPassphrase: _q, ...rest } = h;
+    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, ...rest } = h;
     return rest;
   });
   return JSON.stringify({ orchestraHosts: 1, hosts: out }, null, 2);

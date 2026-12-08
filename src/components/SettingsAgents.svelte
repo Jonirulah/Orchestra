@@ -47,7 +47,7 @@
   }
 
   // Auto-compact: latest reason of each running Claude agent, in words.
-  const claudeAgents = $derived(app.agents.filter((a) => kindOf(a.agent).autoCompact)); // kinds: the ones that can be compacted
+  const claudeAgents = $derived(app.agents.filter((a) => kindOf(a.agent).autoCompact && !a.remote)); // kinds: the ones that can be compacted (never a remote one)
   function compactWhy(a: (typeof app.agents)[number]): string {
     const r = app.compactReasons[a.paneId] ?? (s.autoCompact ? 'needs-idle-check' : 'disabled');
     const dev = app.compactDev;
