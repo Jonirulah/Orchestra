@@ -23,10 +23,10 @@ v8.setFlagsFromString("--enable-experimental-regexp-engine");
 import TEMPLATE from "./models.default.json";
 import { liveFile, liveWriter, cleanLive, NO_LIVE, questionExcerpt, answerText, agyLive, claudeLive, lineSplitter, LIVE_KEY_RE, toolSummary } from "./live.mjs";
 import { threadsDir, readThread, createThread, recordTurns, cleanThreads, listThreads, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, age, THREAD_DAYS, turnUsage, sessionKey, findSessionThread, setSession, transcriptDelta, pickMode, roleText, CONTEXT_MODES, ROLES, backendOf, backendChanged, firstBase, crossQuestion, oracleFirstMessage } from "./threads.mjs";
-import { scrub, validSessionId, SECRET, expandHome } from "./privacy.mjs";
+import { scrub, validSessionId, SECRET, expandHome, setAccountDirs } from "./privacy.mjs";
 import { norm, realOf, localPath, forbiddenIn, readFiles as readFilesBounded, BINARY } from "./guards.mjs";
 import { familyOf, hostFamily, familiesOf, usableFamilies, defaultPanel, panelSubstitute, countTokens, inert, inertHead } from "./families.mjs";
-import { GIT_SAFE, git as gitRun, gitDelta, gitHead, ownerMessages, ownerRequestBlock, FRESH_MAX, FRESH_MAX_DEEP } from "./blind.mjs";
+import { GIT_SAFE, git as gitRun, gitDelta, gitHead, ownerMessages, ownerRequestBlock, readJsonlBounded, FRESH_MAX, FRESH_MAX_DEEP } from "./blind.mjs";
 import { CEILING, isDeep, limitsFor, systemAt, budgetHint, DEEP_FOLLOW_UP, httpEffort, effortRejected, codexEffort, agyEffort, idEffort, cmpVersion, helpHasFlag } from "./depth.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -86,6 +86,8 @@ function loadConfig() {
   c.panel_default = (c.panel_default || []).filter((n) => c.models[n]);
   return c;
 }
+// The privacy filter hides the folders of the accounts configured in the card wherever they live (privacy.mjs).
+setAccountDirs(() => (loadConfig().accounts || []).map((a) => a?.dir).filter(Boolean));
 function keys() {
   return readJson("keys.local.json", "claves.local.json") || {};
 }
@@ -149,7 +151,7 @@ function resultText(c, imgs) {
 // Parts of the active branch with a stable id each (entry uuid + block), for the delta of a session thread.
 function claudeTranscript(file, maxChars) { const r = claudeParts(file); return { ...fitToCap(r.parts.map((p) => p.text), maxChars), images: r.images }; }
 function claudeParts(file) {
-  const L = fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const L = readJsonlBounded(file); // a transcript of hundreds of MB: its head and its tail (blind.mjs)
   const isConv = (o) => (o.type === "user" || o.type === "assistant") && !o.isSidechain && o.message;
   const byId = new Map(L.filter((o) => o.uuid).map((o) => [o.uuid, o]));
   // active branch: from the last entry backwards through parentUuid (stops at a compaction)
@@ -238,7 +240,7 @@ function codexText(c, imgs) {
 
 function codexTranscript(file, maxChars) { const r = codexParts(file); return { ...fitToCap(r.parts.map((p) => p.text), maxChars), images: r.images }; }
 function codexParts(file) {
-  const L = fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const L = readJsonlBounded(file); // a transcript of hundreds of MB: its head and its tail (blind.mjs)
   // After a compaction, what came before is summarised in the "compacted" entry: start from the last one.
   let from = 0;
   L.forEach((o, i) => { if (o.type === "compacted") from = i; });
