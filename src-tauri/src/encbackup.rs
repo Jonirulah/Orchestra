@@ -59,7 +59,8 @@ pub const HEADER_LEN: usize = 6 + 1 + 1 + 4 + 4 + 4 + SALT_LEN + 1 + NONCE_LEN;
 const SALT_AT: usize = 20;
 const NONCE_AT: usize = 37;
 
-/// Argon2id cost used when exporting: 64 MiB, 3 passes, 1 lane (RFC 9106's second recommended option, single-threaded).
+/// Argon2id cost used when exporting: 64 MiB, 3 passes, 1 lane (the memory and passes of RFC 9106's second recommended option;
+/// the crate runs lanes one after another, so more lanes would only cost us time).
 /// Roughly half a second on a current PC; every passphrase guess costs an attacker the same memory and time.
 pub const DEFAULT_KDF: KdfParams = KdfParams { m_kib: 64 * 1024, t: 3, p: 1 };
 /// What an imported file may ask for. Below the minimum is weaker than we ever write (OWASP's floor is 19 MiB / 2 passes);

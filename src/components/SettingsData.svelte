@@ -9,7 +9,7 @@
   } from '../lib/backup.ts';
   import type { BackupPicks, BackupSection, ParseBackupResult } from '../lib/backup.ts';
   import {
-    MAX_ENC_BYTES, encBackupFileName, encErrorKey, generatePassphrase, isEncryptedBackup, passphraseProblem, planSecrets, secretCounts,
+    MAX_ENC_BYTES, encBackupFileName, encErrorKey, encTextTooBig, generatePassphrase, isEncryptedBackup, passphraseProblem, planSecrets, secretCounts,
     uniqueHostIds, withSecretFlags,
   } from '../lib/encbackup.ts';
   import type { PassProblem, SecretName } from '../lib/encbackup.ts';
@@ -136,13 +136,18 @@
   let dBusy = $state(false);
   let enc = $state<{ token: string; secrets: SecretName[]; json: string } | null>(null);
   let secretsPick = $state(false);
+  /** Addon API keys: their own box, unticked by default (a key decides whose account the addon bills). */
+  let addonsPick = $state(false);
   const encCounts = $derived(enc ? secretCounts(enc.secrets) : null);
+  /** Bumped by Discard / a new file / leaving: a decryption that finishes after that is thrown away. */
+  let encGen = 0;
 
-  /** Drops decrypted secrets that were not applied (Rust wipes them). */
+  /** Drops decrypted secrets that were not applied (Rust wipes them), including a decryption still running. */
   function dropEnc() {
-    if (!enc) return;
+    encGen++;
+    const had = !!enc || dBusy;
     enc = null;
-    void be.backupDiscardSecrets().catch(() => {});
+    if (had) void be.backupDiscardSecrets().catch(() => {});
   }
   // Leaving the Data tab or closing Settings: decrypted secrets that were not applied are dropped, and the passphrases cleared.
   onDestroy(() => { dropEnc(); ePass = ''; eConfirm = ''; dPass = ''; });
@@ -150,6 +155,7 @@
   function loadBackupText(text: string) {
     bArmed = false;
     dropEnc();
+    if (encTextTooBig(text)) { parsed = null; encText = ''; bMsg = { ok: false, text: t('settings.data.enc.errTooBig') }; return; }
     if (isEncryptedBackup(text)) {
       parsed = null;
       encText = text;
@@ -163,17 +169,21 @@
   async function decryptBackup() {
     if (!encText || !dPass || dBusy) return;
     dBusy = true;
+    const gen = ++encGen;
     try {
       const d = await be.backupDecrypt(encText, dPass);
+      if (gen !== encGen) { void be.backupDiscardSecrets().catch(() => {}); return; } // discarded or replaced meanwhile
       dPass = '';
       const r = parseBackup(d.backup);
       if (!r.ok) { void be.backupDiscardSecrets().catch(() => {}); showParsed(r); return; }
       encText = '';
       enc = { token: d.token, secrets: d.secrets, json: d.backup };
       showParsed(r);
-      secretsPick = d.secrets.some((s) => s.applicable);
+      const c = secretCounts(d.secrets);
+      secretsPick = c.total - c.addons - c.keysElsewhere > 0;
+      addonsPick = false;
     } catch (e) {
-      bMsg = { ok: false, text: t(encErrorKey(e)) };
+      if (gen === encGen) bMsg = { ok: false, text: t(encErrorKey(e)) };
     } finally {
       dBusy = false;
     }
@@ -212,6 +222,10 @@
     }
     bArmed = false;
     applying = true;
+    try { await runImport(); } finally { applying = false; }
+  }
+  async function runImport() {
+    if (!parsed) return;
     const cur = app.backupState();
     const sections = $state.snapshot(parsed.sections);
     const chosen = $state.snapshot(picks);
@@ -226,7 +240,7 @@
       const e = enc;
       enc = null;
       const items = planSecrets({
-        mode, picks: chosen, secrets: secretsPick, before: cur, after: state, hostMap, fileHosts: sections.hosts,
+        mode, picks: chosen, secrets: secretsPick, addons: addonsPick, before: cur, after: state, hostMap, fileHosts: sections.hosts,
         uniqueIds: uniqueHostIds(e.json), names: e.secrets,
       });
       if (items.length) {
@@ -236,14 +250,16 @@
           secretsLine = t('settings.data.enc.doneSecrets', { written: r.written.length, kept: r.kept.length, skipped: r.mismatched.length });
           if (r.failed.length) { secretsOk = false; secretsLine = `${secretsLine} ${t('settings.data.enc.secretsFailed', { n: r.failed.length })}`; }
         } catch (err) {
-          secretsOk = false;
-          secretsLine = t(encErrorKey(err));
+          // Nothing was written (Rust checks the whole plan first): import nothing either, so the user can decrypt and retry.
+          bMsg = { ok: false, text: t(encErrorKey(err)) };
+          discardBackup();
+          return;
         }
       } else {
         void be.backupDiscardSecrets().catch(() => {});
       }
     }
-    try { app.applyBackupState(next, closing); } finally { applying = false; }
+    app.applyBackupState(next, closing);
     const skipped = report.hostsSkipped + report.accountsSkipped + report.themesSkipped + report.workspacesSkipped + report.savedSkipped;
     const vars = { hosts: report.hostsAdded, accounts: report.accountsAdded, themes: report.themesAdded, workspaces: report.workspacesAdded, panes: report.panesAdded, saved: report.savedAdded, skipped };
     const head = t(mode === 'merge' ? 'settings.data.backup.doneMerge' : 'settings.data.backup.doneReplace', vars);
@@ -258,7 +274,7 @@
     { id: 'themes', label: t('settings.data.backup.secThemes', { n: parsed.summary.themes }), n: parsed.summary.themes },
     { id: 'workspaces', label: t('settings.data.backup.secWorkspaces', { n: parsed.summary.workspaces, panes: parsed.summary.panes, saved: parsed.summary.saved }), n: parsed.summary.workspaces + parsed.summary.saved },
   ] as { id: BackupSection; label: string; n: number }[]) : []);
-  const canApply = $derived(!!parsed && (anyPicked(parsed.sections, picks) || (!!encCounts?.total && secretsPick)));
+  const canApply = $derived(!!parsed && (anyPicked(parsed.sections, picks) || (!!encCounts?.total && (secretsPick || (addonsPick && encCounts.addons > 0)))));
 
   function resetAll() {
     if (!armed) {
@@ -342,14 +358,18 @@
           <label class="chk"><input type="checkbox" bind:checked={picks[r.id]} disabled={r.n === 0} /> {r.label}</label>
         {/each}
         {#if enc && encCounts}
-          <label class="chk"><input type="checkbox" bind:checked={secretsPick} disabled={encCounts.total === 0} /> {t('settings.data.enc.secSecrets', { n: encCounts.total, pw: encCounts.hostPasswords, pp: encCounts.hostPassphrases, keys: encCounts.keyPassphrases, addons: encCounts.addons })}</label>
+          <label class="chk"><input type="checkbox" bind:checked={secretsPick} disabled={encCounts.total - encCounts.addons === 0} /> {t('settings.data.enc.secSecrets', { n: encCounts.total - encCounts.addons, pw: encCounts.hostPasswords, pp: encCounts.hostPassphrases, keys: encCounts.keyPassphrases })}</label>
+          {#if encCounts.addons > 0}
+            <label class="chk"><input type="checkbox" bind:checked={addonsPick} /> {t('settings.data.enc.secAddons', { n: encCounts.addons })}</label>
+          {/if}
         {/if}
       </div>
+      {#if enc && addonsPick}<p class="bk-note">{t('settings.data.enc.addonsHint')}</p>{/if}
       {#if enc && secretsPick && encCounts}
         {#if encCounts.hostPasswords + encCounts.hostPassphrases > 0 && !picks.hosts}<p class="bk-note">{t('settings.data.enc.needHosts')}</p>{/if}
         {#if encCounts.keysElsewhere > 0}<p class="bk-note">{t('settings.data.enc.keysElsewhere', { n: encCounts.keysElsewhere })}</p>{/if}
-        {#if mode === 'replace'}<p class="s-msg err" role="alert">{t('settings.data.enc.warnReplace')}</p>{/if}
       {/if}
+      {#if enc && mode === 'replace' && (secretsPick || addonsPick)}<p class="s-msg err" role="alert">{t('settings.data.enc.warnReplace')}</p>{/if}
 
       <b>{t('settings.data.backup.modeLabel')}</b>
       <div class="s-radios" role="radiogroup" aria-label={t('settings.data.backup.modeLabel')}>

@@ -95,6 +95,11 @@ export function classifySecret(key: string): SecretClass | null {
 
 export interface SecretCounts { total: number; hostPasswords: number; hostPassphrases: number; keyPassphrases: number; addons: number; keysElsewhere: number }
 
+/** Is the plain-backup text small enough to read? Same cap for a pasted encrypted file as for a chosen one. */
+export function encTextTooBig(text: string): boolean {
+  return new TextEncoder().encode(text).length > MAX_ENC_BYTES;
+}
+
 export function secretCounts(list: readonly SecretName[]): SecretCounts {
   const n: SecretCounts = { total: 0, hostPasswords: 0, hostPassphrases: 0, keyPassphrases: 0, addons: 0, keysElsewhere: 0 };
   for (const s of list) {
@@ -132,8 +137,10 @@ export interface SecretItem { from: string; to: string; overwrite: boolean }
 export interface PlanInput {
   mode: 'merge' | 'replace';
   picks: BackupPicks;
-  /** The "Saved secrets" checkbox. */
+  /** The "Saved secrets" checkbox (host secrets and key passphrases). */
   secrets: boolean;
+  /** The separate, unticked-by-default checkbox for addon keys (an API key decides whose account an addon uses). */
+  addons: boolean;
   before: BackupState;
   after: BackupState;
   /** From mergeBackup / replaceFromBackup. */
@@ -153,22 +160,26 @@ const METHOD: Record<'hostPassword' | 'hostPassphrase', Host['authMethod']> = { 
  * keys go back to the same entry: Merge keeps what is already saved, Replace overwrites.
  */
 export function planSecrets(p: PlanInput): SecretItem[] {
-  if (!p.secrets) return [];
+  if (!p.secrets && !p.addons) return [];
   const out: SecretItem[] = [];
   const replace = p.mode === 'replace';
   for (const s of p.names) {
     const c = classifySecret(s.key);
     if (!c) continue;
-    if (c.kind === 'keyPassphrase' || c.kind === 'addon') {
-      if (s.applicable) out.push({ from: s.key, to: s.key, overwrite: replace });
+    if (c.kind === 'addon') {
+      if (p.addons) out.push({ from: s.key, to: s.key, overwrite: replace });
       continue;
     }
-    if (!p.picks.hosts || !c.id || !p.uniqueIds.has(c.id)) continue;
+    if (c.kind === 'keyPassphrase') {
+      if (p.secrets && s.applicable) out.push({ from: s.key, to: s.key, overwrite: replace });
+      continue;
+    }
+    if (!p.secrets || !p.picks.hosts || !c.id || !p.uniqueIds.has(c.id)) continue;
     const fh = p.fileHosts.find((h) => h.id === c.id);
     if (!fh || fh.authMethod !== METHOD[c.kind]) continue;
     const tid = p.hostMap[fh.id];
     const target = tid ? p.after.hosts.find((h) => h.id === tid) : undefined;
-    if (!target || target.authMethod !== fh.authMethod || hostKey(target) !== hostKey(fh)) continue;
+    if (!target || target.authMethod !== fh.authMethod || hostKey(target) !== hostKey(fh) || (target.proxyJump ?? '') !== (fh.proxyJump ?? '')) continue;
     const to = `host:${target.id}:${c.kind === 'hostPassword' ? 'password' : 'passphrase'}`;
     if (replace) { out.push({ from: s.key, to, overwrite: true }); continue; }
     const existed = p.before.hosts.find((h) => h.id === target.id);
@@ -176,7 +187,9 @@ export function planSecrets(p: PlanInput): SecretItem[] {
     const has = c.kind === 'hostPassword' ? existed.hasPassword : existed.hasPassphrase;
     if (!has) out.push({ from: s.key, to, overwrite: false });
   }
-  return out;
+  // Two file hosts merged onto the same host here would target one entry twice (Rust refuses such a plan): the first one wins.
+  const seen = new Set<string>();
+  return out.filter((i) => (seen.has(i.to) ? false : (seen.add(i.to), true)));
 }
 
 /** The state with the "has a saved secret" flags set for the host entries that were actually written. Doesn't mutate. */

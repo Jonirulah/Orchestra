@@ -957,9 +957,10 @@ Opt-in, next to the plain export: **Encrypted backup, with saved secrets**.
   passphrase; a wrong passphrase or a modified file says so and imports nothing. Then the usual summary and checkboxes appear, plus
   **Saved secrets** with how many of each kind the file has.
   - Host passwords and passphrases are restored only for the SSH hosts you import (tick **SSH hosts** too), and only when the host
-    has the same address, user, port and access method.
-  - **Merge** adds secrets that are missing and never overwrites one already saved; **Replace** overwrites the saved secrets that the
-    file also has (Orchestra warns).
+    has the same address, user, port, jump host and access method.
+  - **Merge** adds secrets that are missing and never overwrites one an existing host already uses; **Replace** overwrites the saved
+    secrets that the file also has (Orchestra warns).
+  - The **Second Opinion OpenRouter key** has its own checkbox, off by default: tick it only for a backup you made yourself.
   - A key passphrase is restored only if the same key (same fingerprint) is in `~/.ssh` on this computer; copy your key files first.
   - The decrypted secrets wait at most 10 minutes for **Import selected**; **Discard** drops them.
 - Treat the file and its passphrase like the passwords themselves: anyone with both can read them. See

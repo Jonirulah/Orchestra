@@ -29,14 +29,14 @@ const json = (s: BackupState = source()): string => serializeBackup(buildBackup(
 const names = (...keys: string[]): SecretName[] => keys.map((key) => ({ key, applicable: true }));
 const ALL_NAMES = names('host:h-pw:password', 'host:h-key:passphrase', 'key:id_ed25519:passphrase', 'addon.second-opinion.openrouter');
 
-function plan(mode: 'merge' | 'replace', before: BackupState, opts: { picks?: BackupPicks; secrets?: boolean; list?: SecretName[]; file?: string } = {}) {
+function plan(mode: 'merge' | 'replace', before: BackupState, opts: { picks?: BackupPicks; secrets?: boolean; addons?: boolean; list?: SecretName[]; file?: string } = {}) {
   const file = opts.file ?? json();
   const parsed = parseBackup(file);
   assert.ok(parsed.ok);
   const picks = opts.picks ?? ALL_PICKS;
   const r = (mode === 'merge' ? mergeBackup : replaceFromBackup)(before, parsed.sections, picks);
   const items = planSecrets({
-    mode, picks, secrets: opts.secrets ?? true, before, after: r.state, hostMap: r.hostMap, fileHosts: parsed.sections.hosts,
+    mode, picks, secrets: opts.secrets ?? true, addons: opts.addons ?? true, before, after: r.state, hostMap: r.hostMap, fileHosts: parsed.sections.hosts,
     uniqueIds: uniqueHostIds(file), names: opts.list ?? ALL_NAMES,
   });
   return { items, after: r.state };
@@ -156,8 +156,12 @@ test('replace: the file\'s hosts get their secrets, overwriting', () => {
 });
 
 test('nothing is planned without the secrets box; host secrets need the hosts box too', () => {
-  assert.deepEqual(plan('merge', state([]), { secrets: false }).items, []);
-  assert.deepEqual(plan('replace', state([]), { secrets: false }).items, []);
+  assert.deepEqual(plan('merge', state([]), { secrets: false, addons: false }).items, []);
+  assert.deepEqual(plan('replace', state([]), { secrets: false, addons: false }).items, []);
+  // Addon keys have their own box: off by default in the UI, independent of the secrets box.
+  assert.deepEqual(plan('merge', state([]), { addons: false }).items.map((i) => i.to),
+    ['host:h-pw:password', 'host:h-key:passphrase', 'key:id_ed25519:passphrase']);
+  assert.deepEqual(plan('merge', state([]), { secrets: false }).items.map((i) => i.to), ['addon.second-opinion.openrouter']);
   const noHosts = { ...ALL_PICKS, hosts: false };
   assert.deepEqual(plan('merge', state([]), { picks: noHosts }).items.map((i) => i.to), ['key:id_ed25519:passphrase', 'addon.second-opinion.openrouter']);
   assert.deepEqual(plan('replace', state([]), { picks: noHosts }).items.map((i) => i.to), ['key:id_ed25519:passphrase', 'addon.second-opinion.openrouter']);
@@ -196,4 +200,18 @@ test('error codes map to messages; unknown text is never shown', () => {
   assert.equal(encErrorKey(new Error('encbackup:expired')), 'settings.data.enc.errExpired');
   assert.equal(encErrorKey('Could not save: hunter2'), 'settings.data.enc.errOther');
   assert.equal(encErrorKey(undefined), 'settings.data.enc.errOther');
+});
+
+test('merge: two file hosts with the same destination target one entry once (Rust would refuse a repeated target)', () => {
+  const src = source();
+  src.hosts.push(host('h-pw2', 'pw.example.com', { user: 'root', authMethod: 'password', hasPassword: true }));
+  const file = json(src);
+  const { items } = plan('merge', state([]), { file, list: names('host:h-pw:password', 'host:h-pw2:password') });
+  assert.deepEqual(items, [{ from: 'host:h-pw:password', to: 'host:h-pw:password', overwrite: true }]);
+  assert.equal(new Set(items.map((i) => i.to)).size, items.length);
+});
+
+test('a host whose jump host differs here does not get the secret from the file on merge', () => {
+  const before = state([host('h-pw', 'pw.example.com', { user: 'root', authMethod: 'password', proxyJump: 'me@bastion.example.com' })]);
+  assert.deepEqual(plan('merge', before, { list: names('host:h-pw:password') }).items, []);
 });

@@ -434,10 +434,12 @@ purpose (and documented here) to travel.
 **Format and crypto** (version 1). The file is ASCII: `-----BEGIN ORCHESTRA ENCRYPTED BACKUP-----`, base64, `-----END …-----`. Inside,
 a 61-byte header (`ORCHBK`, format version, KDF id, Argon2 memory / passes / lanes, a random 16-byte salt, AEAD id, a random 24-byte
 nonce) and the ciphertext with its 16-byte tag. The key is derived from the passphrase (Unicode NFC) with **Argon2id** (v1.3) at
-**64 MiB, 3 passes, 1 lane** (RFC 9106's second recommended setting), and the JSON payload is encrypted with **XChaCha20-Poly1305**
+**64 MiB, 3 passes, 1 lane** (the memory and passes of RFC 9106's second recommended option, which uses 4 lanes; the `argon2`
+crate computes lanes one after another, so 1 lane costs the same time and an attacker gains nothing from parallel lanes), and the JSON payload is encrypted with **XChaCha20-Poly1305**
 with the whole header as associated data, so changing any byte of the header or the body makes decryption fail. Keys, the
-decrypted payload and secret values live in `Zeroizing` buffers and are wiped when dropped; the plaintext buffer is sized up front so
-it never reallocates. Crates: RustCrypto `argon2` and `chacha20poly1305`, `zeroize`, `base64`, `unicode-normalization` (MIT / Apache-2.0).
+decrypted payload, the normalized passphrase and secret values are kept in `Zeroizing` buffers, wiped when dropped, and the buffers
+that grow are sized up front. This is best effort: JSON parsing of a value with escape sequences, the Credential Manager API (UTF-16
+copies) and the webview make copies that cannot be wiped. Crates: RustCrypto `argon2` and `chacha20poly1305`, `zeroize`, `base64`, `unicode-normalization` (MIT / Apache-2.0).
 
 **Passphrase.** Asked twice on export; at least 12 characters with at least 6 different ones (enforced by the backend), and the
 screen also refuses runs (`abcd`, `4321`, `aaaa`), "orchestra" / "password" and your host or user names. *Generate* makes a
@@ -446,19 +448,23 @@ or decryption as a command argument and is moved into a wiped buffer at once (be
 make cannot be wiped).
 
 **Secret flow.** No secret value reaches the frontend. Export: the backend reads the allowlisted entries, encrypts and writes the file
-itself behind a native save dialog, and returns only the path and the entry names. Import: the page reads the file text (capped at
-8 MB) and sends it with the passphrase; the backend refuses an unknown format, a newer version or Argon2 settings outside 19-256 MiB /
+itself behind a native save dialog, and returns only the path and the entry names. Import: the page reads the file text or the
+pasted text (capped at 8 MB, also in the backend) and sends it with the passphrase; the backend refuses an unknown format, a newer version or Argon2 settings outside 19-256 MiB /
 2-10 passes / 1-4 lanes **before** deriving anything, then decrypts and returns the plain backup (validated again by `parseBackup`,
-like any imported file) and the entry **names**. The values stay in the backend, behind a single-use random token, for at most 10
+like any imported file) and the entry **names**. *Discard*, a new file, leaving the Data tab or a decryption that finishes after
+any of those drops them. The values stay in the backend, behind a single-use random token, for at most 10
 minutes or until *Import selected* / *Discard*. A decrypted file with an entry outside the allowlist, a repeated entry, an empty or
 oversized value, or a key passphrase without its fingerprint is refused whole.
 
 **Applying.** The page plans which entry goes where (`planSecrets` in `src/lib/encbackup.ts`): a host secret only goes to a host that
-was actually imported with the same destination (`user@host:port`) and access method; *Merge* writes it to a new host or to an
-existing duplicate that has no secret of that kind, and never overwrites; *Replace* overwrites. A key passphrase goes back only to a
-key in `~/.ssh` with the same fingerprint; addon keys only to the same entry. The backend checks every item again (the source is in the
+was actually imported with the same destination (`user@host:port`), jump host and access method; *Merge* writes it to a host it
+adds (replacing any stale entry left under that id) or to an existing duplicate that has no secret of that kind, and never overwrites a
+secret an existing host uses; *Replace* overwrites. Two file hosts that land on the same host here restore one secret. A key passphrase
+goes back only to a key in `~/.ssh` with the same fingerprint. Addon keys (the OpenRouter key decides whose account Second Opinion
+uses) have their own checkbox, off by default, and only go to the same entry. The backend checks every item again (the source is in the
 decrypted file, the target is in the allowlist and of the same kind, no repeated source or target) and refuses the whole plan if one is
-wrong, before writing anything. It reports written / kept / skipped / failed entries by name, and the "has a saved secret" flags are
+wrong, before writing anything; in that case (or when the 10 minutes ran out) nothing of the backup is imported and the file has to
+be decrypted again. It reports written / kept / skipped / failed entries by name, and the "has a saved secret" flags are
 set only for what was written. A wrong passphrase and a modified file give the same message and nothing is applied. A write the
 Credential Manager refuses halfway is reported by name; the entries already written stay (re-importing with *Replace* is safe).
 
