@@ -10,6 +10,7 @@ import type { Account, Pane } from './model.ts';
 import { pickAccount } from './policy.ts';
 import type { Candidate } from './policy.ts';
 import { buildMcpSnapshot, paneKind } from './mcpsync.ts';
+import { AGENT_KINDS } from './agentkinds.ts';
 
 const acc = (over: Partial<Account> & { id: string }): Account => ({
   name: over.id.toUpperCase(), dir: `C:\\Users\\me\\.${over.id}`, isDefault: false, color: '#fff', provider: 'claude', ...over,
@@ -164,21 +165,29 @@ test('MCP pane kinds: Codex accounts are codex, opencode panes are shell, Claude
 
 // ---------- the store doesn't mix providers ----------
 
-test('the store only feeds Claude accounts to quota, usage query, agent scan, policy and the switcher', () => {
+test('the store only feeds Claude accounts to quota, usage query, policy and the switcher; the agent scan gets the accounts whose agent says its conversation', () => {
   const src = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
   const code = src.split('\n').filter((l) => !l.trim().startsWith('//') && !l.trim().startsWith('*') && !l.trim().startsWith('/**'));
-  const mustUseClaude = ['be.quotaRead(', 'be.agentScan(', 'queryTargets(', 'const cands = this.'];
+  const mustUseClaude = ['be.quotaRead(', 'queryTargets(', 'const cands = this.'];
   for (const needle of mustUseClaude) {
     const line = code.find((l) => l.includes(needle));
     assert.ok(line, `store has no line with ${needle}`);
     assert.ok(line.includes('claudeAccounts') || line.includes('queryTargets(this.claudeAccounts'), `${needle} must use claudeAccounts: ${line.trim()}`);
   }
   assert.ok(code.some((l) => l.includes('for (const acc of this.claudeAccounts)')), 'quota alerts');
+  // The scan looks in the folders of the kinds whose descriptor says how their conversation is learned (`launch.sessions`):
+  // Claude (sessions/<pid>.json) and Antigravity (its log). A Codex or opencode folder is never handed to it.
+  const scan = code.find((l) => l.includes('be.agentScan('));
+  assert.ok(scan?.includes("this.accounts.filter((a) => kindOf(providerOf(a)).launch.sessions !== 'none').map((a) => a.dir)"), `agent scan: ${scan?.trim()}`);
+  assert.deepEqual(AGENT_KINDS.filter((k) => k.launch.sessions !== 'none').map((k) => k.id), ['claude', 'antigravity']);
   const sw = code.findIndex((l) => l.includes('async switchAccount('));
   assert.ok(code.slice(sw, sw + 6).some((l) => l.includes("providerOf(acc) !== 'claude'")), 'switchAccount refuses non-Claude targets');
   const rm = code.findIndex((l) => l.includes('removeAccount(id: string)'));
   const rmBody = code.slice(rm, rm + 12);
-  assert.ok(rmBody.some((l) => l.includes("const scanned = providerOf(acc) === 'claude' || providerOf(acc) === 'antigravity';")), 'only scanned providers (Claude, Antigravity) are ignored on removal');
+  // The scanned kinds come from the descriptors (agentkinds.json): Claude's profiles and the kinds whose signed-in folders
+  // are recognised on disk. Today exactly Claude and Antigravity, as when the line named them.
+  assert.ok(rmBody.some((l) => l.includes("const scanned = kind.account.manager === 'claude' || !!kind.account.ownDirMarker;")), 'only scanned providers (Claude, Antigravity) are ignored on removal');
+  assert.deepEqual(AGENT_KINDS.filter((k) => k.account.manager === 'claude' || !!k.account.ownDirMarker).map((k) => k.id), ['claude', 'antigravity']);
   assert.ok(rmBody.some((l) => l.includes('if (scanned && !this.ignoredDirs')), 'removing a Codex account never lands in the ignore list');
   // Loading normalizes.
   assert.ok(code.some((l) => l.includes('normalizeAccounts(st.accounts)')), 'accounts are normalized on load');
@@ -186,11 +195,17 @@ test('the store only feeds Claude accounts to quota, usage query, agent scan, po
 
 test('the settings screen shows no usage bars or usage query for non-Claude accounts', () => {
   const src = readFileSync(new URL('../components/SettingsAccounts.svelte', import.meta.url), 'utf8');
-  assert.match(src, /\{#if prov === 'claude'\}<div[^>]*><UsageBars/);
-  assert.match(src, /\{#if prov === 'claude' && app\.settings\.usageQuery\}/);
+  // The screens ask the account's kind (agentkinds.json) for its usage source and for who manages it...
+  assert.match(src, /\{@const kind = kindOf\(prov\)\}/);
+  assert.match(src, /\{#if kind\.usage === 'claude'\}<div[^>]*><UsageBars/);
+  assert.match(src, /\{#if kind\.usage === 'claude' && app\.settings\.usageQuery\}/);
   const side = readFileSync(new URL('../components/Sidebar.svelte', import.meta.url), 'utf8');
-  const i = side.indexOf("{#if providerOf(a) === 'claude'}");
-  assert.ok(i > 0 && side.indexOf('<UsageBars', i) > i && side.indexOf('{:else}', i) > side.indexOf('<UsageBars', i), 'UsageBars only in the Claude branch');
+  assert.ok(side.includes('{@const kind = kindOf(providerOf(a))}'));
+  const i = side.indexOf("{#if kind.account.manager === 'claude'}");
+  assert.ok(i > 0 && side.indexOf('<UsageBars', i) > i && side.indexOf('{:else', i) > side.indexOf('<UsageBars', i), 'UsageBars only in the Claude branch');
+  // ...and in the descriptors Claude is the only kind with that usage source and that manager.
+  assert.deepEqual(AGENT_KINDS.filter((k) => k.usage === 'claude').map((k) => k.id), ['claude']);
+  assert.deepEqual(AGENT_KINDS.filter((k) => k.account.manager === 'claude').map((k) => k.id), ['claude']);
 });
 
 // ---------- Antigravity ----------

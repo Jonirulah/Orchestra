@@ -64,8 +64,8 @@ const LOG_MAX: u64 = 256 * 1024;
 
 // ───────────────────────────── capabilities ─────────────────────────────
 
-/// What Orchestra can do in an Antigravity pane. Same field names as the agent descriptors (`agent_kinds`); until
-/// those land, this constant is the source for the UI.
+/// What Orchestra can do in an Antigravity pane, for the Settings card: the flags of the agent descriptor
+/// (`agent_kinds`, src/lib/agentkinds.json: the one source) and which parts of them no live run has shown.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Caps {
@@ -76,18 +76,23 @@ pub struct Caps {
     pub receipts: bool,
     /// "live" = proven with the installed CLI (scripts/e2e-si-agy.mjs) | "docs-only".
     pub verified: &'static str,
-    /// Parts that rest on the docs alone: the UI shows them as "experimental (not verified live)".
+    /// Parts that rest on the docs alone even when `verified` is "live": the UI shows them as "experimental (not
+    /// verified live)". With "docs-only" every part is.
     pub experimental: &'static [&'static str],
 }
 
-pub const CAPS: Caps = Caps {
-    hooks: "agy-plugin",
-    si_mode: true,
-    guard_rules: true,
-    receipts: false,
-    verified: "docs-only",
-    experimental: &["hold", "deny", "context", "consult", "launch", "subagent", "failures"],
-};
+/// The descriptor's id of this agent.
+pub const AGENT: &str = "antigravity";
+/// Every part the card lists (`FEATURES` in src/lib/agyhooks.ts).
+const PARTS: &[&str] = &["hold", "deny", "context", "consult", "launch", "subagent", "failures"];
+/// The parts scripts/e2e-si-agy.mjs does not exercise: they stay experimental after a live run.
+const NOT_IN_THE_LIVE_RUN: &[&str] = &["launch", "subagent", "failures"];
+
+pub fn caps() -> Caps {
+    let k = crate::agent_kinds::caps(AGENT);
+    let experimental = if k.verified == "live" { NOT_IN_THE_LIVE_RUN } else { PARTS };
+    Caps { hooks: k.hooks, si_mode: k.si_mode, guard_rules: k.guard_rules, receipts: k.receipts, verified: k.verified, experimental }
+}
 
 // ───────────────────────────── the hook process ─────────────────────────────
 
@@ -929,7 +934,7 @@ pub struct HooksInfo {
 #[tauri::command]
 pub fn agy_hooks_info(app: tauri::AppHandle) -> Result<HooksInfo, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    Ok(HooksInfo { env: pane_env(&exe, &crate::store::base_dir(&app)?), caps: CAPS })
+    Ok(HooksInfo { env: pane_env(&exe, &crate::store::base_dir(&app)?), caps: caps() })
 }
 
 #[tauri::command]

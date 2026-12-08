@@ -5,6 +5,7 @@
 // secret). The backend never returns them over MCP (list_hosts builds its reply field by field).
 import { activeSecretKey } from './model.ts';
 import type { AgentAccess, Host, Pane, Provider, Workspace } from './model.ts';
+import { kindOf } from './agentkinds.ts';
 
 export interface McpHost {
   id: string;
@@ -47,8 +48,9 @@ const ACCESS: readonly AgentAccess[] = ['none', 'read', 'ask', 'full'];
 export function paneKind(p: Pick<Pane, 'kind' | 'ref'>, providers: Readonly<Record<string, Provider>> = {}): McpPaneKind {
   if (p.kind === 'ssh') return 'ssh';
   if (p.kind === 'agent') {
+    // kinds: what the MCP server calls each agent's panes is its descriptor's `paneKind` (claude, codex or shell).
     const prov = p.ref === 'codex' ? 'codex' : (p.ref ? providers[p.ref] : undefined) ?? 'claude';
-    return prov === 'codex' ? 'codex' : prov === 'claude' ? 'claude' : 'shell';
+    return kindOf(prov).paneKind;
   }
   return 'shell';
 }

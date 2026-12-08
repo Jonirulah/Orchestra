@@ -26,6 +26,8 @@ export default {
   'sidebar.background.running': 'still running',
   'sidebar.background.closeTitle': 'Close this terminal',
   'sidebar.accounts.unchecked': 'sign-in not checked yet (Settings → Accounts)',
+  // kinds: an agent kind built from its documentation only (agentkinds.json, status experimental)
+  'sidebar.accounts.experimental': 'experimental (not verified live)',
   'sidebar.accounts.viewTitle': 'Sort, group and filter accounts',
   'sidebar.accounts.refreshTitle': 'Refresh accounts and usage now (renews expired sign-ins through Claude Code)',
   'sidebar.accounts.refreshing': 'Refreshing…',

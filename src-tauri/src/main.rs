@@ -2,7 +2,9 @@
 
 mod accounts;
 mod agent_hook; // agents-x: hooks of agents that are not Claude Code (--agent-hook <kind> <event> <dir>)
+mod agent_kinds; // kinds: one descriptor per agent kind (src/lib/agentkinds.json)
 mod agents;
+mod agy_pane; // kinds: what an Antigravity pane says about itself (conversation, model, context)
 mod claude_theme_choice;
 mod claude_trust;
 mod claude_themes;
@@ -146,6 +148,7 @@ fn main() {
             hostkey::hostkey_trust,
             agents::agent_scan,
             agents::claude_session_exists,
+            agy_pane::agy_conversation_exists, // kinds
             consumption::consumption_session,
             consumption::consumption_scan,
             consumption::consumption_cancel,

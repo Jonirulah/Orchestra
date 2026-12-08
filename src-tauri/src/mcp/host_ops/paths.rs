@@ -14,8 +14,9 @@ use std::path::{Component, Path, PathBuf, Prefix};
 /// Folder names that hold credentials wherever they are.
 const DENY_NAMES: [&str; 13] =
     [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".codex", ".gemini", ".git-credentials", ".netrc", ".pgpass", ".vault-token", ".npmrc"];
-/// Name prefixes that hold credentials (Claude Code and Antigravity accounts: `.claude`, `.claude-work`, `.antigravity-x`).
-const DENY_PREFIXES: [&str; 2] = [".claude", ".antigravity"];
+/// Name prefixes that hold credentials: the account folders of every agent kind (`.claude`, `.claude-work`,
+/// `.antigravity-x`, `.codex-work`, `.opencode-x`, `.copilot-x`, `.qwen-x`).
+const DENY_PREFIXES: [&str; 6] = [".claude", ".antigravity", ".codex", ".opencode", ".copilot", ".qwen"];
 const RESERVED: [&str; 22] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5",
     "LPT6", "LPT7", "LPT8", "LPT9",
@@ -217,7 +218,9 @@ pub fn default_deny(data_dir: Option<&Path>) -> Vec<PathBuf> {
         let h = PathBuf::from(home);
         v.push(h.join("AppData"));
         v.push(h.join(".ssh"));
-        // Every `.claude*` / `.antigravity*` folder in the home is also caught by DENY_PREFIXES.
+        // opencode keeps its sign-in outside its account folder.
+        v.push(h.join(".local").join("share").join("opencode"));
+        // Every agent account folder in the home (`.claude*`, `.codex*`, ...) is also caught by DENY_PREFIXES.
     }
     for var in ["APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "SystemRoot", "windir"] {
         if let Some(p) = std::env::var_os(var) {
@@ -270,6 +273,19 @@ mod tests {
         }
         for good in ["E:\\a\\b.txt", "e:/a/b.tar.gz", "C:\\Users\\x\\Downloads\\f", "E:\\"] {
             assert!(lexical(good).is_ok(), "should accept {good:?}");
+        }
+    }
+
+    #[test]
+    fn account_folders_of_every_agent_kind_are_credentials() {
+        for n in [".claude", ".claude-work", ".antigravity-x", ".codex", ".codex-work", ".Codex-Work", ".opencode-x", ".copilot", ".copilot-x", ".qwen", ".qwen-x", ".gemini"] {
+            assert!(denied_name(n), "{n} must be denied");
+        }
+        for n in ["codex", "opencode", "src", ".github", ".vscode", "qwen-notes"] {
+            assert!(!denied_name(n), "{n} must not be denied");
+        }
+        if let Some(h) = std::env::var_os("USERPROFILE") {
+            assert!(default_deny(None).contains(&PathBuf::from(h).join(".local").join("share").join("opencode")));
         }
     }
 

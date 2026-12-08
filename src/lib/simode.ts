@@ -8,6 +8,7 @@
 
 import type { MenuItem } from './ctxmenu.ts';
 import { tk } from './i18n.ts';
+import { kindOf } from './agentkinds.ts';
 import { agyHookedPane } from './agyhooks.ts'; // agents-x (agy-x): Antigravity panes whose account has Orchestra's plugin
 
 export const SI_LEVELS = ['off', 'consult', 'debate', 'max'] as const;
@@ -72,18 +73,13 @@ export interface SiCapability {
 export type SiCaps = Readonly<Partial<Record<SiAgent, SiCapability>>>;
 
 /**
- * LOCAL COPY of the capability flags; the shared agent descriptor replaces it when it lands. It says what THIS tree
- * can do: Claude Code is wired and was checked in a live run. Codex and Antigravity do have hooks that can hold a turn,
- * but their adapters and launch wiring are not here, so their `siMode` stays off rather than offering a mode that
- * would do nothing; when it is turned on, their state shows "experimental (not verified live)" until `verified` is 'live'.
+ * The capability flags of every agent the mode knows, read from the shared agent descriptor (agentkinds.json): one
+ * source for the interface and the backend. An agent whose `siMode` is off, or whose hooks are 'none', is not offered
+ * the mode; one that is wired but only built from its documentation shows "experimental (not verified live)".
  */
-export const SI_CAPS: SiCaps = {
-  claude: { hooks: 'claude', siMode: true, verified: 'live' },
-  codex: { hooks: 'codex', siMode: false, verified: 'docs-only' },
-  // agents-x (agy-x): wired through the opt-in plugin (hooks_agy.rs), only in the panes of an account that has it (siCapabilityOf).
-  antigravity: { hooks: 'agy-plugin', siMode: true, verified: 'docs-only' },
-  opencode: { hooks: 'none', siMode: false, verified: 'docs-only' },
-};
+export const SI_CAPS: SiCaps = Object.fromEntries(
+  SI_AGENTS.map((a) => { const k = kindOf(a); return [a, { hooks: k.hooks, siMode: k.capabilities.siMode, verified: k.verified }]; }),
+);
 
 /** The command of an agent pane launched by Orchestra (`& claude …`, `& codex`, `& opencode`, agy): the last argument. */
 const CLAUDE_CMD = /^&\s*claude(?= |$)/;

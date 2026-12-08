@@ -5,6 +5,7 @@
   import type { AgentInfo, Tokens } from '../lib/backend.ts';
   import { cacheThresholds } from '../lib/settings.ts';
   import { t } from '../lib/i18n.ts';
+  import { kindOf } from '../lib/agentkinds.ts';
   import { agentStatusText, consultText } from '../lib/agentstatus.ts';
   import Icon from './Icon.svelte';
   import { gitState } from '../lib/gitstate.svelte.ts';
@@ -113,7 +114,7 @@
 
   const done = (a: AgentInfo) => a.todos.filter((t) => t.status === 'completed').length;
   const running = (a: AgentInfo) => a.subagents.filter((s) => s.state === 'running').length;
-  const label = (a: AgentInfo) => app.paneById(a.paneId)?.title ?? (a.agent === 'codex' ? 'Codex' : a.agent === 'opencode' ? 'opencode' : a.agent === 'antigravity' ? 'Antigravity' : 'Claude'); // i18n-ignore: product names
+  const label = (a: AgentInfo) => app.paneById(a.paneId)?.title ?? kindOf(a.agent).name; // kinds: the product name of the descriptor
 </script>
 
 <div class="tree">
@@ -209,7 +210,7 @@ ${t('agents.sub.openTitle')}`}>
       cache={cache(ca)}
       branch={gitState.byPane[ca.paneId]?.branch ?? undefined}
       mark={marks[ca.paneId]}
-      compactAt={app.settings.autoCompact && ca.agent === 'claude' ? app.settings.autoCompactCtxK * 1000 : null}
+      compactAt={app.settings.autoCompact && kindOf(ca.agent).autoCompact ? app.settings.autoCompactCtxK * 1000 : null}
       statusText={agentStatusText(ca)}
       {now}
       onenter={() => clearTimeout(closeTimer)}

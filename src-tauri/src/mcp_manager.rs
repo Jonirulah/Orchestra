@@ -707,8 +707,10 @@ pub(crate) fn parse_codex_list(text: &str) -> Result<Vec<RawDef>, String> {
 /// Codex folders: `~/.codex` (default) and valid `~/.codex-*`.
 pub(crate) fn codex_dirs(home: &Path) -> Vec<(PathBuf, bool)> {
     let mut out = Vec::new();
-    if home.join(".codex").is_dir() {
-        out.push((home.join(".codex"), true));
+    // kinds: Codex's usual folder, its program names and its account variable come from its descriptor (crate::agent_kinds).
+    let usual = crate::agent_kinds::get("codex").map_or_else(|| home.join(".codex"), |k| k.default_dir(home));
+    if usual.is_dir() {
+        out.push((usual, true));
     }
     if let Ok(rd) = std::fs::read_dir(home) {
         let mut dirs: Vec<PathBuf> = rd
@@ -726,12 +728,12 @@ fn codex_env(dir: &Path, is_default: bool) -> Vec<(String, String)> {
     if is_default {
         vec![]
     } else {
-        vec![("CODEX_HOME".into(), dir.to_string_lossy().into_owned())]
+        crate::agent_kinds::get("codex").map(|k| crate::agent_kinds::env_of(&k.account.env, dir)).unwrap_or_default()
     }
 }
 
 fn codex_installed() -> bool {
-    crate::providers::on_path(std::env::var_os("PATH").as_deref(), &["codex.exe", "codex.cmd", "codex.bat"])
+    crate::providers::kind_on_path("codex", std::env::var_os("PATH").as_deref())
 }
 
 fn codex_raw(dir: &Path, is_default: bool) -> Result<Vec<RawDef>, String> {
@@ -907,7 +909,7 @@ fn opencode_config_dir(home: &Path) -> PathBuf {
 fn opencode_account(home: &Path) -> Option<(McpAccount, Vec<RawDef>)> {
     let dir = opencode_config_dir(home);
     let files = [dir.join("opencode.jsonc"), dir.join("opencode.json")];
-    let installed = crate::providers::on_path(std::env::var_os("PATH").as_deref(), &["opencode.exe", "opencode.cmd", "opencode.bat"]);
+    let installed = crate::providers::kind_on_path("opencode", std::env::var_os("PATH").as_deref()); // kinds: program names from the descriptor
     let mut acc = McpAccount {
         id: "opencode:global".into(),
         provider: "opencode",

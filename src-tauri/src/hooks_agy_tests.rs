@@ -928,3 +928,23 @@ fn a_pane_gets_the_hook_variables_only_from_its_own_environment() {
     let own = run(pane_env(Path::new("C:\\o\\orchestra.exe"), Path::new("C:\\data")));
     assert!(own.contains("M[agy]") && own.contains("E[C:\\o\\orchestra.exe]") && own.contains("D[C:\\data]"), "{own:?}");
 }
+
+// ───────────────────────────── capability flags ─────────────────────────────
+
+/// The agent descriptor (src/lib/agentkinds.json) is where the flags live; the adapter only adds which parts no live
+/// run has shown.
+#[test]
+fn the_capability_flags_are_the_descriptors() {
+    let c = caps();
+    assert_eq!((c.hooks, c.si_mode, c.guard_rules, c.receipts), ("agy-plugin", true, true, false));
+    assert_eq!(crate::agent_kinds::caps("agy").hooks, "agy-plugin", "by alias too");
+    assert!(NOT_IN_THE_LIVE_RUN.iter().all(|p| PARTS.contains(p)));
+    // Nothing is claimed as seen live beyond what the live run exercises.
+    match c.verified {
+        "live" => assert_eq!(c.experimental, NOT_IN_THE_LIVE_RUN),
+        v => {
+            assert_eq!(v, "docs-only");
+            assert_eq!(c.experimental, PARTS);
+        }
+    }
+}

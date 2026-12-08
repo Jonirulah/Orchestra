@@ -12,8 +12,9 @@ import {
   exportHosts, hostFromSshConfig, hostSecretKey, newConfigEntries, normalizeHost, sshInstallKeySpec, sshSpec,
   hostKeyAction, normalizeAccounts, providerOf, providerSpec,
   isSessionId, resumeCandidate, restoreSpecFor, sessionForSave, stripResume, trackSession, mcpLoginSpec, duplicateResumeLosers, withResume } from './model.ts';
-import type { Account, Dir, Host, Pane, Provider, Workspace } from './model.ts';
+import type { Account, Dir, Host, Pane, PaneSpec, Provider, Workspace } from './model.ts';
 import { claudeAccountName, displayName, hostKeyBlockedMsg } from './model.ts';
+import { agentKind, defaultDirOf, kindOf } from './agentkinds.ts'; // kinds: per-agent facts come from the descriptors
 import { fmtDuration, nextAlert, pickAccount } from './policy.ts';
 import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
@@ -93,7 +94,7 @@ export type OpenReq =
   | { kind: 'quick'; text: string }
   | { kind: 'sshinstall'; hostId: string; pubPath: string }
   /** MCP view: sign in to an MCP server with that account (no account = the usual Codex). */
-  | { kind: 'mcplogin'; provider: 'claude' | 'codex' | 'opencode'; accountId: string | null; name: string; cwd?: string; hint?: string };
+  | { kind: 'mcplogin'; provider: Provider; accountId: string | null; name: string; cwd?: string; hint?: string };
 
 class AppState {
   ready = $state(false);
@@ -347,7 +348,8 @@ class AppState {
     for (const w of this.workspaces) {
       for (const p of w.panes) {
         const acc = p.kind === 'agent' ? this.accountById(p.ref) : undefined;
-        if (acc && providerOf(acc) === 'claude') panes.push({ p, acc });
+        // kinds: every agent whose conversation Orchestra learns (`launch.sessions` of its descriptor), not only Claude.
+        if (acc && kindOf(providerOf(acc)).launch.sessions !== 'none') panes.push({ p, acc });
       }
     }
     // Two panes remembering the same session: only one resumes it (otherwise two claudes write to the same .jsonl at once).
@@ -357,10 +359,13 @@ class AppState {
     }));
     await Promise.all(panes.map(async ({ p, acc }) => {
       const id = resumeCandidate(p, setting, acc);
+      const kind = kindOf(providerOf(acc));
       let exists = false;
-      if (id) { try { exists = await be.claudeSessionExists(acc.dir, id); } catch { /* unchecked = not resumed */ } }
+      if (id) { try { exists = await be.sessionExists(kind.launch.sessions, acc.dir, id); } catch { /* unchecked = not resumed */ } }
       const plan = restoreSpecFor(p, { setting, account: acc, exists, taken: losers.has(p.id) });
       if (losers.has(p.id)) delete p.lastSession; // neither on mount nor on restart does it go after another pane's session
+      // kinds: another agent is relaunched with its own command and the resume arguments of its descriptor.
+      if (kind.launch.adapter !== 'claude') { p.spec = this.otherResumeSpec(p, acc, plan.mode === 'resume' ? plan.id : null); return; }
       p.spec = plan.mode === 'resume'
         ? claudeSpec(acc, { cwd: p.spec.cwd, resumeId: plan.id, settingsPath: this.usageSettings || undefined, mcpConfig: this.mcpConfigPath })
         : stripResume(p.spec);
@@ -381,16 +386,27 @@ class AppState {
 
   private async refreshClaudeResume(p: Pane): Promise<void> {
     const acc = p.kind === 'agent' ? this.accountById(p.ref) : undefined;
-    if (!acc || providerOf(acc) !== 'claude') return;
+    const kind = kindOf(providerOf(acc));
+    if (!acc || kind.launch.sessions === 'none') return; // kinds: the agents whose conversation Orchestra learns
     const setting = this.settings.restoreClaudeSessions;
     const id = resumeCandidate(p, setting, acc);
     let exists = false;
-    if (id) { try { exists = await be.claudeSessionExists(acc.dir, id); } catch { /* unchecked = not resumed */ } }
+    if (id) { try { exists = await be.sessionExists(kind.launch.sessions, acc.dir, id); } catch { /* unchecked = not resumed */ } }
     const taken = !!id && this.workspaces.some((w) => w.panes.some((o) =>
       o.id !== p.id && o.lastSession?.id === id && !o.lastSession.ended
       && (this.claudeSeen.has(o.id) || (!!this.live[o.id]?.state && this.live[o.id].state !== 'exited'))));
     const plan = restoreSpecFor(p, { setting, account: acc, exists, taken });
+    if (kind.launch.adapter !== 'claude') { p.spec = this.otherResumeSpec(p, acc, plan.mode === 'resume' ? plan.id : null); return; } // kinds
     p.spec = withResume(p.spec, plan.mode === 'resume' ? plan.id : null);
+  }
+
+  /** kinds: the command of a pane of an agent other than Claude, resuming the conversation `id` (its own command with the
+   *  resume arguments of its descriptor) or, with `null`, the one it had without them. */
+  private otherResumeSpec(p: Pane, acc: Account, id: string | null): PaneSpec {
+    if (!id) return stripResume(p.spec, providerOf(acc));
+    return kindOf(providerOf(acc)).launch.adapter === 'agy'
+      ? providerSpec(acc, { cwd: p.spec.cwd, agyExe: this.providers?.antigravityExe, resumeId: id })
+      : withResume(p.spec, id, providerOf(acc));
   }
 
   /** Pane ids where the last scan saw a Claude: if it later disappears while the pane is alive, the user quit (/exit). */
@@ -401,7 +417,7 @@ class AppState {
     let changed = false;
     const alive = new Set<string>();
     for (const a of found) {
-      if (a.agent !== 'claude') continue;
+      if ((agentKind(a.agent)?.launch.sessions ?? 'none') === 'none') continue; // kinds: was `a.agent !== 'claude'`
       alive.add(a.paneId);
       const pane = this.paneById(a.paneId);
       if (!pane) continue;
@@ -416,7 +432,7 @@ class AppState {
       const pane = this.paneById(id);
       if (!pane?.lastSession || pane.lastSession.ended) continue;
       pane.lastSession = { ...pane.lastSession, ended: true };
-      pane.spec = stripResume(pane.spec); // "Restart" after quitting starts a new conversation
+      pane.spec = stripResume(pane.spec, providerOf(pane.kind === 'agent' ? this.accountById(pane.ref) : undefined)); // "Restart" after quitting starts a new conversation
       changed = true;
     }
     if (changed) this.persist();
@@ -878,7 +894,8 @@ class AppState {
     const ids = this.workspaces.flatMap((w) => w.panes.map((p) => p.id)).filter((id) => this.live[id]?.state === 'running');
     if (!ids.length) { this.agents = []; this.subagentView = null; this.consultView = null; this.waitSince = {}; this.agyEnded([]); return; }
     try {
-      const found = await be.agentScan(ids, this.claudeAccounts.map((a) => a.dir));
+      // kinds: the folders of the accounts whose agent says its conversation (Claude: sessions/<pid>.json; Antigravity: its log).
+      const found = await be.agentScan(ids, this.accounts.filter((a) => kindOf(providerOf(a)).launch.sessions !== 'none').map((a) => a.dir));
       let needsYou = false, finished = false;
       let firstWaiting: be.AgentInfo | undefined;
       for (const a of found) {
@@ -1177,9 +1194,8 @@ class AppState {
     const useDefault = !!opts.useDefault && !this.hasDefaultAccount(provider);
     let dir: string;
     if (useDefault) {
-      dir = provider === 'antigravity' ? this.providers?.antigravityDir ?? this.home + '\\.gemini'
-        : (provider === 'codex' ? this.providers?.codexDir : this.providers?.opencodeDir)
-        ?? (provider === 'codex' ? this.home + '\\.codex' : this.home + '\\.local\\share\\opencode');
+      // kinds: the usual folder the backend found for this kind, or the one its descriptor names (~\.codex, ~\.gemini...).
+      dir = this.providers?.kinds?.[provider]?.dir ?? defaultDirOf(kindOf(provider), this.home);
     } else {
       dir = accountDir(provider, this.home, name);
       await be.providerPrepare(provider, dir);
@@ -1292,7 +1308,9 @@ class AppState {
     this.accounts = this.accounts.filter((a) => a.id !== id);
     delete this.providerStatus[id];
     // "Ignored" belongs to the scans (~/.claude*, Antigravity folders): Codex and opencode aren't added by themselves.
-    const scanned = providerOf(acc) === 'claude' || providerOf(acc) === 'antigravity';
+    // kinds: the scanned ones are Claude's and the kinds whose signed-in folders are recognised on disk (`ownDirMarker`).
+    const kind = kindOf(providerOf(acc));
+    const scanned = kind.account.manager === 'claude' || !!kind.account.ownDirMarker;
     if (scanned && !this.ignoredDirs.includes(acc.dir)) this.ignoredDirs.push(acc.dir);
     if (this.settings.lastAccountId === id) this.settings.lastAccountId = undefined;
     this.persist();

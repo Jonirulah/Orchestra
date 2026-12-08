@@ -15,23 +15,23 @@
 //! user's real folder (git, bash and Git for Windows' ssh still see it). The «Default» one carries no variable (credential store).
 
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::agent_kinds::{self, AgentKind};
+
 #[cfg(test)]
 mod tests;
 
-const CODEX_PREFIX: &str = ".codex-";
-const OPENCODE_PREFIX: &str = ".opencode-";
-const ANTIGRAVITY_PREFIX: &str = ".antigravity-";
+// kinds: what used to be constants here (folder prefixes, program names, the line written into a new Codex folder, status
+// commands and their timeouts) now comes from the agent descriptors (src/lib/agentkinds.json, crate::agent_kinds).
+
 /// agy variable that stores the session in a file under ITS USERPROFILE instead of the Windows Credential Manager.
 pub(crate) const AGY_FILE_TOKEN_ENV: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
-/// Line written into the config.toml of a NEW Codex folder: the session lives in that folder
-/// (file) and not in the shared Windows Credential Manager.
-const CODEX_CONFIG_LINE: &str = "cli_auth_credentials_store = \"file\"\n";
 /// Cap on how much of a status command's output is read.
 const OUTPUT_CAP: u64 = 64 * 1024;
 
@@ -59,6 +59,23 @@ pub struct ProviderDetect {
     pub antigravity_dir: Option<String>,
     /// Each `~/.antigravity-<name>` that has `.gemini/antigravity-cli` (an account folder agy has signed in to), sorted.
     pub antigravity_dirs: Vec<String>,
+    /// kinds: the same facts for EVERY agent kind of the descriptors, by id (the fields above stay for the agents that
+    /// had them). The UI offers an experimental agent only when `installed` says its program was found.
+    pub kinds: BTreeMap<String, KindDetect>,
+}
+
+/// What was found of one agent kind on this machine. Existence only: nothing inside the folders is read.
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct KindDetect {
+    /// Its program is on PATH (or in its per-user install folder, for the kinds that have one).
+    pub installed: bool,
+    /// Absolute path of that program.
+    pub exe: Option<String>,
+    /// Its usual folder, if it exists (candidate for the «Default» account).
+    pub dir: Option<String>,
+    /// Its own account folders found on disk (only for the kinds whose descriptor says how to recognise one), sorted.
+    pub dirs: Vec<String>,
 }
 
 /// Is there any `<name>` (with any of the extensions) in any folder of `path`?
@@ -67,14 +84,27 @@ pub(crate) fn on_path(path: Option<&OsStr>, names: &[&str]) -> bool {
     std::env::split_paths(path).any(|d| names.iter().any(|n| d.join(n).is_file()))
 }
 
-/// `agy.exe`: first the PATH, otherwise the per-user install (`%LOCALAPPDATA%\agy\bin\agy.exe`).
-pub(crate) fn agy_exe_in(path: Option<&OsStr>, local_app_data: Option<&Path>) -> Option<PathBuf> {
+/// The program of a kind: first the PATH (folder by folder, names in the order of the descriptor), otherwise its per-user
+/// install under `%LOCALAPPDATA%` if the descriptor names one.
+pub(crate) fn kind_exe_in(kind: &AgentKind, path: Option<&OsStr>, local_app_data: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = path {
-        if let Some(p) = std::env::split_paths(path).map(|d| d.join("agy.exe")).find(|p| p.is_file()) {
-            return Some(p);
+        let found = std::env::split_paths(path).find_map(|d| kind.detect.exes.iter().map(|n| d.join(n)).find(|p| p.is_file()));
+        if found.is_some() {
+            return found;
         }
     }
-    local_app_data.map(|l| l.join("agy").join("bin").join("agy.exe")).filter(|p| p.is_file())
+    let rel = kind.detect.local_app_data.as_ref()?;
+    local_app_data.map(|l| rel.iter().fold(l.to_path_buf(), |p, s| p.join(s))).filter(|p| p.is_file())
+}
+
+/// Is the program of the kind `id` in some folder of `path`?
+pub(crate) fn kind_on_path(id: &str, path: Option<&OsStr>) -> bool {
+    agent_kinds::get(id).is_some_and(|k| kind_exe_in(k, path, None).is_some())
+}
+
+/// `agy.exe`: first the PATH, otherwise the per-user install (`%LOCALAPPDATA%\agy\bin\agy.exe`).
+pub(crate) fn agy_exe_in(path: Option<&OsStr>, local_app_data: Option<&Path>) -> Option<PathBuf> {
+    kind_exe_in(agent_kinds::get("antigravity")?, path, local_app_data)
 }
 
 pub(crate) fn agy_exe() -> Option<PathBuf> {
@@ -82,37 +112,57 @@ pub(crate) fn agy_exe() -> Option<PathBuf> {
     agy_exe_in(std::env::var_os("PATH").as_deref(), lad.as_deref())
 }
 
-/// `~/.antigravity-<name>` folders with `.gemini/antigravity-cli` inside (existence only; no token is read).
-pub(crate) fn agy_account_dirs(home: &Path) -> Vec<String> {
+/// Own account folders of a kind under `home` (`~/<prefix><name>` with the descriptor's marker inside; existence only,
+/// no token is read). Empty for the kinds without a marker: their folders are only the ones the user added.
+pub(crate) fn own_account_dirs(kind: &AgentKind, home: &Path) -> Vec<String> {
+    let Some(marker) = kind.account.own_dir_marker.as_ref() else { return Vec::new() };
+    let prefix = kind.account.dir_prefix.as_str();
     let Ok(rd) = std::fs::read_dir(home) else { return Vec::new() };
     let mut dirs: Vec<PathBuf> = rd
         .flatten()
         .map(|e| e.path())
-        .filter(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() > ANTIGRAVITY_PREFIX.len() && n.starts_with(ANTIGRAVITY_PREFIX))
-                && p.join(".gemini").join("antigravity-cli").is_dir()
-        })
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() > prefix.len() && n.starts_with(prefix)) && p.join(marker).is_dir())
         .collect();
     dirs.sort();
     dirs.into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
+/// `~/.antigravity-<name>` folders with `.gemini/antigravity-cli` inside (existence only; no token is read).
+#[cfg(test)] // kinds: the detection goes through `detect_kind`; kept for the snapshot of what it listed before
+pub(crate) fn agy_account_dirs(home: &Path) -> Vec<String> {
+    agent_kinds::get("antigravity").map(|k| own_account_dirs(k, home)).unwrap_or_default()
+}
+
+/// One kind on this machine: program, usual folder (with its marker, when the descriptor asks for one) and own folders.
+fn detect_kind(kind: &AgentKind, home: Option<&Path>, path: Option<&OsStr>, local_app_data: Option<&Path>) -> KindDetect {
+    let exe = kind_exe_in(kind, path, local_app_data);
+    let dir = home.and_then(|h| {
+        let marked = kind.account.default_dir_marker.as_ref().is_none_or(|m| h.join(m).is_dir());
+        Some(kind.default_dir(h)).filter(|d| marked && d.is_dir())
+    });
+    KindDetect {
+        installed: exe.is_some(),
+        exe: exe.map(|p| p.to_string_lossy().into_owned()),
+        dir: dir.map(|p| p.to_string_lossy().into_owned()),
+        dirs: home.map(|h| own_account_dirs(kind, h)).unwrap_or_default(),
+    }
+}
+
 pub(crate) fn detect_in(home: Option<&Path>, path: Option<&OsStr>, local_app_data: Option<&Path>) -> ProviderDetect {
-    let dir = |rel: &str| {
-        home.map(|h| h.join(rel))
-            .filter(|p| p.is_dir())
-            .map(|p| p.to_string_lossy().into_owned())
-    };
-    let agy = agy_exe_in(path, local_app_data);
+    let kinds: BTreeMap<String, KindDetect> =
+        agent_kinds::all().iter().map(|k| (k.id.clone(), detect_kind(k, home, path, local_app_data))).collect();
+    let of = |id: &str| kinds.get(id).cloned().unwrap_or_default();
+    let (codex, opencode, agy) = (of("codex"), of("opencode"), of("antigravity"));
     ProviderDetect {
-        codex_installed: on_path(path, &["codex.exe", "codex.cmd", "codex.bat"]),
-        codex_dir: dir(".codex"),
-        opencode_installed: on_path(path, &["opencode.exe", "opencode.cmd", "opencode.bat"]),
-        opencode_dir: dir(".local/share/opencode"),
-        antigravity_installed: agy.is_some(),
-        antigravity_exe: agy.map(|p| p.to_string_lossy().into_owned()),
-        antigravity_dir: dir(".gemini/antigravity-cli").and(dir(".gemini")),
-        antigravity_dirs: home.map(agy_account_dirs).unwrap_or_default(),
+        codex_installed: codex.installed,
+        codex_dir: codex.dir,
+        opencode_installed: opencode.installed,
+        opencode_dir: opencode.dir,
+        antigravity_installed: agy.installed,
+        antigravity_exe: agy.exe,
+        antigravity_dir: agy.dir,
+        antigravity_dirs: agy.dirs,
+        kinds,
     }
 }
 
@@ -128,15 +178,20 @@ fn norm(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()
 }
 
+/// The descriptor of a provider whose accounts this module manages (Claude's go through accounts.rs: unknown here).
+fn provider_kind(provider: &str) -> Result<&'static AgentKind, String> {
+    agent_kinds::get(provider).filter(|k| k.provider_managed()).ok_or_else(|| "Unknown provider".to_string())
+}
+
 /// Acceptable account folder: absolute path without `..`, direct child of `home` and with the provider prefix
 /// (`.codex-x` / `.opencode-x` / `.antigravity-x`, only letters, digits, `.`, `_` and `-`). The UI builds the name; it is re-checked here.
 pub(crate) fn valid_account_dir(provider: &str, dir: &str, home: &Path) -> Result<PathBuf, String> {
-    let prefix = match provider {
-        "codex" => CODEX_PREFIX,
-        "opencode" => OPENCODE_PREFIX,
-        "antigravity" => ANTIGRAVITY_PREFIX,
-        _ => return Err("Unknown provider".into()),
-    };
+    let kind = provider_kind(provider)?;
+    if !kind.account.own_folders {
+        // Its documentation does not say that a second folder also separates the sign-in: only the usual one is used.
+        return Err("This agent only has its usual folder".into());
+    }
+    let prefix = kind.account.dir_prefix.as_str();
     let p = PathBuf::from(dir);
     if !p.is_absolute() {
         return Err("The folder must be an absolute path".into());
@@ -162,27 +217,28 @@ pub struct ProviderPrepared {
     pub wrote_config: bool,
 }
 
-/// Creates a new account's folder.
-/// - codex: if the folder was new or empty and has no `config.toml`, creates it with `cli_auth_credentials_store = "file"`.
-///   If it already had content, nothing is touched.
+/// Creates a new account's folder with what its descriptor lists under `account.prepare`:
+/// - codex: if the folder was new or empty and has no `config.toml`, creates it with `cli_auth_credentials_store = "file"`
+///   (the session lives in that folder and not in the shared Windows Credential Manager). If it already had content,
+///   nothing is touched.
 /// - opencode: creates `data/` and `state/` (that account's XDG_DATA_HOME / XDG_STATE_HOME).
 /// - antigravity: only the folder (agy creates its `.gemini\` inside when signing in). No junctions or links inside.
 pub(crate) fn prepare_in(provider: &str, dir: &str, home: &Path) -> Result<ProviderPrepared, String> {
+    let kind = provider_kind(provider)?;
     let p = valid_account_dir(provider, dir, home)?;
     let existed = p.exists();
     let empty = !existed || std::fs::read_dir(&p).map(|mut d| d.next().is_none()).unwrap_or(false);
     std::fs::create_dir_all(&p).map_err(|e| e.to_string())?;
     let mut wrote_config = false;
-    if provider == "codex" {
-        let cfg = p.join("config.toml");
+    for file in &kind.account.prepare.files {
+        let cfg = p.join(&file.name);
         if empty && !cfg.exists() {
-            std::fs::write(&cfg, CODEX_CONFIG_LINE).map_err(|e| e.to_string())?;
+            std::fs::write(&cfg, &file.content).map_err(|e| e.to_string())?;
             wrote_config = true;
         }
-    } else if provider == "opencode" {
-        for sub in ["data", "state"] {
-            std::fs::create_dir_all(p.join(sub)).map_err(|e| e.to_string())?;
-        }
+    }
+    for sub in &kind.account.prepare.dirs {
+        std::fs::create_dir_all(p.join(sub)).map_err(|e| e.to_string())?;
     }
     Ok(ProviderPrepared { created: !existed, wrote_config })
 }
@@ -478,28 +534,21 @@ pub(crate) fn status_command(
     is_default: bool,
     home: &Path,
 ) -> Result<(&'static str, Vec<&'static str>, Vec<(String, String)>), String> {
+    // Only the kinds launched as `command [args]` with a status command in their descriptor (codex: `login status`
+    // with CODEX_HOME; opencode: `auth list --format json` with its XDG folders). agy has its own route (`agy_status_with`).
+    let kind = agent_kinds::get(provider).filter(|k| k.launch.adapter == "plain");
+    let Some((kind, status)) = kind.and_then(|k| Some((k, k.session_status.as_ref()?))) else {
+        return Err("Unknown provider".into());
+    };
+    let mut args: Vec<&'static str> = status.args.iter().map(String::as_str).collect();
     let mut env = Vec::new();
-    match provider {
-        "codex" => {
-            if !is_default {
-                let p = valid_account_dir("codex", dir, home)?;
-                env.push(("CODEX_HOME".to_string(), p.to_string_lossy().into_owned()));
-            }
-            Ok(("codex", vec!["login", "status"], env))
-        }
-        "opencode" => {
-            let mut args = vec!["auth", "list", "--format", "json"];
-            if !is_default {
-                let p = valid_account_dir("opencode", dir, home)?;
-                env.push(("XDG_DATA_HOME".to_string(), p.join("data").to_string_lossy().into_owned()));
-                env.push(("XDG_STATE_HOME".to_string(), p.join("state").to_string_lossy().into_owned()));
-                // Private server: without this, opencode v2 talks to the shared service and ignores the folder.
-                args.push("--standalone");
-            }
-            Ok(("opencode", args, env))
-        }
-        _ => Err("Unknown provider".into()),
+    if !is_default {
+        let p = valid_account_dir(provider, dir, home)?;
+        env = agent_kinds::env_of(&kind.account.env, &p);
+        // opencode's `--standalone` = private server: without it, opencode v2 talks to the shared service and ignores the folder.
+        args.extend(kind.launch.isolated_args.iter().map(String::as_str));
     }
+    Ok((kind.launch.command.as_str(), args, env))
 }
 
 /// agy environment for an account folder (`None` = the «Default»: no variable, session in the credential store).
@@ -515,8 +564,10 @@ pub(crate) fn agy_env(account_dir: Option<&Path>, home: &Path) -> Vec<(String, S
     }
 }
 
+// kinds: the agy adapter keeps its own constants (the Second Opinion add-on uses them too); a test of agent_kinds pins
+// them to the Antigravity descriptor (`sessionStatus`, `env`, `processEnv`), so the two cannot drift apart.
 pub(crate) const AGY_USAGE_ARGS: [&str; 2] = ["usage", "--json"];
-const AGY_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const AGY_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// `agy usage --json` with a folder's environment (or the Default's). It spends no quota and opens no credentials: agy
 /// itself reads its own session. For the Default, the file variable is removed from the inherited environment (in case Orchestra had it).
@@ -530,17 +581,23 @@ pub(crate) fn agy_status_with(exe: &Path, account_dir: Option<&Path>, home: &Pat
 }
 
 pub(crate) fn check_status(provider: &str, dir: &str, is_default: bool, home: &Path) -> Result<ProviderStatus, String> {
-    if provider == "antigravity" {
-        let acc = if is_default { None } else { Some(valid_account_dir("antigravity", dir, home)?) };
+    let kind = agent_kinds::get(provider);
+    if kind.is_some_and(|k| k.launch.adapter == "agy") {
+        let acc = if is_default { None } else { Some(valid_account_dir(provider, dir, home)?) };
         let Some(exe) = agy_exe() else { return Ok(ProviderStatus::new("unknown")) };
         return Ok(agy_status_with(&exe, acc.as_deref(), home));
     }
     let (prog, args, env) = status_command(provider, dir, is_default, home)?;
-    let timeout = Duration::from_secs(if provider == "opencode" { 20 } else { 10 });
-    let Some((ok, text)) = run_capture(prog, &args, &env, timeout) else {
+    // `status_command` only answers for a kind with a status command: the descriptor says how long to wait and who reads it.
+    let Some(status) = kind.and_then(|k| k.session_status.as_ref()) else { return Err("Unknown provider".into()) };
+    let Some((ok, text)) = run_capture(prog, &args, &env, Duration::from_secs(status.timeout_secs)) else {
         return Ok(ProviderStatus::new("unknown"));
     };
-    Ok(if provider == "codex" { parse_codex_status(ok, &text) } else { parse_opencode_list(ok, &text) })
+    Ok(match status.parser.as_str() {
+        "codex-login-status" => parse_codex_status(ok, &text),
+        "opencode-auth-list" => parse_opencode_list(ok, &text),
+        _ => ProviderStatus::new("unknown"),
+    })
 }
 
 #[tauri::command]
