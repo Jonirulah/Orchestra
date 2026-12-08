@@ -229,6 +229,10 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
 - **Host-key policy** for hosts with a saved secret: *Confirm new host keys* (default; shows the fingerprint first) or *Trust on
   first use*, global with a per-host override.
 - SSH key manager: list the keys in `~/.ssh`, generate an ed25519 key, copy the public key, install it on a server.
+- **Claude on a server** (opt-in, off by default): *Open Claude here* on a saved host runs Claude Code on that server with one of your
+  Claude accounts, through a `claude setup-token` token kept in the Credential Manager. The token is typed by Orchestra into the
+  SSH session after a handshake (echo off), never in arguments, files or the state; nothing is installed on the server. Read the
+  [risks](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) before turning it on.
 - **Auto-reconnect** with backoff when an established session drops (countdown bar, *Reconnect now*, *Cancel*) and a **latency
   badge** in every SSH pane header (green / amber / red; tooltip with last, min, avg, max and loss). Both are on by default and every
   number is adjustable. A dropped SSH pane is veiled with its state (reconnecting, attempt N, or gave up and why) and, when it comes
@@ -415,7 +419,8 @@ it starts (for example `agy usage` for the Antigravity quota bars, or an MCP ser
 - **The state file (`state.json`) holds no secrets**: layout, hosts, accounts and settings only.
 - **SSH passwords and passphrases** go to the Windows Credential Manager; no command returns them to the UI.
 - **Claude / Codex / opencode / Antigravity credentials are never copied or modified.** By default Orchestra does not read Claude's OAuth tokens;
-  only the opt-in usage query does (two fields of `.credentials.json`, never stored or logged).
+  only the opt-in usage query does (two fields of `.credentials.json`, never stored or logged). The opt-in *Claude on a server* uses a
+  `claude setup-token` token you paste (Credential Manager) and puts it only in the environment of the remote `claude` process.
 - The **MCP server** listens on `127.0.0.1` only, behind a secret token, and only exposes hosts and terminals you allow. The tools that can change anything (`run_command`, `upload_file`, `download_file`, `job_start`, `job_stop`) follow the same rule: `read` hosts refuse them, `ask` hosts need your approval each time, `full` hosts run them directly (see [docs/SECURITY.md](docs/SECURITY.md)). On this PC those file tools never touch AppData,
   Orchestra's data, `.ssh` or any agent's account folders (`.claude*`, `.codex*`, `.antigravity*`, `.opencode*` and the rest).
 - Backups and exported hosts contain **no secrets**, except the opt-in **encrypted backup**, which carries the saved SSH passwords

@@ -36,6 +36,7 @@ mod pty;
 mod quota;
 mod receipt;
 mod remote_claude;
+mod remote_launch; // Claude Code on an SSH host with an account token (opt-in; docs/SECURITY.md)
 mod remote_metrics;
 mod second_opinion;
 mod sftp;
@@ -61,6 +62,8 @@ use tauri::{AppHandle, Manager, WindowEvent};
 
 pub struct Prefs {
     pub close_to_tray: AtomicBool,
+    /// Remote Claude panes (account token sent to an SSH host) allowed. Off until the frontend's setting says otherwise.
+    pub remote_claude: AtomicBool,
 }
 
 fn show_main(app: &AppHandle) {
@@ -119,6 +122,7 @@ fn main() {
         .manage(pty::PtyManager::default())
         .manage(Prefs {
             close_to_tray: AtomicBool::new(true),
+            remote_claude: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
             commands::pty_spawn,
@@ -139,6 +143,7 @@ fn main() {
             git::git_info,
             git::git_available,
             commands::set_close_to_tray,
+            commands::set_remote_claude,
             glass::set_window_glass,
             set_tray_labels,
             vault::secret_set,

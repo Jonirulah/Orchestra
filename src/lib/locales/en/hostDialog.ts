@@ -82,4 +82,6 @@ export default {
   'host.dialog.delete': 'Delete',
   'host.dialog.cancel': 'Cancel',
   'host.dialog.save': 'Save',
+  'host.dialog.claudeDirLabel': "Claude folder on this host",
+  'host.dialog.claudeDirHint': "Where \"Open Claude here\" starts Claude Code: ~, ~/folder or /folder (no quotes, $, \\, ` or !). Empty = ~.",
 } as const;

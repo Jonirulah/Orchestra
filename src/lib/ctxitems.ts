@@ -236,6 +236,8 @@ export interface HostMenuCtx {
   files?: () => void;
   /** "Forward a port…" (SSH tunnel). Without it, it doesn't show. */
   forward?: () => void;
+  /** "Open Claude here" (remote Claude, opt-in). Without it, it doesn't show. `auto` = the account policy is not manual. */
+  claude?: { accounts: readonly { id: string; name: string }[]; auto: boolean; open(accountId: string | null): void };
   /** Current folder ('' = no folder). */
   folder: string;
   /** Named folders, in the order they're shown. */
@@ -252,12 +254,26 @@ export interface HostMenuCtx {
   remove(): void;
 }
 
+/** "Open Claude here": automatic (policy) and one entry per account holding a token; disabled when there is none. */
+function remoteClaudeItem(c: NonNullable<HostMenuCtx['claude']>): MenuItem {
+  if (!c.accounts.length) return { id: 'claude', label: t('ctx.host.openClaude'), hint: t('ctx.host.openClaudeNoToken'), disabled: true, run: () => {} };
+  return {
+    id: 'claude',
+    label: t('ctx.host.openClaude'),
+    children: [
+      ...(c.auto ? [{ id: 'claude:auto', label: t('ctx.host.openClaudeAuto'), run: () => c.open(null) }, sep('cs')] : []),
+      ...c.accounts.map((a): MenuItem => ({ id: `claude:${a.id}`, label: a.name, run: () => c.open(a.id) })),
+    ],
+  };
+}
+
 /** Right click (or menu key) on a saved host. */
 export function hostMenu(c: HostMenuCtx): MenuItem[] {
   return tidy([
     { id: 'connect', label: t('ctx.host.connect'), run: c.connect },
     ...(c.files ? [{ id: 'files', label: t('files.explore'), run: c.files }] : []),
     ...(c.forward ? [{ id: 'forward', label: t('ports.ctx.forward'), run: c.forward }] : []),
+    ...(c.claude ? [remoteClaudeItem(c.claude)] : []),
     { id: 'edit', label: t('ctx.host.edit'), run: c.edit },
     sep('s1'),
     { id: 'up', label: t('ctx.host.moveUp'), hint: 'Alt+↑', disabled: !c.canUp, run: c.up },

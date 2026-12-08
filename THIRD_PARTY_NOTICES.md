@@ -1,12 +1,16 @@
 # Third-party notices
 
-Orchestra reuses code from the projects below. Each notice is kept as its license requires. The bundled Windows console host
-(`conpty.dll`, `OpenConsole.exe`) has its own notice in [src-tauri/vendor/conpty/LICENSE](src-tauri/vendor/conpty/LICENSE).
+Orchestra reuses or adapts code from the projects below. Each notice is kept as its license requires. The bundled Windows
+console host (`conpty.dll`, `OpenConsole.exe`) has its own notice in [src-tauri/vendor/conpty/LICENSE](src-tauri/vendor/conpty/LICENSE).
 
 ## Agentrium
 
 The usage-limit notice patterns and the reset-time parsing in `src/lib/autorotate.ts` (`LIMIT_PATTERNS`, `findUsageLimitLine`,
 `parseResetTime`, `limitUntil`) are ported from Agentrium (https://github.com/talayash/agentrium), MIT license.
+
+The token handshake of remote Claude panes (`src-tauri/src/remote_launch.rs`: a ready marker with a per-launch nonce printed by
+the remote script, which then reads `<nonce>:T:<token>` lines with the echo off until `<nonce>.`) is adapted from Agentrium's
+`ssh_session.rs`, MIT license (a new implementation).
 
 ```
 MIT License

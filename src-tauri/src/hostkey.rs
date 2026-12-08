@@ -727,7 +727,7 @@ mod e2e {
         .collect();
         let (tx, rx) = mpsc::channel();
         let s = spawn(
-            SpawnSpec { id: format!("e2e-hk-{tag}"), program: "ssh".into(), args, cwd: None, env, cols: 120, rows: 30 },
+            SpawnSpec { id: format!("e2e-hk-{tag}"), program: "ssh".into(), args, cwd: None, env, cols: 120, rows: 30, remote_claude: None },
             Box::new(move |_id, code| {
                 let _ = tx.send(code);
             }),

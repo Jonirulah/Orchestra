@@ -113,4 +113,10 @@ export default {
   'settings.agents.reason.userTyped': 'there is unsent text in its prompt. Send it with Enter or clear it with Ctrl+C.',
   'settings.agents.reason.needsIdleCheck': 'checking whether you are away.',
   'settings.agents.reason.userActive': 'you are at the computer (keyboard or mouse used recently).',
+  'settings.agents.remoteTitle': "Claude on SSH hosts",
+  'settings.agents.remoteLabel': "Run Claude on SSH hosts with an account token",
+  'settings.agents.remoteHint': "Adds \"Open Claude here\" to saved hosts and a token field to Claude accounts. Off by default.",
+  'settings.agents.remoteConfirmTitle': "Send account tokens to your servers?",
+  'settings.agents.remoteConfirmBody': "Each account can hold a long-lived token made with `claude setup-token`, kept in Windows Credential Manager. When you open Claude on a host, Orchestra types that token into the SSH session only after the server's script asks for it (echo off, never in arguments, never in a file), and it ends up in the environment of that remote `claude` process. Anyone with root on the server, any process of your user there and the commands Claude runs can read it. Only use hosts you trust; the host key must already be known.",
+  'settings.agents.remoteConfirm': "Turn on",
 } as const;

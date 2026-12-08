@@ -7,6 +7,7 @@
   import type { Host } from '../lib/model.ts';
   import { folderOrder } from '../lib/hostview.ts';
   import RemoteStatusLine from './RemoteStatusLine.svelte';
+  import { validRemoteDir } from '../lib/remotelaunch.ts';
 
   let h = $state<Host>({ ...app.hostDialog!, tags: [...app.hostDialog!.tags] });
   /** Folders that already exist (in the sidebar order), to suggest them in the «Folder» field. */
@@ -15,7 +16,8 @@
   const exists = $derived(app.hosts.some((x) => x.id === h.id));
   /** The status line block talks to the SAVED host (its login and secrets are the ones in the vault). */
   const savedHost = $derived(app.hosts.find((x) => x.id === h.id));
-  const valid = $derived(h.host.trim().length > 0);
+  const claudeDirOk = $derived(!h.claudeDir?.trim() || validRemoteDir(h.claudeDir));
+  const valid = $derived(h.host.trim().length > 0 && claudeDirOk);
 
   // ---- access (password / key): the UI only WRITES secrets, never reads them ----
   let keys = $state<be.SshKeyInfo[]>([]);
@@ -72,6 +74,7 @@
       identityFile: h.identityFile?.trim() || undefined,
       proxyJump: h.proxyJump?.trim() || undefined,
       command: h.command?.trim() || undefined,
+      claudeDir: h.claudeDir?.trim() && h.claudeDir.trim() !== '~' ? h.claudeDir.trim() : undefined,
       port: h.port ? Number(h.port) : undefined,
       hostKeyPolicy: h.hostKeyPolicy === 'confirm' || h.hostKeyPolicy === 'accept-new' ? h.hostKeyPolicy : undefined,
     };
@@ -164,6 +167,10 @@
       {#if h.claudeStatus}
         {#if savedHost}<RemoteStatusLine host={savedHost} />{:else}<span class="hint">{t('host.dialog.rsl.saveFirst')}</span>{/if}
       {/if}
+      {#if app.settings.remoteClaude}
+        <label class="field"><span>{t('host.dialog.claudeDirLabel')}</span><input bind:value={h.claudeDir} placeholder="~" spellcheck="false" aria-invalid={!claudeDirOk} /></label>
+        <span class="hint" class:bad={!claudeDirOk}>{t('host.dialog.claudeDirHint')}</span>
+      {/if}
       <div class="field"><span>{t('host.dialog.colorLabel')}</span>
         <div class="colors">
           <button class="sw none" class:on={!h.color} onclick={() => (h.color = undefined)} title={t('host.dialog.noColorTitle')}>∅</button>
@@ -204,5 +211,6 @@
   .badge { color: var(--ok, #8fcf7a); font-size: 12px; }
   .chk.small { font-size: 12px; color: var(--muted); }
   .err { color: var(--bad); font-size: 12px; margin: 0; }
+  .hint.bad { color: var(--bad); }
   .btn:disabled { opacity: 0.4; pointer-events: none; }
 </style>

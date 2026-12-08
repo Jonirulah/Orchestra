@@ -5,6 +5,8 @@ import type { ItemId } from './statusbar.ts';
 import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
 import type { SiLevel } from './simode.ts';
+import type { RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
+import { validRemoteDir } from './remotelaunch.ts';
 import { KIND_IDS, commandHead, expandEnv, isLoginCommand, joinWin, kindOf, plainCommand, resumePattern, resumeSuffix } from './agentkinds.ts';
 
 export type PaneKind = 'shell' | 'ssh' | 'agent';
@@ -14,6 +16,9 @@ export interface PaneSpec {
   args: string[];
   cwd?: string;
   env?: Record<string, string>;
+  /** Remote Claude pane: Rust appends the remote command and delivers the account token (only its vault entry NAME is here).
+   *  Rebuilt from the saved host and account at every launch (see remotelaunch.ts); never saved in a backup or saved workspace. */
+  remoteClaude?: RemoteClaudeSpawn;
 }
 
 export interface Pane {
@@ -36,6 +41,8 @@ export interface Pane {
   si?: SiLevel;
   /** The pane's process was launched with the Super Intelligence hooks (a level set later applies without a restart). */
   siHooked?: boolean;
+  /** SSH pane that runs Claude Code on its host with an account token (see remotelaunch.ts). */
+  remote?: RemoteClaudePane;
 }
 
 /** `id` = session UUID; `dir` = folder of the account where its transcript lives; `ended` = the user closed it (/exit);
@@ -97,6 +104,8 @@ export interface Host {
   claudeStatus?: boolean;
   /** Remote ports forwarded automatically on connect (`ssh -L` tunnel to 127.0.0.1; see portdetect.ts / portfwd.rs). */
   forwards?: SavedForward[];
+  /** Folder where "Open Claude here" starts Claude Code on this host (`~` when absent). */
+  claudeDir?: string;
   notes?: string;
   agentAccess: AgentAccess;
 }
@@ -473,6 +482,9 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
   if ((raw as { claudeStatus?: unknown }).claudeStatus === true) h.claudeStatus = true; else delete h.claudeStatus;
   const fw = cleanForwards((raw as { forwards?: unknown }).forwards);
   if (fw) h.forwards = fw; else delete h.forwards;
+  // Same rule as the remote script (remotelaunch.ts `validRemoteDir`): anything else is dropped (= `~`).
+  const cd = (raw as { claudeDir?: unknown }).claudeDir;
+  if (typeof cd === 'string' && validRemoteDir(cd) && cd.trim() !== '~') h.claudeDir = cd.trim(); else delete h.claudeDir;
   return h;
 }
 
@@ -548,6 +560,9 @@ export interface Account {
   env?: EnvRow[];
   /** Default Super Intelligence level of this account's terminals (absent = the global default). See simode.ts. */
   si?: SiLevel;
+  /** Claude only: a `claude setup-token` token is saved in the vault (`claude-token:<id>`) for running Claude on SSH hosts.
+   *  A flag only: the token never leaves the vault towards the frontend. */
+  hasToken?: boolean;
 }
 
 /** Product name (not translated). */
@@ -569,6 +584,8 @@ export function normalizeAccounts(raw: unknown): Account[] {
     const acc: Account = { ...(r as unknown as Account), provider: providerOf(r) };
     const env = cleanEnvRows(r.env);
     if (env.length) acc.env = env; else delete acc.env;
+    // Only `true`, and only for Claude: the flag says a token is in the vault (the token itself is never here).
+    if (r.hasToken === true && kindOf(acc.provider).launch.adapter === 'claude') acc.hasToken = true; else delete acc.hasToken;
     out.push(acc);
   }
   return out;

@@ -38,6 +38,19 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   native save dialog; secret values never reach the page. Import asks for the passphrase, then offers the usual Merge / Replace and
   per-section picks plus *Saved secrets*; a wrong passphrase or a modified file imports nothing. See docs/SECURITY.md for the rule
   change (only this backup may carry secrets) and the threat model.
+- **Claude on a server (opt-in, off by default).** A Claude account can hold a long-lived `claude setup-token` token (Settings →
+  Accounts, saved in the Windows Credential Manager), and a saved host's menu gets *Open Claude here* (automatic by the account
+  policy, or a chosen account). The pane runs Claude Code on the server in the host's *Claude folder*, resumes its conversation on
+  restart and when Orchestra reopens, and installs nothing there. The token is typed by Orchestra into the SSH session only after the
+  server's script prints a per-launch nonce marker with the echo off; it never goes into `ssh` arguments, a local environment, a
+  file on the server, the state or backups. Only hosts whose key is already known. Security model and residual risks (root on the
+  server, commands Claude runs inherit it) in [docs/SECURITY.md](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host).
+  With *Show Claude status from this host* on, the usage it reports goes to the account the pane was opened with.
+
+### Changed
+- **Security rules.** "Secrets never go into environment values" now has one stated exception (the remote `claude` of an opt-in
+  remote Claude pane), and "the usage query is the only code that reads a Claude OAuth token" now reads "…from Claude's own files".
+- The vault refuses to copy `claude-token:` entries, the SSH askpass never answers with one, and they only accept a token-shaped value.
 
 ### Fixed
 - **Backup → Replace hosts** kept a host's "has a saved password" flag when the file had a host with the same id and access method

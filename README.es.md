@@ -244,6 +244,10 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   el archivo de estado) y se entregan a `ssh.exe` mediante un ayudante `SSH_ASKPASS`, de modo que no se teclea nada en el terminal.
 - **Política de claves de host** para hosts con secreto guardado: *Confirmar hosts nuevos* (por defecto; enseña primero la huella) o
   *Confiar en el primer uso*, global y con ajuste propio por host.
+- **Claude en un servidor** (opcional, desactivado por defecto): *Abrir Claude aquí* en un host guardado ejecuta Claude Code en ese
+  servidor con una de tus cuentas de Claude, mediante un token de `claude setup-token` guardado en el Administrador de credenciales.
+  Orchestra teclea el token en la sesión SSH tras un intercambio (sin eco), nunca en argumentos, ficheros ni en el estado; no se instala
+  nada en el servidor. Lee los [riesgos](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) antes de activarlo.
 - Gestor de claves SSH: lista las claves de `~/.ssh`, genera una clave ed25519, copia la clave pública e instálala en un servidor.
 - **Reconexión automática** con espera creciente cuando se cae una sesión ya establecida (barra con cuenta atrás, *Reconectar
   ya*, *Cancelar*) e **insignia de latencia** en la cabecera de cada panel SSH (verde / ámbar / rojo; el tooltip da última,
@@ -441,7 +445,9 @@ pruebes) hablan con sus propios servicios.
 - **El archivo de estado (`state.json`) no contiene secretos**: solo diseño, hosts, cuentas y ajustes.
 - **Las contraseñas y frases de paso SSH** van al Administrador de credenciales de Windows; ningún comando las devuelve a la interfaz.
 - **Las credenciales de Claude / Codex / opencode / Antigravity nunca se copian ni se modifican.** Por defecto Orchestra no lee los tokens OAuth de
-  Claude; solo lo hace la consulta de uso opcional (dos campos de `.credentials.json`, que nunca se guardan ni se registran).
+  Claude; solo lo hace la consulta de uso opcional (dos campos de `.credentials.json`, que nunca se guardan ni se registran). La opción
+  *Claude en un servidor* usa un token de `claude setup-token` que pegas tú (Administrador de credenciales) y solo lo pone en el entorno
+  del proceso `claude` remoto.
 - El **servidor MCP** escucha solo en `127.0.0.1`, protegido por un token secreto, y solo expone los hosts y terminales que permitas. Las herramientas que pueden cambiar algo (`run_command`, `upload_file`, `download_file`, `job_start`, `job_stop`) siguen la misma regla: los hosts `read` las rechazan, los `ask` necesitan tu aprobación cada vez y los `full` las ejecutan directamente (mira [docs/SECURITY.md](docs/SECURITY.md)). En este PC esas herramientas de archivos nunca tocan AppData,
   los datos de Orchestra, `.ssh` ni las carpetas de cuenta de ningún agente (`.claude*`, `.codex*`, `.antigravity*`, `.opencode*` y las demás).
 - Las copias de seguridad y los hosts exportados **no contienen secretos**, salvo la **copia cifrada** opcional, que lleva las

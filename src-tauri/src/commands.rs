@@ -27,8 +27,11 @@ struct ExitEvent {
 pub fn pty_spawn(
     app: AppHandle,
     state: State<'_, PtyManager>,
+    prefs: State<'_, Prefs>,
     spec: SpawnSpec,
 ) -> Result<u32, String> {
+    // A remote Claude spec is checked first: a refused launch leaves the pane's current process alone.
+    let (spec, handshake) = crate::remote_launch::launch(spec, prefs.remote_claude.load(Ordering::SeqCst), &crate::vault::exists)?;
     if let Some(old) = state.remove(&spec.id) {
         // Intentional replacement (relaunch, account switch): its exit is not a pane failure.
         old.supersede();
@@ -36,15 +39,24 @@ pub fn pty_spawn(
     }
     let id = spec.id.clone();
     let app2 = app.clone();
-    let session = pty::spawn(
+    let session = pty::spawn_with(
         spec,
+        handshake,
         Box::new(move |id, code| {
             let _ = app2.emit("pty-exit", ExitEvent { id, code });
         }),
+        Arc::new(|k: &str| crate::vault::get(k)),
     )?;
     let pid = session.pid.unwrap_or(0);
     state.insert(id, session);
     Ok(pid)
+}
+
+/// Turns remote Claude panes on or off (the frontend sends its setting at startup and on every change). Off by default:
+/// until the frontend says so, `pty_spawn` refuses any remote Claude spec.
+#[tauri::command]
+pub fn set_remote_claude(prefs: State<'_, Prefs>, enabled: bool) {
+    prefs.remote_claude.store(enabled, Ordering::SeqCst);
 }
 
 /// Attaches the UI to a PTY (it receives the scrollback first). Returns the exit code

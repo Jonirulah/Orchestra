@@ -33,4 +33,12 @@ export default {
   'settings.accounts.groupLabel': 'Group by provider',
   'settings.accounts.envLabel': 'Environment variables ({n})',
   'settings.accounts.envHint': 'Only for this account’s terminals. If a name is also in Settings → Agents, this value wins. Applies to new or restarted terminals.',
+  'settings.accounts.tokenLabel': "Token for SSH hosts",
+  'settings.accounts.tokenSaved': "saved",
+  'settings.accounts.tokenNone': "none",
+  'settings.accounts.tokenPlaceholder': "Paste the token from claude setup-token",
+  'settings.accounts.tokenReplacePlaceholder': "Paste a new token to replace it",
+  'settings.accounts.tokenSave': "Save",
+  'settings.accounts.tokenRemove': "Remove token",
+  'settings.accounts.tokenHint': "Run `claude setup-token` in a terminal of this account, copy the token it prints (sk-ant-oat…) and paste it here, then close that terminal. It goes to Windows Credential Manager and is never shown again.",
 } as const;

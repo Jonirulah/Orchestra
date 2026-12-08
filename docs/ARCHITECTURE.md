@@ -212,6 +212,17 @@ scope `claudeai`, name only, cannot be probed). `mcpm_stamp(projects)` hashes pa
 (Settings → MCP servers, `SettingsMcpServers.svelte` + pure `src/lib/mcpmatrix.ts`) polls it every 4 s while visible and re-lists on
 change. Probe results live only in that component.
 
+## Remote Claude (`remote_launch.rs`, `remotelaunch.ts`, opt-in)
+
+A remote Claude pane is an `ssh` pane (`ref` = host id) with `pane.remote = { accountId, cwd, sessionId }`. At every launch
+`refreshSshSpec` rebuilds its spec from the saved host (`sshArgs` without remote command or tmux) and adds
+`spec.remoteClaude = { tokenKey: 'claude-token:<account>', cwd, sessionId }`; `terminals.ts` passes it to `pty_spawn`.
+`remote_launch::launch` (Rust) checks the setting (`set_remote_claude`), the vault entry, the arguments' shape and the folder, makes a
+nonce, appends `-o StrictHostKeyChecking=yes -t … <remote command>` and arms a `pty::Handshake` on the new `Session`. The PTY reader
+feeds output to its `MarkerWatch`; on the marker `pty::send_token` reads the vault and writes the token line into that session only.
+The remote script resumes `<sessionId>` if its transcript exists on the server and creates it otherwise; a clean exit gives the pane
+a new id (`endRemoteSession`). Security model: [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host).
+
 ## SSH vault (`vault.rs`)
 
 Secrets are stored in the Windows Credential Manager (`keyring` crate, service `dev.orchestra.app`) and are write-only from

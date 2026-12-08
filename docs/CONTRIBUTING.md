@@ -70,13 +70,18 @@ area, and say so in the PR. If `cargo test` fails because `orchestra.exe` is run
     **encrypted backup** (`encbackup.rs`): it may carry the values of the allowlisted vault entries, only inside the encrypted file
     (Argon2id + XChaCha20-Poly1305), written and read by the backend, never returned to the frontend; the plain backup still never
     carries a secret. Adding a vault entry to its allowlist is a security change: document it in
-    [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets).
+    [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets). The one exception to
+    "environment values" is opt-in remote Claude: an account's `claude setup-token` token is typed by Rust into the pane's SSH
+    session after a nonce handshake and ends up in the environment of that one remote `claude` process (never a local one); see
+    [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) for how and for the residual risks.
   - Run child processes with an argument array, never through a shell string; validate anything that could be read as an option
     (a leading `-`, whitespace).
   - Treat files the user imports, terminal output, server output and agent transcripts as data: validate, cap sizes, never
     execute or render as HTML.
-  - The usage query is the only code that reads a Claude OAuth token, and the only outbound request besides SSH. Do not add
-    another network call without discussing it first.
+  - The usage query is the only code that reads a Claude OAuth token from Claude's own files, and the only outbound request
+    besides SSH. Remote Claude (opt-in) handles a pasted `claude setup-token` token from Orchestra's vault and only types it into an
+    SSH session (`remote_launch.rs` / `pty.rs`); it reads no Claude file and makes no request of its own. Do not add another
+    network call or another reader of tokens without discussing it first.
   - No telemetry.
 - **Commits and PRs:** small, one topic each, with the reason in the message. Update [CHANGELOG.md](../CHANGELOG.md) for
   user-visible changes and the relevant `docs/` page (and `README.md` / `README.es.md` when a feature or limitation changes).

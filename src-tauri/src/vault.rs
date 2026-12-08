@@ -2,9 +2,12 @@
 //!
 //! Security rules:
 //! - No command returns a secret to the UI: only write, ask whether it exists, and delete.
-//! - The secret only leaves the vault through `run_askpass` (stdout to the `ssh` that asked for it) and the opt-in encrypted
-//!   backup (`encbackup.rs`), which encrypts the allowlisted entries into a file it writes itself.
-//! - Environment variables carry the key's NAME, never the value.
+//! - A secret only leaves the vault through `run_askpass` (stdout to the `ssh` that asked for it), the opt-in encrypted
+//!   backup (`encbackup.rs`), which encrypts the allowlisted entries into a file it writes itself, or, for an account token
+//!   (`claude-token:<id>`, opt-in remote Claude), through `pty::send_token`: typed into that pane's own PTY after the
+//!   server's handshake marker, for the remote `claude` (see `remote_launch.rs`). The askpass never answers with a token,
+//!   and the encrypted backup never carries one.
+//! - Environment variables of local processes carry the key's NAME, never the value.
 //! - None of this writes secrets to logs or error messages.
 
 use std::path::{Path, PathBuf};
@@ -52,7 +55,7 @@ pub fn set(key: &str, value: &str) -> Result<(), String> {
         .map_err(|e| format!("Could not save to Windows Credential Manager: {e}"))
 }
 
-/// Only for the askpass and for tests: the UI has no command that calls this.
+/// Only for the askpass, the remote Claude handshake (`pty::send_token`) and tests: the UI has no command that calls this.
 pub(crate) fn get(key: &str) -> Option<String> {
     entry(key).ok()?.get_password().ok()
 }
@@ -70,6 +73,14 @@ pub fn delete(key: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub fn secret_set(key: String, value: String) -> Result<(), String> {
+    if crate::remote_launch::names_token_entry(&key) {
+        if !crate::remote_launch::is_token_key(&key) {
+            return Err("Invalid secret name".into());
+        }
+        // Only something shaped like a `claude setup-token` token: it is later typed into a remote shell.
+        crate::remote_launch::validate_token(value.trim())?;
+        return set(&key, value.trim());
+    }
     set(&key, &value)
 }
 
@@ -83,9 +94,13 @@ pub fn secret_delete(key: String) -> Result<(), String> {
     delete(&key)
 }
 
-/// Copies a secret from one key to another without going through the UI.
+/// Copies a secret from one key to another without going through the UI. Never an account token, in either direction: copied
+/// into `host:<id>:password` the askpass would hand it to a server as a password.
 #[tauri::command]
 pub fn secret_copy(from: String, to: String) -> Result<(), String> {
+    if crate::remote_launch::names_token_entry(&from) || crate::remote_launch::names_token_entry(&to) {
+        return Err("Account tokens can't be copied".into());
+    }
     valid_key(&to)?;
     let v = get(&from).ok_or("There is no saved secret to copy")?;
     set(&to, &v)
@@ -96,6 +111,10 @@ pub fn secret_copy(from: String, to: String) -> Result<(), String> {
 /// Should the askpass answer this prompt with the secret of `key`? It only answers what matches
 /// the secret type: never a fingerprint «yes/no» nor 2-factor codes.
 pub fn prompt_matches(prompt: &str, key: &str) -> bool {
+    // An account token is never an ssh password, whatever its name ends with.
+    if crate::remote_launch::names_token_entry(key) {
+        return false;
+    }
     let p = prompt.to_ascii_lowercase();
     if p.contains("yes/no") || p.contains("fingerprint") || p.contains("[y/n]") {
         return false;
@@ -466,6 +485,39 @@ mod tests {
     }
 
     #[test]
+    fn account_tokens_are_never_copied_never_askpass_answers_and_only_token_shaped() {
+        // Copy, in either direction: refused before touching the store.
+        assert!(secret_copy("claude-token:acc-1".into(), "host:h1:password".into()).is_err());
+        assert!(secret_copy("host:h1:password".into(), "claude-token:acc-1".into()).is_err());
+        // Credential Manager names are case-insensitive: another spelling is the same entry.
+        assert!(secret_copy("Claude-Token:acc-1".into(), "host:h1:password".into()).is_err());
+        assert!(secret_copy("CLAUDE-TOKEN:acc-1".into(), "host:h1:password".into()).is_err());
+        assert!(!prompt_matches("dev@host's password:", "Claude-Token:x:password"));
+        assert!(secret_set("Claude-Token:acc-test-never".into(), "hunter2".into()).is_err());
+        // The askpass never types a token, even for a name crafted to end like a password entry.
+        for p in ["", "dev@host's password:", "Enter passphrase for key:"] {
+            assert!(!prompt_matches(p, "claude-token:acc-1"));
+            assert!(!prompt_matches(p, "claude-token:x:password"));
+        }
+        // Saving: only a valid name and a token-shaped value (refused before the store, so no entry is created).
+        assert!(secret_set("claude-token:a b".into(), "sk-ant-oat01-0123456789abcdef".into()).is_err());
+        assert!(secret_set("claude-token:acc-test-never".into(), "hunter2".into()).is_err());
+        assert!(secret_set("claude-token:acc-test-never".into(), "sk-ant-api03-0123456789abcdef".into()).is_err());
+        assert!(secret_set("claude-token:acc-test-never".into(), "sk-ant-oat01-a b\nc0123456789".into()).is_err());
+        assert!(!exists("claude-token:acc-test-never"));
+    }
+
+    #[test]
+    fn a_token_round_trips_trimmed() {
+        let _one = CRED.lock().unwrap_or_else(|e| e.into_inner());
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let k = format!("claude-token:test-{}-{n}", std::process::id());
+        let _cleanup = Cleanup(vec![k.clone()]);
+        secret_set(k.clone(), "  sk-ant-oat01-DUMMYnotREAL_0123456789\n".into()).unwrap();
+        assert_eq!(get(&k).as_deref(), Some("sk-ant-oat01-DUMMYnotREAL_0123456789"));
+    }
+
+    #[test]
     fn the_askpass_only_answers_its_own_prompts() {
         let pw = "host:h1:password";
         let pp = "host:h1:passphrase";
@@ -594,7 +646,7 @@ mod tests {
             .collect();
         let (tx, rx) = mpsc::channel();
         let s = spawn(
-            SpawnSpec { id: "e2e-inst".into(), program: "powershell.exe".into(), args, cwd: None, env, cols: 120, rows: 30 },
+            SpawnSpec { id: "e2e-inst".into(), program: "powershell.exe".into(), args, cwd: None, env, cols: 120, rows: 30, remote_claude: None },
             Box::new(move |_id, code| {
                 let _ = tx.send(code);
             }),
@@ -688,7 +740,7 @@ mod tests {
             .collect();
             let (tx, rx) = mpsc::channel();
             let s = spawn(
-                SpawnSpec { id: format!("e2e-{tag}"), program: ssh.clone(), args, cwd: None, env, cols: 100, rows: 30 },
+                SpawnSpec { id: format!("e2e-{tag}"), program: ssh.clone(), args, cwd: None, env, cols: 100, rows: 30, remote_claude: None },
                 Box::new(move |_id, code| {
                     let _ = tx.send(code);
                 }),
