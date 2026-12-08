@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { paneCommand, parseArgs, preflight, preflightReport, psWord, shadowFacts, stopsOf, usage } from './e2e-si-codex.mjs';
+import { paneCommand, parseArgs, preflight, preflightReport, psWord, shadowFacts, stopsOf, usage, WORK_MARK, workFolderProblem } from './e2e-si-codex.mjs';
 import { codexHookOverride, withCodexHooks } from '../src/lib/codexhooks.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +18,49 @@ const ECHO = path.join(HERE, 'fixtures', 'codex', 'hook-echo.mjs');
 const WIN = process.platform === 'win32';
 const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'];
 const doctor = (state, more = {}) => ({ state, cli: 'C:\\x\\codex.cmd', version: '0.174.0', checkedVersion: '0.174.0', hooksFeature: true, lastHookSecs: null, verified: 'docs-only', ...more });
+
+test('the work folder is deleted only when it is new, empty or its own; never the account folder', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-e2e-work-'));
+  try {
+    const home = path.join(tmp, 'home');
+    fs.mkdirSync(home);
+    fs.writeFileSync(path.join(home, 'auth.json'), '{}');
+    assert.equal(workFolderProblem(path.join(tmp, 'new'), home), '');
+    fs.mkdirSync(path.join(tmp, 'empty'));
+    assert.equal(workFolderProblem(path.join(tmp, 'empty'), home), '');
+    const mine = path.join(tmp, 'mine');
+    fs.mkdirSync(mine);
+    fs.writeFileSync(path.join(mine, WORK_MARK), '');
+    fs.writeFileSync(path.join(mine, 'result.json'), '{}');
+    assert.equal(workFolderProblem(mine, home), '');
+    const theirs = path.join(tmp, 'theirs');
+    fs.mkdirSync(theirs);
+    fs.writeFileSync(path.join(theirs, 'thesis.txt'), 'years of work');
+    assert.match(workFolderProblem(theirs, home), /was not made by this script/);
+    // The two paths given the wrong way round: the account folder would be the one deleted.
+    assert.match(workFolderProblem(home, path.join(tmp, 'new')), /was not made by this script/);
+    assert.match(workFolderProblem(home, home), /is the work folder or inside it/);
+    assert.match(workFolderProblem(tmp, home), /is the work folder or inside it/);
+    assert.match(workFolderProblem(path.join(home, 'w'), home), /inside the test CODEX_HOME/);
+    // The script itself refuses before it deletes or starts anything (exit 2), in both modes.
+    const script = path.join(HERE, 'e2e-si-codex.mjs');
+    for (const [work, acc] of [[theirs, home], [home, path.join(tmp, 'new')]]) {
+      for (const more of [[], ['--preflight']]) {
+        const r = spawnSync(process.execPath, [script, path.join(tmp, 'no.exe'), work, acc, ...more], { encoding: 'utf8', windowsHide: true });
+        assert.equal(r.status, 2, r.stderr);
+        assert.match(r.stderr, /was not made by this script/);
+      }
+    }
+    assert.equal(fs.readFileSync(path.join(theirs, 'thesis.txt'), 'utf8'), 'years of work');
+    assert.equal(fs.existsSync(path.join(home, 'auth.json')), true);
+    // A folder of its own is used again, and marked so the next run may delete it.
+    const ok = spawnSync(process.execPath, [script, path.join(tmp, 'no.exe'), path.join(tmp, 'new'), home, '--preflight'], { encoding: 'utf8', windowsHide: true });
+    assert.equal(ok.status, 3, ok.stderr);
+    assert.match(ok.stderr, /MISSING: Orchestra's exe was not found/);
+    assert.equal(fs.existsSync(path.join(tmp, 'new', WORK_MARK)), true);
+    assert.equal(workFolderProblem(path.join(tmp, 'new'), home), '');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 
 test('usage: the arguments, the three prompts and the exit codes are said', () => {
   const u = usage();

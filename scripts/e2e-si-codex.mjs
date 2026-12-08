@@ -29,7 +29,8 @@ export function usage() {
     'usage: node scripts/e2e-si-codex.mjs <orchestra.exe> <work folder> <test CODEX_HOME> [options]',
     '',
     '  <orchestra.exe>    a build of THIS tree (src-tauri: cargo build -> target/debug/orchestra.exe)',
-    '  <work folder>      scratch folder; it is DELETED and created again',
+    '  <work folder>      scratch folder; it is DELETED and created again, so it must be new, empty or one that',
+    '                     this script made (anything else is refused)',
     '  <test CODEX_HOME>  the config home of a Codex TEST account that is already signed in',
     '                     (CODEX_HOME=<folder> codex login). Nothing is written in it by this script.',
     '',
@@ -63,6 +64,26 @@ export function parseArgs(argv) {
   if (!out.help && !out.error && (pos.length !== 3)) out.error = 'three paths are needed: <orchestra.exe> <work folder> <test CODEX_HOME>';
   if (!out.error && out.model && !/^[A-Za-z0-9._:-]{1,80}$/.test(out.model)) out.error = 'the model name has characters that are not expected';
   return out;
+}
+
+/** Left in the work folder so a later run knows the folder is its own and may be deleted. */
+export const WORK_MARK = '.orchestra-e2e-codex';
+
+/**
+ * Why this work folder must not be used ('' = fine). The script DELETES it, so it has to be new, empty or one an earlier
+ * run made; and the account folder must be nowhere near it (the two paths swapped by mistake would wipe the account).
+ */
+export function workFolderProblem(work, accDir) {
+  const w = path.resolve(work);
+  const h = path.resolve(accDir);
+  const within = (child, parent) => { const rel = path.relative(parent, child); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
+  if (within(h, w)) return `the test CODEX_HOME is the work folder or inside it, and the work folder is deleted: give another work folder (${w})`;
+  if (within(w, h)) return `the work folder is inside the test CODEX_HOME: give a folder outside it (${w})`;
+  if (!fs.existsSync(w)) return '';
+  let names;
+  try { names = fs.readdirSync(w); } catch { return `the work folder cannot be read: ${w}`; }
+  if (names.length === 0 || names.includes(WORK_MARK)) return '';
+  return `the work folder exists and was not made by this script, which would delete it: ${w}. Give a new or an empty folder.`;
 }
 
 /** One word of a Windows PowerShell 5.1 command line (same rule as src/lib/codexhooks.ts `psWord`). */
@@ -154,7 +175,11 @@ async function main(argv) {
   if (a.help) { console.log(usage()); return 0; }
   if (a.error) { console.error(`${a.error}\n\n${usage()}`); return 2; }
   const P = (...x) => path.join(a.work, ...x);
+  const bad = workFolderProblem(a.work, a.accDir);
+  if (bad) { console.error(bad); return 2; }
   if (!a.preflight) fs.rmSync(a.work, { recursive: true, force: true });
+  fs.mkdirSync(a.work, { recursive: true });
+  fs.writeFileSync(P(WORK_MARK), 'made by scripts/e2e-si-codex.mjs: this folder is deleted at every run\n');
   const pre = preflight(a, P('data'));
   for (const n of pre.notes) console.log(`preflight: ${n}`);
   if (pre.missing.length) { for (const m of pre.missing) console.error(`MISSING: ${m}`); return 3; }
