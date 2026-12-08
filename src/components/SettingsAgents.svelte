@@ -47,6 +47,13 @@
     app.setting('usageQuery', true);
   }
 
+  // Remote Claude sends an account token to servers: turning it on asks for an explicit confirmation too.
+  let confirmingRemote = $state(false);
+  function toggleRemoteClaude(v: boolean) {
+    if (!v) { confirmingRemote = false; app.setting('remoteClaude', false); return; }
+    confirmingRemote = !confirmingRemote;
+  }
+
   // Auto-compact: latest reason of each running Claude agent, in words.
   const claudeAgents = $derived(app.agents.filter((a) => kindOf(a.agent).autoCompact && !a.remote)); // kinds: the ones that can be compacted (never a remote one)
   function compactWhy(a: (typeof app.agents)[number]): string {
@@ -224,6 +231,28 @@
   <div class="s-row">
     <div class="lbl"><b>{t('settings.usage.renewLabel')}</b><small>{t('settings.usage.renewHint')}</small></div>
     <div class="ctl"><Toggle value={s.usageRenew} label={t('settings.usage.renewLabel')} onchange={(v) => app.setting('usageRenew', v)} /></div>
+  </div>
+{/if}
+
+<h4 class="uq-head">{t('settings.agents.remoteTitle')}</h4>
+<div class="s-row">
+  <div class="lbl">
+    <b>{t('settings.agents.remoteLabel')}</b>
+    <small>{t('settings.agents.remoteHint')}</small>
+  </div>
+  <div class="ctl"><Toggle value={s.remoteClaude} label={t('settings.agents.remoteLabel')} onchange={toggleRemoteClaude} /></div>
+</div>
+
+{#if confirmingRemote}
+  <div class="s-row stack">
+    <div class="lbl">
+      <b>{t('settings.agents.remoteConfirmTitle')}</b>
+      <small>{t('settings.agents.remoteConfirmBody')}</small>
+    </div>
+    <div class="uq-acts">
+      <button class="btn primary" onclick={() => { confirmingRemote = false; app.setting('remoteClaude', true); }}>{t('settings.agents.remoteConfirm')}</button>
+      <button class="btn ghost" onclick={() => (confirmingRemote = false)}>{t('settings.usage.cancel')}</button>
+    </div>
   </div>
 {/if}
 

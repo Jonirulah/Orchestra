@@ -33,4 +33,12 @@ export default {
   'settings.accounts.groupLabel': 'Agrupar por proveedor',
   'settings.accounts.envLabel': 'Variables de entorno ({n})',
   'settings.accounts.envHint': 'Solo para los terminales de esta cuenta. Si un nombre también está en Ajustes → Agentes, gana este valor. Se aplica a los terminales nuevos o reiniciados.',
+  'settings.accounts.tokenLabel': "Token para hosts SSH",
+  'settings.accounts.tokenSaved': "guardado",
+  'settings.accounts.tokenNone': "ninguno",
+  'settings.accounts.tokenPlaceholder': "Pega el token de claude setup-token",
+  'settings.accounts.tokenReplacePlaceholder': "Pega un token nuevo para sustituirlo",
+  'settings.accounts.tokenSave': "Guardar",
+  'settings.accounts.tokenRemove': "Quitar token",
+  'settings.accounts.tokenHint': "Ejecuta `claude setup-token` en un terminal de esta cuenta, copia el token que imprime (sk-ant-oat…) y pégalo aquí; después cierra ese terminal. Va al Administrador de credenciales de Windows y no se vuelve a mostrar.",
 } as const;

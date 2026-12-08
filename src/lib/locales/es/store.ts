@@ -52,4 +52,11 @@ export default {
   'store.pane.signIn': 'Iniciar sesión · {name}',
   'store.toast.hostsSortManual': 'Orden cambiado a manual: se queda el A-Z que veías y ya puedes recolocarlo',
   'store.pane.mcpLogin': 'Sesión MCP · {name}',
+  'store.pane.remoteClaude': "Claude · {name} @ {host}",
+  'store.toast.remoteClaudeOff': "Ejecutar Claude en hosts SSH está desactivado (Ajustes → Agentes)",
+  'store.toast.noTokenAccount': "Ninguna cuenta de Claude tiene token para hosts SSH (Ajustes → Cuentas)",
+  'store.toast.tokenInvalid': "Eso no parece un token de claude setup-token (sk-ant-oat…, pegado entero)",
+  'store.toast.tokenSaveFailed': "No se pudo actualizar el token: {error}",
+  'store.toast.tokenSaved': "Token guardado para \"{name}\"",
+  'store.toast.tokenRemoved': "Token quitado de \"{name}\"",
 } as const;

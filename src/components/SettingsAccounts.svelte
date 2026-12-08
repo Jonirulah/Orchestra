@@ -90,6 +90,20 @@
     const head = ev.currentTarget as HTMLElement;
     ctxmenu.openBelow(head, cardMenu(a, head));
   }
+  // Remote Claude: an account's `claude setup-token` token. Typed here, sent to the vault, never read back.
+  let tokenDraft = $state<Record<string, string>>({});
+  let tokenBusy = $state<string | null>(null);
+  let tokenArmed = $state<string | null>(null);
+  async function saveToken(id: string) {
+    tokenBusy = id;
+    try { if (await app.saveAccountToken(id, tokenDraft[id] ?? '')) tokenDraft[id] = ''; } finally { tokenBusy = null; }
+  }
+  async function dropToken(id: string) {
+    if (tokenArmed !== id) { tokenArmed = id; setTimeout(() => { if (tokenArmed === id) tokenArmed = null; }, 2600); return; }
+    tokenArmed = null;
+    await app.removeAccountToken(id);
+  }
+
   async function rescan() {
     busy = true;
     try { await app.rescanAccounts(); } finally { busy = false; }
@@ -160,6 +174,22 @@
       {/each}
     </div>
     <div class="path"><span>{t('settings.accounts.folderLabel')}</span><input readonly value={a.dir} aria-label={t('settings.accounts.folderAria')} /></div>
+    {#if claude && app.settings.remoteClaude}
+      <div class="tok">
+        <span class="tok-lbl">{t('settings.accounts.tokenLabel')}</span>
+        <span class="tok-st" class:ok={a.hasToken}>{a.hasToken ? t('settings.accounts.tokenSaved') : t('settings.accounts.tokenNone')}</span>
+        <input type="password" autocomplete="off" spellcheck="false" placeholder={a.hasToken ? t('settings.accounts.tokenReplacePlaceholder') : t('settings.accounts.tokenPlaceholder')}
+          aria-label={t('settings.accounts.tokenLabel')} value={tokenDraft[a.id] ?? ''} oninput={(e) => (tokenDraft[a.id] = e.currentTarget.value)}
+          onkeydown={(e) => { if (e.key === 'Enter') void saveToken(a.id); }} />
+        <button class="btn small" disabled={tokenBusy === a.id || !(tokenDraft[a.id] ?? '').trim()} onclick={() => void saveToken(a.id)}>{t('settings.accounts.tokenSave')}</button>
+        {#if a.hasToken}
+          <button class="btn ghost small danger" class:armed={tokenArmed === a.id} onclick={() => void dropToken(a.id)}>
+            {tokenArmed === a.id ? t('settings.accounts.removeConfirm') : t('settings.accounts.tokenRemove')}
+          </button>
+        {/if}
+      </div>
+      <p class="hint">{t('settings.accounts.tokenHint')}</p>
+    {/if}
     {#if prov === 'opencode' && a.isDefault}<p class="hint">{t('settings.accounts.sharedNote')}</p>{/if}
     <details class="acc-env" open={!!a.env?.length}>
       <summary>{t('settings.accounts.envLabel', { n: a.env?.length ?? 0 })}</summary>
@@ -214,4 +244,10 @@
   .uq .btn { padding: 2px 9px; font-size: 11.5px; flex: none; }
   .uq-res { display: flex; gap: 10px; flex-wrap: wrap; }
   .uq-pct { color: var(--text); font-variant-numeric: tabular-nums; }
+  .tok { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+  .tok-lbl { color: var(--muted); }
+  .tok-st { color: var(--faint); }
+  .tok-st.ok { color: var(--ok); }
+  .tok input { flex: 1; min-width: 160px; }
+  .tok .btn { padding: 2px 9px; font-size: 11.5px; }
 </style>

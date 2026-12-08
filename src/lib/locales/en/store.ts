@@ -52,4 +52,11 @@ export default {
   'store.pane.signIn': 'Sign in · {name}',
   'store.toast.hostsSortManual': 'Switched to manual order: the A–Z order you saw is kept, now rearrange freely',
   'store.pane.mcpLogin': 'MCP sign-in · {name}',
+  'store.pane.remoteClaude': "Claude · {name} @ {host}",
+  'store.toast.remoteClaudeOff': "Running Claude on SSH hosts is off (Settings → Agents)",
+  'store.toast.noTokenAccount': "No Claude account has a token for SSH hosts (Settings → Accounts)",
+  'store.toast.tokenInvalid': "That does not look like a claude setup-token token (sk-ant-oat…, pasted whole)",
+  'store.toast.tokenSaveFailed': "Could not update the token: {error}",
+  'store.toast.tokenSaved': "Token saved for \"{name}\"",
+  'store.toast.tokenRemoved': "Token removed from \"{name}\"",
 } as const;

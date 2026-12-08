@@ -16,6 +16,7 @@ const MINE = /^(store|policy|model|dialogs\.account)\./;
 const SAME = new Set([
   'policy.manualLabel',          // "Manual" is spelled the same
   'store.toast.accountPicked',   // "Claude · {name} — {reason}": only names and data
+  'store.pane.remoteClaude',     // "Claude · {name} @ {host}": only names
   'dialogs.account.option.codex',        // "Codex (ChatGPT)": product names
   'dialogs.account.optionExperimental',  // "{name} (experimental)": the word is spelled the same
 ]);

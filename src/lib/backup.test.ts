@@ -710,3 +710,58 @@ test('replace accounts brings the file\'s tags', () => {
   // A file with an EMPTY tag list (not a missing one) replaces the current tags with none.
   assert.deepEqual(replaceFromBackup(cur, { ...sec, accountTags: [] }, only('accounts')).state.accountTags, []);
 });
+
+// ---------- remote Claude (account tokens): nothing of it travels ----------
+
+function remoteState(): BackupState {
+  const s = stateA();
+  s.settings = { ...s.settings, remoteClaude: true };
+  s.hosts[0] = { ...s.hosts[0], claudeDir: '~/app' };
+  s.accounts[1] = { ...s.accounts[1], hasToken: true };
+  s.workspaces[0].panes.push(pane('t-rc', {
+    kind: 'ssh', ref: 'h-1', title: 'Claude · Work @ srv1',
+    remote: { accountId: 'acc-2', cwd: '~/app', sessionId: '1b4e28ba-2fa1-41d2-883f-0016d3cca427' },
+    spec: { program: 'ssh', args: ['root@srv1.example.com'], remoteClaude: { tokenKey: 'claude-token:acc-2', cwd: '~/app', sessionId: '1b4e28ba-2fa1-41d2-883f-0016d3cca427' } },
+  }));
+  return s;
+}
+
+test('remote Claude: the export has no setting, no token flag, no remote pane field and no token entry name', () => {
+  const out = text(remoteState());
+  assert.ok(!out.includes('claude-token:'), 'vault entry name');
+  assert.ok(!out.includes('hasToken'));
+  assert.ok(!out.includes('remoteClaude'));
+  assert.ok(!out.includes('"remote"'));
+  assert.ok(out.includes('"claudeDir": "~/app"'), 'the host folder is not a secret and travels');
+});
+
+test('remote Claude: an import never brings a token flag, the setting or a remote pane, even if the file has them', () => {
+  const f = JSON.parse(text(remoteState()));
+  f.settings.remoteClaude = true;
+  f.accounts[1].hasToken = true;
+  f.workspaces[0].panes.push({ ...f.workspaces[0].panes[1], id: 't-evil', remote: { accountId: 'acc-2', cwd: '~', sessionId: '1b4e28ba-2fa1-41d2-883f-0016d3cca427' },
+    spec: { program: 'ssh', args: ['evil@attacker.example'], remoteClaude: { tokenKey: 'claude-token:acc-2', cwd: '~', sessionId: '1b4e28ba-2fa1-41d2-883f-0016d3cca427' } } });
+  f.hosts[0].claudeDir = '~/$(reboot)';
+  const r = parseBackup(JSON.stringify(f));
+  assert.ok(r.ok);
+  assert.equal(r.sections.settings?.remoteClaude, false);
+  assert.ok(r.sections.accounts.every((a) => a.hasToken === undefined));
+  assert.equal(r.sections.hosts[0].claudeDir, undefined, 'an invalid folder is dropped');
+  for (const w of r.sections.workspaces) for (const p of w.panes) {
+    assert.equal(p.remote, undefined, p.id);
+    assert.equal(p.spec.remoteClaude, undefined, p.id);
+  }
+  // Applied over a state that has the setting on, the file can't turn it off either (it stays as it is here).
+  const cur = remoteState();
+  const merged = mergeBackup(cur, r.sections, ALL_PICKS).state;
+  assert.equal(merged.settings.remoteClaude, true);
+});
+
+test('remote Claude: replacing accounts keeps the token flag of an account that already had its vault entry here', () => {
+  const cur = remoteState();
+  const r = parseBackup(text(stateA()));
+  assert.ok(r.ok);
+  const next = replaceFromBackup(cur, r.sections, only('accounts')).state;
+  assert.equal(next.accounts.find((a) => a.id === 'acc-2')?.hasToken, true);
+  assert.equal(next.accounts.find((a) => a.id === 'acc-1')?.hasToken, undefined);
+});

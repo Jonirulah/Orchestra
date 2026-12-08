@@ -112,6 +112,8 @@ export class SshConn {
     // The user restarted or closed it meanwhile: nothing to do (their action already cleared the state).
     if (!again || live?.state !== 'exited' || !this.st.reconnecting[id]?.pending) { delete this.st.reconnecting[id]; return; }
     const o = reconnectOptsOf(s);
+    // Remote Claude: only a lost connection (255) is a drop; its script's own failures (no claude: 127, no token: 1) are not.
+    if (again.pane.remote) o.codes = '255';
     const firstOut = live.firstOutputAt;
     const d = decide({
       kind: again.pane.kind, code, upSec: firstOut ? Math.max(0, (now - firstOut) / 1000) : 0,

@@ -442,7 +442,7 @@ export async function launch(pane: Pane): Promise<void> {
     await be.ptySpawn({
       id: pane.id, program: pane.spec.program, args: spawnArgs(pane),
       cwd: pane.spec.cwd, env: envOf(pane),
-      cols: entry.term.cols, rows: entry.term.rows,
+      cols: entry.term.cols, rows: entry.term.rows, remoteClaude: pane.spec.remoteClaude,
     });
     await attach(entry);
     hooks.onState(pane.id, 'running');
@@ -482,7 +482,7 @@ export async function restart(pane: Pane, banner?: string): Promise<void> {
   await prepareSpawn(pane);
   await be.ptySpawn({
     id: pane.id, program: pane.spec.program, args: spawnArgs(pane), cwd: pane.spec.cwd,
-    env: envOf(pane), cols: e.term.cols, rows: e.term.rows,
+    env: envOf(pane), cols: e.term.cols, rows: e.term.rows, remoteClaude: pane.spec.remoteClaude,
   });
   await attach(e);
   hooks.onState(pane.id, 'running');

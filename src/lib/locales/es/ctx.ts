@@ -59,4 +59,7 @@ export default {
   'ctx.host.moveTo': 'Mover a carpeta',
   'ctx.host.moveToNew': 'Carpeta nueva…',
   'ctx.host.remove': 'Borrar host',
+  'ctx.host.openClaude': "Abrir Claude aquí",
+  'ctx.host.openClaudeAuto': "Automática (política de cuentas)",
+  'ctx.host.openClaudeNoToken': "ninguna cuenta con token",
 } as const;

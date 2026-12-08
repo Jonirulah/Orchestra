@@ -11,7 +11,7 @@
   import AgyBars from './AgyBars.svelte';
   import { POLICIES } from '../lib/policy.ts';
   import { tagPolicyLabel } from '../lib/acctags.ts';
-  import { PROVIDERS, accountTitle, providerOf } from '../lib/model.ts';
+  import { PROVIDERS, accountTitle, displayName, providerOf } from '../lib/model.ts';
   import { kindOf } from '../lib/agentkinds.ts';
   import { buildAccountView, effectiveFilter, providerChipLabel, providerCounts } from '../lib/accountview.ts';
   import type { AccountsFilter } from '../lib/accountview.ts';
@@ -26,6 +26,7 @@
   import { UNGROUPED, buildHostView, canStepHost, folderOf, folderOrder } from '../lib/hostview.ts';
   import type { Host } from '../lib/model.ts';
   import { accountMenuFor } from '../lib/ctxaccount.ts';
+  import { tokenAccounts } from '../lib/remotelaunch.ts';
 
   let quick = $state('');
   let armedClose = $state<string | null>(null);
@@ -187,6 +188,11 @@
       connect: () => app.open({ kind: 'host', id: h.id }),
       files: () => void files.open(h.id),
       forward: () => forwards.openDialog(h.id),
+      claude: app.settings.remoteClaude ? {
+        accounts: tokenAccounts(app.accounts).map((a) => ({ id: a.id, name: displayName(a.name) })),
+        auto: app.settings.accountPolicy !== 'manual',
+        open: (id) => app.openRemoteClaude(h.id, id),
+      } : undefined,
       edit: () => editHost(h),
       up: () => stepHost(h, -1), down: () => stepHost(h, 1),
       moveTo: (f) => app.moveHostTo(h.id, f, null),

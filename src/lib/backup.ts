@@ -162,8 +162,8 @@ function scrub<T>(v: T): T {
 
 // If someone adds a field to Host or Account and doesn't list it here, svelte-check says so (the backup would silently lose it).
 const HOST_KEYS = ['id', 'name', 'group', 'tags', 'color', 'host', 'user', 'port', 'authMethod', 'identityFile', 'hasPassword', 'hasPassphrase',
-  'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'claudeStatus', 'forwards', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
-const ACCOUNT_KEYS = ['id', 'name', 'dir', 'isDefault', 'color', 'provider', 'env', 'si'] as const satisfies readonly (keyof Account)[];
+  'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'claudeStatus', 'forwards', 'claudeDir', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
+const ACCOUNT_KEYS = ['id', 'name', 'dir', 'isDefault', 'color', 'provider', 'env', 'si', 'hasToken'] as const satisfies readonly (keyof Account)[];
 const _hostKeysComplete: Exclude<keyof Host, (typeof HOST_KEYS)[number]> extends never ? true : never = true;
 const _accountKeysComplete: Exclude<keyof Account, (typeof ACCOUNT_KEYS)[number]> extends never ? true : never = true;
 void _hostKeysComplete; void _accountKeysComplete;
@@ -312,6 +312,8 @@ function sanitizeHost(raw: unknown): Host | null {
     // Saved port forwards: numbers only (normalizeHost validates them).
     forwards: raw.forwards,
     hostKeyPolicy: raw.hostKeyPolicy,
+    // Remote folder for "Open Claude here": validated by normalizeHost (same rule as the remote script).
+    claudeDir: raw.claudeDir,
   };
   if (user) base.user = user;
   const group = text(raw.group, 60); if (group) base.group = group;
@@ -324,6 +326,7 @@ function sanitizeHost(raw: unknown): Host | null {
   if (base.tmux === undefined) delete base.tmux;
   if (base.remoteMetrics === undefined) delete base.remoteMetrics;
   if (base.hostKeyPolicy === undefined) delete base.hostKeyPolicy;
+  if (base.claudeDir === undefined) delete base.claudeDir;
   // No hasPassword / hasPassphrase: the secret doesn't travel, so the flag makes no sense on another machine (normalizeHost removes them).
   return normalizeHost(base as unknown as Host);
 }
@@ -361,6 +364,7 @@ export function backupFileName(now: Date = new Date()): string {
 export function buildBackup(state: BackupState, meta: { appVersion: string; now?: Date }): BackupFile {
   const settings = { ...clone(state.settings) } as Partial<Settings>;
   delete settings.usageQuery; // reads a token: only turned on from its dialog
+  delete settings.remoteClaude; // sends a token to servers: only turned on by hand
   // Trusting folders and skipping Claude permissions don't travel: they wouldn't be applied on import (importedSettings), so they aren't exported either.
   delete settings.claudeTrustFolder;
   delete settings.claudeBypass;
@@ -373,7 +377,8 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
   });
   const accounts = state.accounts.map((a) => {
     const o: Record<string, unknown> = {};
-    for (const k of ACCOUNT_KEYS) if (k !== 'env' && a[k] !== undefined) o[k] = a[k];
+    // No hasToken: the token stays in this computer's vault (like hasPassword on hosts).
+    for (const k of ACCOUNT_KEYS) if (k !== 'env' && k !== 'hasToken' && a[k] !== undefined) o[k] = a[k];
     const env = exportableEnv(a.env); // without the ones with secret-looking names (agentenv.ts)
     if (env.length) o.env = env;
     return o as unknown as Account;
@@ -456,7 +461,7 @@ export function parseBackup(input: string): ParseBackupResult {
 
   const hasSettings = isObj(raw.settings) && Object.keys(raw.settings).length > 0;
   const sections: BackupSections = {
-    settings: hasSettings ? clampSettings({ ...(raw.settings as Record<string, unknown>), usageQuery: false, claudeTrustFolder: false, claudeBypass: false }) : null,
+    settings: hasSettings ? clampSettings({ ...(raw.settings as Record<string, unknown>), usageQuery: false, claudeTrustFolder: false, claudeBypass: false, remoteClaude: false }) : null,
     hosts,
     accounts: sanitizeAccounts(accountsRaw),
     customThemes: sanitizeCustomThemes(themesRaw),
@@ -496,10 +501,10 @@ function emptyReport(mode: BackupReport['mode']): BackupReport {
   };
 }
 
-/** File settings over the current ones: `usageQuery`, `mcpExposeLocal`, `claudeTrustFolder` and `claudeBypass` stay as they are; a custom theme that doesn't exist falls back to the built-in one. */
+/** File settings over the current ones: `usageQuery`, `mcpExposeLocal`, `claudeTrustFolder`, `claudeBypass` and `remoteClaude` stay as they are; a custom theme that doesn't exist falls back to the built-in one. */
 function importedSettings(cur: Settings, imp: Settings, themes: readonly ThemeDef[], themeMap: Map<string, string>): Settings {
   // They grant access to data or terminals, or free rein to Claude: only changed by hand (their dialogs or Settings).
-  const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass });
+  const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude });
   const mapped = themeMap.get(s.theme);
   if (mapped) s.theme = mapped;
   if (!hasTheme(s.theme, themes)) s.theme = DEFAULT_THEME;
@@ -669,7 +674,9 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     report.hostsAdded = state.hosts.length;
   }
   if (picks.accounts) {
-    state.accounts = src.accounts;
+    // Same id as an account that already holds a token here: its vault entry (`claude-token:<id>`) is still valid.
+    const hadToken = new Set(current.accounts.filter((a) => a.hasToken).map((a) => a.id));
+    state.accounts = src.accounts.map((a) => (hadToken.has(a.id) && providerOf(a) === 'claude' ? { ...a, hasToken: true } : a));
     state.ignoredDirs = src.ignoredDirs;
     report.accountsAdded = src.accounts.length;
     // A file without tags (older Orchestra) keeps the current ones, with only the members that still exist.

@@ -82,4 +82,6 @@ export default {
   'host.dialog.delete': 'Eliminar',
   'host.dialog.cancel': 'Cancelar',
   'host.dialog.save': 'Guardar',
+  'host.dialog.claudeDirLabel': "Carpeta de Claude en este host",
+  'host.dialog.claudeDirHint': "Dónde arranca Claude Code \"Abrir Claude aquí\": ~, ~/carpeta o /carpeta (sin comillas, $, \\, ` ni !). Vacío = ~.",
 } as const;

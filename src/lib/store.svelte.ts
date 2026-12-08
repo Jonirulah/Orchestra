@@ -22,6 +22,7 @@ import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import * as TG from './acctags.ts';
 import type { AccountTag, TagError, TagPolicy } from './acctags.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
+import { cleanRemote, newSessionId, nextRemoteSession, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validToken } from './remotelaunch.ts';
 import { liveKeys } from './solive.ts';
 import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, agyAccountsToAdd, checkable, shouldRefresh, toProviderEntry } from './providers.ts';
 import type { ProviderEntry } from './providers.ts';
@@ -102,6 +103,8 @@ export type OpenReq =
   | { kind: 'account'; accountId: string; login?: boolean; cwd?: string }
   | { kind: 'quick'; text: string }
   | { kind: 'sshinstall'; hostId: string; pubPath: string }
+  /** Claude Code ON a saved host, with that account's `claude setup-token` token (opt-in; see remotelaunch.ts). */
+  | { kind: 'remoteclaude'; hostId: string; accountId: string }
   /** MCP view: sign in to an MCP server with that account (no account = the usual Codex). */
   | { kind: 'mcplogin'; provider: Provider; accountId: string | null; name: string; cwd?: string; hint?: string };
 
@@ -294,6 +297,10 @@ class AppState {
     // SSH panes of a vault host are relaunched with the host's current access method.
     for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p);
     this.syncAccounts();
+    // Remote Claude: Rust refuses it until it knows the setting (before any pane mounts), and a token flag only stays if
+    // its vault entry still exists (deleted by hand in Credential Manager, or another computer's state).
+    be.setRemoteClaude(this.settings.remoteClaude);
+    await this.checkTokens();
     for (const d of be.demoProviderAccounts()) { // browser demo only
       if (!this.accounts.some((a) => a.dir === d.dir)) this.accounts.push({ id: uid('acc'), name: d.name, dir: d.dir, isDefault: false, provider: d.provider, color: d.color });
     }
@@ -327,6 +334,7 @@ class AppState {
           if (state === 'exited') this.remote.forget(id); // no `state=clear` comes from a dropped connection
           this.setLive(id, { state, code });
           if (state === 'exited' && was !== 'exited') void this.conn.onExit(id, code); // SSH: reconnect? (the exit sometimes arrives twice)
+          if (state === 'exited' && code === 0) this.endRemoteSession(id);
         },
         onBell: (id) => this.setLive(id, { bell: Date.now() }),
         onOutput: (id, seen) => {
@@ -1425,6 +1433,7 @@ class AppState {
   removeAccount(id: string): void {
     const acc = this.accountById(id);
     if (!acc) return;
+    if (acc.hasToken) void be.secretDelete(tokenKey(acc.id)).catch(() => {}); // the token goes with the account
     this.accounts = this.accounts.filter((a) => a.id !== id);
     delete this.providerStatus[id];
     // "Ignored" belongs to the scans (~/.claude*, Antigravity folders): Codex and opencode aren't added by themselves.
@@ -1622,6 +1631,16 @@ class AppState {
       }
       case 'sshconfig':
         return this.basePane('ssh', 'server', req.alias, `cfg:${req.alias}`, { program: 'ssh', args: sshAliasArgs(req.alias) });
+      case 'remoteclaude': {
+        const h = this.hosts.find((x) => x.id === req.hostId);
+        const acc = tokenAccounts(this.accounts).find((a) => a.id === req.accountId);
+        if (!h || !acc) return null;
+        const remote = { accountId: acc.id, cwd: remoteDirOf(h), sessionId: newSessionId() };
+        const pane = this.basePane('ssh', 'bot', t('store.pane.remoteClaude', { name: displayName(acc.name), host: h.name || h.host }), h.id,
+          remoteClaudeSpec(h, remote, this.settings.sshHostKeyPolicy));
+        pane.remote = remote;
+        return pane;
+      }
       case 'claude': {
         const acc = this.accountById(req.accountId);
         if (!acc) return null;
@@ -1661,7 +1680,7 @@ class AppState {
   open(req: OpenReq, target?: { col: number; row: number }): void {
     // Host with a saved password/passphrase and "confirm" policy: the fingerprint is checked first.
     const h = req.kind === 'host' ? this.hosts.find((x) => x.id === req.id)
-      : req.kind === 'sshinstall' ? this.hosts.find((x) => x.id === req.hostId) : undefined;
+      : req.kind === 'sshinstall' || req.kind === 'remoteclaude' ? this.hosts.find((x) => x.id === req.hostId) : undefined;
     if (h && hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn') {
       void this.hostKeyGate(h).then((ok) => { if (ok) this.openNow(req, target); });
       return;
@@ -1778,7 +1797,68 @@ class AppState {
   private refreshSshSpec(p: Pane): void {
     if (p.kind !== 'ssh' || !p.ref || p.ref.startsWith('cfg:')) return;
     const h = this.hosts.find((x) => x.id === p.ref);
+    if (p.remote !== undefined) {
+      // Remote Claude: rebuilt from the saved host and account every time (state.json is not trusted for where the token
+      // goes). The account must still hold a token; without it the pane asks Rust anyway and shows why it can't start.
+      const r = cleanRemote(p.remote);
+      if (!r || !h) { delete p.remote; delete p.spec.remoteClaude; if (h) p.spec = sshSpec(h, this.settings.sshHostKeyPolicy); return; }
+      p.remote = nextRemoteSession(r, { setting: this.settings.restoreClaudeSessions, ended: false });
+      p.spec = remoteClaudeSpec(h, p.remote, this.settings.sshHostKeyPolicy);
+      return;
+    }
     if (h) p.spec = sshSpec(h, this.settings.sshHostKeyPolicy);
+  }
+
+  /** A remote Claude pane that ended cleanly (`/exit`: code 0) starts a new conversation next time, like a local one. */
+  private endRemoteSession(id: string): void {
+    const p = this.paneById(id);
+    if (!p?.remote) return;
+    p.remote = nextRemoteSession(p.remote, { setting: true, ended: true });
+    this.persist();
+  }
+
+  /** "Open Claude here": with `accountId`, that account; with `null`, the one the account policy picks among the accounts
+   *  that hold a token. */
+  openRemoteClaude(hostId: string, accountId: string | null, target?: { col: number; row: number }): void {
+    if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
+    const cands = tokenAccounts(this.accounts);
+    let id = accountId;
+    if (id === null) {
+      const pick = pickAccount(this.settings.accountPolicy, cands.map((acc) => ({ acc, loggedIn: true, quota: this.quota[acc.id] })), this.settings.lastAccountId, Date.now() / 1000);
+      if (!pick) { this.toast(t('store.toast.noTokenAccount')); return; }
+      this.settings.lastAccountId = pick.acc.id;
+      this.toast(t('store.toast.accountPicked', { name: displayName(pick.acc.name), reason: pick.reason }));
+      id = pick.acc.id;
+    }
+    if (!cands.some((a) => a.id === id)) { this.toast(t('store.toast.noTokenAccount')); return; }
+    this.open({ kind: 'remoteclaude', hostId, accountId: id }, target);
+  }
+
+  /** Saves an account's `claude setup-token` token in the vault (only the flag stays in the state). */
+  async saveAccountToken(id: string, token: string): Promise<boolean> {
+    const a = this.accountById(id);
+    if (!a || !validToken(token)) { this.toast(t('store.toast.tokenInvalid')); return false; }
+    try { await be.secretSet(tokenKey(a.id), token.trim()); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return false; }
+    a.hasToken = true;
+    this.persist();
+    this.toast(t('store.toast.tokenSaved', { name: displayName(a.name) }));
+    return true;
+  }
+
+  async removeAccountToken(id: string): Promise<void> {
+    const a = this.accountById(id);
+    if (!a) return;
+    try { await be.secretDelete(tokenKey(a.id)); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return; }
+    delete a.hasToken;
+    this.persist();
+    this.toast(t('store.toast.tokenRemoved', { name: displayName(a.name) }));
+  }
+
+  /** Drops the token flag of accounts whose vault entry is gone. */
+  private async checkTokens(): Promise<void> {
+    await Promise.all(this.accounts.filter((a) => a.hasToken).map(async (a) => {
+      try { if (!(await be.secretExists(tokenKey(a.id)))) delete a.hasToken; } catch { /* keep: checked again at the next start */ }
+    }));
   }
 
   toggleMaximize(id: string): void {
@@ -1913,6 +1993,7 @@ class AppState {
    */
   private freshPanes(ws: Workspace): void {
     for (const p of ws.panes) {
+      if (p.remote) p.remote = { ...p.remote, sessionId: newSessionId() }; // never two panes on one remote conversation
       this.refreshSshSpec(p);
       if (p.kind !== 'agent') continue;
       const acc = this.accountById(p.ref);
@@ -2106,6 +2187,7 @@ class AppState {
     }
     if (keys.includes('language')) this.applyLanguage();
     if (keys.includes('closeToTray')) be.setCloseToTray(this.settings.closeToTray);
+    if (keys.includes('remoteClaude')) be.setRemoteClaude(this.settings.remoteClaude);
     if (keys.includes('scanIntervalSec')) this.armScan();
     if (keys.includes('captureUsage') || keys.includes('claudeBypass')) void this.prepareUsage();
     if (keys.some((k) => k === 'captureUsage' || k === 'claudeBypass' || k.startsWith('si'))) this.applySi();
