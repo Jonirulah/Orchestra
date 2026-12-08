@@ -1,4 +1,13 @@
 export default {
+  // Rotation on usage limit (autorotate.ts). Never start like a Claude limit notice: they are written into the same terminal.
+  'store.autoRotate.switched': '«{from}» hit its usage limit (until {time}): continuing on «{to}»',
+  'store.autoRotate.banner': '── «{from}» hit its usage limit (until {time}) · continuing on «{to}» ──',
+  'store.autoRotate.notifyTitle': 'Claude account switched',
+  'store.autoRotate.noSession': '«{name}» hit its usage limit (until {time}). No conversation to resume yet: the terminal stays on this account',
+  'store.autoRotate.notInTarget': '«{name}» hit its usage limit (until {time}). «{to}» has no copy of this conversation: the terminal stays on this account',
+  'store.autoRotate.allExhausted': '«{name}» hit its usage limit and no other account is free. «{soonest}» frees up first, in {time}',
+  'store.autoRotate.noOther': '«{name}» hit its usage limit (until {time}) and no other signed-in Claude account is free',
+  'store.autoRotate.failed': 'Could not switch «{name}» to another account: {error}',
   // Toasts and notifications (resolved at the moment they are shown)
   'store.toast.quotaUsed': '«{name}» has used {pct} % of its 5 h limit (resets in {time})',
   'store.toast.needsPermission': '«{name}» needs your permission',

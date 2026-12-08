@@ -190,6 +190,28 @@ export function tailText(id: string, lines = 6): Promise<string> {
   });
 }
 
+/**
+ * The last `rows` rows of the pane's normal buffer as rendered, with wrapped rows joined back into their logical line, without
+ * trailing spaces. Synchronous: what xterm has parsed so far. `null` when the pane doesn't exist or shows a full-screen app
+ * (alternate buffer: it redraws everything, so counting lines there means nothing). Used to look for Claude's usage-limit
+ * notice (autorotate.ts); each line is capped, the caller decides what counts.
+ */
+export function renderedTail(id: string, rows = 120): string[] | null {
+  const e = entries.get(id);
+  if (!e || e.term.buffer.active.type !== 'normal') return null;
+  const b = e.term.buffer.active;
+  const out: string[] = [];
+  for (let y = Math.max(0, b.length - rows); y < b.length; y++) {
+    const l = b.getLine(y);
+    if (!l) continue;
+    // Untrimmed: a space at the end of a row that wraps belongs to the line ("resets" + " " + "3pm").
+    const text = l.translateToString(false);
+    if (l.isWrapped && out.length) out[out.length - 1] = (out[out.length - 1] + text).slice(0, 1000); // a huge line is never a notice
+    else out.push(text);
+  }
+  return out.map((l) => l.trimEnd());
+}
+
 function create(id: string): Entry {
   const term = new Terminal({
     fontFamily: opts.fontFamily,

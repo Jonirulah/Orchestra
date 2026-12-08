@@ -1,6 +1,8 @@
 export default {
   'settings.agents.policyLabel': 'Account selection policy',
   'settings.agents.policyHint': 'Used by “Claude · auto” when creating a terminal. Skips exhausted or logged-out accounts. Same setting as in the sidebar.',
+  'settings.agents.autoRotateLabel': 'Switch account on usage limit',
+  'settings.agents.autoRotateHint': 'When a Claude terminal shows its usage-limit notice after you send a prompt, its conversation continues on another signed-in account (chosen with the policy above; “Manual” takes the next one in order), with claude --resume. Skips accounts that are exhausted or hit their limit earlier, and does not switch when every account is at its limit. You still send the next prompt yourself. Off by default.',
   'settings.agents.cwdLabel': 'Default working folder',
   'settings.agents.cwdHint': 'Where new agents start. Empty means your user folder.',
   'settings.agents.codeModeLabel': 'Claude Code experimental code mode',

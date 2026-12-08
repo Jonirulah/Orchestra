@@ -7,6 +7,8 @@ import {
 import type { LimitWatch } from './autorotate.ts';
 import type { Candidate, Quota } from './policy.ts';
 import type { Account } from './model.ts';
+import { en } from './locales/en/index.ts';
+import { es } from './locales/es/index.ts';
 
 // ---------- detector ----------
 
@@ -65,6 +67,22 @@ test('limitUntilSec: the time in the notice, else the 7-day window for a weekly 
   assert.equal(limitUntilSec('Weekly limit reached ∙ resets Oct 20, 3pm', nowSec + 3 * 86400, now), nowSec + 3 * 86400);
   assert.equal(limitUntilSec('Weekly limit reached ∙ resets Oct 20, 3pm', nowSec - 10, now), nowSec + DEFAULT_LIMIT_MS / 1000);
   assert.equal(limitUntilSec('5-hour limit reached', nowSec + 3 * 86400, now), nowSec + DEFAULT_LIMIT_MS / 1000);
+});
+
+test("Orchestra's own notices can never be read as a limit notice (they are written into the same terminal)", () => {
+  // A banner that matched would switch the NEXT account too, once its user sends a prompt.
+  // Account names are the user's: the worst ones are names that ARE a notice.
+  for (const evil of ["You've hit your limit", '5-hour limit reached', 'Claude usage limit reached', '● Weekly limit reached']) {
+    const vars: Record<string, string> = { from: evil, to: evil, name: evil, soonest: evil, time: '3h', error: evil };
+    for (const dict of [en, es] as Record<string, string>[]) {
+      for (const [key, text] of Object.entries(dict)) {
+        if (!key.startsWith('store.autoRotate.')) continue;
+        const filled = text.replace(/\{(\w+)\}/g, (_m, v: string) => vars[v] ?? v);
+        assert.equal(isLimitLine(filled), false, `${key}: ${filled}`);
+      }
+    }
+  }
+  assert.ok(Object.keys(en).some((k) => k.startsWith('store.autoRotate.')), 'the notices exist');
 });
 
 // ---------- choice ----------

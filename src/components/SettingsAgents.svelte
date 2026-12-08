@@ -73,6 +73,14 @@
 </div>
 
 <div class="s-row">
+  <div class="lbl">
+    <b>{t('settings.agents.autoRotateLabel')}</b>
+    <small>{t('settings.agents.autoRotateHint')}</small>
+  </div>
+  <div class="ctl"><Toggle value={s.autoRotateOnLimit} label={t('settings.agents.autoRotateLabel')} onchange={(v) => app.setting('autoRotateOnLimit', v)} /></div>
+</div>
+
+<div class="s-row">
   <div class="lbl"><b>{t('settings.agents.cwdLabel')}</b><small>{t('settings.agents.cwdHint')}</small></div>
   <div class="ctl col">
     <input placeholder={t('settings.agents.cwdPlaceholder')} value={s.agentCwd} oninput={(e) => app.setting('agentCwd', e.currentTarget.value)} spellcheck="false" />

@@ -441,3 +441,12 @@ test('soLastTargets: list of account ids, empty by default, junk dropped', () =>
   assert.deepEqual(clampSettings({ soLastTargets: ['claude:C:/u/.claude', '', 3, 'agy:default', 'agy:default'] }).soLastTargets, ['claude:C:/u/.claude', 'agy:default']);
   assert.deepEqual(clampSettings({ soLastTargets: 'x' }).soLastTargets, []);
 });
+
+test('rotation on usage limit: off by default, only a real boolean turns it on, reset with the agents section', () => {
+  assert.equal(DEFAULTS.autoRotateOnLimit, false);
+  assert.equal(clampSettings({}).autoRotateOnLimit, false);
+  assert.equal(clampSettings({ autoRotateOnLimit: 'yes' }).autoRotateOnLimit, false);
+  assert.equal(clampSettings({ autoRotateOnLimit: 1 }).autoRotateOnLimit, false);
+  assert.equal(clampSettings({ autoRotateOnLimit: true }).autoRotateOnLimit, true);
+  assert.equal(resetSection(clampSettings({ autoRotateOnLimit: true }), 'agents').autoRotateOnLimit, false);
+});
