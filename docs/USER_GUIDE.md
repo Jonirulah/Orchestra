@@ -323,7 +323,7 @@ and opencode. Each cell says whether the server is there, on or off, and, once t
 
 ## Addons: Second Opinion
 
-**Settings → Addons → Second Opinion** gives your agents two MCP tools, `ask` (one model) and `ask_panel` (several in parallel),
+**Settings → Addons → Second Opinion** gives your agents the MCP tools `ask` (one model), `ask_panel` (several in parallel), `threads` and `providers`,
 to get the opinion of a model from another family on what they are doing. It is a small Node.js server (`node <script>`, so
 Node.js must be on PATH) that Orchestra registers at user level in the agent accounts you tick; it keeps working when Orchestra is
 closed. It is **off** until you tick an account and confirm.
@@ -343,9 +343,110 @@ closed. It is **off** until you tick an account and confirm.
 - **Session context**: from Claude Code and Codex the server reads the current session transcript; from Antigravity and opencode
   there is no transcript, so the agent has to put the context in the question or pass files.
 
+### Conversations: follow-ups, debates and threads
+
+A consult is the start of a conversation. Every answer ends with a line like
+`[thread neon-4f2a9c: pass follow_up: "neon-4f2a9c" ...]`; the agent uses that id to answer back.
+
+- **`follow_up: "<id>"`** (on `ask` or `ask_panel`): sends only the new question, plus any new `files`, `images` or `folder`; the
+  advisor already has everything before. Use it to rebut a claim with evidence, to send the data the advisor asked for under
+  *"What I need from the agent:"*, or to open a project folder it could not read before (the folder checks run again on every turn).
+  On a panel thread, `ask` needs `model` to say which member to follow up; `ask_panel` follows up all of them, or the `models` you
+  name, in parallel.
+- **`cross: true`** (panel threads): each model also gets the latest answer of the others and must say where it disagrees, what
+  they missed and whether its verdict changes.
+- **`rounds: 1-3`** (`ask_panel`, also with `follow_up`): runs that many `cross` rounds one after another and returns the first
+  answers and every round (`=== DEBATE ROUND k/N ===`). Each round takes about as long as a consult, so keep it for important
+  decisions. It stops early if a round fails or the call is cancelled.
+- **`threads`**: lists this session's threads (id, models × turns, age, folder, topic); `all: true` lists every thread.
+- Advisors may end with `Ask <model>:` when another family should check a concrete point; the agent decides whether to do it.
+
+**One thread per session and model (`context`)**: a consult without `follow_up` does not always start from zero. With
+`context: "continue"` (the default) it carries on this session's thread with that model, or with that set of models on
+`ask_panel`: the first consult sends the transcript, the next ones only what happened in the session since the last consult
+(under `<session_since_last_consult>`), so the advisor keeps what it read. It starts a new thread on its own, and says why in
+the first line of the answer, when the session was compacted or rewound, the thread expired, a model is not in it, the session
+grew too much since the last consult, or the conversation could not be resumed. The agent can choose:
+
+- `"continue"`: keep iterating on the same work. Cheap and fast, but the advisor carries its earlier view.
+- `"fresh"`: a new conversation with the whole transcript. Use it when the advisor has committed to a position, the topic
+  changed, or before declaring something important done.
+- `"blind"`: a new conversation with **no** transcript and no plan: only the question, files, images and the `git diff HEAD` of
+  the folder (uncommitted changes, without `.env`, key or certificate files; new files are listed by name). Use it to verify a
+  finished change, or when the agent's own framing may be the problem. A blind consult never becomes the session thread.
+
+When the agent does not pass `context`, its effort decides (Claude Code tells the addon through `CLAUDE_EFFORT`; other hosts
+count as the default): `low` to `high` continue; `xhigh` continues until the thread has **Fresh thread after N turns** turns
+(Settings → Addons → Second Opinion, 6 by default) and then starts fresh; `max` always starts fresh and, on a panel, sends the
+last model blind. An explicit `context` always wins.
+
+**Roles**: `role` on `ask`, or `roles` on `ask_panel` (for example `{"argon": "red_team", "neon": "oracle"}`):
+`red_team` looks for the smallest concrete counter-example that makes the proposal fail; `oracle` writes the invariants and
+edge cases a correct solution must meet before it looks at the code, then checks each one.
+
+**How each provider continues**: Antigravity models resume their own conversation, on the same account (it does not rotate: if
+that account is out of quota or no longer enabled, the agent is told to start a new consult). Claude and Codex advisors get the
+earlier turns again as text (no session is saved in your accounts). HTTP models (OpenRouter, local server) get the whole message
+history, always in the same order, so the provider's prompt cache can serve it.
+
+**Cost and when to start fresh**: the answer header shows each turn's tokens: the new input, then in brackets the part read
+from the provider's cache (`2.5k (+8.0k cached)→99 tokens`). A follow-up or a `continue` is faster than a new consult because
+the advisor does not read the project again (a code review took 262 s; its follow-up 56 s), and usually cheaper: OpenRouter
+and Claude serve the earlier turns from their cache (GPT 6 Luna on a 96k-token session: $0.0011 for a follow-up against $0.012
+for a new consult). Antigravity's cache varies: in some runs it served almost the whole earlier conversation, in others only its
+own ~8k prefix, and then each turn pays the conversation again. Start fresh when the topic changes, when the thread is long and
+the earlier turns no longer matter, or when the advisor's account has run out of quota. Threads are kept 14 days
+(`addons/second-opinion/threads` in the data folder); a turn that was cancelled or failed for every model is not recorded.
+
+**Every advisor can verify in the code.** When the agent passes `folder` (or the session has a repository), the advisor reads
+and searches the project itself instead of trusting the summary it was sent. All of it is read-only:
+
+| Provider | Reads | Searches | Writing blocked by |
+|---|---|---|---|
+| Antigravity (Gemini, Claude/GPT through agy) | `read_file` | Orchestra's search server (`grep`, `glob`) | its settings deny writes, commands and URLs |
+| Claude Code | Read | Grep, Glob | only those tools are allowed; no MCP servers, safe mode |
+| Codex | read-only sandbox | `rg`, `git grep` in the sandbox | read-only sandbox without network |
+| OpenRouter, OpenAI, local server | `read_file`, `list_dir` | `grep`, `glob` | there is no write tool |
+
+OpenAI-style models get those four tools in a loop (several calls per round, in parallel), confined to the folder: `..`, junctions
+and links out of it, absolute paths elsewhere, `.env`/key/certificate files and very large or binary files are refused. The loop
+stops at `http_tool_rounds` rounds (20), `http_tool_bytes` of tool output (400 KB) or `http_cost_cap` dollars per consult
+($0.50, for models with a price), then the model must answer with what it has. A model that does not support tools (or has
+`"tools": false` in `models.json`) answers only from what was sent, and the header says so. The header and the log show the tool
+rounds, files read and searches, cached tokens and the cost. **Paid models cost per call**: a tool round re-sends the
+conversation (mostly from the provider's cache), so a consult that reads many files costs several times a plain one; keep the
+cap low if you share a key.
+
+### Checking your advisors
+
+The card's **Advisors: are they ready?** section checks every provider in use, without spending quota:
+
+- **Installed**: where the CLI (`agy`, `claude`, `codex`) is, its version and whether it is older than the oldest one checked;
+  a PATH entry that points to a folder that no longer exists is named.
+- **Signed in**: `agy usage` for each Google account, the sign-in files of Claude and Codex, and for an API key a free check
+  (OpenRouter `/key`, other APIs `/models`). An OpenRouter key put where another API is expected, or a key OpenRouter does
+  not know ("User not found"), is reported with the fix.
+- **Quota or credit**: what is left in each Antigravity quota family (Gemini, Claude/GPT) and of an OpenRouter key's limit.
+- **Models**: whether the account still offers each model id (`agy models`).
+- **Node.js**: without it no advisor can run, and the card says so.
+- **Tools**: a self-test of the read-only tools (read, search, and an escape attempt that must be refused).
+
+Each provider (and each account, when there are several) is a row with a green, amber or red dot; open it for the details and
+the fix. The check runs when the card opens and soon after Orchestra starts, and is kept 10 minutes; **Re-check** runs it again.
+In the model table, a broken model has a red dot and its reason, and the server refuses it with that same reason. With
+**Replace a broken advisor** ticked, a consult to a broken model goes to a usable one of another provider instead, and the
+answer says so; a model that works with a problem (one quota family at 0, an old version) answers with a one-line health
+warning in its header. **Live test** on a model makes one real call (it uses quota): the model must read a file in a temporary
+folder and fail to write another. Agents can ask the same with the `providers` tool (`refresh: true` checks again).
+
+**Consults in the background** (off by default): when ticked, `ask` and `ask_panel` accept MCP tasks, so an agent that supports
+them gets the call back at once and the answer when it is ready; agents that do not support tasks wait as always. It applies to
+agent sessions started after saving. Cancelling a consult, in either mode, stops the model's process.
+
 **Privacy**: when an agent uses it, the session transcript (system reminders, emails and keys stripped) and the question are
-sent to Google (Antigravity), OpenAI (Codex), OpenRouter or your local server, depending on the model. Models with tools may also
-read the project folder the agent passes, read-only. The addon's settings, quota cache and log live in `addons/second-opinion` in
+sent to Google (Antigravity), OpenAI (Codex), OpenRouter or your local server, depending on the model. Every model, HTTP ones
+included, may also read the project folder the agent passes (or the session's repository), read-only: what it reads is sent to
+that provider too. The addon's settings, quota cache and log live in `addons/second-opinion` in
 Orchestra's data folder (**Open data folder**).
 
 ## Consumption

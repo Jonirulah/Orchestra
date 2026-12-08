@@ -347,7 +347,7 @@ fn claude_provider_reaches_older_configs_once() {
 fn consult_labels_resolve_names_and_defaults() {
     use crate::agents::Consult;
     let template: Value = serde_json::from_str(TEMPLATE).unwrap();
-    let one = |m: &str| Consult { panel: false, models: vec![m.into()] };
+    let one = |m: &str| Consult { panel: false, models: vec![m.into()], follow_up: None };
     // Template labels, also for a user config written before labels existed (same alias and id).
     let mut old = template.clone();
     for (_, m) in old["models"].as_object_mut().unwrap() {
@@ -362,11 +362,65 @@ fn consult_labels_resolve_names_and_defaults() {
     assert_eq!(consult_labels_with(&cfg, &template, &[one("argon")]), vec!["argon"]);
     assert_eq!(consult_labels_with(&cfg, &template, &[one("unknown")]), vec!["unknown"]);
     // Defaults, and no repeats across parallel calls.
-    assert_eq!(consult_labels_with(&cfg, &template, &[Consult { panel: false, models: vec![] }]), vec!["GPT-6.2 Luna"]);
+    assert_eq!(consult_labels_with(&cfg, &template, &[Consult { panel: false, models: vec![], follow_up: None }]), vec!["GPT-6.2 Luna"]);
     assert_eq!(
-        consult_labels_with(&cfg, &template, &[Consult { panel: true, models: vec![] }, one("luna")]),
+        consult_labels_with(&cfg, &template, &[Consult { panel: true, models: vec![], follow_up: None }, one("luna")]),
         vec!["Neon (mine)", "GPT-6.2 Luna"]
     );
     // No data folder: the template alone.
-    assert_eq!(consult_labels(None, &[Consult { panel: true, models: vec![] }]), vec!["Gemini 4 Argon", "Gemini 4 Neon"]);
+    assert_eq!(consult_labels(None, &[Consult { panel: true, models: vec![], follow_up: None }]), vec!["Gemini 4 Argon", "Gemini 4 Neon"]);
+}
+
+#[test]
+fn consult_labels_of_a_follow_up_read_the_thread() {
+    use crate::agents::Consult;
+    let base = tmp("threads");
+    let dir = paths(&base).data.join("threads");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("panel-abc123.json"), r#"{"id":"panel-abc123","members":{"argon":{"turns":1},"neon":{"turns":1}}}"#).unwrap();
+    std::fs::write(base.join("addons").join("evil.json"), r#"{"members":{"grok":{}}}"#).unwrap();
+    let fu = |id: &str, models: Vec<String>| Consult { panel: true, models, follow_up: Some(id.into()) };
+    assert_eq!(consult_labels(Some(&base), &[fu("panel-abc123", vec![])]), vec!["Gemini 4 Argon", "Gemini 4 Neon"]);
+    // Naming some models of the thread: only those.
+    assert_eq!(consult_labels(Some(&base), &[fu("panel-abc123", vec!["neon".into()])]), vec!["Gemini 4 Neon"]);
+    // A thread that is gone, or an id that is a path: not the defaults, and never a file outside the threads folder.
+    assert_eq!(consult_labels(Some(&base), &[fu("panel-000000", vec![])]), vec!["thread panel-000000"]);
+    assert_eq!(consult_labels(Some(&base), &[fu("../../evil", vec![])]), vec!["follow-up"]);
+    for bad in ["../x", "..", "a/b", "ab", "Panel-abc", "-abc", "a\\b", &"x".repeat(42)] {
+        assert!(!valid_thread_id(bad), "{bad}");
+    }
+    assert!(valid_thread_id("neon-4f2a9c"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn doctor_without_node_is_the_report() {
+    let p = paths(&tmp("doctor-nonode"));
+    let v = doctor_in(&p, None, Some("sk-or-secret"), false, None);
+    assert_eq!(v["error"], "node-missing");
+    assert!(v["node"].is_null());
+}
+
+#[test]
+fn doctor_report_is_the_first_line() {
+    let v = parse_doctor("{\"t\":1,\"models\":{}}\n[second-opinion] ready\n");
+    assert_eq!(v["t"], 1);
+    let e = parse_doctor("\nTypeError: boom\n");
+    assert!(e["error"].as_str().unwrap().contains("TypeError: boom"), "{e}");
+    assert!(parse_doctor("")["error"].is_string());
+}
+
+/// The real server through Node (skipped where there is no Node): the report comes back and is parsed.
+#[test]
+fn doctor_runs_the_server() {
+    let Some(node) = find_node(std::env::var_os("PATH").as_deref()) else { return };
+    let p = paths(&tmp("doctor-run"));
+    ensure_files(&p).unwrap();
+    // No enabled model: nothing is launched or asked over the network, only the self-test of the read-only tools runs.
+    std::fs::write(p.data.join("models.json"), r#"{"providers":{},"models":{}}"#).unwrap();
+    let v = doctor_in(&p, Some(&node), None, true, None);
+    assert_eq!(v["self"]["read"], true, "{v}");
+    assert_eq!(v["self"]["confined"], true, "{v}");
+    assert!(v["models"].as_object().is_some_and(|m| m.is_empty()), "{v}");
+    assert!(p.data.join("doctor.json").exists());
 }

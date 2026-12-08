@@ -261,6 +261,9 @@ class AppState {
       (id) => { this.mcpApprovals = this.mcpApprovals.filter((x) => x.id !== id); },
     );
     await this.resumeSavedSessions();
+    // Second Opinion on: check its advisors soon after start (cheap, the server keeps the result 10 minutes), so a broken
+    // one is refused with the reason at the first consult instead of failing in the middle of it.
+    if (be.inTauri) setTimeout(() => void import('./secondopinionbe.ts').then(async (so) => { if ((await so.soStatus()).agents.some((a) => a.state === 'ours')) await so.soDoctor(false); }).catch(() => {}), 15_000);
     if (!this.workspaces.length) {
       const ws = newWorkspace('Main', 2, 2);
       this.workspaces = [ws];

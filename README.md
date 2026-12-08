@@ -36,6 +36,71 @@ xterm.js: an executable of about 15 MB, no Electron.
   vault for passwords, auto-reconnect and a latency badge.
 - **Honest about privacy.** No telemetry; the only network feature beyond SSH is opt-in. See [Security and privacy](#security-and-privacy).
 
+## Super Intelligence: your agent talks it over with other models
+
+> **New in the next release.** The Second Opinion addon is no longer a one-shot question: your agent keeps a **conversation**
+> with advisors from other model families (Gemini, GPT, Claude, a local model), and a **panel of them debates itself**, all on
+> the subscriptions you already have.
+
+- **It talks back.** Every consult returns a thread id. With `follow_up` the agent answers the advisor in the same conversation:
+  it rebuts a claim with evidence from the code, sends the data the advisor asked for (each advisor ends with
+  *"What I need from the agent:"*), or shares a project folder it can now read. Advisors are told to change their mind only on
+  evidence, and to say so when they do.
+- **One conversation per session.** By default (`context: "continue"`) a new consult with the same model carries on this
+  session's thread with it: only what happened in the session since the last consult is sent, not the whole transcript again.
+  The agent picks another mode when it matters: `"fresh"` starts a new conversation with the whole transcript (when the
+  advisor has committed to a position, the topic changed, or before calling something important done), and `"blind"` sends
+  no transcript and no plan at all, only the question, files and the `git diff` of the folder (to verify a finished change,
+  or when the agent's own framing may be the problem). The caller's effort sets the default: at `max` every consult is fresh
+  and one panel member goes blind; at `xhigh` a thread starts fresh after 6 turns (configurable). Every answer says which mode
+  was used and why. If the session was compacted, the thread expired or the session grew too much since, it starts a new
+  thread on its own and says so.
+- **Roles.** `role` (or `roles` per model in a panel): `red_team` hunts for the smallest counter-example that breaks the
+  proposal; `oracle` writes the invariants and edge cases a correct solution must meet before it looks at the code.
+- **A panel that argues.** `ask_panel` puts all its models in one thread. `follow_up` with `cross: true` gives each one the
+  others' latest answers: it must say where it disagrees, what they missed and whether its verdict changes. `rounds: 1-3` runs
+  those debate rounds on its own and returns every round. An advisor can also suggest `Ask <model>:` to have another
+  family check a concrete point.
+- **Threads you can find again.** The `threads` tool lists this session's threads (models and turns, age, folder, topic). They
+  are kept 14 days.
+- **Optional background mode.** With **Settings → Addons → Second Opinion → Consults in the background**, agents that support MCP
+  tasks keep working while a consult runs and get the answer later; cancelling a consult stops the model's process.
+- **Every advisor checks the code itself.** Each one can read and search the project folder, read-only: Antigravity models
+  with `read_file` plus Orchestra's search server, Claude with Read/Grep/Glob, Codex in its read-only sandbox, and now
+  OpenAI-style models (OpenRouter, OpenAI, a local server) through a tool loop with `read_file`, `list_dir`, `grep` and
+  `glob` confined to that folder (no writes, no commands, secrets and `..`/junction escapes refused). The loop stops at 20
+  rounds, 400 KB of tool output or $0.50 per consult (all configurable); a model without tool support answers from what was
+  sent, and the header says so. The header and the log count tool rounds, files read, searches, cached tokens and cost.
+- **It knows which advisors work.** A health check finds, per provider and account, whether the CLI is installed (and
+  recent enough), signed in, how much quota or credit is left, which models the account really offers, and what the advisor
+  can do in the folder. **Settings → Addons → Second Opinion** shows one row per provider with a status dot, details and the
+  fix; the `providers` tool gives agents the same. A broken model is refused up front with the reason (or, if you allow it,
+  replaced by one of another provider), instead of failing in the middle of a consult.
+
+Real runs, 2026-12-08 (tokens are per turn: new input, then the part read from the provider's cache):
+
+| What | First call | Next turn |
+|---|---|---|
+| Neon (Antigravity) remembers a code word from the first turn | 6.0 s · 10.1k | follow-up: 5.4 s · 2.5k (+8.0k cached) |
+| Neon reviews code, then answers a follow-up about it | 262 s (read the files) | follow-up: 56 s, read 0 files |
+| Panel Argon + Neon, then `cross` | 15 s / 28 s · 11.0k / 10.1k | 15 s / 30 s · 3.7k (+9.0k cached) / 4.7k (+8.0k cached) |
+| Neon, session of 83k characters, then two `continue` | 13.1 s · 26.8k (+8.4k cached) | 11.1 s and 5.6 s · 27.7k and 29.7k (+8.8k / +8.0k cached) |
+| GPT 6 Luna (OpenRouter), session of 96k tokens | 2.4 s · 96k tokens · $0.012 | follow-up: 95 new (+96.5k cached) · $0.0011 |
+| Neon, `blind` review of an uncommitted change | | 29.5 s: read the file, found a falsy-value bug, saw no transcript |
+| GPT 6 Luna, tool loop on a small project | 2.1 s · 1.9k→89 tokens · $0.0003 · 1 tool round, read 2 files, right `file:line` | |
+
+In a panel on server-authoritative sync against lockstep for 200 zombies in a Godot co-op game, `cross` made each model attack
+the other's answer: Argon caught that Neon's single `PackedByteArray` per tick (1.6-2.4 KB) is over the ~1200-byte MTU and
+fragments, both flagged that the other had missed lag compensation, and Neon, rebutted with evidence, withdrew a suspicion it had
+raised. In the smaller panel of the table (4-player co-op), `cross` had Argon add what Neon missed: redundant recent inputs in
+every UDP packet, so a lost packet does not drop a shot or a jump.
+
+**The honest cost:** a follow-up or a `continue` is **faster** (the advisor does not re-read the project or rebuild its
+reasoning) and usually **cheaper**: HTTP models (OpenAI, OpenRouter) and Claude read the earlier turns from their prompt cache
+(GPT 6 Luna above: a tenth of the price). Antigravity's cache is not guaranteed: in one run it served 30k of a 32k
+conversation, in another only its own ~8k system prefix, so each turn paid the conversation again. A continued conversation
+also carries the advisor's earlier view; `fresh` and `blind` are independent, and pay the whole context again.
+
 ## Features
 
 **Terminals and layouts**
@@ -81,7 +146,9 @@ xterm.js: an executable of about 15 MB, no Electron.
 - **Second Opinion addon** (Settings → Addons, off by default): lets your agents ask models of another family (Gemini through
   Antigravity, GPT through Codex, Claude, OpenRouter or a local server) for an opinion with the session transcript, files, a
   read-only project folder and images as context. Pick the agent accounts where it is available, which accounts it uses (it
-  rotates when one runs out of quota) and which models it offers. Needs Node.js. The card explains what is sent where.
+  rotates when one runs out of quota) and which models it offers. Consults are conversations: follow-ups, panel debates and
+  threads (see [Super Intelligence](#super-intelligence-your-agent-talks-it-over-with-other-models)). Needs Node.js. The card
+  explains what is sent where.
 - **Usage bars** (5-hour and 7-day windows, time to reset) captured from Claude Code's status line, and an optional, **opt-in**
   query to Anthropic that works even with no terminal open.
 - **Active-agents tree** with status, tasks, subagents and tokens per session (main thread and subagents separately); click to

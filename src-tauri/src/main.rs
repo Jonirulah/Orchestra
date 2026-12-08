@@ -193,6 +193,7 @@ fn main() {
             second_opinion::so_agy_models,
             second_opinion::so_check_dir,
             second_opinion::so_reveal,
+            second_opinion::so_doctor,
             metrics::metrics_sample,
             metrics::metrics_reset,
             metrics::metrics_history,

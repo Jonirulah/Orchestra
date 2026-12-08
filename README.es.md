@@ -37,6 +37,75 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
 - **Claro con la privacidad.** Sin telemetría; la única función de red aparte de SSH es opcional. Mira
   [Seguridad y privacidad](#seguridad-y-privacidad).
 
+## Super Intelligence: tu agente lo discute con otros modelos
+
+> **Novedad de la próxima versión.** El addon Second Opinion ya no es una pregunta suelta: tu agente mantiene una
+> **conversación** con asesores de otras familias de modelos (Gemini, GPT, Claude, un modelo local) y un **panel de ellos
+> debate entre sí**, todo con las suscripciones que ya tienes.
+
+- **Responde.** Cada consulta devuelve un id de hilo. Con `follow_up` el agente contesta al asesor en la misma conversación:
+  rebate una afirmación con pruebas del código, le manda los datos que pidió (cada asesor acaba con
+  *"What I need from the agent:"*) o le abre una carpeta del proyecto que ahora puede leer. A los asesores se les pide que
+  cambien de opinión solo ante pruebas, y que lo digan cuando lo hagan.
+- **Una conversación por sesión.** Por defecto (`context: "continue"`) una consulta nueva al mismo modelo sigue el hilo de
+  esta sesión con él: solo se envía lo que ha pasado en la sesión desde la última consulta, no toda la transcripción otra vez.
+  El agente elige otro modo cuando importa: `"fresh"` empieza una conversación nueva con toda la transcripción (cuando el
+  asesor ya se ha casado con una postura, cambia el tema o antes de dar por terminado algo importante) y `"blind"` no manda
+  ni transcripción ni plan, solo la pregunta, los archivos y el `git diff` de la carpeta (para verificar un cambio terminado
+  o cuando el problema puede ser el propio enfoque del agente). El esfuerzo del agente decide el modo por defecto: con `max`
+  cada consulta es nueva y un miembro del panel va a ciegas; con `xhigh` el hilo empieza de nuevo tras 6 turnos (se puede
+  cambiar). Cada respuesta dice qué modo se usó y por qué. Si la sesión se compactó, el hilo caducó o la sesión ha crecido
+  demasiado desde la última consulta, empieza un hilo nuevo solo y lo dice.
+- **Papeles.** `role` (o `roles` por modelo en un panel): `red_team` busca el contraejemplo más pequeño que rompe la
+  propuesta; `oracle` escribe los invariantes y casos límite que debe cumplir una solución correcta antes de mirar el código.
+- **Un panel que discute.** `ask_panel` pone todos sus modelos en un solo hilo. `follow_up` con `cross: true` le da a cada uno la
+  última respuesta de los demás: tiene que decir en qué no está de acuerdo, qué se les pasó y si cambia su veredicto.
+  `rounds: 1-3` hace esas rondas de debate solo y devuelve todas. Un asesor también puede sugerir `Ask <model>:` para que otra
+  familia revise un punto concreto.
+- **Hilos que se vuelven a encontrar.** La herramienta `threads` lista los hilos de la sesión (modelos y turnos, edad, carpeta,
+  tema). Se guardan 14 días.
+- **Modo en segundo plano opcional.** Con **Ajustes → Addons → Second Opinion → Consultas en segundo plano**, los agentes que
+  admiten tareas MCP siguen trabajando mientras dura la consulta y reciben la respuesta después; cancelar una consulta para el
+  proceso del modelo.
+- **Cada asesor comprueba el código por sí mismo.** Todos pueden leer y buscar en la carpeta del proyecto, solo lectura: los
+  modelos de Antigravity con `read_file` y el buscador de Orchestra, Claude con Read/Grep/Glob, Codex en su sandbox de solo
+  lectura y, ahora, los modelos de estilo OpenAI (OpenRouter, OpenAI, un servidor local) con un bucle de herramientas
+  `read_file`, `list_dir`, `grep` y `glob` encerrado en esa carpeta (sin escribir ni ejecutar; secretos y salidas por `..` o
+  uniones, rechazados). El bucle para a las 20 rondas, 400 KB de salida de herramientas o 0,50 $ por consulta (todo
+  configurable); un modelo sin herramientas responde con lo enviado y la cabecera lo dice. La cabecera y el registro cuentan
+  rondas, archivos leídos, búsquedas, tokens en caché y coste.
+- **Sabe qué asesores funcionan.** Una comprobación mira, por proveedor y cuenta, si la CLI está instalada (y es reciente), si
+  hay sesión iniciada, cuánta cuota o saldo queda, qué modelos ofrece de verdad la cuenta y qué puede hacer el asesor en la
+  carpeta. **Ajustes → Addons → Second Opinion** muestra una fila por proveedor con un punto de estado, el detalle y el arreglo;
+  la herramienta `providers` da lo mismo a los agentes. Un modelo roto se rechaza de entrada con el motivo (o, si lo permites,
+  se sustituye por uno de otro proveedor) en vez de fallar a mitad de consulta.
+
+Pruebas reales, 2026-12-08 (tokens por turno: entrada nueva y, aparte, la parte leída de la caché del proveedor):
+
+| Qué | Primera llamada | Turno siguiente |
+|---|---|---|
+| Neon (Antigravity) recuerda una palabra clave del primer turno | 6,0 s · 10,1k | seguimiento: 5,4 s · 2,5k (+8,0k en caché) |
+| Neon revisa código y luego responde a un seguimiento | 262 s (leyó los archivos) | seguimiento: 56 s, 0 archivos leídos |
+| Panel Argon + Neon, luego `cross` | 15 s / 28 s · 11,0k / 10,1k | 15 s / 30 s · 3,7k (+9,0k en caché) / 4,7k (+8,0k en caché) |
+| Neon, sesión de 83k caracteres, luego dos `continue` | 13,1 s · 26,8k (+8,4k en caché) | 11,1 s y 5,6 s · 27,7k y 29,7k (+8,8k / +8,0k en caché) |
+| GPT 6 Luna (OpenRouter), sesión de 96k tokens | 2,4 s · 96k tokens · 0,012 $ | seguimiento: 95 nuevos (+96,5k en caché) · 0,0011 $ |
+| Neon, revisión `blind` de un cambio sin commit | | 29,5 s: leyó el archivo, encontró un fallo con valores falsy, no vio transcripción |
+| GPT 6 Luna, bucle de herramientas en un proyecto pequeño | 2,1 s · 1,9k→89 tokens · 0,0003 $ · 1 ronda, leyó 2 archivos, `archivo:línea` correcto | |
+
+En un panel sobre servidor autoritativo frente a lockstep para 200 zombis en un juego cooperativo de Godot, `cross` hizo que
+cada modelo atacara la respuesta del otro: Argon vio que el único `PackedByteArray` por tick de Neon (1,6-2,4 KB) supera el MTU
+de ~1200 bytes y se fragmenta, los dos señalaron que al otro se le había pasado la compensación de latencia y Neon, rebatido con
+pruebas, retiró una sospecha que había planteado. En el panel más pequeño de la tabla (cooperativo de 4 jugadores), `cross` hizo
+que Argon añadiera lo que a Neon se le pasó: repetir las entradas recientes en cada paquete UDP para que un paquete perdido no se
+coma un disparo o un salto.
+
+**El coste, sin maquillar:** un seguimiento o un `continue` es **más rápido** (el asesor no vuelve a leer el proyecto ni a
+rehacer su razonamiento) y casi siempre **más barato**: los modelos HTTP (OpenAI, OpenRouter) y Claude leen los turnos
+anteriores de su caché (GPT 6 Luna, arriba: una décima parte del precio). La caché de Antigravity no está garantizada: en una
+prueba sirvió 30k de una conversación de 32k y en otra solo su propio prefijo de ~8k, así que cada turno volvió a pagar la
+conversación. Una conversación que sigue arrastra además la opinión anterior del asesor; `fresh` y `blind` son
+independientes, y pagan todo el contexto otra vez.
+
 ## Funciones
 
 **Terminales y diseños**
@@ -85,7 +154,8 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
 - **Addon Second Opinion** (Ajustes → Addons, apagado por defecto): tus agentes piden opinión a modelos de otra familia (Gemini
   con Antigravity, GPT con Codex, Claude, OpenRouter o un servidor local) con la conversación, archivos, una carpeta del proyecto
   en solo lectura e imágenes como contexto. Eliges en qué cuentas de agente está, qué cuentas usa (cambia de cuenta si una se
-  queda sin cuota) y qué modelos ofrece. Necesita Node.js. La tarjeta explica qué se envía y a dónde.
+  queda sin cuota) y qué modelos ofrece. Las consultas son conversaciones: seguimientos, debates del panel e hilos (ver
+  [Super Intelligence](#super-intelligence-tu-agente-lo-discute-con-otros-modelos)). Necesita Node.js. La tarjeta explica qué se envía y a dónde.
 - **Barras de uso** (ventanas de 5 horas y 7 días, tiempo hasta el reinicio) tomadas de la línea de estado de Claude Code, y una
   consulta a Anthropic **opcional** que funciona incluso sin ningún terminal abierto.
 - **Árbol de agentes activos** con estado, tareas, subagentes y tokens por sesión (hilo principal y subagentes por separado); clic

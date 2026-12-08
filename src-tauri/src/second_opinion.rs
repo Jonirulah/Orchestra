@@ -571,7 +571,8 @@ fn register_agy(ctx: &Ctx, t: &AgentTarget, def: &DefInput, action: Action) -> R
 
 /// Display names of the models that pending Second Opinion calls ask, in order and without repeats: the model's
 /// `label` in the user's config, else the template's `label` for the same alias and id, else the alias. A call with
-/// no models asks the configured default (`ask_default` / `panel_default`). `base` = Orchestra's data folder.
+/// no models asks the configured default (`ask_default` / `panel_default`), or, with `follow_up`, the models of that
+/// thread (`<data>/threads/<id>.json`). `base` = Orchestra's data folder.
 pub(crate) fn consult_labels(base: Option<&Path>, calls: &[crate::agents::Consult]) -> Vec<String> {
     let template: Value = serde_json::from_str(TEMPLATE).unwrap_or(Value::Null);
     let cfg: Value = base
@@ -579,7 +580,39 @@ pub(crate) fn consult_labels(base: Option<&Path>, calls: &[crate::agents::Consul
         .and_then(|t| serde_json::from_str(&t).ok())
         .filter(|v: &Value| v["models"].is_object())
         .unwrap_or_else(|| template.clone());
-    consult_labels_with(&cfg, &template, calls)
+    let calls: Vec<crate::agents::Consult> = calls
+        .iter()
+        .map(|c| match (&c.follow_up, base) {
+            (Some(id), Some(b)) if c.models.is_empty() => {
+                // A thread that is gone (or an id that is not one): say so instead of guessing the defaults.
+                let mut models = thread_members(&paths(b).data, id);
+                if models.is_empty() {
+                    models.push(if valid_thread_id(id) { format!("thread {id}") } else { "follow-up".to_string() });
+                }
+                crate::agents::Consult { models, ..c.clone() }
+            }
+            _ => c.clone(),
+        })
+        .collect();
+    consult_labels_with(&cfg, &template, &calls)
+}
+
+/// Is this a thread id the addon could have made? (`[a-z0-9][a-z0-9-]{2,40}`: never a path.)
+pub(crate) fn valid_thread_id(id: &str) -> bool {
+    (3..=41).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !id.starts_with('-')
+}
+
+/// Models of a Second Opinion thread, in the order the addon wrote them (empty if the id is not valid or the
+/// thread is gone).
+pub(crate) fn thread_members(data: &Path, id: &str) -> Vec<String> {
+    if !valid_thread_id(id) {
+        return vec![];
+    }
+    let text = std::fs::read_to_string(data.join("threads").join(format!("{id}.json"))).unwrap_or_default();
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    v["members"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default()
 }
 
 pub(crate) fn consult_labels_with(cfg: &Value, template: &Value, calls: &[crate::agents::Consult]) -> Vec<String> {
@@ -832,6 +865,58 @@ pub async fn so_agy_models(dir: Option<String>) -> Result<Vec<(String, String)>,
             Some((false, text)) => Err(crate::mcp_manager::scrub_msg(text.trim().lines().last().unwrap_or("agy models failed"), &[])),
             None => Err("agy models: timed out".into()),
         }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---------- health check of the advisors ----------
+
+/// Runs the server with `--doctor` (cheap checks, cached by the server for 10 minutes; `force` checks again) or with
+/// `--doctor-live <model>` (one real call, uses quota) and returns its JSON report. Without Node the server cannot run
+/// at all, and that is the report.
+pub(crate) fn doctor_in(p: &Paths, node: Option<&Path>, key: Option<&str>, force: bool, live: Option<&str>) -> Value {
+    let Some(node) = node else {
+        return serde_json::json!({ "node": null, "error": "node-missing" });
+    };
+    let script = p.script.to_string_lossy().into_owned();
+    let mut args = vec![script.as_str()];
+    match live {
+        Some(m) => args.extend(["--doctor-live", m]),
+        None if force => args.extend(["--doctor", "--force"]),
+        None => args.push("--doctor"),
+    }
+    let mut env = vec![(MARKER.to_string(), p.data.to_string_lossy().into_owned())];
+    if let Some(k) = key.filter(|k| !k.is_empty()) {
+        env.push(("OPENROUTER_API_KEY".into(), k.into()));
+    }
+    let timeout = Duration::from_secs(if live.is_some() { 900 } else { 120 });
+    match crate::providers::run_capture_exe(node, &args, &env, &[], timeout) {
+        None => serde_json::json!({ "error": "the health check timed out" }),
+        Some((_, text)) => parse_doctor(&text),
+    }
+}
+
+/// The report is the first line of stdout (stderr follows it); anything else is an error with the last line of output.
+pub(crate) fn parse_doctor(text: &str) -> Value {
+    let first = text.lines().next().unwrap_or("");
+    match serde_json::from_str::<Value>(first) {
+        Ok(v) if v.is_object() => v,
+        _ => {
+            let last = text.trim().lines().last().unwrap_or("no output");
+            serde_json::json!({ "error": format!("the health check failed: {}", crate::mcp_manager::scrub_msg(last, &[])) })
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn so_doctor(app: tauri::AppHandle, force: bool, live: Option<String>) -> Result<Value, String> {
+    let base = crate::store::base_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = paths(&base);
+        ensure_files(&p)?;
+        let node = find_node(std::env::var_os("PATH").as_deref());
+        Ok(doctor_in(&p, node.as_deref(), crate::vault::get(KEY_OPENROUTER).as_deref(), force, live.as_deref()))
     })
     .await
     .map_err(|e| e.to_string())?

@@ -10,7 +10,8 @@ const BUNDLE = path.join(ROOT, 'src-tauri', 'addons', 'second-opinion.mjs');
 /** Launches the bundle (or another server script) and talks JSON-RPC over stdio. */
 export function server(env = {}, cwd = os.tmpdir(), script = BUNDLE) {
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME)/i.test(k)));
-  const p = spawn(process.execPath, [script], { cwd, env: { ...clean, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  // No background health check: it would launch the real CLIs (a test that wants it runs --doctor itself).
+  const p = spawn(process.execPath, [script], { cwd, env: { ...clean, SECOND_OPINION_NO_DOCTOR: '1', ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '', id = 0;
   const waiting = new Map();
   p.stdout.on('data', (d) => {
@@ -39,6 +40,9 @@ export function server(env = {}, cwd = os.tmpdir(), script = BUNDLE) {
     },
     list: () => request('tools/list', {}),
     call: async (name, args) => (await request('tools/call', { name, arguments: args })).result,
+    /** Starts a call without waiting: { id, done } (the id is what notifications/cancelled names). */
+    begin: (name, args) => { const done = request('tools/call', { name, arguments: args }); return { id, done: done.then((m) => m.result ?? m) }; },
+    notify: (method, params) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n'),
     close: () => { p.stdin.end(); p.kill(); },
     stderr: () => err,
   };

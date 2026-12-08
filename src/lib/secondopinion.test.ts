@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  accountRows, canActivate, configWithRows, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts,
-  type AgentTarget, type SoConfig,
+  accountRows, canActivate, configWithRows, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, healthRows, modelHealth,
+  type AgentTarget, type SoConfig, type DoctorReport,
 } from './secondopinion.ts';
 
 const template = (): SoConfig => JSON.parse(readFileSync(new URL('../../addons/second-opinion/models.default.json', import.meta.url), 'utf8'));
@@ -123,4 +123,32 @@ test('same-family note: only with a Claude caller (registered or ticked) and an 
   assert.equal(sameFamily([ag('agy', 'ours')], new Set(), c, rows), false);
   const noClaude = rows.map((r) => (c.providers[r.provider]?.type === 'claude' ? { ...r, enabled: false } : r));
   assert.equal(sameFamily([ag('claude', 'ours')], new Set(), c, noClaude), false);
+});
+
+test('health rows: one per provider, one per account when there are several; quota, credit and problems kept; model health by name', () => {
+  const rep: DoctorReport = {
+    t: 1,
+    providers: {
+      google: { type: 'agy', status: 'warn', version: '1.5.26', exe: 'agy.exe', problems: [], accounts: [
+        { id: 'default', signedIn: true, quota: { 'gemini-5h': { left: 0.45, reset: null, group: 'Gemini Models' } }, problems: [] },
+        { id: 'work', signedIn: false, problems: [{ msg: 'not signed in', fix: 'sign in' }] },
+      ] },
+      openrouter: { type: 'http', status: 'missing', base: 'https://openrouter.ai/api/v1', problems: [{ msg: 'key rejected: User not found.', fix: 'put a valid key' }], accounts: [] },
+      claude: { type: 'claude', status: 'ok', version: '2.1.0', exe: 'claude.exe', problems: [], accounts: [{ id: 'default', signedIn: true, problems: [] }] },
+    },
+    models: {
+      argon: { provider: 'google', type: 'agy', status: 'warn', reason: 'not signed in', caps: { read: true, search: true, writeBlocked: true, how: '' } },
+      luna: { provider: 'openrouter', type: 'http', status: 'missing', reason: 'key rejected: User not found.', caps: { read: true, search: true, writeBlocked: true, how: '' } },
+    },
+  };
+  const rows = healthRows(rep);
+  assert.deepEqual(rows.map((r) => [r.key, r.status, r.account]), [['google:default', 'ok', 'default'], ['google:work', 'missing', 'work'], ['openrouter', 'missing', null], ['claude', 'ok', null]]);
+  assert.deepEqual(rows[0].quota, ['gemini-5h 45%']);
+  assert.deepEqual(rows[0].models, ['argon']);
+  assert.equal(rows[2].problems[0].msg, 'key rejected: User not found.');
+  assert.equal(rows[2].exe, 'https://openrouter.ai/api/v1');
+  assert.equal(modelHealth(rep, 'luna')?.status, 'missing');
+  assert.equal(modelHealth(rep, 'nope'), null);
+  assert.deepEqual(healthRows({ error: 'node-missing' }), []);
+  assert.deepEqual(healthRows(null), []);
 });

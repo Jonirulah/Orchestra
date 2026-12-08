@@ -14,6 +14,8 @@ import { spawn } from 'node:child_process';
 const up = process.env.USERPROFILE || '';
 const account = up.includes('so-account-') ? path.basename(up) : process.env.FAKE_AGY_DEFAULT || 'default';
 const args = process.argv.slice(2);
+// --conversation <id>: a resumed conversation (like the real agy, the result keeps that id).
+const conversation = args.includes('--conversation') ? args[args.indexOf('--conversation') + 1] : null;
 const addDirs = args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : []));
 const imgDirs = addDirs.filter((d) => path.basename(d) === 'images');
 const images = imgDirs.flatMap((d) => fs.readdirSync(d).sort().map((f) => {
@@ -24,12 +26,33 @@ let input = '';
 const logLine = (extra = {}) => {
   if (process.env.FAKE_AGY_LOG) fs.appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ account, args: args.slice(0, 2), allArgs: args, forced: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE || null, images, ...extra }) + '\n');
 };
-if (args[0] === 'usage') {
-  logLine();
-  const f = account.includes('exhausted') ? 0 : 0.5;
-  console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.7 }, { id: 'gemini-5h', window: '5h', remaining_fraction: f, reset_time: '2099-01-01T00:00:00Z' }] }] } } }));
+// Health check: `--version`, `models` (FAKE_AGY_MODELS = comma list, default below) and `usage`. Account name with
+// "signedout": usage fails like the real agy without a sign-in; with "3pzero": the Claude/GPT 5-hour bucket is at 0.
+if (args[0] === '--version') { console.log(process.env.FAKE_AGY_VERSION || '1.5.26'); process.exit(0); }
+if (args[0] === 'models') {
+  if (account.includes('signedout')) { console.error('Error: not signed in'); process.exit(1); }
+  console.log('Fetching available models...');
+  for (const m of (process.env.FAKE_AGY_MODELS || 'gemini-pro-orchestrator-argon,gemini-4-neon-xhigh,gemini-4-hydrogen-xhigh,claude-opus-5-5-medium').split(',')) console.log(`${m}\t${m}`);
   process.exit(0);
 }
+if (args[0] === 'usage') {
+  logLine();
+  if (account.includes('signedout')) { console.log(JSON.stringify({ status: 'ERROR', error: 'not signed in: run agy to sign in' })); process.exit(1); }
+  const f = account.includes('exhausted') ? 0 : 0.5;
+  const p3 = account.includes('3pzero') ? 0 : 1;
+  console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.7 }, { id: 'gemini-5h', window: '5h', remaining_fraction: f, reset_time: '2099-01-01T00:00:00Z' }] }, { name: 'Claude and GPT models', buckets: [{ id: '3p-weekly', window: 'weekly', remaining_fraction: 1 }, { id: '3p-5h', window: '5h', remaining_fraction: p3, reset_time: '2099-01-01T00:00:00Z' }] }] } } }));
+  process.exit(0);
+}
+// FAKE_AGY_USAGE_SEQ: a JSON list of usage objects given one per call, in order (the counter lives in FAKE_AGY_SEQ_FILE),
+// like the real agy's cumulative usage of a conversation.
+const nextUsage = () => {
+  if (!process.env.FAKE_AGY_USAGE_SEQ) return { input_tokens: 10, output_tokens: 5 };
+  const f = process.env.FAKE_AGY_SEQ_FILE;
+  let i = 0; try { i = +fs.readFileSync(f, 'utf8'); } catch {}
+  fs.writeFileSync(f, String(i + 1));
+  return JSON.parse(process.env.FAKE_AGY_USAGE_SEQ)[i];
+};
+process.stdin.setEncoding('utf8'); // multi-byte characters split across chunks
 process.stdin.on('data', (d) => (input += d));
 const pluginsDir = path.join(process.cwd(), '.agents', 'plugins');
 const plugins = fs.existsSync(pluginsDir) ? fs.readdirSync(pluginsDir).map((name) => ({ name, manifest: JSON.parse(fs.readFileSync(path.join(pluginsDir, name, 'plugin.json'), 'utf8')), mcp: JSON.parse(fs.readFileSync(path.join(pluginsDir, name, 'mcp_config.json'), 'utf8')) })) : [];
@@ -63,7 +86,9 @@ async function mcpCalls(cfg, calls) {
 process.stdin.on('end', async () => {
   let content = '';
   try { content = JSON.parse(input.split('\n')[0]).message.content; } catch {}
-  logLine({ content, plugins, settings, cwd: process.cwd(), launchedFromFolders });
+  logLine({ content, plugins, settings, cwd: process.cwd(), launchedFromFolders, conversation, pid: process.pid });
+  // FAKE_AGY_SLEEP ms: a slow model (the tests cancel it meanwhile and check that this process is gone).
+  if (process.env.FAKE_AGY_SLEEP) await new Promise((ok) => setTimeout(ok, +process.env.FAKE_AGY_SLEEP));
   if (process.env.FAKE_AGY_FOREIGN_MCP) {
     console.log(JSON.stringify({ event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { Arguments: { ServerName: plugins[0] ? plugins[0].name + '_search' : 'x' }, ServerName: 'other_server', ToolName: 'grep' } } } }));
     await new Promise((ok) => setTimeout(ok, 20_000));
@@ -95,5 +120,5 @@ process.stdin.on('end', async () => {
     }
   }
   const m = args.includes('--model') ? args[args.indexOf('--model') + 1] : '?';
-  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `answer from ${account} with ${m} (${input.length} bytes, saw ${images.length} images)${searched}`, usage: { input_tokens: 10, output_tokens: 5 } } }));
+  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `answer from ${account} with ${m} (${input.length} bytes, saw ${images.length} images)${conversation ? ` resuming ${conversation}` : ''}${searched}`, usage: nextUsage(), conversation_id: conversation || `conv-${account}-${process.pid}` } }));
 });

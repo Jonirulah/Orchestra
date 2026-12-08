@@ -23,6 +23,61 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   files that changed). Search it from the top of **Consumption** (a result opens the stretch of the session around it) or, for
   agents, with the new MCP tools `search_history` and `read_history`; the calling session is left out of its own results.
   The Codex parser is built from the documented format and is not yet verified against a live install.
+Second Opinion becomes a conversation: follow-ups, panel debates and threads ("Super Intelligence" in the README).
+
+### Added
+- Second Opinion: OpenAI-style advisors (OpenRouter, OpenAI, local server) can read and search the project folder themselves,
+  read-only, through a tool loop (`read_file`, `list_dir`, `grep`, `glob`) with limits on rounds, output and cost per consult.
+- Second Opinion: a health check of every advisor (installed and version, signed in, quota or credit, models offered, what it can
+  do in the folder), shown per provider in **Settings → Addons → Second Opinion** with a Re-check button and a live test, and to
+  agents as the `providers` tool. Broken models are refused with the reason, or replaced by another provider when allowed.
+- Second Opinion: every consult without `follow_up` states the context it used in a fixed tag, `[context_used=… by=agent|default]`.
+
+- **Second Opinion follow-ups**: every consult returns a thread id; `follow_up: "<id>"` answers the advisor in the same
+  conversation and sends only the new question, files, images or folder. Antigravity models resume their own conversation on the
+  same account (no rotation: if that account is out of quota the agent is told to start a new consult); Claude and Codex advisors
+  get the earlier turns again as text; HTTP models get the whole message history.
+- **Panel debate**: `ask_panel` creates one thread for all its models; `follow_up` resumes all of them (or the `models` named) in
+  parallel, and `cross: true` gives each the others' latest answers. `rounds` (0-3) runs that many debate rounds on its own and
+  returns every round.
+- **`threads` tool**: lists this session's threads (models × turns, age, folder, topic), or all with `all: true`. Threads are kept
+  14 days in `addons/second-opinion/threads` in the data folder.
+- Advisors are told the consult is a conversation (change your mind only on evidence and say so), to end with
+  "What I need from the agent:" when they need data, and to suggest "Ask <model>:" when another family should check a point.
+- **Consults in the background** (Settings → Addons → Second Opinion, off by default): the tools accept MCP tasks, so agents that
+  support them keep working while a consult runs. Cancelling a consult (plain call or task) stops the model's process tree, and a
+  cancelled or completely failed turn is not recorded in the thread.
+- The live consult drawer labels a follow-up with its turn and thread, and "consulting with" names the models of the thread.
+- **One thread per session and model** (`context`): a consult without `follow_up` continues this session's thread with that
+  model (or panel) and sends only what happened in the session since the last consult (`"continue"`, the default); `"fresh"`
+  starts a new conversation with the whole transcript; `"blind"` sends no transcript or plan, only the question, files and the
+  folder's `git diff`. The caller's effort sets the default (`max`: fresh, and one panel member blind; `xhigh`: fresh after
+  **Fresh thread after N turns**, 6 by default). The answer says which mode was used and why, and falls back to a new thread when
+  the session was compacted, the thread expired or the session grew too much.
+- **Roles** for advisors: `role` / `roles` with `red_team` (find the smallest counter-example) or `oracle` (invariants and edge
+  cases before looking at the code).
+- GPT 6.2 Sol and GPT 6 Luna (OpenRouter) in the default model list, with their prices.
+
+### Changed
+
+- Token counts are **per turn**: Antigravity reports the totals of a conversation, so the header, the log and the live drawer
+  now show this turn's new input and, apart, what was read from the provider's cache (`2.5k (+8.0k cached)→99 tokens`). HTTP
+  models report and bill the cached part apart too.
+
+### Fixed
+
+- **Long sessions lost the question with Antigravity models** (also in 0.5.x): agy silently cuts a message over ~191 KB, so a
+  long transcript could push the question out. The whole message is now kept under 175 KB (the transcript shrinks to the first
+  message and the latest part), the question also goes first, files that alone are too big are refused with a clear reason, and
+  automatic debate rounds do not start when an answer shows the question did not arrive.
+- A transcript with a very long run of characters without spaces (a pasted blob, a long id) could hang a consult for tens of
+  seconds while removing emails; it now takes milliseconds.
+- A very long first message no longer pushes the latest messages out of the transcript sent to the advisor.
+
+### Security
+
+- Second Opinion rejects a project folder that **contains** one of its protected folders (for example a parent of Orchestra's data
+  folder, where the keys and threads live), not only one inside them.
 
 ## [0.5.2] - 2026-12-07
 
