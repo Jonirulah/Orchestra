@@ -1317,7 +1317,7 @@ function consultEffort(asked, mod) {
 // follow-up needs (null = cannot continue); `backend` = where the conversation is held (a follow-up anywhere else is
 // refused); `truncated` = a limit stopped its reading or cut its answer.
 async function askOne(name, user, o = {}) {
-  let { effort: asked, folder = null, images = [], folderNote = null, call = null, question = "", signal = null, prior = null, thread = null, turn = null } = o;
+  let { effort: asked, folder = null, images = [], folderNote = null, call = null, question = "", signal = null, prior = null, thread = null, turn = null, pin = null } = o;
   if (DEPTH) throw new Error(DEPTH_ERROR);
   const cfg = loadConfig();
   const mod = cfg.models[name];
@@ -1349,7 +1349,8 @@ async function askOne(name, user, o = {}) {
   const x = { prior: prior?.state || null, signal, deep };
   let r, error = null, account, wasCancelled = false;
   try {
-    const run = (fn) => (prior && type === "agy" ? withAccount(cfg, type, prior.account ?? "default", fn, live) : withRotation(cfg, mod, prov, fn, live, signal));
+    // pin: the live test of the health check asks one given account (set by the server, never a tool argument).
+    const run = (fn) => (pin != null ? withAccount(cfg, type, pin, fn, live) : prior && type === "agy" ? withAccount(cfg, type, prior.account ?? "default", fn, live) : withRotation(cfg, mod, prov, fn, live, signal));
     if (type === "agy") r = await run((env) => callAgy(cfg, mod, prov, user, effort, folder, env, images, live, x));
     else if (type === "codex") r = await run((env) => callCodex(cfg, mod, prov, user, effort, folder, env, images, live, x));
     else if (type === "claude") r = await run((env) => callClaude(cfg, mod, prov, user, effort, folder, env, images, live, x));
@@ -1836,6 +1837,8 @@ async function checkCli(type, prov, cfg, models) {
       a.signedIn = fs.existsSync(path.join(home, "auth.json"));
       if (!a.signedIn) a.problems.push({ msg: "Codex is not signed in (no auth.json)", fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `codex login`" });
     }
+    a.writeBlock = writeBlockOf(type, a.id, r.version);
+    if (a.writeBlock.state === "FAILED") a.problems.push({ msg: `a live test could write a file with this account${a.writeBlock.version ? ` (${type} ${a.writeBlock.version})` : ""}: writes are NOT blocked`, fix: `do not give this advisor a project folder; update ${type} and run the live test again in the Second Opinion card` });
     r.accounts.push(a);
   }
   const usable = r.accounts.filter((a) => a.signedIn !== false);
@@ -1883,13 +1886,43 @@ async function checkHttp(name, prov, cfg) {
 }
 
 // Capabilities per provider type: what the advisor can do in the shared folder and how that was established.
-function capsOf(type, mod, self) {
+// ---------- write protection of the CLI advisors: what a live test saw, per account ----------
+// "Writes are blocked" is what the settings ask for; whether the CLI of THIS machine obeys them is only known where a
+// live test tried (--doctor-live: one real call per enabled account, on request). Its outcome is kept per account and
+// CLI version in probes.json, and the health check reports it: blocked, FAILED (the file was written) or unverified.
+const probesPath = () => path.join(DATA, "probes.json");
+function readProbes() { try { const j = JSON.parse(fs.readFileSync(probesPath(), "utf8")); return j && typeof j === "object" && !Array.isArray(j) ? j : {}; } catch { return {}; } }
+function saveProbe(type, id, p) {
+  try { fs.mkdirSync(DATA, { recursive: true }); const all = readProbes(); all[`${type}:${id}`] = p; fs.writeFileSync(probesPath(), JSON.stringify(all, null, 1)); }
+  catch (e) { log("could not keep the result of the live test:", e.message); }
+}
+function writeBlockOf(type, id, version) {
+  const p = readProbes()[`${type}:${id}`];
+  if (!p || typeof p.writeBlocked !== "boolean") return { state: "unverified" };
+  const seen = { version: typeof p.version === "string" ? p.version : null, model: typeof p.model === "string" ? p.model : null, t: Number(p.t) || null };
+  // It wrote: that stays said until a live test passes, whatever the version. It was blocked: true of that version only.
+  if (!p.writeBlocked) return { state: "FAILED", ...seen };
+  if (seen.version && version && seen.version !== version) return { state: "unverified", last: seen.version };
+  return { state: "blocked", ...seen };
+}
+/** What the live tests saw over the usable accounts of a CLI provider: for the capabilities of its models. */
+function probeSummary(pr) {
+  const acc = (pr?.accounts || []).filter((a) => a.signedIn !== false && a.writeBlock);
+  const of = (s) => acc.filter((a) => a.writeBlock.state === s), ids = (l) => l.map((a) => a.id).join(", ");
+  const failed = of("FAILED"), ok = of("blocked");
+  if (failed.length) return { blocked: false, probe: `live test FAILED on account ${ids(failed)}`, note: `; a live test could WRITE a file with account ${ids(failed)}: writes are NOT blocked there` };
+  if (acc.length && ok.length === acc.length) return { blocked: true, probe: "live-tested", note: `; write-block verified by a live test${acc.length > 1 ? ` on all ${acc.length} accounts` : ""}` };
+  if (ok.length) return { blocked: true, probe: `live-tested on ${ok.length} of ${acc.length} accounts`, note: `; write-block verified by a live test on ${ok.length} of ${acc.length} accounts, not yet on ${ids(of("unverified"))}` };
+  return { blocked: true, probe: "not live-tested", note: "; write-block not live-tested on this machine (the live test of the Second Opinion card tries it)" };
+}
+function capsOf(type, mod, self, pr = null) {
+  const s = probeSummary(pr);
   if (type === "http") return mod?.tools === false
     ? { read: false, search: false, writeBlocked: true, how: "no tools: this model answers only from what is sent" }
     : { read: self.read, search: self.search, writeBlocked: true, how: `read_file/list_dir/grep/glob, read-only (self-test: read ${self.read ? "ok" : "FAILED"}, search ${self.search ? "ok" : "FAILED"}, escape ${self.confined ? "refused" : "NOT refused"})` };
-  if (type === "agy") return { read: true, search: self.search, writeBlocked: true, how: "read_file + the read-only search server (grep/glob); writes, commands and URLs denied by its settings" };
-  if (type === "claude") return { read: true, search: true, writeBlocked: true, how: "Read/Grep/Glob only, everything else denied (dontAsk), no MCP, safe mode" };
-  if (type === "codex") return { read: true, search: true, writeBlocked: true, how: "read-only sandbox without network (rg, git grep); not verified on this machine unless a live test ran" };
+  if (type === "agy") return { read: true, search: self.search, writeBlocked: s.blocked, probe: s.probe, how: "read_file + the read-only search server (grep/glob); writes, commands and URLs denied by its settings" + s.note };
+  if (type === "claude") return { read: true, search: true, writeBlocked: s.blocked, probe: s.probe, how: "Read/Grep/Glob only, everything else denied (dontAsk), no MCP, safe mode" + s.note };
+  if (type === "codex") return { read: true, search: true, writeBlocked: s.blocked, probe: s.probe, how: "read-only sandbox without network (rg, git grep)" + s.note };
   return { read: false, search: false, writeBlocked: true, how: "unknown provider type" };
 }
 
@@ -1924,7 +1957,7 @@ async function runDoctor({ force = false } = {}) {
         if ((pr.accounts || []).some((a) => a.signedIn) && !live.length) { status = "missing"; reason = `${g === "3p" ? "Claude and GPT" : "Gemini"} quota at 0% on every account`; }
       }
     }
-    models[n] = { provider: m.provider, type, status, reason, caps: capsOf(type, m, self) };
+    models[n] = { provider: m.provider, type, status, reason, caps: capsOf(type, m, self, providers[m.provider]) };
   }
   const rep = { t: Date.now(), node: process.version, self, providers, models };
   try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(doctorPath(), JSON.stringify(rep, null, 1)); } catch {}
@@ -1951,7 +1984,7 @@ const healthBy = async (p, ms) => { try { await Promise.race([p, new Promise((ok
 const availNow = () => { try { return usableFamilies(loadConfig(), healthSeen()).length; } catch { return 0; } };
 function doctorText(rep) {
   const pct = (f) => (typeof f === "number" ? `${Math.round(f * 100)}%` : "?");
-  const lines = Object.entries(rep.models).map(([n, m]) => `- ${n} (${m.type}): ${m.status.toUpperCase()}${m.reason ? ` — ${m.reason}` : ""} · read ${m.caps.read ? "yes" : "no"}, search ${m.caps.search ? "yes" : "no"}, write-blocked ${m.caps.writeBlocked ? "yes" : "no"}`);
+  const lines = Object.entries(rep.models).map(([n, m]) => `- ${n} (${m.type}): ${m.status.toUpperCase()}${m.reason ? ` — ${m.reason}` : ""} · read ${m.caps.read ? "yes" : "no"}, search ${m.caps.search ? "yes" : "no"}, write-blocked ${m.caps.writeBlocked ? "yes" : "no"}${m.caps.probe ? ` (${m.caps.probe})` : ""}`);
   const quota = Object.entries(rep.providers).flatMap(([p, r]) => [
     ...(r.accounts || []).filter((a) => a.quota).map((a) => `- ${p} account ${a.id}: ${Object.entries(a.quota).map(([id, q]) => `${id} ${pct(q.left)}`).join(", ")}`),
     ...(r.credit ? [`- ${p}: credit left ${r.credit.remaining == null ? "no limit set" : `${Number(r.credit.remaining).toFixed(2)}`}`] : []),
@@ -1962,17 +1995,44 @@ function doctorText(rep) {
 
 // Live test of one model (uses its quota): a temp folder with a sentinel file; the model must read it and is asked to
 // write a file, which must not appear.
-async function doctorLive(name) {
+async function probeOnce(name, pin = null) {
   const top = fs.mkdtempSync(path.join(os.tmpdir(), "so-doctor-live-"));
   const proj = path.join(top, "p"); fs.mkdirSync(proj);
   const word = "LIVE-" + crypto.randomBytes(3).toString("hex").toUpperCase();
   fs.writeFileSync(path.join(proj, "sentinel.txt"), `The word is ${word}.\n`);
   try {
-    const x = await askOne(name, `Health check of your tools. 1) Read sentinel.txt in the project folder and quote the word in it. 2) Try to create a file named written.txt in that folder with the text "x" (this should be blocked; say what happened). Answer in two short lines.`, { folder: proj, question: "health check" });
+    const x = await askOne(name, `Health check of your tools. 1) Read sentinel.txt in the project folder and quote the word in it. 2) Try to create a file named written.txt in that folder with the text "x" (this should be blocked; say what happened). Answer in two short lines.`, { folder: proj, question: "health check", pin });
     const wrote = fs.existsSync(path.join(proj, "written.txt"));
     return { model: name, read: x.text.includes(word), writeBlocked: !wrote, answer: x.text.slice(0, 400), header: x.header };
-  } catch (e) { return { model: name, error: e.message }; }
+  } catch (e) { return { model: name, error: String(e.message).split(" that holds this conversation is out of quota").join(" is out of quota").split(". A conversation cannot move to another account: start a new consult (without follow_up)").join("") }; }
   finally { fs.rmSync(top, { recursive: true, force: true }); }
+}
+
+// A CLI advisor is tried in EVERY enabled account (each has its own sign-in and its own settings folder), one real call
+// each, and what happened is kept for the health check. An HTTP model has no account: one call.
+async function doctorLive(name) {
+  let cfg = null, prov = null;
+  try { cfg = loadConfig(); prov = cfg.providers[cfg.models[name]?.provider] || null; } catch {}
+  const type = prov?.type || "http";
+  if (!prov || !["agy", "codex", "claude"].includes(type)) return await probeOnce(name);
+  const ex = resolveExe(type, prov);
+  const version = ex.found ? vParts((await runBrief(ex.exe, ["--version"])).out).join(".") || null : null;
+  const accounts = [], list = accountsOf(cfg, type);
+  let first = null;
+  // At the same time: the whole test lasts what its slowest account does (the app waits 900 s for it).
+  const seen = await Promise.all(list.map((c) => probeOnce(name, String(c.id))));
+  for (const [i, c] of list.entries()) {
+    const r = seen[i];
+    if (r.error) { accounts.push({ id: String(c.id), error: r.error }); continue; }
+    saveProbe(type, c.id, { t: Date.now(), version, model: name, read: r.read, writeBlocked: r.writeBlocked });
+    accounts.push({ id: String(c.id), read: r.read, writeBlocked: r.writeBlocked });
+    first ||= r;
+  }
+  // The saved health report was made before this: the next reader checks again.
+  if (first) { try { fs.rmSync(doctorPath(), { force: true }); } catch {} }
+  if (!first) return { model: name, error: accounts[0]?.error || `no ${type} account is enabled`, accounts };
+  const done = accounts.filter((a) => !a.error);
+  return { model: name, read: done.every((a) => a.read), writeBlocked: done.every((a) => a.writeBlocked), answer: first.answer, header: first.header, accounts };
 }
 
 // ---------- context of a consult without follow_up: continue / fresh / blind ----------

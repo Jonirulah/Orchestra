@@ -111,6 +111,10 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   and 2 or 3 are for when the developer asks for more.
 - **The `oracle` role is asked in two calls**: first the invariants and edge cases from the problem alone (no transcript, diff or
   solution), then, in the same thread, the comparison with the code.
+- **Second Opinion's live test tries every enabled account** of a CLI advisor (one real call each, at the same time) and keeps
+  what it saw per account and CLI version. The health check and the `providers` tool now say whether the write-block of an
+  account was verified by a live test, is *not live-tested* (it rests on the settings passed to the CLI) or *FAILED* (the test
+  wrote a file: a warning on the account, write-blocked: no on its models and in the header of their answers).
 
 ### Fixed
 

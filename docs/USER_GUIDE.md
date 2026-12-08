@@ -470,8 +470,12 @@ the fix. The check runs when the card opens and soon after Orchestra starts, and
 In the model table, a broken model has a red dot and its reason, and the server refuses it with that same reason. With
 **Replace a broken advisor** ticked, a consult to a broken model goes to a usable one of another provider instead, and the
 answer says so; a model that works with a problem (one quota family at 0, an old version) answers with a one-line health
-warning in its header. **Live test** on a model makes one real call (it uses quota): the model must read a file in a temporary
-folder and fail to write another. Agents can ask the same with the `providers` tool (`refresh: true` checks again).
+warning in its header. **Live test** on a model makes one real call (it uses quota), one per enabled account when the advisor is
+a CLI with several: the model must read a file in a temporary folder and fail to write another. What it saw is kept per account
+and CLI version. Until an account has been tried, "writes blocked" rests on the settings Orchestra passes to the CLI and the
+`providers` tool says so (`write-blocked yes (not live-tested)`); if a test ever writes the file, that account gets a warning
+with the fix, its models show write-blocked: no, and their answers carry the warning in the header until a later test passes.
+Agents can ask the same with the `providers` tool (`refresh: true` checks again).
 
 **Consults in the background** (off by default): when ticked, `ask` and `ask_panel` accept MCP tasks, so an agent that supports
 them gets the call back at once and the answer when it is ready; agents that do not support tasks wait as always. It applies to

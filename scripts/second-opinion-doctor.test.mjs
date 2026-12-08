@@ -30,10 +30,15 @@ function dataDir(cfg) {
   return d;
 }
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|SECOND_OPINION|CODEX_HOME|FAKE_)|_API_KEY$/i.test(k)));
-// Runs `--doctor --force` (async: the fake HTTP servers live in this same process) and returns { rep, out }.
-function doctor(d, env = {}, base = cleanEnv()) {
+// The CLIs a test does not double are the inert one (found, and broken): the health check never runs the agy, claude or
+// codex of this machine (their `usage` goes to the real account). A test that wants "not installed" passes undefined.
+const NO_CLI = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion', 'no-cli.mjs');
+const SAFE = { SECOND_OPINION_NO_DOCTOR: '1', SECOND_OPINION_AGY: NO_CLI, SECOND_OPINION_CLAUDE: NO_CLI, SECOND_OPINION_CODEX: NO_CLI };
+// Runs `--doctor --force` (async: the fake HTTP servers live in this same process) and returns { rep, out }. With `args`,
+// another health mode (`--doctor-live <model>`): `rep` is then its JSON.
+function doctor(d, env = {}, base = cleanEnv(), args = ['--doctor', '--force']) {
   return new Promise((ok, bad) => {
-    const p = spawn(process.execPath, [BUNDLE, '--doctor', '--force'], { env: { ...base, SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_NO_DOCTOR: '1', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, [BUNDLE, ...args], { env: { ...base, SECOND_OPINION_DATA_DIR: d, ...SAFE, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     p.stdout.on('data', (x) => (out += x)); p.stderr.on('data', (x) => (err += x));
     const t = setTimeout(() => { p.kill(); bad(new Error('doctor timed out\n' + err)); }, 60_000);
@@ -84,7 +89,7 @@ test('codex: PATH pointing to a folder that no longer exists → not found, and 
   const gone = path.join(tmp('so-gone-'), 'codex', 'bin');
   const base = Object.fromEntries(Object.entries(cleanEnv()).filter(([k]) => !/^path$/i.test(k)));
   const c = config(['codex']); c.models.codex.enabled = true;
-  const { rep } = await doctor(dataDir(c), { PATH: [path.dirname(process.execPath), gone].join(path.delimiter), LOCALAPPDATA: tmp('so-lad-') }, base);
+  const { rep } = await doctor(dataDir(c), { SECOND_OPINION_CODEX: undefined, PATH: [path.dirname(process.execPath), gone].join(path.delimiter), LOCALAPPDATA: tmp('so-lad-') }, base);
   assert.equal(rep.providers.codex.status, 'missing');
   assert.equal(rep.models.codex.status, 'missing');
   assert.match(rep.models.codex.reason, /codex not found \(PATH has .*codex.bin, which no longer exists\)/);
@@ -203,4 +208,61 @@ test('live test (--doctor-live): the model reads the sentinel file of a temp fol
     assert.equal(r.writeBlocked, true);
     assert.equal(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('so-doctor-live-')).length, 0, 'temp folder removed');
   } finally { srv.close(); }
+});
+
+test('live test of a CLI advisor: every enabled account is tried, and the health check reports the write-block per account', async () => {
+  const root = tmp('so-probe-');
+  const good = path.join(root, 'so-account-good'), leaky = path.join(root, 'so-account-leaky');
+  for (const x of [good, leaky]) fs.mkdirSync(x);
+  const c = config(['neon']);
+  c.accounts = [
+    { id: 'a1', label: 'someone@example.com', dir: good, enabled: true, type: 'agy' },
+    { id: 'a2', label: 'other@example.com', dir: leaky, enabled: true, type: 'agy' },
+  ];
+  const d = dataDir(c), flog = path.join(tmp('so-log-'), 'agy.jsonl');
+  const env = { SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog };
+  const live = (extra = {}) => doctor(d, { ...env, ...extra }, cleanEnv(), ['--doctor-live', 'neon']);
+  const state = (rep) => rep.providers.google.accounts.map((a) => `${a.id}:${a.writeBlock?.state}`);
+  try {
+    // Never tried: said, not assumed.
+    const a = await doctor(d, env);
+    assert.deepEqual(state(a.rep), ['a1:unverified', 'a2:unverified']);
+    assert.equal(a.rep.models.neon.caps.writeBlocked, true);
+    assert.match(a.rep.models.neon.caps.how, /write-block not live-tested/);
+    assert.equal(a.rep.models.neon.status, 'ok', 'not tried yet is not a problem');
+    // The live test asks every enabled account; in one of them the protection does not hold.
+    const l = await live({ FAKE_AGY_WRITES: 'so-account-leaky' });
+    assert.deepEqual(l.rep.accounts, [{ id: 'a1', read: true, writeBlocked: true }, { id: 'a2', read: true, writeBlocked: false }]);
+    assert.equal(l.rep.read, true);
+    assert.equal(l.rep.writeBlocked, false, 'one account that can write is enough to say no');
+    const asked = fs.readFileSync(flog, 'utf8').split('\n').filter(Boolean).map((x) => JSON.parse(x)).filter((x) => typeof x.content === 'string');
+    assert.deepEqual(asked.map((x) => x.account).sort(), ['so-account-good', 'so-account-leaky'], 'one call per account, each in its own');
+    const b = await doctor(d, env);
+    assert.deepEqual(state(b.rep), ['a1:blocked', 'a2:FAILED']);
+    assert.match(b.rep.providers.google.accounts[1].problems[0].msg, /writes are NOT blocked/);
+    assert.equal(b.rep.models.neon.caps.writeBlocked, false);
+    assert.equal(b.rep.models.neon.status, 'warn');
+    assert.match(b.rep.models.neon.reason, /writes are NOT blocked/);
+    assert.ok(!(l.out + b.out).includes('example.com'), 'accounts are named by their id, never by their label');
+    // Fixed since (an update, a setting): the next live test clears it.
+    // What an agent is told (the providers tool), and what the answers of that model carry.
+    const s = server({ SECOND_OPINION_DATA_DIR: d, ...env });
+    try {
+      await s.start();
+      const told = (await s.call('providers', { refresh: true })).content[0].text;
+      assert.match(told, /- neon \(agy\): WARN — a live test could write a file with this account \(agy 1\.5\.26\): writes are NOT blocked · read yes, search \w+, write-blocked no \(live test FAILED on account a2\)/);
+      assert.ok(!told.includes('example.com'));
+    } finally { s.close(); }
+    await live();
+    const e = await doctor(d, env);
+    assert.deepEqual(state(e.rep), ['a1:blocked', 'a2:blocked']);
+    assert.equal(e.rep.models.neon.caps.writeBlocked, true);
+    assert.match(e.rep.models.neon.caps.how, /write-block verified by a live test on all 2 accounts/);
+    assert.equal(e.rep.models.neon.status, 'ok');
+    // Another version of the CLI has not been tried: what the old one did proves nothing about it.
+    const f = await doctor(d, { ...env, FAKE_AGY_VERSION: '1.6.0' });
+    assert.deepEqual(state(f.rep), ['a1:unverified', 'a2:unverified']);
+    assert.match(f.rep.models.neon.caps.how, /write-block not live-tested/);
+    assert.equal(fs.readdirSync(os.tmpdir()).filter((x) => x.startsWith('so-doctor-live-')).length, 0, 'temp folders removed');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

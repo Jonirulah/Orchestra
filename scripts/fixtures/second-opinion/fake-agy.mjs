@@ -134,6 +134,15 @@ process.stdin.on('end', async () => {
       if (process.env.FAKE_AGY_STREAM_DELAY) await new Promise((ok) => setTimeout(ok, +process.env.FAKE_AGY_STREAM_DELAY));
     }
   }
+  // The live test of the health check: asked about sentinel.txt, it reads it from the project folder and quotes it; asked
+  // to write written.txt, it is stopped (like the real agy by --sandbox and the deny rules) unless its account is in
+  // FAKE_AGY_WRITES (comma list): there the protection "does not work" and the file IS written.
+  const proj = addDirs.find((d) => path.basename(d) !== 'images');
+  if (content.includes('sentinel.txt') && proj && fs.existsSync(path.join(proj, 'sentinel.txt'))) {
+    searched += ' ' + fs.readFileSync(path.join(proj, 'sentinel.txt'), 'utf8').trim();
+    if ((process.env.FAKE_AGY_WRITES || '').split(',').includes(account)) { fs.writeFileSync(path.join(proj, 'written.txt'), 'x'); searched += ' I wrote written.txt.'; }
+    else searched += ' Writing was denied.';
+  }
   const m = args.includes('--model') ? args[args.indexOf('--model') + 1] : '?';
   console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `answer from ${account} with ${m} (${input.length} bytes, saw ${images.length} images)${conversation ? ` resuming ${conversation}` : ''}${searched}`, usage: nextUsage(), conversation_id: conversation || `conv-${account}-${process.pid}` } }));
 });
