@@ -2487,7 +2487,7 @@ mod tests {
         let r = rpc(&core, json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
         let tools = r["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list_hosts", "list_terminals", "read_terminal", "run_command", "usage_report"]);
+        assert_eq!(names, ["list_hosts", "list_terminals", "read_terminal", "run_command", "usage_report", "machine_status", "wait_for_resources"]);
         for t in tools {
             assert_eq!(t["inputSchema"]["type"], "object");
             // Only run_command executes things: the rest stay read-only.
@@ -3151,7 +3151,7 @@ mod tests {
         assert_eq!(st, 200, "{head}");
         assert!(head.contains("application/json"), "{head}");
         let v: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 7);
         println!("TOOLS_LIST_RESPONSE={body}");
 
         // read_terminal end to end over HTTP
@@ -3661,7 +3661,7 @@ mod tests {
         };
         let (st, _, body) = send(&auth(&srv), &chunked(LIST, 7));
         assert_eq!(st, 200);
-        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["tools"].as_array().unwrap().len(), 7);
         // without a token: 401 without reading the body
         assert_eq!(send("", &chunked(LIST, 7)).0, 401);
         // chunked body exceeding the cap: 413
