@@ -1615,3 +1615,29 @@ fn a_subagent_that_came_back_may_have_changed_code() {
     let t = shadow_turn(&data);
     assert_eq!(t.last_change(&Config::default()).map(|(_, k)| k), Some(si_mode::ChangeKind::Subagent));
 }
+
+#[test]
+fn the_real_mode_core_refuses_writes_into_orchestras_own_folders() {
+    // The write barrier of the mode's core (si_protect.rs), reached through this adapter with Codex's own tool names:
+    // in the mode or not, with or without a pane, and inside a subagent.
+    for (pane, level) in [(Some(PANE), Level::Off), (None, Level::Off), (Some(PANE), Level::Consult)] {
+        let data = data_at("barrier", level);
+        let si = data.join("si");
+        let shell = |cmd: String| with(fixture("pre_bash"), json!({ "tool_input": { "command": cmd } }));
+        let go = |payload: Value| call_as(pane, "PreToolUse", &payload.to_string(), &data);
+        let refused = |out: Option<String>, what: &str| {
+            let out = out.unwrap_or_else(|| panic!("{what}: not refused (pane {pane:?} at {level:?})"));
+            let v = codex_out("PreToolUse", &out);
+            assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny", "{what}");
+            assert!(v["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("SI-P1"), "{what}: {out}");
+        };
+        refused(go(shell(format!("echo x > {}", si.join("config.json").display()))), "a redirection");
+        refused(go(shell(format!("Set-Content -Path {} -Value x", si.join("config.json").display()))), "PowerShell");
+        refused(go(with(shell(format!("echo x > {}", si.join("config.json").display())), json!({ "agent_id": "a1" }))), "a subagent");
+        let patch = format!("*** Begin Patch\n*** Add File: {}\n+x\n*** End Patch", si.join("config.json").display());
+        refused(go(with(fixture("pre_apply_patch"), json!({ "tool_input": { "command": patch } }))), "a patch");
+        // Reading them is not writing them.
+        assert_eq!(go(shell(format!("cat {}", si.join("hook.log").display()))), None, "a read (pane {pane:?})");
+        assert_eq!(go(fixture("pre_bash")), None, "elsewhere (pane {pane:?})");
+    }
+}
