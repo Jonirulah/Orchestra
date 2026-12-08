@@ -562,7 +562,7 @@ test('context continue: the 2nd consult resumes the session thread with only the
     g.add(`[result] the answer of ${id}: SHOULD-NOT-COME-BACK`, 'NEW-PART-GAMMA I changed the plan');
     const r2 = await s.call('ask', { ...base, question: 'Q2' });
     assert.ok(!r2.isError, r2.content[0].text);
-    assert.match(r2.content[0].text, new RegExp(`context continue \\(default\\): session thread ${id}, 1 new transcript blocks since the last consult · thread ${id}`));
+    assert.match(r2.content[0].text, new RegExp(`context continue \\(default\\): session thread ${id}, 1 new transcript blocks since the last consult \\[context_used=continue by=default\\] · thread ${id}`));
     assert.match(r2.content[0].text, /turn 2/);
     const c2 = sent();
     assert.ok(c2.conversation, 'same agy conversation');
@@ -611,7 +611,7 @@ test('context blind: no transcript and no plan, only the question and the git di
       await s.start();
       const r = await s.call('ask', { model: 'neon', session_id: g.SID, folder: repo, question: 'BLIND-Q is this right?', context: 'blind', role: 'red_team' });
       assert.ok(!r.isError, r.content[0].text);
-      assert.match(r.content[0].text, /context blind \(chosen by the agent\)/);
+      assert.match(r.content[0].text, /context blind \(chosen by the agent\) \[context_used=blind by=agent\]/);
       assert.match(r.content[0].text, /blind: no transcript, git diff of /);
       const c = readLog(flog).filter((x) => x.content).pop().content;
       assert.ok(!/SECRET-PLAN|<session_transcript>/.test(c), 'no transcript');
@@ -628,7 +628,7 @@ test('context blind: no transcript and no plan, only the question and the git di
       await p.start();
       const r = await p.call('ask_panel', { models: ['argon', 'neon'], session_id: g.SID, folder: repo, question: 'PANEL-Q', roles: { argon: 'oracle' } });
       assert.ok(!r.isError, r.content[0].text);
-      assert.match(r.content[0].text, /context fresh \(effort max: an independent answer, one member blind\) · neon blind/);
+      assert.match(r.content[0].text, /context fresh \(effort max: an independent answer, one member blind\) \[context_used=fresh\+blind_one by=default\] · neon blind/);
       const cs = readLog(flog).filter((x) => x.content).map((x) => x.content);
       assert.equal(cs.length, 2);
       const withT = cs.filter((x) => x.includes('SECRET-PLAN')), blind = cs.filter((x) => !x.includes('SECRET-PLAN'));

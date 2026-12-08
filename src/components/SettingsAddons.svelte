@@ -6,8 +6,8 @@
   import { app } from '../lib/store.svelte.ts';
   import Toggle from './Toggle.svelte';
   import {
-    accountRows, canActivate, configWithRows, effortApplies, EFFORTS, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, IMAGE_LIMITS,
-    type AccountKind, type AccountRow, type ImageLimitKey, type Issue, type ModelRow, type SoConfig, type SoStatus,
+    accountRows, canActivate, configWithRows, effortApplies, EFFORTS, healthRows, modelHealth, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, IMAGE_LIMITS,
+    type AccountKind, type DoctorReport, type Health, type AccountRow, type ImageLimitKey, type Issue, type ModelRow, type SoConfig, type SoStatus,
   } from '../lib/secondopinion.ts';
 
   let st = $state<SoStatus | null>(null);
@@ -26,6 +26,11 @@
   let newFolder = $state({ agy: '', codex: '', claude: '' });
   let keyInput = $state('');
   let issues = $state<Issue[]>([]);
+  let health = $state<DoctorReport | null>(null);
+  let checking = $state(false);
+  let liveBusy = $state('');
+  let liveResult = $state<Record<string, { ok: boolean; text: string }>>({});
+  const hRows = $derived(healthRows(health));
 
   const active = $derived(canActivate(st));
   const plan = $derived(st ? registerPlan(st.agents, wanted) : { on: [], off: [] });
@@ -46,11 +51,29 @@
       wanted = new Set(st.agents.filter((a) => a.state === 'ours').map((a) => a.id));
       loadErr = '';
       for (const g of google) void refreshUsage(g, false);
+      void recheck(false);
     } catch (e) {
       loadErr = t('addons.so.loadFailed', { error: String(e) });
     }
   }
   onMount(() => { void load(); });
+
+  /** Health check of the advisors; force = check again now (otherwise the server's last check, up to 10 minutes old). */
+  async function recheck(force: boolean) {
+    checking = true;
+    try { health = await so.soDoctor(force); } catch (e) { health = { error: String(e) }; } finally { checking = false; }
+  }
+  const yn = (b: unknown) => (b ? t('addons.so.healthYes') : t('addons.so.healthNo'));
+  const healthLabel = (h: Health) => (h === 'ok' ? t('addons.so.healthOk') : h === 'warn' ? t('addons.so.healthWarn') : t('addons.so.healthMissing'));
+  async function liveTest(name: string) {
+    liveBusy = name;
+    try {
+      const r = await so.soDoctor(true, name);
+      liveResult = { ...liveResult, [name]: r.error ? { ok: false, text: t('addons.so.liveTestFailed', { model: name, error: String(r.error) }) } : { ok: !!r.read && !!r.writeBlocked, text: t('addons.so.liveTestOk', { model: name, read: yn(r.read), write: yn(r.writeBlocked) }) } };
+    } catch (e) {
+      liveResult = { ...liveResult, [name]: { ok: false, text: t('addons.so.liveTestFailed', { model: name, error: String(e) }) } };
+    } finally { liveBusy = ''; }
+  }
 
   async function refreshUsage(a: AccountRow, force: boolean) {
     if (!st?.agy) return;
@@ -173,6 +196,7 @@
       await so.soConfigSet(JSON.stringify(next, null, 2));
       cfg = next;
       msg = { ok: true, text: t('addons.so.saved') };
+      void recheck(true);
     } catch (e) {
       msg = { ok: false, text: String(e) };
     }
@@ -233,6 +257,36 @@
       <li class:ok={!!st.claude}>{t('addons.so.reqClaude')}: {st.claude ? t('addons.so.found', { path: st.claude }) : t('addons.so.missing')}</li>
     </ul>
     {#if !active}<p class="s-state bad" role="alert" data-testid="so-no-node">{t('addons.so.noNode')}</p>{/if}
+
+    <h5>{t('addons.so.healthTitle')}</h5>
+    <small class="note">{t('addons.so.healthHint')}</small>
+    <div class="so-add">
+      <small class="note" data-testid="so-health-when">{checking ? t('addons.so.healthChecking') : health?.t ? t('addons.so.healthChecked', { age: new Date(health.t).toLocaleTimeString() }) : t('addons.so.healthNever')}</small>
+      <button type="button" class="btn" disabled={checking} data-testid="so-recheck" onclick={() => void recheck(true)}>{t('addons.so.healthRecheck')}</button>
+    </div>
+    {#if health?.error === 'node-missing'}<p class="s-state bad" role="alert" data-testid="so-health-nonode">{t('addons.so.healthNoNode')}</p>
+    {:else if health?.error}<p class="s-state bad" role="alert">{t('addons.so.healthFailed', { error: health.error })}</p>{/if}
+    <ul class="so-list so-health" data-testid="so-health">
+      {#each hRows as h (h.key)}
+        <li>
+          <details>
+            <summary>
+              <span class="so-dot {h.status}" aria-hidden="true"></span>
+              <span class="so-prov">{provLabel(h.provider)}</span> <b>{h.provider}</b>{#if h.account} <small>{t('addons.so.healthAccount', { id: h.account })}</small>{/if}
+              <small class="so-state" class:ok={h.status === 'ok'}>{healthLabel(h.status)}{h.problems[0] ? `: ${h.problems[0].msg}` : ''}</small>
+            </summary>
+            <div class="so-health-detail">
+              {#if h.exe}<small>{h.exe}{h.version ? ` · ${t('addons.so.healthVersion', { v: h.version })}` : ''}</small>{/if}
+              {#if h.quota.length}<small>{h.quota.join(' · ')}</small>{/if}
+              {#if h.credit !== null}<small>{t('addons.so.healthCredit', { n: h.credit.toFixed(2) })}</small>{/if}
+              {#if h.models.length}<small>{t('addons.so.healthModels', { list: h.models.join(', ') })}</small>{/if}
+              {#each h.problems as pr, i (i)}<small class="so-fix">{pr.msg}. {t('addons.so.healthFix', { fix: pr.fix })}</small>{/each}
+            </div>
+          </details>
+        </li>
+      {/each}
+    </ul>
+    {#if health?.self}<small class="note">{t('addons.so.healthSelf', { read: yn(health.self.read), search: yn(health.self.search), confined: health.self.confined ? t('addons.so.healthRefused') : t('addons.so.healthNotRefused') })}</small>{/if}
 
     <h5>{t('addons.so.whereTitle')}</h5>
     <small class="note">{t('addons.so.whereHint')} {#if !anyOurs}{t('addons.so.offByDefault')}{/if}</small>
@@ -332,14 +386,17 @@
       <tbody>
         {#each rows as r, i (i)}
           {@const k = providerKind(cfg, r.provider)}
-          <tr>
+          {@const mh = r.enabled ? modelHealth(health, r.name.trim()) : null}
+          <tr class:so-broken={mh?.status === 'missing'}>
             <td><input type="checkbox" bind:checked={r.enabled} aria-label={t('addons.so.colOn')} /></td>
-            <td><input type="text" bind:value={r.name} aria-label={t('addons.so.colName')} size="9" /></td>
+            <td class="so-name">{#if mh}<span class="so-dot {mh.status}" title={mh.status === 'missing' ? t('addons.so.brokenModel', { reason: mh.reason }) : t('addons.so.healthCaps', { read: yn(mh.caps.read), search: yn(mh.caps.search), write: yn(mh.caps.writeBlocked) })}></span>{/if}<input type="text" bind:value={r.name} aria-label={t('addons.so.colName')} size="9" /></td>
             <td><select bind:value={r.provider} aria-label={t('addons.so.colProvider')}>{#each providers as p (p)}<option value={p}>{provLabel(p)}</option>{/each}</select></td>
             <td><input type="text" bind:value={r.id} aria-label={t('addons.so.colId')} list={k === 'agy' ? 'so-agy-models' : undefined} placeholder={k === 'codex' ? t('addons.so.codexIdHint') : k === 'claude' ? t('addons.so.claudeIdHint') : ''} /></td>
             <td>{#if effortApplies(k)}<select bind:value={r.effort} aria-label={t('addons.so.colEffort')}>{#each EFFORTS as e (e)}<option value={e}>{e || t('addons.so.effortNone')}</option>{/each}</select>{/if}</td>
-            <td><button type="button" class="iconbtn" title={t('addons.so.remove')} aria-label={t('addons.so.remove')} onclick={() => (rows = rows.filter((_, j) => j !== i))}>×</button></td> <!-- i18n-ignore: icon -->
+            <td class="so-row-actions">{#if r.enabled && mh && mh.status !== 'missing'}<button type="button" class="btn ghost" disabled={!!liveBusy} title={t('addons.so.liveTestHint')} onclick={() => void liveTest(r.name.trim())}>{liveBusy === r.name.trim() ? t('addons.so.healthChecking') : t('addons.so.liveTest')}</button>{/if}<button type="button" class="iconbtn" title={t('addons.so.remove')} aria-label={t('addons.so.remove')} onclick={() => (rows = rows.filter((_, j) => j !== i))}>×</button></td> <!-- i18n-ignore: icon -->
           </tr>
+          {#if mh?.status === 'missing'}<tr class="so-broken"><td></td><td colspan="5"><small class="so-fix">{t('addons.so.brokenModel', { reason: mh.reason })}</small></td></tr>{/if}
+          {#if liveResult[r.name.trim()]}<tr><td></td><td colspan="5"><small class="so-state" class:ok={liveResult[r.name.trim()].ok}>{liveResult[r.name.trim()].text}</small></td></tr>{/if}
         {/each}
       </tbody>
     </table>
@@ -371,6 +428,7 @@
     <div class="s-row"><div class="lbl"><b>{t('addons.so.sessionImages')}</b><small>{t('addons.so.sessionImagesHint')}</small></div><div class="ctl"><input type="number" min={IMAGE_LIMITS.session_images.lo} max={IMAGE_LIMITS.session_images.hi} value={cfg.session_images ?? IMAGE_LIMITS.session_images.def} onchange={(e) => setNum('session_images', e.currentTarget.value)} /></div></div>
     <div class="s-row"><div class="lbl"><b>{t('addons.so.freshAfter')}</b><small>{t('addons.so.freshAfterHint')}</small></div><div class="ctl"><input type="number" min={IMAGE_LIMITS.fresh_after_turns.lo} max={IMAGE_LIMITS.fresh_after_turns.hi} value={cfg.fresh_after_turns ?? IMAGE_LIMITS.fresh_after_turns.def} onchange={(e) => setNum('fresh_after_turns', e.currentTarget.value)} /></div></div>
     <div class="s-row"><div class="lbl"><b>{t('addons.so.background')}</b><small>{t('addons.so.backgroundHint')}</small></div><div class="ctl"><input type="checkbox" checked={cfg.background === true} aria-label={t('addons.so.background')} onchange={(e) => cfg && (cfg = { ...cfg, background: e.currentTarget.checked })} /></div></div>
+    <div class="s-row"><div class="lbl"><b>{t('addons.so.fallback')}</b><small>{t('addons.so.fallbackHint')}</small></div><div class="ctl"><input type="checkbox" checked={cfg.fallback_on_broken === true} aria-label={t('addons.so.fallback')} onchange={(e) => cfg && (cfg = { ...cfg, fallback_on_broken: e.currentTarget.checked })} /></div></div>
     {#each localProviders as p (p)}
       <div class="s-row">
         <div class="lbl"><b>{t('addons.so.localBase')} ({p})</b><small>{t('addons.so.localBaseHint')}</small></div>
@@ -413,6 +471,16 @@
   .so-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border); }
   .so-list label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
   .so-list label small { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .so-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); vertical-align: middle; }
+  .so-dot.ok { background: var(--ok); }
+  .so-dot.warn { background: var(--warn); }
+  .so-dot.missing { background: var(--bad); }
+  .so-health summary { cursor: pointer; list-style-position: inside; }
+  .so-health-detail { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 4px 18px; }
+  .so-fix { color: var(--bad); }
+  tr.so-broken input[type='text'], tr.so-broken select { opacity: 0.55; }
+  .so-name { white-space: nowrap; }
+  .so-row-actions { white-space: nowrap; }
   .so-prov { font-size: 10.5px; padding: 1px 5px; border-radius: 4px; background: var(--border); color: var(--muted); }
   .so-state { color: var(--muted); font-size: 11.5px; }
   .so-state.ok { color: var(--accent); }

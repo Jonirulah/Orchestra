@@ -24,6 +24,8 @@ export interface SoConfig {
   background?: boolean;
   /** Turns of a session thread after which effort xhigh starts a fresh conversation (default 6). */
   fresh_after_turns?: number;
+  /** A model the health check found broken is replaced by a usable one of another provider (the header says so). Off by default. */
+  fallback_on_broken?: boolean;
   [k: string]: unknown;
 }
 
@@ -177,4 +179,53 @@ export function registerPlan(agents: AgentTarget[], wanted: Set<string>): { on: 
 export function sameFamily(agents: AgentTarget[], wanted: Set<string>, cfg: SoConfig, rows: ModelRow[]): boolean {
   const claudeCaller = agents.some((a) => a.provider === 'claude' && (wanted.has(a.id) || a.state === 'ours'));
   return claudeCaller && rows.some((r) => r.enabled && providerKind(cfg, r.provider) === 'claude');
+}
+
+// ---------- health check of the advisors (the server's `--doctor` report, through so_doctor) ----------
+
+export type Health = 'ok' | 'warn' | 'missing';
+export interface DoctorProblem { msg: string; fix: string }
+export interface DoctorAccount { id: string; signedIn?: boolean; quota?: Record<string, { left: number | null; reset: string | null; group: string }>; offers?: string[] | null; problems: DoctorProblem[] }
+export interface DoctorProvider { type: string; status: Health; exe?: string | null; version?: string | null; base?: string; credit?: { limit: number | null; remaining: number | null; usage: number | null }; problems: DoctorProblem[]; accounts: DoctorAccount[] }
+export interface DoctorModel { provider: string; type: string; status: Health; reason: string; caps: { read: boolean; search: boolean; writeBlocked: boolean; how: string } }
+export interface DoctorReport {
+  t?: number;
+  node?: string | null;
+  /** "node-missing": the server could not run at all; any other text: the check itself failed. */
+  error?: string;
+  self?: { read: boolean; search: boolean; confined: boolean };
+  providers?: Record<string, DoctorProvider>;
+  models?: Record<string, DoctorModel>;
+}
+/** One row of the card per provider (and per account when there are several). */
+export interface HealthRow { key: string; provider: string; account: string | null; status: Health; version: string | null; exe: string | null; quota: string[]; credit: number | null; problems: DoctorProblem[]; models: string[] }
+
+const worst = (a: Health, b: Health): Health => (a === 'missing' || b === 'missing' ? 'missing' : a === 'warn' || b === 'warn' ? 'warn' : 'ok');
+
+export function healthRows(rep: DoctorReport | null): HealthRow[] {
+  if (!rep?.providers) return [];
+  const out: HealthRow[] = [];
+  for (const [p, r] of Object.entries(rep.providers)) {
+    const models = Object.entries(rep.models || {}).filter(([, m]) => m.provider === p).map(([n]) => n);
+    const base = { provider: p, version: r.version ?? null, exe: r.exe ?? r.base ?? null, credit: r.credit?.remaining ?? null, models };
+    const accounts = r.accounts || [];
+    if (accounts.length <= 1) {
+      const a = accounts[0];
+      out.push({ ...base, key: p, account: a && a.id !== 'default' ? a.id : null, status: r.status, quota: quotaLines(a), problems: [...r.problems, ...(a?.problems || [])] });
+      continue;
+    }
+    for (const a of accounts) {
+      const st: Health = a.signedIn === false ? 'missing' : a.problems.length ? 'warn' : 'ok';
+      out.push({ ...base, key: `${p}:${a.id}`, account: a.id, status: worst(st, r.problems.length ? 'warn' : 'ok'), quota: quotaLines(a), problems: [...r.problems, ...a.problems] });
+    }
+  }
+  return out;
+}
+/** "gemini-5h 45%" per quota bucket. */
+function quotaLines(a: DoctorAccount | undefined): string[] {
+  return Object.entries(a?.quota || {}).map(([id, q]) => `${id} ${typeof q.left === 'number' ? Math.round(q.left * 100) + '%' : '?'}`);
+}
+/** Health of one model by name (null = not checked yet). */
+export function modelHealth(rep: DoctorReport | null, name: string): DoctorModel | null {
+  return rep?.models?.[name] ?? null;
 }

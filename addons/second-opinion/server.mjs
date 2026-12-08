@@ -1792,6 +1792,11 @@ function sessionParts(s) {
  * thread + delta = continue that session thread with only what happened since; otherwise a new consult (fresh or blind)
  * that, unless blind, becomes the session thread of `key`.
  */
+// Machine-readable context actually used, for hooks that count it (e.g. "was there a blind or fresh consult at effort
+// max?"): [context_used=continue|fresh|blind(+blind_one on a panel whose last member went blind) by=agent|default].
+function contextTag(cp, members = 1) {
+  return `[context_used=${cp.mode}${cp.blindOne && members > 1 ? "+blind_one" : ""} by=${cp.by || "default"}]`;
+}
 function contextPlan(a, models, panel) {
   const cfg = loadConfig();
   const s = a.include_session === false || hostWithoutSession() ? null : hostSession(a.session_id);
@@ -1801,7 +1806,7 @@ function contextPlan(a, models, panel) {
   const pm = pickMode({ explicit: a.context, effort: hostEffort(), turns, freshAfter: cfg.fresh_after_turns ?? 6, panel });
   let note = `context ${pm.mode} (${pm.why})`;
   const parts = pm.mode === "blind" ? null : sessionParts(s);
-  const out = { mode: pm.mode, blindOne: pm.blindOne, key: pm.blindOne ? null : key, s, parts };
+  const out = { mode: pm.mode, blindOne: pm.blindOne, by: a.context ? "agent" : "default", key: pm.blindOne ? null : key, s, parts };
   if (pm.mode !== "continue") return { ...out, note };
   if (!s || !parts) return { ...out, mode: "fresh", note: `${note}: no session transcript to follow, new thread` };
   if (!st) return { ...out, mode: "fresh", note: `${note}: first consult of this session with ${models.join(", ")}, new session thread` };
@@ -1815,8 +1820,6 @@ function contextPlan(a, models, panel) {
   return { ...out, thread: st, delta: d, note: `${note}: session thread ${st.id}, ${d.count} new transcript blocks since the last consult` };
 }
 
-// With "fallback_on_broken": true in the config, a model the health check found broken is replaced by the first usable
-// one (ask default, panel, then the rest) of ANOTHER provider; the header says so. Off by default: the call fails instead.
 // One line about the advisors the last health check found degraded (usable, with a problem: quota of one family at 0,
 // an old version, no credit left...).
 function healthNote(names) {
@@ -1824,6 +1827,8 @@ function healthNote(names) {
   const w = names.filter((n) => rep?.models?.[n]?.status === "warn").map((n) => `${n}: ${rep.models[n].reason}`);
   return w.length ? ` · health warning: ${w.join("; ")}` : "";
 }
+// With "fallback_on_broken": true in the config, a model the health check found broken is replaced by the first usable
+// one (ask default, panel, then the rest) of ANOTHER provider; the header says so. Off by default: the call fails instead.
 function brokenSwap(model) {
   const cfg = loadConfig(), rep = doctorCached();
   const h = rep?.models?.[model];
@@ -1855,13 +1860,13 @@ async function askTool(a, signal) {
   }
   const { user, info, folder, folderNote, images, imageNotes, tooBig } = prepareInput(a, model, { blind: cp.mode === "blind", role: roleOf(a, model) });
   if (tooBig && !a.dry_run) return reply(`${model}: ${tooBig}`, true);
-  if (a.dry_run) return reply(`${cp.note}\n${info}${folderNote ? ` · ${folderNote}` : ""}${imageSummary(images, imageNotes, true)}\nTotal to send: ${user.length} characters\n\n--- start ---\n${user.slice(0, 1500)}\n…\n--- end ---\n${user.slice(-2500)}`);
+  if (a.dry_run) return reply(`${cp.note} ${contextTag(cp)}\n${info}${folderNote ? ` · ${folderNote}` : ""}${imageSummary(images, imageNotes, true)}\nTotal to send: ${user.length} characters\n\n--- start ---\n${user.slice(0, 1500)}\n…\n--- end ---\n${user.slice(-2500)}`);
   let x;
   try { x = await askOne(model, user, { effort: a.effort, folder, images, folderNote, call: liveCall(a.question), question: a.question, signal }); }
   catch (e) { return reply(`${model}: ${e.message}`, true); }
   const id = newThread(model, a, [{ name: model, ok: true, ...x, folder }], folder, signal);
   markSession(id, cp);
-  return reply(`(${cp.note}${swapped}${healthNote([model])} · ${id ? `thread ${id} · ` : ""}${info}${imageSummary(images, imageNotes)})\n\n${x.header}\n\n${x.text}${threadHint(id)}`);
+  return reply(`(${cp.note} ${contextTag(cp)}${swapped}${healthNote([model])} · ${id ? `thread ${id} · ` : ""}${info}${imageSummary(images, imageNotes)})\n\n${x.header}\n\n${x.text}${threadHint(id)}`);
 }
 
 // A new consult that is not blind becomes the session thread (what was sent: the transcript up to its newest part).
@@ -1880,7 +1885,7 @@ function resumeFailed(cp, r) {
 
 // Continue the session thread: a follow-up turn with what happened in the session since, then move the mark.
 async function continueSession(cp, models, a, signal) {
-  const r = await followUp(cp.thread.id, models, { ...a, cross: false, sessionDelta: cp.delta.text, contextNote: cp.note }, signal);
+  const r = await followUp(cp.thread.id, models, { ...a, cross: false, sessionDelta: cp.delta.text, contextNote: `${cp.note} ${contextTag(cp, models.length)}` }, signal);
   if (!r.isError && !a.dry_run && !signal?.aborted) {
     try { setSession(THREADS, cp.thread.id, { key: cp.key, last: cp.delta.last }); } catch (e) { log(`could not move the mark of ${cp.thread.id}:`, e.message); }
   }
@@ -1901,7 +1906,7 @@ async function panelTool(a, signal) {
   // Effort max: every member fresh and the last one blind (no transcript: it is not anchored by the agent's story).
   const blindOf = (m) => cp.mode === "blind" || (cp.blindOne && list.length > 1 && m === list[list.length - 1]);
   const prepared = list.map((m) => ({ m, ...prepareInput(a, m, { blind: blindOf(m), role: roleOf(a, m) }) }));
-  const head = `${cp.note}${cp.blindOne && list.length > 1 ? ` · ${list[list.length - 1]} blind` : ""}${healthNote(list)}`;
+  const head = `${cp.note} ${contextTag(cp, list.length)}${cp.blindOne && list.length > 1 ? ` · ${list[list.length - 1]} blind` : ""}${healthNote(list)}`;
   if (a.dry_run) return reply(`${head}\n` + prepared.map((p) => `${p.m}: ${p.info}${p.folderNote ? ` · ${p.folderNote}` : ""}, ${p.user.length} characters`).join("\n") + imageSummary(prepared[0].images, prepared[0].imageNotes, true));
   const call = liveCall(a.question);
   const res = await Promise.allSettled(prepared.map((p) => p.tooBig ? Promise.reject(new Error(p.tooBig)) : askOne(p.m, p.user, { effort: a.effort, folder: p.folder, images: p.images, folderNote: p.folderNote, call, question: a.question, signal })));

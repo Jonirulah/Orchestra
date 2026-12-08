@@ -381,9 +381,9 @@ mod tests {
         // A follow-up says which thread and turn.
         let e = parse_live_line(r#"{"type":"start","model":"neon","thread":"panel-4f2a9c","turn":3}"#).unwrap();
         assert_eq!((e.thread.as_deref(), e.turn), (Some("panel-4f2a9c"), Some(3)));
-        let e = parse_live_line(r#"{"type":"end","input_tokens":2500,"cached_tokens":30326,"output_tokens":113}"#).unwrap();
-        assert_eq!((e.input_tokens, e.cached_tokens, e.output_tokens), (Some(2500), Some(30326), Some(113)));
         assert!(serde_json::to_string(&e).unwrap().contains(r#""thread":"panel-4f2a9c","turn":3"#));
+        let end = parse_live_line(r#"{"type":"end","input_tokens":2500,"cached_tokens":30326,"output_tokens":113}"#).unwrap();
+        assert_eq!((end.input_tokens, end.cached_tokens, end.output_tokens), (Some(2500), Some(30326), Some(113)));
         let e = parse_live_line(r#"{"type":"answer","text":"all","final":true}"#).unwrap();
         assert!(e.is_final);
         let e = parse_live_line(r#"{"type":"error","msg":"boom"}"#).unwrap();

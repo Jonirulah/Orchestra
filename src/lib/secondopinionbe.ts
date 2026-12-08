@@ -1,7 +1,7 @@
 // Calls to the backend of the Second Opinion addon (second_opinion.rs). Outside Tauri (development browser), demo data.
 import { invoke } from '@tauri-apps/api/core';
 import { inTauri } from './backend.ts';
-import type { SoStatus } from './secondopinion.ts';
+import type { DoctorReport, SoStatus } from './secondopinion.ts';
 
 export const KEY_OPENROUTER = 'addon.second-opinion.openrouter';
 
@@ -58,4 +58,26 @@ export async function soCheckDir(kind: 'agy' | 'codex' | 'claude', dir: string):
 export async function soReveal(): Promise<void> {
   if (!inTauri) return;
   await invoke('so_reveal');
+}
+/** Health check of the advisors (cheap; the server keeps it 10 minutes unless force). live = one real call to that model (uses quota). */
+export async function soDoctor(force: boolean, live: string | null = null): Promise<DoctorReport & Record<string, unknown>> {
+  if (!inTauri) {
+    if (live) return { model: live, read: true, writeBlocked: true, answer: 'demo' }; // i18n-ignore: demo data
+    return {
+      t: Date.now(), node: 'v24.0.0', self: { read: true, search: true, confined: true }, // i18n-ignore: demo data
+      providers: { // i18n-ignore: demo data
+        google: { type: 'agy', status: 'ok', version: '1.5.26', exe: 'agy.exe', problems: [], accounts: [{ id: 'default', signedIn: true, quota: { 'gemini-5h': { left: 0.45, reset: null, group: 'Gemini Models' }, '3p-5h': { left: 1, reset: null, group: 'Claude and GPT models' } }, offers: ['gemini-pro-orchestrator-argon', 'gemini-4-neon-xhigh'], problems: [] }] }, // i18n-ignore: demo data
+        claude: { type: 'claude', status: 'warn', version: '1.9.0', exe: 'claude.exe', problems: [{ msg: 'version 1.9.0 is older than 2.0.0, the oldest one checked', fix: 'update claude' }], accounts: [{ id: 'default', signedIn: true, problems: [] }] }, // i18n-ignore: demo data
+        openrouter: { type: 'http', status: 'missing', base: 'https://openrouter.ai/api/v1', problems: [{ msg: 'key rejected: User not found.', fix: 'put a valid OpenRouter key in OPENROUTER_API_KEY' }], accounts: [] }, // i18n-ignore: demo data
+      },
+      models: { // i18n-ignore: demo data
+        argon: { provider: 'google', type: 'agy', status: 'ok', reason: '', caps: { read: true, search: true, writeBlocked: true, how: 'read_file + search server' } }, // i18n-ignore: demo data
+        neon: { provider: 'google', type: 'agy', status: 'ok', reason: '', caps: { read: true, search: true, writeBlocked: true, how: 'read_file + search server' } }, // i18n-ignore: demo data
+        hydrogen: { provider: 'google', type: 'agy', status: 'missing', reason: 'gemini-4-hydrogen-xhigh is not offered by this account (agy models)', caps: { read: true, search: true, writeBlocked: true, how: '' } }, // i18n-ignore: demo data
+        'claude-opus': { provider: 'claude', type: 'claude', status: 'warn', reason: 'version 1.9.0 is older than 2.0.0, the oldest one checked', caps: { read: true, search: true, writeBlocked: true, how: '' } }, // i18n-ignore: demo data
+        'claude-sonnet': { provider: 'claude', type: 'claude', status: 'warn', reason: 'version 1.9.0 is older than 2.0.0, the oldest one checked', caps: { read: true, search: true, writeBlocked: true, how: '' } }, // i18n-ignore: demo data
+      },
+    };
+  }
+  return invoke('so_doctor', { force, live });
 }
