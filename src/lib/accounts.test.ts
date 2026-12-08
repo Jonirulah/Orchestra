@@ -165,16 +165,21 @@ test('MCP pane kinds: Codex accounts are codex, opencode panes are shell, Claude
 
 // ---------- the store doesn't mix providers ----------
 
-test('the store only feeds Claude accounts to quota, usage query, agent scan, policy and the switcher', () => {
+test('the store only feeds Claude accounts to quota, usage query, policy and the switcher; the agent scan gets the accounts whose agent says its conversation', () => {
   const src = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
   const code = src.split('\n').filter((l) => !l.trim().startsWith('//') && !l.trim().startsWith('*') && !l.trim().startsWith('/**'));
-  const mustUseClaude = ['be.quotaRead(', 'be.agentScan(', 'queryTargets(', 'const cands = this.'];
+  const mustUseClaude = ['be.quotaRead(', 'queryTargets(', 'const cands = this.'];
   for (const needle of mustUseClaude) {
     const line = code.find((l) => l.includes(needle));
     assert.ok(line, `store has no line with ${needle}`);
     assert.ok(line.includes('claudeAccounts') || line.includes('queryTargets(this.claudeAccounts'), `${needle} must use claudeAccounts: ${line.trim()}`);
   }
   assert.ok(code.some((l) => l.includes('for (const acc of this.claudeAccounts)')), 'quota alerts');
+  // The scan looks in the folders of the kinds whose descriptor says how their conversation is learned (`launch.sessions`):
+  // Claude (sessions/<pid>.json) and Antigravity (its log). A Codex or opencode folder is never handed to it.
+  const scan = code.find((l) => l.includes('be.agentScan('));
+  assert.ok(scan?.includes("this.accounts.filter((a) => kindOf(providerOf(a)).launch.sessions !== 'none').map((a) => a.dir)"), `agent scan: ${scan?.trim()}`);
+  assert.deepEqual(AGENT_KINDS.filter((k) => k.launch.sessions !== 'none').map((k) => k.id), ['claude', 'antigravity']);
   const sw = code.findIndex((l) => l.includes('async switchAccount('));
   assert.ok(code.slice(sw, sw + 6).some((l) => l.includes("providerOf(acc) !== 'claude'")), 'switchAccount refuses non-Claude targets');
   const rm = code.findIndex((l) => l.includes('removeAccount(id: string)'));

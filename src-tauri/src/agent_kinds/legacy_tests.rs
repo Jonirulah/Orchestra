@@ -160,6 +160,7 @@ fn prepare(home: &Path) -> Value {
     Value::Object(out)
 }
 
+#[allow(clippy::type_complexity)] // the shape `providers::status_command` returns
 fn status(home: &Path) -> Value {
     let mut out = serde_json::Map::new();
     for p in LEGACY {

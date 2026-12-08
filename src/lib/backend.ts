@@ -815,6 +815,14 @@ export async function claudeSessionExists(dir: string, id: string): Promise<bool
   if (!inTauri) return true; // demo mode: no disk to look at
   return invoke<boolean>('claude_session_exists', { dir, id });
 }
+/** kinds: is the conversation still on disk for the agent of that account? Asked before relaunching a pane resuming it.
+ *  `source` is `launch.sessions` of the agent's descriptor (how Orchestra learns its conversation). Unknown source: no. */
+export async function sessionExists(source: string, dir: string, id: string): Promise<boolean> {
+  if (source === 'claude') return claudeSessionExists(dir, id);
+  if (source !== 'agy-log') return false;
+  if (!inTauri) return true; // demo mode: no disk to look at
+  return invoke<boolean>('agy_conversation_exists', { dir, id });
+}
 export async function agentScan(ids: string[], dirs: string[]): Promise<AgentInfo[]> {
   if (inTauri) return invoke('agent_scan', { ids, dirs });
   // Demo mode: sample data for the first two panes. `?agents=N` = the first N; `?waiting=0,2` = which ones are waiting.

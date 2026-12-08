@@ -669,7 +669,11 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf], so_bas
             ..Default::default()
         });
     }
-    detect_plain(&tree, pane_id)
+    // kinds: an agent whose descriptor says its conversation is learned from its own log (`launch.sessions`) also says
+    // which conversation, model and context it has (crate::agy_pane); the others are only "running".
+    let mut info = detect_plain(&tree, pane_id)?;
+    crate::agy_pane::fill(&mut info, &tree, sys, dirs);
+    Some(info)
 }
 
 /// Agents with no session to watch (Codex, opencode): we only detect that they run, by process name.

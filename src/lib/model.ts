@@ -728,15 +728,17 @@ const AGY_LOGIN_MARK = '$__orchAgyLogin = 1; ';
  * PowerShell command that launches `agy` (detected absolute path, or `agy` from PATH) with the account environment only during
  * agy: the pane's USERPROFILE is saved, the account's is set, and on exit (also with Ctrl+C) it is restored.
  */
-export function agyCommand(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>, opts: { exe?: string; login?: boolean } = {}): string {
+export function agyCommand(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>, opts: { exe?: string; login?: boolean; resumeId?: string } = {}): string {
   // No detected path (e.g. when restoring before detection): `agy` from PATH or the per-user install.
   const run = opts.exe ? `& ${psq(opts.exe)}`
     : `& $(if (Get-Command agy -ErrorAction Ignore) { 'agy' } else { "$env:LOCALAPPDATA\\agy\\bin\\agy.exe" })`;
+  // kinds: resuming a conversation = the resume arguments of the descriptor right after the program (`--conversation <id>`).
+  const resume = !opts.login && isSessionId(opts.resumeId) ? resumeSuffix(kindOf(providerOf(acc)), opts.resumeId) : '';
   const env = agyEnv(acc);
   const body = env.USERPROFILE
     ? `$__orchUp = $env:USERPROFILE; $env:USERPROFILE = ${psq(env.USERPROFILE)}; $env:${AGY_FILE_TOKEN_ENV} = '1'; ` +
-      `try { ${run} } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:${AGY_FILE_TOKEN_ENV} -ErrorAction Ignore }`
-    : run;
+      `try { ${run}${resume} } finally { $env:USERPROFILE = $__orchUp; Remove-Item Env:${AGY_FILE_TOKEN_ENV} -ErrorAction Ignore }`
+    : run + resume;
   return (opts.login ? AGY_LOGIN_MARK : '') + body;
 }
 
@@ -746,12 +748,14 @@ export function agyCommand(acc: Pick<Account, 'dir' | 'isDefault' | 'provider'>,
  * opencode v2 shares a background service between processes: with another data folder it does NOT isolate, which is why custom
  * accounts launch `--standalone` (private server). "Default" uses the usual service.
  */
-export function providerSpec(acc: Account, opts: { cwd?: string; login?: boolean; agyExe?: string } = {}): PaneSpec {
+export function providerSpec(acc: Account, opts: { cwd?: string; login?: boolean; agyExe?: string; resumeId?: string } = {}): PaneSpec {
   const k = kindOf(providerOf(acc));
   if (k.launch.adapter === 'claude') return claudeSpec(acc, { cwd: opts.cwd });
   if (k.launch.adapter === 'agy') {
     // Antigravity: plain `agy` is the agent and, without a session, opens the sign-in in the browser.
-    return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', agyCommand(acc, { exe: opts.agyExe, login: opts.login })], cwd: opts.cwd, env: providerEnv(acc) };
+    // kinds: `resumeId` = the conversation to reopen (only for a kind whose conversation Orchestra learns: `launch.sessions`).
+    const resumeId = k.launch.sessions === 'none' ? undefined : opts.resumeId;
+    return { program: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', agyCommand(acc, { exe: opts.agyExe, login: opts.login, resumeId })], cwd: opts.cwd, env: providerEnv(acc) };
   }
   // `& codex [login]`, `& opencode [auth login] [--standalone]`: command, sign-in and isolation arguments of the descriptor.
   // A kind without a sign-in subcommand signs in inside the agent: "Sign in" opens the agent itself.

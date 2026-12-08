@@ -700,10 +700,11 @@
       },
       "mcpLoginOwn": null,
       "mcpLoginNoAccount": null,
-      "resumeCandidate": null,
+      "resumeCandidate": "0a1b2c3d-1111-2222-3333-444455556666",
       "resumeCandidateSettingOff": null,
       "restorePlan": {
-        "mode": "fresh"
+        "mode": "resume",
+        "id": "0a1b2c3d-1111-2222-3333-444455556666"
       },
       "withResume": {
         "program": "powershell.exe",

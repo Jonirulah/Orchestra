@@ -41,7 +41,7 @@ export default {
   'settings.agents.sound.pop': 'Burbuja',
   'settings.agents.sound.ping': 'Sonar',
   'settings.agents.restoreLabel': 'Retomar las conversaciones de Claude al reabrir',
-  'settings.agents.restoreHint': 'Al reabrir Orchestra, cada panel de Claude retoma su conversación. Solo si su transcripción sigue existiendo y no la cerraste tú (/exit); si no, empieza un Claude nuevo.',
+  'settings.agents.restoreHint': 'Al reabrir Orchestra, cada panel de Claude retoma su conversación. Solo si su transcripción sigue existiendo y no la cerraste tú (/exit); si no, empieza un Claude nuevo. Los paneles de Antigravity hacen lo mismo con la conversación que tenía abierta su agy (experimental: se lee del registro que escribe agy, sin verificar en vivo).',
   'settings.agents.captureLabel': 'Capturar los límites de uso',
   'settings.agents.captureHint': 'Añade un pequeño envoltorio de la línea de estado a Claude cuando se inicia desde Orchestra; tu propia línea de estado sigue funcionando. Se aplica a los terminales que inicies después de cambiarlo.',
   'settings.agents.quotaLabel': 'Avisar cuando una cuenta se acerque a su límite de 5 h',

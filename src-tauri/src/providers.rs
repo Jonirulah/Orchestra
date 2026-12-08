@@ -128,6 +128,7 @@ pub(crate) fn own_account_dirs(kind: &AgentKind, home: &Path) -> Vec<String> {
 }
 
 /// `~/.antigravity-<name>` folders with `.gemini/antigravity-cli` inside (existence only; no token is read).
+#[cfg(test)] // kinds: the detection goes through `detect_kind`; kept for the snapshot of what it listed before
 pub(crate) fn agy_account_dirs(home: &Path) -> Vec<String> {
     agent_kinds::get("antigravity").map(|k| own_account_dirs(k, home)).unwrap_or_default()
 }

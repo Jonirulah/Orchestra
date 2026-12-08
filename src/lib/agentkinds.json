@@ -138,7 +138,7 @@
         "isolatedArgs": [],
         "loginArgs": null,
         "resumeArgs": ["--conversation", "{id}"],
-        "sessions": "none"
+        "sessions": "agy-log"
       },
       "account": {
         "manager": "provider",

@@ -401,7 +401,7 @@ pub fn get(id: &str) -> Option<&'static AgentKind> {
 /// Descriptor by id or alias, ignoring case (what people type in a search; the short names hook adapters use: `agy`).
 pub fn find(name: &str) -> Option<&'static AgentKind> {
     let n = name.trim().to_ascii_lowercase();
-    all().iter().find(|k| k.id == n || k.aliases.iter().any(|a| *a == n))
+    all().iter().find(|k| k.id == n || k.aliases.contains(&n))
 }
 
 impl AgentKind {
