@@ -326,7 +326,9 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   tuyos.
 - Fuentes (con comprobación de «instalada en este PC»), cursor, historial, color de acento, notificaciones, intervalos de escaneo.
 - **Copia de seguridad / restauración**: *Exportar todo* a un único archivo JSON (ajustes, hosts SSH, cuentas, temas, espacios de
-  trabajo; sin contraseñas ni sesiones) e *Importar todo* (combinar o reemplazar, sección por sección).
+  trabajo; sin contraseñas ni sesiones) e *Importar todo* (combinar o reemplazar, sección por sección). **Copia cifrada** opcional
+  que además lleva tus contraseñas SSH y frases de paso de claves guardadas (Argon2id + XChaCha20-Poly1305, con tu passphrase;
+  nunca los inicios de sesión de los agentes).
 - Interfaz en **inglés y español** (sigue a Windows por defecto).
 
 ## Capturas
@@ -434,8 +436,9 @@ pruebes) hablan con sus propios servicios.
   Claude; solo lo hace la consulta de uso opcional (dos campos de `.credentials.json`, que nunca se guardan ni se registran).
 - El **servidor MCP** escucha solo en `127.0.0.1`, protegido por un token secreto, y solo expone los hosts y terminales que permitas. Las herramientas que pueden cambiar algo (`run_command`, `upload_file`, `download_file`, `job_start`, `job_stop`) siguen la misma regla: los hosts `read` las rechazan, los `ask` necesitan tu aprobación cada vez y los `full` las ejecutan directamente (mira [docs/SECURITY.md](docs/SECURITY.md)). En este PC esas herramientas de archivos nunca tocan AppData,
   los datos de Orchestra, `.ssh` ni las carpetas de cuenta de ningún agente (`.claude*`, `.codex*`, `.antigravity*`, `.opencode*` y las demás).
-- Las copias de seguridad y los hosts exportados **no contienen secretos**; una copia importada se trata como dato no fiable y se
-  valida.
+- Las copias de seguridad y los hosts exportados **no contienen secretos**, salvo la **copia cifrada** opcional, que lleva las
+  contraseñas y frases de paso SSH guardadas cifradas con tu passphrase (nunca los inicios de sesión de los agentes); una copia
+  importada se trata como dato no fiable y se valida.
 
 Modelo completo, función por función (en inglés): [docs/SECURITY.md](docs/SECURITY.md). Para informar de una vulnerabilidad, mira
 [SECURITY.md](SECURITY.md).

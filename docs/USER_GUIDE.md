@@ -935,12 +935,35 @@ Settings → Data → **Full backup**.
   workspaces** (layout and panes).
 - **Not included**: saved passwords and key passphrases (they stay in Windows Credential Manager), your Claude / Codex / opencode
   logins and tokens, the usage-query switch, and the live state of open panes. On the new computer you enter the passwords again and
-  sign in to each agent again.
+  sign in to each agent again, or use the encrypted backup below.
 - **Import everything → Choose file…** (or paste the JSON and **Read pasted backup**). The file is checked first and a summary lists
   what it contains with a checkbox per section. Choose **Merge** (add what is missing; duplicates are skipped) or **Replace** (the
   ticked sections become the file's; running terminals in replaced workspaces are closed; needs a second click).
 - Only import backups you made yourself: workspace panes **launch the commands stored in the file**. Orchestra warns while
   *Workspaces* is ticked.
+
+### Encrypted backup (with saved secrets)
+
+Opt-in, next to the plain export: **Encrypted backup, with saved secrets**.
+
+- **What it adds**: the same content as *Export everything* plus your saved **SSH host passwords and passphrases**, the
+  **passphrases of keys in `~/.ssh`** saved by the key manager, and the **Second Opinion OpenRouter key**. Your Claude / Codex /
+  opencode / Antigravity sign-ins and tokens are **never** included: sign in again on the new computer.
+- **Export**: type a passphrase twice (at least 12 characters with 6 different ones; avoid runs like `abcd`, the word "orchestra" and
+  your host names) or press **Generate** for a random one, then **Save encrypted…** and pick where. The file is
+  `orchestra-backup-YYYY-MM-DD.orchbak`. Orchestra never stores the passphrase: write it down somewhere safe, because without it the
+  file cannot be opened and nobody can recover it.
+- **Import**: **Choose file…** (or paste the file's text) in *Import everything*. Orchestra sees it is encrypted and asks for the
+  passphrase; a wrong passphrase or a modified file says so and imports nothing. Then the usual summary and checkboxes appear, plus
+  **Saved secrets** with how many of each kind the file has.
+  - Host passwords and passphrases are restored only for the SSH hosts you import (tick **SSH hosts** too), and only when the host
+    has the same address, user, port and access method.
+  - **Merge** adds secrets that are missing and never overwrites one already saved; **Replace** overwrites the saved secrets that the
+    file also has (Orchestra warns).
+  - A key passphrase is restored only if the same key (same fingerprint) is in `~/.ssh` on this computer; copy your key files first.
+  - The decrypted secrets wait at most 10 minutes for **Import selected**; **Discard** drops them.
+- Treat the file and its passphrase like the passwords themselves: anyone with both can read them. See
+  [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets) for the format and the threat model.
 
 ![Full backup in Settings → Data](screenshots/settings-data-backup.png)
 

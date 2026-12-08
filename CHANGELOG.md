@@ -3,6 +3,21 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- **Encrypted backup, with saved secrets** (Settings → Data → Full backup), opt-in next to the plain export, which does not change.
+  It carries the same sections plus your saved SSH host passwords and passphrases, the passphrases of keys in `~/.ssh` (restored
+  only onto the same key, by fingerprint) and the Second Opinion OpenRouter key; never agent sign-ins or tokens. Argon2id (64 MiB,
+  3 passes) and XChaCha20-Poly1305 with a passphrase asked twice (12+ characters, or *Generate*), written by the backend behind a
+  native save dialog; secret values never reach the page. Import asks for the passphrase, then offers the usual Merge / Replace and
+  per-section picks plus *Saved secrets*; a wrong passphrase or a modified file imports nothing. See docs/SECURITY.md for the rule
+  change (only this backup may carry secrets) and the threat model.
+
+### Fixed
+- **Backup → Replace hosts** kept a host's "has a saved password" flag when the file had a host with the same id and access method
+  but another address, so ssh could send that password to the file's server. The destination must match now, as in Merge.
+
 ## [0.6.0] - 2026-12-08
 
 Second Opinion becomes a conversation (follow-ups, panel debates, threads) that Orchestra can require by itself ("Super
