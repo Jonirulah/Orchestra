@@ -201,7 +201,11 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                                 matches!(fs.get(&path), Some(Node::File(_)))
                             }
                         };
-                        if ok {
+                        if t == FXP_OPEN && path.contains("quota") {
+                            send(&mut queued, FXP_STATUS, status(id, 4, "Disk quota exceeded"));
+                        } else if !ok && t == FXP_OPEN && path.contains("/ro/") {
+                            send(&mut queued, FXP_STATUS, status(id, ST_PERMISSION_DENIED, "Permission denied"));
+                        } else if ok {
                             nh += 1;
                             let hd = format!("h{nh}").into_bytes();
                             handles.insert(hd.clone(), (path, 0));
@@ -265,13 +269,17 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                         let off = rd.u64().unwrap() as usize;
                         let data = rd.bytes().unwrap().to_vec();
                         let path = handles[&hd].0.clone();
-                        if let Some(Node::File(d)) = fs.get_mut(&path) {
+                        if path.contains("full") {
+                            send(&mut queued, FXP_STATUS, status(id, 4, "No space left on device"));
+                        } else if let Some(Node::File(d)) = fs.get_mut(&path) {
                             if d.len() < off + data.len() {
                                 d.resize(off + data.len(), 0);
                             }
                             d[off..off + data.len()].copy_from_slice(&data);
+                            send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
+                        } else {
+                            send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
                         }
-                        send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
                     }
                     FXP_CLOSE => {
                         let hd = rd.bytes().unwrap().to_vec();
@@ -331,6 +339,22 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                                 }
                                 send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
                             }
+                        }
+                    }
+                    FXP_FSTAT | FXP_FSETSTAT => {
+                        let hd = rd.bytes().unwrap().to_vec();
+                        let path = handles[&hd].0.clone();
+                        if t == FXP_FSTAT {
+                            let mut b = idb.clone();
+                            b.extend(attrs(&fs[&path], modes.get(&path), owners.get(&path)));
+                            send(&mut queued, FXP_ATTRS, b);
+                        } else if path.contains("nochmod") {
+                            send(&mut queued, FXP_STATUS, status(id, ST_PERMISSION_DENIED, "Operation not permitted"));
+                        } else {
+                            if let Some(m) = rd.attrs().unwrap().perm {
+                                modes.insert(path, 0o100000 | (m & 0o7777));
+                            }
+                            send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
                         }
                     }
                     FXP_SETSTAT => {
@@ -641,7 +665,8 @@ fn real_server() {
 
 // ---------- text editor (sftp_text.rs) ----------
 
-use super::text::{decode_text, encode_text, parent_dir, sha256_hex, temp_name, valid_text_path, MAX_TEXT};
+use super::text::{decode_text, encode_text, parent_dir, path_tag, sha256_hex, temp_name, valid_text_path, SaveOpts, MAX_TEXT};
+use std::cell::Cell;
 
 fn text_fs() -> HashMap<String, Node> {
     let mut fs = base_fs();
@@ -724,7 +749,9 @@ fn text_save_falls_back_in_place_when_folder_is_read_only_or_owner_differs() {
     let t = c.read_text("/home/u/ro/app.conf").unwrap();
     c.write_text(&t.path, b"new", Some(&t.sha256), false, ".app.conf.orchestra-00000003.tmp").unwrap();
     drop(c);
-    assert_eq!(file_of(&h.join().unwrap(), "/home/u/ro/app.conf"), b"new");
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, "/home/u/ro/app.conf"), b"new");
+    no_temp_left(&fs);
     // The temporary file would belong to someone else (uid 0 here): the file keeps its owner.
     let (mut c, h) = fake_server_with(text_fs(), usize::MAX, 50, Fake { posix_rename: true, new_uid: 0 });
     c.init().unwrap();
@@ -809,7 +836,59 @@ fn text_reads_never_go_past_the_cap() {
 }
 
 #[test]
+fn text_save_errors_other_than_denied_do_not_fall_back_in_place() {
+    // A full disk while writing the temporary file: an error, and the original is left as it was (in place would
+    // truncate it first).
+    let (mut c, h) = fake_server_with(text_fs(), usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    let e = c.write_text(&t.path, b"new", Some(&t.sha256), false, ".conf.ini.full-1.tmp").unwrap_err();
+    assert!(e.contains("No space left"), "{e}");
+    // Over quota when creating it: an error too, not a fallback.
+    let e = c.write_text(&t.path, b"new", Some(&t.sha256), false, ".conf.ini.quota-1.tmp").unwrap_err();
+    assert!(e.contains("quota"), "{e}");
+    assert_eq!(c.read_text("/home/u/conf.ini").unwrap().sha256, t.sha256, "the original is untouched");
+    // The server refuses the mode on the temporary file: in place, which keeps the original's.
+    c.write_text(&t.path, b"in place", Some(&t.sha256), false, ".conf.ini.nochmod-1.tmp").unwrap();
+    drop(c);
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, "/home/u/conf.ini"), b"in place");
+    no_temp_left(&fs);
+}
+
+#[test]
+fn text_save_retry_after_a_cut_in_place_write_overwrites() {
+    // First attempt truncated the file in place and the connection dropped: the retry (same `started`) must not call
+    // the half-written file a change on the server.
+    let (mut c, h) = fake_server(text_fs(), usize::MAX, 50);
+    c.init().unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    c.upload(&mut &b"a="[..], "/home/u/conf.ini", true, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let o = SaveOpts { expect: Some(&t.sha256), force: false, tmp: ".conf.ini.orchestra-0000000a.tmp", mode: None };
+    let e = c.write_text_with(&t.path, b"full text", &o, &Cell::new(false)).unwrap_err();
+    assert!(e.starts_with(E_CHANGED), "without the flag it is a change: {e}");
+    c.write_text_with(&t.path, b"full text", &o, &Cell::new(true)).unwrap();
+    drop(c);
+    assert_eq!(file_of(&h.join().unwrap(), "/home/u/conf.ini"), b"full text");
+}
+
+#[test]
+fn text_save_recreates_a_deleted_file_with_its_mode() {
+    let (mut c, _h) = fake_server_with(text_fs(), usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    c.setstat_perm("/home/u/conf.ini", 0o600).unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    assert_eq!(t.perm, 0o600);
+    c.remove("/home/u/conf.ini").unwrap();
+    let o = SaveOpts { expect: Some(&t.sha256), force: true, tmp: ".conf.ini.orchestra-0000000b.tmp", mode: Some(t.perm) };
+    c.write_text_with(&t.path, b"back", &o, &Cell::new(false)).unwrap();
+    assert_eq!(c.stat("/home/u/conf.ini").unwrap().unwrap().perm.unwrap() & 0o7777, 0o600);
+}
+
+#[test]
 fn text_pure_helpers() {
+    assert_eq!(path_tag("/etc/hosts"), path_tag("/etc/hosts"));
+    assert_ne!(path_tag("/etc/hosts"), path_tag("/etc/hostname"));
     assert_eq!(decode_text(b"\xEF\xBB\xBF").unwrap(), (String::new(), true));
     assert!(decode_text(b"\xEF\xBB\xBFa\xFF").unwrap_err().starts_with(E_NOTUTF8));
     assert_eq!(encode_text("é", true), b"\xEF\xBB\xBF\xC3\xA9");
