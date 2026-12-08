@@ -1297,12 +1297,12 @@ class AppState {
       if (!tag) return;
       pick = TG.chooseForTag($state.snapshot(tag) as AccountTag, cands, now);
       if (!pick) { this.toast(t('store.toast.tagNoAccount', { tag: tag.name })); return; }
-      tag.last = pick.acc.id;
+      this.setTags(TG.markUsed(this.tagsCopy(), tag.id, pick.acc.id)); // the tag's own pointer; the global one stays as it was
     } else {
       pick = pickAccount(this.settings.accountPolicy, cands, this.settings.lastAccountId, now);
       if (!pick) { this.toast(t('store.toast.noAccountLoggedIn')); return; }
+      this.settings.lastAccountId = pick.acc.id;
     }
-    this.settings.lastAccountId = pick.acc.id;
     this.toast(t('store.toast.accountPicked', { name: displayName(pick.acc.name), reason: pick.reason }));
     this.open({ kind: 'claude', accountId: pick.acc.id }, target);
   }
@@ -2050,7 +2050,7 @@ class AppState {
     this.hosts = next.hosts;
     this.accounts = next.accounts;
     this.ignoredDirs = next.ignoredDirs;
-    if (next.accountTags) this.accountTags = TG.pruneTags(TG.normalizeTags(next.accountTags), next.accounts);
+    this.accountTags = TG.pruneTags(TG.normalizeTags(next.accountTags ?? this.tagsCopy()), next.accounts);
     this.workspaces = next.workspaces;
     if (next.savedWorkspaces) this.savedWorkspaces = SW.normalizeSaved(next.savedWorkspaces);
     this.activeId = next.workspaces.some((w) => w.id === next.activeId) ? next.activeId : next.workspaces[0].id;

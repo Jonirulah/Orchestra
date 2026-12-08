@@ -24,7 +24,7 @@ export default {
   'settings.agents.tags.noClaude': 'Tags only hold Claude accounts, and there are none yet.',
   'settings.agents.tags.error.empty': 'Write a name.',
   'settings.agents.tags.error.duplicate': 'There is already a tag with that name.',
-  'settings.agents.tags.error.tooMany': 'Too many tags (30 at most).',
+  'settings.agents.tags.error.tooMany': 'Too many tags ({n} at most).',
   'settings.agents.tags.error.missing': 'That tag no longer exists.',
   'settings.agents.cwdLabel': 'Default working folder',
   'settings.agents.cwdHint': 'Where new agents start. Empty means your user folder.',

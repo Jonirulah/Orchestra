@@ -24,7 +24,7 @@ export default {
   'settings.agents.tags.noClaude': 'Las etiquetas solo admiten cuentas de Claude, y aún no hay ninguna.',
   'settings.agents.tags.error.empty': 'Escribe un nombre.',
   'settings.agents.tags.error.duplicate': 'Ya hay una etiqueta con ese nombre.',
-  'settings.agents.tags.error.tooMany': 'Demasiadas etiquetas (30 como máximo).',
+  'settings.agents.tags.error.tooMany': 'Demasiadas etiquetas ({n} como máximo).',
   'settings.agents.tags.error.missing': 'Esa etiqueta ya no existe.',
   'settings.agents.cwdLabel': 'Carpeta de trabajo predeterminada',
   'settings.agents.cwdHint': 'Dónde empiezan los agentes nuevos. Vacío significa tu carpeta de usuario.',

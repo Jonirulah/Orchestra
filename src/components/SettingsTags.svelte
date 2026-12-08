@@ -1,7 +1,7 @@
 <script lang="ts">
   // Settings → Agents → Account tags: groups of Claude accounts, each with its own queue (order) and policy (acctags.ts).
   import { app } from '../lib/store.svelte.ts';
-  import { TAG_POLICY_IDS, tagPolicyHint, tagPolicyLabel } from '../lib/acctags.ts';
+  import { TAG_LIMITS, TAG_POLICY_IDS, tagPolicyHint, tagPolicyLabel } from '../lib/acctags.ts';
   import type { AccountTag, TagError, TagPolicy } from '../lib/acctags.ts';
   import { displayName } from '../lib/model.ts';
   import type { Account } from '../lib/model.ts';
@@ -17,7 +17,7 @@
   let armed = $state<string | null>(null);
   let armTimer: number | undefined;
 
-  const errText = (code: TagError) => tk(`settings.agents.tags.error.${code}`);
+  const errText = (code: TagError) => tk(`settings.agents.tags.error.${code}`, { n: TAG_LIMITS.tags });
   const accountOf = (id: string): Account | undefined => claude.find((a) => a.id === id);
   const members = (tg: AccountTag): Account[] => tg.accounts.map(accountOf).filter((a): a is Account => !!a);
   const others = (tg: AccountTag): Account[] => claude.filter((a) => !tg.accounts.includes(a.id));
@@ -49,23 +49,24 @@
     <small>{t('settings.agents.tags.hint')}</small>
   </div>
   <form class="newtag" onsubmit={create}>
-    <input bind:value={newName} placeholder={t('settings.agents.tags.newPlaceholder')} aria-label={t('settings.agents.tags.newPlaceholder')} spellcheck="false" maxlength="40" />
+    <input bind:value={newName} placeholder={t('settings.agents.tags.newPlaceholder')} aria-label={t('settings.agents.tags.newPlaceholder')} spellcheck="false" maxlength={TAG_LIMITS.name} />
     <button class="btn" type="submit" disabled={!newName.trim()}><Icon name="plus" size={13} /> {t('settings.agents.tags.add')}</button>
   </form>
-  {#if error && error.tag === null}<p class="hint err">{errText(error.code)}</p>{/if}
+  {#if error && error.tag === null}<p class="hint err" role="alert">{errText(error.code)}</p>{/if}
 
   {#each app.accountTags as tg (tg.id)}
     {@const list = members(tg)}
+    {@const addable = others(tg)}
     <div class="s-acct">
       <div class="top">
-        <input class="name" value={tg.name} aria-label={t('settings.agents.tags.nameAria')} spellcheck="false" maxlength="40"
+        <input class="name" value={tg.name} aria-label={t('settings.agents.tags.nameAria')} spellcheck="false" maxlength={TAG_LIMITS.name}
           onchange={(e) => rename(tg, e)} onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
         <span class="count">{list.length === 1 ? t('settings.agents.tags.countOne') : t('settings.agents.tags.countMany', { n: list.length })}</span>
         <button class="btn ghost danger small" class:armed={armed === tg.id} onclick={() => remove(tg.id)}>
           {armed === tg.id ? t('settings.agents.tags.removeConfirm') : t('settings.agents.tags.remove')}
         </button>
       </div>
-      {#if error && error.tag === tg.id}<p class="hint err">{errText(error.code)}</p>{/if}
+      {#if error && error.tag === tg.id}<p class="hint err" role="alert">{errText(error.code)}</p>{/if}
       <Seg options={policyOptions} value={tg.policy} onchange={(p: TagPolicy) => app.setTagPolicy(tg.id, p)} />
       <p class="hint">{tagPolicyHint(tg.policy)}</p>
 
@@ -76,11 +77,11 @@
               <span class="pos">{i + 1}</span>
               <span class="cdot" style:background={a.color}></span>
               <span class="nm">{displayName(a.name)}</span>
-              <button class="ib" disabled={i === 0} title={t('settings.agents.tags.upTitle')} aria-label={t('settings.agents.tags.upAria', { name: a.name })}
+              <button class="ib" disabled={i === 0} title={t('settings.agents.tags.upTitle')} aria-label={t('settings.agents.tags.upAria', { name: displayName(a.name) })}
                 onclick={() => app.shiftTagMember(tg.id, a.id, -1)}><Icon name="up" size={12} /></button>
-              <button class="ib" disabled={i === list.length - 1} title={t('settings.agents.tags.downTitle')} aria-label={t('settings.agents.tags.downAria', { name: a.name })}
+              <button class="ib" disabled={i === list.length - 1} title={t('settings.agents.tags.downTitle')} aria-label={t('settings.agents.tags.downAria', { name: displayName(a.name) })}
                 onclick={() => app.shiftTagMember(tg.id, a.id, 1)}><Icon name="down" size={12} /></button>
-              <button class="ib" title={t('settings.agents.tags.removeMemberTitle')} aria-label={t('settings.agents.tags.removeMemberAria', { name: a.name })}
+              <button class="ib" title={t('settings.agents.tags.removeMemberTitle')} aria-label={t('settings.agents.tags.removeMemberAria', { name: displayName(a.name) })}
                 onclick={() => app.setTagMember(tg.id, a.id, false)}><Icon name="x" size={12} /></button>
             </li>
           {/each}
@@ -89,11 +90,11 @@
         <p class="hint">{t('settings.agents.tags.emptyQueue')}</p>
       {/if}
 
-      {#if others(tg).length}
+      {#if addable.length}
         <div class="addrow">
           <span class="hint">{t('settings.agents.tags.addMember')}</span>
-          {#each others(tg) as a (a.id)}
-            <button class="chip" onclick={() => app.setTagMember(tg.id, a.id, true)} title={t('settings.agents.tags.addMemberTitle', { name: a.name })}>
+          {#each addable as a (a.id)}
+            <button class="chip" onclick={() => app.setTagMember(tg.id, a.id, true)} title={t('settings.agents.tags.addMemberTitle', { name: displayName(a.name) })}>
               <span class="cdot" style:background={a.color}></span>{displayName(a.name)}
             </button>
           {/each}

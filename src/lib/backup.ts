@@ -17,7 +17,7 @@ import { sanitizeCustomThemes, withUniqueIds } from './themeimport.ts';
 import { t } from './i18n.ts';
 import { mergeSaved, normalizeSaved, SAVED_LIMITS } from './savedws.ts';
 import type { SavedWorkspace } from './savedws.ts';
-import { normalizeTags, pruneTags, TAG_LIMITS } from './acctags.ts';
+import { normalizeTags, pruneTags, tagNameKey, TAG_LIMITS } from './acctags.ts';
 import type { AccountTag } from './acctags.ts';
 
 export const BACKUP_APP = 'orchestra-backup';
@@ -521,7 +521,7 @@ function mergeTags(cur: AccountTag[], incoming: AccountTag[], accMap: Map<string
   let added = 0, merged = 0;
   for (const tg of incoming) {
     const members = [...new Set(tg.accounts.map((id) => accMap.get(id)).filter((id): id is string => !!id))];
-    const same = tags.find((x) => x.name.toLocaleLowerCase() === tg.name.toLocaleLowerCase());
+    const same = tags.find((x) => tagNameKey(x.name) === tagNameKey(tg.name));
     if (same) {
       const before = same.accounts.length;
       same.accounts = [...same.accounts, ...members.filter((id) => !same.accounts.includes(id))].slice(0, TAG_LIMITS.members);

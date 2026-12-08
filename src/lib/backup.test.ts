@@ -606,7 +606,7 @@ test('statusbar: a tab\'s own list travels in the backup (export and import) and
 
 const tagged = (): BackupState => ({
   ...stateA(),
-  accounts: [...stateA().accounts, { id: 'acc-cx', name: 'Codex', dir: 'C:\Users\me\.codex', isDefault: true, color: '#10a37f', provider: 'codex' }],
+  accounts: [...stateA().accounts, { id: 'acc-cx', name: 'Codex', dir: 'C:\\Users\\me\\.codex', isDefault: true, color: '#10a37f', provider: 'codex' }],
   accountTags: [
     { id: 'tag-w', name: 'Work', accounts: ['acc-2', 'acc-1', 'acc-cx', 'acc-gone'], policy: 'in-order', last: 'acc-2' },
     { id: 'tag-h', name: 'Home', accounts: ['acc-1'], policy: 'round-robin' },
@@ -653,21 +653,24 @@ test('merge tags: members follow the account map, a same-name tag gets the new m
   // The file's accounts have other ids for the same folders, plus a new one; its tag names one id that is NOT in the file.
   const file = tagged();
   file.accounts = [
-    { id: 'f-main', name: 'Main', dir: 'C:\Users\me\.claude', isDefault: true, color: '#f5b942', provider: 'claude' },
-    { id: 'f-new', name: 'New', dir: 'C:\Users\me\.claude-new', isDefault: false, color: '#ffffff', provider: 'claude' },
+    { id: 'f-main', name: 'Main', dir: 'C:\\Users\\me\\.claude', isDefault: true, color: '#f5b942', provider: 'claude' },
+    { id: 'f-new', name: 'New', dir: 'C:\\Users\\me\\.claude-new', isDefault: false, color: '#ffffff', provider: 'claude' },
+    // Same folder as the local acc-2 (not a default account): it is matched by folder only.
+    { id: 'f-work', name: 'Work', dir: 'C:\\Users\\me\\.claude-work', isDefault: false, color: '#6cb2ff', provider: 'claude' },
   ];
   file.accountTags = [
-    { id: 'tag-w', name: 'WORK', accounts: ['f-new', 'f-main'], policy: 'round-robin' },
+    { id: 'tag-w', name: 'WORK', accounts: ['f-new', 'f-work', 'f-main'], policy: 'round-robin' },
     { id: 'tag-h', name: 'Travel', accounts: ['f-new'], policy: 'reset-soonest' },
   ];
   const sec = sectionsOf(file);
   // Plant: a file tag naming a LOCAL id that the file doesn't have must not slip in through the merge.
-  sec.accountTags![1].accounts.push('acc-2');
-  const cur: BackupState = { ...stateA(), accountTags: [{ id: 'tag-w', name: 'Work', accounts: ['acc-2'], policy: 'in-order' }] };
+  sec.accountTags![1].accounts.push('acc-1');
+  const cur: BackupState = { ...stateA(), accountTags: [{ id: 'tag-w', name: 'Work', accounts: [], policy: 'in-order' }] };
   const { state, report } = mergeBackup(cur, sec, only('accounts'));
   const newId = state.accounts.find((a) => a.name === 'New')!.id;
-  assert.deepEqual(state.accountTags![0], { id: 'tag-w', name: 'Work', accounts: ['acc-2', newId, 'acc-1'], policy: 'in-order' });
-  assert.deepEqual(state.accountTags![1].accounts, [newId], 'acc-2 is not in the file: dropped');
+  assert.equal(state.accounts.length, 3, 'f-main and f-work are the local accounts: only f-new is added');
+  assert.deepEqual(state.accountTags![0], { id: 'tag-w', name: 'Work', accounts: [newId, 'acc-2', 'acc-1'], policy: 'in-order' });
+  assert.deepEqual(state.accountTags![1].accounts, [newId], 'acc-1 is not an id of the file: dropped');
   assert.equal(state.accountTags![1].policy, 'reset-soonest');
   assert.equal(state.accountTags![1].id, 'tag-h');
   assert.equal(report.tagsAdded, 1);
@@ -692,4 +695,6 @@ test('replace accounts brings the file\'s tags', () => {
   const tags = replaceFromBackup(cur, sec, only('accounts')).state.accountTags!;
   assert.deepEqual(tags.map((x) => x.name), ['Work', 'Home']);
   assert.deepEqual(replaceFromBackup(cur, sec, only('hosts')).state.accountTags, cur.accountTags, 'other sections leave tags alone');
+  // A file with an EMPTY tag list (not a missing one) replaces the current tags with none.
+  assert.deepEqual(replaceFromBackup(cur, { ...sec, accountTags: [] }, only('accounts')).state.accountTags, []);
 });
