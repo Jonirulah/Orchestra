@@ -3,11 +3,12 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-08
 
 Second Opinion becomes a conversation (follow-ups, panel debates, threads) that Orchestra can require by itself ("Super
 Intelligence" in the README). Around it: subagent receipts and guard rules, machine load and VRAM for agents and in the status
-bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
+bar, files and long jobs on SSH hosts for agents, and a search of past sessions. Codex and Antigravity terminals get the mode
+and the rules through their own hooks (experimental, not verified live).
 
 ### Added
 - **Super Intelligence mode: checked against the work tree.** In a git repository, "a consult after the last change" is checked

@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="Licencia: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="Plataforma: Windows" src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4.svg">
-  <img alt="Versión 0.5.2" src="https://img.shields.io/badge/version-0.5.2-orange.svg">
+  <img alt="Versión 0.6.0" src="https://img.shields.io/badge/version-0.6.0-orange.svg">
 </p>
 
 Orchestra coloca tus terminales en una cuadrícula ajustable a la derecha y, a la izquierda, una barra lateral con tus cuentas de
@@ -347,8 +347,8 @@ Descarga los archivos desde la página de [Releases](../../releases). Hay dos op
 
 | Archivo | Qué es |
 |---|---|
-| `Orchestra_0.5.2_x64-setup.exe` | Instalador NSIS, **por usuario** (sin permisos de administrador), en inglés / español. |
-| `Orchestra_0.5.2_x64-portable.exe` | Ejecutable portátil (unos 15 MB). Ponlo donde quieras y ejecútalo. |
+| `Orchestra_0.6.0_x64-setup.exe` | Instalador NSIS, **por usuario** (sin permisos de administrador), en inglés / español. |
+| `Orchestra_0.6.0_x64-portable.exe` | Ejecutable portátil (unos 15 MB). Ponlo donde quieras y ejecútalo. |
 
 Notas:
 
@@ -489,7 +489,7 @@ docs/                 Arquitectura, seguridad, i18n, guía de usuario, contribuc
 
 ## Estado y limitaciones conocidas
 
-Orchestra 0.5.2 (la 0.1.0 fue la primera versión pública) es un proyecto de una sola persona, que su autor usa a diario en Windows 11 con sesiones reales de Claude Code y
+Orchestra 0.6.0 (la 0.1.0 fue la primera versión pública) es un proyecto de una sola persona, que su autor usa a diario en Windows 11 con sesiones reales de Claude Code y
 servidores SSH reales. Se instala y se actualiza con su propio instalador y actualizador, y la CI (comprobación de tipos, tests y
 pruebas de Rust) se ejecuta en cada subida. Qué cambió en cada versión, y cómo se probó, está en el [changelog](CHANGELOG.md).
 
