@@ -10,6 +10,19 @@ Intelligence" in the README). Around it: subagent receipts and guard rules, mach
 bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 
 ### Added
+- **Super Intelligence mode: Orchestra's own files are off limits.** While a terminal has the mode's hooks, a file or shell call
+  that writes into `si`, `bin` or `guard` of Orchestra's data folder is refused (code `SI-P1`, the detail in `si/hook.log`), in
+  subagents and with the terminal's level off too, so an agent cannot switch the mode off by rewriting its settings. Reading,
+  listing, searching or copying from those folders is never refused. A barrier against the obvious write, not a sandbox: a `cd`
+  in one call and a relative write in the next, paths built from variables, encoded commands, scripts, 8.3 names and junctions
+  get through. The hook now also sees Write, Edit, MultiEdit, NotebookEdit, Bash and PowerShell calls; it answers those from the
+  call alone (no transcript read, no log line unless it refuses).
+- **Super Intelligence mode: an empty blind is not cold.** At *max*, a blind advisor that Second Opinion says got no file
+  (`delta=0`) does not count as the cold look when the turn changed code; the agent is told it probably committed before
+  consulting and to pass `base_ref` or attach the files. `avail=` decides whether one model family is all there is. Without
+  those counters (an older Second Opinion) nothing changes. An *unvalidated* mark is lifted only by consults that meet the
+  level, not by any later consult; `statusline-setup` agents count as work; `state.rs`, `_state.ts` or `estado.py` are code
+  (`state.*`, `_state*`, `estado.*`, `_estado*` are notes only with a notes or data extension, or none).
 
 - **Second Opinion follow-ups**: every consult returns a thread id; `follow_up: "<id>"` answers the advisor in the same
   conversation and sends only the new question, files, images or folder. Antigravity models resume their own conversation on the
@@ -61,14 +74,17 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   Default level, per-account default, trigger and sensitive paths in Settings → Addons → Second Opinion; the level reaches your
   statusline as `ORCHESTRA_SI_LEVEL`. At *max* the advisor asked blind may be one Second Opinion picked by itself: the hook reads
   the `[context_used=…]` tag of the answer, not only the `context` argument.
-- **Super Intelligence mode cannot be met as a formality.** A consult counts only if an advisor answered (an error, or a panel
-  where nobody answered, does not) and only after the last code change of the turn: an edit, a shell command that writes a
+- **Super Intelligence mode checks what a consult really was.** A consult counts only if an advisor answered (an error, or a panel
+  where nobody answered, does not) and only after the last code change of the turn: an edit, a shell command that visibly writes a
   file, or a subagent that comes back having changed code or with `UNVALIDATED risky-edits` in its receipt (which is also a
   risk signal of its own). *Debate* needs answers from two model families, read from the `families=` and `answered=` counters
   next to the `[context_used=…]` tag; with a single family available the level can still be met and the indicator says *one
   family*. For *max*, cold means `blind` only: `fresh`, or leaving the session out, no longer counts. When the hook lets a turn
-  or a launch go on without the consult (it never asks twice), the indicator says **unvalidated** until the next consult
-  answers, and `si/hook.log` records it with what was missing. Which agents the mode is offered for comes from a capability
+  or a launch go on without the consult (it holds once per turn, never twice), the indicator says **unvalidated** until a turn
+  whose consults meet the level answers, and `si/hook.log` records it with what was missing. What the hook checks is the
+  consults' answers (who answered, which families, blind or not, after the last change); the cross round and what a
+  follow-up says are asked of the agent, not checked. Changes it cannot see (a script, a program, an MCP tool) are not risk
+  signals. Which agents the mode is offered for comes from a capability
   lookup, and hooks built from an agent's documentation alone are labelled *experimental (not verified live)*.
 - **Subagent receipts.** When a subagent returns, Orchestra computes a receipt from its transcript with plain code (no model, no
   tokens) and hands it to the parent agent in at most 8 lines: last test/build commands and exit codes, `dirty-after-test` (code
