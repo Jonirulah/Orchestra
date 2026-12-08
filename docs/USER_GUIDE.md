@@ -395,7 +395,7 @@ grew too much since the last consult, or the conversation could not be resumed. 
   New untracked files are held to more: at most 30 files and 60 KB of their text (60 files and 200 KB at `xhigh` / `max`),
   the most recently modified first; the rest are named with their size. Their contents are never sent when the name looks
   like keys or local settings (`.env*`, `.netrc`, `.pgpass`, `.git-credentials`, `.htpasswd`, `.npmrc`, `.pypirc`,
-  `kubeconfig`, `*.pem` / `.key` / `.p12` / `.jks` / `.kdbx`…, `id_*`, `*.local.json|yaml|toml|ini`, `*.tfvars`, `*.tfstate`,
+  `kubeconfig`, `*.pem` / `.key` / `.p12` / `.jks` / `.kdbx`…, SSH key names (`id_rsa*`, `id_<x>` without an extension), `*.local.json|yaml|toml|ini`, `*.tfvars`, `*.tfstate`,
   and any name with *token*, *password*, *api_key*, *private_key*… that is not source code or docs): they are named only.
   Anything named only, cut, over the cap or unreadable sets `truncated=1`; binaries are named, not counted as cut.
 

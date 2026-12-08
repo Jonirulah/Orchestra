@@ -157,7 +157,7 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   is sent when they are written in lower case, camelCase or inside JSON, or are PEM blocks.
 - Second Opinion `blind`: new untracked files are capped (30 files / 60 KB, 60 / 200 KB at `xhigh` / `max`; newest first, the
   rest named with their size) and never sent when the name looks like keys or local settings (`.netrc`, `.pgpass`,
-  `.git-credentials`, `.npmrc`, `kubeconfig`, `*.local.json`, `*.tfvars`, `id_*`, names with *token* / *password* /
+  `.git-credentials`, `.npmrc`, `kubeconfig`, `*.local.json`, `*.tfvars`, SSH key names (`id_rsa*`, `id_<x>`), names with *token* / *password* /
   *api_key* that are not source…); what is held back is named and sets `truncated=1`. `.netrc` passwords are removed too.
 - Second Opinion: an identity filter writes the home folder as `~` (every spelling, also inside JSON), Claude Code's encoded
   form of it as `[home]` and agent account folders (`.claude-<name>`, `.codex-<name>`…) as `.claude-[account-1]`… in the
