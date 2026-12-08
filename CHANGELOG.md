@@ -33,6 +33,14 @@ Second Opinion becomes a conversation: follow-ups, panel debates and threads ("S
 - **Roles** for advisors: `role` / `roles` with `red_team` (find the smallest counter-example) or `oracle` (invariants and edge
   cases before looking at the code).
 - GPT 6.2 Sol and GPT 6 Luna (OpenRouter) in the default model list, with their prices.
+- **Super Intelligence mode** (per terminal, Claude Code only, off by default): the **SI** button of a terminal sets a level
+  (*consult*, *debate*, *max*) and Orchestra starts that terminal's Claude with hooks, through its own `--settings` file, that
+  check the turn: when it shows risk (sensitive paths, a large change, the same test failing twice, launching agents, long work;
+  or every turn that changes something, if you prefer) and ends without the Second Opinion consult its level asks for, the agent
+  is sent back once; launching agents without a consulted plan is refused once. A second line under the terminal's status and
+  in the agent tree shows the level, why it fired, the consults of the turn and the session, the state and a low Google quota.
+  Default level, per-account default, trigger and sensitive paths in Settings → Addons → Second Opinion; the level reaches your
+  statusline as `ORCHESTRA_SI_LEVEL`. The hook is Orchestra's own executable: offline, it allows on any error.
 
 ### Changed
 

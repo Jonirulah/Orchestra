@@ -256,11 +256,11 @@ fn requirement_per_level() {
     let answer = ConsultCall { follow_up: true, ..Default::default() };
     assert!(satisfied(Level::Off, &[]));
     assert!(!satisfied(Level::Consult, &[]));
-    assert!(satisfied(Level::Consult, &[ask.clone()]));
-    assert!(!satisfied(Level::Debate, &[ask.clone()]));
-    assert!(satisfied(Level::Debate, &[panel.clone()]));
+    assert!(satisfied(Level::Consult, std::slice::from_ref(&ask)));
+    assert!(!satisfied(Level::Debate, std::slice::from_ref(&ask)));
+    assert!(satisfied(Level::Debate, std::slice::from_ref(&panel)));
     assert!(satisfied(Level::Debate, &[ask.clone(), cross.clone()]));
-    assert!(!satisfied(Level::Max, &[panel.clone()]));
+    assert!(!satisfied(Level::Max, std::slice::from_ref(&panel)));
     assert!(!satisfied(Level::Max, &[panel.clone(), cold.clone()])); // no answer back yet
     assert!(satisfied(Level::Max, &[panel, cold, answer]));
 }

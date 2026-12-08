@@ -2,7 +2,8 @@
 # BOM-less files as ANSI. Claude Code pipes a JSON to this script on stdin.
 #  1) it saves the usage limits (rate_limits) to ..\quota\<account>.json for Orchestra;
 #  2) it runs the user's ORIGINAL statusline command with the same stdin and relays its
-#     stdout bytes untouched.
+#     stdout bytes untouched. The Super Intelligence level of the terminal is passed to it
+#     in ORCHESTRA_SI_LEVEL; with no original statusline and the mode on, it prints "SI <level>".
 # It never throws: on any error it just behaves like the original statusline.
 # Speed: when the original is "powershell ... -File x.ps1" and reads stdin with
 # [Console]::OpenStandardInput() (as the usual PowerShell statuslines do), it is run in this
@@ -24,6 +25,22 @@ try {
     $txt = $utf8.GetString($bytes).TrimStart([char]0xFEFF)
     if ($txt.Trim()) { $d = $txt | ConvertFrom-Json }
 } catch { $d = $null }
+
+# --- Super Intelligence level of this terminal (..\si\config.json, pane id in ORCHESTRA_PANE) ---
+# Exposed to the user's statusline as ORCHESTRA_SI_LEVEL (consult | debate | max; empty = off).
+$si = ''
+try {
+    $env:ORCHESTRA_SI_LEVEL = ''
+    $pane = [string]$env:ORCHESTRA_PANE
+    if ($pane -match '^[A-Za-z0-9_-]{1,64}$') {
+        $sif = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'si') 'config.json'
+        if (Test-Path -LiteralPath $sif) {
+            $sc = Get-Content -LiteralPath $sif -Raw -Encoding UTF8 | ConvertFrom-Json
+            $lv = [string]$sc.panes.$pane
+            if (@('consult', 'debate', 'max') -contains $lv) { $si = $lv; $env:ORCHESTRA_SI_LEVEL = $lv }
+        }
+    }
+} catch { $si = '' }
 
 # --- the user's own statusline command: project settings first, then the account folder ---
 $cfg = $env:CLAUDE_CONFIG_DIR
@@ -146,6 +163,9 @@ try {
         $p.StandardOutput.BaseStream.CopyTo($out)
         $out.Flush()
         $p.WaitForExit()
+    } elseif ($si -and -not $orig) {
+        # no statusline of the user's: at least say that the mode is on
+        [Console]::Out.Write('SI ' + $si)
     }
 } catch { }
 exit 0

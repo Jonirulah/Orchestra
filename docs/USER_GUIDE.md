@@ -310,6 +310,35 @@ sent to Google (Antigravity), OpenAI (Codex), OpenRouter or your local server, d
 read the project folder the agent passes, read-only. The addon's settings, quota cache and log live in `addons/second-opinion` in
 Orchestra's data folder (**Open data folder**).
 
+### Super Intelligence mode
+
+The mode makes the consult happen when a turn calls for it, instead of leaving it to the agent's memory. It is per terminal and
+works in **Claude Code** terminals only (other agents show it as unavailable).
+
+- **Turn it on**: the **SI** button in the terminal's header → *Consult*, *Debate* or *Max* (*Off* to stop; *Follow the default*
+  to go back to the account's or the global level). **Settings → Addons → Second Opinion → Super Intelligence mode** has the
+  default level for new and existing terminals, a default per account, and the rules below. Second Opinion must be registered in
+  that Claude account.
+- **Restart once**: the checks are Claude Code hooks passed with Orchestra's own `--settings` file when the terminal starts. A
+  terminal that was already running when you first turned the mode on says **restart to apply**; after that, changing the level
+  applies at once. Unticking **Start new Claude terminals with the Super Intelligence hooks** in Settings removes them from new terminals (nothing is ever written
+  to your account's settings).
+- **When a consult is required**: *Only on risk* (default) or *Every turn that changes files*. Risk signals: a touched
+  path matches the **sensitive paths** list (one glob per line, `*` and `**`), the turn changed at least **Large diff from (lines)**
+  or **(files)**, the same test or build command failed twice in a row, the agent launches agents or a workflow, or
+  the turn is long work (25 or more commands and edits).
+- **What happens**: when such a turn ends without the consult its level asks for, the agent is sent back once with the reason and
+  what the level expects; launching agents is refused once until the plan has been consulted. The second time it always passes.
+  With *Max* the consult must include a panel, one advisor asked cold (`context: "blind"`) and a follow-up answering the objections.
+- **The indicator**: the status line of the terminal gets a second line, for example
+  `SI · consult · risk: sensitive path · 0 this turn · 2 in session · consult due`. States: *consult due* (the turn fired and no
+  consult yet), *consult requested* (the hook held the end of the turn once), *consulted*, *objections pending* (the advisor asked for
+  something and no follow-up answered it). Hover it for the detail (which path, how many lines); click it to change the level.
+  The same line is in the agent tree. *Google quota low* appears when the Antigravity accounts of Second Opinion are under 15 %.
+- **Your statusline**: the level is in the environment variable `ORCHESTRA_SI_LEVEL` (`consult`, `debate`, `max`; empty when off).
+- **Cost**: each fired turn spends advisor calls from the same subscriptions Second Opinion uses: one answer at *Consult*, two per
+  panel model at *Debate*, six or more at *Max*. The decisions of the hooks are logged in `si/hook.log` in Orchestra's data folder.
+
 ## Consumption
 
 **Consumption** in the top bar shows where the tokens of Claude Code go, computed from the transcripts on this PC (nothing is sent).

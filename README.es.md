@@ -93,6 +93,35 @@ prueba sirvió 30k de una conversación de 32k y en otra solo su propio prefijo 
 conversación. Una conversación que sigue arrastra además la opinión anterior del asesor; `fresh` y `blind` son
 independientes, y pagan todo el contexto otra vez.
 
+### Modo Super Intelligence: la consulta ocurre sin que la pidas
+
+Second Opinion solo sirve si el agente se acuerda de usarlo. El **modo Super Intelligence** hace que Orchestra lo compruebe, por
+terminal: pulsa **SI** en la cabecera de un terminal de Claude y elige un nivel (o pon uno por defecto para todos los terminales,
+o por cuenta, en **Ajustes → Addons → Second Opinion**).
+
+- **Cuándo salta.** Por defecto solo cuando un turno tiene **riesgo**: ha tocado una ruta sensible (`**/net/**`,
+  `**/anticheat/**`, `**/vault/**`, `**/physics/**`, autenticación, migraciones, scripts de publicación; la lista la editas tú),
+  el cambio es grande (150 líneas o 6 archivos o más, por defecto), la misma prueba o compilación ha fallado dos veces seguidas,
+  o el agente va a lanzar subagentes o lleva un trabajo largo. Una pregunta, un renombrado o una errata nunca se retienen. El
+  otro ajuste, **cada turno que cambia archivos**, cuesta una consulta en cada edición.
+- **Qué hace.** Hooks de Claude Code que Orchestra añade a las sesiones que lanza (con su propio archivo de `--settings`; los
+  ajustes de tu cuenta no se tocan). Si un turno que ha saltado termina sin consulta, se devuelve al agente **una vez** con el
+  motivo; lanzar agentes se rechaza **una vez** hasta que se haya consultado el plan. Nunca entra en bucle: a la segunda deja
+  terminar, y si algo falla el hook deja pasar.
+- **Qué ves.** Una segunda línea bajo el estado del terminal: `SI · debate · riesgo: diff grande · 1 en este turno · 4 en la
+  sesión · consultado`, también en el árbol de agentes, con aviso cuando queda poca cuota de Google para los asesores. Flota
+  sobre el terminal, así que nada cambia de tamaño. Tu propia statusline recibe el nivel en `ORCHESTRA_SI_LEVEL`.
+
+| Nivel | Qué debe hacer el agente cuando salta | Qué cuesta por turno que salta |
+|---|---|---|
+| **consult** | Preguntar a un asesor. Él decide si sigue el hilo de la sesión o pregunta en frío | 1 respuesta de asesor: unos 10-30 s; la entrada es la sesión hasta ese momento (los 10k-100k tokens de la tabla de arriba) |
+| **debate** | Un panel y una ronda cruzada | 2 respuestas por modelo del panel (con dos modelos, 4), 1-2 min; la ronda cruzada reenvía el hilo |
+| **max** | Un panel con ronda cruzada, al menos un asesor preguntado **en frío** (solo el diff y tu petición, sin el relato del agente) y cada objeción respondida con pruebas en un seguimiento | Un debate más una consulta en frío y un turno de seguimiento: 6 respuestas de asesor o más, 2-4 min o más si los asesores leen el proyecto |
+
+Viene **apagado** y solo funciona en terminales de Claude Code: Codex no está cubierto, y los hooks de Antigravity no tienen una
+forma comprobada de retener el final de un turno, así que en esos terminales el modo aparece como no disponible en vez de
+fingirlo. El modo no hace buena una consulta floja; garantiza que la hay cuando el turno la pide, y que puedes verlo.
+
 ## Funciones
 
 **Terminales y diseños**
