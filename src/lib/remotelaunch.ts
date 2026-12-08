@@ -76,9 +76,8 @@ export function tokenAccounts(accounts: readonly Account[], sshOnly: readonly Ss
   return [...accounts.filter((a) => a.hasToken === true && kindOf(providerOf(a)).launch.adapter === 'claude'), ...sshOnly.filter((a) => a.hasToken === true)];
 }
 
-/** The account a remote pane may still launch with: it exists (a local Claude account or an SSH-only one) and holds a token.
- *  Anything else and the pane becomes a plain SSH pane, so no `claude-token:` name reaches Rust without a card that holds
- *  it (a removed account, one a restore dropped or gave to another account, one whose token was removed). */
+/** The account a remote pane can launch with: it exists (a local Claude account or an SSH-only one) and holds a token.
+ *  When the user removes an account or its token, the panes that fail this become plain SSH panes (store `demoteFor`). */
 export function launchableAccount(accounts: readonly Account[], sshOnly: readonly SshOnlyAccount[], id: string | undefined): RemoteAccount | undefined {
   return id ? tokenAccounts(accounts, sshOnly).find((a) => a.id === id) : undefined;
 }

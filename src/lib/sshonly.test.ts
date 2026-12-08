@@ -337,3 +337,12 @@ test('backup replace: the cap never drops a token-only account that holds a toke
   assert.equal(next.length, SSH_ONLY_LIMITS.count);
   assert.ok(next.some((a) => a.id === 'acc-tok' && a.hasToken), 'its token would be left without a card');
 });
+
+test('backup replace: the same token-only id in another case keeps its token flag', () => {
+  const s = state();
+  s.sshOnlyAccounts = [sshOnly('ACC-S1', { name: 'Upper' })];
+  const r = parseBackup(fileOf(s));
+  assert.ok(r.ok);
+  const next = replaceFromBackup(state(), r.sections, accountsOnly).state;
+  assert.deepEqual(next.sshOnlyAccounts?.map((a) => [a.id, a.hasToken]), [['ACC-S1', true]]);
+});

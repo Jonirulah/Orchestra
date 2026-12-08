@@ -64,5 +64,6 @@ export default {
   'store.toast.keptAliveEndFailed': "No se pudo terminar la sesión mantenida viva de \"{name}\" en el servidor; termínala allí con tmux -L orchestra kill-session -t <nombre> {error}",
   'store.toast.sshOnlyCreated': "Cuenta solo con token \"{name}\" añadida: úsala desde un servidor guardado con Abrir Claude aquí",
   'store.toast.sshOnlyFull': "Ya hay {n} cuentas solo con token; quita una primero",
-  'store.toast.remoteDemoted': "Un panel de Claude en {host} se abre ahora como panel SSH normal: su cuenta ya no existe o no tiene token",
+  'store.toast.remoteDemoted': "Un panel de Claude en {host} se abre ahora como panel SSH normal: su cuenta ya no existe",
+  'store.toast.remoteDemotedKept': "Un panel de Claude mantenido vivo en {host} se abre ahora como panel SSH normal: su cuenta ya no existe. Su sesión puede seguir allí: tmux -L orchestra kill-session -t {name}",
 } as const;

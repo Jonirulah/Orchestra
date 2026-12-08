@@ -232,8 +232,9 @@ Only the remote paths read them: `tokenAccounts(accounts, sshOnly)` (host menu, 
 (`RemoteClaudeHub.claudeAccountIds`, merged in `pollQuota`). Everything else keeps iterating `accounts` / `claudeAccounts`. The
 name is `sshOnly` because the backup's `scrub` drops any key matching `/token/i`. Ids share one namespace with `accounts`,
 compared with `idKey` (lower case, as Credential Manager compares names). `refreshSshSpec` turns a remote pane whose account
-can't launch (`launchableAccount`: in neither list, or without a token) into a plain SSH pane, ending a kept-alive session first
-(`endOnServer` builds its own spec); `demoteOrphans` does it at once after a removal. *Automatic* on a host rotates with `settings.lastRemoteAccountId`, not `lastAccountId`.
+is in neither list into a plain SSH pane (nothing run on the server). `demoteFor(id)`, after the user removes an account or its
+token, ends the kept-alive sessions that run with it (`accountId` or `liveAccountId`; `endOnServer` builds its own spec) and
+demotes the panes that fail `launchableAccount`. *Automatic* on a host rotates with `settings.lastRemoteAccountId`, not `lastAccountId`.
 
 ## SSH vault (`vault.rs`)
 

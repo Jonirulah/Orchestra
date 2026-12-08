@@ -308,7 +308,6 @@ class AppState {
     // its vault entry still exists (deleted by hand in Credential Manager, or another computer's state).
     await be.setRemoteClaude(this.settings.remoteClaude);
     await this.checkTokens();
-    this.demoteOrphans(); // a flag the vault no longer backs: the pane opens as plain SSH (see refreshSshSpec)
     for (const d of be.demoProviderAccounts()) { // browser demo only
       if (!this.accounts.some((a) => a.dir === d.dir)) this.accounts.push({ id: uid('acc'), name: d.name, dir: d.dir, isDefault: false, provider: d.provider, color: d.color });
     }
@@ -1463,7 +1462,7 @@ class AppState {
     if (this.settings.lastAccountId === id) this.settings.lastAccountId = undefined;
     if (this.settings.lastRemoteAccountId === id) this.settings.lastRemoteAccountId = undefined;
     this.accountTags = TG.pruneTags(this.tagsCopy(), this.accounts);
-    this.demoteOrphans();
+    this.demoteFor(id);
     this.persist();
     this.toast(t('store.toast.accountRemoved', { name: displayName(acc.name) }));
   }
@@ -1832,18 +1831,17 @@ class AppState {
     const h = this.hosts.find((x) => x.id === p.ref);
     if (p.remote !== undefined) {
       // Remote Claude: rebuilt from the saved host and account every time (state.json is not trusted for where the token
-      // goes). An account that no longer exists or holds no token (removed, its token removed, dropped by a restore, or a
-      // token-only account an older Orchestra forgot) makes it a plain SSH pane: no token entry is reachable without a card
-      // that holds it. A kept-alive session is ended on the server first: its Claude still has the token.
+      // goes). An account that no longer exists in either list (dropped by a restore, or a token-only account an older
+      // Orchestra forgot) makes it a plain SSH pane: no token entry is reachable without a card for it. Nothing is run on
+      // the server here (no click asked for it): a kept-alive session's name goes in the toast. An account that exists
+      // without a token keeps the old behaviour: Rust refuses and the pane says why (pasting a token fixes it).
+      // Removals end and demote at once (`demoteFor`).
       const r = cleanRemote(p.remote);
-      if (!r || !h || !launchableAccount(this.accounts, this.sshOnlyAccounts, r.accountId)) {
-        if (r?.tmux && h) this.endOnServer(p);
-        delete p.remote; delete p.spec.remoteClaude;
-        if (h) {
-          p.spec = sshSpec(h, this.settings.sshHostKeyPolicy);
-          p.title = h.name || h.host;
-          p.icon = 'server';
-          if (r) this.toast(t('store.toast.remoteDemoted', { host: h.name || h.host }));
+      if (!r || !h || !this.remoteAccountById(r.accountId)) {
+        this.demote(p, h);
+        if (h && r) {
+          this.toast(r.tmux ? t('store.toast.remoteDemotedKept', { host: h.name || h.host, name: r.tmux }) : t('store.toast.remoteDemoted', { host: h.name || h.host }));
+          this.persist();
         }
         return;
       }
@@ -1916,11 +1914,29 @@ class AppState {
     this.restartNow(id, undefined, true);
   }
 
-  /** Remote panes whose account can no longer launch (just removed, or its token removed) become plain SSH panes now, and a
-   *  kept-alive one has its session ended on the server (see refreshSshSpec). */
-  private demoteOrphans(): void {
+  /** A remote pane becomes a plain SSH pane of its host (title and icon too). */
+  private demote(p: Pane, h: Host | undefined): void {
+    delete p.remote; delete p.spec.remoteClaude;
+    if (!h) return;
+    p.spec = sshSpec(h, this.settings.sshHostKeyPolicy);
+    p.title = h.name || h.host;
+    p.icon = 'server';
+  }
+
+  /** The user just removed account `id` or its token. Every kept-alive session that runs with it (chosen, or reported as
+   *  the one it was born with) or belongs to a pane of it is ended on the server (one `ssh` running `tmux kill-session`; a
+   *  failure toasts the session name), and panes whose chosen account can no longer launch become plain SSH panes. */
+  private demoteFor(id: string): void {
     for (const w of this.workspaces) for (const p of w.panes) {
-      if (p.remote && !launchableAccount(this.accounts, this.sshOnlyAccounts, p.remote.accountId)) this.refreshSshSpec(p);
+      const r = p.remote;
+      if (!r || (r.accountId !== id && r.liveAccountId !== id)) continue;
+      if (r.tmux) this.endOnServer(p);
+      if (!launchableAccount(this.accounts, this.sshOnlyAccounts, r.accountId)) {
+        this.demote(p, p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined);
+      } else if (r.liveAccountId) {
+        delete r.liveAccountId; // its session was just ended: the next launch creates one with the chosen account
+        this.remoteTitle(p);
+      }
     }
   }
 
@@ -1955,7 +1971,7 @@ class AppState {
     if (!a) return;
     try { await be.secretDelete(tokenKey(a.id)); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return; }
     delete a.hasToken;
-    this.demoteOrphans();
+    this.demoteFor(id);
     this.persist();
     this.toast(t('store.toast.tokenRemoved', { name: displayName(a.name) }));
   }
@@ -2008,7 +2024,7 @@ class AppState {
     this.sshOnlyAccounts = this.sshOnlyAccounts.filter((x) => x.id !== id);
     if (this.settings.lastRemoteAccountId === id) this.settings.lastRemoteAccountId = undefined;
     if (this.quota[id]) { const q = { ...this.quota }; delete q[id]; this.quota = q; }
-    this.demoteOrphans();
+    this.demoteFor(id);
     this.persistNow();
     this.toast(t('store.toast.accountRemoved', { name: displayName(a.name) }));
   }

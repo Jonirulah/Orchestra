@@ -64,5 +64,6 @@ export default {
   'store.toast.keptAliveEndFailed': "Could not end the kept-alive session of \"{name}\" on the server; end it there with tmux -L orchestra kill-session -t <name> {error}",
   'store.toast.sshOnlyCreated': "Token-only account \"{name}\" added: use it from a saved host with Open Claude here",
   'store.toast.sshOnlyFull': "There are already {n} token-only accounts; remove one first",
-  'store.toast.remoteDemoted': "A Claude pane on {host} now opens as a plain SSH pane: its account is gone or holds no token",
+  'store.toast.remoteDemoted': "A Claude pane on {host} now opens as a plain SSH pane: its account is gone",
+  'store.toast.remoteDemotedKept': "A kept-alive Claude pane on {host} now opens as a plain SSH pane: its account is gone. Its session may still run there: tmux -L orchestra kill-session -t {name}",
 } as const;

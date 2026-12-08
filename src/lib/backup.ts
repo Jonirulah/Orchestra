@@ -713,9 +713,9 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     if (src.sshOnlyAccounts?.length) {
       // The flag stays only for an id that already held a token here AS AN SSH-ONLY account; a file id that a folder
       // account uses here gets a new one (that vault entry is the folder account's, even if this restore drops it).
-      const sshHad = new Set(cur.filter((a) => a.hasToken).map((a) => a.id));
+      const sshHad = new Set(cur.filter((a) => a.hasToken).map((a) => idKey(a.id)));
       const fileSsh = reIdAgainst(src.sshOnlyAccounts, current.accounts.map((a) => a.id), () => uid('acc'))
-        .map((a) => (sshHad.has(a.id) ? { ...a, hasToken: true } : a));
+        .map((a) => (sshHad.has(idKey(a.id)) ? { ...a, hasToken: true } : a));
       // A restore never deletes a token: the SSH-only accounts here that hold one and aren't in the file stay.
       // They go first, so the cap (100) never drops one of them (that would leave its token without a card).
       const inFile = new Set(fileSsh.map((a) => idKey(a.id)));

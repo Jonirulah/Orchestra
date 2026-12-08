@@ -18,10 +18,11 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ### Changed
 - *Open Claude here → Automatic* keeps its own round-robin pointer, so a remote pick no longer moves the rotation of local
   *Claude · auto*.
-- A remote Claude pane whose account was removed or no longer holds a token becomes a plain SSH pane of its host (a kept-alive
-  session of it is ended on the server first) instead of trying to send a token.
-- *Replace* in a backup restore replaces each account list only when the file has some: a file with only token-only accounts
-  keeps your folder accounts, and one without token-only accounts keeps yours. A restore never deletes a token.
+- Removing an account or its token ends the kept-alive sessions that run with it on the server and turns its Claude panes into
+  plain SSH panes. A remote Claude pane whose account no longer exists opens as a plain SSH pane of its host instead of trying
+  to send a token.
+- *Replace* in a backup restore: a file with only token-only accounts keeps your folder accounts, and one without token-only
+  accounts keeps yours. A restore never deletes a token.
 
 ## [0.6.2] - 2026-12-08
 
