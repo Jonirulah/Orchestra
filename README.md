@@ -258,7 +258,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   focus the terminal. **`Ctrl+Shift+A`** jumps to the next agent waiting for you (across tabs) and the *Need attention* list shows
   them all; optional Windows notification when Orchestra is not in front. **Subagent viewer**: a read-only drawer that follows a subagent's transcript live,
   with the subagent's **receipt** at the top (what it really ran and changed, counted by code).
-- **Guard rules** (Settings → Rules): your own `warn` / `block` rules, checked before a Claude Code agent uses a tool.
+- **Guard rules** (Settings → Rules): your own `warn` / `block` rules, checked before an agent uses a tool (Claude Code; Codex and
+  Antigravity terminals with their hooks on).
 - **Hooks in Codex terminals** (Settings → Addons; off by default, *experimental: not verified live*): the mode and the guard
   rules for Codex, through Codex's own hooks on the launch command line. No receipts for Codex subagents.
 - **Orchestra hooks for Antigravity** (Settings → Addons; opt-in per account, *experimental: not verified live*): the mode and

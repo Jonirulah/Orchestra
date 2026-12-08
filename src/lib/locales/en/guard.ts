@@ -39,7 +39,7 @@ export default {
   // Settings → Rules
   'guard.tab': 'Rules',
   'guard.tabSub': 'Guard rules that fire before an agent acts, and subagent receipts',
-  'guard.intro': 'Both are plain code inside Orchestra: they cost no model tokens. They reach Claude Code agents launched from Orchestra through hooks in Orchestra’s own settings file; your Claude settings are never touched.',
+  'guard.intro': 'Both are plain code inside Orchestra: they cost no model tokens. They reach Claude Code agents launched from Orchestra through hooks in Orchestra’s own settings file (your Claude settings are never touched), and Codex and Antigravity terminals when their hooks are on (Settings → Addons, experimental).',
   'guard.receipts.label': 'Subagent receipts',
   'guard.receipts.hint': 'When a subagent returns, the parent agent gets up to 8 lines of facts read from its transcript: last test/build runs and exit codes, files edited after the last passing test, writes outside the working tree, failed commands, git operations, and whether it was cut.',
   'guard.rules.label': 'Guard rules',

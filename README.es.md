@@ -275,7 +275,8 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   para enfocar el terminal. **`Ctrl+Shift+A`** salta al siguiente agente que te espera (también en otras pestañas) y la lista
   *Necesitan atención* los enseña todos; aviso de Windows opcional cuando Orchestra no está delante. **Visor de subagentes**: un cajón de solo lectura que sigue en directo la transcripción de un subagente,
   con el **recibo** del subagente arriba (lo que de verdad ejecutó y cambió, contado por código).
-- **Reglas de guarda** (Ajustes → Reglas): tus propias reglas `warn` / `block`, que se comprueban antes de que un agente de Claude Code use una herramienta.
+- **Reglas de guarda** (Ajustes → Reglas): tus propias reglas `warn` / `block`, que se comprueban antes de que un agente use una herramienta
+  (Claude Code; terminales de Codex y Antigravity con sus hooks activados).
 - **Hooks en terminales de Codex** (Ajustes → Addons; apagado por defecto, *experimental: sin verificar en vivo*): el modo y
   las reglas de guarda para Codex, mediante los hooks del propio Codex en la línea de comandos de arranque. Sin recibos para los subagentes de Codex.
 - **Hooks de Orchestra para Antigravity** (Ajustes → Addons; se instala por cuenta, *experimental: sin verificar en vivo*): el modo y

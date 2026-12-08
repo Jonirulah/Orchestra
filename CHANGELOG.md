@@ -71,7 +71,7 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 - Second Opinion `blind` with nothing to show (no folder, not a repository, nothing differs from the base) tells the advisor it
   has NOT seen the change and opens with `NO DELTA SENT: <reason>` and `delta=0`; for a change already committed it says to
   pass `base_ref` = the commit before it, or to attach the files.
-- **Super Intelligence mode** (per terminal, Claude Code only, off by default): the **SI** button of a terminal sets a level
+- **Super Intelligence mode** (per terminal, off by default; Claude Code, and Codex and Antigravity terminals with their hooks on, experimental): the **SI** button of a terminal sets a level
   (*consult*, *debate*, *max*) and Orchestra starts that terminal's Claude with hooks, through its own `--settings` file, that
   check the turn: when it shows risk (sensitive paths, a large change, the same test failing twice, launching agents, long work;
   or every turn that changes something, if you prefer) and ends without the Second Opinion consult its level asks for, the agent

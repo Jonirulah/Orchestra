@@ -39,7 +39,7 @@ export default {
   // Ajustes → Reglas
   'guard.tab': 'Reglas',
   'guard.tabSub': 'Reglas que saltan antes de que un agente actúe, y recibos de subagentes',
-  'guard.intro': 'Las dos cosas son código de Orchestra: no gastan tokens de ningún modelo. Llegan a los agentes de Claude Code lanzados desde Orchestra mediante hooks en el archivo de ajustes propio de Orchestra; tus ajustes de Claude no se tocan.',
+  'guard.intro': 'Las dos cosas son código de Orchestra: no gastan tokens de ningún modelo. Llegan a los agentes de Claude Code lanzados desde Orchestra mediante hooks en el archivo de ajustes propio de Orchestra (tus ajustes de Claude no se tocan), y a los terminales de Codex y Antigravity cuando tienen sus hooks activados (Ajustes → Addons, experimental).',
   'guard.receipts.label': 'Recibos de subagentes',
   'guard.receipts.hint': 'Cuando un subagente vuelve, el agente padre recibe hasta 8 líneas de hechos leídos de su registro: últimas pruebas/compilaciones y sus códigos de salida, archivos editados después de la última prueba que pasó, escrituras fuera del árbol de trabajo, comandos fallidos, operaciones de git y si se cortó.',
   'guard.rules.label': 'Reglas de guarda',
