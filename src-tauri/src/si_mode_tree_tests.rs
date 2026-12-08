@@ -142,6 +142,7 @@ fn tree1_a_shell_edit_after_the_consult_makes_it_stale() {
     assert!(blocked(&out), "the formatter changed the reviewed file after the consult: {out:?}");
     let why = out.unwrap()["reason"].as_str().unwrap().to_string();
     assert!(why.contains("came before your last code change"), "{why}");
+    assert!(why.contains("Changed since the last consult: `src/net/proto.rs`."), "the agent is told what changed: {why}");
 }
 
 #[test]
@@ -259,4 +260,23 @@ fn tree7_a_large_shell_change_counts_its_lines() {
     let out = p.stop();
     assert!(blocked(&out), "{out:?}");
     assert!(out.unwrap()["reason"].as_str().unwrap().contains("200 lines"));
+}
+
+#[test]
+fn tree8_the_launch_check_sees_a_script_change_after_the_plan_consult() {
+    let mut p = Play::new("t8", Level::Consult);
+    p.consult();
+    p.shell("python codegen.py", |r| {
+        for i in 0..5 {
+            r.write(&format!("src/net/gen{i}.rs"), "pub fn g() {}
+");
+        }
+    });
+    let id = p.id("a");
+    let launch = json!({ "subagent_type": "general-purpose", "prompt": "build it" });
+    p.tx.call(&id, "Agent", launch.clone());
+    let out = p.event(json!({ "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": launch, "tool_use_id": id }));
+    let why = out.as_ref().and_then(|o| o["hookSpecificOutput"]["permissionDecisionReason"].as_str()).unwrap_or_default().to_string();
+    assert!(why.contains("came before your last code change"), "the plan consult did not see what the script wrote: {out:?}");
+    assert!(why.contains("`src/net/gen0.rs`, `src/net/gen1.rs`, `src/net/gen2.rs` (+2 more)."), "{why}");
 }

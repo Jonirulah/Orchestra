@@ -138,8 +138,14 @@ click **SI** in the header of a Claude terminal and choose a level (or set a def
   advisor that was shown no file (`delta=0`, usually because the changes were committed first) does not count when the turn
   changed code. The hook checks the answers (who answered, which families, blind or not, when); the cross round and what a
   follow-up says are asked of the agent, not checked.
-- **What it cannot see.** Changes made by a script, a program or an MCP tool are not risk signals and do not make a consult
-  stale (a check of the work tree is planned). It holds a turn once; the second time it lets it go and marks it unvalidated.
+- **The work tree.** In a git repository the hook also looks at the files themselves: it notes the work tree (HEAD, and size
+  and time of every file `git status` lists) at the prompt, when an advisor is asked and at the end. A consult counts only if
+  no code file changed after it was asked, whatever changed it (a shell, a script, a formatter, an MCP tool, a subagent); a plain
+  `git commit` of what was reviewed is not a change. Files the turn changed this way count as risk signals like edits.
+- **What it cannot see.** Outside a git repository, ignored files, more than 5000 changed paths, or git missing or slower than
+  2 s: then only the transcript counts, and changes made by a script or an MCP tool are invisible. Codex and Antigravity
+  terminals do not send the advisor's call to the hook yet, so there the work tree only feeds the risk signals. It holds a turn
+  once; the second time it lets it go and marks it unvalidated.
 - **Its own files.** In a Claude Code terminal with the mode's hooks (not yet in Codex or Antigravity terminals), writes into
   Orchestra's `si`, `bin` and `guard` folders are refused,
   in subagents too, so the agent cannot switch the mode off by editing its settings. Reading them is fine. It stops the obvious

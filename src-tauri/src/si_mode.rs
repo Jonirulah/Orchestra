@@ -622,6 +622,8 @@ fn counts_as_change(path: &str, cfg: &Config) -> bool {
 /// What the snapshots of the work tree ([`crate::si_tree`]) say about the turn. Paths are absolute, with `/`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TreeFacts {
+    /// The work tree's top level (forward slashes).
+    pub root: String,
     /// Consults with a snapshot taken when they were sent (tool_use id) -> what changed since.
     pub consults: HashMap<String, Vec<String>>,
     /// What changed since the prompt of the turn (`None` = no snapshot of it).
@@ -855,6 +857,20 @@ impl Turn {
             || self.note_edits.iter().any(|(e, p)| *e > at && sensitive(p))
             || self.pending_edits.values().any(|e| e.at > at && (!e.note || sensitive(&e.path)))
             || self.receipts.iter().any(|x| x.at > at && matches!(x.verdict, Verdict::Risky | Verdict::Edited))
+    }
+
+    /// What changed since the last answered consult that has a snapshot, for the agent: up to three paths (relative to
+    /// the repository) and how many more. Empty when nothing it knows of changed.
+    fn named_changes(&self, cfg: &Config) -> String {
+        let Some(t) = &self.tree else { return String::new() };
+        let Some(since) = self.consults.iter().rev().filter(|c| c.answered()).find_map(|c| t.consults.get(&c.id)) else { return String::new() };
+        let root = format!("{}/", t.root.trim_end_matches('/'));
+        let files: Vec<&str> = since.iter().filter(|p| counts_as_change(p, cfg)).map(|p| p.strip_prefix(&root).unwrap_or(p)).collect();
+        if files.is_empty() {
+            return String::new();
+        }
+        let more = if files.len() > 3 { format!(" (+{} more)", files.len() - 3) } else { String::new() };
+        format!(" Changed since the last consult: {}{more}.", files.iter().take(3).map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", "))
     }
 
     /// The turn changed code: the transcript shows it, or the work tree does.
@@ -1386,8 +1402,9 @@ pub fn decide(input: &Value, level: Level, cfg: &Config, turn: &Turn) -> Decisio
             } else {
                 ""
             };
+            let named = if unmet == Unmet::Stale { turn.named_changes(cfg) } else { String::new() };
             Decision::Block(format!(
-                "{MARKER} Super Intelligence mode (level \"{}\"): this turn needs a second opinion because {}, and {}.{empty} {} Then finish. Only a consult that answers without error AFTER your last code change counts: if you change code after it, consult again ({again}). This check runs once per turn; if Second Opinion is unavailable, say so and finish: the turn is then recorded as unvalidated.",
+                "{MARKER} Super Intelligence mode (level \"{}\"): this turn needs a second opinion because {}, and {}.{named}{empty} {} Then finish. Only a consult that answers without error AFTER your last code change counts: if you change code after it, consult again ({again}). This check runs once per turn; if Second Opinion is unavailable, say so and finish: the turn is then recorded as unvalidated.",
                 level.as_str(),
                 reason.sentence(),
                 had(unmet, turn.last_change(cfg).map(|(_, kind)| kind)),
@@ -1415,8 +1432,9 @@ pub fn decide(input: &Value, level: Level, cfg: &Config, turn: &Turn) -> Decisio
                 Unmet::Counts => " The panel's answer so far does not say which model families answered.",
                 _ => "",
             };
+            let named = if unmet == Unmet::Stale { turn.named_changes(cfg) } else { String::new() };
             Decision::Deny(format!(
-                "{MARKER} Super Intelligence mode (level \"{}\"): consult the PLAN before launching work. {} Ask about the plan (what you will launch and why), read the answer, then launch again.{so_far} This check runs once per turn; if Second Opinion is unavailable, say so and launch again: the launch is then recorded as unvalidated.",
+                "{MARKER} Super Intelligence mode (level \"{}\"): consult the PLAN before launching work. {} Ask about the plan (what you will launch and why), read the answer, then launch again.{so_far}{named} This check runs once per turn; if Second Opinion is unavailable, say so and launch again: the launch is then recorded as unvalidated.",
                 level.as_str(),
                 match level {
                     Level::Consult => "One Second Opinion advisor (tool `ask`) is enough.",
@@ -1606,7 +1624,7 @@ fn tree_for(si_dir: &Path, pane: &str, input: &Value, turn: &mut Turn, cfg: &Con
         };
         Some(tree::changed(then, &now, &between, |p| tree::stat_of(&now.root, p)))
     };
-    let mut facts = TreeFacts::default();
+    let mut facts = TreeFacts { root: now.root.clone(), ..Default::default() };
     for (id, s) in &snaps {
         if let Some(rel) = since(s) {
             facts.consults.insert(id.clone(), tree::absolute(&now.root, &rel));

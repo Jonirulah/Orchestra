@@ -631,9 +631,24 @@ verified live)*.
   blind again with `base_ref` set to the commit before your changes, or attach the files. With no code change in the turn (a plan
   reviewed before any edit) it still counts; without a `delta=` counter the tag decides as before. `cross=`, `rounds` and
   `truncated=` are read but not checked, and a follow-up counts whatever it says.
-- **What it cannot see**: changes made by a script or program, by a shell command it does not recognise as a write, or by an MCP
-  tool are neither risk signals nor do they make a consult stale (a check of the work tree is planned). It holds a turn once:
-  the second time it lets it go and the turn is recorded as unvalidated.
+- **The work tree**: when the terminal's folder is in a git repository, the hook takes a snapshot of the work tree (`HEAD`, and
+  the size and modification time of every path `git status` lists: modified, added, deleted, untracked and not ignored) when the
+  prompt is sent, when a Second Opinion advisor is asked (`ask`, `ask_panel`: what the advisor could see) and at the end of the
+  turn or the launch check. A consult with a snapshot counts only if no code file (or file under a sensitive path) changed since
+  it was asked, whatever changed it: an edit tool, a shell command, a script, a formatter, an MCP tool, a subagent. A file that
+  was changed and then committed unchanged keeps its size and time, so a plain `git commit` does not make the consult stale; a
+  change and a commit does. An edit tool's change in a later message still counts (it may be outside the repository). The files
+  the snapshot shows changed in the turn join the risk signals (sensitive paths, file count; lines from `git diff --numstat`
+  against the turn's starting commit, untracked files by their lines). The text the agent gets names the reason; `si/hook.log`
+  carries a `tree` code per call (`ok`, `none`, `notrepo`, `nogit`, `timeout`, `cap`…). Cost per snapshot (debug build): ~35 ms
+  in a small repository, ~60 ms in one of 31k files, ~100 ms with 5000 changed paths.
+- **What it cannot see**: outside a git repository, ignored files, a tree with more than 5000 changed paths, git missing or a git
+  call slower than 2 s: no snapshot, and the transcript decides as before (changes made by a script, a program, a shell command it
+  does not recognise as a write, or an MCP tool are then neither risk signals nor do they make a consult stale). Consults from
+  before this version, or whose call the hook did not see, are judged by the transcript. A subagent working in a separate
+  worktree is seen only through its receipt. Codex and Antigravity terminals do not pass the advisor's call to the hook yet: there
+  the work tree feeds the risk signals but consults are judged by the transcript. The indicator in the pane header still reads
+  the transcript only. It holds a turn once: the second time it lets it go and the turn is recorded as unvalidated.
 - **Orchestra's own files**: in a Claude Code terminal with the mode's hooks, a call that writes into `si`, `bin` or `guard` of Orchestra's
   data folder is refused with code `SI-P1` (the detail goes to `si/hook.log`), also inside subagents and when the terminal's level
   is off. File tools are judged by the path they write (relative, other case, `/` or `\`, `\\?\`, Git Bash `/c/…`, `~`,
