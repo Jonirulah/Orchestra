@@ -161,15 +161,19 @@ pub fn remote_script(interval: u64) -> String {
         r#"[ -r /proc/stat ] || {{ echo unsupported; exit 0; }}
 H=$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9._-')
 C=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
+N=$(command -v nvidia-smi 2>/dev/null)
+T=$(command -v timeout 2>/dev/null)
 while :; do
-awk -v H="$H" -v C="$C" '
+G=
+[ -n "$N" ] && G=$(${{T:+$T 2}} "$N" --query-gpu=utilization.gpu,memory.used,memory.total,name --format=csv,noheader,nounits </dev/null 2>/dev/null | awk -F', *' 'NF>=4 && $1 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {{ if($1+0>u)u=$1+0; mu+=$2; mt+=$3; if(n=="")n=$4; c++ }} END {{ if(c){{ gsub(/[^A-Za-z0-9 ._-]/,"",n); printf ";gpu=%.0f,%.0f,%.0f;gn=%s", u, mu, mt, substr(n,1,60) }} }}')
+awk -v H="$H" -v C="$C" -v G="$G" '
 FILENAME=="/proc/stat" && $1=="cpu" {{ cpu=sprintf("%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f",$2+0,$3+0,$4+0,$5+0,$6+0,$7+0,$8+0,$9+0) }}
 FILENAME=="/proc/meminfo" {{ if($1=="MemTotal:")mt=$2; else if($1=="MemAvailable:")ma=$2; else if($1=="MemFree:")mf=$2; else if($1=="Buffers:")bu=$2; else if($1=="Cached:")ca=$2; else if($1=="SwapTotal:")st=$2; else if($1=="SwapFree:")sf=$2 }}
 FILENAME=="/proc/net/dev" {{ i=index($0,":"); if(i>0){{ n=substr($0,1,i-1); gsub(/ /,"",n); if(n!="lo"){{ split(substr($0,i+1),a," "); ni+=a[1]; no+=a[9] }} }} }}
 FILENAME=="/proc/diskstats" {{ d=$3; if(d ~ /^(sd|vd|xvd|hd)[a-z]+$/ || d ~ /^nvme[0-9]+n[0-9]+$/ || d ~ /^mmcblk[0-9]+$/) {{ dr+=$6; dw+=$10 }} }}
 FILENAME=="/proc/uptime" {{ up=$1 }}
 FILENAME=="/proc/loadavg" {{ la=$1 }}
-END {{ if(ma=="") ma=mf+bu+ca; printf "cpu=%s;mt=%.0f;ma=%.0f;st=%.0f;sf=%.0f;ni=%.0f;no=%.0f;dr=%.0f;dw=%.0f;up=%.0f;la=%s;nc=%.0f;h=%s;end=1\n", cpu, mt+0, ma+0, st+0, sf+0, ni+0, no+0, dr+0, dw+0, up+0, la+0, C+0, H }}
+END {{ if(ma=="") ma=mf+bu+ca; printf "cpu=%s;mt=%.0f;ma=%.0f;st=%.0f;sf=%.0f;ni=%.0f;no=%.0f;dr=%.0f;dw=%.0f;up=%.0f;la=%s;nc=%.0f;h=%s%s;end=1\n", cpu, mt+0, ma+0, st+0, sf+0, ni+0, no+0, dr+0, dw+0, up+0, la+0, C+0, H, G }}
 ' /proc/stat /proc/meminfo /proc/net/dev /proc/diskstats /proc/uptime /proc/loadavg </dev/null 2>/dev/null
 sleep {n} </dev/null
 done
@@ -195,6 +199,8 @@ pub struct Raw {
     pub load: f64,
     pub cores: u32,
     pub host: String,
+    /// NVIDIA GPU via `nvidia-smi` (only if the server has one): utilisation %, memory used / total (MiB), name.
+    pub gpu: Option<(f64, u64, u64, String)>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -215,6 +221,8 @@ pub struct Sample {
     pub hostname: String,
     pub cores: u32,
     pub load: f64,
+    /// Same shape as the local bar's GPU (no per-process list). `None` = no NVIDIA GPU: the bar hides GPU and VRAM.
+    pub gpu: Option<crate::machine::BarGpu>,
 }
 
 fn num(v: &str) -> Option<u64> {
@@ -238,7 +246,9 @@ pub fn parse_line(line: &str) -> Option<Raw> {
             return None;
         }
     }
-    if m.len() != 14 {
+    // 14 keys; 16 with an NVIDIA GPU (`gpu` and `gn` together).
+    let with_gpu = m.contains_key("gpu") || m.contains_key("gn");
+    if m.len() != if with_gpu { 16 } else { 14 } {
         return None;
     }
     let g = |k: &str| m.get(k).copied();
@@ -267,7 +277,22 @@ pub fn parse_line(line: &str) -> Option<Raw> {
         load,
         cores: n("nc")?.min(100_000) as u32,
         host,
+        gpu: if with_gpu { Some(parse_gpu(g("gpu")?, g("gn")?)?) } else { None },
     })
+}
+
+/// `gpu=util,used_mib,total_mib` + `gn=name`. Strict like the rest: 3 unsigned numbers, used ≤ total, util ≤ 100.
+fn parse_gpu(v: &str, name: &str) -> Option<(f64, u64, u64, String)> {
+    let p: Vec<&str> = v.split(',').collect();
+    if p.len() != 3 {
+        return None;
+    }
+    let (u, used, total) = (num(p[0])?, num(p[1])?, num(p[2])?);
+    if u > 100 || total == 0 || used > total || total > 16 << 20 {
+        return None;
+    }
+    let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-')).take(60).collect();
+    Some((u as f64, used, total, if name.trim().is_empty() { "GPU".into() } else { name.trim().to_string() }))
 }
 
 /// (busy, total) from /proc/stat: busy = user+nice+system+irq+softirq; idle = idle+iowait+steal.
@@ -301,6 +326,13 @@ pub fn compute(prev: Option<&Raw>, cur: &Raw, elapsed: f64) -> Sample {
         hostname: cur.host.clone(),
         cores: cur.cores,
         load: cur.load,
+        gpu: cur.gpu.as_ref().map(|(u, used, total, name)| crate::machine::BarGpu {
+            name: name.clone(),
+            util: *u,
+            vram_used: used.saturating_mul(1 << 20),
+            vram_total: Some(total.saturating_mul(1 << 20)),
+            top: vec![],
+        }),
         ..Default::default()
     };
     if let Some(p) = prev {
@@ -330,6 +362,9 @@ pub fn point_of(s: &Sample, t: u64) -> Point {
         net_out: s.net_out,
         disk_read: Some(s.disk_read),
         disk_write: Some(s.disk_write),
+        gpu: s.gpu.as_ref().map(|g| g.util),
+        vram_used: s.gpu.as_ref().map(|g| g.vram_used),
+        vram_total: s.gpu.as_ref().and_then(|g| g.vram_total),
     }
 }
 
@@ -968,6 +1003,47 @@ mod tests {
         assert!(parse_line(&line("1,2,3", 1, 1, 1)).is_none());
     }
 
+    /// A server with an NVIDIA GPU adds `gpu` and `gn`; without one the line is the old 14 keys. Both parse.
+    #[test]
+    fn gpu_keys_are_optional_and_strict() {
+        let base = line("1,2,3,4,5,6,7,8", 1, 1, 1);
+        assert_eq!(parse_line(&base).unwrap().gpu, None);
+        let g = base.replace(";end=1", ";gpu=34,3298,12288;gn=NVIDIA GeForce RTX 3060;end=1");
+        let r = parse_line(&g).unwrap();
+        assert_eq!(r.gpu, Some((34.0, 3298, 12288, "NVIDIA GeForce RTX 3060".into())));
+        let s = compute(None, &r, 0.0);
+        let bg = s.gpu.unwrap();
+        assert_eq!((bg.vram_used, bg.vram_total, bg.util), (3298 << 20, Some(12288 << 20), 34.0));
+        // Only one of the two keys, bad numbers, used > total, util > 100: the line is rejected.
+        assert!(parse_line(&base.replace(";end=1", ";gpu=34,3298,12288;end=1")).is_none());
+        assert!(parse_line(&base.replace(";end=1", ";gn=x;end=1")).is_none());
+        for bad in ["34,3298", "34,x,12288", "101,1,2", "5,3,2", "5,0,0", "-1,1,2"] {
+            assert!(parse_line(&base.replace(";end=1", &format!(";gpu={bad};gn=G;end=1"))).is_none(), "{bad}");
+        }
+        // The name is cleaned; empty -> "GPU".
+        let r = parse_line(&base.replace(";end=1", ";gpu=1,1,2;gn=<b>X</b>;end=1")).unwrap();
+        assert_eq!(r.gpu.unwrap().3, "bXb");
+        let r = parse_line(&base.replace(";end=1", ";gpu=1,1,2;gn=;end=1")).unwrap();
+        assert_eq!(r.gpu.unwrap().3, "GPU");
+        // History point carries it.
+        let p = point_of(&s_with_gpu(), 3);
+        assert_eq!((p.gpu, p.vram_used), (Some(34.0), Some(3298 << 20)));
+    }
+
+    fn s_with_gpu() -> Sample {
+        Sample { gpu: Some(crate::machine::BarGpu { util: 34.0, vram_used: 3298 << 20, vram_total: Some(12288 << 20), ..Default::default() }), ..Default::default() }
+    }
+
+    /// The script only calls nvidia-smi if it exists, with a 2 s `timeout` when available, and appends to the line.
+    #[test]
+    fn script_probes_nvidia_smi_once() {
+        let sc = remote_script(3);
+        assert!(sc.contains("N=$(command -v nvidia-smi"));
+        assert!(sc.contains("${T:+$T 2}"));
+        assert!(sc.contains("h=%s%s;end=1"));
+        assert_eq!(sc.matches("command -v nvidia-smi").count(), 1);
+    }
+
     #[test]
     fn the_host_name_is_cleaned_and_is_not_html() {
         let l = line("1,2,3,4,5,6,7,8", 1, 1, 1).replace("h=web-01", "h=<img src=x onerror=1>");
@@ -1356,7 +1432,7 @@ mod tests {
     fn remote_point_with_swap() {
         let s = Sample { ready: true, cpu: 50.0, ram_used: 1, ram_total: 2, swap_used: 3, swap_total: 4, disk_read: 5.0, disk_write: 6.0, net_in: 7.0, net_out: 8.0, ..Default::default() };
         let p = point_of(&s, 9);
-        assert_eq!(p, Point { t: 9, cpu: 50.0, ram_used: 1, ram_total: 2, swap_used: Some(3), swap_total: Some(4), net_in: 7.0, net_out: 8.0, disk_read: Some(5.0), disk_write: Some(6.0) });
+        assert_eq!(p, Point { t: 9, cpu: 50.0, ram_used: 1, ram_total: 2, swap_used: Some(3), swap_total: Some(4), net_in: 7.0, net_out: 8.0, disk_read: Some(5.0), disk_write: Some(6.0), ..Default::default() });
     }
 
     #[test]
