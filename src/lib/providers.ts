@@ -7,6 +7,8 @@
 import { t } from './i18n.ts';
 import type { Account, Provider } from './model.ts';
 import { providerOf } from './model.ts';
+import { AGENT_KINDS, kindOf, shownKinds } from './agentkinds.ts';
+import type { KindDetect } from './agentkinds.ts';
 import { fmtWhen, usageLevel, windowView } from './policy.ts';
 import type { WindowView } from './policy.ts';
 
@@ -111,9 +113,10 @@ export function shouldRefresh(e: ProviderEntry | undefined, now: number, force =
   return force || !e || now - e.at >= gapMs;
 }
 
-/** Accounts whose session can be checked with the provider's command (all the non-Claude ones). */
+/** Accounts whose session can be checked with the provider's command: the kinds whose descriptor has a `sessionStatus`
+ *  (all the non-Claude ones Orchestra has always had; a kind without that command is never asked). */
 export function checkable(accounts: readonly Account[]): Account[] {
-  return accounts.filter((a) => providerOf(a) !== 'claude');
+  return accounts.filter((a) => !!kindOf(providerOf(a)).sessionStatus);
 }
 
 /** Status text (`checking` = a query is in progress). */
@@ -132,8 +135,15 @@ export function statusTone(e: ProviderEntry | undefined): 'ok' | 'warn' | 'muted
   return e?.status === 'signedIn' ? 'ok' : e?.status === 'notSignedIn' ? 'warn' : 'muted';
 }
 
-/** Providers that can be added as a new account, in the selector's order. */
-export const ADDABLE: readonly Provider[] = ['claude', 'codex', 'opencode', 'antigravity'];
+// kinds: what can be added comes from the descriptors (agentkinds.json), in the order of the file.
+/** Providers that can always be added as a new account, in the selector's order: the stable kinds. */
+export const ADDABLE: readonly Provider[] = AGENT_KINDS.filter((k) => k.status === 'stable').map((k) => k.id);
+
+/** Providers offered when adding an account on THIS machine: the stable ones plus each experimental kind whose program
+ *  was found on PATH (or that already has an account). `detect` = `ProviderDetect.kinds`. */
+export function addable(detect: Readonly<Record<string, KindDetect>> | null | undefined, accounts: readonly Account[] = []): Provider[] {
+  return shownKinds(detect, accounts).map((k) => k.id);
+}
 
 /** An Antigravity account found on disk that is not in the list yet. */
 export interface AgyFound { dir: string; isDefault: boolean; name: string }
@@ -149,7 +159,8 @@ export function agyAccountsToAdd(
   const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const taken = new Set([...accounts.map((a) => norm(a.dir)), ...ignored.map(norm)]);
   const out: AgyFound[] = [];
-  const hasDefault = accounts.some((a) => providerOf(a) === 'antigravity' && a.isDefault);
+  const agy = kindOf('antigravity');
+  const hasDefault = accounts.some((a) => providerOf(a) === agy.id && a.isDefault);
   if (found.defaultDir && !hasDefault && !taken.has(norm(found.defaultDir))) {
     out.push({ dir: found.defaultDir, isDefault: true, name: defaultName });
     taken.add(norm(found.defaultDir));
@@ -157,7 +168,7 @@ export function agyAccountsToAdd(
   for (const dir of found.dirs ?? []) {
     if (taken.has(norm(dir))) continue;
     const base = dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
-    const name = base.replace(/^\.antigravity-/i, '');
+    const name = base.toLowerCase().startsWith(agy.account.dirPrefix) ? base.slice(agy.account.dirPrefix.length) : base;
     if (!name) continue;
     out.push({ dir, isDefault: false, name });
     taken.add(norm(dir));

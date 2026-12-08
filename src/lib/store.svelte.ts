@@ -14,6 +14,7 @@ import {
   isSessionId, resumeCandidate, restoreSpecFor, sessionForSave, stripResume, trackSession, mcpLoginSpec, duplicateResumeLosers, withResume } from './model.ts';
 import type { Account, Dir, Host, Pane, Provider, Workspace } from './model.ts';
 import { claudeAccountName, displayName, hostKeyBlockedMsg } from './model.ts';
+import { defaultDirOf, kindOf } from './agentkinds.ts'; // kinds: per-agent facts come from the descriptors
 import { fmtDuration, nextAlert, pickAccount } from './policy.ts';
 import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
@@ -90,7 +91,7 @@ export type OpenReq =
   | { kind: 'quick'; text: string }
   | { kind: 'sshinstall'; hostId: string; pubPath: string }
   /** MCP view: sign in to an MCP server with that account (no account = the usual Codex). */
-  | { kind: 'mcplogin'; provider: 'claude' | 'codex' | 'opencode'; accountId: string | null; name: string; cwd?: string; hint?: string };
+  | { kind: 'mcplogin'; provider: Provider; accountId: string | null; name: string; cwd?: string; hint?: string };
 
 class AppState {
   ready = $state(false);
@@ -1105,9 +1106,8 @@ class AppState {
     const useDefault = !!opts.useDefault && !this.hasDefaultAccount(provider);
     let dir: string;
     if (useDefault) {
-      dir = provider === 'antigravity' ? this.providers?.antigravityDir ?? this.home + '\\.gemini'
-        : (provider === 'codex' ? this.providers?.codexDir : this.providers?.opencodeDir)
-        ?? (provider === 'codex' ? this.home + '\\.codex' : this.home + '\\.local\\share\\opencode');
+      // kinds: the usual folder the backend found for this kind, or the one its descriptor names (~\.codex, ~\.gemini...).
+      dir = this.providers?.kinds?.[provider]?.dir ?? defaultDirOf(kindOf(provider), this.home);
     } else {
       dir = accountDir(provider, this.home, name);
       await be.providerPrepare(provider, dir);
@@ -1220,7 +1220,9 @@ class AppState {
     this.accounts = this.accounts.filter((a) => a.id !== id);
     delete this.providerStatus[id];
     // "Ignored" belongs to the scans (~/.claude*, Antigravity folders): Codex and opencode aren't added by themselves.
-    const scanned = providerOf(acc) === 'claude' || providerOf(acc) === 'antigravity';
+    // kinds: the scanned ones are Claude's and the kinds whose signed-in folders are recognised on disk (`ownDirMarker`).
+    const kind = kindOf(providerOf(acc));
+    const scanned = kind.account.manager === 'claude' || !!kind.account.ownDirMarker;
     if (scanned && !this.ignoredDirs.includes(acc.dir)) this.ignoredDirs.push(acc.dir);
     if (this.settings.lastAccountId === id) this.settings.lastAccountId = undefined;
     this.persist();

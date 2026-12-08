@@ -3,11 +3,14 @@
 // Idea: if the user is away >1 h, the prompt cache expires and the next message rewrites the whole context cold.
 // Compacting BEFORE it expires (reading the warm context + writing a summary) is cheaper.
 
+import { agentKind } from './agentkinds.ts';
+
 /** Margin (min) before the cache expires: from there on it's too late to compact. */
 export const SAFETY_MIN = 3;
 
 export interface CompactAgent {
-  agent: 'claude' | 'codex' | 'opencode' | 'antigravity';
+  /** Id of the agent kind (agentkinds.json). */
+  agent: string;
   status: string;
   sessionId?: string;
   ctxTokens: number;
@@ -50,7 +53,8 @@ export function decideCompact(i: CompactInput): CompactDecision {
   const no = (reason: string): CompactDecision => ({ compact: false, reason });
   const a = i.agent;
   if (!i.enabled) return no('disabled');
-  if (a.agent !== 'claude') return no('not-claude');
+  // kinds: only the agents whose descriptor says they can be compacted from outside (`autoCompact`): today, Claude.
+  if (!agentKind(a.agent)?.autoCompact) return no('not-claude');
   if (a.status !== 'idle') return no('not-idle');
   if (!a.sessionId) return no('no-session');
   if (a.ctxTokens < i.ctxK * 1000) return no('context-too-small');

@@ -378,6 +378,11 @@ export function resumePattern(k: AgentKind): RegExp | null {
   return new RegExp(` ${k.launch.resumeArgs.map((a) => a.split('{id}').map(reEsc).join('[0-9a-f-]{36}')).join(' ')}(?= |$)`, 'g');
 }
 
+/** Regex that captures the start of a kind's pane command (`& claude`): its resume arguments go right after it. */
+export function commandHead(k: AgentKind): RegExp {
+  return new RegExp(`^(&\\s*${reEsc(k.launch.command)})(?= |$)`);
+}
+
 // ---------- what is shown ----------
 
 /** What the backend found of one kind on this machine (`provider_detect`). */

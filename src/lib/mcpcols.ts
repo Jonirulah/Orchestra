@@ -4,6 +4,7 @@ import type { McpAccount } from './backend.ts';
 import type { Account } from './model.ts';
 import { displayName, providerLabel, providerOf } from './model.ts';
 import { buildAccountView } from './accountview.ts';
+import { AGENT_KINDS, KIND_IDS, kindOf } from './agentkinds.ts';
 import type { ViewCtx, ViewOpts } from './accountview.ts';
 
 /** Color of the sidebar's loose "Codex (ChatGPT)" launcher (Sidebar.svelte). */
@@ -24,18 +25,23 @@ export interface ColumnIdentity {
 
 const norm = (d: string) => d.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
+/** kinds: start of an account folder's name (`.claude`, `.claude-`, `.codex`, `.codex-`) of the agents with a column per account. */
+const FOLDER_PREFIX = new RegExp(`^(${AGENT_KINDS.filter((k) => k.mcp.reader && !k.mcp.shared)
+  .map((k) => k.account.dirPrefix.slice(0, -1).replace(/\./g, '\\.')).join('|')})-?`);
+
 /** Fallback when the folder isn't an Orchestra account (e.g. ignored): "default" or the folder name. */
 function folderName(a: McpAccount, defaultLabel: string): string {
   if (a.isDefault) return defaultLabel;
   const base = a.dir.split(/[\\/]/).filter(Boolean).pop() ?? a.dir;
-  return base.replace(/^\.(claude|codex)-?/, '').replace(/^\./, '') || base;
+  return base.replace(FOLDER_PREFIX, '').replace(/^\./, '') || base;
 }
 
 /** `labels.defaultAccount`: "Default account"; `labels.opencodeGlobal`: "opencode (global)". */
 export function columnIdentity(a: McpAccount, appAccounts: readonly Account[], labels: { defaultAccount: string; opencodeGlobal: string }): ColumnIdentity {
   const tool = providerLabel(a.provider);
-  if (a.provider === 'opencode') {
-    const oc = appAccounts.filter((x) => providerOf(x) === 'opencode');
+  // kinds: a kind whose MCP configuration is one for all its accounts (`mcp.shared`: opencode) has ONE column.
+  if (kindOf(a.provider).mcp.shared) {
+    const oc = appAccounts.filter((x) => providerOf(x) === a.provider);
     if (oc.length === 1) return { name: displayName(oc[0].name), color: oc[0].color, tool, accounts: oc };
     return { name: labels.opencodeGlobal, color: oc[0]?.color ?? null, tool, accounts: oc };
   }
@@ -49,7 +55,7 @@ export function columnIdentity(a: McpAccount, appAccounts: readonly Account[], l
 /** Columns in sidebar order: by tool (Claude, Codex, opencode) and within, in the saved order
  *  of the accounts; the default Codex without an account goes after the Codex ones (where its launcher is). */
 export function orderColumns(list: readonly McpAccount[], appAccounts: readonly Account[]): McpAccount[] {
-  const P = ['claude', 'codex', 'opencode'];
+  const P = KIND_IDS; // kinds: the order of the descriptors (Claude, Codex, opencode...)
   const rank = (a: McpAccount) => {
     const i = appAccounts.findIndex((x) => providerOf(x) === a.provider && norm(x.dir) === norm(a.dir));
     return i >= 0 ? i : appAccounts.length + (a.isDefault ? 0 : 1);
@@ -70,8 +76,8 @@ export function sidebarEntries(appAccounts: readonly Account[], opts: { sort: Vi
   const hasDefaultCodex = appAccounts.some((a) => providerOf(a) === 'codex' && a.isDefault);
   const out: SidebarEntry[] = [];
   for (const s of buildAccountView(appAccounts, { filter: 'all', sort: opts.sort, group: opts.group }, { ...ctx, hasDefaultCodex })) {
-    // Antigravity: the MCP manager doesn't read agy's configuration yet, so its accounts have no column.
-    for (const a of s.accounts) if (providerOf(a) !== 'antigravity') out.push({ kind: 'account', account: a });
+    // kinds: only the agents whose MCP configuration the manager reads (`mcp.reader` of the descriptor) have a column.
+    for (const a of s.accounts) if (kindOf(providerOf(a)).mcp.reader) out.push({ kind: 'account', account: a });
     for (const r of s.specialRows) if (r === 'codex') out.push({ kind: 'codexLauncher' });
   }
   return out;
@@ -98,11 +104,12 @@ export function sidebarColumns(list: readonly McpAccount[], entries: readonly Si
     }
     const a = e.account;
     const p = providerOf(a);
-    if (p === 'antigravity') continue; // they don't arrive (sidebarEntries removes them); for the type
-    const m = p === 'opencode' ? list.find((x) => x.provider === 'opencode') : list.find((x) => x.provider === p && norm(x.dir) === norm(a.dir));
+    const k = kindOf(p);
+    if (!k.mcp.reader) continue; // they don't arrive (sidebarEntries removes them)
+    const m = k.mcp.shared ? list.find((x) => x.provider === p) : list.find((x) => x.provider === p && norm(x.dir) === norm(a.dir));
     if (m) { if (!used.has(m.id)) { used.add(m.id); out.push(m); } continue; }
-    if (p === 'opencode' && out.some((c) => c.provider === 'opencode')) continue; // already has its column (shared)
-    out.push(empty(p, a.dir, a.isDefault, p === 'claude' && loggedIn(a) === false ? 'noSession' : 'unreadable'));
+    if (k.mcp.shared && out.some((c) => c.provider === p)) continue; // already has its column (shared)
+    out.push(empty(p, a.dir, a.isDefault, k.account.manager === 'claude' && loggedIn(a) === false ? 'noSession' : 'unreadable'));
   }
   return out;
 }
