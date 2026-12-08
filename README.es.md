@@ -47,6 +47,17 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
   rebate una afirmación con pruebas del código, le manda los datos que pidió (cada asesor acaba con
   *"What I need from the agent:"*) o le abre una carpeta del proyecto que ahora puede leer. A los asesores se les pide que
   cambien de opinión solo ante pruebas, y que lo digan cuando lo hagan.
+- **Una conversación por sesión.** Por defecto (`context: "continue"`) una consulta nueva al mismo modelo sigue el hilo de
+  esta sesión con él: solo se envía lo que ha pasado en la sesión desde la última consulta, no toda la transcripción otra vez.
+  El agente elige otro modo cuando importa: `"fresh"` empieza una conversación nueva con toda la transcripción (cuando el
+  asesor ya se ha casado con una postura, cambia el tema o antes de dar por terminado algo importante) y `"blind"` no manda
+  ni transcripción ni plan, solo la pregunta, los archivos y el `git diff` de la carpeta (para verificar un cambio terminado
+  o cuando el problema puede ser el propio enfoque del agente). El esfuerzo del agente decide el modo por defecto: con `max`
+  cada consulta es nueva y un miembro del panel va a ciegas; con `xhigh` el hilo empieza de nuevo tras 6 turnos (se puede
+  cambiar). Cada respuesta dice qué modo se usó y por qué. Si la sesión se compactó, el hilo caducó o la sesión ha crecido
+  demasiado desde la última consulta, empieza un hilo nuevo solo y lo dice.
+- **Papeles.** `role` (o `roles` por modelo en un panel): `red_team` busca el contraejemplo más pequeño que rompe la
+  propuesta; `oracle` escribe los invariantes y casos límite que debe cumplir una solución correcta antes de mirar el código.
 - **Un panel que discute.** `ask_panel` pone todos sus modelos en un solo hilo. `follow_up` con `cross: true` le da a cada uno la
   última respuesta de los demás: tiene que decir en qué no está de acuerdo, qué se les pasó y si cambia su veredicto.
   `rounds: 1-3` hace esas rondas de debate solo y devuelve todas. Un asesor también puede sugerir `Ask <model>:` para que otra
@@ -57,13 +68,16 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
   admiten tareas MCP siguen trabajando mientras dura la consulta y reciben la respuesta después; cancelar una consulta para el
   proceso del modelo.
 
-Pruebas reales (Gemini 4 Argon y Neon por Antigravity, 2026-12-08):
+Pruebas reales, 2026-12-08 (tokens por turno: entrada nueva y, aparte, la parte leída de la caché del proveedor):
 
-| Qué | Primera llamada | Seguimiento |
+| Qué | Primera llamada | Turno siguiente |
 |---|---|---|
-| Neon recuerda una palabra clave del primer turno | 9,4 s · 10,1k tokens de entrada | 4,3 s · 12,6k tokens de entrada, la dijo |
-| Neon revisa código y luego responde a un seguimiento | 262 s · 38,7k tokens de entrada (leyó los archivos) | 56 s · 102,8k tokens de entrada, 0 archivos leídos |
-| Panel Argon + Neon, luego `cross` | 16 s / 23 s · 2,6k / 2,3k de entrada | 25 s / 29 s · 6,4k / 6,4k de entrada |
+| Neon (Antigravity) recuerda una palabra clave del primer turno | 6,0 s · 10,1k | seguimiento: 5,4 s · 2,5k (+8,0k en caché) |
+| Neon revisa código y luego responde a un seguimiento | 262 s (leyó los archivos) | seguimiento: 56 s, 0 archivos leídos |
+| Panel Argon + Neon, luego `cross` | 15 s / 28 s · 11,0k / 10,1k | 15 s / 30 s · 3,7k (+9,0k en caché) / 4,7k (+8,0k en caché) |
+| Neon, sesión de 83k caracteres, luego dos `continue` | 13,1 s · 26,8k (+8,4k en caché) | 11,1 s y 5,6 s · 27,7k y 29,7k (+8,8k / +8,0k en caché) |
+| GPT 6 Luna (OpenRouter), sesión de 96k tokens | 2,4 s · 96k tokens · 0,012 $ | seguimiento: 95 nuevos (+96,5k en caché) · 0,0011 $ |
+| Neon, revisión `blind` de un cambio sin commit | | 29,5 s: leyó el archivo, encontró un fallo con valores falsy, no vio transcripción |
 
 En un panel sobre servidor autoritativo frente a lockstep para 200 zombis en un juego cooperativo de Godot, `cross` hizo que
 cada modelo atacara la respuesta del otro: Argon vio que el único `PackedByteArray` por tick de Neon (1,6-2,4 KB) supera el MTU
@@ -72,11 +86,12 @@ pruebas, retiró una sospecha que había planteado. En el panel más pequeño de
 que Argon añadiera lo que a Neon se le pasó: repetir las entradas recientes en cada paquete UDP para que un paquete perdido no se
 coma un disparo o un salto.
 
-**El coste, sin maquillar:** un seguimiento vuelve a enviar toda la conversación (agy y los modelos HTTP no tienen caché para
-eso; a los asesores Claude y Codex les llegan los turnos anteriores como texto), así que **los tokens de entrada crecen en cada
-turno** (Argon en un debate: 11,1k → 23,5k). A cambio ganas tiempo: el asesor no vuelve a leer el proyecto ni a rehacer su
-razonamiento, y un seguimiento suele ser mucho más rápido que una consulta nueva. Para un tema nuevo, mejor una consulta nueva
-que un seguimiento.
+**El coste, sin maquillar:** un seguimiento o un `continue` es **más rápido** (el asesor no vuelve a leer el proyecto ni a
+rehacer su razonamiento) y casi siempre **más barato**: los modelos HTTP (OpenAI, OpenRouter) y Claude leen los turnos
+anteriores de su caché (GPT 6 Luna, arriba: una décima parte del precio). La caché de Antigravity no está garantizada: en una
+prueba sirvió 30k de una conversación de 32k y en otra solo su propio prefijo de ~8k, así que cada turno volvió a pagar la
+conversación. Una conversación que sigue arrastra además la opinión anterior del asesor; `fresh` y `blind` son
+independientes, y pagan todo el contexto otra vez.
 
 ## Funciones
 

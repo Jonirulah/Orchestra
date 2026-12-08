@@ -264,16 +264,42 @@ A consult is the start of a conversation. Every answer ends with a line like
 - **`threads`**: lists this session's threads (id, models × turns, age, folder, topic); `all: true` lists every thread.
 - Advisors may end with `Ask <model>:` when another family should check a concrete point; the agent decides whether to do it.
 
+**One thread per session and model (`context`)**: a consult without `follow_up` does not always start from zero. With
+`context: "continue"` (the default) it carries on this session's thread with that model, or with that set of models on
+`ask_panel`: the first consult sends the transcript, the next ones only what happened in the session since the last consult
+(under `<session_since_last_consult>`), so the advisor keeps what it read. It starts a new thread on its own, and says why in
+the first line of the answer, when the session was compacted or rewound, the thread expired, a model is not in it, the session
+grew too much since the last consult, or the conversation could not be resumed. The agent can choose:
+
+- `"continue"`: keep iterating on the same work. Cheap and fast, but the advisor carries its earlier view.
+- `"fresh"`: a new conversation with the whole transcript. Use it when the advisor has committed to a position, the topic
+  changed, or before declaring something important done.
+- `"blind"`: a new conversation with **no** transcript and no plan: only the question, files, images and the `git diff HEAD` of
+  the folder (uncommitted changes, without `.env`, key or certificate files; new files are listed by name). Use it to verify a
+  finished change, or when the agent's own framing may be the problem. A blind consult never becomes the session thread.
+
+When the agent does not pass `context`, its effort decides (Claude Code tells the addon through `CLAUDE_EFFORT`; other hosts
+count as the default): `low` to `high` continue; `xhigh` continues until the thread has **Fresh thread after N turns** turns
+(Settings → Addons → Second Opinion, 6 by default) and then starts fresh; `max` always starts fresh and, on a panel, sends the
+last model blind. An explicit `context` always wins.
+
+**Roles**: `role` on `ask`, or `roles` on `ask_panel` (for example `{"argon": "red_team", "neon": "oracle"}`):
+`red_team` looks for the smallest concrete counter-example that makes the proposal fail; `oracle` writes the invariants and
+edge cases a correct solution must meet before it looks at the code, then checks each one.
+
 **How each provider continues**: Antigravity models resume their own conversation, on the same account (it does not rotate: if
 that account is out of quota or no longer enabled, the agent is told to start a new consult). Claude and Codex advisors get the
 earlier turns again as text (no session is saved in your accounts). HTTP models (OpenRouter, local server) get the whole message
-history.
+history, always in the same order, so the provider's prompt cache can serve it.
 
-**Cost and when to start fresh**: a follow-up re-sends the whole conversation, so input tokens grow every turn (Argon in a debate
-went from 11.1k to 23.5k). It is usually much faster than a new consult because the advisor does not read the project again
-(a code review took 262 s; its follow-up 56 s). Start a new consult instead of following up when the topic changes, when the
-thread is long and the earlier turns no longer matter, or when the advisor's account has run out of quota. Threads are kept 14
-days (`addons/second-opinion/threads` in the data folder); a turn that was cancelled or failed for every model is not recorded.
+**Cost and when to start fresh**: the answer header shows each turn's tokens: the new input, then in brackets the part read
+from the provider's cache (`2.5k (+8.0k cached)→99 tokens`). A follow-up or a `continue` is faster than a new consult because
+the advisor does not read the project again (a code review took 262 s; its follow-up 56 s), and usually cheaper: OpenRouter
+and Claude serve the earlier turns from their cache (GPT 6 Luna on a 96k-token session: $0.0011 for a follow-up against $0.012
+for a new consult). Antigravity's cache varies: in some runs it served almost the whole earlier conversation, in others only its
+own ~8k prefix, and then each turn pays the conversation again. Start fresh when the topic changes, when the thread is long and
+the earlier turns no longer matter, or when the advisor's account has run out of quota. Threads are kept 14 days
+(`addons/second-opinion/threads` in the data folder); a turn that was cancelled or failed for every model is not recorded.
 
 **Consults in the background** (off by default): when ticked, `ask` and `ask_panel` accept MCP tasks, so an agent that supports
 them gets the call back at once and the answer when it is ready; agents that do not support tasks wait as always. It applies to

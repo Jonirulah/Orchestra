@@ -24,6 +24,31 @@ Second Opinion becomes a conversation: follow-ups, panel debates and threads ("S
   support them keep working while a consult runs. Cancelling a consult (plain call or task) stops the model's process tree, and a
   cancelled or completely failed turn is not recorded in the thread.
 - The live consult drawer labels a follow-up with its turn and thread, and "consulting with" names the models of the thread.
+- **One thread per session and model** (`context`): a consult without `follow_up` continues this session's thread with that
+  model (or panel) and sends only what happened in the session since the last consult (`"continue"`, the default); `"fresh"`
+  starts a new conversation with the whole transcript; `"blind"` sends no transcript or plan, only the question, files and the
+  folder's `git diff`. The caller's effort sets the default (`max`: fresh, and one panel member blind; `xhigh`: fresh after
+  **Fresh thread after N turns**, 6 by default). The answer says which mode was used and why, and falls back to a new thread when
+  the session was compacted, the thread expired or the session grew too much.
+- **Roles** for advisors: `role` / `roles` with `red_team` (find the smallest counter-example) or `oracle` (invariants and edge
+  cases before looking at the code).
+- GPT 6.2 Sol and GPT 6 Luna (OpenRouter) in the default model list, with their prices.
+
+### Changed
+
+- Token counts are **per turn**: Antigravity reports the totals of a conversation, so the header, the log and the live drawer
+  now show this turn's new input and, apart, what was read from the provider's cache (`2.5k (+8.0k cached)→99 tokens`). HTTP
+  models report and bill the cached part apart too.
+
+### Fixed
+
+- **Long sessions lost the question with Antigravity models** (also in 0.5.x): agy silently cuts a message over ~191 KB, so a
+  long transcript could push the question out. The whole message is now kept under 175 KB (the transcript shrinks to the first
+  message and the latest part), the question also goes first, files that alone are too big are refused with a clear reason, and
+  automatic debate rounds do not start when an answer shows the question did not arrive.
+- A transcript with a very long run of characters without spaces (a pasted blob, a long id) could hang a consult for tens of
+  seconds while removing emails; it now takes milliseconds.
+- A very long first message no longer pushes the latest messages out of the transcript sent to the advisor.
 
 ### Security
 

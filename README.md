@@ -46,6 +46,17 @@ xterm.js: an executable of about 15 MB, no Electron.
   it rebuts a claim with evidence from the code, sends the data the advisor asked for (each advisor ends with
   *"What I need from the agent:"*), or shares a project folder it can now read. Advisors are told to change their mind only on
   evidence, and to say so when they do.
+- **One conversation per session.** By default (`context: "continue"`) a new consult with the same model carries on this
+  session's thread with it: only what happened in the session since the last consult is sent, not the whole transcript again.
+  The agent picks another mode when it matters: `"fresh"` starts a new conversation with the whole transcript (when the
+  advisor has committed to a position, the topic changed, or before calling something important done), and `"blind"` sends
+  no transcript and no plan at all, only the question, files and the `git diff` of the folder (to verify a finished change,
+  or when the agent's own framing may be the problem). The caller's effort sets the default: at `max` every consult is fresh
+  and one panel member goes blind; at `xhigh` a thread starts fresh after 6 turns (configurable). Every answer says which mode
+  was used and why. If the session was compacted, the thread expired or the session grew too much since, it starts a new
+  thread on its own and says so.
+- **Roles.** `role` (or `roles` per model in a panel): `red_team` hunts for the smallest counter-example that breaks the
+  proposal; `oracle` writes the invariants and edge cases a correct solution must meet before it looks at the code.
 - **A panel that argues.** `ask_panel` puts all its models in one thread. `follow_up` with `cross: true` gives each one the
   others' latest answers: it must say where it disagrees, what they missed and whether its verdict changes. `rounds: 1-3` runs
   those debate rounds on its own and returns every round. An advisor can also suggest `Ask <model>:` to have another
@@ -55,13 +66,16 @@ xterm.js: an executable of about 15 MB, no Electron.
 - **Optional background mode.** With **Settings → Addons → Second Opinion → Consults in the background**, agents that support MCP
   tasks keep working while a consult runs and get the answer later; cancelling a consult stops the model's process.
 
-Real runs (Gemini 4 Argon and Neon through Antigravity, 2026-12-08):
+Real runs, 2026-12-08 (tokens are per turn: new input, then the part read from the provider's cache):
 
-| What | First call | Follow-up |
+| What | First call | Next turn |
 |---|---|---|
-| Neon remembers a code word from the first turn | 9.4 s · 10.1k input tokens | 4.3 s · 12.6k input tokens, answered it |
-| Neon reviews code, then answers a follow-up about it | 262 s · 38.7k input tokens (read the files) | 56 s · 102.8k input tokens, read 0 files |
-| Panel Argon + Neon, then `cross` | 16 s / 23 s · 2.6k / 2.3k input | 25 s / 29 s · 6.4k / 6.4k input |
+| Neon (Antigravity) remembers a code word from the first turn | 6.0 s · 10.1k | follow-up: 5.4 s · 2.5k (+8.0k cached) |
+| Neon reviews code, then answers a follow-up about it | 262 s (read the files) | follow-up: 56 s, read 0 files |
+| Panel Argon + Neon, then `cross` | 15 s / 28 s · 11.0k / 10.1k | 15 s / 30 s · 3.7k (+9.0k cached) / 4.7k (+8.0k cached) |
+| Neon, session of 83k characters, then two `continue` | 13.1 s · 26.8k (+8.4k cached) | 11.1 s and 5.6 s · 27.7k and 29.7k (+8.8k / +8.0k cached) |
+| GPT 6 Luna (OpenRouter), session of 96k tokens | 2.4 s · 96k tokens · $0.012 | follow-up: 95 new (+96.5k cached) · $0.0011 |
+| Neon, `blind` review of an uncommitted change | | 29.5 s: read the file, found a falsy-value bug, saw no transcript |
 
 In a panel on server-authoritative sync against lockstep for 200 zombies in a Godot co-op game, `cross` made each model attack
 the other's answer: Argon caught that Neon's single `PackedByteArray` per tick (1.6-2.4 KB) is over the ~1200-byte MTU and
@@ -69,10 +83,11 @@ fragments, both flagged that the other had missed lag compensation, and Neon, re
 raised. In the smaller panel of the table (4-player co-op), `cross` had Argon add what Neon missed: redundant recent inputs in
 every UDP packet, so a lost packet does not drop a shot or a jump.
 
-**The honest cost:** a follow-up re-sends the whole conversation (agy and HTTP models have no cache for it; Claude and Codex
-advisors get the earlier turns again as text), so **input tokens grow every turn** (Argon in a debate: 11.1k → 23.5k). What you
-get back is time: the advisor does not re-read the project or rebuild its reasoning, so a follow-up is usually much faster than a
-new consult. For a new topic, start a fresh consult instead of following up.
+**The honest cost:** a follow-up or a `continue` is **faster** (the advisor does not re-read the project or rebuild its
+reasoning) and usually **cheaper**: HTTP models (OpenAI, OpenRouter) and Claude read the earlier turns from their prompt cache
+(GPT 6 Luna above: a tenth of the price). Antigravity's cache is not guaranteed: in one run it served 30k of a 32k
+conversation, in another only its own ~8k system prefix, so each turn paid the conversation again. A continued conversation
+also carries the advisor's earlier view; `fresh` and `blind` are independent, and pay the whole context again.
 
 ## Features
 
