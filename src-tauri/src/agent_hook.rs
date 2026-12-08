@@ -23,6 +23,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     match kind.as_str() {
         "codex" => crate::hooks_codex::run(event, Path::new(dir)),
+        "agy" => crate::hooks_agy::run(event, Path::new(dir)),
         _ => 0,
     }
 }
@@ -38,6 +39,7 @@ mod tests {
     #[test]
     fn only_the_flag_in_second_place_is_a_hook_invocation() {
         assert!(is_hook_invocation(&args(&["orchestra.exe", "--agent-hook", "codex", "Stop", "C:/data"])));
+        assert!(is_hook_invocation(&args(&["orchestra.exe", "--agent-hook", "agy", "Stop", "C:/data"])));
         assert!(!is_hook_invocation(&args(&["orchestra.exe"])));
         assert!(!is_hook_invocation(&args(&["orchestra.exe", "--si-hook", "C:/data/si"])));
         assert!(!is_hook_invocation(&args(&["orchestra.exe", "x", "--agent-hook"])));
@@ -49,6 +51,9 @@ mod tests {
         assert_eq!(run(&args(&["orchestra.exe", "--agent-hook", "codex"])), 0);
         assert_eq!(run(&args(&["orchestra.exe", "--agent-hook", "codex", "Stop"])), 0);
         assert_eq!(run(&args(&["orchestra.exe", "--agent-hook", "codex", "Stop", ""])), 0);
+        assert_eq!(run(&args(&["orchestra.exe", "--agent-hook", "agy"])), 0);
+        assert_eq!(run(&args(&["orchestra.exe", "--agent-hook", "agy", "Stop"])), 0);
+        assert_eq!(run(&args(&["orchestra.exe", "--agent-hook", "agy", "Stop", ""])), 0);
         assert_eq!(run(&args(&["orchestra.exe", "--agent-hook", "nope", "Stop", "C:/data"])), 0);
     }
 }

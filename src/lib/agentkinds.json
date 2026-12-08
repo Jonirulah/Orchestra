@@ -166,8 +166,8 @@
       "statusline": false,
       "autoCompact": false,
       "consumption": false,
-      "hooks": "none",
-      "capabilities": { "siMode": false, "guardRules": false, "receipts": false },
+      "hooks": "agy-plugin",
+      "capabilities": { "siMode": true, "guardRules": true, "receipts": false },
       "verified": "docs-only",
       "secondOpinion": { "account": "agy", "target": "agy" }
     },

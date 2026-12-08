@@ -19,6 +19,7 @@ mod guard;
 mod guard_hook;
 mod history;
 mod history_search;
+mod hooks_agy; // agy-x: Antigravity adapter + its opt-in plugin
 mod hostkey;
 mod hooks_codex; // codex-x: Codex CLI adapter (hooks registered per launch with -c)
 mod idle;
@@ -213,6 +214,11 @@ fn main() {
             si_mode::si_remove,
             si_mode::si_sync,
             si_mode::si_quota,
+            // agy-x: Antigravity hooks (opt-in plugin per account)
+            hooks_agy::agy_hooks_info,
+            hooks_agy::agy_hooks_status,
+            hooks_agy::agy_hooks_install,
+            hooks_agy::agy_hooks_remove,
             metrics::metrics_sample,
             metrics::metrics_reset,
             metrics::metrics_history,

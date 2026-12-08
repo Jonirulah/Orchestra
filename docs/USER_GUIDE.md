@@ -626,6 +626,72 @@ everything about it says *experimental (not verified live)* until the check at t
   review* by hand instead (only the first prompt is run then). `--help` lists the options. Until this has passed, nothing above
   is known to work with a real Codex.
 
+<!-- agents-x (agy-x): Antigravity section -->
+### Antigravity terminals (opt-in plugin)
+
+The mode and the [guard rules](#guard-rules) also reach **Antigravity** (`agy`) terminals, through a small plugin for the agy CLI
+that you install per account. Orchestra never installs it by itself.
+
+- **Why a plugin**: Antigravity loads hooks only from its own configuration folder; Orchestra cannot hand them over when it starts
+  the terminal, as it does for Claude Code. This is the one place where Orchestra writes inside an agent's configuration, and it
+  does so only when you press the button.
+- **Install**: **Settings → Addons → Antigravity: Orchestra hooks** lists your Antigravity accounts. **Install Orchestra hooks**
+  writes one folder, `.gemini\config\plugins\orchestra\` inside that account's folder (your user folder for the default account),
+  with four files: `plugin.json`, `hooks.json`, `hook.cmd` and `.orchestra-install.json` (the note of which folders the install had
+  to create). The card shows the exact path. Nothing else is changed: no settings file, no other plugin. The account must have
+  been opened with Antigravity at least once.
+- **Remove**: **Remove** on the same card deletes those files and the folders the install created, so the configuration is byte
+  for byte what it was. Files you added to that folder yourself are kept. Deleting the folder by hand has the same effect.
+- **Restart once**: agy reads its plugins when it starts, and a terminal gets Orchestra's variables when it is opened. Restart the
+  account's Antigravity terminals after installing or removing; one that was already open and is in the mode says
+  **restart to apply**.
+- **Only in Orchestra's terminals**: `hook.cmd` exits at once unless the three variables that Orchestra sets on its own Antigravity
+  terminals are present (`ORCHESTRA_AGENT_HOOKS`, `ORCHESTRA_AGENT_HOOK_EXE`, `ORCHESTRA_AGENT_HOOK_DIR`). An `agy` you start in
+  any other terminal, and the `agy` a Second Opinion consult launches, run as if the plugin were not there. The plugin holds no
+  path of its own: the variables say which Orchestra answers, so it never goes stale when Orchestra is updated or moved.
+- **What it does there**: the same checks as in Claude Code, by the same code. A turn that calls for a consult is held once with
+  the reason; a **block** rule refuses the tool call with your message; the SI button, the second status line and the agent tree
+  show the same states. The level is chosen the same way (the SI button, the account's default on the card, the global default).
+- **Differences from Claude Code**:
+  - agy cannot attach a note to a tool call: the note of a **warn** rule, like the mode's reminder, reaches the agent as a system
+    message with its next step.
+  - Orchestra never approves a tool call in your place: when no rule objects it says nothing, and agy's own permission flow
+    decides as usual.
+  - A turn that ended in an error (quota, network) or that you cancelled is never held.
+  - Inside Antigravity subagents the rules apply and the mode asks for nothing.
+  - [Subagent receipts](#subagent-receipts) are not available for Antigravity.
+  - In agy, Second Opinion's `ask` and `ask_panel` are reached through its `call_mcp_tool` tool; the mode's texts tell the
+    agent how. As with any agent that is asked to consult, the Second Opinion addon must be installed for that account.
+- **How far it is verified**: for now every line of the card, and the mode line of an Antigravity terminal, says
+  **experimental (not verified live)**. What has been seen for real is one session of the installed agy 1.5.26 with this
+  plugin answering, run on its own (headless, outside an Orchestra terminal, in a configuration folder of its own): the
+  mode's notice reached the agent, a **block** rule refused a write with its message and nothing was written, the turn
+  that changed a file under `net/` was held once, the agent consulted Second Opinion through `call_mcp_tool`, and the turn
+  then ended as consulted. What agy sent to the hooks in that session is kept and replayed by the tests, and through the
+  plugin as the card installs it in an Orchestra terminal, where the indicator goes through *consult due*, *consult
+  requested* and *consulted*. Not seen in a real session yet: those turns typed in an Orchestra terminal from start to
+  end, the refusal to launch agents before the plan is consulted, subagents, the same test failing twice, and the note
+  of a **warn** rule.
+- **What it relies on**: agy telling its hooks the result of each tool call. agy 1.5.26 does; its documentation does not
+  promise it. With an agy that does not, a consult is never counted (after its one hold the turn is let go and shown as
+  **unvalidated**) and a failing test goes unnoticed; the rules work the same.
+- **Verifying it for real** costs four short model turns of the Google account signed in on this machine (cheapest
+  model by default):
+
+  ```
+  node scripts/e2e-si-agy.mjs <orchestra.exe> <work folder> --dry --replay
+  node scripts/e2e-si-agy.mjs <orchestra.exe> <work folder>
+  ```
+
+  The first line spends nothing: a separate Orchestra with its own data folder and a scratch agy configuration folder,
+  the plugin installed and removed with the card's buttons, and the recorded session replayed through it. The second
+  also types four prompts in an Antigravity terminal (a trivial question, a small edit, a write a block rule forbids,
+  an edit under `net/`) and prints each check as PASS or FAIL; `--floor=0.06` stops before a turn when less than that
+  fraction of the weekly quota is left. Neither writes in your real agy configuration (checked file by file).
+- If anything goes wrong (Orchestra is closed or was moved, a file cannot be read), the agent simply continues. The decisions are
+  in the same `si/hook.log`: the mode's lines look as they do for Claude Code, and what the adapter decided without the mode (a
+  rule's refusal or note, a turn that ended in an error) is marked `"agent":"agy"`.
+
 ## Consumption
 
 **Consumption** in the top bar shows where the tokens of Claude Code go, computed from the transcripts on this PC (nothing is sent).

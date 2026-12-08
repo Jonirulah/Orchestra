@@ -44,6 +44,7 @@ import addons from './addons.ts';
 import guard from './guard.ts';
 import history from './history.ts';
 import simode from './simode.ts';
+import agyhooks from './agyhooks.ts'; // agy-x: Orchestra hooks for Antigravity
 import codexhooks from './codexhooks.ts'; // codex-x
 
 export const en = {
@@ -92,5 +93,6 @@ export const en = {
   ...guard,
   ...history,
   ...simode,
+  ...agyhooks, // agy-x
   ...codexhooks,
 };

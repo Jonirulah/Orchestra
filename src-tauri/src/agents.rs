@@ -673,6 +673,10 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf], so_bas
     // which conversation, model and context it has (crate::agy_pane); the others are only "running".
     let mut info = detect_plain(&tree, pane_id)?;
     crate::agy_pane::fill(&mut info, &tree, sys, dirs);
+    // agents-x (agy-x): the mode line of an Antigravity pane comes from what its hooks recorded (hooks_agy.rs).
+    if let (true, Some(base)) = (info.agent == "antigravity", so_base) {
+        info.si = crate::hooks_agy::pane_si(base, pane_id);
+    }
     // codex-x: a Codex pane in the mode shows what its hooks recorded (hooks_codex.rs). `started` keeps a pane from
     // showing the state of a session that an earlier Codex process ran in it.
     if info.agent == "codex" {

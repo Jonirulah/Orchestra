@@ -107,7 +107,8 @@ test('terminals.ts launches and restarts with the environment computed at that m
   assert.match(src, /hooks\.spawnEnv \? hooks\.spawnEnv\(pane\)/);
   const store = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
   // Wrapped by the Super Intelligence mode, which only adds the pane id on top.
-  assert.match(store, /spawnEnv: \(pane\) => this\.siEnv\(pane, spawnEnv\(pane, this\.settings\.agentEnv, this\.accounts\)\)/);
+  // agents-x (agy-x): an agent's own step may wrap it (agyEnv: the hook variables of an Antigravity pane with the plugin).
+  assert.match(store, /spawnEnv: \(pane\) => (?:this\.\w+Env\(pane, )*this\.siEnv\(pane, spawnEnv\(pane, this\.settings\.agentEnv, this\.accounts\)\)/);
 });
 
 test('code mode switch: adds or removes only that variable', () => {

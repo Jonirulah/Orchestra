@@ -10,6 +10,7 @@ import type { SiCaps } from './simode.ts';
 import { DEFAULTS, clampSettings } from './settings.ts';
 import { RESERVED_ENV } from './agentenv.ts';
 import { agyCommand, claudeSpec, codexSpec } from './model.ts';
+import { agyHooksSource } from './agyhooks.ts'; // agents-x (agy-x): which Antigravity accounts have Orchestra's plugin
 import { codexHooksSource } from './codexhooks.ts'; // codex-x
 
 const acc = (id: string, si?: unknown) => ({ id, name: id, dir: `C:\\Users\\u\\.claude-${id}`, isDefault: false, color: '#fff', provider: 'claude' as const, si });
@@ -209,8 +210,11 @@ test('availability comes from the capability lookup, not from the name of the ag
   assert.deepEqual(si.SI_CAPS.claude, { hooks: 'claude', siMode: true, verified: 'live' });
   assert.deepEqual([siAvailable(claudePane('p-1', 'a')), si.siExperimental(claudePane('p-1', 'a'))], [true, false]);
   assert.deepEqual([siAvailable(cmdPane('& codex')), siAvailable(cmdPane(agyCommand(agyAcc))), siAvailable(cmdPane('& opencode'))], [false, false, false]);
-  assert.equal(si.siAgentNames(), 'Claude Code, Codex');
-  assert.equal(si.siExperimentalNames(), 'Codex');
+  // agents-x (agy-x): Antigravity is in the table through the opt-in plugin (hooks_agy.rs); a pane of an account that
+  // does not have the plugin (the one above) still has no mode. Experimental until its row says 'live'.
+  assert.equal(si.SI_CAPS.antigravity?.hooks, 'agy-plugin');
+  assert.equal(si.siAgentNames(), 'Claude Code, Codex, Antigravity');
+  assert.equal(si.siExperimentalNames(), si.SI_CAPS.antigravity?.verified === 'live' ? 'Codex' : 'Codex, Antigravity');
   assert.deepEqual(si.SI_CAPS.codex, { hooks: 'codex', siMode: true, verified: 'docs-only' });
   codexHooksSource(() => ({ on: true, info: { commands: [['Stop', 'orchestra.exe --agent-hook codex Stop C:\\d']], timeout: 20 } }));
 
@@ -222,7 +226,12 @@ test('availability comes from the capability lookup, not from the name of the ag
     opencode: { hooks: 'none', siMode: true, verified: 'live' },
   };
   assert.deepEqual([si.siAvailable(cmdPane('& codex'), caps), si.siExperimental(cmdPane('& codex'), caps)], [true, true]);
-  assert.deepEqual([si.siAvailable(cmdPane(agyCommand(agyAcc)), caps), si.siExperimental(cmdPane(agyCommand(agyAcc)), caps)], [true, false]);
+  // agents-x (agy-x): the plugin kind also needs the plugin in the account of the pane (agyhooks.ts).
+  const agyPane = { ...cmdPane(agyCommand(agyAcc)), ref: 'lab' };
+  assert.equal(si.siAvailable(agyPane, caps), false);
+  agyHooksSource(() => ({ lab: { state: 'current', dir: '', files: [] } }));
+  assert.deepEqual([si.siAvailable(agyPane, caps), si.siExperimental(agyPane, caps)], [true, false]);
+  agyHooksSource(() => ({}));
   assert.equal(si.siCapabilityOf(cmdPane('& codex'), caps)?.hooks, 'codex');
   // No hooks = no mode, whatever the flag says; an agent that is not in the table has no mode either.
   assert.equal(si.siAvailable(cmdPane('& opencode'), caps), false);
@@ -244,5 +253,5 @@ test('a capability built from the documentation alone shows as experimental', ()
   assert.equal(m.filter((i) => i.id.startsWith('level:')).length, 4);
   // Where the mode is not available the menu says which agents it works with, from the same table.
   const na = siMenu({ level: 'off', source: 'default', own: undefined, inherited: 'off', available: false, set: () => {}, openSettings: () => {} });
-  assert.equal(na[0].label, 'Not available for this agent (works with: Claude Code, Codex)');
+  assert.equal(na[0].label, 'Not available for this agent (works with: Claude Code, Codex, Antigravity)'); // agents-x: the table has Codex and Antigravity now
 });

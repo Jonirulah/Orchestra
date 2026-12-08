@@ -6,6 +6,7 @@
   import { app } from '../lib/store.svelte.ts';
   import Toggle from './Toggle.svelte';
   import SettingsSi from './SettingsSi.svelte';
+  import SettingsAgyHooks from './SettingsAgyHooks.svelte'; // agents-x (agy-x)
   import SettingsCodexHooks from './SettingsCodexHooks.svelte'; // codex-x
   import {
     accountRows, canActivate, configWithRows, effortApplies, EFFORTS, healthRows, modelHealth, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, IMAGE_LIMITS,
@@ -458,6 +459,7 @@
   {#if msg}<p class="s-state" class:ok={msg.ok} class:bad={!msg.ok} data-testid="so-msg">{msg.text}</p>{/if}
 </div>
 <SettingsSi />
+<SettingsAgyHooks /> <!-- agents-x (agy-x): Orchestra hooks per Antigravity account -->
 <SettingsCodexHooks />
 
 <style>

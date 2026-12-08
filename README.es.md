@@ -155,6 +155,13 @@ hooks en la línea de comandos del terminal y no edita nada de tu configuración
 *sin validar*. `scripts/e2e-si-codex.mjs` es la comprobación que hay que pasar cuando Codex esté instalado (ver la
 [guía de usuario](docs/USER_GUIDE.md#codex-terminals-hooks-experimental-not-verified-live)).
 
+Los **terminales de Antigravity** también pueden recibirlos, mediante un pequeño plugin para la CLI agy que instalas por cuenta
+(Ajustes → Addons → *Antigravity: hooks de Orchestra*; **Quitar** deja la configuración byte a byte como estaba). Solo responde
+en los terminales que abre Orchestra. También es *experimental (sin verificar en vivo)*: una sesión real de agy 1.5.26 mostró que
+funcionan el aviso, el rechazo de una regla de bloqueo, la retención y la consulta, y esa sesión se reproduce en las pruebas; los
+mismos turnos escritos en un terminal de Orchestra aún no se han ejecutado (ver la
+[guía de usuario](docs/USER_GUIDE.md#antigravity-terminals-opt-in-plugin)).
+
 ### También nuevo en esta versión
 
 - **Recibos de subagentes y reglas de guarda.** Cuando un subagente vuelve, el agente padre recibe un recibo calculado por
@@ -238,6 +245,9 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
 - **Reglas de guarda** (Ajustes → Reglas): tus propias reglas `warn` / `block`, que se comprueban antes de que un agente de Claude Code use una herramienta.
 - **Hooks en terminales de Codex** (Ajustes → Addons; apagado por defecto, *experimental: sin verificar en vivo*): el modo y
   las reglas de guarda para Codex, mediante los hooks del propio Codex en la línea de comandos de arranque. Sin recibos para los subagentes de Codex.
+- **Hooks de Orchestra para Antigravity** (Ajustes → Addons; se instala por cuenta, *experimental: sin verificar en vivo*): el modo y
+  las reglas de guarda para los terminales de Antigravity, mediante un plugin para la CLI agy que Orchestra instala y quita solo
+  cuando pulsas el botón. Sin recibos para los subagentes de Antigravity.
 - **Carga de la máquina para los agentes**: las herramientas MCP `machine_status` y `wait_for_resources` (CPU, RAM, GPU y VRAM, procesos que más gastan).
 - Política de selección de cuenta (manual, por turnos, reinicio más cercano, más cuota libre) y **autocompactado** opcional mientras
   estás ausente (escribe `/compact` en un Claude inactivo poco antes de que caduque su caché del prompt; experimental).

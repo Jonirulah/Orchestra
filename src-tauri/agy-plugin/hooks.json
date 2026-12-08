@@ -1,0 +1,8 @@
+{
+  "orchestra": {
+    "PreInvocation": [{ "type": "command", "command": ".\\hook.cmd PreInvocation", "timeout": 10 }],
+    "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": ".\\hook.cmd PreToolUse", "timeout": 10 }] }],
+    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": ".\\hook.cmd PostToolUse", "timeout": 10 }] }],
+    "Stop": [{ "type": "command", "command": ".\\hook.cmd Stop", "timeout": 10 }]
+  }
+}
