@@ -394,7 +394,7 @@ mod tests {
         std::fs::write(data.join("si").join("config.json"), json!({"panes": {"p-1": "consult"}}).to_string()).unwrap();
         let on = text(Some("p-1"));
         assert!(on.contains("\n- UNVALIDATED risky-edits: 1 file(s) "), "{on}");
-        assert!(on.contains("server/net/src/server.rs") && !on.contains("addon_api"), "{on}");
+        assert!(on.contains("server/net/src/server.rs") && !on.contains("lobby_api"), "{on}");
         assert!(on.lines().count() <= 9, "{on}");
         for pane in [Some("p-2"), None, Some(""), Some("../p-1"), Some("P-1")] {
             assert!(!text(pane).contains("UNVALIDATED"), "{pane:?}");
@@ -408,9 +408,9 @@ mod tests {
         named["orchestra_pane"] = json!("p-2");
         assert!(!context(&hook_decide(&named, &data).unwrap()).contains("UNVALIDATED"));
         // The risk paths are the owner's, from the file the mode reads.
-        std::fs::write(data.join("si").join("config.json"), json!({"panes": {"p-1": "max"}, "globs": ["**/addon_api/**"]}).to_string()).unwrap();
+        std::fs::write(data.join("si").join("config.json"), json!({"panes": {"p-1": "max"}, "globs": ["**/lobby_api/**"]}).to_string()).unwrap();
         let own = text(Some("p-1"));
-        assert!(own.contains("- UNVALIDATED risky-edits: 1 file(s) ") && own.contains("server/addon_api/src/lib.rs") && !own.contains("server/net/src/server.rs"), "{own}");
+        assert!(own.contains("- UNVALIDATED risky-edits: 1 file(s) ") && own.contains("server/lobby_api/src/lib.rs") && !own.contains("server/net/src/server.rs"), "{own}");
         let _ = std::fs::remove_dir_all(&base);
     }
 

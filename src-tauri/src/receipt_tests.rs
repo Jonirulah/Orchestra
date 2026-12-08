@@ -1020,9 +1020,9 @@ fn deleting_a_test_file_is_erosion() {
     let r = compute(EROSION_DELETED, &fx("a3d5f7b9d1f3b5d7f"));
     assert!(has(&r, "test-erosion"), "{:?}", r.warnings);
     assert_eq!(r.erosion, ["1 test file(s) deleted"]);
-    assert_eq!((r.erosion_files.clone(), r.erosion_count), (strs(&["game/tests/net/launch_join_test.gd"]), 1));
+    assert_eq!((r.erosion_files.clone(), r.erosion_count), (strs(&["game/tests/net/url_split_test.gd"]), 1));
     let text = render(&r);
-    assert!(text.contains("- WARNING test-erosion: 1 test file(s) deleted: game/tests/net/launch_join_test.gd"), "{text}");
+    assert!(text.contains("- WARNING test-erosion: 1 test file(s) deleted: game/tests/net/url_split_test.gd"), "{text}");
     // Godot running one of the project's scripts is not a known runner: listed, not counted.
     assert_eq!((r.runs_total, r.not_counted_count), (0, 1), "{:?}", r.not_counted);
 }
@@ -1032,11 +1032,11 @@ fn real_edits_that_weaken_tests_are_erosion() {
     let r = compute(EROSION_REAL, &fx("a5f7b9d1f3b5d7f9b"));
     assert!(has(&r, "test-erosion"), "{:?}", r.warnings);
     assert_eq!(r.erosion, ["3 assertion(s) removed", "1 lint allow(s) added in test code"]);
-    assert_eq!(r.erosion_files, ["core/src/tests/robustness.rs", "server/addon_host/tests/queue.rs", "server/addon_host/tests/support/udp_client.rs"]);
+    assert_eq!(r.erosion_files, ["core/src/tests/robustness.rs", "server/lobby_host/tests/queue.rs", "server/lobby_host/tests/support/udp_client.rs"]);
     assert_eq!(r.erosion_count, 3);
     let text = render(&r);
     assert!(
-        text.contains("- WARNING test-erosion: 3 assertion(s) removed, 1 lint allow(s) added in test code: core/src/tests/robustness.rs, server/addon_host/tests/queue.rs, server/addon_host/tests/support/udp_client.rs"),
+        text.contains("- WARNING test-erosion: 3 assertion(s) removed, 1 lint allow(s) added in test code: core/src/tests/robustness.rs, server/lobby_host/tests/queue.rs, server/lobby_host/tests/support/udp_client.rs"),
         "{text}"
     );
 }
@@ -1700,9 +1700,9 @@ fn words_that_only_look_like_skip_markers_are_not_erosion() {
 #[test]
 fn building_the_tests_without_running_them_is_a_build() {
     // `cargo test --no-run` compiles the tests and runs none: its exit code is the whole result.
-    assert_eq!(recognise("cargo test --release -p addon_host --test queue --no-run", &[]), Some("build"));
+    assert_eq!(recognise("cargo test --release -p lobby_host --test queue --no-run", &[]), Some("build"));
     assert_eq!(recognise("cargo test --no-run --workspace", &[]), Some("build"));
-    assert_eq!(recognise("cargo test -p addon_host", &[]), Some("test"));
+    assert_eq!(recognise("cargo test -p lobby_host", &[]), Some("test"));
     let mut t = T::new();
     t.edit("E:/repo/src/a.rs").sh("cargo test --no-run", 0, "   Compiling x v0.1.0\n    Finished `test` profile [unoptimized] target(s) in 9.1s\n  Executable unittests src/main.rs (target/debug/deps/x-1.exe)").done("Done.");
     let r = t.receipt();
