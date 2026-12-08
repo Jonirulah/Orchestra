@@ -1,0 +1,536 @@
+//! Tests of the encrypted backup. The vault and `~/.ssh` are fakes: nothing here touches the real Credential Manager.
+
+use super::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+/// Cheapest parameters the importer accepts, so the tests stay fast. The format is the same.
+const FAST: KdfParams = KdfParams { m_kib: MIN_M_KIB, t: MIN_T, p: 1 };
+const PASS: &str = "correct horse battery 42";
+const PW_VALUE: &str = "Sup3r-s3cret-host-pw";
+const PP_VALUE: &str = "host-key passphrase ñ";
+const KEY_VALUE: &str = "id-key-passphrase-xyz";
+const ADDON_VALUE: &str = "sk-or-v1-0123456789";
+
+#[derive(Default)]
+struct FakeStore {
+    map: RefCell<HashMap<String, String>>,
+    /// Keys whose write fails (to test a vault refusing midway).
+    refuse: Vec<String>,
+}
+impl FakeStore {
+    fn with(entries: &[(&str, &str)]) -> Self {
+        let s = FakeStore::default();
+        for (k, v) in entries {
+            s.map.borrow_mut().insert((*k).into(), (*v).into());
+        }
+        s
+    }
+    fn value(&self, k: &str) -> Option<String> {
+        self.map.borrow().get(k).cloned()
+    }
+}
+impl SecretStore for FakeStore {
+    fn get(&self, key: &str) -> Option<Zeroizing<String>> {
+        self.map.borrow().get(key).cloned().map(Zeroizing::new)
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        if self.refuse.iter().any(|k| k == key) {
+            return Err(format!("refused, value was {value}")); // a careless backend could echo it: it must not travel
+        }
+        self.map.borrow_mut().insert(key.into(), value.into());
+        Ok(())
+    }
+    fn exists(&self, key: &str) -> bool {
+        self.map.borrow().contains_key(key)
+    }
+}
+
+#[derive(Default)]
+struct FakeKeys(HashMap<String, String>);
+impl FakeKeys {
+    fn with(entries: &[(&str, &str)]) -> Self {
+        FakeKeys(entries.iter().map(|(n, f)| ((*n).into(), (*f).into())).collect())
+    }
+}
+impl KeyDir for FakeKeys {
+    fn names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.0.keys().cloned().collect();
+        v.sort();
+        v
+    }
+    fn fingerprint(&self, name: &str) -> Option<String> {
+        self.0.get(name).cloned()
+    }
+}
+
+fn backup_json() -> String {
+    serde_json::json!({
+        "app": "orchestra-backup", "format": 1, "appVersion": "0.6.0", "exportedAt": "2026-12-08T00:00:00Z",
+        "settings": {}, "hosts": [
+            { "id": "h-1", "host": "srv1.example.com", "authMethod": "password" },
+            { "id": "h-2", "host": "srv2.example.com", "authMethod": "key" },
+        ],
+        "accounts": [], "customThemes": [], "workspaces": [], "activeId": "", "ignoredDirs": [], "savedWorkspaces": [],
+    })
+    .to_string()
+}
+
+/// The user's vault: secrets of the two hosts, a key passphrase, the addon key, and entries that must never travel.
+fn source_store() -> FakeStore {
+    FakeStore::with(&[
+        ("host:h-1:password", PW_VALUE),
+        ("host:h-2:passphrase", PP_VALUE),
+        ("key:id_ed25519:passphrase", KEY_VALUE),
+        ("key:gone:passphrase", "no-public-key-here"),
+        (crate::second_opinion::KEY_OPENROUTER, ADDON_VALUE),
+        ("host:h-9:password", "host-not-in-the-backup"),
+        ("tmp:keygen-1-2:passphrase", "temporary"),
+        ("test:vault-x:password", "test-entry"),
+        ("claude:oauth", "agent-token"),
+    ])
+}
+
+fn source_keys() -> FakeKeys {
+    FakeKeys::with(&[("id_ed25519", "SHA256:aaaa"), ("other", "SHA256:bbbb")])
+}
+
+fn export() -> Sealed {
+    export_with(&source_store(), &source_keys(), &backup_json(), PASS, FAST).unwrap()
+}
+
+const ALL_SECRET_VALUES: [&str; 8] =
+    [PW_VALUE, PP_VALUE, KEY_VALUE, ADDON_VALUE, "host-not-in-the-backup", "temporary", "test-entry", "agent-token"];
+
+// ---------- format and crypto ----------
+
+#[test]
+fn round_trip_carries_only_allowlisted_secrets_of_this_backup() {
+    let sealed = export();
+    let mut names = sealed.secrets.clone();
+    names.sort();
+    assert_eq!(
+        names,
+        [crate::second_opinion::KEY_OPENROUTER, "host:h-1:password", "host:h-2:passphrase", "key:id_ed25519:passphrase"]
+    );
+    // The armoured text is ASCII and shows no secret (nor the backup in clear).
+    assert!(sealed.armored.is_ascii());
+    for v in ALL_SECRET_VALUES.iter().chain(["srv1.example.com", "orchestra-backup"].iter()) {
+        assert!(!sealed.armored.contains(v), "{v} visible in the file");
+    }
+    let imp = Importer::default();
+    let d = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    let back: serde_json::Value = serde_json::from_str(&d.backup).unwrap();
+    assert_eq!(back, serde_json::from_str::<serde_json::Value>(&backup_json()).unwrap());
+    assert_eq!(d.secrets.len(), 4);
+    assert!(d.secrets.iter().all(|s| s.applicable));
+}
+
+#[test]
+fn the_header_is_what_the_docs_say() {
+    let file = dearmor(&export().armored).unwrap();
+    assert_eq!(&file[..6], b"ORCHBK");
+    assert_eq!(file[6], 1);
+    assert_eq!(file[7], 1);
+    assert_eq!(u32_at(&file, 8), FAST.m_kib);
+    assert_eq!(u32_at(&file, 12), FAST.t);
+    assert_eq!(u32_at(&file, 16), FAST.p);
+    assert_eq!(file[36], 1);
+    assert!(file.len() > HEADER_LEN + TAG_LEN);
+    // Fresh salt and nonce every time.
+    let other = dearmor(&export().armored).unwrap();
+    assert_ne!(file[SALT_AT..SALT_AT + SALT_LEN], other[SALT_AT..SALT_AT + SALT_LEN]);
+    assert_ne!(file[NONCE_AT..NONCE_AT + NONCE_LEN], other[NONCE_AT..NONCE_AT + NONCE_LEN]);
+}
+
+#[test]
+fn default_cost_is_the_documented_one_and_accepted() {
+    assert_eq!(DEFAULT_KDF, KdfParams { m_kib: 65536, t: 3, p: 1 });
+    assert!(DEFAULT_KDF.in_bounds());
+    let f = seal(b"{}", PASS, DEFAULT_KDF).unwrap();
+    assert_eq!(&open(&f, PASS).unwrap()[..], b"{}");
+}
+
+#[test]
+fn wrong_passphrase_fails_with_the_generic_error() {
+    let sealed = export();
+    let imp = Importer::default();
+    for wrong in ["correct horse battery 43", "", "x", &PASS.to_uppercase(), &format!("{PASS} ")] {
+        let e = imp.decrypt(&source_keys(), &sealed.armored, wrong).unwrap_err();
+        assert_eq!(e, err::DECRYPT, "{wrong:?}");
+    }
+    // Nothing is left pending after a failure.
+    assert!(imp.apply(&FakeStore::default(), &FakeKeys::default(), &"0".repeat(32), &[]).is_err());
+}
+
+#[test]
+fn a_flipped_byte_anywhere_fails() {
+    let file = dearmor(&export().armored).unwrap();
+    let key = derive_key(PASS, &file[SALT_AT..SALT_AT + SALT_LEN], FAST).unwrap();
+    assert!(open_with_key(&file, &key).is_ok());
+    for i in 0..file.len() {
+        for bit in [0x01u8, 0x80] {
+            let mut f = file.clone();
+            f[i] ^= bit;
+            // With the right key: the header is associated data and the body is authenticated.
+            assert!(open_with_key(&f, &key).is_err(), "byte {i} bit {bit:#x} not detected");
+            // The full path (which re-reads the header and derives again) refuses it too.
+            if i < HEADER_LEN {
+                assert!(open(&f, PASS).is_err(), "header byte {i} bit {bit:#x} accepted");
+            }
+        }
+    }
+    // Truncated or extended files too.
+    assert!(open(&file[..file.len() - 1], PASS).is_err());
+    let mut longer = file.clone();
+    longer.push(0);
+    assert!(open(&longer, PASS).is_err());
+}
+
+#[test]
+fn the_armour_is_read_strictly() {
+    let a = export().armored;
+    let imp = Importer::default();
+    // CRLF (an editor or Git on Windows) and a BOM are fine.
+    assert!(imp.decrypt(&source_keys(), &a.replace('\n', "\r\n"), PASS).is_ok());
+    assert!(imp.decrypt(&source_keys(), &format!("\u{feff}{a}"), PASS).is_ok());
+    // Anything after END, a space inside, or a changed base64 character is refused.
+    assert_eq!(dearmor(&format!("{a}extra")).unwrap_err(), err::FORMAT);
+    let body_start = BEGIN.len() + 1;
+    let mut spaced = a.clone();
+    spaced.insert(body_start + 10, ' ');
+    assert_eq!(dearmor(&spaced).unwrap_err(), err::FORMAT);
+    let bytes = a.as_bytes();
+    let end_at = a.find(END).unwrap();
+    let orig = dearmor(&a).unwrap();
+    let key0 = derive_key(PASS, &orig[SALT_AT..SALT_AT + SALT_LEN], FAST).unwrap();
+    for i in body_start..end_at {
+        let c = bytes[i];
+        if c == b'\n' || c == b'=' {
+            continue;
+        }
+        let swap = if c == b'A' { b'B' } else { b'A' };
+        let mut t = bytes.to_vec();
+        t[i] = swap;
+        let t = String::from_utf8(t).unwrap();
+        let Ok(file) = dearmor(&t) else { continue }; // a non-canonical last character is refused by the decoder
+        // Header region (61 bytes = the first 82 base64 characters, plus a line break): the full path. Body: the same key.
+        let opened = if i < body_start + 84 { open(&file, PASS).is_ok() } else { open_with_key(&file, &key0).is_ok() };
+        assert!(!opened, "armour character {i} changed and still opened");
+    }
+    // Not our file at all.
+    assert_eq!(dearmor("{\"app\":\"orchestra-backup\"}").unwrap_err(), err::NOT_ENCRYPTED);
+}
+
+#[test]
+fn header_errors_are_specific_and_happen_before_the_kdf() {
+    let file = dearmor(&export().armored).unwrap();
+    let mut v = file.clone();
+    v[6] = 2;
+    assert_eq!(open(&v, PASS).unwrap_err(), err::FUTURE);
+    let mut k = file.clone();
+    k[7] = 9;
+    assert_eq!(open(&k, PASS).unwrap_err(), err::FUTURE);
+    let mut m = file.clone();
+    m[..6].copy_from_slice(b"NOTOUR");
+    assert_eq!(open(&m, PASS).unwrap_err(), err::NOT_ENCRYPTED);
+    // A file asking for 4 GiB of memory, 1000 passes or a weak 1 MiB is refused at once.
+    for (at, val) in [(8usize, u32::MAX), (8, 1024), (12, 1000), (12, 1), (16, 0), (16, 64)] {
+        let mut f = file.clone();
+        f[at..at + 4].copy_from_slice(&val.to_le_bytes());
+        let t0 = Instant::now();
+        assert_eq!(open(&f, PASS).unwrap_err(), err::PARAMS, "offset {at} value {val}");
+        assert!(t0.elapsed() < Duration::from_millis(50), "the KDF ran for a refused file");
+    }
+    assert_eq!(open(&file[..HEADER_LEN], PASS).unwrap_err(), err::FORMAT);
+    let huge = "A".repeat(MAX_ARMORED_BYTES + 1);
+    assert_eq!(dearmor(&huge).unwrap_err(), err::TOO_BIG);
+}
+
+#[test]
+fn passphrase_rule() {
+    for bad in ["", "short", "aaaaaaaaaaaaaaaa", "abababababababab", "abcabcabcabc", "1234512345123"] {
+        assert!(!passphrase_ok(bad), "{bad:?} accepted");
+    }
+    for good in [PASS, "Tr0ub4dor&3xyz", "ñandú-azul-27"] {
+        assert!(passphrase_ok(good), "{good:?} refused");
+    }
+    assert!(!passphrase_ok(&"abcdefgh".repeat(200)));
+    assert_eq!(seal(b"x", "short", FAST).unwrap_err(), err::PASSPHRASE_WEAK);
+    let e = export_with(&source_store(), &source_keys(), &backup_json(), "aaaaaaaaaaaaaaaa", FAST).err();
+    assert_eq!(e, Some(err::PASSPHRASE_WEAK));
+}
+
+#[test]
+fn the_passphrase_is_normalized() {
+    // "ñ" precomposed (U+00F1) and decomposed (n + U+0303) open the same file.
+    let composed = "contraseña-larga-1";
+    let decomposed = "contrasen\u{303}a-larga-1";
+    let f = seal(b"{}", composed, FAST).unwrap();
+    assert!(open(&f, decomposed).is_ok());
+}
+
+// ---------- allowlist ----------
+
+#[test]
+fn the_allowlist() {
+    assert_eq!(classify("host:h-1:password"), Some(SecretClass::Host { id: "h-1".into(), kind: "password" }));
+    assert_eq!(classify("host:h-1:passphrase"), Some(SecretClass::Host { id: "h-1".into(), kind: "passphrase" }));
+    assert_eq!(classify("key:id_ed25519:passphrase"), Some(SecretClass::KeyPassphrase { name: "id_ed25519".into() }));
+    assert!(matches!(classify(crate::second_opinion::KEY_OPENROUTER), Some(SecretClass::Addon { .. })));
+    for bad in [
+        "tmp:keygen-1-2:passphrase", "test:vault-x:password", "host::password", "host:-x:password", "host:a b:password",
+        "host:h-1:token", "key:../x:passphrase", "key:a:password", "key:.ssh:passphrase", "addon.second-opinion.other",
+        "claude:oauth", "", "host:h-1", "HOST:h-1:password",
+    ] {
+        assert_eq!(classify(bad), None, "{bad} allowed");
+    }
+    assert!(compatible("host:a:password", "host:b:password"));
+    assert!(!compatible("host:a:password", "host:a:passphrase"));
+    assert!(!compatible("key:a:passphrase", "key:b:passphrase"));
+    assert!(!compatible("key:a:passphrase", "host:a:passphrase"));
+    assert!(!compatible(crate::second_opinion::KEY_OPENROUTER, "host:a:password"));
+    assert!(!compatible("tmp:x:password", "host:a:password"));
+}
+
+#[test]
+fn export_refuses_what_is_not_a_plain_backup() {
+    let s = source_store();
+    let k = source_keys();
+    for bad in ["", "[]", "{\"app\":\"other\"}", "not json"] {
+        assert_eq!(export_with(&s, &k, bad, PASS, FAST).err(), Some(err::BACKUP_JSON), "{bad}");
+    }
+    let big = format!("{{\"app\":\"orchestra-backup\",\"x\":\"{}\"}}", "a".repeat(MAX_BACKUP_JSON_BYTES));
+    assert_eq!(export_with(&s, &k, &big, PASS, FAST).err(), Some(err::TOO_BIG));
+}
+
+// ---------- import and apply ----------
+
+fn item(from: &str, to: &str, overwrite: bool) -> ApplyItem {
+    ApplyItem { from: from.into(), to: to.into(), overwrite }
+}
+
+#[test]
+fn apply_writes_only_the_planned_entries() {
+    let sealed = export();
+    let imp = Importer::default();
+    let d = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    let target = FakeStore::with(&[(crate::second_opinion::KEY_OPENROUTER, "already-here")]);
+    let r = imp
+        .apply(
+            &target,
+            &source_keys(),
+            &d.token,
+            &[
+                item("host:h-1:password", "host:h-77:password", false), // a merge renamed the host
+                item("key:id_ed25519:passphrase", "key:id_ed25519:passphrase", false),
+                item(crate::second_opinion::KEY_OPENROUTER, crate::second_opinion::KEY_OPENROUTER, false),
+            ],
+        )
+        .unwrap();
+    assert_eq!(r.written, ["host:h-77:password", "key:id_ed25519:passphrase"]);
+    assert_eq!(r.kept, [crate::second_opinion::KEY_OPENROUTER]);
+    assert_eq!(target.value("host:h-77:password").as_deref(), Some(PW_VALUE));
+    assert_eq!(target.value("key:id_ed25519:passphrase").as_deref(), Some(KEY_VALUE));
+    assert_eq!(target.value(crate::second_opinion::KEY_OPENROUTER).as_deref(), Some("already-here"));
+    // Not planned = not written.
+    assert_eq!(target.value("host:h-2:passphrase"), None);
+    assert_eq!(target.map.borrow().len(), 3);
+    // The token is single-use.
+    assert_eq!(imp.apply(&target, &source_keys(), &d.token, &[]).unwrap_err(), err::EXPIRED);
+}
+
+#[test]
+fn replace_overwrites() {
+    let imp = Importer::default();
+    let d = imp.decrypt(&source_keys(), &export().armored, PASS).unwrap();
+    let target = FakeStore::with(&[("host:h-1:password", "old")]);
+    let r = imp.apply(&target, &source_keys(), &d.token, &[item("host:h-1:password", "host:h-1:password", true)]).unwrap();
+    assert_eq!(r.written, ["host:h-1:password"]);
+    assert_eq!(target.value("host:h-1:password").as_deref(), Some(PW_VALUE));
+}
+
+#[test]
+fn a_bad_plan_writes_nothing() {
+    let sealed = export();
+    let plans: Vec<Vec<ApplyItem>> = vec![
+        vec![item("host:h-9:password", "host:h-9:password", true)], // not in the file
+        vec![item("host:h-1:password", "host:h-1:passphrase", true)], // kind change
+        vec![item("key:id_ed25519:passphrase", "key:other:passphrase", true)], // another key
+        vec![item(crate::second_opinion::KEY_OPENROUTER, "host:h-1:password", true)],
+        vec![item("host:h-1:password", "tmp:x:password", true)],
+        vec![item("host:h-1:password", "host:a:password", true), item("host:h-1:password", "host:b:password", true)],
+        vec![item("host:h-1:password", "host:a:password", true), item("host:h-2:passphrase", "host:a:password", true)],
+        vec![item("host:h-1:password", "host:ok:password", true), item("host:h-1:password", "bad name", true)],
+    ];
+    for plan in plans {
+        let imp = Importer::default();
+        let d = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+        let target = FakeStore::default();
+        assert_eq!(imp.apply(&target, &source_keys(), &d.token, &plan).unwrap_err(), err::PLAN);
+        assert!(target.map.borrow().is_empty(), "something was written for a refused plan");
+    }
+}
+
+#[test]
+fn a_key_passphrase_only_goes_back_to_the_same_key() {
+    let sealed = export();
+    // Here `id_ed25519` is another key (other fingerprint).
+    let here = FakeKeys::with(&[("id_ed25519", "SHA256:zzzz")]);
+    let imp = Importer::default();
+    let d = imp.decrypt(&here, &sealed.armored, PASS).unwrap();
+    let s = d.secrets.iter().find(|s| s.key == "key:id_ed25519:passphrase").unwrap();
+    assert!(!s.applicable);
+    let target = FakeStore::default();
+    let plan = [item("key:id_ed25519:passphrase", "key:id_ed25519:passphrase", true)];
+    let r = imp.apply(&target, &here, &d.token, &plan).unwrap();
+    assert_eq!(r.mismatched, ["key:id_ed25519:passphrase"]);
+    assert!(target.map.borrow().is_empty());
+    // And with no such key at all.
+    let imp = Importer::default();
+    let d = imp.decrypt(&FakeKeys::default(), &sealed.armored, PASS).unwrap();
+    let r = imp.apply(&target, &FakeKeys::default(), &d.token, &plan).unwrap();
+    assert_eq!(r.mismatched.len(), 1);
+    assert!(target.map.borrow().is_empty());
+}
+
+#[test]
+fn a_vault_failure_is_reported_by_name_only() {
+    let imp = Importer::default();
+    let d = imp.decrypt(&source_keys(), &export().armored, PASS).unwrap();
+    let target = FakeStore { refuse: vec!["host:h-2:passphrase".into()], ..Default::default() };
+    let r = imp
+        .apply(
+            &target,
+            &source_keys(),
+            &d.token,
+            &[item("host:h-1:password", "host:h-1:password", true), item("host:h-2:passphrase", "host:h-2:passphrase", true)],
+        )
+        .unwrap();
+    assert_eq!(r.written, ["host:h-1:password"]);
+    assert_eq!(r.failed, ["host:h-2:passphrase"]);
+    let json = serde_json::to_string(&r).unwrap();
+    assert!(!json.contains(PP_VALUE) && !json.contains(PW_VALUE));
+}
+
+#[test]
+fn tokens_wrong_reused_discarded_or_replaced_are_refused() {
+    let sealed = export();
+    let imp = Importer::default();
+    let d = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    let target = FakeStore::default();
+    let plan = [item("host:h-1:password", "host:h-1:password", true)];
+    assert_eq!(imp.apply(&target, &source_keys(), "0123456789abcdef0123456789abcdef", &plan).unwrap_err(), err::EXPIRED);
+    // The wrong token also consumed the pending secrets: the right one no longer works.
+    assert_eq!(imp.apply(&target, &source_keys(), &d.token, &plan).unwrap_err(), err::EXPIRED);
+    let d = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    imp.discard();
+    assert_eq!(imp.apply(&target, &source_keys(), &d.token, &plan).unwrap_err(), err::EXPIRED);
+    let d1 = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    let d2 = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    assert_ne!(d1.token, d2.token);
+    assert_eq!(imp.apply(&target, &source_keys(), &d1.token, &plan).unwrap_err(), err::EXPIRED);
+    assert!(target.map.borrow().is_empty());
+    // expire() leaves a fresh import alone.
+    let d3 = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    imp.expire(&d3.token);
+    assert!(imp.apply(&target, &source_keys(), &d3.token, &plan).is_ok());
+}
+
+/// Seals a hand-made payload (what a crafted file could hold).
+fn crafted(secrets: serde_json::Value) -> String {
+    let p = serde_json::json!({ "v": 1, "backup": serde_json::from_str::<serde_json::Value>(&backup_json()).unwrap(), "secrets": secrets });
+    armor(&seal(p.to_string().as_bytes(), PASS, FAST).unwrap())
+}
+
+#[test]
+fn a_file_with_entries_orchestra_never_writes_is_refused_whole() {
+    let bad = [
+        serde_json::json!([{ "key": "tmp:x:password", "value": "v" }]),
+        serde_json::json!([{ "key": "claude:oauth", "value": "v" }]),
+        serde_json::json!([{ "key": "host:h-1:password", "value": "" }]),
+        serde_json::json!([{ "key": "host:h-1:password", "value": "x".repeat(MAX_SECRET_CHARS + 1) }]),
+        serde_json::json!([{ "key": "host:h-1:password", "value": "a" }, { "key": "host:h-1:password", "value": "b" }]),
+        serde_json::json!([{ "key": "key:id_ed25519:passphrase", "value": "v" }]), // no fingerprint
+        serde_json::json!([{ "key": "host:h-1:password", "value": "v", "fp": "SHA256:x" }]),
+        serde_json::json!([{ "key": "host:h-1:password", "value": "v", "extra": 1 }]),
+    ];
+    for secrets in bad {
+        let imp = Importer::default();
+        assert_eq!(imp.decrypt(&source_keys(), &crafted(secrets.clone()), PASS).unwrap_err(), err::CONTENT, "{secrets}");
+    }
+    let imp = Importer::default();
+    let ok = crafted(serde_json::json!([{ "key": "host:h-1:password", "value": "v" }]));
+    assert!(imp.decrypt(&source_keys(), &ok, PASS).is_ok());
+    let wrong_version = armor(&seal(b"{\"v\":2,\"backup\":{},\"secrets\":[]}", PASS, FAST).unwrap());
+    assert_eq!(imp.decrypt(&source_keys(), &wrong_version, PASS).unwrap_err(), err::CONTENT);
+    let not_json = armor(&seal(b"not json", PASS, FAST).unwrap());
+    assert_eq!(imp.decrypt(&source_keys(), &not_json, PASS).unwrap_err(), err::CONTENT);
+}
+
+// ---------- secrets and the passphrase never leave ----------
+
+#[test]
+fn secret_values_never_reach_the_frontend() {
+    let sealed = export();
+    let imp = Importer::default();
+    let d = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    let wire = serde_json::to_string(&d).unwrap();
+    let debug = format!("{d:?}");
+    for v in ALL_SECRET_VALUES {
+        assert!(!wire.contains(v) && !debug.contains(v), "{v} sent to the page");
+    }
+    assert!(!wire.contains(PASS) && !debug.contains(PASS));
+    assert!(wire.contains("host:h-1:password"), "the names do travel");
+}
+
+#[test]
+fn errors_never_contain_the_passphrase_or_a_secret() {
+    let sealed = export();
+    let file = dearmor(&sealed.armored).unwrap();
+    let imp = Importer::default();
+    let mut errors: Vec<&str> = vec![];
+    errors.push(imp.decrypt(&source_keys(), &sealed.armored, "wrong passphrase 123").unwrap_err());
+    errors.push(dearmor("garbage").unwrap_err());
+    errors.push(open(&file[..10], PASS).unwrap_err());
+    errors.push(export_with(&source_store(), &source_keys(), "nope", PASS, FAST).err().unwrap());
+    errors.push(export_with(&source_store(), &source_keys(), &backup_json(), "aaaaaaaaaaaaaaaaaaaa", FAST).err().unwrap());
+    errors.push(imp.apply(&FakeStore::default(), &source_keys(), "x", &[]).unwrap_err());
+    for e in errors {
+        assert!(e.starts_with("encbackup:"), "{e}");
+        assert!(!e.contains(PASS) && !e.contains("wrong passphrase") && !ALL_SECRET_VALUES.iter().any(|v| e.contains(v)), "{e}");
+    }
+}
+
+#[test]
+fn nothing_in_this_module_logs() {
+    let src = include_str!("encbackup.rs");
+    for bad in ["println!", "eprintln!", "dbg!", "log::info", "log::debug", "log::warn", "log::error", "tracing::"] {
+        assert!(!src.contains(bad), "{bad} in encbackup.rs");
+    }
+}
+
+// ---------- ~/.ssh ----------
+
+#[test]
+fn fingerprint_of_a_public_key_matches_ssh_keygen() {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("orch-encbk-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl test@example";
+    std::fs::write(dir.join("t1.pub"), line).unwrap();
+    std::fs::write(dir.join("bad name.pub"), line).unwrap();
+    let keys = SshDir(dir.clone());
+    assert_eq!(keys.names(), ["t1"]);
+    let fp = keys.fingerprint("t1").unwrap();
+    assert!(fp.starts_with("SHA256:") && fp.len() == 7 + 43, "{fp}");
+    assert_eq!(keys.fingerprint("missing"), None);
+    assert_eq!(keys.fingerprint("../t1"), None);
+    if let Ok(o) = std::process::Command::new("ssh-keygen").arg("-lf").arg(dir.join("t1.pub")).output() {
+        if o.status.success() {
+            let out = String::from_utf8_lossy(&o.stdout);
+            assert_eq!(out.split_whitespace().nth(1), Some(fp.as_str()));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
