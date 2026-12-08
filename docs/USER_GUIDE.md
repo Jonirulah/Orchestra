@@ -94,6 +94,34 @@ none is listed), no usage, hooks, MCP column or session check.
   dialog has a *Jump host (ProxyJump)* field and an optional persistent **tmux** session (after a dropped connection you pick up
   where you left off).
 
+### Run Claude on a server (opt-in)
+
+Off by default. It lets a saved host run Claude Code **on the server**, signed in with one of your Claude accounts, without signing
+in there and without installing anything.
+
+1. **Settings → Agents → Run Claude on SSH hosts with an account token**, and confirm (the dialog lists the risks; the full list is in
+   [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host)).
+2. **Make a token**: open a terminal of the account (Settings → Accounts → *Open Claude*, then exit Claude or open a plain shell with
+   that account) and run `claude setup-token`. Copy the token it prints (`sk-ant-oat…`), then close that terminal: the token stays in
+   its scrollback until you do.
+3. **Settings → Accounts**, on that account's card: paste it in *Token for SSH hosts* and **Save**. It goes to the Windows Credential
+   Manager and is never shown again; *Remove token* deletes it (removing the account does too).
+4. **The host key must already be known**: connect once to the host with a normal pane and accept its fingerprint. Remote Claude panes
+   never accept an unknown key.
+5. Optional: in the host dialog, **Claude folder on this host** (`~`, `~/app` or `/srv/app`; empty = `~`).
+6. Right-click the host → **Open Claude here** → *Automatic* (your account policy, among the accounts with a token) or an account.
+
+What happens: the pane runs `ssh` to the host with a command that finds `claude` (also in `~/.local/bin` and under nvm), goes to the
+folder, turns the echo off and asks for the token; Orchestra types it once and Claude starts with it. If `claude` is missing, the
+folder doesn't exist or no token arrives, the pane says so in one line and nothing is sent.
+
+- **Restart and reopening Orchestra** resume the same conversation on the server (`claude --resume`); with *Resume Claude
+  conversations on restart* off, or after you quit Claude with `/exit`, a new one starts.
+- **Auto-reconnect** only reconnects these panes when the connection is lost (exit code 255).
+- **Limits**: the sidebar doesn't show what a remote Claude is doing (the agent scan only sees local processes) and its usage isn't
+  captured from the server; the account's usage bars still come from your local sign-in of that account. Saved and duplicated
+  workspaces and backups bring these panes back as plain SSH panes. Closing the pane ends the remote Claude.
+
 ### Save a password or a key passphrase in the vault
 
 1. In the host dialog, set **Authentication** to *Password (saved securely)*, or to *Private key file* and fill the optional

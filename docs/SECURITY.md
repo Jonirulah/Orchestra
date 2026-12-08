@@ -19,6 +19,7 @@ own services, as they do outside Orchestra.
 | MCP jobs index and transfer settings | `…\mcp\jobs.json`, `…\mcp\host-ops.json` | Job id → host (no output); optional limits for file transfers and jobs (see below). |
 | Last Claude session per pane | in `state.json` (`lastSession`: session UUID + account folder) | Not secret. Only used to build `claude --resume <id>` on restart (see below). |
 | Claude credentials | untouched | Orchestra never writes Claude's files on this computer (on an SSH host it writes one `statusLine` entry only when you confirm it, see *Claude status from SSH hosts*). By default it never reads OAuth tokens either (only the identity block of `.claude.json`). The one exception is the opt-in usage query below. |
+| Remote Claude account tokens (opt-in) | Windows Credential Manager, service `dev.orchestra.app`, entry `claude-token:<account id>` | A `claude setup-token` token you paste. Write-only from the UI; `state.json` keeps only the flag `hasToken`; never in backups. Leaves the vault only to be typed into a remote Claude pane's SSH session (see [Remote Claude](#remote-claude-opt-in-an-account-token-on-an-ssh-host)). |
 
 ## The MCP server
 
@@ -245,7 +246,9 @@ then runs your own status line command with the same input. It cannot reach the 
 below. It exists so the usage bars work for every signed-in account, including those with no open terminal (the status line
 wrapper above only sees accounts running a session started from Orchestra, and stays as the fallback).
 
-**This is the only place where Orchestra reads Claude's OAuth token** (`src-tauri/src/usage_query.rs`).
+**This is the only place where Orchestra reads Claude's OAuth token from Claude's own files** (`src-tauri/src/usage_query.rs`). The
+other opt-in feature that handles a Claude token, [Remote Claude](#remote-claude-opt-in-an-account-token-on-an-ssh-host), never reads
+Claude's files: it uses a `claude setup-token` token you paste into Orchestra's vault, and never sends it to Anthropic itself.
 
 What it reads: from `<account folder>/.credentials.json`, only two fields, `claudeAiOauth.accessToken` and `claudeAiOauth.expiresAt`.
 The refresh token and everything else in the file are never deserialized. The account folder comes from the account list; it is
@@ -288,6 +291,73 @@ Risks you should weigh yourself:
   Orchestra a network client of Anthropic's API with that token.
 
 Turn it off: the same switch (or *Reset section*). The polling stops immediately; nothing else needs cleaning up.
+
+## Remote Claude (opt-in): an account token on an SSH host
+
+**Off by default.** Settings → Agents → *Run Claude on SSH hosts with an account token*, turned on only through an explicit
+confirmation; never turned on by a pasted settings JSON or a backup (`NEVER_IMPORTED_KEYS`). Rust refuses a remote Claude launch
+until the frontend has sent the setting (`set_remote_claude`).
+
+What it does: a saved host's menu gets *Open Claude here*. The pane runs the system `ssh` with one remote command that starts
+Claude Code on the server, in the host's Claude folder, signed in as the chosen Orchestra account through a long-lived token made
+with `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`). Nothing is installed on the server.
+
+**Rule change.** Elsewhere, secrets never go into environment values. Here the token goes, by design, into the environment of
+**one remote process**: the `claude` that the remote script `exec`s. It never goes into a local environment value, `ssh`'s
+arguments, `state.json`, backups, logs, error messages, a file on the server or the frontend.
+
+How the token travels (`src-tauri/src/remote_launch.rs`, `pty.rs`):
+
+1. You paste the token once in Settings → Accounts. It goes straight to the vault (`secret_set`), which for `claude-token:` entries
+   only accepts a token-shaped value (`sk-ant-oat…`; letters, digits, `-`, `_`). No command returns it to the UI, it can't be
+   copied to or from another entry (`secret_copy` refuses both directions) and the SSH askpass never answers with it.
+2. The frontend sends Rust only the entry **name**, the remote folder and a conversation id. Rust validates all three, makes a
+   fresh nonce per launch (16 bytes from the OS CSPRNG; the launch fails if there is none) and builds the remote command itself:
+   one single-quoted `sh -c '…'` word with nothing interpolated that is not validated (no quotes, `$`, backslashes, backticks, `!`).
+3. The `ssh` arguments must have the exact shape built from a saved host (keep-alive, port, identity, `IdentitiesOnly`, one
+   password prompt, `StrictHostKeyChecking`, jump host, destination); anything else (`-F`, `-o ProxyCommand=`, `-v`, extra words)
+   is refused. Rust puts `-o StrictHostKeyChecking=yes` first (ssh keeps the first value), so **the token only goes to a host whose
+   key is already in `known_hosts`**, also for hosts set to *trust on first use* and on automatic reconnections. The local folder
+   and every environment variable except the host's own askpass entry name are dropped.
+4. `ssh` sends the remote command only after authentication, so nothing before the login (banner, password prompt) can know the
+   nonce. On the server the outer `sh` first turns the echo off and refuses `write`/`wall` messages (`mesg n`). Then, inside an
+   interactive `bash`/`zsh` (so `.bashrc` PATH entries count), the script turns xtrace off, finds `claude`, `cd`s to the folder,
+   turns the echo off again (and exits without a marker if it can't), prints the ready marker `ORCH-<nonce>` (written in two
+   pieces in the script, so the command line never holds it whole) and reads lines until `<nonce>.`.
+5. The pane's PTY reader watches the output for that exact marker (escape sequences and line breaks removed, so a wrap in a narrow
+   pane doesn't hide it), once, for at most 10 minutes. On the hit, a thread checks that **this same process** is still the pane's
+   live one (not replaced by a restart or an account switch, not finished), reads the token from the vault and writes
+   `\r<nonce>:T:<token>\r<nonce>.\r` into that PTY in one write. Without a token it writes only `<nonce>.`.
+6. The script keeps the line in a shell variable, turns the echo back on, erases the marker line, exports the token and `exec`s
+   `claude --resume=<id>` (if that conversation's transcript exists on the server) or `claude --session-id <id>`.
+
+Why it doesn't show: the echo is off while the token is typed, so it is not in the terminal output, the 2 MiB ring buffer, xterm's
+scrollback or MCP `read_terminal`. It is read by the `read` builtin, not typed at a shell prompt, so it is not in the server's shell
+history (the `-c` script isn't recorded either). Failures that don't need the token (no `claude`, a bad folder) happen before the
+marker, so they never receive it.
+
+Residual risks (also stated in the confirmation):
+
+- **The server can read it.** Root on the server, and any process running as your user there, can read `/proc/<pid>/environ` of the
+  remote `claude`. Every command Claude runs inherits it, so an `env` or a debug print by the agent puts it in the terminal, in the
+  conversation transcript on the server (`~/.claude/projects/…`) and in whatever reads them (MCP `read_terminal` for an agent with
+  access to that host; `run_command` on that host can read `/proc`). Only use hosts you trust as much as the account.
+- **A long-lived token.** A `setup-token` token stays valid for a long time and is not tied to a server. If it leaks, revoke it in
+  your Claude account and paste a new one. Orchestra doesn't know when it expires.
+- **The nonce is visible on the server** (it is in the `ps` line of the remote `sh`). A process that can write to your terminal could
+  print the marker; `mesg n` blocks other users' `write`/`wall`, the echo is turned off before anything else runs, and root or your own
+  user can read the token anyway. A marker forged while the echo is still on is the only way the token could be echoed.
+- **Trust on first use no longer applies** to these panes: an unknown host key makes `ssh` fail. Connect once with a normal pane and
+  check the fingerprint.
+- **Your `.bashrc`.** If it replaces the shell (`exec zsh`, `exec tmux`…) the script never runs and nothing is sent; if it turns the
+  echo back on, the script turns it off again right before the marker.
+- **Not verified with a real `claude` and a real `setup-token` token**: the tests and the manual check use a stand-in `claude` that
+  reports its arguments, folder and whether the variable is set.
+
+What it never does: put the token in `ssh` arguments, in `SendEnv`/`SetEnv` (the local `ssh` has no such variable), in a file on the
+server, in `state.json` (only the vault entry name and `hasToken`), backups, saved workspaces, logs or error texts (they are fixed
+strings). Backups and saved workspaces bring a remote Claude pane back as a plain SSH pane of its host; `hasToken` and the setting
+don't travel. The tests plant each of these bugs.
 
 ## SSH latency probe
 
@@ -464,8 +534,10 @@ interface cannot make the backend look at arbitrary paths, and an id with `..` o
 The backup file is plain JSON in a place you choose, so it is built from allow-lists and contains **no secrets**: no SSH passwords or
 passphrases (they stay in Windows Credential Manager; the `hasPassword` / `hasPassphrase` flags and the vault entry name
 `ORCHESTRA_ASKPASS_KEY` are dropped too), nothing from the Claude/Codex account folders (tokens, `.credentials.json`, `.claude.json`),
-no usage-query flag or token, and no live pane state (`lastSession`). Keys whose name looks like a secret are scrubbed as a second layer.
-On the new computer you enter the passwords again and sign in to each agent again, or use the encrypted backup below.
+no remote Claude token, `hasToken` flag, `claude-token:` entry name, remote Claude setting or remote Claude pane (it comes back as a
+plain SSH pane of its host), no usage-query flag or token, and no live pane state (`lastSession`). Keys whose name looks like a secret are scrubbed as a second layer.
+On the new computer you enter the passwords again and sign in to each agent again, or use the encrypted backup below (it never carries a `claude-token:` entry
+either: they are outside its allowlist).
 
 A file you import is **untrusted data**, because pane specs are executed when the panes launch. Before anything changes, the file is
 parsed and checked: size <= 5 MB, `app` and `format` (a newer format is refused), list sizes, and every pane spec (program string, args
