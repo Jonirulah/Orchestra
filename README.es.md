@@ -250,8 +250,8 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   mínima, media, máxima y pérdidas). Ambas vienen activadas y todas las cifras se pueden ajustar. Un panel SSH caído se cubre con
   su estado (reconectando, intento N, o se rindió y por qué) y, al volver, un separador marca cuánto estuvo caído.
 - Cajón de **Archivos** (SFTP) por panel SSH: navegar, filtrar, subir (botón o soltando), descargar, crear carpetas, renombrar y
-  borrar, con progreso y cancelación, y **editar** ficheros de texto de hasta 2 MB sin descargarlos (se guardan de forma atómica y
-  nunca encima de un cambio hecho en el servidor mientras tanto). Habla SFTP por el mismo `ssh.exe`, así que claves, bóveda y hosts
+  borrar, con progreso y cancelación, y **editar** ficheros de texto de hasta 2 MB sin descargarlos (se guardan de forma atómica si
+  el servidor lo permite, y pregunta antes de sobrescribir un cambio hecho en el servidor mientras tanto). Habla SFTP por el mismo `ssh.exe`, así que claves, bóveda y hosts
   de salto funcionan igual.
 - **Reenvío de puertos**: cuando un programa de un panel SSH empieza a escuchar (por ejemplo un servidor de desarrollo en
   `localhost:3000`), un aviso ofrece reenviarlo; la insignia de puertos del panel lista los túneles (abrir en el navegador, copiar

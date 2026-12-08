@@ -165,9 +165,13 @@ from `~/.ssh/config` do not have it). It uses SFTP over the same `ssh.exe`, keys
   - If someone changed (or deleted) the file on the server after you opened it, saving stops and asks: *Overwrite* (or *Save
     anyway* for a deleted file) or *Keep editing*. The check compares the content, not the date.
   - Saving is atomic when the server allows it (OpenSSH does): the new content goes to a temporary file in the same folder, gets
-    the original permissions and replaces the file in one step, so a dropped connection never leaves a half-written file. When
-    that would change the file in other ways (the folder is not writable, the file belongs to another user, the server lacks
-    `posix-rename@openssh.com`), it is written in place instead, which keeps owner, permissions and hard links.
+    the original permissions and replaces the file in one step, so a dropped connection does not leave a half-written file. The
+    replaced file is a new file on disk: hard links to the old one, a Docker bind mount of that single file, ACLs and extended
+    attributes do not follow it. When the atomic route would change the file in other ways (the folder does not let you create
+    files, the file belongs to another user, the server lacks `posix-rename@openssh.com`), it is written in place instead, which
+    keeps owner, permissions and hard links but is not atomic. Other failures (disk full, quota) stop the save and leave the file
+    as it was.
+  - The conflict check and the save are two steps: a change made on the server in the instant between them is not detected.
   - Saving through a symlink writes to the file it points to; the link stays a link.
   - Line endings (LF or CRLF) and a UTF-8 BOM are kept. A file that mixes line endings is saved with LF, and the editor says so.
 

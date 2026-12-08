@@ -90,7 +90,7 @@ function demoReadText(path: string): TextFile {
   if (/\.(gz|zst|jpg|png|bin)$/i.test(path)) throw new Error('E_BINARY: NUL byte');
   const text = demoText.get(path) ?? demoPlaceholder(path);
   // Demo "hash": the content itself (only compared for equality).
-  return { path, text, bom: false, size: text.length, mtime: n.mtime, sha256: text };
+  return { path, text, bom: false, size: text.length, mtime: n.mtime, perm: n.perm & 0o7777, sha256: text };
 }
 
 // ---------- API ----------
@@ -134,8 +134,9 @@ export async function sftpReadText(dest: SftpDest, path: string): Promise<TextFi
   return invoke<TextFile>('sftp_read_text', { dest, path });
 }
 
-/** Saves the editor's text. `expect` = `sha256` of what was opened; E_CHANGED / E_GONE unless `force`. */
-export async function sftpWriteText(dest: SftpDest, path: string, text: string, bom: boolean, expect: string | null, force: boolean): Promise<Saved> {
+/** Saves the editor's text. `expect` = `sha256` of what was opened; E_CHANGED / E_GONE unless `force`. `mode` recreates a
+ *  deleted file with the permissions it had. */
+export async function sftpWriteText(dest: SftpDest, path: string, text: string, bom: boolean, expect: string | null, force: boolean, mode: number | null): Promise<Saved> {
   if (!inTauri) {
     await new Promise((r) => setTimeout(r, 200));
     const n = demoFs.get(path);
@@ -144,10 +145,10 @@ export async function sftpWriteText(dest: SftpDest, path: string, text: string, 
     if (!force && cur !== null && cur !== text && cur !== expect) throw new Error(`E_CHANGED: ${path}`);
     const mtime = Math.floor(Date.now() / 1000);
     demoText.set(path, text);
-    df(path, text.length, mtime, n && !n.dir ? n.perm : 0o100644);
+    df(path, text.length, mtime, n && !n.dir ? n.perm : 0o100000 | (mode ?? 0o644));
     return { size: text.length, mtime, sha256: text };
   }
-  return invoke<Saved>('sftp_write_text', { dest, path, text, bom, expect, force });
+  return invoke<Saved>('sftp_write_text', { dest, path, text, bom, expect, force, mode });
 }
 
 export async function sftpUpload(id: string, dest: SftpDest, local: string, dir: string, name: string, overwrite: boolean): Promise<void> {

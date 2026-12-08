@@ -7,7 +7,7 @@ import type { Entry } from './sftp.ts';
 export const MAX_EDIT = 2 * 1024 * 1024;
 
 /** What Rust returns when opening a file. `path` is resolved (symlinks followed): it is the one saved to. */
-export interface TextFile { path: string; text: string; bom: boolean; size: number; mtime: number; sha256: string }
+export interface TextFile { path: string; text: string; bom: boolean; size: number; mtime: number; perm: number; sha256: string }
 export interface Saved { size: number; mtime: number; sha256: string }
 
 /** A list entry the Edit action applies to: a file (or a link to one) within the size cap. */

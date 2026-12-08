@@ -11,8 +11,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   bigger files are refused with a *Download instead* button. Saving compares the file's current content (SHA-256) with what was
   opened and, if it changed or was deleted on the server meanwhile, asks whether to overwrite or keep editing. With OpenSSH the
   save is atomic (temporary file in the same folder, original permissions, `posix-rename@openssh.com`); it writes in place when
-  that would change owner or permissions, or the folder is not writable. Line endings (LF/CRLF) and a BOM are kept; symlinks
-  are followed, not replaced.
+  that would change owner or permissions, or the folder does not let you create files. Line endings (LF/CRLF) and a BOM are
+  kept; symlinks are followed, not replaced.
 
 ## [0.6.0] - 2026-12-08
 

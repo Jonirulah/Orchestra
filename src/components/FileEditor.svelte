@@ -40,6 +40,7 @@
   const canOffer = $derived(openErr?.key === 'files.err.toobig' || openErr?.key === 'files.err.binary' || openErr?.key === 'files.err.notutf8');
 
   onMount(() => {
+    box?.focus(); // keys go to the editor (not the app) while the file loads
     void (async () => {
       try {
         const f = await sb.sftpReadText(dest, path);
@@ -64,10 +65,13 @@
     saving = true; msg = null;
     const sent = text;
     try {
-      const r = await sb.sftpWriteText(dest, f.path, fromEditor(sent, eol), f.bom, f.sha256, force);
+      const r = await sb.sftpWriteText(dest, f.path, fromEditor(sent, eol), f.bom, f.sha256, force, f.perm);
       file = { ...f, size: r.size, mtime: r.mtime, sha256: r.sha256 };
       original = sent;
-      conflict = null;
+      if (eol === 'mixed') eol = 'lf'; // what was written
+      const hadPrompt = !!conflict;
+      conflict = null; confirmClose = false;
+      if (hadPrompt) void tick().then(() => area?.focus());
       msg = { text: t('files.editor.saved'), bad: false };
       onsaved();
     } catch (e) {
@@ -80,7 +84,11 @@
     }
   }
 
+  /** Prompts take the focus (the safe choice), so typing can't go on underneath them. */
+  function focusMe(el: HTMLElement) { el.focus(); }
+
   function requestClose() {
+    if (saving) return; // the save finishes first (it may still be writing the file)
     if (dirty) confirmClose = true;
     else onclose();
   }
@@ -108,7 +116,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="modal-back" role="presentation" onpointerdown={(e) => { if (e.target === e.currentTarget && !saving) requestClose(); }}>
+<div class="modal-back" role="presentation" onpointerdown={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
   <div class="modal ed" class:compact={!!openErr} role="dialog" aria-modal="true" aria-label={t('files.editor.aria', { name })} tabindex="-1" bind:this={box} onkeydown={onKey}>
     <header>
       <Icon name="filetext" size={14} />
@@ -129,7 +137,7 @@
         </div>
       </div>
     {:else}
-      <textarea bind:this={area} bind:value={text} spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label={t('files.editor.aria', { name })} readonly={saving}></textarea>
+      <textarea bind:this={area} bind:value={text} spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label={t('files.editor.aria', { name })} readonly={saving || !!conflict || confirmClose}></textarea>
       <footer>
         <span class="st">{status}</span>
         {#if eol === 'mixed'}<span class="hint">{t('files.editor.mixedHint')}</span>{/if}
@@ -149,7 +157,7 @@
           <b>{conflict === 'gone' ? t('files.editor.goneTitle') : t('files.editor.changedTitle')}</b>
           <small>{conflict === 'gone' ? t('files.editor.goneBody', { name }) : t('files.editor.changedBody', { name })}</small>
           <div class="btns">
-            <button class="btn ghost" onclick={keepEditing}>{t('files.editor.keepEditing')}</button>
+            <button class="btn ghost" use:focusMe onclick={keepEditing}>{t('files.editor.keepEditing')}</button>
             <button class="btn danger armed" disabled={saving} onclick={() => void save(true)}>{conflict === 'gone' ? t('files.editor.recreate') : t('files.overwrite')}</button>
           </div>
         </div>
@@ -160,7 +168,7 @@
           <b>{t('files.editor.discardTitle')}</b>
           <small>{t('files.editor.discardBody', { name })}</small>
           <div class="btns">
-            <button class="btn ghost" onclick={keepEditing}>{t('files.editor.keepEditing')}</button>
+            <button class="btn ghost" use:focusMe onclick={keepEditing}>{t('files.editor.keepEditing')}</button>
             <button class="btn danger armed" onclick={onclose}>{t('files.editor.discard')}</button>
           </div>
         </div>
