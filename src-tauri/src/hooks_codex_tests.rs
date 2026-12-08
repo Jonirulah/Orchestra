@@ -24,6 +24,7 @@ const FIXTURES: &[(&str, &str)] = &[
     ("post_mcp", include_str!("fixtures/codex_hook_post_mcp.json")),
     ("pre_spawn_agent", include_str!("fixtures/codex_hook_pre_spawn_agent.json")),
     ("stop", include_str!("fixtures/codex_hook_stop.json")),
+    ("pre_model_request", include_str!("fixtures/codex_hook_pre_model_request.json")),
 ];
 
 fn fixture_file(name: &str) -> Value {
@@ -153,8 +154,12 @@ fn codex_out(event: &str, out: &str) -> Value {
 
 /// `required` and the other `properties` of each input schema (all `additionalProperties: false`):
 /// https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/hooks/schema/generated/pre-tool-use.command.input.schema.json
-/// (and post-tool-use, user-prompt-submit, stop in the same folder).
+/// (and post-tool-use, user-prompt-submit, stop, model-request in the same folder).
 fn input_schema(event: &str) -> (Vec<&'static str>, Vec<&'static str>) {
+    if event == "PreModelRequest" {
+        let required = vec!["attempt_number", "cwd", "hook_event_name", "kind", "model", "request_id", "session_id", "thread_id", "transcript_path", "turn_id"];
+        return (required, vec!["agent_id", "agent_type"]);
+    }
     let mut required = vec!["cwd", "hook_event_name", "model", "permission_mode", "session_id", "transcript_path", "turn_id"];
     let optional = match event {
         "PreToolUse" => {
@@ -194,7 +199,7 @@ fn fixtures_match_the_official_input_schemas() {
         for k in p.as_object().unwrap().keys() {
             assert!(required.contains(&k.as_str()) || optional.contains(&k.as_str()), "{name}: `{k}` is not in the schema of {event}");
         }
-        assert!(["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"].contains(&p["permission_mode"].as_str().unwrap()), "{name}");
+        assert!(event == "PreModelRequest" || ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"].contains(&p["permission_mode"].as_str().unwrap()), "{name}");
         assert!(p["transcript_path"].is_null() || p["transcript_path"].is_string(), "{name}");
         assert_eq!(p["session_id"], SESSION, "{name}");
         assert_eq!(p["cwd"], CWD, "{name}");
@@ -670,7 +675,7 @@ fn shell_calls_are_bash_for_the_rules_and_reads_do_not_count_as_work() {
     let kept = m[0].shadow_input["command"].as_str().unwrap();
     assert!(kept.ends_with(" > \"src\\gen.rs\"") && kept.chars().count() < 700, "{kept}");
     let mut turn = si_mode::Turn::default();
-    turn.feed_text(&format!("{}\n", tool_use_line(&m, "call_sh_1")));
+    turn.feed_text(&format!("{}\n", tool_use_line(&m, "call_sh_1", None)));
     assert!(matches!(turn.last_change(&Config::default()), Some((_, si_mode::ChangeKind::Shell))), "{turn:?}");
     // One the kept text already shows is not said twice, and a command that writes nothing gains nothing.
     assert_eq!(map_tool("Bash", &json!({ "command": "echo 1 > src/a.rs" }), CWD)[0].shadow_input["command"], "echo 1 > src/a.rs");
@@ -689,7 +694,7 @@ fn a_patch_is_one_edit_or_write_per_file() {
     assert_eq!(m[1].shadow_input, json!({ "file_path": r"C:\work\repo\docs\notes.md", "content": "\n\n" }));
 
     // The mode's own reader counts them as Claude Code's edits: two files, 1 + 2 lines.
-    let line = tool_use_line(&m, "call_patch_1");
+    let line = tool_use_line(&m, "call_patch_1", None);
     let mut turn = si_mode::Turn::default();
     turn.feed_text(&format!("{}\n", line));
     assert_eq!((turn.files.len(), turn.lines, turn.work_calls), (2, 3, 2), "{turn:?}");
@@ -785,7 +790,7 @@ fn mcp_agents_and_the_other_tools() {
     assert_eq!(names(&map_tool("write_stdin", &json!({ "chars": "y\n" }), CWD)), [("write_stdin", "write_stdin")]);
     let mut turn = si_mode::Turn::default();
     for (i, name) in ["update_plan", "view_image", "wait_agent", "write_stdin", "frobnicate"].iter().enumerate() {
-        turn.feed_text(&format!("{}\n", tool_use_line(&map_tool(name, &json!({}), CWD), &format!("c{i}"))));
+        turn.feed_text(&format!("{}\n", tool_use_line(&map_tool(name, &json!({}), CWD), &format!("c{i}"), None)));
     }
     assert_eq!(turn.work_calls, 2, "write_stdin and the unknown tool");
 }
@@ -1336,4 +1341,277 @@ mod through_the_shells {
         let _ = std::fs::remove_file(&exe2);
         let _ = std::fs::remove_dir(&spaced);
     }
+}
+
+// ───────────────────────────── codex-b: what an independent review found ─────────────────────────────
+
+fn model_request(data: &Path, request: &str) -> Option<String> {
+    call("PreModelRequest", &with(fixture("pre_model_request"), json!({ "request_id": request })), data)
+}
+
+/// The turn the core would read from the shadow transcript now.
+fn shadow_turn(data: &Path) -> si_mode::Turn {
+    let mut t = si_mode::Turn::default();
+    t.feed_text(&std::fs::read_to_string(shadow_file(data)).unwrap_or_default());
+    t
+}
+
+#[test]
+fn calls_of_one_model_response_are_one_message() {
+    // Codex runs the calls of one response side by side (they start while the response still streams): a consult made
+    // in the same response as an edit did not see the edit, so it does not count as made after it.
+    let data = data_at("parallel", Level::Consult);
+    prompt(&data);
+    assert_eq!(model_request(&data, "req-1"), None, "nothing is printed for a model request");
+    pre(&data, "pre_apply_patch");
+    pre(&data, "pre_mcp");
+    post(&data, "post_apply_patch");
+    post(&data, "post_mcp");
+    let out = stop(&data, false).expect("the consult went out with the edit: the turn is held");
+    assert!(codex_out("Stop", &out)["reason"].as_str().unwrap().contains(MARKER));
+    // Both calls carry the id of the request that made them, as Claude Code's lines carry `message.id`.
+    let ids: Vec<Value> = shadow(&data).iter().filter(|l| l["type"] == "assistant").map(|l| l["message"]["id"].clone()).collect();
+    assert_eq!(ids, [json!("req-1"), json!("req-1")]);
+
+    // The same calls in two responses: the consult came after the edit's result, and counts.
+    let data = data_at("sequential", Level::Consult);
+    prompt(&data);
+    model_request(&data, "req-1");
+    pre(&data, "pre_apply_patch");
+    post(&data, "post_apply_patch");
+    model_request(&data, "req-2");
+    // A retry of the same generation keeps its id (it is not a new message).
+    call("PreModelRequest", &with(fixture("pre_model_request"), json!({ "request_id": "req-2", "attempt_number": 2 })), &data);
+    pre(&data, "pre_mcp");
+    post(&data, "post_mcp");
+    assert_eq!(stop(&data, false), None, "consulted in a later response: the turn may end");
+
+    // What does not set the message: a subagent's request, a compaction, a request id that is not a plain id, and the
+    // request of a turn that is over.
+    let data = data_at("notmsg", Level::Consult);
+    prompt(&data);
+    model_request(&data, "req-1");
+    call("PreModelRequest", &with(fixture("pre_model_request"), json!({ "request_id": "sub-1", "agent_id": "a1" })), &data);
+    call("PreModelRequest", &with(fixture("pre_model_request"), json!({ "request_id": "cmp-1", "kind": "foreground_compaction" })), &data);
+    call("PreModelRequest", &with(fixture("pre_model_request"), json!({ "request_id": "x\ny" })), &data);
+    pre(&data, "pre_apply_patch");
+    assert_eq!(shadow(&data).last().unwrap()["message"]["id"], "req-1");
+    call("UserPromptSubmit", &with(fixture("user_prompt_submit"), json!({ "turn_id": "turn-2" })), &data);
+    call("PreToolUse", &with(fixture("pre_apply_patch"), json!({ "turn_id": "turn-2" })), &data);
+    assert!(shadow(&data).last().unwrap()["message"].get("id").is_none(), "no request seen in this turn: no message id (each call its own message, as before)");
+}
+
+#[test]
+fn a_shadow_transcript_past_its_cap_keeps_the_sessions_consults_and_the_last_turn() {
+    let data = data_at("rotate", Level::Consult);
+    prompt(&data);
+    model_request(&data, "req-1");
+    pre(&data, "pre_mcp");
+    post(&data, "post_mcp");
+    // A long first turn of filler lines (the transcript passes its cap).
+    let filler = format!("{}\n", json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": "x".repeat(1000) }] } }));
+    std::fs::OpenOptions::new().append(true).open(shadow_file(&data)).unwrap().write_all(filler.repeat(2200).as_bytes()).unwrap();
+    let before = shadow_turn(&data);
+    assert_eq!(before.session_consults, 1);
+    assert!(before.last_answer_t > 0);
+    assert!(std::fs::metadata(shadow_file(&data)).unwrap().len() > SHADOW_MAX);
+
+    // Turn 2: the turn that just ended (turn 1, with the filler) is kept whole, as the tail from its prompt.
+    let turn = |n: u32| json!({ "turn_id": format!("turn-{n}") });
+    call("UserPromptSubmit", &with(fixture("user_prompt_submit"), turn(2)), &data);
+    assert!(std::fs::metadata(shadow_file(&data)).unwrap().len() > SHADOW_MAX, "the last turn is never cut");
+    call("PreToolUse", &with(fixture("pre_bash"), turn(2)), &data);
+    call("PostToolUse", &with(fixture("post_bash"), turn(2)), &data);
+    // Turn 3 starts with an edit: the transcript is rewritten, not deleted.
+    call("UserPromptSubmit", &with(fixture("user_prompt_submit"), turn(3)), &data);
+    call("PreToolUse", &with(fixture("pre_apply_patch"), turn(3)), &data);
+    assert!(std::fs::metadata(shadow_file(&data)).unwrap().len() < 64 * 1024, "it got smaller");
+    let after = shadow_turn(&data);
+    assert_eq!((after.session_consults, after.last_answer_t), (before.session_consults, before.last_answer_t), "what the session knew survives");
+    assert_eq!(after.prompt_id.as_deref(), Some("turn-3"));
+    let lines = shadow(&data);
+    assert_eq!(lines.iter().filter(|l| l["promptId"].is_string()).map(|l| l["promptId"].clone()).collect::<Vec<_>>(), [json!("turn-2"), json!("turn-3")]);
+    assert!(lines.iter().all(|l| l["message"]["content"][0]["text"].as_str().is_none_or(|t| t.len() < 1000)), "the filler went");
+    assert_eq!(lines.iter().filter(|l| l["message"]["content"][0]["name"] == "mcp__second-opinion__ask").count(), 1, "the consult's call is kept");
+    assert!(!dir_has_tmp(&data), "no leftover of the rewrite");
+    // And the turn is judged as before: the edit after the old consult needs a new one.
+    call("PostToolUse", &with(fixture("post_apply_patch"), turn(3)), &data);
+    assert!(call("Stop", &with(fixture("stop"), turn(3)), &data).is_some());
+}
+
+fn dir_has_tmp(data: &Path) -> bool {
+    std::fs::read_dir(state_dir(data)).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+}
+
+#[test]
+fn a_test_that_fails_twice_is_seen_from_its_output() {
+    // Codex gives a hook the output of a shell command and no exit code (core/src/tools/context.rs: the PostToolUse
+    // response is the output alone): the output is read the way the receipts read a run whose exit code is hidden.
+    let failed_run = |data: &Path| {
+        pre(data, "pre_bash");
+        call("PostToolUse", &with(fixture("post_bash"), json!({ "tool_response": "running 3 tests\ntest net::handshake ... FAILED\n\nfailures:\n\ntest result: FAILED. 2 passed; 1 failed; 0 ignored\n" })), data);
+    };
+    let data = data_at("failstwice", Level::Consult);
+    prompt(&data);
+    failed_run(&data);
+    failed_run(&data);
+    let out = stop(&data, false).expect("the same test failed twice: the turn is held");
+    let reason = codex_out("Stop", &out)["reason"].as_str().unwrap().to_string();
+    assert!(reason.contains("failed twice") && reason.contains("cargo test -p net"), "{reason}");
+    let results: Vec<bool> = shadow(&data).iter().flat_map(|l| l["message"]["content"].as_array().cloned().unwrap_or_default()).filter(|c| c["type"] == "tool_result").map(|c| c["is_error"].as_bool().unwrap()).collect();
+    assert_eq!(results, [true, true]);
+
+    // Passing twice, or a failure in between two passes: nothing.
+    let data = data_at("passestwice", Level::Consult);
+    prompt(&data);
+    for _ in 0..2 {
+        pre(&data, "pre_bash");
+        post(&data, "post_bash");
+    }
+    assert_eq!(stop(&data, false), None);
+    // A command that is not a test or build may print `error:` (a grep, a log): it never makes "failed twice".
+    let data = data_at("greperror", Level::Consult);
+    prompt(&data);
+    for _ in 0..2 {
+        call("PreToolUse", &with(fixture("pre_bash"), json!({ "tool_input": { "command": "rg -n \"error:\" src" } })), &data);
+        call("PostToolUse", &with(fixture("post_bash"), json!({ "tool_input": { "command": "rg -n \"error:\" src" }, "tool_response": "error: could not compile\n" })), &data);
+    }
+    assert_eq!(stop(&data, false), None);
+    // Only the shell's output is read this way: an MCP answer or a patch result that quotes a failure is not one.
+    assert!(!result_failed(false, &json!("test result: FAILED. 1 passed; 2 failed")));
+    assert!(result_failed(true, &json!("test result: FAILED. 1 passed; 2 failed")));
+    assert!(!result_failed(true, &fixture("post_bash")["tool_response"]));
+}
+
+/// A decision core that answers what it is told to and remembers what it was asked.
+struct Stub {
+    asked: std::cell::RefCell<Vec<Value>>,
+    answer: Box<dyn Fn(&Value) -> Option<Value>>,
+}
+
+impl Stub {
+    fn new(answer: impl Fn(&Value) -> Option<Value> + 'static) -> Stub {
+        Stub { asked: std::cell::RefCell::new(Vec::new()), answer: Box::new(answer) }
+    }
+    fn decide(&self, input: &Value, _dir: &Path) -> Option<Value> {
+        self.asked.borrow_mut().push(input.clone());
+        (self.answer)(input)
+    }
+    /// `event tool` of each question.
+    fn asked(&self) -> Vec<String> {
+        self.asked.borrow().iter().map(|i| format!("{} {}", i["hook_event_name"].as_str().unwrap_or(""), i["tool_name"].as_str().unwrap_or("")).trim().to_string()).collect()
+    }
+}
+
+fn call_stubs(si: &Stub, guard: &Stub, pane: Option<&str>, event: &str, payload: &Value, data: &Path) -> Option<String> {
+    let si_fn = |i: &Value, d: &Path| si.decide(i, d);
+    let guard_fn = |i: &Value, d: &Path| guard.decide(i, d);
+    let cores = Cores { si: &si_fn, guard: &guard_fn };
+    handle(event, &payload.to_string(), data, &HookEnv { pane: pane.map(str::to_string) }, &cores)
+}
+
+fn deny_of(reason: &str) -> Value {
+    json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason } })
+}
+
+#[test]
+fn writes_and_shell_calls_are_put_to_the_mode_core_too() {
+    // The mode's core is gaining a write barrier for Orchestra's own folders, decided from the hook input alone: every
+    // write or shell call goes to it, Claude-shaped, whether or not the pane is in the mode (here it is not).
+    for (pane, level) in [(Some(PANE), Level::Off), (None, Level::Off), (Some(PANE), Level::Consult)] {
+        let data = data_at("forward", level);
+        let si = Stub::new(|_| None);
+        let guard = Stub::new(|_| None);
+        let go = |event: &str, payload: Value| call_stubs(&si, &guard, pane, event, &payload, &data);
+        assert_eq!(go("UserPromptSubmit", fixture("user_prompt_submit")), None);
+        assert_eq!(go("PreToolUse", fixture("pre_bash")), None);
+        assert_eq!(go("PreToolUse", fixture("pre_apply_patch")), None);
+        assert_eq!(go("PreToolUse", fixture("pre_spawn_agent")), None);
+        assert_eq!(go("PreToolUse", with(fixture("pre_bash"), json!({ "tool_name": "update_plan", "tool_input": { "plan": [] } }))), None);
+        assert_eq!(go("PreToolUse", with(fixture("pre_bash"), json!({ "tool_name": "view_image", "tool_input": { "path": "a.png" } }))), None);
+        assert_eq!(go("PreToolUse", fixture("pre_mcp")), None);
+        assert_eq!(go("PostToolUse", fixture("post_bash")), None);
+        assert_eq!(go("PostToolUse", fixture("post_mcp")), None);
+        // A subagent's write is put to it as well (the barrier holds there too), with its agent id.
+        assert_eq!(go("PreToolUse", with(fixture("pre_bash"), json!({ "agent_id": "a1" }))), None);
+        assert_eq!(
+            si.asked(),
+            ["UserPromptSubmit", "PreToolUse Bash", "PreToolUse Edit", "PreToolUse Write", "PreToolUse Agent", "PostToolUse mcp__second-opinion__ask", "PreToolUse Bash"],
+            "pane {pane:?} at {level:?}"
+        );
+        let asked = si.asked.borrow();
+        // Claude Code's names and keys: `command`, `file_path` (absolute), top-level `cwd`.
+        assert_eq!(asked[1]["tool_input"], json!({ "command": "cargo test -p net" }));
+        assert_eq!(asked[1]["cwd"], CWD);
+        assert_eq!(asked[1]["tool_use_id"], "call_bash_1");
+        assert!(asked[2]["tool_input"]["file_path"].as_str().unwrap().starts_with(r"C:\work\repo\"), "{}", asked[2]);
+        assert_eq!(asked[5]["tool_response"], fixture("post_mcp")["tool_response"], "the consult's answer, in memory only");
+        assert_eq!(asked[6]["agent_id"], "a1");
+        assert_eq!(asked[0]["prompt"], fixture("user_prompt_submit")["prompt"]);
+        // The guard rules still see every call, as before.
+        assert_eq!(guard.asked().iter().filter(|a| a.starts_with("PreToolUse")).count(), 8);
+    }
+}
+
+#[test]
+fn when_both_cores_answer_a_refusal_wins() {
+    let data = data_at("bothcores", Level::Off);
+    let warn = |text: &'static str| move |_: &Value| Some(json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": text } }));
+    // The mode's core refuses, a rule only warns: refused, with the core's reason, and the refusal is recorded.
+    let si = Stub::new(|i| (i["tool_name"] == "Bash").then(|| deny_of("Writes to Orchestra's own folders are refused.")));
+    let guard = Stub::new(warn("Careful with net/."));
+    let out = call_stubs(&si, &guard, Some(PANE), "PreToolUse", &fixture("pre_bash"), &data).expect("refused");
+    let v = codex_out("PreToolUse", &out);
+    assert_eq!((v["hookSpecificOutput"]["permissionDecision"].as_str(), v["hookSpecificOutput"]["permissionDecisionReason"].as_str()), (Some("deny"), Some("Writes to Orchestra's own folders are refused.")));
+    // A rule refuses: its refusal goes out, whatever the mode's core says.
+    let si = Stub::new(|_| None);
+    let guard = Stub::new(|_| Some(deny_of("No.")));
+    let out = call_stubs(&si, &guard, Some(PANE), "PreToolUse", &fixture("pre_bash"), &data).expect("refused");
+    assert_eq!(codex_out("PreToolUse", &out)["hookSpecificOutput"]["permissionDecisionReason"], "No.");
+    // Neither refuses: their notes add up.
+    let si = Stub::new(warn("From the mode."));
+    let guard = Stub::new(warn("From a rule."));
+    let out = call_stubs(&si, &guard, Some(PANE), "PreToolUse", &fixture("pre_bash"), &data).expect("notes");
+    assert_eq!(codex_out("PreToolUse", &out)["hookSpecificOutput"]["additionalContext"], "From a rule.\nFrom the mode.");
+    // What the core adds after a consult reaches the model.
+    let si = Stub::new(|_| Some(json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "additionalContext": "Snapshot taken." } })));
+    let guard = Stub::new(|_| None);
+    let out = call_stubs(&si, &guard, Some(PANE), "PostToolUse", &fixture("post_mcp"), &data).expect("context");
+    assert_eq!(codex_out("PostToolUse", &out)["hookSpecificOutput"]["additionalContext"], "Snapshot taken.");
+    // A refusal from a core on an event that cannot refuse is not passed on.
+    let si = Stub::new(|_| Some(deny_of("x")));
+    assert_eq!(call_stubs(&si, &guard, Some(PANE), "PostToolUse", &fixture("post_mcp"), &data), None);
+}
+
+#[test]
+fn an_unc_path_and_why_a_path_cannot_carry_the_hooks() {
+    // Windows' long form of a share is the share.
+    assert_eq!(clean_path(r"\\?\UNC\srv\share\Orchestra\orchestra.exe"), r"\\srv\share\Orchestra\orchestra.exe");
+    assert_eq!(hook_command(r"\\?\UNC\srv\share\o\orchestra.exe", r"C:\data", "Stop").as_deref(), Some(r"\\srv\share\o\orchestra.exe --agent-hook codex Stop C:\data"));
+    // When there is no command, the UI is told why with a code (no path in it).
+    let ok = hooks_info(Path::new(r"C:\Apps\orchestra.exe"), Path::new(r"C:\data"));
+    assert_eq!((ok.commands.len(), ok.problem), (EVENTS.len(), None));
+    let chars = hooks_info(Path::new(r"C:\No Such (x86) 9f3a\orchestra.exe"), Path::new(r"C:\data"));
+    assert_eq!((chars.commands.len(), chars.problem), (0, Some("cx-path-chars")));
+    let form = hooks_info(Path::new(r"C:\Apps\orchestra.exe"), Path::new(r"relative\data"));
+    assert_eq!((form.commands.len(), form.problem), (0, Some("cx-path-form")));
+    let v = serde_json::to_value(&chars).unwrap();
+    assert_eq!(v["problem"], "cx-path-chars");
+    assert!(!v.to_string().contains("9f3a"), "no path reaches the UI: {v}");
+}
+
+#[test]
+fn a_subagent_that_came_back_may_have_changed_code() {
+    // Codex gives no tool statistics and no receipt for `spawn_agent`: its return reads "cannot tell", which counts as
+    // a change. A consult made before it no longer meets the level.
+    let data = data_at("subagent", Level::Consult);
+    prompt(&data);
+    model_request(&data, "req-1");
+    pre(&data, "pre_mcp");
+    post(&data, "post_mcp");
+    model_request(&data, "req-2");
+    call("PreToolUse", &fixture("pre_spawn_agent"), &data);
+    call("PostToolUse", &with(fixture("post_mcp"), json!({ "tool_name": "spawn_agent", "tool_input": fixture("pre_spawn_agent")["tool_input"], "tool_use_id": fixture("pre_spawn_agent")["tool_use_id"], "tool_response": { "agent_id": "a1", "nickname": "x" } })), &data);
+    let t = shadow_turn(&data);
+    assert_eq!(t.last_change(&Config::default()).map(|(_, k)| k), Some(si_mode::ChangeKind::Subagent));
 }
