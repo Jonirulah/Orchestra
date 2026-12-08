@@ -484,6 +484,46 @@ works in **Claude Code** terminals only (other agents show it as unavailable).
 - **Cost**: each fired turn spends advisor calls from the same subscriptions Second Opinion uses: one answer at *Consult*, two per
   panel model at *Debate*, six or more at *Max*. The decisions of the hooks are logged in `si/hook.log` in Orchestra's data folder.
 
+<!-- agents-x (agy-x): Antigravity section -->
+### Antigravity terminals (opt-in plugin)
+
+The mode and the [guard rules](#guard-rules) also reach **Antigravity** (`agy`) terminals, through a small plugin for the agy CLI
+that you install per account. Orchestra never installs it by itself.
+
+- **Why a plugin**: Antigravity loads hooks only from its own configuration folder; Orchestra cannot hand them over when it starts
+  the terminal, as it does for Claude Code. This is the one place where Orchestra writes inside an agent's configuration, and it
+  does so only when you press the button.
+- **Install**: **Settings → Addons → Antigravity: Orchestra hooks** lists your Antigravity accounts. **Install Orchestra hooks**
+  writes one folder, `.gemini\config\plugins\orchestra\` inside that account's folder (your user folder for the default account),
+  with four files: `plugin.json`, `hooks.json`, `hook.cmd` and `.orchestra-install.json` (the note of which folders the install had
+  to create). The card shows the exact path. Nothing else is changed: no settings file, no other plugin. The account must have
+  been opened with Antigravity at least once.
+- **Remove**: **Remove** on the same card deletes those files and the folders the install created, so the configuration is byte
+  for byte what it was. Files you added to that folder yourself are kept. Deleting the folder by hand has the same effect.
+- **Restart once**: agy reads its plugins when it starts, and a terminal gets Orchestra's variables when it is opened. Restart the
+  account's Antigravity terminals after installing or removing; one that was already open and is in the mode says
+  **restart to apply**.
+- **Only in Orchestra's terminals**: `hook.cmd` exits at once unless the three variables that Orchestra sets on its own Antigravity
+  terminals are present (`ORCHESTRA_AGENT_HOOKS`, `ORCHESTRA_AGENT_HOOK_EXE`, `ORCHESTRA_AGENT_HOOK_DIR`). An `agy` you start in
+  any other terminal, and the `agy` a Second Opinion consult launches, run as if the plugin were not there. The plugin holds no
+  path of its own: the variables say which Orchestra answers, so it never goes stale when Orchestra is updated or moved.
+- **What it does there**: the same checks as in Claude Code, by the same code. A turn that calls for a consult is held once with
+  the reason; a **block** rule refuses the tool call with your message; the SI button, the second status line and the agent tree
+  show the same states. The level is chosen the same way (the SI button, the account's default on the card, the global default).
+- **Differences from Claude Code**:
+  - agy cannot attach a note to a tool call: the note of a **warn** rule, like the mode's reminder, reaches the agent as a system
+    message with its next step.
+  - Orchestra never approves a tool call in your place: when no rule objects it says nothing, and agy's own permission flow
+    decides as usual.
+  - A turn that ended in an error (quota, network) or that you cancelled is never held.
+  - Inside Antigravity subagents the rules apply and the mode asks for nothing.
+  - [Subagent receipts](#subagent-receipts) are not available for Antigravity.
+- **Verified or experimental**: the card lists what the hooks do, each line marked **verified live** (seen working in a real
+  Antigravity session with the installed CLI) or **experimental (not verified live)** (built from agy's documentation and
+  covered by tests, but not yet seen in a real session).
+- If anything goes wrong (Orchestra is closed or was moved, a file cannot be read), the agent simply continues. The decisions are
+  in the same `si/hook.log`, marked `"agent":"agy"`.
+
 ## Consumption
 
 **Consumption** in the top bar shows where the tokens of Claude Code go, computed from the transcripts on this PC (nothing is sent).
