@@ -421,6 +421,59 @@ fn agy_tools_are_read_as_claude_code_tools() {
     assert_eq!((m.tool.as_str(), &m.input), ("generate_image", &json!({ "Prompt": "a cat" })));
 }
 
+/// Argument forms taken from agy's own files: its bundled transcript reader ("string args are JSON-quoted") and the
+/// tool schemas inside the binary (`Subagents`, `Input`, `target_file` / `expressions` / `file_content`).
+#[test]
+fn argument_forms_of_agys_own_tools_are_understood() {
+    let shell = if cfg!(windows) { "PowerShell" } else { "Bash" };
+    // JSON-quoted strings are read as the strings they quote.
+    let m = map_tool("run_command", &json!({ "CommandLine": "\"cargo test --bin \\\"x\\\"\"", "Cwd": "\"C:\\\\work\\\\repo\"" }));
+    assert_eq!((m.tool.as_str(), &m.input, m.cwd.as_deref()), (shell, &json!({ "command": "cargo test --bin \"x\"" }), Some("C:\\work\\repo")));
+    let m = map_tool("write_to_file", &json!({ "TargetFile": "\"C:\\\\a\\\\b.txt\"", "CodeContent": "\"one\\ntwo\\n\"" }));
+    assert_eq!(m.input, json!({ "file_path": "C:\\a\\b.txt", "content": "one\ntwo\n" }));
+    let m = map_tool("call_mcp_tool", &json!({ "ServerName": "\"second-opinion\"", "ToolName": "\"ask\"", "Arguments": "{\"question\":\"q\"}" }));
+    assert_eq!(m.tool, "mcp__second-opinion__ask");
+    assert!(si_mode::consult_of(&m.tool, &m.input).is_some());
+    // What only looks quoted stays as it is: a command that starts with a quoted program, a quoted Windows path.
+    for command in ["\"C:\\Program Files\\x.exe\" --go", "\"C:\\Program Files\\x.exe\""] {
+        assert_eq!(map_tool("run_command", &json!({ "CommandLine": command })).input, json!({ "command": command }));
+    }
+
+    // sed_file edits the file it names; what it writes is in the named blocks.
+    let m = map_tool("sed_file", &json!({ "target_file": "C:\\a\\b.txt", "expressions": ["20,35d", "19r new"], "file_content": { "new": "x\ny\nz" } }));
+    assert_eq!((m.tool.as_str(), m.input["file_path"].as_str()), ("Edit", Some("C:\\a\\b.txt")));
+    let written = m.input["new_string"].as_str().unwrap();
+    assert!(written.contains("x\ny\nz") && written.contains("19r new"), "{written}");
+
+    // invoke_subagent launches a list of subagents.
+    let m = map_tool("invoke_subagent", &json!({ "Subagents": [{ "TypeName": "researcher", "Role": "Codebase Researcher", "Prompt": "look at x" }, { "TypeName": "coder", "Role": "Fixer", "Prompt": "fix y" }] }));
+    assert_eq!((m.tool.as_str(), m.input["subagent_type"].as_str()), ("Agent", Some("researcher")));
+    assert!(m.input["prompt"].as_str().unwrap().contains("look at x") && m.input["prompt"].as_str().unwrap().contains("fix y"), "{}", m.input);
+
+    // Text typed into a running command is judged as a command; the other task actions are not commands.
+    let m = map_tool("send_command_input", &json!({ "CommandId": "7", "Input": "git push --force" }));
+    assert_eq!((m.tool.as_str(), &m.input), (shell, &json!({ "command": "git push --force" })));
+    let m = map_tool("manage_task", &json!({ "Action": "send_input", "TaskId": "t1", "Input": "git push" }));
+    assert_eq!((m.tool.as_str(), &m.input), (shell, &json!({ "command": "git push" })));
+    assert_eq!(map_tool("manage_task", &json!({ "Action": "kill", "TaskId": "t1" })).tool, "TaskOutput");
+}
+
+#[test]
+fn a_refused_call_is_journaled_once_even_if_agy_reports_it_afterwards() {
+    let r = Rig::new("refused-once", Level::Consult);
+    r.rules(json!([{ "id": "no-forbidden", "enabled": true, "action": "block", "when": { "tool": ["Write", "Edit", "MultiEdit"], "path": "**/forbidden/**" }, "message": "Nothing is written under forbidden/." }]));
+    r.call("PreInvocation", &pre_inv(0));
+    let args = write_args("C:\\work\\repo\\forbidden\\x.txt", "nope");
+    assert_eq!(r.call("PreToolUse", &pre_tool("c1", "write_to_file", args.clone())).expect("refused")["decision"], "deny");
+    r.call("PostToolUse", &post_tool("c1", "write_to_file", args, Some("the call was denied by a hook")));
+    let journal = r.journal();
+    assert_eq!(journal.matches("\"tool_use_id\":\"c1\"").count(), 1, "{journal}");
+    assert!(journal.contains("Nothing is written under forbidden/."), "the result kept is the refusal: {journal}");
+    // Another call keeps its own result.
+    r.tool("c2", "write_to_file", write_args("C:\\work\\repo\\ok.txt", "fine"));
+    assert_eq!(r.journal().matches("\"tool_use_id\":\"c2\"").count(), 1);
+}
+
 #[test]
 fn a_command_that_names_its_folder_is_judged_there() {
     let r = Rig::new("cwd", Level::Off);

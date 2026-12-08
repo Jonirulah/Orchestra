@@ -379,8 +379,21 @@ impl Cx<'_> {
             (None, true) => step.as_deref().map(advisor_answer).unwrap_or_default(),
             _ => String::new(),
         };
-        self.append(&tool_result(&call_id(self.v), failed, &content));
+        let id = call_id(self.v);
+        // A call this hook refused already has its result (the refusal), whatever agy reports about it afterwards.
+        if !self.answered(&id) {
+            self.append(&tool_result(&id, failed, &content));
+        }
         (None, None)
+    }
+
+    /// Whether the journal already holds the result of call `id` (looked up among its newest lines).
+    fn answered(&self, id: &str) -> bool {
+        read_tail(&self.journal(), TAIL_BYTES).is_some_and(|text| {
+            text.lines().rev().take(60).filter(|l| l.contains("tool_result")).filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|v| {
+                v["message"]["content"].as_array().into_iter().flatten().any(|b| b["type"] == "tool_result" && b["tool_use_id"].as_str() == Some(id))
+            })
+        })
     }
 
     // ---------- Stop ----------
@@ -509,29 +522,60 @@ fn arg<'a>(args: &'a Value, names: &[&str]) -> Option<&'a Value> {
     })
 }
 
-fn arg_str<'a>(args: &'a Value, names: &[&str]) -> &'a str {
-    arg(args, names).and_then(Value::as_str).unwrap_or("")
+/// agy writes string arguments JSON-quoted in its transcript (its bundled transcript reader, swarm_board/main.mjs:
+/// "`tool_calls` [{name, args}] whose string args are JSON-quoted", unquotes them the same way): a value that is a
+/// whole JSON string is read as the string it quotes; anything else (`"C:\Program Files\x.exe" --go`) stays as it is.
+fn unquote(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        if let Ok(inner) = serde_json::from_str::<String>(t) {
+            return inner;
+        }
+    }
+    s.to_string()
+}
+
+fn arg_str(args: &Value, names: &[&str]) -> String {
+    arg(args, names).and_then(Value::as_str).map(unquote).unwrap_or_default()
 }
 
 const PATH_ARGS: &[&str] = &["TargetFile", "AbsolutePath", "FilePath", "Path", "File", "Uri", "NotebookPath", "DirectoryPath", "SearchPath", "SearchDirectory"];
 
 /// agy tool call -> Claude Code tool call. Names come in two vocabularies: the model's tools (`write_to_file`) and the
-/// step types hooks.md describes (`run_command`, lowercased step type); both are accepted.
+/// step types hooks.md describes (`run_command`, lowercased step type); both are accepted. Argument names are the ones
+/// of the tool schemas inside the agy binary (`CommandLine`, `Cwd`, `TargetFile`, `ServerName`, `Subagents`, …).
 pub fn map_tool(name: &str, args: &Value) -> Mapped {
     let n = name.to_ascii_lowercase();
     let path = arg_str(args, PATH_ARGS);
     let plain = |tool: &str, input: Value| Mapped { tool: tool.to_string(), input, cwd: None };
+    let shell = if cfg!(windows) { "PowerShell" } else { "Bash" };
     match n.as_str() {
         "run_command" | "shell_exec" | "run_terminal_command" => {
             let cwd = arg_str(args, &["Cwd", "WorkingDirectory", "Directory"]);
-            Mapped {
-                tool: if cfg!(windows) { "PowerShell" } else { "Bash" }.to_string(),
-                input: json!({ "command": arg_str(args, &["CommandLine", "Command", "Cmd"]) }),
-                cwd: (!cwd.is_empty()).then(|| cwd.to_string()),
+            Mapped { tool: shell.to_string(), input: json!({ "command": arg_str(args, &["CommandLine", "Command", "Cmd"]) }), cwd: (!cwd.is_empty()).then_some(cwd) }
+        }
+        // Text typed into a command that is already running is a command, too (a rule about `git push` must see it).
+        "send_command_input" | "manage_task" => {
+            let typed = arg_str(args, &["Input"]);
+            if typed.trim().is_empty() {
+                plain("TaskOutput", json!({}))
+            } else {
+                plain(shell, json!({ "command": typed }))
             }
         }
         "write_to_file" | "write_file" | "create_file" => plain("Write", json!({ "file_path": path, "content": arg_str(args, &["CodeContent", "Content", "Text"]) })),
-        "replace_file_content" | "multi_replace_file_content" | "edit_file" | "code_action" | "file_change" | "sed_file" => {
+        // Line-addressed sed expressions plus named blocks of text (`19r new` appends the block "new" after line 19).
+        "sed_file" => {
+            let blocks = match arg(args, &["FileContent"]) {
+                Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
+                Some(v) => v.clone(),
+                None => Value::Null,
+            };
+            let mut written: Vec<String> = blocks.as_object().into_iter().flatten().map(|(_, v)| v.as_str().map(unquote).unwrap_or_default()).collect();
+            written.extend(arg(args, &["Expressions"]).and_then(Value::as_array).into_iter().flatten().filter_map(|e| e.as_str().map(unquote)));
+            plain("Edit", json!({ "file_path": path, "old_string": "", "new_string": written.join("\n") }))
+        }
+        "replace_file_content" | "multi_replace_file_content" | "edit_file" | "code_action" | "file_change" => {
             let chunks: Vec<Value> = arg(args, &["ReplacementChunks", "Chunks", "Edits"])
                 .and_then(Value::as_array)
                 .into_iter()
@@ -559,15 +603,21 @@ pub fn map_tool(name: &str, args: &Value) -> Mapped {
         "call_mcp_tool" | "mcp_tool" => {
             let server = arg_str(args, &["ServerName", "Server"]);
             let tool = arg_str(args, &["ToolName", "Tool", "Name"]);
-            let input = match arg(args, &["Arguments", "Args", "Input", "ToolArguments", "ArgumentsJson"]) {
-                Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
-                Some(v) => v.clone(),
-                None => json!({}),
-            };
+            // The tool's own arguments: an object, or its JSON text (possibly quoted once more).
+            let mut input = arg(args, &["Arguments", "Args", "Input", "ToolArguments", "ArgumentsJson"]).cloned().unwrap_or_else(|| json!({}));
+            for _ in 0..2 {
+                if let Value::String(s) = &input {
+                    input = serde_json::from_str(s).unwrap_or_else(|_| json!({}));
+                }
+            }
             plain(&format!("mcp__{server}__{tool}"), input)
         }
         "invoke_subagent" | "browser_subagent" | "run_workflow" => {
-            plain("Agent", json!({ "subagent_type": arg_str(args, &["SubagentName", "Name", "Agent", "Workflow"]), "prompt": clip(arg_str(args, &["Prompt", "Task", "Message", "Instructions"]), 300) }))
+            // `Subagents`: one entry per subagent launched at once. Without the list, the call names one itself.
+            let list: Vec<&Value> = arg(args, &["Subagents"]).and_then(Value::as_array).into_iter().flatten().collect();
+            let kind = arg_str(list.first().copied().unwrap_or(args), &["TypeName", "SubagentName", "Name", "Agent", "Workflow"]);
+            let prompt = if list.is_empty() { arg_str(args, &["Prompt", "Task", "Message", "Instructions"]) } else { list.iter().map(|s| arg_str(s, &["Prompt", "Task"])).collect::<Vec<_>>().join("\n") };
+            plain("Agent", json!({ "subagent_type": kind, "prompt": clip(&prompt, 300) }))
         }
         _ => plain(name, args.clone()),
     }
