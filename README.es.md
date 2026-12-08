@@ -17,7 +17,7 @@
 
 Orchestra coloca tus terminales en una cuadrícula ajustable a la derecha y, a la izquierda, una barra lateral con tus cuentas de
 Claude Code / Codex / Antigravity / opencode, tus hosts SSH, tus shells locales y, en directo, lo que está haciendo cada agente de IA. Está hecho con
-Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
+Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 23 MB, sin Electron.
 
 ![Ventana principal de Orchestra (datos de demostración)](docs/screenshots/overview.png)
 
@@ -348,7 +348,7 @@ Descarga los archivos desde la página de [Releases](../../releases). Hay dos op
 | Archivo | Qué es |
 |---|---|
 | `Orchestra_0.6.0_x64-setup.exe` | Instalador NSIS, **por usuario** (sin permisos de administrador), en inglés / español. |
-| `Orchestra_0.6.0_x64-portable.exe` | Ejecutable portátil (unos 15 MB). Ponlo donde quieras y ejecútalo. |
+| `Orchestra_0.6.0_x64-portable.exe` | Ejecutable portátil (unos 23 MB). Ponlo donde quieras y ejecútalo. |
 
 Notas:
 
