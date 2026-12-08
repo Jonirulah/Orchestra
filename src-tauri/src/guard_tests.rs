@@ -347,6 +347,22 @@ fn hook_delivers_the_receipt_to_the_parent() {
     assert!(text.contains("ended by itself; 2 tool calls, 1m05s"), "{text}");
     assert!(text.lines().count() <= 9);
 
+    // No final text in the transcript (the agent ended through its report tool, or the last line is not flushed yet):
+    // "completed" from the harness is a normal end; any other status leaves what the transcript says.
+    std::fs::write(subs.join("agent-nofinal.jsonl"), lines[..5].join("\n")).unwrap();
+    let text_of = |resp: Value| hook(&data, &post(resp)).unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string();
+    let done = text_of(json!({"status": "completed", "agentId": "nofinal"}));
+    assert!(done.contains("ended by itself") && !done.contains("CUT"), "{done}");
+    let killed = text_of(json!({"status": "killed", "agentId": "nofinal"}));
+    assert!(killed.contains("was CUT"), "{killed}");
+    let note_of = |status: &str| {
+        let n = json!({"hook_event_name": "UserPromptSubmit", "session_id": S1, "transcript_path": transcript.to_string_lossy(),
+            "prompt": format!("<task-notification>\n<task-id>nofinal</task-id>\n<status>{status}</status>\n</task-notification>")});
+        hook(&data, &n.to_string()).unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
+    };
+    assert!(note_of("completed").contains("ended by itself"));
+    assert!(note_of("killed").contains("was CUT"));
+
     // A background launch has no result yet; its receipt goes with the task notification.
     assert!(hook(&data, &post(json!({"isAsync": true, "status": "async_launched", "agentId": "abc123"}))).is_none());
     let note = json!({"hook_event_name": "UserPromptSubmit", "session_id": S1, "transcript_path": transcript.to_string_lossy(),
@@ -462,4 +478,19 @@ fn project_files_are_created_once_per_folder() {
     assert!(!rules[0].rule.enabled);
     assert!(is_inside(&norm_path(&folder.join("src").to_string_lossy(), ""), &rules[0].project));
     let _ = std::fs::remove_dir_all(&data);
+}
+
+/// Seen in a live run: a note meant for `node --version` also fired on `node --test`. The matcher was right: `command`
+/// is searched anywhere in the command line, so a narrow rule has to say what it wants.
+#[test]
+fn command_regex_is_a_search_and_anchors_narrow_it() {
+    let rules = rules_of(json!([
+        {"id": "loose", "enabled": true, "action": "warn", "repeat": true, "message": "m", "when": {"tool": "Bash", "command": "(^|[^a-z])node( |$)"}},
+        {"id": "narrow", "enabled": true, "action": "warn", "repeat": true, "message": "m", "when": {"tool": "Bash", "command": "^node +--version$"}}
+    ]));
+    let ids = |cmd: &str| eval(&rules, "Bash", json!({"command": cmd}), "E:/r").warns.into_iter().map(|h| h.id).collect::<Vec<_>>();
+    assert_eq!(ids("node --version"), ["loose", "narrow"]);
+    assert_eq!(ids("node --test"), ["loose"]);
+    assert_eq!(ids("cd x && node --test"), ["loose"]);
+    assert_eq!(ids("npm test"), Vec::<String>::new());
 }

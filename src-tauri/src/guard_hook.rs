@@ -58,7 +58,7 @@ pub fn handle(input: &str, data: &Path, diff: &dyn Fn(&str, bool) -> Option<Stri
                 // A background agent: its receipt goes with the task notification (UserPromptSubmit).
                 return None;
             }
-            receipt_context(&v, resp["agentId"].as_str()?, data, "PostToolUse")
+            receipt_context(&v, resp["agentId"].as_str()?, data, "PostToolUse", resp["status"].as_str() == Some("completed"))
         }
         "UserPromptSubmit" => {
             let prompt = v["prompt"].as_str()?;
@@ -69,13 +69,14 @@ pub fn handle(input: &str, data: &Path, diff: &dyn Fn(&str, bool) -> Option<Stri
             let r = R.get_or_init(|| Regex::new(r"<task-id>([A-Za-z0-9_-]{1,64})</task-id>").expect("static regex"));
             let head: String = prompt.chars().take(2000).collect();
             let id = r.captures(&head)?.get(1)?.as_str().to_string();
-            receipt_context(&v, &id, data, "UserPromptSubmit")
+            receipt_context(&v, &id, data, "UserPromptSubmit", head.contains("<status>completed</status>"))
         }
         _ => None,
     }
 }
 
-fn receipt_context(v: &Value, agent: &str, data: &Path, event: &str) -> Option<String> {
+/// `finished`: the harness reported a normal end of the subagent.
+fn receipt_context(v: &Value, agent: &str, data: &Path, event: &str, finished: bool) -> Option<String> {
     let cfg = guard::load_config(data);
     if !cfg.receipts {
         return None;
@@ -87,6 +88,7 @@ fn receipt_context(v: &Value, agent: &str, data: &Path, event: &str) -> Option<S
     let mut ctx = receipt::machine_ctx();
     ctx.extra_tests = cfg.test_patterns;
     ctx.ignore_edits = cfg.ignore_edits;
+    ctx.finished = finished;
     let r = receipt::for_file(&file, agent, ctx)?;
     Some(json!({ "hookSpecificOutput": { "hookEventName": event, "additionalContext": receipt::render(&r) } }).to_string())
 }

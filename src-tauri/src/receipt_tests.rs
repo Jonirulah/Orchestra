@@ -454,3 +454,57 @@ fn mcp_arguments_are_validated() {
     assert!(bad(json!("abc")).contains("must be an object"));
     assert!(bad(json!({"agent": "zzzz-not-there-zzzz", "session": "00000000-0000-0000-0000-000000000000"})).contains("no transcript found"));
 }
+
+/// Scrubbed copy of a real subagent transcript (Claude Code 2.1.339): it ran `node --test`, edited sum.mjs and ended by
+/// calling its report tool, so there is no final assistant text.
+const HANDBACK: &str = include_str!("fixtures/receipt_handback.jsonl");
+
+#[test]
+fn a_real_transcript_that_ends_with_the_report_tool_is_not_cut() {
+    let r = compute(HANDBACK, &Ctx { agent: "af554b71f2fd5a09d".into(), root: "E:/repo".into(), ..Default::default() });
+    assert_eq!(r.ended, "self", "the report tool was delivered: a normal end");
+    assert!(!has(&r, "cut"), "{:?}", r.warnings);
+    assert_eq!(r.tool_calls, 3, "Bash, Read, Edit: the report tool is not work");
+    assert_eq!((r.runs_total, r.runs_passed), (1, 1));
+    assert!(has(&r, "dirty-after-test"));
+    assert_eq!(r.dirty_after_test, ["sum.mjs"]);
+    let text = render(&r);
+    assert!(text.contains("ended by itself; 3 tool calls"), "{text}");
+    assert!(!text.contains("CUT"), "{text}");
+}
+
+#[test]
+fn a_report_tool_that_was_not_delivered_is_still_cut() {
+    // Called, but no result came back: the agent stopped right there.
+    let mut t = T::new();
+    t.sh("npm test", 0, "ok");
+    t.call("SubagentHandback", json!({"message": "done"}));
+    let r = t.receipt();
+    assert_eq!(r.ended, "cut");
+    assert!(has(&r, "cut"));
+    // Delivered with an error, and nothing after it.
+    let mut t = T::new();
+    t.sh("npm test", 0, "ok");
+    let id = t.call("SubagentHandback", json!({"message": "done"}));
+    t.result(&id, "failed to deliver", true);
+    assert_eq!(t.receipt().ended, "cut");
+    // The report tool in the middle of the work proves nothing about the end.
+    let mut t = T::new();
+    let id = t.call("SubagentHandback", json!({"message": "progress"}));
+    t.result(&id, "ok", false);
+    t.call("Bash", json!({"command": "npm test"}));
+    assert_eq!(t.receipt().ended, "cut");
+}
+
+#[test]
+fn the_harness_saying_it_completed_wins_over_a_missing_final_text() {
+    let mut t = T::new();
+    t.edit("E:/repo/src/a.rs").sh("cargo test", 0, "test result: ok. 1 passed");
+    let text = t.lines.join("\n");
+    assert_eq!(compute(&text, &ctx()).ended, "cut", "from the transcript alone it looks cut");
+    let r = compute(&text, &Ctx { finished: true, ..ctx() });
+    assert_eq!(r.ended, "self");
+    assert!(!has(&r, "cut"));
+    // Even if the file was written a moment ago.
+    assert_eq!(compute(&text, &Ctx { finished: true, running: true, ..ctx() }).ended, "self");
+}
