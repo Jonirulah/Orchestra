@@ -637,3 +637,74 @@ fn a_typical_call_costs_under_a_millisecond() {
     eprintln!("si_protect: {per_call_us:.1} us per call (1000 calls, debug build)");
     assert!(per_call_us < 1000.0, "{per_call_us} us per call");
 }
+
+/// On Linux and macOS the data folder has no drive: a leading `/` stays absolute for every tool.
+#[test]
+fn posix_data_folder_is_protected_too() {
+    let data = Path::new("/home/user/.local/share/dev.orchestra.app");
+    let dirs = protected_dirs(&data.join("si"));
+    let h = Homes { home: Some("/home/user".into()), appdata: None, localappdata: None };
+    let hit = |tool: &str, v: Value| write_hit(tool, &v, "/home/user/proj", &dirs, &h).is_some();
+    assert!(hit("Write", json!({ "file_path": "/home/user/.local/share/dev.orchestra.app/si/config.json" })));
+    assert!(hit("Write", json!({ "file_path": "../.local/share/dev.orchestra.app/guard/rules.json" })));
+    assert!(hit("Bash", json!({ "command": "rm -rf ~/.local/share/dev.orchestra.app/bin" })));
+    assert!(hit("Bash", json!({ "command": "echo x > $HOME/.local/share/dev.orchestra.app/agent-hooks/codex/s.jsonl" })));
+    assert!(hit("PowerShell", json!({ "command": "Set-Content /home/user/.local/share/dev.orchestra.app/si/config.json x" })));
+    assert!(!hit("Bash", json!({ "command": "rm -rf ~/.cache/*" })));
+    assert!(!hit("Write", json!({ "file_path": "/home/user/proj/si/config.json" })));
+}
+
+/// Odd input never panics and fails open: unbalanced quotes, stray operators, non-ASCII names.
+#[test]
+fn odd_input_fails_open_without_panicking() {
+    for cmd in [
+        "echo 'unterminated",
+        "echo \"unterminated",
+        "echo $(",
+        "echo `",
+        ")))) }}}} ((((",
+        "<<",
+        "cat <<",
+        "cat <<'",
+        "cat << EOF",
+        "<#",
+        "#",
+        "\\",
+        "`",
+        "-",
+        "rm",
+        "rm -",
+        "cd",
+        "dd of=",
+        "dd OF\u{212a}=x",
+        "tar -",
+        "tar -C",
+        "find -delete",
+        "git -C",
+        "cmd /c",
+        "powershell -Command",
+        "bash -c",
+        "[IO.File]::Delete(",
+        "New-Object IO.StreamWriter",
+        "Set-Content -Path:",
+        "curl -o",
+        "sed -i",
+        "rm \u{212a}:/x ~/\u{e9}t\u{e9}/[ ~/[!] ~/[a-]",
+        "Remove-Item FileSystem::",
+        "Remove-Item \\",
+        "rm -rf /",
+    ] {
+        for tool in [B, P] {
+            for cwd in [REPO, "", "/home/user"] {
+                let _ = write_hit(tool, &json!({ "command": cmd }), cwd, &udirs(), &uhomes());
+            }
+        }
+        let _ = write_hit(W, &json!({ "file_path": cmd }), REPO, &udirs(), &uhomes());
+    }
+    // A very long command is not read at all.
+    let long = format!("echo x > {UD}/si/config.json; {}", "x".repeat(70 * 1024));
+    assert!(write_hit(B, &json!({ "command": long }), REPO, &udirs(), &uhomes()).is_none());
+    // Unbalanced pieces before a write do not hide it when the write is outside them.
+    assert!(denied(B, "echo ( ; rm {d}/si/config.json", REPO));
+    assert!(denied(B, "echo } ; rm {d}/si/config.json", REPO));
+}

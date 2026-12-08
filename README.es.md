@@ -156,7 +156,7 @@ o por cuenta, en **Ajustes → Addons → Second Opinion**).
   terminales de Codex y Antigravity le pasan la llamada al asesor a través de sus adaptadores (experimental, sin probar en
   vivo). Retiene un turno una vez; la segunda lo deja pasar y lo marca como sin validar.
 - **Sus propios archivos.** En un terminal con los hooks del modo (Claude Code; Codex y Antigravity a través de sus adaptadores) se
-  rechaza escribir en las carpetas `si`, `bin` y `guard` de
+  rechaza escribir en las carpetas `si`, `bin`, `guard` y `agent-hooks` de
   Orchestra, también desde subagentes, para que el agente no pueda apagar el modo editando sus ajustes. Leerlas sí se puede.
   Para la escritura obvia (herramientas de archivos, redirecciones, `rm`, `mv`, `Set-Content`…), no todos los rodeos: no es un
   sandbox.

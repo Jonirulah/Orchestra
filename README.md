@@ -148,7 +148,7 @@ click **SI** in the header of a Claude terminal and choose a level (or set a def
   terminals pass the advisor's call through their adapters (experimental, not verified live). It holds a turn
   once; the second time it lets it go and marks it unvalidated.
 - **Its own files.** In a terminal with the mode's hooks (Claude Code; Codex and Antigravity through their adapters), writes into
-  Orchestra's `si`, `bin` and `guard` folders are refused,
+  Orchestra's `si`, `bin`, `guard` and `agent-hooks` folders are refused,
   in subagents too, so the agent cannot switch the mode off by editing its settings. Reading them is fine. It stops the obvious
   write (file tools, redirections, `rm`, `mv`, `Set-Content`…), not every way around it: it is not a sandbox.
 - **What you see.** A second line under the terminal's status: `SI · debate · risk: large diff · 1 this turn · 4 in session ·

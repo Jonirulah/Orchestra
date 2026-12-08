@@ -1153,6 +1153,7 @@ fn glob_one(p: &[char], c: char) -> (bool, usize) {
 /// A path in one canonical spelling: home forms expanded, `\` -> `/`, `\\?\`, PowerShell provider prefixes and Git Bash
 /// `/c/` forms undone, resolved against `cwd`, `.`/`..` folded, lower case. The flag says a wildcard cut it short (the folder
 /// before it is kept). `None` = it cannot be known (an unknown variable, a relative path without a cwd).
+#[cfg(test)]
 pub(crate) fn norm(raw: &str, cwd: Option<&str>, homes: &Homes) -> Option<(String, bool)> {
     norm_with(raw, cwd, homes, false, false).map(|n| (n.path, !n.pat.is_empty()))
 }
