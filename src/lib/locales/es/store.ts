@@ -1,12 +1,13 @@
 export default {
   // Rotation on usage limit (autorotate.ts).
-  'store.autoRotate.switched': '«{from}» llegó a su límite de uso (hasta las {time}): sigue en «{to}»',
-  'store.autoRotate.banner': '── «{from}» llegó a su límite de uso (hasta las {time}) · sigue en «{to}» ──',
+  'store.autoRotate.switched': '«{from}» llegó a su límite de uso (hasta {time}): sigue en «{to}»',
+  'store.autoRotate.banner': '── «{from}» llegó a su límite de uso (hasta {time}) · sigue en «{to}» ──',
   'store.autoRotate.notifyTitle': 'Cuenta de Claude cambiada',
-  'store.autoRotate.noSession': '«{name}» llegó a su límite de uso (hasta las {time}). Aún no hay conversación que reanudar: el terminal sigue en esta cuenta',
-  'store.autoRotate.notInTarget': '«{name}» llegó a su límite de uso (hasta las {time}). «{to}» no tiene copia de esta conversación: el terminal sigue en esta cuenta',
-  'store.autoRotate.allExhausted': '«{name}» llegó a su límite de uso y no queda otra cuenta libre. «{soonest}» se libera antes, en {time}',
-  'store.autoRotate.noOther': '«{name}» llegó a su límite de uso (hasta las {time}) y no queda otra cuenta de Claude libre con la sesión iniciada',
+  'store.autoRotate.noSession': '«{name}» llegó a su límite de uso (hasta {time}). Aún no hay conversación que reanudar: el terminal sigue en esta cuenta',
+  'store.autoRotate.notInTarget': '«{name}» llegó a su límite de uso (hasta {time}). «{to}» no tiene copia de esta conversación: el terminal sigue en esta cuenta',
+  'store.autoRotate.allExhausted': '«{name}» llegó a su límite de uso y no queda otra cuenta libre. «{soonest}» se libera antes, en {wait}',
+  'store.autoRotate.noOther': '«{name}» llegó a su límite de uso (hasta {time}) y no queda otra cuenta de Claude libre con la sesión iniciada',
+  'store.autoRotate.deferred': '«{name}» llegó a su límite de uso: el cambio espera a que el prompt no tenga texto sin enviar',
   'store.autoRotate.failed': 'No se pudo pasar «{name}» a otra cuenta: {error}',
   // Toasts and notifications (resolved at the moment they are shown)
   'store.toast.quotaUsed': '«{name}» ha usado el {pct} % de su límite de 5 h (se reinicia en {time})',

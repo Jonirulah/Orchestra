@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ARM_SETTLE_MS, DEFAULT_LIMIT_MS, IDLE_SCANS_TO_DISARM, LIMIT_COOLDOWN_MS, findUsageLimitLine, limitUntilSec, freshWatch, isLimitLine, limitLines, limitUntil, nextAccountOnLimit,
+  ARM_SETTLE_MS, DEFAULT_LIMIT_MS, PENDING_MAX_MS, freesAt, IDLE_SCANS_TO_DISARM, LIMIT_COOLDOWN_MS, findUsageLimitLine, limitUntilSec, freshWatch, isLimitLine, limitLines, limitUntil, nextAccountOnLimit,
   parseResetTime, pruneLimited, watchLaunch, watchScan, watchSubmit, withLimitNotice,
 } from './autorotate.ts';
 import type { LimitWatch } from './autorotate.ts';
@@ -73,7 +73,7 @@ test("Orchestra's own notices can never be read as a limit notice (they are writ
   // A banner that matched would switch the NEXT account too, once its user sends a prompt.
   // Account names are the user's: the worst ones are names that ARE a notice.
   for (const evil of ["You've hit your limit", '5-hour limit reached', 'Claude usage limit reached', '● Weekly limit reached']) {
-    const vars: Record<string, string> = { from: evil, to: evil, name: evil, soonest: evil, time: '3h', error: evil };
+    const vars: Record<string, string> = { from: evil, to: evil, name: evil, soonest: evil, time: 'Tue 15:00', wait: '3h', error: evil };
     for (const dict of [en, es] as Record<string, string>[]) {
       for (const [key, text] of Object.entries(dict)) {
         if (!key.startsWith('store.autoRotate.')) continue;
@@ -137,6 +137,20 @@ test('the exhausted account counts as exhausted even without a recorded time, so
   assert.equal(r.kind === 'none' && r.soonest?.acc.id, 'b');
 });
 
+test('"frees up first" uses the recorded time of the exhausted account and the LAST reset of each exhausted quota', () => {
+  // from limited for 1 h, B for 2 h: from frees up first.
+  let r = nextAccountOnLimit('round-robin', [cand('a'), cand('b')], 'a', { a: NOW + 3600, b: NOW + 7200 }, NOW);
+  assert.equal(r.kind === 'none' && r.soonest?.acc.id, 'a');
+  assert.equal(r.kind === 'none' && r.soonest?.at, NOW + 3600);
+  // B: 5 h window at 20 % (resets in 10 min) but weekly at 100 % for 4 days: B frees up in 4 days, not 10 min.
+  const weekly: Quota = { fiveHour: { used: 20, resetsAt: NOW + 600 }, sevenDay: { used: 100, resetsAt: NOW + 4 * 86400 } };
+  r = nextAccountOnLimit('round-robin', [cand('a'), cand('b', weekly)], 'a', { a: NOW + 7200 }, NOW);
+  assert.equal(r.kind === 'none' && r.soonest?.acc.id, 'a');
+  assert.equal(freesAt(weekly, NOW), NOW + 4 * 86400);
+  assert.equal(freesAt(q(10, NOW + 60), NOW), NOW);
+  assert.equal(freesAt({ fiveHour: { used: 100, resetsAt: NOW + 600 }, sevenDay: { used: 100, resetsAt: NOW + 4 * 86400 } }, NOW), NOW + 4 * 86400);
+});
+
 test('a single account, or none signed in: no switch', () => {
   const alone = nextAccountOnLimit('round-robin', [cand('a')], 'a', {}, NOW);
   assert.equal(alone.kind, 'none');
@@ -157,7 +171,7 @@ test('withLimitNotice and pruneLimited', () => {
 
 const NOTICE = '5-hour limit reached ∙ resets 3pm';
 type ScanOpt = { draft?: boolean; now?: number; line?: string; idle?: boolean };
-const scan = (w: LimitWatch | undefined, count: number, opt: ScanOpt = {}) =>
+const scan = (w: LimitWatch | undefined, count: number | null, opt: ScanOpt = {}) =>
   watchScan(w, { count, line: count ? (opt.line ?? NOTICE) : null, idle: opt.idle ?? true, draft: opt.draft ?? false, now: opt.now ?? 1000 });
 
 test('nothing is armed before the user sends a prompt: a notice in the replayed screen never acts', () => {
@@ -169,23 +183,34 @@ test('nothing is armed before the user sends a prompt: a notice in the replayed 
   }
 });
 
-test('a notice already on screen when the prompt is sent is baseline; a new one acts once', () => {
-  const w = watchSubmit(watchLaunch(undefined), 1, 0); // the old notice (scrollback after the relaunch)
-  let r = scan(w, 1);
+test('a new notice below the prompt acts once, with the time it was seen', () => {
+  const w = watchSubmit(watchLaunch(undefined), 0, 0);
+  let r = scan(w, 0);
   assert.equal(r.act, null);
-  r = scan(r.state, 2, { line: "You've hit your limit · resets 5pm" });
-  assert.equal(r.act, "You've hit your limit · resets 5pm");
+  r = scan(r.state, 1, { line: "You've hit your limit · resets 5pm", now: 1200 });
+  assert.deepEqual(r.act, { line: "You've hit your limit · resets 5pm", at: 1200 });
   // Same screen, later scans: nothing more (one action per prompt).
-  const again = scan(r.state, 2, { now: 1000 + LIMIT_COOLDOWN_MS + 1 });
+  const again = scan(r.state, 1, { now: 1200 + LIMIT_COOLDOWN_MS + 1 });
   assert.equal(again.act, null);
   assert.equal(again.state.armed, false);
 });
 
-test('a notice that scrolled out of the tail lowers the baseline, so the next one still counts', () => {
-  let r = scan(watchSubmit(undefined, 1, 0), 0);
+test('a notice already below the mark when the prompt is sent is baseline; the count never goes back down', () => {
+  let r = scan(watchSubmit(undefined, 1, 0), 1);
   assert.equal(r.act, null);
+  // Cleared and redrawn (1 -> 0 -> 1): the same old notice never acts.
+  r = scan(r.state, 0);
   r = scan(r.state, 1);
+  assert.equal(r.act, null);
+  r = scan(r.state, 2);
   assert.ok(r.act);
+});
+
+test('the mark is gone (screen cleared, scrolled out): it disarms instead of guessing', () => {
+  let r = scan(watchSubmit(undefined, 0, 0), null);
+  assert.equal(r.state.armed, false);
+  r = scan(r.state, 5);
+  assert.equal(r.act, null);
 });
 
 test('never acts while Claude is busy: the notice waits for the idle prompt', () => {
@@ -196,41 +221,40 @@ test('never acts while Claude is busy: the notice waits for the idle prompt', ()
   assert.ok(r.act);
 });
 
-test('deferred while there is unsent text in the prompt, then acts', () => {
+test('deferred while there is unsent text in the prompt, then acts; dropped when it waited too long', () => {
   let r = scan(watchSubmit(undefined, 0, 0), 1, { draft: true });
   assert.equal(r.act, null);
   assert.ok(r.state.pending);
   r = scan(r.state, 1, { draft: true });
   assert.equal(r.act, null);
+  const late = scan(r.state, 1, { draft: false, now: 1000 + PENDING_MAX_MS + 1 });
+  assert.equal(late.act, null);
+  assert.equal(late.state.pending, null);
   r = scan(r.state, 1, { draft: false });
   assert.ok(r.act);
 });
 
-test('sending a prompt drops a pending notice (relaunching now would lose that prompt) and re-arms', () => {
+test('sending another prompt keeps a pending notice (the account is still limited)', () => {
   const r = scan(watchSubmit(undefined, 0, 0), 1, { draft: true });
-  assert.ok(r.state.pending);
-  const w = watchSubmit(r.state, 1, 2000);
-  assert.equal(w.pending, null);
-  assert.equal(scan(w, 1, { now: 3000 }).act, null); // the same notice is now baseline
-  assert.ok(scan(w, 2, { now: 3000 }).act); // the answer to the new prompt is a new notice
+  const w = watchSubmit(r.state, 0, 2000);
+  assert.ok(w.pending);
+  assert.ok(scan(w, 0, { now: 3000 }).act);
 });
 
 test('cooldown: no second action right after one, even with a new prompt', () => {
   let r = scan(watchSubmit(undefined, 0, 0), 1, { now: 1000 });
   assert.ok(r.act);
-  const w = watchSubmit(watchLaunch(r.state), 1, 1500);
-  r = scan(w, 2, { now: 2000 });
+  const w = watchSubmit(watchLaunch(r.state), 0, 1500);
+  r = scan(w, 1, { now: 2000 });
   assert.equal(r.act, null);
-  r = scan(r.state, 2, { now: 1000 + LIMIT_COOLDOWN_MS });
+  r = scan(r.state, 1, { now: 1000 + LIMIT_COOLDOWN_MS });
   assert.ok(r.act);
 });
 
 test('the arming lasts one turn: idle for a while without a notice disarms, so later output never acts', () => {
   let w = watchSubmit(undefined, 0, 0);
-  // Early idle scans (Claude has not even started the request) do not count.
   for (let i = 0; i < 5; i++) w = scan(w, 0, { now: 1000 + i }).state;
   assert.equal(w.armed, true);
-  // A busy scan in between resets the idle streak.
   for (const [now, idle] of [[ARM_SETTLE_MS, true], [ARM_SETTLE_MS + 1, true], [ARM_SETTLE_MS + 2, false]] as const) w = scan(w, 0, { now, idle }).state;
   assert.equal(w.armed, true);
   for (let i = 0; i < IDLE_SCANS_TO_DISARM; i++) w = scan(w, 0, { now: ARM_SETTLE_MS + 10 + i }).state;

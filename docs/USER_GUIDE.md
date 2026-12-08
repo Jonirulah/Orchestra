@@ -383,18 +383,21 @@ weekly notice if the usage bars know it, otherwise 5 h).
   accounts, skipping the one that hit the limit, the ones whose usage bars say they are exhausted and the ones that showed the notice
   earlier. So it never goes back and forth between two exhausted accounts.
 - **All exhausted:** it does not switch; the notice says which account frees up first and when.
-- **When it does not switch:** the terminal has no conversation yet, or the other account has no copy of it (accounts added
+- **When it does not switch:** the terminal has no conversation yet, or no other free account has a copy of it (an account
+  without it is skipped and the next one is tried) (accounts added
   by Orchestra link the shared `projects` folder, so this is rare; an account folder made by hand without that link never
   qualifies). A notice says why.
 - **What you see:** a notice (also a Windows notification when Orchestra is not in front and *Warn when an account nears its 5 h
   limit* is on) saying what happened; when it switches, also a line in the terminal saying from which account to which and
   why. The prompt that hit the limit is not sent again: type it (or *continue*) yourself.
-- **Safe by design:** only a notice that appears after you press Enter in that terminal counts (what is already on screen, the
-  replayed conversation after `--resume` included, never does), and only until that prompt's turn is over; at most one switch
-  per prompt and none within 30 s of the last one. It only acts while Claude is idle (never mid-turn), and waits while you have
-  unsent text in the prompt, because the relaunch would lose it. Codex, opencode and Antigravity terminals are never switched.
+- **Safe by design:** only a notice that appears below the line where you pressed Enter in that terminal counts (what is
+  already on screen, the replayed conversation after `--resume` included, never does), and only until that prompt's turn is
+  over; an Enter before the terminal's Claude has settled after starting does not count. At most one switch per prompt and
+  none within 30 s of the last one. It only acts while Claude is idle (never mid-turn), and waits while you have unsent text in
+  the prompt, because the relaunch would lose it (a notice says so; after 10 minutes it gives up). Codex, opencode and
+  Antigravity terminals are never switched.
 - **Limits:** it reads the terminal as Claude Code draws it inline; with Claude Code's full-screen renderer (alternate screen) it
-  does not act. Prompts that Orchestra types itself (auto-compact) do not arm it. Several terminals on the same account that hit
+  does not act, nor when the screen is cleared after the prompt. Prompts that Orchestra types itself (auto-compact) do not arm it. Several terminals on the same account that hit
   the limit together each move on, in turn, with the same policy (so usually to the same next account).
 
 ## Machine load for agents

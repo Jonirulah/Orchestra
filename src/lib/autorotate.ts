@@ -2,12 +2,12 @@
 //
 // Three parts:
 // - Detector: the limit notices Claude Code prints, and the reset time they carry. The patterns and the time parsing are
-//   ported from Agentrium (MIT, see THIRD_PARTY_NOTICES.md) through Whip.
+//   ported from Agentrium (MIT, see THIRD_PARTY_NOTICES.md).
 // - Choice: which account to continue on (`nextAccountOnLimit`), the account policy of `policy.ts` without the exhausted ones.
-// - Trigger: a per-pane state machine (`limitWatch*`) that decides WHEN a notice on screen is a new one, so a notice that is
+// - Trigger: a per-pane state machine (`watch*`) that decides WHEN a notice on screen is a new one, so a notice that is
 //   only scrollback (the old screen after a relaunch, the conversation `--resume` draws again, the replay when re-attaching)
 //   never switches the account.
-import { exhausted, nextReset, pickAccount } from './policy.ts';
+import { exhausted, pickAccount } from './policy.ts';
 import type { AccountPolicy, Candidate, Quota } from './policy.ts';
 import type { Account } from './model.ts';
 
@@ -114,6 +114,14 @@ export type RotationChoice =
    *  Infinity if unknown); absent when no account has a session. */
   | { kind: 'none'; soonest?: { acc: Account; at: number } };
 
+/** When an exhausted quota frees up: the LAST reset among its exhausted windows (a free 5 h window that resets soon does not
+ *  help while the weekly one is at 100 %). Not exhausted: `now`. No date: Infinity. */
+export function freesAt(q: Quota | undefined, now: number): number {
+  const ws = [q?.fiveHour, q?.sevenDay, ...(q?.limits ?? []).filter((l) => l.active).map((l) => ({ used: l.percent, resetsAt: l.resetsAt }))]
+    .filter((w): w is { used: number; resetsAt: number } => !!w && w.used >= 99 && w.resetsAt > now);
+  return ws.length ? Math.max(...ws.map((w) => w.resetsAt)) : exhausted(q, now) ? Infinity : now;
+}
+
 /**
  * Which account a pane continues on when `fromId` hits its limit: the account policy of `policy.ts` (manual counts as
  * round-robin, starting after `fromId`) among the signed-in Claude accounts, never `fromId` and never one that is exhausted by
@@ -127,16 +135,15 @@ export function nextAccountOnLimit(
 ): RotationChoice {
   const marked = cands.map((c): Candidate => {
     // The exhausted account is out even if no time was recorded for it.
-    const until = c.acc.id === fromId ? Math.max(limitedUntil[fromId] ?? 0, now + DEFAULT_LIMIT_MS / 1000) : limitedUntil[c.acc.id];
+    const until = c.acc.id === fromId ? (limitedUntil[fromId] ?? now + DEFAULT_LIMIT_MS / 1000) : limitedUntil[c.acc.id];
     return { ...c, quota: withLimitNotice(c.quota, until, now) };
   });
   const pick = pickAccount(policy === 'manual' ? 'round-robin' : policy, marked, fromId, now);
   if (!pick) return { kind: 'none' };
   const chosen = marked.find((c) => c.acc.id === pick.acc.id);
-  if (pick.acc.id === fromId || !chosen || exhausted(chosen.quota, now)) {
-    return { kind: 'none', soonest: { acc: pick.acc, at: chosen ? nextReset(chosen.quota, now) : Infinity } };
-  }
-  return { kind: 'switch', acc: pick.acc, reason: pick.reason };
+  if (pick.acc.id !== fromId && chosen && !exhausted(chosen.quota, now)) return { kind: 'switch', acc: pick.acc, reason: pick.reason };
+  const soonest = marked.filter((c) => c.loggedIn).map((c) => ({ acc: c.acc, at: freesAt(c.quota, now) })).sort((a, b) => a.at - b.at)[0];
+  return { kind: 'none', soonest };
 }
 
 /** Forgets the limits whose time has passed (the map only grows with notices; this keeps it small). */
@@ -147,10 +154,10 @@ export function pruneLimited(limitedUntil: Readonly<Record<string, number>>, now
 // ---------- trigger ----------
 
 /**
- * Per-pane state of the trigger. Nothing is armed until the user sends a prompt in the pane (Enter): a limit notice only
- * appears as the answer to one, and every notice already on screen at that moment is the `baseline` (scrollback, the
- * conversation that `--resume` draws again, the replay when re-attaching), so it never counts. The arming lasts one turn:
- * once Claude has been idle for a while without a new notice, it disarms until the next prompt.
+ * Per-pane state of the trigger. Nothing is armed until the user sends a prompt in the pane (Enter), and only the rows
+ * below the place where the prompt was sent are read (an xterm marker, see `terminals.ts`), so a notice that was already on
+ * screen (scrollback, the conversation `--resume` draws again, the replay when re-attaching) never counts. The arming lasts
+ * one turn: once Claude has been idle for a while without a new notice, it disarms until the next prompt.
  */
 export interface LimitWatch {
   /** A prompt was sent since the process started (or since the last action): a NEW notice may come. */
@@ -159,10 +166,10 @@ export interface LimitWatch {
   armedAt: number;
   /** Scans in a row that found Claude idle without a new notice, after `ARM_SETTLE_MS`. */
   idleScans: number;
-  /** Notices in the scanned tail when the prompt was sent (lowered when they scroll out of the tail). */
+  /** Notices below the prompt's mark when it was sent. */
   baseline: number;
-  /** A new notice that still has to be acted on (deferred while Claude is busy or the user has text typed in the prompt). */
-  pending: string | null;
+  /** A new notice still to act on (deferred while Claude is busy or the prompt has unsent text), and when it was seen (ms). */
+  pending: { line: string; at: number } | null;
   /** No action before this instant (ms). */
   cooldownUntil: number;
 }
@@ -172,6 +179,8 @@ export const LIMIT_COOLDOWN_MS = 30_000;
 /** The turn of a prompt is over (disarm) after this long and `IDLE_SCANS_TO_DISARM` idle scans without a new notice. */
 export const ARM_SETTLE_MS = 10_000;
 export const IDLE_SCANS_TO_DISARM = 3;
+/** A deferred notice older than this is dropped: the user carried on in that pane. */
+export const PENDING_MAX_MS = 10 * 60_000;
 
 export const freshWatch = (cooldownUntil = 0): LimitWatch =>
   ({ armed: false, armedAt: 0, idleScans: 0, baseline: 0, pending: null, cooldownUntil });
@@ -181,17 +190,16 @@ export function watchLaunch(w: LimitWatch | undefined): LimitWatch {
   return freshWatch(w?.cooldownUntil ?? 0);
 }
 
-/**
- * The user sent a prompt; `count` = notices in the scanned tail right now. A pending notice is dropped: the prompt just sent
- * would be lost if the pane were relaunched now, and if the account is still limited its answer is a new notice.
- */
+/** The user sent a prompt; `count` = notices below its mark right now (normally 0). A pending notice stays: the account is
+ *  still limited, so a prompt sent to it is not answered anyway. */
 export function watchSubmit(w: LimitWatch | undefined, count: number, now: number): LimitWatch {
-  return { ...(w ?? freshWatch()), armed: true, armedAt: now, idleScans: 0, baseline: count, pending: null };
+  return { ...(w ?? freshWatch()), armed: true, armedAt: now, idleScans: 0, baseline: count };
 }
 
 export interface WatchScan {
-  /** Notices in the scanned tail now, and the last one (null if none). */
-  count: number;
+  /** Notices below the prompt's mark now, and the last one (null if none). `count: null` = the mark is gone (the screen was
+   *  cleared or the rows scrolled out of the scrollback): nothing below it can be told apart any more, so it disarms. */
+  count: number | null;
   line: string | null;
   /** Claude says it is idle (waiting for a prompt): the only time it acts, so a busy turn is never cut. */
   idle: boolean;
@@ -201,17 +209,18 @@ export interface WatchScan {
   now: number;
 }
 
-/** A scan of the pane: the new state and, when it is time to act, the notice to act on (otherwise null). */
-export function watchScan(w: LimitWatch | undefined, s: WatchScan): { state: LimitWatch; act: string | null } {
+/** A scan of the pane: the new state and, when it is time to act, the notice to act on and when it was seen (otherwise null). */
+export function watchScan(w: LimitWatch | undefined, s: WatchScan): { state: LimitWatch; act: { line: string; at: number } | null } {
   const cur = w ?? freshWatch();
   if (!cur.armed && !cur.pending) return { state: cur, act: null };
-  const baseline = Math.min(cur.baseline, s.count); // notices that scrolled out of the tail no longer count
   let { armed, pending, idleScans } = cur;
-  if (armed && s.count > baseline && s.line) { pending = s.line; armed = false; idleScans = 0; }
+  if (s.count === null) armed = false;
+  else if (armed && s.count > cur.baseline && s.line) { pending = { line: s.line, at: s.now }; armed = false; idleScans = 0; }
   else if (armed && s.idle && s.now - cur.armedAt >= ARM_SETTLE_MS) {
     idleScans++;
     if (idleScans >= IDLE_SCANS_TO_DISARM) armed = false; // the turn ended without a notice
   } else if (armed && !s.idle) idleScans = 0;
-  if (!pending || !s.idle || s.draft || s.now < cur.cooldownUntil) return { state: { ...cur, armed, idleScans, baseline, pending }, act: null };
-  return { state: { ...freshWatch(s.now + LIMIT_COOLDOWN_MS), baseline: s.count }, act: pending };
+  if (pending && s.now - pending.at > PENDING_MAX_MS) pending = null;
+  if (!pending || !s.idle || s.draft || s.now < cur.cooldownUntil) return { state: { ...cur, armed, idleScans, pending }, act: null };
+  return { state: freshWatch(s.now + LIMIT_COOLDOWN_MS), act: pending };
 }

@@ -225,6 +225,8 @@ class AppState {
    *  limit notice was seen (id -> epoch s until it resets). In memory only. */
   private limitWatch = new Map<string, LimitWatch>();
   private rotating = new Set<string>();
+  /** Panes whose Claude has been seen idle with a conversation since it (re)started: only then does an Enter arm the trigger. */
+  private limitReady = new Set<string>();
   private limitedUntil: Record<string, number> = {};
   /** Development only (`ORCHESTRA_DEV_AUTOCOMPACT`): thresholds without the Settings limits. */
   compactDev = $state<DevOverride | null>(null);
@@ -306,7 +308,7 @@ class AppState {
         },
         onBell: (id) => this.setLive(id, { bell: Date.now() }),
         onOutput: (id, seen) => {
-          if (!seen) this.limitWatch.set(id, watchLaunch(this.limitWatch.get(id))); // a new process: nothing on screen counts yet
+          if (!seen) { this.limitWatch.set(id, watchLaunch(this.limitWatch.get(id))); this.limitReady.delete(id); } // a new process: nothing on screen counts yet
           this.setLive(id, seen ? { output: true, firstOutputAt: Date.now() } : { output: false, state: 'starting', code: undefined, startedAt: Date.now(), firstOutputAt: undefined });
           if (seen) this.conn.outputSeen(id);
         },
@@ -1414,61 +1416,81 @@ class AppState {
     return !!acc && providerOf(acc) === 'claude';
   }
 
-  /** The user sent a prompt in a pane: from now on a NEW limit notice may come. What is on screen now is the baseline. */
+  /** The user sent a prompt in a pane: from now on a NEW limit notice may come, below the row where it was sent. Not before
+   *  the pane's Claude has been seen idle with a conversation since it started: an Enter while `--resume` is still drawing the
+   *  old conversation (or in a startup dialog) would make the replayed notice look new. */
   private limitArm(id: string): void {
-    if (!this.settings.autoRotateOnLimit || !this.rotatable(this.paneById(id))) return;
-    const tail = T.renderedTail(id);
+    if (!this.settings.autoRotateOnLimit || !this.limitReady.has(id) || !this.rotatable(this.paneById(id))) return;
+    T.markSubmit(id);
+    const tail = T.tailSinceMark(id);
     if (tail) this.limitWatch.set(id, watchSubmit(this.limitWatch.get(id), limitLines(tail).length, Date.now()));
   }
 
   /** In each agent scan: looks for a new limit notice in the Claude panes that sent a prompt, and acts on it. */
   private limitCheck(found: be.AgentInfo[]): void {
-    if (!this.settings.autoRotateOnLimit) return;
+    if (!this.settings.autoRotateOnLimit) { this.limitWatch.clear(); this.limitReady.clear(); return; }
     const now = Date.now();
     for (const a of found) {
       if (a.agent !== 'claude' || this.rotating.has(a.paneId)) continue;
+      if (a.status === 'idle' && a.sessionId) this.limitReady.add(a.paneId);
       const w = this.limitWatch.get(a.paneId);
       if (!w || (!w.armed && !w.pending)) continue; // nothing to look for: the buffer isn't even read
       const pane = this.paneById(a.paneId);
       if (!this.rotatable(pane)) continue;
-      const tail = T.renderedTail(a.paneId);
-      if (!tail) continue; // full-screen renderer: not supported (see renderedTail)
-      const lines = limitLines(tail);
-      const r = watchScan(w, { count: lines.length, line: lines.at(-1) ?? null, idle: a.status === 'idle', draft: !!this.drafts.get(a.paneId)?.draft, now });
+      const tail = T.tailSinceMark(a.paneId);
+      const lines = tail ? limitLines(tail) : [];
+      const draft = !!this.drafts.get(a.paneId)?.draft;
+      const r = watchScan(w, { count: tail ? lines.length : null, line: lines.at(-1) ?? null, idle: a.status === 'idle', draft, now });
       this.limitWatch.set(a.paneId, r.state);
-      if (r.act) void this.onLimitNotice(pane, r.act);
+      // Said once, when the switch starts waiting for the prompt to be empty.
+      if (r.state.pending && !w.pending && draft) this.rotateNotice(t('store.autoRotate.deferred', { name: displayName(this.accountById(pane.ref)?.name ?? '') }));
+      if (r.act) void this.onLimitNotice(pane, r.act.line, r.act.at);
     }
   }
 
-  /** A Claude pane showed a new usage-limit notice: its account counts as limited until the time it says, and the pane
-   *  continues its conversation on the next free account (or stays, saying why). */
-  private async onLimitNotice(pane: Pane, line: string): Promise<void> {
+  /** A Claude pane showed a new usage-limit notice (seen at `seenAt`, ms): its account counts as limited until the time it
+   *  says, and the pane continues its conversation on the next free account (or stays, saying why). */
+  private async onLimitNotice(pane: Pane, line: string, seenAt: number): Promise<void> {
     const from = this.accountById(pane.ref);
     if (!from) return;
     this.rotating.add(pane.id);
     try {
       const nowSec = Date.now() / 1000;
-      const until = limitUntilSec(line, this.quota[from.id]?.sevenDay?.resetsAt);
+      const until = limitUntilSec(line, this.quota[from.id]?.sevenDay?.resetsAt, new Date(seenAt));
       this.limitedUntil = { ...pruneLimited(this.limitedUntil, nowSec), [from.id]: until };
       const name = displayName(from.name);
       const time = fmtWhen(until);
       const sid = this.liveSessionId(pane);
       if (!sid) { this.rotateNotice(t('store.autoRotate.noSession', { name, time })); return; }
       const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: this.quota[acc.id] }));
-      const choice = nextAccountOnLimit(this.settings.accountPolicy, cands, from.id, this.limitedUntil, nowSec);
-      if (choice.kind === 'none') {
-        const s = choice.soonest;
-        this.rotateNotice(s && Number.isFinite(s.at)
-          ? t('store.autoRotate.allExhausted', { name, soonest: displayName(s.acc.name), time: fmtDuration(s.at - nowSec) })
-          : t('store.autoRotate.noOther', { name, time }));
+      // An account without a copy of the conversation is skipped (only for this choice) and the next one is tried.
+      const skipped: Record<string, number> = {};
+      let to: Account | undefined;
+      let missing: Account | undefined;
+      for (let i = 0; i < cands.length && !to; i++) {
+        const choice = nextAccountOnLimit(this.settings.accountPolicy, cands, from.id, { ...this.limitedUntil, ...skipped }, nowSec);
+        if (choice.kind === 'none') {
+          if (missing) { this.rotateNotice(t('store.autoRotate.notInTarget', { name, to: displayName(missing.name), time })); return; }
+          const s = choice.soonest;
+          this.rotateNotice(s && Number.isFinite(s.at)
+            ? t('store.autoRotate.allExhausted', { name, soonest: displayName(s.acc.name), wait: fmtDuration(s.at - nowSec) })
+            : t('store.autoRotate.noOther', { name, time }));
+          return;
+        }
+        let exists = false;
+        try { exists = await be.claudeSessionExists(choice.acc.dir, sid); } catch { /* unchecked = not this one */ }
+        if (exists) to = choice.acc;
+        else { missing ??= choice.acc; skipped[choice.acc.id] = Number.MAX_SAFE_INTEGER; }
+      }
+      if (!to) return;
+      // The pane may have been closed, switched by hand or relaunched while the disk was checked, or the user may have
+      // started typing: then the notice goes back to waiting (the next scan decides again).
+      if (this.paneById(pane.id) !== pane || pane.ref !== from.id || this.liveSessionId(pane) !== sid) return;
+      if (this.drafts.get(pane.id)?.draft) {
+        const w = this.limitWatch.get(pane.id);
+        if (w) this.limitWatch.set(pane.id, { ...w, pending: { line, at: seenAt }, cooldownUntil: 0 });
         return;
       }
-      const to = choice.acc;
-      let exists = false;
-      try { exists = await be.claudeSessionExists(to.dir, sid); } catch { /* unchecked = not switched */ }
-      if (!exists) { this.rotateNotice(t('store.autoRotate.notInTarget', { name, to: displayName(to.name), time })); return; }
-      // The pane may have been closed, switched by hand or relaunched while the disk was checked.
-      if (this.paneById(pane.id) !== pane || pane.ref !== from.id || this.liveSessionId(pane) !== sid) return;
       const vars = { from: name, to: displayName(to.name), time };
       try {
         await this.relaunchOn(pane, to, sid, t('store.autoRotate.banner', vars));
@@ -1640,6 +1662,7 @@ class AppState {
   closePane(id: string): void {
     this.conn.closed(id);
     this.limitWatch.delete(id);
+    this.limitReady.delete(id);
     T.dispose(id);
     removePane(this.active, id);
     delete this.live[id];

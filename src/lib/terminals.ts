@@ -1,7 +1,7 @@
 // Registry of xterm.js terminals. Each pane has ONE xterm instance that lives on
 // even when the pane unmounts (workspace switch, maximize...): only its DOM is reparented.
 import { Terminal } from '@xterm/xterm';
-import type { ITheme } from '@xterm/xterm';
+import type { IMarker, ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -124,6 +124,8 @@ interface Entry {
   resizeTimer?: number;
   /** Claude markdown rewriter (created with the first output that needs it; see mdcolor.ts). */
   md?: MdColorizer;
+  /** Row where the user last sent a prompt (usage-limit trigger, see markSubmit). */
+  limitMark?: IMarker;
 }
 
 const entries = new Map<string, Entry>();
@@ -191,17 +193,28 @@ export function tailText(id: string, lines = 6): Promise<string> {
 }
 
 /**
- * The last `rows` rows of the pane's normal buffer as rendered, with wrapped rows joined back into their logical line, without
- * trailing spaces. Synchronous: what xterm has parsed so far. `null` when the pane doesn't exist or shows a full-screen app
- * (alternate buffer: it redraws everything, so counting lines there means nothing). Used to look for Claude's usage-limit
- * notice (autorotate.ts); each line is capped, the caller decides what counts.
+ * Usage-limit trigger (autorotate.ts): marks the row where the user just sent a prompt. Only the normal buffer: with a
+ * full-screen app (alternate buffer) everything is redrawn and nothing is marked.
  */
-export function renderedTail(id: string, rows = 120): string[] | null {
+export function markSubmit(id: string): void {
   const e = entries.get(id);
-  if (!e || e.term.buffer.active.type !== 'normal') return null;
+  if (!e || e.term.buffer.active.type !== 'normal') return;
+  e.limitMark?.dispose();
+  e.limitMark = e.term.registerMarker(0);
+}
+
+/**
+ * The rows from the last `markSubmit` mark down (at most the last `max`), with wrapped rows joined back into their logical
+ * line, without trailing spaces. Synchronous: what xterm has parsed so far. `null` when there is no live mark (none yet, the
+ * screen was cleared, the rows left the scrollback, or a full-screen app is showing): nothing can be told apart then.
+ */
+export function tailSinceMark(id: string, max = 400): string[] | null {
+  const e = entries.get(id);
+  const m = e?.limitMark;
+  if (!e || !m || m.isDisposed || m.line < 0 || e.term.buffer.active.type !== 'normal') return null;
   const b = e.term.buffer.active;
   const out: string[] = [];
-  for (let y = Math.max(0, b.length - rows); y < b.length; y++) {
+  for (let y = Math.max(m.line, b.length - max); y < b.length; y++) {
     const l = b.getLine(y);
     if (!l) continue;
     // Untrimmed: a space at the end of a row that wraps belongs to the line ("resets" + " " + "3pm").
