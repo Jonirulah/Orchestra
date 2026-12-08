@@ -238,6 +238,8 @@ fn main() {
             sftp::sftp_mkdir,
             sftp::sftp_rename,
             sftp::sftp_remove,
+            sftp::text::sftp_read_text,
+            sftp::text::sftp_write_text,
             sftp::sftp_upload,
             sftp::sftp_download,
             sftp::sftp_cancel,

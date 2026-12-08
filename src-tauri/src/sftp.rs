@@ -33,6 +33,10 @@ const FXP_CLOSE: u8 = 4;
 const FXP_READ: u8 = 5;
 const FXP_WRITE: u8 = 6;
 const FXP_LSTAT: u8 = 7;
+const FXP_FSTAT: u8 = 8;
+#[cfg(test)]
+const FXP_SETSTAT: u8 = 9;
+const FXP_FSETSTAT: u8 = 10;
 const FXP_OPENDIR: u8 = 11;
 const FXP_READDIR: u8 = 12;
 const FXP_REMOVE: u8 = 13;
@@ -41,6 +45,7 @@ const FXP_RMDIR: u8 = 15;
 const FXP_REALPATH: u8 = 16;
 const FXP_STAT: u8 = 17;
 const FXP_RENAME: u8 = 18;
+const FXP_EXTENDED: u8 = 200;
 const FXP_STATUS: u8 = 101;
 const FXP_HANDLE: u8 = 102;
 const FXP_DATA: u8 = 103;
@@ -67,6 +72,10 @@ const ST_PERMISSION_DENIED: u32 = 3;
 const S_IFMT: u32 = 0o170000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFLNK: u32 = 0o120000;
+const S_IFREG: u32 = 0o100000;
+
+/// OpenSSH extension that renames over an existing target (POSIX `rename(2)`): plain v3 RENAME refuses to.
+const EXT_POSIX_RENAME: &str = "posix-rename@openssh.com";
 
 /// Size of each chunk and requests in flight (32 KiB × 64 = 2 MiB per transfer).
 pub const CHUNK: u32 = 32 * 1024;
@@ -86,10 +95,24 @@ pub const E_HOSTKEY: &str = "E_HOSTKEY";
 pub const E_AUTH: &str = "E_AUTH";
 pub const E_NET: &str = "E_NET";
 pub const E_EXISTS: &str = "E_EXISTS";
+/// Text editor: the file is bigger than `MAX_TEXT`.
+pub const E_TOOBIG: &str = "E_TOOBIG";
+/// Text editor: the file has NUL bytes (binary).
+pub const E_BINARY: &str = "E_BINARY";
+/// Text editor: the file is not valid UTF-8.
+pub const E_NOTUTF8: &str = "E_NOTUTF8";
+/// Text editor: not a regular file (folder, device, FIFO...).
+pub const E_NOTFILE: &str = "E_NOTFILE";
+/// Text editor: the file changed on the server since it was opened.
+pub const E_CHANGED: &str = "E_CHANGED";
+/// Text editor: the file was deleted on the server since it was opened.
+pub const E_GONE: &str = "E_GONE";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Attrs {
     pub size: Option<u64>,
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
     pub perm: Option<u32>,
     pub mtime: Option<u32>,
 }
@@ -99,6 +122,9 @@ impl Attrs {
     }
     pub fn is_link(&self) -> bool {
         self.perm.map(|p| p & S_IFMT == S_IFLNK).unwrap_or(false)
+    }
+    pub fn is_file(&self) -> bool {
+        self.perm.map(|p| p & S_IFMT == S_IFREG).unwrap_or(false)
     }
 }
 
@@ -167,6 +193,9 @@ impl<'a> Rd<'a> {
     pub fn string(&mut self) -> Result<String, String> {
         Ok(String::from_utf8_lossy(self.bytes()?).into_owned())
     }
+    fn at_end(&self) -> bool {
+        self.i >= self.b.len()
+    }
     pub fn attrs(&mut self) -> Result<Attrs, String> {
         let f = self.u32()?;
         let mut a = Attrs::default();
@@ -174,8 +203,8 @@ impl<'a> Rd<'a> {
             a.size = Some(self.u64()?);
         }
         if f & ATTR_UIDGID != 0 {
-            self.u32()?;
-            self.u32()?;
+            a.uid = Some(self.u32()?);
+            a.gid = Some(self.u32()?);
         }
         if f & ATTR_PERM != 0 {
             a.perm = Some(self.u32()?);
@@ -227,11 +256,13 @@ pub struct Client<R: Read, W: Write> {
     r: R,
     w: W,
     next: u32,
+    /// The server offered `posix-rename@openssh.com` in its VERSION reply.
+    posix_rename: bool,
 }
 
 impl<R: Read, W: Write> Client<R, W> {
     pub fn new(r: R, w: W) -> Self {
-        Client { r, w, next: 1 }
+        Client { r, w, next: 1, posix_rename: false }
     }
 
     fn send_raw(&mut self, typ: u8, body: &[u8]) -> Result<(), String> {
@@ -305,7 +336,19 @@ impl<R: Read, W: Write> Client<R, W> {
         if t != FXP_VERSION {
             return Err("sftp: bad version reply".into());
         }
-        Rd::new(&b).u32()
+        let mut r = Rd::new(&b);
+        let v = r.u32()?;
+        // Extension pairs (name, data) until the end; capped like ATTR_EXT.
+        for _ in 0..1024 {
+            if r.at_end() {
+                break;
+            }
+            let (Ok(name), Ok(_data)) = (r.bytes(), r.bytes()) else { break };
+            if name == EXT_POSIX_RENAME.as_bytes() {
+                self.posix_rename = true;
+            }
+        }
+        Ok(v)
     }
 
     pub fn realpath(&mut self, p: &str) -> Result<String, String> {
@@ -445,44 +488,7 @@ impl<R: Read, W: Write> Client<R, W> {
         }
         let flags = FLAG_WRITE | FLAG_CREAT | if overwrite { FLAG_TRUNC } else { FLAG_EXCL };
         let h = self.handle(FXP_OPEN, Pkt::new().str(remote).u32(flags).attrs(&Attrs::default()))?;
-        let res = (|| -> Result<(), String> {
-            let mut inflight: HashMap<u32, u64> = HashMap::new();
-            let mut off = 0u64;
-            let mut eof = false;
-            let mut buf = vec![0u8; CHUNK as usize];
-            loop {
-                if cancel.load(Ordering::Relaxed) {
-                    // Collect whatever is in flight to leave the channel clean before closing.
-                    while !inflight.is_empty() {
-                        let (_, id, _) = self.recv()?;
-                        inflight.remove(&id);
-                    }
-                    return Err(E_CANCEL.into());
-                }
-                let mut sent = false;
-                while !eof && inflight.len() < WINDOW {
-                    let n = read_full(src, &mut buf).map_err(io_err)?;
-                    if n == 0 {
-                        eof = true;
-                        break;
-                    }
-                    let id = self.send(FXP_WRITE, Pkt::new().bytes(&h).u64(off).bytes(&buf[..n]))?;
-                    inflight.insert(id, n as u64);
-                    off += n as u64;
-                    sent = true;
-                }
-                if sent {
-                    self.flush()?;
-                }
-                if inflight.is_empty() {
-                    return Ok(());
-                }
-                let (t, id, b) = self.recv()?;
-                let n = inflight.remove(&id).ok_or("sftp: unexpected reply")?;
-                check_status(t, &b)?;
-                tick(n);
-            }
-        })();
+        let res = self.write_handle(&h, src, cancel, tick);
         let closed = self.close(&h);
         match res {
             Ok(()) => closed,
@@ -495,9 +501,54 @@ impl<R: Read, W: Write> Client<R, W> {
         }
     }
 
+    /// Writes all of `src` to an open handle from offset 0 with requests in flight. `tick(bytes)` counts what is confirmed.
+    fn write_handle(&mut self, h: &[u8], src: &mut dyn Read, cancel: &AtomicBool, tick: &mut dyn FnMut(u64)) -> Result<(), String> {
+        let mut inflight: HashMap<u32, u64> = HashMap::new();
+        let mut off = 0u64;
+        let mut eof = false;
+        let mut buf = vec![0u8; CHUNK as usize];
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                // Collect whatever is in flight to leave the channel clean before closing.
+                while !inflight.is_empty() {
+                    let (_, id, _) = self.recv()?;
+                    inflight.remove(&id);
+                }
+                return Err(E_CANCEL.into());
+            }
+            let mut sent = false;
+            while !eof && inflight.len() < WINDOW {
+                let n = read_full(src, &mut buf).map_err(io_err)?;
+                if n == 0 {
+                    eof = true;
+                    break;
+                }
+                let id = self.send(FXP_WRITE, Pkt::new().bytes(h).u64(off).bytes(&buf[..n]))?;
+                inflight.insert(id, n as u64);
+                off += n as u64;
+                sent = true;
+            }
+            if sent {
+                self.flush()?;
+            }
+            if inflight.is_empty() {
+                return Ok(());
+            }
+            let (t, id, b) = self.recv()?;
+            let n = inflight.remove(&id).ok_or("sftp: unexpected reply")?;
+            check_status(t, &b)?;
+            tick(n);
+        }
+    }
+
     /// Downloads `remote` into `dst` (already open) with requests in flight; supports short and out-of-order responses.
     pub fn download<F: Write + Seek>(&mut self, remote: &str, dst: &mut F, cancel: &AtomicBool, tick: &mut dyn FnMut(u64)) -> Result<u64, String> {
-        let size = self.stat(remote)?.and_then(|a| a.size).ok_or_else(|| format!("{E_NOFILE}: {remote}"))?;
+        self.download_upto(remote, dst, u64::MAX, cancel, tick)
+    }
+
+    /// Like `download`, but reads at most `limit` bytes (a file that grew after being checked can't make it read more).
+    pub fn download_upto<F: Write + Seek>(&mut self, remote: &str, dst: &mut F, limit: u64, cancel: &AtomicBool, tick: &mut dyn FnMut(u64)) -> Result<u64, String> {
+        let size = self.stat(remote)?.and_then(|a| a.size).ok_or_else(|| format!("{E_NOFILE}: {remote}"))?.min(limit);
         let h = self.handle(FXP_OPEN, Pkt::new().str(remote).u32(FLAG_READ).attrs(&Attrs::default()))?;
         let res = (|| -> Result<u64, String> {
             let mut inflight: HashMap<u32, (u64, u32)> = HashMap::new();
@@ -1241,6 +1292,11 @@ pub fn sftp_reveal(path: String) -> Result<(), String> {
     }
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
+
+// ---------- text editor ----------
+
+#[path = "sftp_text.rs"]
+pub mod text;
 
 #[cfg(test)]
 #[path = "sftp_tests.rs"]

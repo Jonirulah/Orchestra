@@ -138,11 +138,22 @@ export function fmtDate(secs: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+/** Stable prefixes of Rust errors (sftp.rs, sftp_text.rs) → translation key. */
+const ERR_KEYS = {
+  E_NOFILE: 'files.err.nofile', E_DENIED: 'files.err.denied', E_HOSTKEY: 'files.err.hostkey', E_AUTH: 'files.err.auth', E_NET: 'files.err.net',
+  E_EXISTS: 'files.err.exists', E_CANCEL: 'files.err.cancel',
+  // Text editor (sftp_text.rs).
+  E_TOOBIG: 'files.err.toobig', E_BINARY: 'files.err.binary', E_NOTUTF8: 'files.err.notutf8', E_NOTFILE: 'files.err.notfile',
+  E_CHANGED: 'files.err.changed', E_GONE: 'files.err.gone',
+} as const;
+
+export type ErrKey = (typeof ERR_KEYS)[keyof typeof ERR_KEYS] | 'files.err.other';
+
 /** Rust error (with a stable prefix) → translation key + detail. */
-export function errorKey(err: string): { key: 'files.err.nofile' | 'files.err.denied' | 'files.err.hostkey' | 'files.err.auth' | 'files.err.net' | 'files.err.exists' | 'files.err.cancel' | 'files.err.other'; detail: string } {
+export function errorKey(err: string): { key: ErrKey; detail: string } {
   const e = String(err).replace(/^Error: /, '');
-  const m = /^(E_[A-Z]+)(?::\s*(.*))?$/s.exec(e);
-  const map = { E_NOFILE: 'files.err.nofile', E_DENIED: 'files.err.denied', E_HOSTKEY: 'files.err.hostkey', E_AUTH: 'files.err.auth', E_NET: 'files.err.net', E_EXISTS: 'files.err.exists', E_CANCEL: 'files.err.cancel' } as const;
+  const m = /^(E_[A-Z0-9]+)(?::\s*(.*))?$/s.exec(e);
+  const map = ERR_KEYS;
   if (m && m[1] in map) return { key: map[m[1] as keyof typeof map], detail: m[2] ?? '' };
   return { key: 'files.err.other', detail: e };
 }

@@ -24,6 +24,13 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   that appears below the line where a prompt was sent counts (never scrollback or the conversation `--resume` draws again), at
   most one switch per prompt, only while Claude is idle, and it waits while the prompt has unsent text. Notice patterns and reset-time parsing ported from Agentrium (MIT, see
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- **Edit text files in the Files (SFTP) drawer.** An *Edit* button in the selection bar opens a UTF-8 text file of up to 2 MB
+  in a simple monospace editor (unsaved-changes dot, Save / Cancel, Ctrl+S, Esc asks before discarding). Binary, non-UTF-8 and
+  bigger files are refused with a *Download instead* button. Saving compares the file's current content (SHA-256) with what was
+  opened and, if it changed or was deleted on the server meanwhile, asks whether to overwrite or keep editing. With OpenSSH the
+  save is atomic (temporary file in the same folder, original permissions, `posix-rename@openssh.com`); it writes in place when
+  that would change owner or permissions, or the folder does not let you create files. Line endings (LF/CRLF) and a BOM are
+  kept; symlinks are followed, not replaced.
 
 ## [0.6.0] - 2026-12-08
 
