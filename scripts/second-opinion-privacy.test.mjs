@@ -70,7 +70,10 @@ test('claim 2: a private PEM block goes also as removed/added diff lines, escape
   assert.deepEqual(gone(scrub(esc), B64), [], 'escaped one-line PEM');
   const escEnd = '{"key":"-----BEGIN EC PRIVATE KEY-----\\n' + `${B64}\\n`.repeat(3) + '-----END EC PRIVATE KEY-----\\n"}';
   assert.deepEqual(gone(scrub(escEnd), B64), [], 'escaped PEM with its END');
-  // A certificate is public and stays; text after a cut key stays.
+  // Split over concatenated string literals and cut (no END in this chunk).
+  const lit = `+const KEY =\n+  "-----BEGIN PRIVATE KEY-----\\n" +\n+  "${B64}\\n" +\n+  "QUJDREVGR0hJSktMTU5PUFFSU1RVVldY\\n" +\n`;
+  assert.deepEqual(gone(scrub(lit), B64, 'QUJDREVGR0hJ'), [], 'PEM split over string literals');
+  // A certificate is public and stays.
   assert.equal(scrubPem('-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n'), '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n');
 });
 
@@ -276,6 +279,7 @@ test('corpus: at least 50 private strings lose their private part; at least 30 o
     // quoted and unquoted pairs
     'DB_PASSWORD="ana fake pass 1"', "DB_PASSWORD='ana fake pass 2'", 'DB_PASSWORD=`ana fake pass 3`', '{"password":"ana fake pass 4"}', 'password: ana-fake-pass-5!',
     '$env:SERVICE_TOKEN = "ana fake pass 6"', 'export STRIPE_SECRET=anafakepass7x', 'apiKey: "anaFakePass8"', 'private_key = "ana fake pass 9"', 'access-key=ana_fake_pass_10',
+    'DB_PASSWORD=anafake(1)cd;ef!', 'SECRET_KEY=anafake{y}z[1]w', 'REDIS_PASS=anafake<9>,x', 'export API_TOKEN=anafake;rm(2)',
     '{"command":"set DEPLOY_TOKEN=\\"ana fake pass 11\\""}', '--api-key anafake12x9', 'Authorization: Bearer anafake.pass.thirteen', 'machine h.invalid login ana password anafake14!',
     // emails and URLs with a password
     'contact ana.ruiz.fake@example.invalid now', 'postgres://ana:anafake15x@db.example.invalid/x', 'https://ana:anafake16!@h.example.invalid/',

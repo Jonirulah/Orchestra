@@ -500,7 +500,7 @@ what they hold (`API_KEY=…`, `"password": "…"`, YAML `token: …`, PowerShel
 close takes the rest of the line); `.netrc` lines; `Authorization:` headers of any scheme; URLs with `user:password@`; tokens
 known by their prefix (`sk-` with a digit, `sk-ant-`, `sk-or-`, `ghp_` / `gho_` / `ghs_` / `ghu_` / `ghr_`, `github_pat_`,
 `glpat-`, `xox?-`, `xapp-`, `AIza`, `AKIA`, `npm_`, `pypi-`, `hf_`, `whsec_`, `ya29.`, `AGE-SECRET-KEY-1`, SendGrid, JWTs);
-private PEM blocks (also as removed or added diff lines, escaped in one JSON string, or cut without their END line). E-mails
+private PEM blocks (also as removed or added diff lines, escaped in one JSON string, or cut without their END line: then the rest of that tool output or file goes too). E-mails
 become `[email]`. An identity filter writes your home folder as `~` in every spelling tools use (`C:\Users\<you>`,
 `C:/Users/<you>`, doubled backslashes inside JSON, `/c/Users/<you>`, `/mnt/c/Users/<you>`, the 8.3 short name
 `C:\Users\<YOUNAM>~1`, URL-encoded `C%3A%5CUsers%5C…` and `file:///C:/Users/<you%20name>`, UNC shares `\\localhost\c$\Users\…`

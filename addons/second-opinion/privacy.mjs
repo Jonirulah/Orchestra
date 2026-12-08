@@ -199,42 +199,25 @@ export const expandHome = (p, home = os.homedir()) => (typeof p === "string" && 
 // PEM blocks that are public by nature stay (a certificate in a diff is not a secret); every other block goes whole.
 const PEM_PUBLIC = /^(CERTIFICATE|TRUSTED CERTIFICATE|CERTIFICATE REQUEST|NEW CERTIFICATE REQUEST|X509 CRL|PUBLIC KEY|RSA PUBLIC KEY|EC PUBLIC KEY|PGP PUBLIC KEY BLOCK|PGP SIGNATURE|SSH2 PUBLIC KEY)$/;
 const PEM_BEGIN = "-----BEGIN ", PEM_END = "-----END ";
-// A line of key material: base64 or a "Proc-Type: …" header, after an optional diff mark ("+", "-", " ").
-const KEY_LINE = /^\s*[+ -]?\s*([A-Za-z0-9+\/=]*|[A-Za-z-]{1,30}: .{0,120})\s*$/;
 /**
  * Replaces PEM blocks (-----BEGIN X PRIVATE KEY----- … -----END …-----) with "[key]". One forward pass with indexOf
- * (no regex over the body): a text full of BEGIN lines without an END cannot make it quadratic. A block cut short
- * (no END line: a clipped tool output, a cut diff) loses everything up to the first line that is not key material;
- * lines end at a newline or at an escaped one ("\n" inside a JSON string), and a diff mark before them does not count.
+ * (no regex over the body): a text full of BEGIN lines without an END cannot make it quadratic. The END may be written
+ * any way (a diff line "------END …", an escaped one inside a JSON string). A block cut short (no END after it: a
+ * clipped tool output, a cut diff, a key split over string literals) takes everything to the end of the text it is in
+ * (one tool output, one file of a diff): there is no telling where its key material stops.
  */
 export function scrubPem(t) {
   let i = t.indexOf(PEM_BEGIN);
   if (i < 0) return t;
-  let out = "", from = 0, noEndFrom = Infinity;
+  let out = "", from = 0;
   while (i >= 0) {
     const labelEnd = t.indexOf("-----", i + PEM_BEGIN.length);
     const label = labelEnd > 0 && labelEnd - i < 80 ? t.slice(i + PEM_BEGIN.length, labelEnd) : null;
     if (label == null || !/^[A-Z0-9 ]+$/.test(label) || PEM_PUBLIC.test(label)) { i = t.indexOf(PEM_BEGIN, i + PEM_BEGIN.length); continue; }
-    let stop = -1;
-    if (i < noEndFrom) {
-      const e = t.indexOf(PEM_END, labelEnd);
-      if (e < 0) noEndFrom = i; // no END anywhere after this point: later blocks need not look for one again
-      else { const close = t.indexOf("-----", e + PEM_END.length); stop = close < 0 || close - e > 80 ? e + PEM_END.length : close + 5; }
-    }
-    if (stop < 0) {
-      // Cut short: eat the following lines while they look like key material (base64, "Proc-Type: …", blank).
-      stop = labelEnd + 5;
-      for (;;) {
-        const nl = t.indexOf("\n", stop), esc = t.indexOf("\\n", stop);
-        const real = nl >= 0 && (esc < 0 || nl < esc);
-        const end = real ? nl : esc;
-        let line = t.slice(stop, end < 0 ? t.length : end);
-        if (!real && line.endsWith("\\r")) line = line.slice(0, -2);
-        if (line.length > 200 || !KEY_LINE.test(line)) break;
-        if (end < 0) { stop = t.length; break; }
-        stop = end + (real ? 1 : 2);
-      }
-    }
+    const e = t.indexOf(PEM_END, labelEnd);
+    if (e < 0) return out + t.slice(from, i) + "[key]"; // cut short: to the end
+    const close = t.indexOf("-----", e + PEM_END.length);
+    const stop = close < 0 || close - e > 80 ? e + PEM_END.length : close + 5;
     out += t.slice(from, i) + "[key]";
     from = stop;
     i = t.indexOf(PEM_BEGIN, stop);
@@ -253,11 +236,14 @@ export function scrubPem(t) {
 // `token = crypto.randomBytes(32)` is code under review, not a secret, and stays readable.
 const PAIR_SEP = String.raw`(\\?["'\`]?\s{0,8}(?::=|=>|[=:])\s{0,8})`;
 // The value: \"…\" (inside a JSON string), "…" (with its escapes), '…', `…`, a quote that does not close before the
-// end of the line, or a bare word. Eleven groups (the replacer below counts on their order).
-const VALUE = String.raw`(?:(\\")((?:(?!\\")[^\n]){1,512})\\"|(")((?:[^"\\\n]|\\.){1,512})"|(')([^'\n]{1,512})'|(\`)([^\`\n]{1,512})\`|(?<oq>["'\`])((?:(?!\k<oq>)[^\n]){1,512})(?=\r?\n|$)|([^\s"'\`,;(){}\[\]<>]{1,256}))`;
+// end of the line, or a bare word: for ENV names up to a space or a quote (a .env password is full of symbols), for the
+// others it also stops at , ; ( ) [ ] { } < > (`password: z.string().min(8),` is code). Eleven groups (the replacer
+// below counts on their order).
+const valueRe = (bare) => String.raw`(?:(\\")((?:(?!\\")[^\n]){1,512})\\"|(")((?:[^"\\\n]|\\.){1,512})"|(')([^'\n]{1,512})'|(\`)([^\`\n]{1,512})\`|(?<oq>["'\`])((?:(?!\k<oq>)[^\n]){1,512})(?=\r?\n|$)|(${bare}{1,256}))`;
+const VALUE = valueRe(String.raw`[^\s"'\`,;(){}\[\]<>]`), VALUE_WIDE = valueRe(String.raw`[^\s"'\`]`);
 const ENV_NAME = "[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?)[A-Z0-9_]*|[A-Z0-9_]*_(?:PASS|PWD)";
 const NAMED = "[A-Za-z0-9_.-]{0,40}?(?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|signing[_-]?key|credentials?)[A-Za-z0-9_-]{0,40}";
-const ENV_PAIR = new RegExp(`(?<![A-Za-z0-9_])(${ENV_NAME})(?![A-Za-z0-9_])${PAIR_SEP}${VALUE}`, "g");
+const ENV_PAIR = new RegExp(`(?<![A-Za-z0-9_])(${ENV_NAME})(?![A-Za-z0-9_])${PAIR_SEP}${VALUE_WIDE}`, "g");
 const NAMED_PAIR = new RegExp(`\\b(${NAMED})${PAIR_SEP}${VALUE}`, "gi");
 const CLI_PAIR = new RegExp(`((?<![A-Za-z0-9_-])--?[A-Za-z0-9_-]{0,30}(?:password|passwd|passphrase|token|secret|api[_-]?key|access[_-]?key))(\\s{1,4})${VALUE}`, "gi");
 const LITERAL = /\d|[!@#$%^&*+\/=~]/;

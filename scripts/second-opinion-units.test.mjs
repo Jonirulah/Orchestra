@@ -32,8 +32,9 @@ test('scrub: named secrets in any case go, code that only mentions them stays, P
   assert.ok(t.includes('token = crypto.randomBytes(32)'));
   const pem = scrubPem('before\n-----BEGIN RSA PRIVATE KEY-----\nMIIfakefakefake\nAAAA\n-----END RSA PRIVATE KEY-----\nafter\n-----BEGIN CERTIFICATE-----\nMIIpublic\n-----END CERTIFICATE-----\n');
   assert.equal(pem, 'before\n[key]\nafter\n-----BEGIN CERTIFICATE-----\nMIIpublic\n-----END CERTIFICATE-----\n');
-  // A block cut short (a clipped tool output) loses its key lines too, and what follows it stays.
-  assert.equal(scrubPem('x\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\nAAAAB3Nza\nthe next line of text, not a key\n'), 'x\n[key]the next line of text, not a key\n');
+  // A block cut short (a clipped tool output, a cut diff) takes the rest of the text it is in: there is no telling
+  // where its key material stops (privacy2: a key split over string literals leaked with a line-by-line guess).
+  assert.equal(scrubPem('x\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\nAAAAB3Nza\nthe next line of text\n'), 'x\n[key]');
 });
 
 test('scrub stays linear on a long run without spaces (no quadratic rule)', () => {
