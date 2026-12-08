@@ -135,6 +135,25 @@ from `~/.ssh/config` do not have it). It uses SFTP over the same `ssh.exe`, keys
 - **Upload…** or drop files from Explorer onto the drawer; download a file to your Downloads folder (*Show in folder* afterwards).
 - New folder, rename and delete (asks first). Transfers show progress and can be cancelled.
 
+### Agents: files and long jobs on a host
+
+Agents connected to Orchestra's MCP server can also move files and run long commands on hosts whose agent access is **ask** or
+**full** (at **ask** you approve each upload, download, job start and job stop in a dialog that shows both paths and the size, or
+the exact command):
+
+- `upload_file` / `download_file`: one file at a time over SFTP, up to 2 GiB, with its SHA-256 (checked against the host's
+  `sha256sum`). Use them to send a build, a repo bundle or a tarball, or to fetch a big log, instead of pasting it through
+  `run_command` (16 KB command, 64 KB output). Big transfers keep going in the background; the agent polls `transfer_status`.
+- `job_start` for anything longer than about a minute (builds, test suites, backups): it starts the command detached on the host
+  and returns at once; `job_status`, `job_tail` (reads the log bit by bit) and `job_stop` follow it. Jobs keep running if the
+  connection drops or Orchestra closes; their logs stay in `~/.orchestra-jobs/<id>/out.log` on the host and are deleted 7 days
+  after they finish. `job_list` with a host shows every job there.
+- On this PC agents may only read or write files inside the non-system disks and your Desktop, Documents and Downloads, and never
+  in AppData, Orchestra's data, `.ssh`, `.claude*` or other credential folders. To change the folders, the size limit or the jobs
+  folder, create `%APPDATA%\dev.orchestra.app\mcp\host-ops.json`, for example
+  `{"localRoots": ["E:\work"], "maxTransferBytes": 5368709120, "jobsDir": "~/.orchestra-jobs", "jobRetentionDays": 14}`.
+  Every transfer and job is in the MCP audit log (Settings → MCP). Details: [SECURITY.md](SECURITY.md).
+
 ### Port forwarding
 
 When a program in an SSH pane starts listening on a port (for example a dev server printing `http://localhost:3000`), a notice

@@ -935,6 +935,11 @@ export interface McpAuditEntry {
 /** An agent asks to run `command` on a host with `ask` access: the UI must answer with `mcpApprovalAnswer`. */
 export interface McpApprovalReq {
   id: string; host: string; address: string; command: string; timeoutSecs: number; expiresInSecs: number;
+  /** Transfers and jobs (upload_file, download_file, job_start, job_stop); absent for run_command. */
+  op?: McpApprovalOp;
+}
+export interface McpApprovalOp {
+  kind: 'upload' | 'download' | 'job_start' | 'job_stop'; local?: string; remote?: string; size?: number; overwrite?: boolean;
 }
 const mcpOff = (enabled: boolean): McpInfo => ({ enabled, running: false, port: null, url: null, error: 'Not available in the browser demo', configPath: '' }); // i18n-ignore: demo data, only outside Tauri (dev browser)
 

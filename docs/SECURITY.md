@@ -13,6 +13,7 @@ request to `api.anthropic.com` per signed-in account when you turn it on.
 | Usage snapshots | `…\quota\<account>.json` (+ `.raw.txt`, `.query-raw.txt`) | Percentages and reset times only. `.query-raw.txt` is the body of the last usage-query answer (max 4 KB, never the token). |
 | MCP token and client config | `…\mcp\token`, `…\mcp\claude-mcp.json` | Plain text, but both files and the `mcp` folder are restricted to your Windows user with `icacls` (inheritance removed). If that fails, Settings → MCP shows a warning and the files keep the inherited permissions. |
 | MCP audit log | `…\mcp\audit.jsonl` | One line per agent call; rotated at 1 MB. For `run_command` it also holds the command and the first 2 KB of its output. |
+| MCP jobs index and transfer settings | `…\mcp\jobs.json`, `…\mcp\host-ops.json` | Job id → host (no output); optional limits for file transfers and jobs (see below). |
 | Last Claude session per pane | in `state.json` (`lastSession`: session UUID + account folder) | Not secret. Only used to build `claude --resume <id>` on restart (see below). |
 | Claude credentials | untouched | Orchestra never writes Claude's files. By default it never reads OAuth tokens either (only the identity block of `.claude.json`). The one exception is the opt-in usage query below. |
 
@@ -85,7 +86,38 @@ How it runs and what limits it:
   head can contain secrets if the command prints or contains them; the log is as sensitive as the terminals.
 - The approval dialog is a prompt-injection target too: it shows the command verbatim, but whether a command is harmless is your
   call. Approving is the security boundary of `ask`. There is no "always allow".
-- What it does not do: it does not type into existing terminals, upload or download files, or open new terminals.
+- What it does not do: it does not type into existing terminals or open new terminals. Files and long-running commands have their
+  own tools (next section).
+
+### Files and long-running jobs (`upload_file`, `download_file`, `job_*`)
+
+Same access levels as `run_command`: `none`/`read` hosts refuse them, `ask` shows the approval dialog for every transfer, job start
+and job stop, `full` runs them directly.
+
+- `upload_file(host, local_path, remote_path, overwrite?)` / `download_file(host, remote_path, local_path, overwrite?)` copy ONE file
+  over SFTP with the same `ssh` settings (`StrictHostKeyChecking=yes`, jump hosts, vault askpass). The dialog shows both paths and
+  the size. The file is written under a temporary name and renamed when complete; the SHA-256 is returned (and compared with the
+  host's `sha256sum` when it has one). Transfers longer than `wait_secs` (default 60 s) continue in the background:
+  `transfer_status` reports progress, waits for the end or cancels (the partial file is deleted). At most 3 at a time.
+- **Local paths agents may use**: absolute drive paths only (no `..`, UNC, device paths or `:` streams), resolved with symlinks
+  and junctions followed, and the result must be inside the allowed roots: by default every fixed non-system disk plus your
+  Desktop, Documents and Downloads. Always refused, whatever the roots: `%USERPROFILE%\AppData` (and `%APPDATA%`,
+  `%LOCALAPPDATA%`), Orchestra's data folder, `~\.ssh`, Program Files, ProgramData, Windows, and any folder named `.ssh`,
+  `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.codex`, `.gemini`, `.claude*`, `.antigravity*` (or files such as `.netrc`,
+  `.git-credentials`, `.npmrc`). A download never writes through an existing link or junction and never replaces a file unless
+  `overwrite` is set. Size limit 2 GiB by default.
+- `job_start(host, cmd, name?, cwd?)` runs the command detached (`setsid nohup`, own process group, no stdin, no time limit) and
+  returns a job id at once. The command is written to the host base64-encoded and run by a fixed wrapper; nothing else the agent
+  sends reaches a remote shell. State lives on the host in `~/.orchestra-jobs/<id>/` (`out.log`, `pid`, `exit`, ...), so jobs survive
+  Orchestra restarts; locally only `…\mcp\jobs.json` (id → host) is kept. `job_status` and `job_tail` (incremental with
+  `from_offset`/`next_offset`, ≤ 60 KB per call) and `job_list` are read-only and run fixed scripts, so they are not asked again at
+  `ask`. `job_stop` (asked at `ask`) sends SIGTERM to the process group and SIGKILL after 5 s; it first checks that the pid still
+  belongs to the job (`ORCHESTRA_JOB=<id>` in `/proc/<pid>/environ`), so a reused pid is never signalled. Finished jobs older
+  than 7 days are deleted when the next job starts (only `j-*` folders in the jobs folder, never running ones).
+- Settings live in `…\mcp\host-ops.json` (optional, read on every call): `localRoots` (replaces the default roots), `deny` (extra
+  refused folders), `maxTransferBytes`, `jobsDir` (`/abs` or `~/rel`), `jobRetentionDays`. An invalid file makes the tools refuse.
+- Audit: every transfer is logged when it starts (with the decision) and when it ends (bytes, duration, sha256 or the error); every
+  job call is logged with the job id, and `job_start` with the full command (first 2 KB).
 
 Remaining limits:
 

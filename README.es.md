@@ -94,7 +94,7 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
 - Política de selección de cuenta (manual, por turnos, reinicio más cercano, más cuota libre) y **autocompactado** opcional mientras
   estás ausente (escribe `/compact` en un Claude inactivo poco antes de que caduque su caché del prompt; experimental).
 - Un **servidor MCP** local permite que los agentes vean los hosts y terminales que permitas expresamente (permiso por host,
-  registro de auditoría). El acceso por host es `read` (los agentes leen terminales), `ask` (también pueden ejecutar un comando con `run_command`, pero solo tras aprobar tú ese comando exacto en un diálogo) o `full` (ejecutan comandos sin preguntar). Cada intento queda auditado.
+  registro de auditoría). El acceso por host es `read` (los agentes leen terminales), `ask` (también pueden ejecutar un comando con `run_command`, pero solo tras aprobar tú ese comando exacto en un diálogo) o `full` (ejecutan comandos sin preguntar). En `ask`/`full` los agentes también pueden subir y bajar archivos (SFTP, con SHA-256) y lanzar comandos largos como trabajos en segundo plano que pueden seguir y detener. Cada intento queda auditado.
 - **Vista MCP** (barra superior → **MCP**): todos los servidores MCP de todas las cuentas en una tabla (ámbitos usuario y local de
   Claude, Codex, opencode). Pruébalos (herramientas encontradas, o por qué no), instala uno en varias cuentas a la vez desde un
   formulario o pegando el comando de un README, compara lado a lado cuando el mismo servidor tiene dos versiones e iguala las demás
@@ -221,7 +221,7 @@ Orchestra se ejecuta con los permisos de tu usuario y solo habla con `127.0.0.1`
 - **Las contraseñas y frases de paso SSH** van al Administrador de credenciales de Windows; ningún comando las devuelve a la interfaz.
 - **Las credenciales de Claude / Codex / opencode nunca se copian ni se modifican.** Por defecto Orchestra no lee los tokens OAuth de
   Claude; solo lo hace la consulta de uso opcional (dos campos de `.credentials.json`, que nunca se guardan ni se registran).
-- El **servidor MCP** escucha solo en `127.0.0.1`, protegido por un token secreto, y solo expone los hosts y terminales que permitas. La herramienta `run_command` es la única que puede cambiar algo: los hosts `read` la rechazan, los `ask` necesitan tu aprobación cada vez y los `full` la ejecutan directamente (mira [docs/SECURITY.md](docs/SECURITY.md)).
+- El **servidor MCP** escucha solo en `127.0.0.1`, protegido por un token secreto, y solo expone los hosts y terminales que permitas. Las herramientas que pueden cambiar algo (`run_command`, `upload_file`, `download_file`, `job_start`, `job_stop`) siguen la misma regla: los hosts `read` las rechazan, los `ask` necesitan tu aprobación cada vez y los `full` las ejecutan directamente (mira [docs/SECURITY.md](docs/SECURITY.md)).
 - Las copias de seguridad y los hosts exportados **no contienen secretos**; una copia importada se trata como dato no fiable y se
   valida.
 

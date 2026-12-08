@@ -91,7 +91,8 @@ xterm.js: an executable of about 15 MB, no Electron.
   (types `/compact` into an idle Claude shortly before its prompt cache expires; experimental).
 - A local **MCP server** lets agents see the hosts and terminals you explicitly allow (per-host permission, audit log). Access per host is
   `read` (agents read terminals), `ask` (they can also run a command with `run_command`, but only after you approve that exact
-  command in a dialog) or `full` (they run commands without asking). Every attempt is audited.
+  command in a dialog) or `full` (they run commands without asking). At `ask`/`full` agents can also upload and download files
+  (SFTP, with SHA-256) and run long commands as detached jobs they can follow and stop. Every attempt is audited.
 - **MCP view** (top bar → **MCP**): every MCP server of every account in one table (Claude user and local scopes, Codex,
   opencode). Test them (tools found, or why not), install one in several accounts at once from a form or a command pasted from a
   README, see side by side when the same server has two versions and make the others equal to one, remove it, and approve, turn on
@@ -210,7 +211,7 @@ Orchestra runs with your user's permissions and talks only to `127.0.0.1` and to
 - **SSH passwords and passphrases** go to the Windows Credential Manager; no command returns them to the UI.
 - **Claude / Codex / opencode credentials are never copied or modified.** By default Orchestra does not read Claude's OAuth tokens;
   only the opt-in usage query does (two fields of `.credentials.json`, never stored or logged).
-- The **MCP server** listens on `127.0.0.1` only, behind a secret token, and only exposes hosts and terminals you allow. The `run_command` tool is the only one that can change anything: `read` hosts refuse it, `ask` hosts need your approval each time, `full` hosts run it directly (see [docs/SECURITY.md](docs/SECURITY.md)).
+- The **MCP server** listens on `127.0.0.1` only, behind a secret token, and only exposes hosts and terminals you allow. The tools that can change anything (`run_command`, `upload_file`, `download_file`, `job_start`, `job_stop`) follow the same rule: `read` hosts refuse them, `ask` hosts need your approval each time, `full` hosts run them directly (see [docs/SECURITY.md](docs/SECURITY.md)).
 - Backups and exported hosts contain **no secrets**; an imported backup is treated as untrusted data and validated.
 
 Full model, per feature: [docs/SECURITY.md](docs/SECURITY.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
