@@ -194,6 +194,7 @@
           <div class="meta end">
             <span>{t('agents.live.endMeta', { s: fmtElapsed(cv.end.ms ?? 0), account: cv.end.account || '-' })}</span>
             {#if cv.end.inputTokens != null || cv.end.outputTokens != null}<span>{t('agents.live.tokens', { inp: k(cv.end.inputTokens), out: k(cv.end.outputTokens) })}</span>{/if}
+            {#if cv.end.cachedTokens}<span title={t('agents.live.cachedTitle')}>{t('agents.live.cached', { n: k(cv.end.cachedTokens) })}</span>{/if}
             {#if cv.end.note}<span>{cv.end.note}</span>{/if}
           </div>
         {/if}

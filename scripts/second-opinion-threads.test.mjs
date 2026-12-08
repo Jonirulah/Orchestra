@@ -10,7 +10,7 @@ import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { server } from './second-opinion-client.mjs';
-import { threadsDir, newThreadId, readThread, saveThread, cleanThreads, listThreads, createThread, recordTurns, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, THREAD_ID_RE } from '../addons/second-opinion/threads.mjs';
+import { threadsDir, newThreadId, readThread, saveThread, cleanThreads, listThreads, createThread, recordTurns, inFlightGuard, pickMembers, followUpMessage, historyText, textOnlyMessages, THREAD_ID_RE, turnUsage } from '../addons/second-opinion/threads.mjs';
 
 const ROOT = path.join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const FIX = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion');
@@ -460,4 +460,36 @@ test('rounds: no debate when an answer shows the question did not arrive (agy ma
     assert.ok(!r.content[0].text.includes('=== DEBATE ROUND'));
     assert.equal(bodies.length, 2, 'only the first answers');
   } finally { s.close(); srv.close(); }
+});
+
+// ---------- usage per turn (agy reports conversation totals) ----------
+
+test('turnUsage: three cumulative agy results → per-turn uncached, cached and output', () => {
+  const seq = [{ input: 32383, cached: 0, output: 900 }, { input: 35028, cached: 30326, output: 1013 }, { input: 37363, cached: 61248, output: 1150 }];
+  let tot = null;
+  const turns = seq.map((c) => { const u = turnUsage(c, tot); tot = u.tot; return [u.input, u.cached, u.output]; });
+  assert.deepEqual(turns, [[32383, 0, 900], [2645, 30326, 113], [2335, 30922, 137]]);
+  assert.deepEqual(turnUsage({ input: 5 }, { input: 9, cached: 0, output: 0 }), { input: 0, cached: 0, output: 0, tot: { input: 5, cached: 0, output: 0 } }, 'never negative');
+});
+
+test('agy follow_up through the bundle: the header, the log and the live end event show this turn, not the conversation totals', async () => {
+  const seq = [
+    { input_tokens: 32383, cache_read_tokens: 0, output_tokens: 900 },
+    { input_tokens: 35028, cache_read_tokens: 30326, output_tokens: 1013 },
+    { input_tokens: 37363, cache_read_tokens: 61248, output_tokens: 1150 },
+  ];
+  const dir = tmp('so-seq-');
+  const d = dataDir();
+  const s = server({ SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_AGY: FAKE, FAKE_AGY_USAGE_SEQ: JSON.stringify(seq), FAKE_AGY_SEQ_FILE: path.join(dir, 'n') });
+  try {
+    await s.start();
+    const r1 = await s.call('ask', { model: 'neon', question: 'q', include_session: false, folder: 'no' });
+    assert.match(r1.content[0].text, /32\.4k→900 tokens/);
+    const id = threadId(r1.content[0].text);
+    assert.match((await s.call('ask', { follow_up: id, question: 'q2' })).content[0].text, /2\.6k \(\+30\.3k cached\)→113 tokens/);
+    assert.match((await s.call('ask', { follow_up: id, question: 'q3' })).content[0].text, /2\.3k \(\+30\.9k cached\)→137 tokens/);
+    const log = readLog(path.join(d, 'second-opinion.log.jsonl')).filter((x) => x.model === 'neon');
+    assert.deepEqual(log.map((x) => [x.input_tokens, x.cached_tokens, x.output_tokens]), [[32383, undefined, 900], [2645, 30326, 113], [2335, 30922, 137]]);
+    assert.deepEqual(readThread(threadsDir(d), id).members.neon.state.tot, { input: 37363, cached: 61248, output: 1150 });
+  } finally { s.close(); }
 });

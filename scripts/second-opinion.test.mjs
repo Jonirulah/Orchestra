@@ -363,7 +363,7 @@ test('Claude as provider: claude -p read-only (only Read/Grep/Glob, no MCP, safe
     assert.ok(!r.isError, r.content[0].text);
     assert.match(r.content[0].text, /claude answer from default with sonnet/);
     assert.match(r.content[0].text, /Claude subscription · 1 image to open with Read/);
-    assert.match(r.content[0].text, /112→7 tokens/);
+    assert.match(r.content[0].text, /12 \(\+100 cached\)→7 tokens/);
     const call = readLog(flog)[0];
     const a = call.args, val = (k) => a[a.indexOf(k) + 1];
     assert.equal(call.account, 'default', 'Default = ~/.claude: the CLAUDE_CONFIG_DIR of the calling session is dropped');

@@ -861,7 +861,7 @@ export interface LiveEvent {
   folder?: string; folderNote?: string; images?: number; imagesNote?: string; question?: string;
   /** start of a follow-up: the thread it continues and this model's turn in it (2 = first follow-up). */
   thread?: string; turn?: number;
-  account?: string; reason?: string; ms?: number; ok?: boolean; tokens?: number; inputTokens?: number; outputTokens?: number; note?: string;
+  account?: string; reason?: string; ms?: number; ok?: boolean; tokens?: number; inputTokens?: number; outputTokens?: number; cachedTokens?: number; note?: string;
 }
 export interface LiveChunk { events: LiveEvent[]; nextOffset: number; done: boolean }
 export interface LiveFile { key: string; file: string; callMs: number; model: string; done: boolean }

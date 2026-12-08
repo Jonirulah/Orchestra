@@ -47,6 +47,8 @@ export default {
   'agents.live.error': 'Error',
   'agents.live.endMeta': '{s} · account {account}',
   'agents.live.tokens': '{inp}→{out} tokens',
+  'agents.live.cached': '+{n} cached',
+  'agents.live.cachedTitle': 'Input tokens of this turn read from the provider cache (the earlier turns of the conversation)',
   'agents.live.waiting': 'Waiting for the consult to start…',
   'agents.live.none': 'No live data for this consult (the Second Opinion addon in this session may be older than this Orchestra: restart the session).',
   'agents.live.failedRead': 'Could not read this consult. Retrying…',

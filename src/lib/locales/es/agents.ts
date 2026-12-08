@@ -47,6 +47,8 @@ export default {
   'agents.live.error': 'Error',
   'agents.live.endMeta': '{s} · cuenta {account}',
   'agents.live.tokens': '{inp}→{out} tokens',
+  'agents.live.cached': '+{n} en caché',
+  'agents.live.cachedTitle': 'Tokens de entrada de este turno leídos de la caché del proveedor (los turnos anteriores de la conversación)',
   'agents.live.waiting': 'Esperando a que empiece la consulta…',
   'agents.live.none': 'No hay datos en directo de esta consulta (puede que el addon Second Opinion de esta sesión sea más antiguo que este Orchestra: reinicia la sesión).',
   'agents.live.failedRead': 'No se pudo leer esta consulta. Reintentando…',

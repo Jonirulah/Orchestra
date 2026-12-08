@@ -171,3 +171,12 @@ export function age(iso, now = Date.now()) {
   if (!Number.isFinite(m)) return "?";
   return m < 90 ? `${Math.max(0, Math.round(m))} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 }
+
+// agy's `usage` in the result is CUMULATIVE for the whole conversation (measured 2026-12-08, neon, 100 KB first message:
+// input 32,383 / cache_read 0 → 35,028 / 30,326 → 37,363 / 61,248). A turn's own usage is the difference with the totals
+// after the previous turn, kept in the thread (`tot`). cum = { input (uncached), cached, output }; prev = earlier `tot`.
+export function turnUsage(cum, prev) {
+  const tot = { input: cum.input || 0, cached: cum.cached || 0, output: cum.output || 0 };
+  const p = prev || { input: 0, cached: 0, output: 0 };
+  return { input: Math.max(0, tot.input - (p.input || 0)), cached: Math.max(0, tot.cached - (p.cached || 0)), output: Math.max(0, tot.output - (p.output || 0)), tot };
+}

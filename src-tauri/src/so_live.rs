@@ -134,6 +134,9 @@ pub struct LiveEvent {
     pub input_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_tokens: Option<u64>,
+    /// end: input tokens of this turn read from the provider's cache (input_tokens is the uncached part).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -180,6 +183,7 @@ pub fn parse_live_line(line: &str) -> Option<LiveEvent> {
         tokens: v["tokens"].as_u64(),
         input_tokens: v["input_tokens"].as_u64(),
         output_tokens: v["output_tokens"].as_u64(),
+        cached_tokens: v["cached_tokens"].as_u64(),
         note: s(&v, "note", TEXT_MAX),
         kind,
     })
@@ -377,6 +381,8 @@ mod tests {
         // A follow-up says which thread and turn.
         let e = parse_live_line(r#"{"type":"start","model":"neon","thread":"panel-4f2a9c","turn":3}"#).unwrap();
         assert_eq!((e.thread.as_deref(), e.turn), (Some("panel-4f2a9c"), Some(3)));
+        let e = parse_live_line(r#"{"type":"end","input_tokens":2500,"cached_tokens":30326,"output_tokens":113}"#).unwrap();
+        assert_eq!((e.input_tokens, e.cached_tokens, e.output_tokens), (Some(2500), Some(30326), Some(113)));
         assert!(serde_json::to_string(&e).unwrap().contains(r#""thread":"panel-4f2a9c","turn":3"#));
         let e = parse_live_line(r#"{"type":"answer","text":"all","final":true}"#).unwrap();
         assert!(e.is_final);
