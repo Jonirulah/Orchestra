@@ -392,6 +392,27 @@ grew too much since the last consult, or the conversation could not be resumed. 
   in `models.json`) is listed with its `--stat` and the first line says `truncated=1`. Use it to verify a finished change, or
   when the agent's own framing may be the problem. A blind consult never becomes the session thread.
 
+  New untracked files are held to more: at most 30 files and 60 KB of their text (60 files and 200 KB at `xhigh` / `max`),
+  the most recently modified first; the rest are named with their size. Their contents are never sent when the name looks
+  like keys or local settings (`.env*`, `.netrc`, `.pgpass`, `.git-credentials`, `.htpasswd`, `.npmrc`, `.pypirc`,
+  `kubeconfig`, `*.pem` / `.key` / `.p12` / `.jks` / `.kdbx`…, `id_*`, `*.local.json|yaml|toml|ini`, `*.tfvars`, `*.tfstate`,
+  and any name with *token*, *password*, *api_key*, *private_key*… that is not source code or docs): they are named only.
+  Anything named only, cut, over the cap or unreadable sets `truncated=1`; binaries are named, not counted as cut.
+
+  When there is nothing to show (no folder, not a repository, or nothing differs from the base), the advisor is told plainly
+  that it has NOT seen the change, and the first line says `NO DELTA SENT: <reason>` with `delta=0`. The usual cause is a
+  change already committed while the base is that same commit: pass `base_ref` = the commit before your changes, or attach
+  the files.
+
+**What is filtered before anything is sent**: keys, tokens, passwords (including `.netrc` lines), PEM blocks and e-mails become
+`[key]` / `[email]`; and an identity filter writes your home folder as `~` in every spelling tools use (`C:\Users\<you>`,
+`C:/Users/<you>`, doubled backslashes inside JSON, `/c/Users/<you>`, `/mnt/c/Users/<you>`), Claude Code's encoded form of it
+as `[home]`, and agent account folders (`.claude-<name>`, `.codex-<name>`, `.antigravity-<name>`, `.opencode-<name>`,
+`.gemini-<name>`) as `.claude-[account-1]` and so on. This applies to the transcript, the delta, file headers and tool errors;
+an API advisor is shown the folder through the same filter. Limits: CLI advisors (Antigravity, Claude, Codex) are given the
+real folder path, because they open files by it, and Antigravity gets the real paths of attached images; your user name
+on its own, outside a path, is not filtered; Windows short (8.3) names such as `C:\Users\ABCDEF~1` are not recognised.
+
 When the agent does not pass `context`, its effort decides (Claude Code tells the addon through `CLAUDE_EFFORT`; other hosts
 count as the default): `low` to `high` continue; `xhigh` continues until the thread has **Fresh thread after N turns** turns
 (Settings → Addons → Second Opinion, 6 by default) and then starts fresh; `max` always starts fresh and, on a panel, sends the
@@ -404,10 +425,13 @@ the first one carries only the problem (your request and the question; no transc
 one, in the same thread, brings the code to compare. An oracle always starts its own conversation (no `follow_up`).
 
 **The first line of an answer**: a consult that was sent opens with
-`[context_used=<mode> by=<agent|default>] families=<n> answered=<n> failed=<n> cross=<0|1> truncated=<0|1> avail=<n>`:
+`[context_used=<mode> by=<agent|default>] families=<n> answered=<n> failed=<n> cross=<0|1> truncated=<0|1> avail=<n> delta=<n>`:
 the context mode and who chose it, how many model families answered, how many advisors answered and failed, whether answers
-were crossed in this call, whether anything was cut (transcript, changes, files, an answer stopped by a limit), and how many
-families can be asked right now. Hooks read it (Super Intelligence mode counts consults with it), so it is always the first
+were crossed in this call, whether anything was cut (transcript, changes, files, an answer stopped by a limit), how many
+families can be asked right now (by the latest health check), and how many files of the change a `blind` advisor that
+answered really got (the files whose text was in the delta plus the files attached; on a panel, the least among its blind
+members; 0 in other modes, in follow-ups and when nobody answered). The first note after the counts is the effort really
+sent (`effort high`, `effort xhigh (asked max)`, `effort default`). Hooks read it (Super Intelligence mode counts consults with it), so it is always the first
 thing of the line and nothing an agent writes can pass for it; a dry run or a refused call carries no tag, and a consult
 nobody answered is an error.
 

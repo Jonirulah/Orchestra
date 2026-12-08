@@ -154,7 +154,7 @@ test('agy with images: copied with neutral names to a folder given with --add-di
     const r = await s.call('ask', { model: 'argon', question: 'What does it say?', include_session: false, folder: 'no', images: [f.png, f.jpg] });
     assert.ok(!r.isError, r.content[0].text);
     const t = r.content[0].text;
-    assert.match(t, /^\[context_used=fresh by=default\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=\d+ · context continue \(default\): no session transcript to follow, new thread · thread argon-[0-9a-f]{6} · no transcript · no folder \(asked for\) · 2 images\n/);
+    assert.match(t, /^\[context_used=fresh by=default\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=\d+ delta=0 · effort default · context continue \(default\): no session transcript to follow, new thread · thread argon-[0-9a-f]{6} · no transcript · no folder \(asked for\) · 2 images\n/);
     assert.match(t, /opened 2\/2 images/);
     assert.match(t, /saw 2 images/);
     const call = readLog(flog).find((x) => x.args[0] !== 'usage');

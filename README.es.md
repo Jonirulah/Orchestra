@@ -68,8 +68,15 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
   puede sugerir `Ask <model>:` para que otra familia revise un punto concreto.
 - **Tan a fondo como pidas, y dice lo que hizo.** Con esfuerzo `xhigh` / `max` los asesores no tienen límite de longitud, pueden
   leer y buscar más y reciben el nivel de esfuerzo real allí donde su proveedor lo admite. Cada consulta empieza con una línea
-  que se puede contar: `[context_used=blind by=agent] families=2 answered=2 failed=0 cross=1 truncated=0 avail=2` (las familias
-  que respondieron, los fallos, si se cruzaron respuestas, si se recortó algo y cuántas familias se pueden consultar ahora).
+  que se puede contar: `[context_used=blind by=agent] families=2 answered=2 failed=0 cross=1 truncated=0 avail=2 delta=3` (las
+  familias que respondieron, los fallos, si se cruzaron respuestas, si se recortó algo, cuántas familias se pueden consultar
+  ahora y cuántos archivos del cambio recibió de verdad un asesor a ciegas) y luego el esfuerzo que se mandó de verdad. Una
+  consulta a ciegas sin nada que enseñar dice `NO DELTA SENT` y por qué (si el cambio ya está en un commit: pasa `base_ref` =
+  el commit anterior).
+- **Menos de ti en lo que se manda.** Se quitan claves, tokens, contraseñas y correos, y la carpeta de usuario y las de las
+  cuentas de los agentes se escriben como `~` / `.claude-[account-1]`; los archivos nuevos sin seguimiento tienen tope y nunca
+  se mandan si el nombre parece de claves. Los asesores por CLI siguen recibiendo la ruta real de la carpeta, y el nombre de
+  usuario suelto, fuera de una ruta, no se filtra.
 - **Hilos que se vuelven a encontrar.** La herramienta `threads` lista los hilos de la sesión (modelos y turnos, edad, carpeta,
   tema). Se guardan 14 días.
 - **Modo en segundo plano opcional.** Con **Ajustes → Addons → Second Opinion → Consultas en segundo plano**, los agentes que

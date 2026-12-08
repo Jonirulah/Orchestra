@@ -67,8 +67,13 @@ xterm.js: an executable of about 15 MB, no Electron.
   suggest `Ask <model>:` to have another family check a concrete point.
 - **As deep as you ask, and it says what it did.** At effort `xhigh` / `max` advisors get no length limit, more room to read and
   search, and the real effort level where their provider takes it. Every consult opens with one line that can be counted:
-  `[context_used=blind by=agent] families=2 answered=2 failed=0 cross=1 truncated=0 avail=2` (the families that answered, the
-  failures, whether answers were crossed, whether anything was cut, and how many families can be asked right now).
+  `[context_used=blind by=agent] families=2 answered=2 failed=0 cross=1 truncated=0 avail=2 delta=3` (the families that
+  answered, the failures, whether answers were crossed, whether anything was cut, how many families can be asked right now,
+  and how many files of the change a blind advisor really got), then the effort really sent. A blind consult with nothing to
+  show says `NO DELTA SENT` and why (for a change already committed: pass `base_ref` = the commit before it).
+- **Less of you in what is sent.** Keys, tokens, passwords and e-mails are removed, and the home folder and agent account
+  folder names are written as `~` / `.claude-[account-1]`; new untracked files are capped and never sent when the name looks
+  like keys. CLI advisors still get the real folder path, and a bare user name outside a path is not filtered.
 - **Threads you can find again.** The `threads` tool lists this session's threads (models and turns, age, folder, topic). They
   are kept 14 days.
 - **Optional background mode.** With **Settings → Addons → Second Opinion → Consults in the background**, agents that support MCP

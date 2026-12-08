@@ -42,12 +42,16 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   agents as the `providers` tool. Broken models are refused with the reason, or replaced by another provider when allowed.
 - Second Opinion: every consult without `follow_up` states the context it used in a fixed tag, `[context_used=… by=agent|default]`.
 - Second Opinion: a consult that was sent **opens** with that tag and its counts, on one line a hook can read:
-  `[context_used=<mode> by=<agent|default>] families=<n> answered=<n> failed=<n> cross=<0|1> truncated=<0|1> avail=<n>` (model
-  families that answered, advisors that answered and that failed, whether answers were crossed, whether anything was cut, and how
-  many families can be asked right now). Follow-ups carry it too (`continue by=agent`); a dry run or a refused call carries no
-  tag, a consult nobody answered is an error, and nothing the agent wrote (a question, a thread id, a folder name) can read as
-  the tag or a count.
+  `[context_used=<mode> by=<agent|default>] families=<n> answered=<n> failed=<n> cross=<0|1> truncated=<0|1> avail=<n>
+  delta=<n>` (model families that answered, advisors that answered and that failed, whether answers were crossed, whether
+  anything was cut, how many families can be asked right now, and how many files of the change a `blind` advisor that answered
+  really got: 0 in other modes). The first note after the counts is the effort really sent (`effort xhigh (asked max)`).
+  Follow-ups carry it too (`continue by=agent`); a dry run or a refused call carries no tag, a consult nobody answered is an
+  error, and nothing the agent wrote (a question, a thread id, a folder name) can read as the tag or a count.
 - Second Opinion `blind`: `base_ref` (a branch, tag or commit) sets where the reviewed change starts.
+- Second Opinion `blind` with nothing to show (no folder, not a repository, nothing differs from the base) tells the advisor it
+  has NOT seen the change and opens with `NO DELTA SENT: <reason>` and `delta=0`; for a change already committed it says to
+  pass `base_ref` = the commit before it, or to attach the files.
 - **Super Intelligence mode** (per terminal, Claude Code only, off by default): the **SI** button of a terminal sets a level
   (*consult*, *debate*, *max*) and Orchestra starts that terminal's Claude with hooks, through its own `--settings` file, that
   check the turn: when it shows risk (sensitive paths, a large change, the same test failing twice, launching agents, long work;
@@ -151,6 +155,15 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   another backend than the one that held it (a model alias edited to another address or model starts a new consult); protected
   folders are recognised through a junction, a link or a network path to the same place; and keys are also removed from what
   is sent when they are written in lower case, camelCase or inside JSON, or are PEM blocks.
+- Second Opinion `blind`: new untracked files are capped (30 files / 60 KB, 60 / 200 KB at `xhigh` / `max`; newest first, the
+  rest named with their size) and never sent when the name looks like keys or local settings (`.netrc`, `.pgpass`,
+  `.git-credentials`, `.npmrc`, `kubeconfig`, `*.local.json`, `*.tfvars`, `id_*`, names with *token* / *password* /
+  *api_key* that are not source…); what is held back is named and sets `truncated=1`. `.netrc` passwords are removed too.
+- Second Opinion: an identity filter writes the home folder as `~` (every spelling, also inside JSON), Claude Code's encoded
+  form of it as `[home]` and agent account folders (`.claude-<name>`, `.codex-<name>`…) as `.claude-[account-1]`… in the
+  transcript, the delta, file headers and tool errors; API advisors are shown the folder filtered. Not covered: CLI advisors
+  get the real folder path (they open files by it) and Antigravity the real paths of attached images; a user name on its
+  own outside a path; Windows 8.3 short names.
 
 ## [0.5.2] - 2026-12-07
 
