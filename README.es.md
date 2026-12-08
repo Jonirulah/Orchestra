@@ -145,9 +145,17 @@ o por cuenta, en **Ajustes → Addons → Second Opinion**).
   `blind` y nada más, y un asesor a ciegas al que no se le mostró ningún archivo (`delta=0`, casi siempre porque los cambios ya
   estaban en un commit) no cuenta si el turno cambió código. El hook comprueba las respuestas (quién respondió, qué familias, a
   ciegas o no, cuándo); la ronda cruzada y lo que dice un seguimiento se le piden al agente, no se comprueban.
-- **Qué no ve.** Los cambios hechos con un script, un programa o una herramienta MCP no son señal de riesgo ni dejan vieja una
-  consulta (está prevista una comprobación del árbol de trabajo). Retiene un turno una vez; la segunda lo deja pasar y lo marca
-  como sin validar.
+- **El árbol de trabajo.** En un repositorio git el hook mira también los archivos: anota el árbol de trabajo (HEAD, y tamaño y
+  hora de cada archivo que lista `git status`) al enviar el mensaje, al preguntar a un asesor y al terminar. Una consulta cuenta
+  solo si ningún archivo de código cambió después de hacerla, lo haya cambiado lo que sea (una shell, un script, un formateador,
+  una herramienta MCP, un subagente); un `git commit` de lo revisado no es un cambio. Los archivos que el turno cambió así
+  cuentan como señal de riesgo igual que las ediciones. No sabe quién escribió un archivo: otro agente, una compilación o tú
+  escribiendo en el mismo árbol de trabajo durante el turno también cuentan.
+- **Qué no ve.** Fuera de un repositorio git, archivos ignorados, más de 5000 rutas cambiadas, o sin git o con git tardando más
+  de 2 s: entonces solo cuenta la transcripción y los cambios hechos con un script o una herramienta MCP no se ven. En los
+  terminales de Codex el hook solo recibe la respuesta del asesor, así que la foto se toma entonces (un cambio hecho mientras el
+  asesor trabajaba cuenta como visto); los de Antigravity todavía no le pasan la llamada al asesor, así que allí el árbol solo
+  alimenta las señales de riesgo. Retiene un turno una vez; la segunda lo deja pasar y lo marca como sin validar.
 - **Sus propios archivos.** En un terminal de Claude Code con los hooks del modo (todavía no en los de Codex ni Antigravity) se
   rechaza escribir en las carpetas `si`, `bin` y `guard` de
   Orchestra, también desde subagentes, para que el agente no pueda apagar el modo editando sus ajustes. Leerlas sí se puede.

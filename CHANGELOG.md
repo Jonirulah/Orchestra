@@ -10,6 +10,11 @@ Intelligence" in the README). Around it: subagent receipts and guard rules, mach
 bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 
 ### Added
+- **Super Intelligence mode: checked against the work tree.** In a git repository, "a consult after the last change" is checked
+  against snapshots of the work tree (taken at the prompt, when an advisor is asked and at the end): edits made with a shell, a
+  script, a formatter, an MCP tool or a subagent now make a consult stale and count as risk signals; a plain `git commit` of
+  what was reviewed does not. Bounded (2 s per git call, 5000 paths); without git, outside a repository or past the bounds the
+  transcript decides as before. A stale blind consult is now told that, not the empty-diff hint.
 - **Super Intelligence mode: Orchestra's own files are off limits.** While a terminal has the mode's hooks (Claude Code; Codex and Antigravity through their adapters), a file or shell call
   that writes into `si`, `bin` or `guard` of Orchestra's data folder is refused (code `SI-P1`, the detail in `si/hook.log`), in
   subagents and with the terminal's level off too, so an agent cannot switch the mode off by rewriting its settings. Reading,

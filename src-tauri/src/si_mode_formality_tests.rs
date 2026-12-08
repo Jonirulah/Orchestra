@@ -854,3 +854,6 @@ fn a_transcript_the_hook_cannot_read_never_holds_anything() {
 
 #[path = "si_mode_evaluation_tests.rs"]
 mod evaluation_tests;
+
+#[path = "si_mode_tree_tests.rs"]
+mod tree_tests;

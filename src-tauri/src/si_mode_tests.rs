@@ -573,7 +573,7 @@ fn the_si_settings_files_carry_both_hook_families() {
     let both = |f: &Path| {
         let v = read_json(f);
         // Every hook of both families, each on its event, guard first.
-        assert_eq!((guard_entries(&v, "PreToolUse").len(), si_entries(&v, "PreToolUse").len()), (1, 1), "{v}");
+        assert_eq!((guard_entries(&v, "PreToolUse").len(), si_entries(&v, "PreToolUse").len()), (1, 2), "{v}");
         assert_eq!((guard_entries(&v, "UserPromptSubmit").len(), si_entries(&v, "UserPromptSubmit").len()), (1, 1), "{v}");
         assert_eq!((guard_entries(&v, "PostToolUse").len(), si_entries(&v, "PostToolUse").len()), (1, 0), "{v}");
         assert_eq!((guard_entries(&v, "Stop").len(), si_entries(&v, "Stop").len()), (0, 1), "{v}");
@@ -581,6 +581,7 @@ fn the_si_settings_files_carry_both_hook_families() {
         assert!(guard_entries(&v, "PreToolUse")[0].get("matcher").is_none()); // the rules see every tool
         assert_eq!(guard_entries(&v, "PostToolUse")[0]["matcher"], "Agent|Task");
         assert_eq!(si_entries(&v, "PreToolUse")[0]["matcher"], PRE_TOOL_MATCHER);
+        assert_eq!(si_entries(&v, "PreToolUse")[1]["matcher"], CONSULT_MATCHER);
         for ev in ["PreToolUse", "UserPromptSubmit"] {
             assert_eq!(v["hooks"][ev][0]["hooks"][0]["args"][0], "--guard-hook");
             assert_eq!(v["hooks"][ev][1]["hooks"][0]["args"][0], "--si-hook");
@@ -610,8 +611,8 @@ fn the_si_settings_files_carry_both_hook_families() {
     for f in [&with, &plain] {
         let v = read_json(f);
         assert_eq!(v["hooks"].as_object().unwrap().len(), 3, "{v}");
-        for ev in ["PreToolUse", "UserPromptSubmit", "Stop"] {
-            assert_eq!((guard_entries(&v, ev).len(), si_entries(&v, ev).len()), (0, 1), "{v}");
+        for (ev, ours) in [("PreToolUse", 2), ("UserPromptSubmit", 1), ("Stop", 1)] {
+            assert_eq!((guard_entries(&v, ev).len(), si_entries(&v, ev).len()), (0, ours), "{v}");
         }
     }
     assert!(read_json(&bin.join("orchestra-settings.json")).get("hooks").is_none());
@@ -943,5 +944,18 @@ fn every_code_the_indicator_gets_has_a_text_in_both_languages() {
         UNMET_CODES.iter().for_each(|c| has(format!("simode.unmet.{c}")));
         // "idle" is the one state that shows nothing.
         ["due", "blocked", "pending", "ok", "unvalidated"].iter().for_each(|s| has(format!("simode.state.{s}")));
+    }
+}
+
+/// The advisor's calls reach the hook (the snapshot of the work tree a consult is checked against): Claude Code reads
+/// this matcher as a JavaScript regular expression; it must take exactly the names `consult_of` takes.
+#[test]
+fn the_consult_matcher_takes_the_advisor_calls_only() {
+    let re = regex::Regex::new(CONSULT_MATCHER).unwrap();
+    for name in ["mcp__second-opinion__ask", "mcp__second-opinion__ask_panel", "mcp__plugin_x_second-opinion__ask", "mcp__second_opinion__ask_panel"] {
+        assert!(re.is_match(name) && consult_of(name, &json!({})).is_some(), "{name}");
+    }
+    for name in ["mcp__second-opinion__list_models", "mcp__second-opinion__ask_panelx", "xmcp__second-opinion__ask", "mcp__other__ask", "TodoWrite", "Agent"] {
+        assert!(!re.is_match(name) && consult_of(name, &json!({})).is_none(), "{name}");
     }
 }
