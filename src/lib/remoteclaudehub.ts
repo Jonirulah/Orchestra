@@ -85,8 +85,11 @@ export class RemoteClaudeHub {
     const s = parseProgramStatus(data);
     if (!s) return;
     const next = withStatus(this.agents.get(paneId) ?? null, s, Math.floor(now / 1000));
-    if (next) this.agents.set(paneId, next);
-    else this.forget(paneId);
+    if (next) { this.agents.set(paneId, next); return; }
+    // Claude left: its row and card go, but NOT the probe limit (a file of `clear` + probe pairs must not get an
+    // answer per pair); that only resets when the pane's process ends or is relaunched (`forget`).
+    this.agents.delete(paneId);
+    this.cards.delete(paneId);
   }
 
   /** An OSC 7502 from a pane. Returns the account whose remote quota changed, if any. */

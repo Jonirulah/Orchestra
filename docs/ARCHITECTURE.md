@@ -339,7 +339,8 @@ Opt-in per saved host (`Host.claudeStatus`). Nothing runs on the server for the 
 output, which already reaches xterm through ConPTY unchanged (measured: ConPTY passes OSC 7501/7502 from `ssh.exe`).
 
 1. **Status (OSC 7501).** Claude Code probes with `ESC ] 7501 ; ? ESC \`; when answered it reports `state=<working|blocked|idle|…>
-   :app=claude-code[:id][:kind][:title][:msg]` and `state=clear` on exit. `terminals.ts` registers xterm OSC handlers for 7501 and
+   :app=claude-code[:kind][:title][:msg]` and `state=clear` when it leaves; statuses with `:id=` are the CLI's children (a child ending sends
+   `state=clear:id=…`) and are ignored. The session id comes only from the status line (7502). `terminals.ts` registers xterm OSC handlers for 7501 and
    7502 on every pane and tracks ConPTY's win32-input-mode (`CSI ? 9001 h/l`). The store hands them to `RemoteClaudeHub`, which
    ignores panes that are not SSH panes of a host with the setting, answers the probe (at most once per 5 s per pane) and keeps a
    `RemoteAgent` per pane. **ConPTY swallows an OSC written to its input**, so the answer is written as win32-input-mode key events

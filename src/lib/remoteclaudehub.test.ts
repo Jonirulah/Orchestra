@@ -66,11 +66,21 @@ test('probe: answered once per window, only on opted-in panes, with win32-input 
   assert.equal(writes.length, 2, 'never on panes without the setting');
   hub.status('p1', '?x', true);
   assert.equal(writes.length, 2, 'only the exact probe');
+  // Claude leaving does not reset the limit: `clear` + probe pairs in a file get one answer per window, not one per pair.
+  tick(6000);
+  hub.status('p1', '?', true);
+  hub.status('p1', 'state=clear', true);
+  hub.status('p1', '?', true);
+  assert.equal(writes.length, 3);
+  // A relaunch of the pane's process does.
+  hub.forget('p1');
+  hub.status('p1', '?', true);
+  assert.equal(writes.length, 4);
 });
 
 test('status and bar build the row; a sequence only touches its own pane', () => {
   const { hub } = setup({ panes: [pane('p1', 'h1'), pane('p5', 'h1')] });
-  hub.status('p1', `state=working:app=claude-code:id=${SID}:title=${b64url('Tests')}`, true);
+  hub.status('p1', `state=working:app=claude-code:title=${b64url('Tests')}`, true);
   hub.bar('p1', BAR());
   const rows = hub.rows(['p1', 'p5']);
   assert.equal(rows.length, 1, 'p5 said nothing');
@@ -117,7 +127,10 @@ test('card: read on demand, throttled, one at a time, never retried after a host
   const { hub, fetches, tick, setFetch } = setup();
   await hub.wantCard('p1');
   assert.equal(fetches.length, 0, 'no session id yet: nothing to read');
-  hub.status('p1', `state=working:app=claude-code:id=${SID}`, true);
+  hub.status('p1', 'state=working:app=claude-code', true);
+  await hub.wantCard('p1');
+  assert.equal(fetches.length, 0, 'still no session: it only comes from the status line');
+  hub.bar('p1', BAR());
   let release!: () => void;
   setFetch(() => new Promise((ok) => { release = () => ok({ title: 'From transcript', ctxTokens: 5, cacheTtl: 3600, todos: [] }); }));
   const first = hub.wantCard('p1');
@@ -139,7 +152,7 @@ test('card: read on demand, throttled, one at a time, never retried after a host
   await hub.wantCard('p1');
   assert.equal(fetches.length, 3);
   // Another session in the same pane: the old card is not shown for it.
-  hub.status('p1', `state=working:app=claude-code:id=${SID2}`, true);
+  hub.bar('p1', BAR({ session_id: SID2 }));
   assert.equal(hub.rows(['p1'])[0].title, undefined);
 });
 

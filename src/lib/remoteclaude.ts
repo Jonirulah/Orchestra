@@ -2,8 +2,10 @@
 //
 // Two private OSC sequences reach the pane's xterm (ConPTY passes them through ssh.exe unchanged):
 //  - OSC 7501, Claude Code's "program status". At start the CLI probes with `ESC ] 7501 ; ? ESC \`; if the terminal
-//    answers with an OSC 7501 whose data is `?`, the CLI then sends `ESC ] 7501 ; state=<s>:app=claude-code[:id=<uuid>]
-//    [:kind=…][:progress=N][:title=<b64>][:msg=<b64>] ESC \` on every change, and `state=clear` when it exits.
+//    answers with an OSC 7501 whose data starts with `?`, the CLI then sends `ESC ] 7501 ; state=<s>:app=claude-code
+//    [:kind=…][:progress=N][:title=<b64>][:msg=<b64>] ESC \` on every change, and `state=clear` when it leaves. Statuses
+//    that carry `:id=<child>` are the CLI's children (read from the 2.x binary: `root` has no id, `children` do, and a child
+//    that ends sends `state=clear:id=<child>`); they are not the session, so they are ignored here.
 //  - OSC 7502, Orchestra's own: the statusLine entry Orchestra writes on the server (remotestatusline.ts) sends the JSON
 //    Claude Code gives its status line, base64, plus the git branch: `ESC ] 7502 ; <base64>;<branch> BEL`.
 //
@@ -92,8 +94,8 @@ const STATES: ReadonlySet<string> = new Set(['working', 'blocked', 'done', 'fail
 
 export interface ProgramStatus {
   state: ProgramState;
-  /** Session id the CLI gives (lower-case UUID), if any. */
-  id: string | null;
+  /** It names a child (`id=` present): not the session's own state. */
+  child: boolean;
   /** For `blocked`: what it waits for (`permission`, …), short identifier. */
   kind: string | null;
   progress: number | null;
@@ -131,7 +133,7 @@ export function parseProgramStatus(data: string): ProgramStatus | null {
   };
   return {
     state: state as ProgramState,
-    id: isUuid(id) ? id.toLowerCase() : null,
+    child: id !== undefined,
     kind: kind && /^[A-Za-z0-9_-]{1,32}$/.test(kind) ? kind : null,
     progress: progress !== undefined && /^\d{1,3}$/.test(progress) ? Math.min(100, Number(progress)) : null,
     title: text('title'),
@@ -249,8 +251,9 @@ export interface RemoteAgent {
   at: number;
 }
 
-/** A status arrives. `clear` (Claude exited) forgets the pane: returns `null`. */
+/** A status arrives. `clear` (Claude left) forgets the pane: returns `null`. A child's status changes nothing. */
 export function withStatus(prev: RemoteAgent | null, s: ProgramStatus, nowSec: number): RemoteAgent | null {
+  if (s.child) return prev;
   if (s.state === 'clear') return null;
   const base: RemoteAgent = prev ?? { state: null, kind: null, title: null, msg: null, sessionId: null, bar: null, since: nowSec, at: nowSec };
   return {
@@ -259,7 +262,6 @@ export function withStatus(prev: RemoteAgent | null, s: ProgramStatus, nowSec: n
     kind: s.state === 'blocked' ? s.kind : null,
     title: s.title ?? (s.state === base.state ? base.title : null),
     msg: s.state === 'blocked' ? s.msg : null,
-    sessionId: s.id ?? base.sessionId,
     since: base.state === s.state ? base.since : nowSec,
     at: nowSec,
   };

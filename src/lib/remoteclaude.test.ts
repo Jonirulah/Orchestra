@@ -36,9 +36,11 @@ test('probe answers are rate limited per pane', () => {
 
 // ---------- OSC 7501 ----------
 
-test('7501: a full Claude Code status', () => {
-  const s = parseProgramStatus(`state=blocked:app=claude-code:id=${SID.toUpperCase()}:kind=permission:progress=40:title=${b64url('Fix the bug ñ')}:msg=${b64url('Run npm test?')}`);
-  assert.deepEqual(s, { state: 'blocked', id: SID, kind: 'permission', progress: 40, title: 'Fix the bug ñ', msg: 'Run npm test?' });
+test('7501: a full Claude Code status (the root one has no id; a status with id is a child)', () => {
+  const s = parseProgramStatus(`state=blocked:app=claude-code:kind=permission:progress=40:title=${b64url('Fix the bug ñ')}:msg=${b64url('Run npm test?')}`);
+  assert.deepEqual(s, { state: 'blocked', child: false, kind: 'permission', progress: 40, title: 'Fix the bug ñ', msg: 'Run npm test?' });
+  assert.equal(parseProgramStatus('state=working:app=claude-code:id=task-7')?.child, true);
+  assert.equal(parseProgramStatus('state=clear:id=task-7')?.child, true, 'a child ending is not Claude leaving');
   assert.equal(parseProgramStatus('state=working:app=claude-code')?.state, 'working');
   assert.equal(parseProgramStatus(`state=working:app=claude-code:title=${b64('std alphabet')}`)?.title, 'std alphabet');
 });
@@ -57,7 +59,6 @@ test('7501: the probe, other programs, unknown states and junk are not statuses'
 test('7501: bad optional fields are dropped, the status stays', () => {
   const s = parseProgramStatus('state=blocked:app=claude-code:id=../../etc:kind=perm ission!:progress=999999:title=***:msg=%%%')!;
   assert.equal(s.state, 'blocked');
-  assert.equal(s.id, null);
   assert.equal(s.kind, null);
   assert.equal(s.progress, null);
   assert.equal(s.title, null);
@@ -149,9 +150,11 @@ test('7502: texts are cleaned (branch and model reach the UI)', () => {
 // ---------- per-pane state ----------
 
 test('state: statuses and bars accumulate; clear forgets the pane', () => {
-  let r = withStatus(null, parseProgramStatus(`state=working:app=claude-code:id=${SID}:title=${b64url('Tests')}`)!, 100)!;
+  let r = withStatus(null, parseProgramStatus(`state=working:app=claude-code:title=${b64url('Tests')}`)!, 100)!;
   assert.equal(r.state, 'working');
-  assert.equal(r.sessionId, SID);
+  assert.equal(r.sessionId, null, 'the session comes from the status line only');
+  assert.equal(withStatus(r, parseProgramStatus('state=blocked:app=claude-code:id=child-1:kind=permission')!, 101), r, 'a child changes nothing');
+  assert.equal(withStatus(r, parseProgramStatus('state=clear:id=child-1')!, 101), r, 'a child ending does not remove the row');
   assert.equal(r.title, 'Tests');
   r = withBar(r, parseClaudeBar(b64(JSON.stringify(PAYLOAD)))!, 105);
   assert.equal(r.bar?.model, 'Opus 5.5');
@@ -174,7 +177,7 @@ test('state → Orchestra status: existing statuses only', () => {
 });
 
 test('agent row: remote, no account folder, no pid, no subagents, card data when known', () => {
-  let r = withStatus(null, parseProgramStatus(`state=blocked:app=claude-code:id=${SID}:kind=permission`)!, 100)!;
+  let r = withStatus(null, parseProgramStatus('state=blocked:app=claude-code:kind=permission')!, 100)!;
   r = withBar(r, parseClaudeBar(`${b64(JSON.stringify(PAYLOAD))};dev`)!, 101);
   const a = remoteAgentInfo('p1', 'srv.example', r, null);
   assert.equal(a.agent, 'claude');

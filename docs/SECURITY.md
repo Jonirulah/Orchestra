@@ -341,7 +341,8 @@ imported switched on: it makes Orchestra answer terminal output of that host.
 - **What it reads.** Two private OSC sequences in the pane's output: Claude Code's program status (OSC 7501) and Orchestra's status
   line data (OSC 7502). Anything printed in the pane can produce them (a `cat` of a crafted file, another program), so both are
   untrusted data: the raw sequence is capped before decoding (4 KB / 96 KB), base64 must be strict and UTF-8 valid, only
-  `app=claude-code` and UUID session ids are accepted, unknown states are ignored, numbers are clamped and texts lose control and
+  `app=claude-code` is accepted (statuses of the CLI's children, with an `id`, are ignored; the session id is taken only from the
+  status line JSON and must be a UUID), unknown states are ignored, numbers are clamped and texts lose control and
   bidi characters and are cut before they reach the sidebar, toasts or Windows notifications. A sequence only updates the pane it
   arrived on. Rows are rebuilt on the agent scan (~2 s), so a flood changes the sidebar at most once per scan. Worst case of a spoof:
   a fake agent row and its notifications for that pane, and, on a pane with an Orchestra account, wrong usage bars for that account
