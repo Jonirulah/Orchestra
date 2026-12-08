@@ -57,6 +57,8 @@ const TAIL_BYTES: u64 = 2 * 1024 * 1024;
 const JOURNAL_MAX: u64 = 8 * 1024 * 1024;
 const JOURNAL_DAYS: u64 = 14;
 const NOTES_MAX: usize = 20;
+/// How Second Opinion's tools are reached in agy (its tool list has `call_mcp_tool`, not the MCP tools themselves).
+const AGY_MCP_HINT: &str = "(In Antigravity, `ask` and `ask_panel` are tools of the MCP server `second-opinion`: call them through `call_mcp_tool`.)";
 const NOTE_CHARS: usize = 2000;
 /// How long after this hook asked agy to go on a model call still counts as that continuation.
 const HELD_SECS: u64 = 30;
@@ -313,7 +315,7 @@ impl Cx<'_> {
                 self.new_turn();
                 let mut input = self.base("UserPromptSubmit");
                 input["prompt"] = json!(self.v["lastUserInput"].as_str().unwrap_or(""));
-                messages.extend((self.cores.si)(&input, &self.si_dir).and_then(|o| o["hookSpecificOutput"]["additionalContext"].as_str().map(str::to_string)));
+                messages.extend((self.cores.si)(&input, &self.si_dir).and_then(|o| o["hookSpecificOutput"]["additionalContext"].as_str().map(in_agy_words)));
             }
             // Which model call the tool calls that follow belong to: calls of one answer are one message for the core.
             let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
@@ -414,7 +416,7 @@ impl Cx<'_> {
                 if let Some(s) = (self.cores.si)(&input, &self.si_dir) {
                     let h = &s["hookSpecificOutput"];
                     if h["permissionDecision"].as_str() == Some("deny") {
-                        deny = Some(h["permissionDecisionReason"].as_str().unwrap_or(si_mode::MARKER).to_string());
+                        deny = Some(in_agy_words(h["permissionDecisionReason"].as_str().unwrap_or(si_mode::MARKER)));
                     }
                 }
             }
@@ -482,7 +484,7 @@ impl Cx<'_> {
         }
         let mut input = self.base("Stop");
         input["stop_hook_active"] = json!(self.v["continuationActive"].as_bool() == Some(true));
-        let held = (self.cores.si)(&input, &self.si_dir).filter(|o| o["decision"].as_str() == Some("block")).and_then(|o| o["reason"].as_str().map(str::to_string));
+        let held = (self.cores.si)(&input, &self.si_dir).filter(|o| o["decision"].as_str() == Some("block")).and_then(|o| o["reason"].as_str().map(in_agy_words));
         let Some(reason) = held else { return (None, None) };
         // The core's "once per turn" memory: Claude Code writes this line itself, agy does not (and the live run
         // showed `continuationActive` false on the second Stop).
@@ -490,6 +492,12 @@ impl Cx<'_> {
         let _ = std::fs::write(self.held_file(), now_secs().to_string());
         (Some(json!({ "decision": "continue", "reason": reason }).to_string()), None)
     }
+}
+
+/// The core names Second Opinion's tools as Claude Code shows them. agy reaches MCP tools through one tool of its own:
+/// said once, after the core's text (which still starts with the marker the core looks for).
+fn in_agy_words(text: &str) -> String {
+    format!("{text} {AGY_MCP_HINT}")
 }
 
 fn call_id(v: &Value) -> String {

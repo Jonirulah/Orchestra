@@ -948,3 +948,22 @@ fn the_capability_flags_are_the_descriptors() {
         }
     }
 }
+
+/// The core names Second Opinion's tools as Claude Code shows them; agy reaches MCP tools through `call_mcp_tool`.
+/// Everything the mode tells the agent says so, after the core's own text.
+#[test]
+fn the_modes_texts_say_how_the_tools_are_reached_in_agy() {
+    let r = Rig::new("words", Level::Consult);
+    let ctx = r.call("PreInvocation", &pre_inv(0)).expect("the notice of the mode");
+    let ctx = ctx["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap().to_string();
+    let launch = r.call("PreToolUse", &pre_tool("c0", "invoke_subagent", json!({ "Subagents": [{ "TypeName": "coder", "Prompt": "fix y" }] }))).expect("refused");
+    r.tool("c1", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "x"));
+    let held = r.call("Stop", &stop()).expect("held");
+    for text in [ctx.as_str(), launch["reason"].as_str().unwrap(), held["reason"].as_str().unwrap()] {
+        assert!(text.starts_with(si_mode::MARKER), "{text}");
+        assert!(text.ends_with(AGY_MCP_HINT) && text.contains("`second-opinion`") && text.contains("`call_mcp_tool`"), "{text}");
+    }
+    // The core still tells its own hold and its own refusal apart in the journal: neither is asked twice.
+    assert_eq!(r.call("Stop", &stop()), None);
+    assert_eq!(r.call("PreToolUse", &pre_tool("c2", "invoke_subagent", json!({ "Subagents": [{ "TypeName": "coder", "Prompt": "fix y" }] }))), None);
+}
