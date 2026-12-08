@@ -40,6 +40,9 @@ import { cleanEnvRows, setCodeMode, spawnEnv } from './agentenv.ts';
 import { isClaudeLaunch, launchArgs, setSubagents, type SubagentEnv } from './claudelaunch.ts';
 import { PANE_ENV, cleanLevel, levelOf, siAvailable, siConfig, siLine, siMenu, withSiSettings, type SiLevel, type SiLineView, type SiSource } from './simode.ts';
 import type { MenuItem } from './ctxmenu.ts';
+// agents-x (agy-x): Orchestra's hooks for Antigravity (opt-in plugin per account)
+import { agyAccountOf, agyHookedPane, agyHooksSource, agyInstalled, agyMenu, agyPaneEnv, type AgyHooksInfo, type AgyHooksStatus } from './agyhooks.ts';
+import * as agybe from './agyhooksbe.ts';
 import type { EnvRow } from './agentenv.ts';
 import { SshConn } from './sshconn.ts';
 import type { ConnState } from './sshconn.ts';
@@ -262,6 +265,7 @@ class AppState {
     }
     await this.prepareUsage();
     await this.prepareSi();
+    await this.prepareAgyHooks(); // agents-x (agy-x)
     await this.applyMcp();
     void be.onMcpApproval(
       (r) => { if (!this.mcpApprovals.some((x) => x.id === r.id)) this.mcpApprovals = [...this.mcpApprovals, r]; },
@@ -302,9 +306,10 @@ class AppState {
         onCwd: (id, cwd) => { if (this.live[id]?.cwd !== cwd) this.setLive(id, { cwd }); },
         trackFolder: () => this.settings.gitTrackFolder,
         mdColors: (id) => this.mdColorsFor(id),
-        spawnEnv: (pane) => this.siEnv(pane, spawnEnv(pane, this.settings.agentEnv, this.accounts)),
+        // agents-x (agy-x): agyEnv adds the hook variables of an Antigravity pane whose account has the plugin
+        spawnEnv: (pane) => this.agyEnv(pane, this.siEnv(pane, spawnEnv(pane, this.settings.agentEnv, this.accounts))),
         launchArgs: (pane, args) => this.siLaunchArgs(pane, launchArgs(pane, args, { bypass: this.settings.claudeBypass })),
-        beforeSpawn: async (pane) => { await this.syncSi(); await this.trustClaudeFolder(pane); },
+        beforeSpawn: async (pane) => { await this.agyBeforeSpawn(pane); /* agents-x (agy-x) */ await this.syncSi(); await this.trustClaudeFolder(pane); },
         onInput: (id, data) => this.drafts.set(id, nextDraft(this.drafts.get(id), data, Date.now())),
       },
       this.termOptions(),
@@ -458,6 +463,7 @@ class AppState {
 
   /** Launch command with the hooks' settings file while the mode is armed; remembers whether this process has them. */
   private siLaunchArgs(pane: Pane, args: string[]): string[] {
+    if (agyAccountOf(pane, this.accounts)) return args; // agents-x (agy-x): its hooks are the account's plugin (see agyEnv)
     if (!siAvailable(pane)) return args;
     const hooked = !!this.siSettings;
     const own = this.paneById(pane.id);
@@ -502,6 +508,8 @@ class AppState {
 
   /** Menu of a pane's Super Intelligence button. */
   siMenuFor(pane: Pane): MenuItem[] {
+    // agents-x (agy-x): an Antigravity pane whose account has no plugin yet: where to get it
+    if (agyAccountOf(pane, this.accounts) && !agyHookedPane(pane)) return agyMenu({ openSettings: () => { this.settingsTab = 'addons'; this.settingsOpen = true; } });
     const { level, source } = this.siLevelOf(pane);
     const own = cleanLevel(pane.si);
     return siMenu({
@@ -511,6 +519,68 @@ class AppState {
       set: (l) => this.setPaneSi(pane.id, l),
       openSettings: () => { this.settingsTab = 'addons'; this.settingsOpen = true; },
     });
+  }
+
+  // ───── agents-x (agy-x): Orchestra's hooks for Antigravity (opt-in plugin per account; agyhooks.ts, hooks_agy.rs) ─────
+
+  /** Plugin state per Antigravity account id (not in the map = not checked yet). */
+  agyHooks = $state<Record<string, AgyHooksStatus>>({});
+  /** The pane variables of this Orchestra and what is supported there (null = not asked yet). */
+  agyInfo = $state<AgyHooksInfo | null>(null);
+
+  /** At start: where the mode's availability reads the plugin states from, and a first look at every account. */
+  private async prepareAgyHooks(): Promise<void> {
+    agyHooksSource(() => this.agyHooks);
+    this.agyInfo = await agybe.agyHooksInfo();
+    await this.refreshAgyHooks();
+  }
+
+  /** Re-reads the plugin state of one Antigravity account, or of all. Reading only: nothing is ever installed from here. */
+  async refreshAgyHooks(accountId?: string): Promise<void> {
+    const next = { ...this.agyHooks };
+    let changed = false;
+    await Promise.all(this.agyAccounts.filter((a) => !accountId || a.id === accountId).map(async (a) => {
+      try {
+        const s = await agybe.agyHooksStatus(a.id);
+        if (next[a.id]?.state !== s.state || next[a.id]?.dir !== s.dir) { next[a.id] = s; changed = true; }
+      } catch { /* an account that is not saved yet: asked again on the next refresh */ }
+    }));
+    for (const id of Object.keys(next)) if (!this.agyAccounts.some((a) => a.id === id)) { delete next[id]; changed = true; }
+    if (!changed) return;
+    this.agyHooks = next;
+    void this.syncSi(); // a pane's level counts only while its account has the plugin
+  }
+
+  /** "Install Orchestra hooks" / "Remove" of an Antigravity account in Settings: the only thing that writes the plugin. */
+  async setAgyHooks(accountId: string, install: boolean): Promise<void> {
+    const acc = this.accountById(accountId);
+    if (!acc || providerOf(acc) !== 'antigravity') return;
+    try {
+      const s = await agybe.agyHooksSet(accountId, install);
+      this.agyHooks = { ...this.agyHooks, [accountId]: s };
+      await this.syncSi();
+      if (agyInstalled(s) === install) this.toast(t(install ? 'agyhooks.toast.installed' : 'agyhooks.toast.removed', { name: displayName(acc.name) }));
+    } catch (e) {
+      this.toast(t('agyhooks.toast.failed', { error: e instanceof Error ? e.message : String(e) }));
+    }
+  }
+
+  /** Before a pane launches: its account's plugin state as it is on disk now (it decides the pane's environment). */
+  private async agyBeforeSpawn(pane: Pane): Promise<void> {
+    const acc = agyAccountOf(pane, this.accounts);
+    if (!acc) return;
+    if (!this.agyInfo) this.agyInfo = await agybe.agyHooksInfo();
+    await this.refreshAgyHooks(acc.id);
+  }
+
+  /** Launch environment: the hook variables when the pane's account has the plugin; remembers whether this process got them. */
+  private agyEnv(pane: Pane, env: Record<string, string> | undefined): Record<string, string> | undefined {
+    if (agyAccountOf(pane, this.accounts)) {
+      const hooked = !!this.agyInfo && agyHookedPane(pane);
+      const own = this.paneById(pane.id);
+      if (own && !!own.siHooked !== hooked) { if (hooked) own.siHooked = true; else delete own.siHooked; this.persist(); }
+    }
+    return agyPaneEnv(pane, env, this.agyInfo);
   }
 
   /** Google quota left for Second Opinion (for the low-quota warning); asked at most once a minute, only while a pane is in the mode. */

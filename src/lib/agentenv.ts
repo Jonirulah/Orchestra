@@ -12,7 +12,9 @@ export type EnvIssue = 'invalid' | 'duplicate' | 'reserved';
 
 export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The ones Orchestra sets to isolate each account: they can't be overridden. */
-export const RESERVED_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'ORCHESTRA_ACCOUNT', 'ORCHESTRA_PANE', 'USERPROFILE', 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE'] as const;
+export const RESERVED_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'ORCHESTRA_ACCOUNT', 'ORCHESTRA_PANE', 'USERPROFILE', 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE',
+  // agents-x (agy-x): what arms Orchestra's hooks in an Antigravity pane (agyhooks.ts); only Orchestra sets them.
+  'ORCHESTRA_AGENT_HOOKS', 'ORCHESTRA_AGENT_HOOK_EXE', 'ORCHESTRA_AGENT_HOOK_DIR'] as const;
 /** The Settings shortcut: "Claude Code experimental code mode". */
 export const CODE_MODE_ENV = 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE';
 

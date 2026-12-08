@@ -8,6 +8,7 @@
 
 import type { MenuItem } from './ctxmenu.ts';
 import { tk } from './i18n.ts';
+import { agyHookedPane } from './agyhooks.ts'; // agents-x (agy-x): Antigravity panes whose account has Orchestra's plugin
 
 export const SI_LEVELS = ['off', 'consult', 'debate', 'max'] as const;
 export type SiLevel = (typeof SI_LEVELS)[number];
@@ -59,6 +60,7 @@ export interface SiSettings { siDefault: SiLevel; siTrigger: SiTrigger; siGlobs:
 const CLAUDE_CMD = /^&\s*claude(?= |$)/;
 export function siAvailable(p: Pick<SiPane, 'kind' | 'spec'>): boolean {
   if (p.kind !== 'agent') return false;
+  if (agyHookedPane(p)) return true; // agents-x (agy-x): the same cores answer there through the plugin's hooks
   const args = p.spec.args ?? [];
   return CLAUDE_CMD.test(args[args.length - 1] ?? '');
 }

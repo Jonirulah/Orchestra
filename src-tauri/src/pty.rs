@@ -186,6 +186,11 @@ pub fn spawn(
             cmd.env_remove(&k);
         }
     }
+    // agents-x (agy-x): nor the hook variables of an Antigravity pane of another Orchestra: a pane gets its own
+    // from the UI when its account has the plugin, and no pane gets them by inheritance.
+    for k in crate::hooks_agy::PANE_VARS {
+        cmd.env_remove(k);
+    }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "Orchestra");

@@ -45,6 +45,8 @@ pub const MARKER_ENV: &str = "ORCHESTRA_AGENT_HOOKS";
 /// Which Orchestra answers the hooks of this pane: its exe and its data folder (read by the plugin's `hook.cmd`).
 pub const EXE_ENV: &str = "ORCHESTRA_AGENT_HOOK_EXE";
 pub const DIR_ENV: &str = "ORCHESTRA_AGENT_HOOK_DIR";
+/// Everything [`pane_env`] sets. Never inherited by a pane (pty.rs removes them before applying the pane's own).
+pub const PANE_VARS: [&str; 3] = [MARKER_ENV, EXE_ENV, DIR_ENV];
 /// Second Opinion sets it on the advisors it launches: an `agy` advisor is not the pane's agent.
 const ADVISOR_ENV: &str = "SECOND_OPINION_DEPTH";
 

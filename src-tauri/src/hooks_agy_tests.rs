@@ -308,6 +308,9 @@ fn a_block_rule_denies_with_the_owners_message() {
         assert_eq!(r.call("PreToolUse", &pre_tool("c4", name, args)), None, "{name}");
     }
     assert_eq!(r.log(), ["PreToolUse:deny", "PreToolUse:deny", "PreToolUse:deny"]);
+    // The user's switch (Settings → Rules) turns the rules off here as it does for Claude Code.
+    std::fs::write(r.data.join("guard").join("config.json"), json!({ "rules": false }).to_string()).unwrap();
+    assert_eq!(r.call("PreToolUse", &pre_tool("c5", "write_to_file", write_args("C:\\work\\repo\\forbidden\\x.txt", "nope"))), None);
 }
 
 #[test]
@@ -662,4 +665,60 @@ fn the_pane_variables_name_this_orchestra() {
     assert_eq!(env[EXE_ENV], "C:\\Program Files\\Orchestra\\orchestra.exe");
     assert_eq!(env[DIR_ENV], "C:\\data dir", "no trailing backslash: it would escape the closing quote in hook.cmd");
     assert_eq!(env.len(), 3);
+    let mut names: Vec<&str> = env.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    let mut vars = PANE_VARS.to_vec();
+    vars.sort_unstable();
+    assert_eq!(names, vars, "what a pane never inherits is exactly what a hooked pane is given");
+}
+
+/// A pane never inherits the hook variables from the Orchestra that opens it (one started inside an Antigravity pane
+/// of another Orchestra, say): it has them only when its own launch environment brings them.
+#[cfg(windows)]
+#[test]
+fn a_pane_gets_the_hook_variables_only_from_its_own_environment() {
+    use std::sync::{mpsc, Arc};
+    struct Collect(Mutex<Vec<u8>>);
+    impl crate::pty::Sink for Collect {
+        fn data(&self, b: Vec<u8>) {
+            self.0.lock().unwrap().extend(b);
+        }
+    }
+    let run = |env: HashMap<String, String>| -> String {
+        let (tx, rx) = mpsc::channel();
+        let args = vec!["/c".to_string(), format!("echo M[%{MARKER_ENV}%] E[%{EXE_ENV}%] D[%{DIR_ENV}%]")];
+        let spec = crate::pty::SpawnSpec { id: "t".into(), program: "cmd.exe".into(), args, cwd: None, env, cols: 200, rows: 24 };
+        let s = crate::pty::spawn(
+            spec,
+            Box::new(move |_id, code| {
+                let _ = tx.send(code);
+            }),
+        )
+        .unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        // ConPTY asks where the cursor is (ESC[6n) before it lets the output through.
+        for _ in 0..100 {
+            if String::from_utf8_lossy(&sink.0.lock().unwrap()).contains("[6n") {
+                s.write(b"\x1b[1;1R").unwrap();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        rx.recv_timeout(Duration::from_secs(15)).expect("did not exit");
+        let out = String::from_utf8_lossy(&sink.0.lock().unwrap()).to_string();
+        out
+    };
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for k in PANE_VARS {
+        std::env::set_var(k, "inherited-canary");
+    }
+    let plain = run(HashMap::new());
+    for k in PANE_VARS {
+        std::env::remove_var(k);
+    }
+    // cmd prints «%VAR%» as it is when the variable does not exist.
+    assert!(!plain.contains("inherited-canary"), "inherited: {plain:?}");
+    let own = run(pane_env(Path::new("C:\\o\\orchestra.exe"), Path::new("C:\\data")));
+    assert!(own.contains("M[agy]") && own.contains("E[C:\\o\\orchestra.exe]") && own.contains("D[C:\\data]"), "{own:?}");
 }

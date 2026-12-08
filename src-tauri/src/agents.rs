@@ -667,7 +667,12 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf], so_bas
             ..Default::default()
         });
     }
-    detect_plain(&tree, pane_id)
+    // agents-x (agy-x): the mode line of an Antigravity pane comes from what its hooks recorded (hooks_agy.rs).
+    let mut plain = detect_plain(&tree, pane_id);
+    if let (Some(info), Some(base)) = (plain.as_mut().filter(|i| i.agent == "antigravity"), so_base) {
+        info.si = crate::hooks_agy::pane_si(base, pane_id);
+    }
+    plain
 }
 
 /// Agents with no session to watch (Codex, opencode): we only detect that they run, by process name.
