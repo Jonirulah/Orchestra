@@ -5,6 +5,14 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+### Added
+- **Search past sessions.** A local full-text index (SQLite FTS5) of the Claude Code, Codex and Antigravity transcripts of every
+  detected account: user messages, agent replies, tool calls and truncated tool results, with date, account, project and
+  subagent. Keys, tokens and e-mails are removed before indexing; built in the background and updated incrementally (only
+  files that changed). Search it from the top of **Consumption** (a result opens the stretch of the session around it) or, for
+  agents, with the new MCP tools `search_history` and `read_history`; the calling session is left out of its own results.
+  The Codex parser is built from the documented format and is not yet verified against a live install.
+
 ## [0.5.2] - 2026-12-07
 
 Second Opinion: see who an agent is consulting and watch the consult live; the addon can be switched off.

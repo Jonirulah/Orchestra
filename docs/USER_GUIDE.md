@@ -266,6 +266,28 @@ Orchestra's data folder (**Open data folder**).
 
 ![Consumption view](screenshots/consumption-view.png)
 
+### Search past sessions
+
+At the top of **Consumption**, **Search past sessions** searches what you and your agents wrote in earlier sessions: Claude Code,
+Codex and Antigravity, every account Orchestra detects. Click a result to read the stretch of the session around it.
+
+- **What is indexed**: your messages, the agents' replies, tool calls (name and a short input) and tool results (first 1,500
+  characters), with date, account, project folder and whether it was a subagent. Injected text that repeats in every session
+  (system reminders, CLAUDE.md, environment blocks) and thinking are left out.
+- **Where**: a local SQLite index in `history/index.sqlite` in Orchestra's data folder (at most 2 GB; the oldest sessions are
+  dropped first). It is built in the background a few seconds after start and then updated every few minutes, reading only files
+  that changed. Keys, tokens and e-mail addresses are removed **before** indexing; nothing is sent anywhere.
+- **Query syntax**: plain words (all must appear; if nothing matches, any of them), `"an exact phrase"`, `word*` for prefixes and
+  `OR` between alternatives. Accents and case are ignored, so `programacion` finds *programación*.
+- **Agents** get the same search from Orchestra's MCP server: `search_history` (with filters by account, project, dates and who
+  wrote it) and `read_history` to read more of a session. It complements an agent's memory notes; it does not replace them. Good
+  questions for it: "how did we fix X last time?", "what exactly did the user say about Y?", "which command worked for Z?". The
+  session making the call is left out of its own results.
+- **Accounts**: results show the account name you gave in Orchestra (for example *Claude · Work*), never the folder. Claude
+  accounts that share `projects` are told apart by the account recorded in each session.
+- **Codex**: read from `sessions/` and `archived_sessions/` under each `CODEX_HOME`; this parser was built from Codex's documented
+  format and has not been checked against a live install yet.
+
 ## Pasting images and copying
 
 - **Paste an image**: with an image in the clipboard, `Ctrl+V` (or right click) in a pane pastes it. In a local pane Orchestra saves

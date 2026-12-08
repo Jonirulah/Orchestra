@@ -18,6 +18,7 @@
   import ConsumptionTopGroups from './ConsumptionTopGroups.svelte';
   import ConsumptionAdvice from './ConsumptionAdvice.svelte';
   import ConsumptionReport from './ConsumptionReport.svelte';
+  import HistorySearch from './HistorySearch.svelte';
 
   let period = $state<Period>(7);
   let unit = $state<Unit>('eq');
@@ -114,6 +115,7 @@ ${t('consumption.diag')}: ${t('consumption.indexed', { files: fmtNum(report.file
   </header>
 
   <div class="body">
+    <HistorySearch />
     {#if err}
       <div class="emptyst bad" role="alert">
         <b>{t('consumption.error', { err: tk(`consumption.error${errorKind(err)[0].toUpperCase()}${errorKind(err).slice(1)}`) })}</b>
