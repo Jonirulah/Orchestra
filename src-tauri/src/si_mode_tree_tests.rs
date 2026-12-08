@@ -128,6 +128,20 @@ impl Play {
         self.tx.say("Done.");
         self.event(stop_input(false))
     }
+    /// An advisor call the way an adapter that passes only the answer sends it (Codex: PostToolUse), with `during`
+    /// happening while the advisor works.
+    fn consult_answer_only(&mut self, pre: bool, during: impl FnOnce(&Repo)) -> &mut Play {
+        let id = self.id("c");
+        let input = json!({ "question": "is this right?" });
+        if pre {
+            self.event(json!({ "hook_event_name": "PreToolUse", "tool_name": ASK, "tool_input": input, "tool_use_id": id }));
+        }
+        during(&self.repo);
+        let text = answer("continue by=agent", ONE);
+        self.tx.consult(&id, ASK, input.clone(), &text);
+        self.event(json!({ "hook_event_name": "PostToolUse", "tool_name": ASK, "tool_input": input, "tool_use_id": id, "tool_response": text }));
+        self
+    }
 }
 
 impl Drop for Play {
@@ -302,4 +316,21 @@ fn tree9_through_a_junction_a_file_counts_once() {
     p.shell("cargo fmt", |r| r.write("src/lib.rs", "pub mod net;\npub mod a;\npub mod b;\n"));
     let out = p.stop();
     assert!(!blocked(&out), "one file, edited by a tool and by a shell, is one file: {out:?}");
+}
+
+#[test]
+fn tree10_an_answer_only_adapter_still_gets_a_snapshot_and_the_question_one_wins() {
+    // Only the answer reaches the hook (Codex): a snapshot is taken then, and a script change after it counts.
+    let mut p = Play::new("t10a", Level::Consult);
+    p.edit("src/net/proto.rs", "pub fn a() { 1 }\n").consult_answer_only(false, |_| {});
+    p.shell("python tools/fmt.py", |r| r.write("src/net/proto.rs", "pub fn a() {\n    1\n}\n"));
+    assert!(blocked(&p.stop()), "a change after the answer, with the snapshot taken at the answer");
+    // Both events: the snapshot of the question is kept, so a change made while the advisor worked counts.
+    let mut p = Play::new("t10b", Level::Consult);
+    p.edit("src/net/proto.rs", "pub fn a() { 1 }\n").consult_answer_only(true, |r| r.write("src/net/proto.rs", "pub fn a() { 1 } // while asked\n"));
+    assert!(blocked(&p.stop()), "the advisor did not see what changed while it worked");
+    // Nothing changed after the answer: it counts.
+    let mut p = Play::new("t10c", Level::Consult);
+    p.edit("src/net/proto.rs", "pub fn a() { 1 }\n").consult_answer_only(false, |_| {});
+    assert!(!blocked(&p.stop()));
 }

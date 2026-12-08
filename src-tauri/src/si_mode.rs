@@ -1648,6 +1648,9 @@ fn tree_for(si_dir: &Path, pane: &str, input: &Value, turn: &mut Turn, cfg: &Con
 
 /// The snapshot of the work tree when an advisor is asked (PreToolUse of a Second Opinion call): what the advisor
 /// could see. Kept under the call's tool_use id; one log line. Nothing is ever refused here.
+///
+/// An adapter that passes only the answer (PostToolUse; Codex) gets one taken then, when there is none for the call:
+/// later than the question, so a change made while the advisor worked counts as seen, but far better than none.
 fn consult_snapshot(input: &Value, dir: &Path) {
     let started = std::time::Instant::now();
     if input["agent_id"].as_str().is_some_and(|s| !s.is_empty()) {
@@ -1659,12 +1662,16 @@ fn consult_snapshot(input: &Value, dir: &Path) {
         return;
     }
     let id = input["tool_use_id"].as_str().unwrap_or("");
+    let event = input["hook_event_name"].as_str().unwrap_or("");
+    if event == "PostToolUse" && crate::si_tree::load_consult(dir, &pane, id).is_some() {
+        return;
+    }
     let code = match crate::si_tree::take(input["cwd"].as_str().unwrap_or(""), &crate::si_tree::Git::default()) {
         Ok(s) if crate::si_tree::store_consult(dir, &pane, id, &s) => "ok",
         Ok(_) => "store",
         Err(code) => code,
     };
-    let line = json!({ "t": now_secs(), "pane": pane, "level": level.as_str(), "event": "PreToolUse", "decision": "allow", "tree": code, "ms": started.elapsed().as_millis() as u64 });
+    let line = json!({ "t": now_secs(), "pane": pane, "level": level.as_str(), "event": event, "decision": "allow", "tree": code, "ms": started.elapsed().as_millis() as u64 });
     log_line(dir, &line.to_string());
 }
 
@@ -1707,6 +1714,9 @@ pub fn hook_decide(input: &Value, dir: &Path) -> Option<Value> {
 
 fn decide_and_record(input: &Value, dir: &Path) -> Option<Value> {
     let started = std::time::Instant::now();
+    if input["hook_event_name"].as_str() == Some("PostToolUse") && consult_of(input["tool_name"].as_str().unwrap_or(""), &input["tool_input"]).is_some() {
+        consult_snapshot(input, dir);
+    }
     if input["hook_event_name"].as_str() == Some("PreToolUse") {
         let tool = input["tool_name"].as_str().unwrap_or("");
         // The write barrier: before anything else (subagents and panes whose level is off included), from the call

@@ -204,6 +204,8 @@ pub fn changed(then: &Snapshot, now: &Snapshot, committed: &[String], stat_now: 
 }
 
 /// [`changed`] with git: `Err` when the two snapshots are of different trees, or the commits in between cannot be read.
+/// (The hook does the same with a cache of the commits per `HEAD`.)
+#[cfg(test)]
 pub fn changed_since(then: &Snapshot, now: &Snapshot, git: &Git) -> Result<Vec<String>, &'static str> {
     if !then.root.eq_ignore_ascii_case(&now.root) {
         return Err("root");

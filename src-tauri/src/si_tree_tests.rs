@@ -66,7 +66,7 @@ fn since(a: &Snapshot, b: &Snapshot) -> Vec<String> {
 
 #[test]
 fn status_v2_records_of_each_kind() {
-    let raw = b"# branch.oid 0123abcd\0# branch.head main\01 .M N... 100644 100644 100644 aa bb src/a b.rs\02 R. N... 100644 100644 100644 aa bb R100 new.rs\0old.rs\0u UU N... 100644 100644 100644 100644 aa bb cc both.rs\0? notes/x y.md\0";
+    let raw = b"# branch.oid 0123abcd\0# branch.head main\x001 .M N... 100644 100644 100644 aa bb src/a b.rs\x002 R. N... 100644 100644 100644 aa bb R100 new.rs\0old.rs\0u UU N... 100644 100644 100644 100644 aa bb cc both.rs\0? notes/x y.md\0";
     let (head, paths) = parse_status_v2(raw).unwrap();
     assert_eq!(head.as_deref(), Some("0123abcd"));
     assert_eq!(paths, vec!["src/a b.rs", "new.rs", "old.rs", "both.rs", "notes/x y.md"]);

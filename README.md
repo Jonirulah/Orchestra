@@ -144,8 +144,9 @@ click **SI** in the header of a Claude terminal and choose a level (or set a def
   `git commit` of what was reviewed is not a change. Files the turn changed this way count as risk signals like edits. It
   cannot tell who wrote a file: another agent, a build or you writing in the same work tree during the turn count too.
 - **What it cannot see.** Outside a git repository, ignored files, more than 5000 changed paths, or git missing or slower than
-  2 s: then only the transcript counts, and changes made by a script or an MCP tool are invisible. Codex and Antigravity
-  terminals do not send the advisor's call to the hook yet, so there the work tree only feeds the risk signals. It holds a turn
+  2 s: then only the transcript counts, and changes made by a script or an MCP tool are invisible. In Codex terminals the
+  hook gets only the advisor's answer, so the snapshot is taken then (a change made while the advisor worked counts as seen);
+  Antigravity terminals do not pass the advisor's call yet, so there the work tree only feeds the risk signals. It holds a turn
   once; the second time it lets it go and marks it unvalidated.
 - **Its own files.** In a Claude Code terminal with the mode's hooks (not yet in Codex or Antigravity terminals), writes into
   Orchestra's `si`, `bin` and `guard` folders are refused,
