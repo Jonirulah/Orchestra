@@ -116,21 +116,30 @@ click **SI** in the header of a Claude terminal and choose a level (or set a def
   account settings are never edited). If a turn that fired ends without a consult, the agent is sent back **once** with the
   reason; launching agents is refused **once** until the plan has been consulted. It never loops: the second time it lets the
   agent finish, and if anything fails the hook allows.
+- **What counts.** A consult that could be met as a formality would be worth nothing, so: a consult counts only if an advisor
+  **answered** (an error, or a panel where nobody answered, does not), and only if it came **after the last code change** of the
+  turn: an edit, a shell command that writes a file, or a subagent that comes back having changed code. Change code after the
+  consult and another one is due. A *debate* needs answers from **two model families**; when Second Opinion has a single family
+  the level can still be met and the indicator says *one family*. For *max*, cold means `blind` and nothing else.
 - **What you see.** A second line under the terminal's status: `SI · debate · risk: large diff · 1 this turn · 4 in session ·
-  consulted`, also in the agent tree, with a warning when the Google quota for the advisors is low. It floats over the terminal,
-  so nothing is resized. Your own statusline gets the level in `ORCHESTRA_SI_LEVEL`.
+  consulted`, also in the agent tree, with a warning when the Google quota for the advisors is low. When the hook let a turn go
+  on without the consult its level asks for (it never asks twice), the line says **unvalidated** until the next consult answers,
+  and the hook log records it. It floats over the terminal, so nothing is resized. Your own statusline gets the level in
+  `ORCHESTRA_SI_LEVEL`.
 
 | Level | What the agent must do when it fires | What it costs per fired turn |
 |---|---|---|
-| **consult** | Ask one advisor. It chooses whether to continue the session's thread or ask cold | 1 advisor answer: about 10-30 s; input = the session so far (the 10k-100k tokens of the table above) |
-| **debate** | A panel plus one cross round | 2 answers per panel model (with two models: 4), about 1-2 min; the cross round re-sends the thread |
-| **max** | A panel with a cross round, at least one advisor asked **cold** (only the diff and your request, none of the agent's story), and every objection answered with evidence in a follow-up | A debate plus a cold consult and a follow-up turn: 6 or more advisor answers, 2-4 min or longer when advisors read the project |
+| **consult** | Ask one advisor. It chooses whether to continue the session's thread or ask blind | 1 advisor answer: about 10-30 s; input = the session so far (the 10k-100k tokens of the table above) |
+| **debate** | A panel answered by two model families, plus one cross round | 2 answers per panel model (with two models: 4), about 1-2 min; the cross round re-sends the thread |
+| **max** | A panel with a cross round, at least one advisor asked **blind** (only the diff and your request, none of the agent's story), and every objection answered with evidence in a follow-up | A debate plus a blind consult and a follow-up turn: 6 or more advisor answers, 2-4 min or longer when advisors read the project |
 
-It is **off** by default and works only in Claude Code terminals: Codex is not covered, and Antigravity's hooks have no verified
-way to hold back the end of a turn, so those terminals show the mode as unavailable instead of pretending. The mode cannot make a
-weak consult good; it guarantees that one happens when the turn calls for it, and that you can see it did. At **max**, the
-cold advisor may be one Second Opinion chose by itself (at effort `max` one panel member goes blind): the hook reads the
-`[context_used=…]` tag that every answer carries.
+It is **off** by default. Which agents it works with comes from what each agent's hooks can do, and Settings lists them: a
+terminal whose agent cannot hold back the end of a turn shows the mode as unavailable instead of pretending, and hooks that were
+built from an agent's documentation and not yet seen working are labelled *experimental (not verified live)*. The mode cannot make a
+weak consult good; it guarantees that one happens when the turn calls for it, and that you can see it did, or that it did not. At
+**max**, the blind advisor may be one Second Opinion chose by itself (at effort `max` one panel member goes blind): the hook reads
+the `[context_used=…]` tag that every answer carries, and next to it the counters of who answered (`families=`, `answered=`). An
+answer from an older Second Opinion without those counters cannot show two families, so it does not meet *debate* or *max*.
 
 ### Also new in this release
 
