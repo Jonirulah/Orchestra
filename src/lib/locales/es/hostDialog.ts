@@ -63,6 +63,7 @@ export default {
   'host.dialog.rsl.remove': 'Quitar',
   'host.dialog.rsl.cancel': 'Cancelar',
   'host.dialog.rsl.done': 'Hecho. Las sesiones de Claude que se abran en este host a partir de ahora la usan.',
+  'host.dialog.rsl.removed': 'Quitada. Las sesiones de Claude que se abran en este host a partir de ahora ya no la usan.',
   'host.dialog.rsl.changed': 'settings.json ha cambiado en el servidor desde que se leyó. No se ha escrito nada; vuelve a mirarlo.',
   'host.dialog.rsl.error': 'No se pudo leer o escribir en el servidor: {error}',
   'host.dialog.rsl.errHostKey': 'La huella del host aún no es de confianza: conecta antes con un panel normal.',

@@ -63,6 +63,7 @@ export default {
   'host.dialog.rsl.remove': 'Remove',
   'host.dialog.rsl.cancel': 'Cancel',
   'host.dialog.rsl.done': 'Done. Claude sessions started on this host from now on use it.',
+  'host.dialog.rsl.removed': 'Removed. Claude sessions started on this host from now on no longer use it.',
   'host.dialog.rsl.changed': 'settings.json changed on the server since it was read. Nothing was written; check again.',
   'host.dialog.rsl.error': 'Could not read or write it on the server: {error}',
   'host.dialog.rsl.errHostKey': 'The host key is not trusted yet: connect with a normal pane first.',

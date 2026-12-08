@@ -34,10 +34,11 @@
   }
 
   async function apply(next: string, expected: string | null): Promise<void> {
+    const removing = view?.kind === 'installed';
     busy = true; error = '';
     try {
       const r = await be.remoteClaudeSettingsWrite(uploadDest(host), expected, next);
-      if (r === 'ok') { note = t('host.dialog.rsl.done'); view = null; }
+      if (r === 'ok') { note = removing ? t('host.dialog.rsl.removed') : t('host.dialog.rsl.done'); view = null; }
       else if (r === 'changed') { error = t('host.dialog.rsl.changed'); view = null; }
       else { view = { kind: 'refuse', why: 'link' }; }
     } catch (e) { error = errText(e); }
