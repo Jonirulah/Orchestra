@@ -258,3 +258,38 @@ fn every_transcript_parser_of_the_history_search_belongs_to_a_kind() {
     let with_parser = all().iter().filter(|k| k.transcripts.as_ref().is_some_and(|t| t.parser.is_some())).count();
     assert_eq!(with_parser, 3);
 }
+
+/// The agy adapter (providers.rs) has its own constants: they must say what the Antigravity descriptor says.
+#[test]
+fn the_agy_adapter_runs_what_the_antigravity_descriptor_says() {
+    use crate::providers::{agy_env, AGY_FILE_TOKEN_ENV, AGY_TIMEOUT, AGY_USAGE_ARGS};
+    let k = get("antigravity").unwrap();
+    assert_eq!(k.launch.adapter, "agy");
+    let status = k.session_status.as_ref().expect("antigravity has a status command");
+    assert_eq!(status.args, AGY_USAGE_ARGS);
+    assert_eq!(std::time::Duration::from_secs(status.timeout_secs), AGY_TIMEOUT);
+    assert_eq!(status.parser, "agy-usage");
+
+    // Own folder: the adapter's environment is the descriptor's `env` + `processEnv` (the order is the adapter's).
+    let home = Path::new("C:\\Users\\u");
+    let dir = home.join(".antigravity-work");
+    let mut adapter = agy_env(Some(&dir), home);
+    let mut described: Vec<(String, String)> = env_of(&k.account.env, &dir).into_iter().chain(env_of(&k.account.process_env, &dir)).collect();
+    adapter.sort();
+    described.sort();
+    assert_eq!(adapter, described);
+    assert!(k.account.process_env.iter().any(|r| r.var == AGY_FILE_TOKEN_ENV && r.value == "1"));
+    // The usual folder: no variable at all.
+    assert!(agy_env(None, home).is_empty());
+}
+
+/// The history search receives ONE home variable from its caller (`CODEX_HOME`): a descriptor naming another one would
+/// be silently ignored, so it is an error here.
+#[test]
+fn the_history_search_knows_every_home_variable_the_descriptors_name() {
+    use crate::history_search::sources::ENV_HOME_PASSED;
+    let named: Vec<(&str, &str)> = all().iter()
+        .filter_map(|k| Some((k.id.as_str(), k.transcripts.as_ref()?.env_home.as_deref()?)))
+        .collect();
+    assert_eq!(named, vec![("codex", ENV_HOME_PASSED)]);
+}

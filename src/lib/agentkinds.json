@@ -138,7 +138,7 @@
         "isolatedArgs": [],
         "loginArgs": null,
         "resumeArgs": ["--conversation", "{id}"],
-        "sessions": "agy-log"
+        "sessions": "none"
       },
       "account": {
         "manager": "provider",
@@ -160,7 +160,7 @@
         "location": ".gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript_full.jsonl",
         "envHome": null
       },
-      "mcp": { "reader": "agy", "writable": false, "shared": false, "loginArgs": null },
+      "mcp": { "reader": null, "writable": false, "shared": false, "loginArgs": null },
       "paneKind": "shell",
       "usage": "agy",
       "statusline": false,

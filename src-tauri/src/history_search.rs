@@ -265,10 +265,13 @@ impl Index {
             }
             let base = home.unwrap_or(Path::new(""));
             let labels = self.labels.read();
+            // kinds: the usual folders (`.claude`, `.codex`, `.gemini`) come from the agent descriptors.
+            let usual = sources::usual_folder_names();
             for a in accounts {
                 let folder = a.dir.strip_prefix(base).ok().and_then(|r| r.components().next()).or_else(|| a.dir.components().next_back());
                 let Some(name) = folder.map(|c| c.as_os_str().to_string_lossy().into_owned()) else { continue };
-                if name.len() < 3 || !name.starts_with('.') || [".claude", ".gemini", ".codex", ".claude.json"].contains(&name.to_lowercase().as_str()) {
+                let lower = name.to_lowercase();
+                if name.len() < 3 || !name.starts_with('.') || lower == ".claude.json" || usual.contains(&lower) {
                     continue;
                 }
                 let label = labels.get(&a.key()).cloned().unwrap_or_else(|| "account".into());
@@ -306,11 +309,8 @@ impl Index {
     }
 
     fn label(&self, account: &str, provider: &str) -> String {
-        self.labels.read().get(account).cloned().unwrap_or_else(|| match provider {
-            "codex" => "Codex".into(),
-            "antigravity" => "Antigravity".into(),
-            _ => "Claude".into(),
-        })
+        // kinds: the product name of the descriptor (an unknown provider reads as Claude, as it always did).
+        self.labels.read().get(account).cloned().unwrap_or_else(|| crate::agent_kinds::get(provider).map_or_else(|| "Claude".into(), |k| k.name.clone()))
     }
 
     /// Some(message) when the drive of the index has less than `min_free` free.
@@ -779,12 +779,8 @@ impl Index {
             let f = f.trim().to_lowercase();
             self.labels.read().iter().filter(|(_, l)| l.to_lowercase().contains(&f)).map(|(k, _)| k.clone()).collect()
         });
-        let provider: Option<&str> = q.account.as_deref().map(|a| a.trim().to_lowercase()).and_then(|a| match a.as_str() {
-            "claude" => Some("claude"),
-            "codex" => Some("codex"),
-            "antigravity" | "agy" => Some("antigravity"),
-            _ => None,
-        });
+        // kinds: a product id or alias (`agy`) of an agent whose conversations are indexed.
+        let provider: Option<&str> = q.account.as_deref().and_then(crate::agent_kinds::find).filter(|k| indexed_kind(k)).map(|k| k.id.as_str());
         let mut hits: Vec<Hit> = Vec::new();
         let mut seen: HashSet<i64> = HashSet::new();
         for any in [false, true] {
@@ -1081,10 +1077,15 @@ pub fn query_from_args(args: &Value, now: i64) -> Result<Query, String> {
     })
 }
 
+/// kinds: is this an agent whose conversations the index reads (its descriptor names a transcript parser)?
+fn indexed_kind(k: &crate::agent_kinds::AgentKind) -> bool {
+    k.transcripts.as_ref().is_some_and(|t| t.parser.is_some())
+}
+
 /// A session key as returned by search: `provider:id[/agent-x]`, short, safe characters only.
 pub fn valid_session_key(s: &str) -> bool {
     s.len() <= 160
-        && ["claude:", "codex:", "antigravity:"].iter().any(|p| s.starts_with(p))
+        && crate::agent_kinds::all().iter().filter(|k| indexed_kind(k)).any(|k| s.strip_prefix(k.id.as_str()).is_some_and(|r| r.starts_with(':')))
         && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '/' | '.'))
         && !s.contains("..")
 }
