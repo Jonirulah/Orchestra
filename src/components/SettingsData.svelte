@@ -8,6 +8,11 @@
     ALL_PICKS, MAX_BACKUP_BYTES, anyPicked, backupFileName, buildBackup, mergeBackup, parseBackup, replaceFromBackup, serializeBackup,
   } from '../lib/backup.ts';
   import type { BackupPicks, BackupSection, ParseBackupResult } from '../lib/backup.ts';
+  import {
+    MAX_ENC_BYTES, encBackupFileName, encErrorKey, generatePassphrase, isEncryptedBackup, passphraseProblem, planSecrets, secretCounts,
+    uniqueHostIds, withSecretFlags,
+  } from '../lib/encbackup.ts';
+  import type { PassProblem, SecretName } from '../lib/encbackup.ts';
   import Icon from './Icon.svelte';
 
   const IMPORT_EXAMPLE = '{ "fontSize": 14, "theme": "dracula" }'; // i18n-ignore: JSON example
@@ -72,6 +77,50 @@
     window.setTimeout(() => URL.revokeObjectURL(url), 2000);
     bMsg = { ok: true, text: t('settings.data.backup.saved', { file }) };
   }
+  // ---------- encrypted backup (the file is written by Rust; the passphrase is never kept) ----------
+  let ePass = $state('');
+  let eConfirm = $state('');
+  let eShow = $state(false);
+  let eBusy = $state(false);
+  let eMsg = $state<{ ok: boolean; text: string } | null>(null);
+  /** Host and user names: a passphrase made of them is the first thing an attacker would try. */
+  const avoidWords = $derived(app.hosts.flatMap((h) => [h.host, h.user ?? '', h.name]).filter((w) => w.length >= 4));
+  const eProblem = $derived(passphraseProblem(ePass, eConfirm, avoidWords));
+  function passMsg(p: PassProblem): string {
+    switch (p) {
+      case 'empty': return '';
+      case 'short': return t('settings.data.enc.passShort');
+      case 'variety': return t('settings.data.enc.passVariety');
+      case 'sequence': return t('settings.data.enc.passSequence');
+      case 'word': return t('settings.data.enc.passWord');
+      case 'mismatch': return t('settings.data.enc.passMismatch');
+    }
+  }
+  function genPass() {
+    const g = generatePassphrase();
+    ePass = g;
+    eConfirm = g;
+    eShow = true;
+  }
+  async function saveEncrypted() {
+    if (eProblem || eBusy) return;
+    eBusy = true;
+    eMsg = null;
+    try {
+      const r = await be.backupEncrypt(backupJson(), ePass, encBackupFileName());
+      if (r) {
+        eMsg = { ok: true, text: t('settings.data.enc.saved', { path: r.path, n: r.secrets.length }) };
+        ePass = '';
+        eConfirm = '';
+        eShow = false;
+      }
+    } catch (e) {
+      eMsg = { ok: false, text: t(encErrorKey(e)) };
+    } finally {
+      eBusy = false;
+    }
+  }
+
   async function copyBackup() {
     try {
       await be.copyText(backupJson());
@@ -81,9 +130,53 @@
     }
   }
 
+  // Encrypted file being imported: its text until decrypted, then the token and the secret NAMES (the values stay in Rust).
+  let encText = $state('');
+  let dPass = $state('');
+  let dBusy = $state(false);
+  let enc = $state<{ token: string; secrets: SecretName[]; json: string } | null>(null);
+  let secretsPick = $state(false);
+  const encCounts = $derived(enc ? secretCounts(enc.secrets) : null);
+
+  /** Drops decrypted secrets that were not applied (Rust wipes them). */
+  function dropEnc() {
+    if (!enc) return;
+    enc = null;
+    void be.backupDiscardSecrets().catch(() => {});
+  }
+
   function loadBackupText(text: string) {
     bArmed = false;
-    const r = parseBackup(text);
+    dropEnc();
+    if (isEncryptedBackup(text)) {
+      parsed = null;
+      encText = text;
+      dPass = '';
+      bMsg = null;
+      return;
+    }
+    encText = '';
+    showParsed(parseBackup(text));
+  }
+  async function decryptBackup() {
+    if (!encText || !dPass || dBusy) return;
+    dBusy = true;
+    try {
+      const d = await be.backupDecrypt(encText, dPass);
+      dPass = '';
+      const r = parseBackup(d.backup);
+      if (!r.ok) { void be.backupDiscardSecrets().catch(() => {}); showParsed(r); return; }
+      encText = '';
+      enc = { token: d.token, secrets: d.secrets, json: d.backup };
+      showParsed(r);
+      secretsPick = d.secrets.some((s) => s.applicable);
+    } catch (e) {
+      bMsg = { ok: false, text: t(encErrorKey(e)) };
+    } finally {
+      dBusy = false;
+    }
+  }
+  function showParsed(r: ParseBackupResult) {
     if (!r.ok) { parsed = null; bMsg = { ok: false, text: r.error }; return; }
     parsed = r;
     mode = 'merge';
@@ -98,13 +191,15 @@
     const f = input.files?.[0];
     input.value = '';
     if (!f) return;
-    if (f.size > MAX_BACKUP_BYTES) { parsed = null; bMsg = { ok: false, text: t('settings.data.backup.errTooBig', { mb: Math.round(MAX_BACKUP_BYTES / 1048576) }) }; return; }
+    // An encrypted file may be a little bigger (base64); parseBackup still holds the plain one to MAX_BACKUP_BYTES.
+    const cap = Math.max(MAX_BACKUP_BYTES, MAX_ENC_BYTES);
+    if (f.size > cap) { parsed = null; bMsg = { ok: false, text: t('settings.data.backup.errTooBig', { mb: Math.round(cap / 1048576) }) }; return; }
     try { loadBackupText(await f.text()); } catch (err) { parsed = null; bMsg = { ok: false, text: t('settings.data.backup.errRead', { error: String(err) }) }; }
   }
-  function discardBackup() { parsed = null; bText = ''; bArmed = false; }
+  function discardBackup() { parsed = null; bText = ''; bArmed = false; encText = ''; dPass = ''; dropEnc(); }
   function setMode(m: 'merge' | 'replace') { mode = m; bArmed = false; }
 
-  function applyBackup() {
+  async function applyBackup() {
     if (!parsed) return;
     if (mode === 'replace' && !bArmed) {
       bArmed = true;
@@ -116,14 +211,40 @@
     const cur = app.backupState();
     const sections = $state.snapshot(parsed.sections);
     const chosen = $state.snapshot(picks);
-    const { state, report } = (mode === 'merge' ? mergeBackup : replaceFromBackup)(cur, sections, chosen);
+    const { state, report, hostMap } = (mode === 'merge' ? mergeBackup : replaceFromBackup)(cur, sections, chosen);
     // Replacing workspaces: their terminals close and the ones from the file are launched on mount (without reloading the window).
     const closing = mode === 'replace' && chosen.workspaces && sections.workspaces.length ? cur.workspaces.flatMap((w) => w.panes.map((p) => p.id)) : [];
-    app.applyBackupState(state, closing);
+    // Saved secrets: Rust writes the planned entries (and checks the plan again); the flags are set only for what was written.
+    let next = state;
+    let secretsLine = '';
+    let secretsOk = true;
+    if (enc) {
+      const e = enc;
+      enc = null;
+      const items = planSecrets({
+        mode, picks: chosen, secrets: secretsPick, before: cur, after: state, hostMap, fileHosts: sections.hosts,
+        uniqueIds: uniqueHostIds(e.json), names: e.secrets,
+      });
+      if (items.length) {
+        try {
+          const r = await be.backupApplySecrets(e.token, items);
+          next = withSecretFlags(state, r.written);
+          secretsLine = t('settings.data.enc.doneSecrets', { written: r.written.length, kept: r.kept.length, skipped: r.mismatched.length });
+          if (r.failed.length) { secretsOk = false; secretsLine = `${secretsLine} ${t('settings.data.enc.secretsFailed', { n: r.failed.length })}`; }
+        } catch (err) {
+          secretsOk = false;
+          secretsLine = t(encErrorKey(err));
+        }
+      } else {
+        void be.backupDiscardSecrets().catch(() => {});
+      }
+    }
+    app.applyBackupState(next, closing);
     const skipped = report.hostsSkipped + report.accountsSkipped + report.themesSkipped + report.workspacesSkipped + report.savedSkipped;
     const vars = { hosts: report.hostsAdded, accounts: report.accountsAdded, themes: report.themesAdded, workspaces: report.workspacesAdded, panes: report.panesAdded, saved: report.savedAdded, skipped };
     const head = t(mode === 'merge' ? 'settings.data.backup.doneMerge' : 'settings.data.backup.doneReplace', vars);
-    bMsg = { ok: true, text: report.settings ? `${head} ${t('settings.data.backup.doneSettings')}` : head };
+    const done = report.settings ? `${head} ${t('settings.data.backup.doneSettings')}` : head;
+    bMsg = { ok: secretsOk, text: secretsLine ? `${done} ${secretsLine}` : done };
     discardBackup();
   }
   const sectionRows = $derived(parsed ? ([
@@ -133,7 +254,7 @@
     { id: 'themes', label: t('settings.data.backup.secThemes', { n: parsed.summary.themes }), n: parsed.summary.themes },
     { id: 'workspaces', label: t('settings.data.backup.secWorkspaces', { n: parsed.summary.workspaces, panes: parsed.summary.panes, saved: parsed.summary.saved }), n: parsed.summary.workspaces + parsed.summary.saved },
   ] as { id: BackupSection; label: string; n: number }[]) : []);
-  const canApply = $derived(!!parsed && anyPicked(parsed.sections, picks));
+  const canApply = $derived(!!parsed && (anyPicked(parsed.sections, picks) || (!!encCounts?.total && secretsPick)));
 
   function resetAll() {
     if (!armed) {
@@ -170,15 +291,44 @@
 </div>
 
 <div class="s-row stack">
+  <div class="lbl"><b>{t('settings.data.enc.exportLabel')}</b><small>{t('settings.data.enc.exportHint')}</small></div>
+  <div class="enc-pass">
+    <input type={eShow ? 'text' : 'password'} bind:value={ePass} placeholder={t('settings.data.enc.passPlaceholder')} aria-label={t('settings.data.enc.passPlaceholder')} autocomplete="new-password" spellcheck="false" />
+    <input type={eShow ? 'text' : 'password'} bind:value={eConfirm} placeholder={t('settings.data.enc.confirmPlaceholder')} aria-label={t('settings.data.enc.confirmPlaceholder')} autocomplete="new-password" spellcheck="false" />
+  </div>
+  <div class="s-actions">
+    <button class="btn" onclick={genPass}>{t('settings.data.enc.generate')}</button>
+    <button class="btn" onclick={() => (eShow = !eShow)}>{eShow ? t('settings.data.enc.hide') : t('settings.data.enc.show')}</button>
+    <button class="btn primary" disabled={!!eProblem || eBusy} onclick={saveEncrypted}>{eBusy ? t('settings.data.enc.saving') : t('settings.data.enc.save')}</button>
+  </div>
+  {#if eProblem && eProblem !== 'empty'}<small class="bk-note warn">{passMsg(eProblem)}</small>{/if}
+  <small class="bk-note">{t('settings.data.enc.exportNote')}</small>
+  {#if eMsg}<p class="s-msg" class:err={!eMsg.ok} role="status">{eMsg.text}</p>{/if}
+</div>
+
+<div class="s-row stack">
   <div class="lbl"><b>{t('settings.data.backup.importLabel')}</b><small>{t('settings.data.backup.importHint')}</small></div>
   <div class="s-actions">
     <button class="btn" onclick={() => fileInput?.click()}>{t('settings.data.backup.chooseFile')}</button>
-    <input bind:this={fileInput} type="file" accept=".json,application/json" hidden onchange={onBackupFile} />
+    <input bind:this={fileInput} type="file" accept=".json,.orchbak,application/json" hidden onchange={onBackupFile} />
   </div>
   <textarea rows="3" placeholder={t('settings.data.backup.pastePlaceholder')} bind:value={bText} spellcheck="false"></textarea>
   <div class="s-actions">
     <button class="btn" disabled={!bText.trim()} onclick={() => loadBackupText(bText)}>{t('settings.data.backup.read')}</button>
   </div>
+
+  {#if encText}
+    <div class="bk-box">
+      <b>{t('settings.data.enc.decryptLabel')}</b>
+      <small class="bk-note">{t('settings.data.enc.decryptHint')}</small>
+      <input type="password" bind:value={dPass} placeholder={t('settings.data.enc.decryptPlaceholder')} aria-label={t('settings.data.enc.decryptPlaceholder')} autocomplete="off" spellcheck="false"
+        onkeydown={(e) => { if (e.key === 'Enter') void decryptBackup(); }} />
+      <div class="s-actions">
+        <button class="btn primary" disabled={!dPass || dBusy} onclick={decryptBackup}>{dBusy ? t('settings.data.enc.decrypting') : t('settings.data.enc.decrypt')}</button>
+        <button class="btn" onclick={discardBackup}>{t('settings.data.backup.discard')}</button>
+      </div>
+    </div>
+  {/if}
 
   {#if parsed}
     <div class="bk-box">
@@ -187,7 +337,15 @@
         {#each sectionRows as r (r.id)}
           <label class="chk"><input type="checkbox" bind:checked={picks[r.id]} disabled={r.n === 0} /> {r.label}</label>
         {/each}
+        {#if enc && encCounts}
+          <label class="chk"><input type="checkbox" bind:checked={secretsPick} disabled={encCounts.total === 0} /> {t('settings.data.enc.secSecrets', { n: encCounts.total, pw: encCounts.hostPasswords, pp: encCounts.hostPassphrases, keys: encCounts.keyPassphrases, addons: encCounts.addons })}</label>
+        {/if}
       </div>
+      {#if enc && secretsPick && encCounts}
+        {#if encCounts.hostPasswords + encCounts.hostPassphrases > 0 && !picks.hosts}<p class="bk-note">{t('settings.data.enc.needHosts')}</p>{/if}
+        {#if encCounts.keysElsewhere > 0}<p class="bk-note">{t('settings.data.enc.keysElsewhere', { n: encCounts.keysElsewhere })}</p>{/if}
+        {#if mode === 'replace'}<p class="s-msg err" role="alert">{t('settings.data.enc.warnReplace')}</p>{/if}
+      {/if}
 
       <b>{t('settings.data.backup.modeLabel')}</b>
       <div class="s-radios" role="radiogroup" aria-label={t('settings.data.backup.modeLabel')}>
@@ -256,4 +414,7 @@
   .bk-t { display: grid; gap: 2px; }
   .bk-t small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
   .bk-box .s-msg { margin: 0; }
+  .bk-note.warn { color: var(--warn, var(--text)); }
+  .enc-pass { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  @media (max-width: 560px) { .enc-pass { grid-template-columns: 1fr; } }
 </style>
