@@ -38,6 +38,8 @@ pub struct Metrics {
     pub net_out: f64,
     pub uptime: u64,
     pub hostname: String,
+    /// Main GPU (utilisation, VRAM and the processes using the most). `None` = no GPU data (the bar hides those items).
+    pub gpu: Option<crate::machine::BarGpu>,
 }
 
 /// Bytes per second between two readings of a cumulative counter.
@@ -122,6 +124,7 @@ impl Sampler {
             swap_total: self.sys.total_swap(),
             uptime: System::uptime(),
             hostname: self.hostname.clone(),
+            gpu: crate::machine::bar_gpu(),
             ..Default::default()
         };
         if let Some((t0, prev)) = self.last {
@@ -161,6 +164,9 @@ pub fn point_of(m: &Metrics, t: u64) -> Point {
         net_out: m.net_out,
         disk_read: Some(m.disk_read),
         disk_write: Some(m.disk_write),
+        gpu: m.gpu.as_ref().map(|g| g.util),
+        vram_used: m.gpu.as_ref().map(|g| g.vram_used),
+        vram_total: m.gpu.as_ref().and_then(|g| g.vram_total),
     }
 }
 
@@ -264,6 +270,10 @@ mod tests {
         assert_eq!((p.t, p.cpu, p.ram_used, p.ram_total), (77, 12.5, 3, 8));
         assert_eq!((p.swap_used, p.swap_total), (None, None));
         assert_eq!(p.disk_read, Some(1.0));
+        assert_eq!((p.gpu, p.vram_used, p.vram_total), (None, None, None), "no GPU: left out of the chart");
+        let g = crate::machine::BarGpu { util: 40.0, vram_used: 3, vram_total: Some(12), ..Default::default() };
+        let pg = point_of(&Metrics { gpu: Some(g), ..m.clone() }, 79);
+        assert_eq!((pg.gpu, pg.vram_used, pg.vram_total), (Some(40.0), Some(3), Some(12)));
         let p2 = point_of(&Metrics { swap_used: 1, swap_total: 4, ..m }, 78);
         assert_eq!((p2.swap_used, p2.swap_total), (Some(1), Some(4)));
     }

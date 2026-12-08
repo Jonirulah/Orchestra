@@ -45,6 +45,6 @@ codegen-units = 4
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
-windows = { version = "0.62", features = ["Win32_System_Com", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi"] }
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Performance", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Foundation"] }
 # Window transparency: Acrylic and Mica (glass.rs). It was already in the tree through tauri.
 window-vibrancy = "0.8"

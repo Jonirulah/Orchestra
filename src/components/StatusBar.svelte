@@ -12,7 +12,7 @@
   import { isMenuKey, sep } from '../lib/ctxmenu.ts';
   import type { MenuItem } from '../lib/ctxmenu.ts';
   import { fade } from 'svelte/transition';
-  import { ITEM_IDS, LOCAL_METRIC_IDS, REMOTE_CAPABLE, SLOT_PX, SRV_PX, metricSource, countAgents, customizeList, fitItems, fmtBytes, fmtPct, fmtRate, fmtUptime, isContextItem, itemsFor, levelFor, pctOf, sshTarget, toggleFor, topUsage } from '../lib/statusbar.ts';
+  import { GPU_IDS, ITEM_IDS, LOCAL_METRIC_IDS, REMOTE_CAPABLE, SLOT_PX, SRV_PX, metricSource, countAgents, customizeList, fitItems, fmtBytes, fmtPct, fmtRate, fmtUptime, isContextItem, itemsFor, levelFor, pctOf, sshTarget, toggleFor, topUsage } from '../lib/statusbar.ts';
   import type { ItemId, Level, Metrics, RemoteSnap } from '../lib/statusbar.ts';
   import { gitState, refreshGit } from '../lib/gitstate.svelte.ts';
   import { chipText, cwdForPane, gitLevel } from '../lib/gitinfo.ts';
@@ -185,6 +185,8 @@
       const wait = source.state === 'connecting' || source.state === 'none';
       return { id, label: label(id), key: id as string, text: wait ? '…' : 'n/a', level: null, tip: pendingTip(), dim: true };
     }
+    // GPU and VRAM only where there is a GPU (local, or a server with nvidia-smi): otherwise no slot at all.
+    if ((GPU_IDS as readonly string[]).includes(id) && !(source.kind === 'remote' ? source.sample : m)?.gpu) return null;
     const r = buildMetric(id);
     if (source.kind === 'remote' && remoteCap) {
       const tip = id === 'cpu'
@@ -210,6 +212,21 @@
         return {
           ...base, text: x ? `${fmtBytes(x.ramUsed)} ${fmtPct(p)}` : dash, level: x ? levelFor(p) : null,
           tip: t('statusbar.tip.ram', { used: fmtBytes(x?.ramUsed ?? 0), total: fmtBytes(x?.ramTotal ?? 0), pct: fmtPct(p), swapUsed: fmtBytes(x?.swapUsed ?? 0), swapTotal: fmtBytes(x?.swapTotal ?? 0) }),
+        };
+      }
+      case 'gpu': {
+        const gp = x?.gpu;
+        const p = gp?.util ?? 0;
+        return { ...base, text: gp ? fmtPct(p) : dash, level: gp ? levelFor(p) : null, tip: t('statusbar.tip.gpu', { name: gp?.name ?? '', pct: fmtPct(p) }) };
+      }
+      case 'vram': {
+        const gp = x?.gpu;
+        const total = gp?.vramTotal ?? 0;
+        const p = pctOf(gp?.vramUsed ?? 0, total);
+        const top = gp?.top?.length ? `\n${t('statusbar.tip.vramTop')}\n${gp.top.map((q) => `  ${q.name}  ${fmtBytes(q.vram)}`).join('\n')}` : '';
+        return {
+          ...base, text: gp ? (total > 0 ? `${fmtBytes(gp.vramUsed)} ${fmtPct(p)}` : fmtBytes(gp.vramUsed)) : dash, level: gp && total > 0 ? levelFor(p) : null,
+          tip: t('statusbar.tip.vram', { name: gp?.name ?? '', used: fmtBytes(gp?.vramUsed ?? 0), total: total > 0 ? fmtBytes(total) : '?', pct: fmtPct(p) }) + top,
         };
       }
       case 'disk': {

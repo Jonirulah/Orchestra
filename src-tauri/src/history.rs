@@ -31,6 +31,10 @@ pub struct Point {
     pub net_out: f64,
     pub disk_read: Option<f64>,
     pub disk_write: Option<f64>,
+    /// Main GPU utilisation (%) and dedicated VRAM; `None` without GPU data.
+    pub gpu: Option<f64>,
+    pub vram_used: Option<u64>,
+    pub vram_total: Option<u64>,
 }
 
 /// Unix seconds now (0 if the clock is before 1970).

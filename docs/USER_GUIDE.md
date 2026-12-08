@@ -170,9 +170,22 @@ when it reconnected and how long it was down.
 ## Status bar
 
 Settings → General → **Status bar**: *Show status bar*, the list of **Items** (tick to show, arrows to reorder), *Update every* (1–10 s)
-and a live *Preview*. Items: Hostname, CPU, RAM, Disk R/W, Network down / up, Uptime, Agents, Claude usage, and the *context* items
+and a live *Preview*. Items: Hostname, CPU, RAM, GPU usage, VRAM, Disk R/W, Network down / up, Uptime, Agents, Claude usage, and the *context* items
 Focused pane, Target (user@host:port), Git branch, SSH latency, Agent account and Agent state. On narrow windows the items on the right
 are dropped first. Right-click the bar for **Hide status bar** and **Status bar settings…**.
+
+### GPU usage and VRAM
+
+**VRAM** (on by default) shows the dedicated memory in use on the main graphics card and its share of the total; **GPU usage** (off by
+default, tick it in the list or in the right-click menu) shows the load of the busiest engine, the figure Task Manager shows. The VRAM
+tooltip lists the programs using the most. Both read Windows' own GPU counters (no admin rights, nothing to install); on a computer
+without a graphics card they are not shown. The usage history (the chart button at the left of the bar) adds a GPU chart with the load
+and, dashed, the VRAM.
+
+![Status bar with VRAM and GPU usage (demo data)](screenshots/statusbar-gpu.png)
+
+For an SSH tab with server metrics on, the same two items show the server's first NVIDIA card when `nvidia-smi` is installed there; on a
+server without it they are left out instead of showing an empty field.
 
 ### Customize it for one tab
 
@@ -226,6 +239,26 @@ limit*, *Resume Claude conversations on restart* and *Auto-compact when away* (e
 prompt with unsent text; *Why it is not compacting now* shows the last decision for each running Claude agent.
 
 ![Settings → Agents, auto-compact](screenshots/settings-autocompact.png)
+
+## Machine load for agents
+
+Agents often start heavy jobs at the same time (a Godot render, a model in ComfyUI, two `cargo build`) and run out of RAM or VRAM.
+Orchestra's MCP server offers two read-only tools so they can look before starting one:
+
+- **`machine_status`** — CPU (total and per core), RAM, commit (RAM + page file), GPU load and VRAM per card, and the top processes by
+  CPU, RAM and VRAM, each with a rough kind (godot, cargo/rustc, node, python, comfyui, agy, claude, codex, other) and the Orchestra pane
+  it belongs to (title, workspace, agent and session). Readings are cached for 2 s, so calling it often costs nothing.
+- **`wait_for_resources`** — waits until thresholds hold (for example *RAM below 80 % and 6 GB of free VRAM for 10 s*) and answers
+  either way, at most 10 minutes per call, with the status at the end and the threshold that failed. Waiting agents are served
+  **oldest first**, and after one is let through the next waits 10 s so the first job can start using its memory. At most 8 agents
+  wait at once; the rest get *busy* and should try later.
+
+Privacy: process folders and pane details are only given for panes the agents may see (*Let agents see local terminals* in the MCP
+settings); the home folder is shown as `~`, and command lines are never returned. VRAM per process can add up to more than the card's
+total: memory shared between programs is counted in each.
+
+The pane header shows the same reading for its own processes (*CPU 12% · 3.1 GB · VRAM 2.0 GB*) when it is significant (5 % of the
+CPU, 1.5 GB of RAM or 256 MB of VRAM); in a narrow pane it is the first thing to give way.
 
 ## MCP view
 

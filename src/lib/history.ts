@@ -13,6 +13,10 @@ export interface HistPoint {
   netOut: number;
   diskRead: number | null;
   diskWrite: number | null;
+  /** Main GPU utilisation (%) and dedicated VRAM (bytes); absent/`null` without GPU data (the chart is left out). */
+  gpu?: number | null;
+  vramUsed?: number | null;
+  vramTotal?: number | null;
 }
 
 /** Where the panel's history comes from: this machine or the server of the focused SSH pane (monitor key). */
@@ -169,7 +173,7 @@ export function clock(t: number): string {
  * Sample data for the browser demo: `minutes` minutes every 5 s up to `now`, with a gap of ~2 min
  * (to see the broken line) and, if `swap` is false, no swap. Deterministic for the same rounded `now`.
  */
-export function demoHistory(now: number, minutes: number, opts: { seed?: number; swap?: boolean; ramGB?: number } = {}): HistPoint[] {
+export function demoHistory(now: number, minutes: number, opts: { seed?: number; swap?: boolean; ramGB?: number; vramGB?: number } = {}): HistPoint[] {
   const GB = 1024 ** 3;
   const seed = opts.seed ?? 1;
   const ramTotal = (opts.ramGB ?? 32) * GB;
@@ -193,6 +197,11 @@ export function demoHistory(now: number, minutes: number, opts: { seed?: number;
       netOut: Math.max(0, 6e4 + 4e4 * noise + 1.2e6 * burst),
       diskRead: Math.max(0, 2e5 + 1.5e5 * noise + 4e7 * Math.max(0, Math.sin(k / 5.3 + seed)) ** 12),
       diskWrite: Math.max(0, 8e5 + 5e5 * Math.sin(t / 13) + 1.2e7 * burst),
+      ...(opts.vramGB ? {
+        gpu: Math.min(100, Math.max(0, 8 + 6 * Math.sin(k / 5 + seed) + 80 * burst)),
+        vramUsed: (0.3 + 0.05 * Math.sin(k / 9) + 0.35 * burst) * opts.vramGB * GB,
+        vramTotal: opts.vramGB * GB,
+      } : {}),
     });
   }
   return out;

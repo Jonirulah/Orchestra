@@ -15,6 +15,7 @@ mod glass;
 mod history;
 mod hostkey;
 mod idle;
+mod machine;
 mod mcp;
 mod mcp_exec;
 mod mcp_manager;
@@ -180,6 +181,7 @@ fn main() {
             metrics::metrics_sample,
             metrics::metrics_reset,
             metrics::metrics_history,
+            machine::machine_panes,
             remote_metrics::rmetrics_start,
             remote_metrics::rmetrics_stop,
             remote_metrics::rmetrics_sample,
@@ -212,6 +214,7 @@ fn main() {
             if let Ok(dir) = store::base_dir(app.handle()) {
                 conpty_bundle::init(&dir);
             }
+            machine::init(app.handle());
             app.manage(mcp::McpManager::new(app.handle()));
             let rm = remote_metrics::Manager::new(std::sync::Arc::new(remote_metrics::SshLauncher), Default::default());
             remote_metrics::spawn_reaper(&rm);

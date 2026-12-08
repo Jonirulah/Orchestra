@@ -3,11 +3,13 @@
 
 /** Items that follow the focused pane of the active tab (they don't measure the machine). */
 export const CONTEXT_IDS = ['pane', 'target', 'branch', 'latency', 'account', 'agentState'] as const;
-export const ITEM_IDS = ['hostname', 'cpu', 'ram', 'disk', 'net', 'uptime', 'agents', 'usage', ...CONTEXT_IDS] as const;
+export const ITEM_IDS = ['hostname', 'cpu', 'ram', 'gpu', 'vram', 'disk', 'net', 'uptime', 'agents', 'usage', ...CONTEXT_IDS] as const;
 /** LOCAL machine metrics: with a focused SSH pane they aren't the server's (the help says so). */
-export const LOCAL_METRIC_IDS = ['cpu', 'ram', 'disk', 'net', 'uptime'] as const;
+export const LOCAL_METRIC_IDS = ['cpu', 'ram', 'gpu', 'vram', 'disk', 'net', 'uptime'] as const;
+/** Need GPU data: hidden (no empty slot) on a machine without a GPU or a server without `nvidia-smi`. */
+export const GPU_IDS = ['gpu', 'vram'] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
-export const DEFAULT_ITEMS: readonly ItemId[] = ['hostname', 'cpu', 'ram', 'net', 'uptime'];
+export const DEFAULT_ITEMS: readonly ItemId[] = ['hostname', 'cpu', 'ram', 'vram', 'net', 'uptime'];
 /** Seconds between samples. */
 export const INTERVAL_LIMITS = [1, 10] as const;
 export const DEFAULT_INTERVAL = 2;
@@ -25,6 +27,17 @@ export interface Metrics {
   netIn: number; netOut: number;
   uptime: number;
   hostname: string;
+  /** Main GPU; `null`/absent = no GPU data (GPU and VRAM items are hidden). */
+  gpu?: GpuInfo | null;
+}
+
+/** GPU of the bar (`machine.rs` BarGpu / remote `nvidia-smi`). Bytes; `util` 0–100. `top`: processes using the most VRAM (local only). */
+export interface GpuInfo {
+  name: string;
+  util: number;
+  vramUsed: number;
+  vramTotal?: number | null;
+  top: { name: string; vram: number }[];
 }
 
 export const isContextItem = (id: ItemId): boolean => (CONTEXT_IDS as readonly string[]).includes(id);
@@ -130,7 +143,7 @@ export function levelFor(pct: number): Level {
 
 /** Fixed width (px) of each slot: the bar doesn't jump when the numbers change. */
 export const SLOT_PX: Record<ItemId, number> = {
-  hostname: 132, cpu: 82, ram: 128, disk: 180, net: 180, uptime: 92, agents: 100, usage: 112,
+  hostname: 132, cpu: 82, ram: 128, gpu: 82, vram: 128, disk: 180, net: 180, uptime: 92, agents: 100, usage: 112,
   pane: 150, target: 220, branch: 230, latency: 84, account: 130, agentState: 150,
 };
 export const SEP_PX = 1 + 2 * 10;
@@ -277,6 +290,6 @@ export function metricSource(remoteOn: boolean, snap: RemoteSnap | null | undefi
 }
 
 /** Metric items that change source with a focused SSH pane. */
-export const REMOTE_CAPABLE: readonly ItemId[] = ['hostname', 'cpu', 'ram', 'disk', 'net', 'uptime'];
+export const REMOTE_CAPABLE: readonly ItemId[] = ['hostname', 'cpu', 'ram', 'gpu', 'vram', 'disk', 'net', 'uptime'];
 /** Width (px) of the "ssh" mark preceding the first server item. */
 export const SRV_PX = 30;

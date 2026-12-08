@@ -18,6 +18,7 @@ export default {
   'pane.restart': 'Reiniciar',
   'pane.closePane': 'Cerrar panel',
   'pane.dropHere': 'Suelta aquí',
+  'pane.resTitle': 'Lo que usan ahora los procesos de este panel: parte de toda la CPU · RAM · memoria dedicada de la GPU (solo se muestra cuando es significativo)',
   'pane.tokensTitle': 'Contexto en uso · entrada nueva ↑ · salida ↓ (toda la sesión)',
   'pane.connecting': 'Conectando con {host}…',
   'pane.connectingSlow': 'Sigue intentándolo… revisa la dirección, la VPN o el cortafuegos. Ctrl+C cancela.',

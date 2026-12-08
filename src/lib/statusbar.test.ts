@@ -123,7 +123,7 @@ test('countAgents', () => {
 
 test('settings: defaults for the status bar are valid and survive clamping', () => {
   assert.equal(DEFAULTS.statusBar, true);
-  assert.deepEqual(DEFAULTS.statusBarItems, ['hostname', 'cpu', 'ram', 'net', 'uptime']);
+  assert.deepEqual(DEFAULTS.statusBarItems, ['hostname', 'cpu', 'ram', 'vram', 'net', 'uptime']);
   assert.equal(DEFAULTS.statusBarInterval, 2);
   assert.deepEqual(clampSettings(DEFAULTS), DEFAULTS);
 });

@@ -706,6 +706,7 @@ pub async fn agent_scan(
             .collect();
         // The subagent viewer can only read from the panes that have an agent right now.
         crate::subtranscript::retain_tracked(&found.iter().map(|a| a.pane_id.clone()).collect::<Vec<_>>());
+        crate::machine::note_agents(&found);
         found
     })
     .await
