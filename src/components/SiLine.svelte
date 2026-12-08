@@ -27,7 +27,7 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
       <div class="l1" title={status}><Icon name="bolt" size={11} /><span>{status}</span></div>
     {/if}
     <button class="l2 {line.tone}" title={line.title} aria-label={line.text} onclick={(e) => ctxmenu.openBelow(e.currentTarget, app.siMenuFor(pane))}>
-      <b>{line.badge}</b>{#if line.reason}<i class="why">{line.reason}</i>{/if}<span>{line.counts}</span>{#if line.state}<i class="st">{line.state}</i>{/if}{#if line.quota}<i class="q">{line.quota}</i>{/if}
+      <b>{line.badge}</b>{#if line.reason}<i class="why">{line.reason}</i>{/if}<span>{line.counts}</span>{#if line.state}<i class="st">{line.state}</i>{/if}{#if line.note}<i class="note">{line.note}</i>{/if}{#if line.quota}<i class="q">{line.quota}</i>{/if}
     </button>
   </div>
 {/if}
@@ -47,5 +47,6 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
   .l2 .st { padding: 1px 6px; border-radius: 8px; background: color-mix(in srgb, var(--border) 70%, transparent); }
   .l2.warn .st { color: #1a1305; background: var(--warn, #f5b942); font-weight: 600; }
   .l2.ok .st { color: var(--ok, #8fcf7a); }
+  .l2 .note { font-style: italic; }
   .l2 .q { color: var(--warn, #f5b942); }
 </style>

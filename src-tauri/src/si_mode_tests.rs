@@ -137,10 +137,11 @@ fn sensitive_paths() {
 
 #[test]
 fn turn_collects_edits_launches_and_consults() {
-    let t = turn_of(&[
+    let mut lines = vec![
         prompt("p0", "earlier"),
         edit("e0", "old.rs", 500),
         tool("c0", SO_ASK, json!({ "question": "earlier consult" })),
+        result("c0", "Fine.", false),
         prompt("p1", "do the thing"),
         tool("r1", "Read", json!({ "file_path": "a.rs" })),
         edit("e1", "src/a.rs", 3),
@@ -151,13 +152,23 @@ fn turn_collects_edits_launches_and_consults() {
         tool("c1", SO_PANEL, json!({ "question": "q", "rounds": 1, "context": "blind" })),
         tool("c2", SO_ASK, json!({ "question": "q", "dry_run": true })),
         tool("x", "mcp__github__ask", json!({ "question": "q" })),
-    ]);
+    ];
+    let t = turn_of(&lines);
     assert_eq!(t.prompt_id.as_deref(), Some("p1"));
     assert_eq!(t.files, vec!["src/a.rs".to_string(), "src/b.rs".to_string()]);
     assert_eq!(t.lines, 3 + 2 + 4);
     assert_eq!(t.agents, 1); // Explore only reads
-    assert_eq!(t.consults, vec![ConsultCall { panel: true, follow_up: false, cross: false, rounds: 1, cold: true }]);
-    assert_eq!(t.session_consults, 2); // the earlier turn's one still counts for the session
+    // One consult in this turn (a dry run and another server's `ask` are not consults), still without an answer.
+    assert_eq!(t.consults.len(), 1);
+    let c = &t.consults[0];
+    assert_eq!((c.panel, c.follow_up, c.cross, c.rounds, c.cold, c.picked), (true, false, false, 1, true, false));
+    assert!(c.answer.is_none() && !c.answered());
+    // A1: only consults that ANSWERED are counted. The earlier turn's one still counts for the session; the one of
+    // this turn does not until its answer is there.
+    assert_eq!(t.session_consults, 1);
+    lines.push(result("c1", "Looks right.", false));
+    let t = turn_of(&lines);
+    assert_eq!((t.session_consults, t.consults[0].answered()), (2, true));
 }
 
 #[test]
@@ -247,22 +258,38 @@ fn risk_signals_in_order() {
     assert_eq!(risk(&turn_of(&reads), &cfg), None);
 }
 
+/// What each level asks of the consults of a turn. A consult is a call AND its answer (A1); a debate is answers from
+/// two model families, whatever the tool and the arguments were (A4); cold is blind (A2).
 #[test]
 fn requirement_per_level() {
-    let ask = ConsultCall::default();
-    let panel = ConsultCall { panel: true, rounds: 1, ..Default::default() };
-    let cross = ConsultCall { follow_up: true, cross: true, ..Default::default() };
-    let cold = ConsultCall { cold: true, ..Default::default() };
-    let answer = ConsultCall { follow_up: true, ..Default::default() };
-    assert!(satisfied(Level::Off, &[]));
-    assert!(!satisfied(Level::Consult, &[]));
-    assert!(satisfied(Level::Consult, std::slice::from_ref(&ask)));
-    assert!(!satisfied(Level::Debate, std::slice::from_ref(&ask)));
-    assert!(satisfied(Level::Debate, std::slice::from_ref(&panel)));
-    assert!(satisfied(Level::Debate, &[ask.clone(), cross.clone()]));
-    assert!(!satisfied(Level::Max, std::slice::from_ref(&panel)));
-    assert!(!satisfied(Level::Max, &[panel.clone(), cold.clone()])); // no answer back yet
-    assert!(satisfied(Level::Max, &[panel, cold, answer]));
+    const TWO: &str = "(context continue (default) [context_used=continue by=default] families=2 answered=2 failed=0 cross=1 truncated=0 · thread panel-1)\n\nFine.";
+    const ONE: &str = "(context continue (default) [context_used=continue by=default] families=1 answered=1 failed=0 cross=0 truncated=0 · thread ask-1)\n\nFine.";
+    const BLIND: &str = "(context blind (chosen by the agent) [context_used=blind by=agent] families=1 answered=1 failed=0 cross=0 truncated=0 · thread ask-2)\n\nFine.";
+    let cfg = Config::default();
+    let unmet = |level: Level, calls: &[(&str, Value, &str)]| {
+        let mut lines = vec![prompt("p1", "x"), edit("e1", "src/net/sock.rs", 2), result("e1", "ok", false)];
+        for (i, (name, input, answer)) in calls.iter().enumerate() {
+            lines.push(tool(&format!("c{i}"), name, input.clone()));
+            lines.push(result(&format!("c{i}"), answer, false));
+        }
+        standing(level, &turn_of(&lines), &cfg).unmet
+    };
+    let ask = (SO_ASK, json!({ "question": "q" }), ONE);
+    let panel = (SO_PANEL, json!({ "question": "q", "rounds": 1 }), TWO);
+    let cross = (SO_ASK, json!({ "follow_up": "panel-1", "cross": true, "question": "q" }), TWO);
+    let cold = (SO_ASK, json!({ "question": "q", "context": "blind" }), BLIND);
+    let answer = (SO_PANEL, json!({ "follow_up": "panel-1", "question": "my answers" }), TWO);
+    assert_eq!(unmet(Level::Off, &[]), None);
+    assert_eq!(unmet(Level::Consult, &[]), Some(Unmet::NoConsult));
+    assert_eq!(unmet(Level::Consult, std::slice::from_ref(&ask)), None);
+    // One advisor is not a debate, however often it is asked.
+    assert_eq!(unmet(Level::Debate, std::slice::from_ref(&ask)), Some(Unmet::Families));
+    assert_eq!(unmet(Level::Debate, &[ask.clone(), cold.clone()]), Some(Unmet::Families));
+    assert_eq!(unmet(Level::Debate, std::slice::from_ref(&panel)), None);
+    assert_eq!(unmet(Level::Debate, &[ask.clone(), cross]), None);
+    assert_eq!(unmet(Level::Max, std::slice::from_ref(&panel)), Some(Unmet::Cold));
+    assert_eq!(unmet(Level::Max, &[panel.clone(), cold.clone()]), Some(Unmet::FollowUp)); // no answer back yet
+    assert_eq!(unmet(Level::Max, &[panel, cold, answer]), None);
 }
 
 // ---------- decisions ----------
@@ -274,15 +301,20 @@ fn stop_blocks_once_when_a_risky_turn_has_no_consult() {
     let t = turn_of(&risky);
     let Decision::Block(reason) = decide(&stop(false), Level::Consult, &cfg, &t) else { panic!("expected a block") };
     assert!(reason.starts_with(MARKER) && reason.contains("sensitive path") && reason.contains("`ask`"), "{reason}");
-    // Level off, or already blocked in this turn (flag or transcript): allow.
+    // Level off: allow.
     assert_eq!(decide(&stop(false), Level::Off, &cfg, &t), Decision::Allow);
-    assert_eq!(decide(&stop(true), Level::Consult, &cfg, &t), Decision::Allow);
+    // Already blocked in this turn (flag or transcript): the hook says nothing more, and that it let go is kept (A8).
+    let yielded = Decision::Yield(Unvalidated { reason: "path".into(), detail: "src/net/sock.rs".into(), unmet: "none" });
+    assert_eq!(decide(&stop(true), Level::Consult, &cfg, &t), yielded);
+    assert_eq!(render(&yielded), None);
     let mut again = risky.to_vec();
     again.push(stop_feedback(&reason));
-    assert_eq!(decide(&stop(false), Level::Consult, &cfg, &turn_of(&again)), Decision::Allow);
-    // The consult happened: allow.
+    assert_eq!(decide(&stop(false), Level::Consult, &cfg, &turn_of(&again)), yielded);
+    // The consult happened: allow. A call without its answer is not a consult yet (A1).
     let mut done = risky.to_vec();
     done.push(tool("c1", SO_ASK, json!({ "question": "review" })));
+    assert!(matches!(decide(&stop(false), Level::Consult, &cfg, &turn_of(&done)), Decision::Block(_)));
+    done.push(result("c1", "Looks right.", false));
     assert_eq!(decide(&stop(false), Level::Consult, &cfg, &turn_of(&done)), Decision::Allow);
     // …but one advisor is not a debate.
     let Decision::Block(reason) = decide(&stop(false), Level::Debate, &cfg, &turn_of(&done)) else { panic!("expected a block") };
@@ -323,22 +355,24 @@ fn launching_work_needs_a_consulted_plan() {
     let mut sub = launch("obrero");
     sub["agent_id"] = json!("a1b2");
     assert_eq!(decide(&sub, Level::Max, &cfg, &none), Decision::Allow);
-    // A consult earlier in the turn: allow.
-    let asked = turn_of(&[prompt("p1", "x"), tool("c1", SO_ASK, json!({ "question": "plan" }))]);
+    // A consult answered earlier in the turn: allow.
+    let asked = turn_of(&[prompt("p1", "x"), tool("c1", SO_ASK, json!({ "question": "plan" })), result("c1", "Go ahead.", false)]);
     assert_eq!(decide(&launch("obrero"), Level::Consult, &cfg, &asked), Decision::Allow);
-    // Already denied once in this turn: allow (never loops).
+    // Already denied once in this turn: the launch goes through (never loops), and that it was let go is kept (A8).
+    let yielded = Decision::Yield(Unvalidated { reason: "agents".into(), detail: "Agent".into(), unmet: "none" });
+    assert_eq!(render(&yielded), None);
     let denied = turn_of(&[
         prompt("p1", "x"),
         tool("a1", "Agent", json!({ "subagent_type": "obrero" })),
         result("a1", &format!("PreToolUse:Agent hook error: {reason}"), true),
     ]);
     assert!(denied.launch_denied);
-    assert_eq!(decide(&launch("obrero"), Level::Consult, &cfg, &denied), Decision::Allow);
+    assert_eq!(decide(&launch("obrero"), Level::Consult, &cfg, &denied), yielded);
     // What Claude Code 2.1.339 really writes for a `permissionDecision: "deny"`: the bare reason as an error result
     // (shape captured in a real run with the guard hook). Without this the launch was denied again and again.
     let denied = turn_of(&[prompt("p1", "x"), tool("a1", "Agent", json!({ "subagent_type": "obrero" })), result("a1", &reason, true)]);
     assert!(denied.launch_denied);
-    assert_eq!(decide(&launch("obrero"), Level::Consult, &cfg, &denied), Decision::Allow);
+    assert_eq!(decide(&launch("obrero"), Level::Consult, &cfg, &denied), yielded);
     // A launch refused by something else (a guard rule of the user, a failure) is not our deny: ours still comes.
     let other = turn_of(&[
         prompt("p1", "x"),
@@ -471,15 +505,24 @@ fn indicator_states() {
     let blocked = turn_of(&[prompt("p1", "x"), edit("e1", "src/ui/a.ts", 300), stop_feedback(&format!("{MARKER} …"))]);
     assert_eq!(info_of(Level::Debate, &cfg, &blocked, 0).state, "blocked");
 
-    let ok = turn_of(&[prompt("p1", "x"), edit("e1", "src/ui/a.ts", 300), tool("c1", SO_PANEL, json!({ "rounds": 1 })), result("c1", "thread panel-1\nLooks right.", false)]);
+    let two = "(context continue (default) [context_used=continue by=default] families=2 answered=2 failed=0 cross=1 truncated=0 · thread panel-1)\n\nLooks right.";
+    let ok = turn_of(&[prompt("p1", "x"), edit("e1", "src/ui/a.ts", 300), tool("c1", SO_PANEL, json!({ "rounds": 1 })), result("c1", two, false)]);
     let i = info_of(Level::Debate, &cfg, &ok, 7);
-    assert_eq!((i.state.as_str(), i.turn, i.session, i.reason.as_deref()), ("ok", 1, 7, Some("diff")));
+    assert_eq!((i.state.as_str(), i.turn, i.session, i.reason.as_deref(), i.unmet.as_deref(), i.one_family), ("ok", 1, 7, Some("diff"), None, false));
+    // What is still missing is said while the consult is due (the tooltip explains it).
+    let i = info_of(Level::Max, &cfg, &ok, 0);
+    assert_eq!((i.state.as_str(), i.unmet.as_deref()), ("due", Some("cold")));
+    let i = info_of(Level::Debate, &cfg, &due, 0);
+    assert_eq!((i.turn, i.unmet.as_deref()), (0, Some("none")));
 
-    // The advisor asked for something: objections pending until a follow-up goes out.
+    // The advisor asked for something: objections pending until a follow-up is answered.
     let mut lines = vec![prompt("p1", "x"), tool("c1", SO_ASK, json!({})), result("c1", "No.\n\nWhat I need from the agent:\n- the test log", false)];
     assert_eq!(info_of(Level::Consult, &cfg, &turn_of(&lines), 0).state, "pending");
     lines.push(tool("c2", SO_ASK, json!({ "follow_up": "ask-1a2b3c", "question": "here is the log" })));
-    assert_eq!(info_of(Level::Consult, &cfg, &turn_of(&lines), 0).state, "ok");
+    assert_eq!(info_of(Level::Consult, &cfg, &turn_of(&lines), 0).state, "pending"); // sent, not answered yet
+    lines.push(result("c2", "Thread ask-1a2b3c, round 2\nThat settles it.", false));
+    let i = info_of(Level::Consult, &cfg, &turn_of(&lines), 0);
+    assert_eq!((i.state.as_str(), i.turn), ("ok", 2));
 }
 
 #[test]
@@ -646,7 +689,8 @@ fn both_hooks_answer_the_same_event_side_by_side_and_fail_open() {
 #[test]
 fn context_used_tag_is_read_from_the_first_line_only() {
     assert_eq!(context_used_cold("context continue (default): session thread argon-1a2b3c, 1 new transcript blocks since the last consult [context_used=continue by=default] · thread argon-1a2b3c\nanswer"), Some(false));
-    assert_eq!(context_used_cold("(context continue (default): no session transcript to follow, new thread [context_used=fresh by=default] · thread argon-1a2b3c · no transcript)\n\nanswer"), Some(true));
+    // A2: a fresh thread is not cold. Only blind is.
+    assert_eq!(context_used_cold("(context continue (default): no session transcript to follow, new thread [context_used=fresh by=default] · thread argon-1a2b3c · no transcript)\n\nanswer"), Some(false));
     assert_eq!(context_used_cold("context blind (chosen by the agent) [context_used=blind by=agent]"), Some(true));
     assert_eq!(context_used_cold("context fresh (effort max: an independent answer, one member blind) [context_used=fresh+blind_one by=default] · neon blind"), Some(true));
     assert_eq!(context_used_cold("x [context_used=continue+blind_one by=default]"), Some(true));
@@ -659,47 +703,245 @@ fn context_used_tag_is_read_from_the_first_line_only() {
     assert_eq!(context_used_cold(""), None);
 }
 
-/// Level max wants one advisor asked cold. Second Opinion may pick fresh or blind on its own (first consult of the
-/// session, effort max): that counts, and only the answer says it.
+/// Level max wants one advisor asked BLIND (A2). Second Opinion may pick that on its own (effort max asks one member of
+/// the panel blind): it counts, and only the answer says it. A fresh thread is not blind.
 #[test]
-fn a_cold_consult_picked_by_default_counts_for_max() {
-    let panel_result = |tag: &str| format!("context fresh (effort max: an independent answer, one member blind) [context_used={tag} by=default] · neon blind\n\n## argon\nfine");
-    let lines = |tag: &str, failed: bool| {
+fn a_blind_consult_picked_by_default_counts_for_max() {
+    const ALL: &str = " families=2 answered=2 failed=0 cross=1 truncated=0";
+    let panel_result = |tag: &str, counts: &str| format!("(context fresh (effort max: an independent answer, one member blind) [context_used={tag} by=default]{counts} · neon blind)\n\n## argon\nfine");
+    let lines = |tag: &str, counts: &str, failed: bool| {
         vec![
             prompt("p1", "x"),
             edit("e1", "src/vault.rs", 2),
-            // No `context` argument at all: before, this could never count as cold.
+            // No `context` argument at all.
             tool("c1", SO_PANEL, json!({ "question": "review", "rounds": 1 })),
-            result("c1", &panel_result(tag), failed),
+            result("c1", &panel_result(tag, counts), failed),
             tool("c2", SO_PANEL, json!({ "follow_up": "argon-1a2b3c", "question": "my answers" })),
-            result("c2", "Thread argon-1a2b3c, round 2\nok", false),
+            result("c2", &format!("(Thread argon-1a2b3c, round 2 [context_used=continue by=default]{ALL})\nok"), false),
         ]
     };
     let cfg = cfg_with("p-1", Level::Max);
-    let t = turn_of(&lines("fresh+blind_one", false));
-    assert!(t.consults[0].cold && !t.consults[1].cold);
-    assert!(satisfied(Level::Max, &t.consults));
+    let t = turn_of(&lines("fresh+blind_one", ALL, false));
+    assert!(t.consults[0].is_cold() && !t.consults[1].is_cold());
+    assert_eq!(standing(Level::Max, &t, &cfg).unmet, None);
     assert_eq!(decide(&stop(false), Level::Max, &cfg, &t), Decision::Allow);
-    // The thread was continued: not cold, the hook still asks.
-    let t = turn_of(&lines("continue", false));
-    assert!(!t.consults[0].cold && !satisfied(Level::Max, &t.consults));
-    assert!(matches!(decide(&stop(false), Level::Max, &cfg, &t), Decision::Block(_)));
+    // A fresh thread, or the session's own thread: not blind, the hook still asks.
+    for tag in ["fresh", "continue"] {
+        let t = turn_of(&lines(tag, ALL, false));
+        assert!(!t.consults[0].is_cold(), "{tag}");
+        assert_eq!(standing(Level::Max, &t, &cfg).unmet, Some(Unmet::Cold), "{tag}");
+        assert!(matches!(decide(&stop(false), Level::Max, &cfg, &t), Decision::Block(_)), "{tag}");
+    }
+    // One member was asked blind, but a member failed (or the answer does not say): the blind one may be the one that
+    // did not answer.
+    assert!(!turn_of(&lines("fresh+blind_one", " families=1 answered=1 failed=1 cross=0 truncated=0", false)).consults[0].is_cold());
+    assert!(!turn_of(&lines("fresh+blind_one", "", false)).consults[0].is_cold());
     // A failed call proves nothing, whatever its text says.
-    assert!(!turn_of(&lines("blind", true)).consults[0].cold);
+    assert!(!turn_of(&lines("blind", ALL, true)).consults[0].is_cold());
     // The tag in the advisor's own text (not the first line) proves nothing either.
-    let mut l = lines("continue", false);
+    let mut l = lines("continue", ALL, false);
     l[3] = result("c1", "context continue (default) [context_used=continue by=default]\n## argon\n[context_used=blind by=agent]", false);
-    assert!(!turn_of(&l).consults[0].cold);
-    // The explicit argument keeps counting even when the result is not there yet (or has no tag).
-    let t = turn_of(&[prompt("p1", "x"), tool("c1", SO_ASK, json!({ "question": "q", "context": "blind" }))]);
-    assert!(t.consults[0].cold);
+    assert!(!turn_of(&l).consults[0].is_cold());
+    // The explicit argument counts when the answer has no tag (an older Second Opinion), never before there is an answer.
+    let asked = [prompt("p1", "x"), tool("c1", SO_ASK, json!({ "question": "q", "context": "blind" }))];
+    assert!(!turn_of(&asked).consults[0].is_cold());
+    let mut answered = asked.to_vec();
+    answered.push(result("c1", "Looks right.", false));
+    assert!(turn_of(&answered).consults[0].is_cold());
+    // …and what the answer says wins over what was asked for.
+    answered[2] = result("c1", "(context fresh [context_used=fresh by=default] · thread t)\nok", false);
+    assert!(!turn_of(&answered).consults[0].is_cold());
     // Results in another order than the calls: each tag lands on its own call.
     let t = turn_of(&[
         prompt("p1", "x"),
         tool("c1", SO_ASK, json!({ "question": "q" })),
         tool("c2", SO_ASK, json!({ "question": "q", "model": "neon" })),
-        result("c2", "context fresh (default) [context_used=fresh by=default]\nok", false),
+        result("c2", "context blind (default) [context_used=blind by=default]\nok", false),
         result("c1", "context continue (default) [context_used=continue by=default]\nok", false),
     ]);
-    assert_eq!((t.consults[0].cold, t.consults[1].cold), (false, true));
+    assert_eq!((t.consults[0].is_cold(), t.consults[1].is_cold()), (false, true));
+    assert_eq!((t.consults[0].picked, t.consults[1].picked), (false, true));
+}
+
+/// The counters are Second Opinion's own words only where it writes them: right after the tag, on the first line.
+#[test]
+fn counters_are_read_right_after_the_tag_only() {
+    let counts = |s: &str| answer_head(s).1;
+    let c = counts("(context continue [context_used=continue by=default] families=2 answered=3 failed=1 cross=1 truncated=0 · thread t)\nx").unwrap();
+    assert_eq!((c.families, c.answered, c.failed, c.cross, c.truncated), (2, 3, 1, 1, 0));
+    // The run may end the line or close the parenthesis; `cross` and `truncated` may be missing, the other three may not.
+    assert_eq!(counts("[context_used=blind by=agent] families=1 answered=1 failed=0").map(|c| c.families), Some(1));
+    assert_eq!(counts("(x [context_used=blind by=agent] families=1 answered=1 failed=0)\nbody").map(|c| c.answered), Some(1));
+    assert_eq!(counts("[context_used=blind by=agent] families=2 answered=2"), None);
+    // Anywhere else they are somebody's text: before the tag, after other words, on another line, glued to the tag…
+    for odd in [
+        "families=2 answered=2 failed=0 [context_used=continue by=default]",
+        "[context_used=continue by=default] · thread t families=2 answered=2 failed=0",
+        "[context_used=continue by=default]\n families=2 answered=2 failed=0",
+        "[context_used=continue by=default]families=2 answered=2 failed=0",
+        "[context_used=continue by=default]  families=2 answered=2 failed=0",
+        "[context_used=continue by=default] families=two answered=2 failed=0",
+        "[context_used=continue by=default] families=-2 answered=2 failed=0",
+        "[context_used=continue by=default] families=2 answered=2 failed=",
+        "[context_used=continue by=default] families=2 advisors=9 answered=2 failed=0",
+        "[context_used=continue by=default] families=99999999999 answered=2 failed=0",
+        "families=2 answered=2 failed=0",
+    ] {
+        assert_eq!(counts(odd), None, "{odd}");
+    }
+    // A tag without counters (an older Second Opinion): the context is known, the families are not.
+    assert_eq!(answer_head("(context blind [context_used=blind by=agent] · thread t)"), (Some(ContextUsed { mode: ContextMode::Blind, blind_one: false }), None));
+    // A second tag further along the line changes nothing: the first one is Second Opinion's.
+    let (ctx, c) = answer_head("[context_used=continue by=default] families=1 answered=1 failed=0 … [context_used=blind by=agent] families=2 answered=2 failed=0");
+    assert_eq!((ctx.map(|c| c.mode), c.map(|c| c.families)), (Some(ContextMode::Continue), Some(1)));
+}
+
+/// What a subagent receipt says about code edits is read only where the receipt itself states it (the start of its
+/// own lines), never from the commands and file names it quotes.
+#[test]
+fn receipt_verdicts() {
+    let v = |lines: &[&str]| receipt_verdict(&format!("a1b2 - facts computed from its transcript by code, not by a model]\n{}", lines.join("\n")));
+    assert_eq!(v(&["- finished; 4 tool calls, 12 s", "- no test or build command recognised"]), Verdict::Clean);
+    assert_eq!(v(&["- finished; 9 tool calls, 40 s", "- WARNING: no test or build command recognised, and 2 code file(s) were edited"]), Verdict::Edited);
+    assert_eq!(v(&["- tests/builds: 1 run(s): `cargo test`. Last: passed", "- WARNING dirty-after-test: 1 code file(s) edited after the last passing run: src/a.rs"]), Verdict::Edited);
+    assert_eq!(v(&["- UNVALIDATED risky-edits: 2 file(s) under sensitive paths were edited and no test ran after: src/net/a.rs"]), Verdict::Risky);
+    assert_eq!(v(&["- UNVALIDATED risky-edits"]), Verdict::Risky);
+    assert_eq!(v(&["- UNVALIDATED risky-edits: 0 file(s)", "- no test or build command recognised"]), Verdict::Clean);
+    // Tests ran and the receipt does not say whether code was edited: unknown (the caller takes that as a change).
+    assert_eq!(v(&["- finished; 9 tool calls, 40 s", "- tests/builds: 2 run(s): `npm test`. Last: passed"]), Verdict::Unknown);
+    assert_eq!(v(&[]), Verdict::Unknown);
+    // A stated count of 0 is clean. Counts inside a quoted command, or on lines that are not the receipt's own, are not read.
+    assert_eq!(v(&["- tests/builds: 1 run(s): `npm test`. Last: passed", "- edits: 0 code file(s)"]), Verdict::Clean);
+    assert_eq!(v(&["- tests/builds: 1 run(s): `echo edits: 0 code file(s)`. Last: passed"]), Verdict::Unknown);
+    assert_eq!(v(&["- tests/builds: 1 run(s): `echo`. Last: passed", "  - edits: 0 code file(s)", "edits: 0 code file(s)"]), Verdict::Unknown);
+    // The larger count wins when the receipt states several.
+    assert_eq!(v(&["- edits: 0 code file(s)", "- WARNING dirty-after-test: 3 code file(s) edited after the last passing run: a.rs"]), Verdict::Edited);
+}
+
+/// What Claude Code itself says a subagent used (the `toolUseResult` of the Agent call).
+#[test]
+fn subagent_tool_stats() {
+    let v = |r: Value| stats_verdict(&r);
+    assert_eq!(v(json!({ "status": "completed", "toolsUsed": ["Read", "Grep"], "toolStats": { "readCount": 3, "searchCount": 1, "bashCount": 0, "editFileCount": 0, "otherToolCount": 0 } })), Verdict::Clean);
+    assert_eq!(v(json!({ "toolsUsed": [] })), Verdict::Clean);
+    assert_eq!(v(json!({ "toolsUsed": ["Read", "Edit"] })), Verdict::Edited);
+    assert_eq!(v(json!({ "toolsUsed": ["Read"], "toolStats": { "editFileCount": 2 } })), Verdict::Edited);
+    // A shell, or a tool this code does not know, may have written anything.
+    assert_eq!(v(json!({ "toolsUsed": ["Read", "Bash"] })), Verdict::Unknown);
+    assert_eq!(v(json!({ "toolsUsed": ["Read"], "toolStats": { "bashCount": 1 } })), Verdict::Unknown);
+    assert_eq!(v(json!({ "toolsUsed": ["Read", "mcp__files__write"] })), Verdict::Unknown);
+    assert_eq!(v(json!({ "toolsUsed": ["Read", 7] })), Verdict::Unknown);
+    // No list of tools: only stats that say outright that nothing but reads happened.
+    assert_eq!(v(json!({ "toolStats": { "readCount": 2, "editFileCount": 0, "bashCount": 0, "otherToolCount": 0 } })), Verdict::Clean);
+    assert_eq!(v(json!({ "toolStats": { "readCount": 2, "editFileCount": 0, "bashCount": 0 } })), Verdict::Unknown);
+    for odd in [json!(null), json!("done"), json!([1]), json!({}), json!({ "status": "completed" })] {
+        assert_eq!(v(odd.clone()), Verdict::Unknown, "{odd}");
+    }
+}
+
+#[test]
+fn notes_are_not_code() {
+    for p in ["notes.txt", "docs/README.md", "E:\\w\\_estado.md", "_state_run.json", "estado.json", "state.yaml", "a/b/CHANGELOG.rst", "run.log"] {
+        assert!(is_note(p), "{p}");
+    }
+    for p in ["src/a.rs", "state_machine.rs", "estado_juego.gd", "Makefile", ".env", "a.txt/b.rs", "notes.txt.rs", ""] {
+        assert!(!is_note(p), "{p}");
+    }
+}
+
+/// `<si>/unvalidated/<pane>.json`: what the indicator shows "unvalidated" from.
+#[test]
+fn unvalidated_marks_round_trip_and_drop_what_is_odd() {
+    let d = tmpdir("marks");
+    let si = d.join("si");
+    assert_eq!(read_mark(&si, "p-1"), None);
+    let m = Mark { t: 1_700_000_000, session: "00000000-0000-4000-8000-0000000000aa".into(), event: "Stop".into(), level: "debate".into(), reason: "path".into(), detail: "src/net/sock.rs".into(), unmet: "stale".into() };
+    write_mark(&si, "p-1", &m);
+    assert_eq!(read_mark(&si, "p-1"), Some(m.clone()));
+    // A pane id that is a path writes and reads nothing.
+    write_mark(&si, "../p-9", &m);
+    assert!(!si.join("p-9.json").exists() && read_mark(&si, "../p-1").is_none());
+    // What is odd in the file is dropped, not shown: unknown codes, control characters, a session that is not an id.
+    let odd = json!({ "t": 5, "session": "../x", "event": "Boo", "level": "ultra", "reason": "<b>", "detail": "a\u{1b}[31mb\nc", "unmet": 7 });
+    std::fs::write(si.join("unvalidated").join("p-2.json"), odd.to_string()).unwrap();
+    assert_eq!(read_mark(&si, "p-2"), Some(Mark { t: 5, detail: "a[31mbc".into(), ..Default::default() }));
+    for junk in ["", "{", "[]", r#"{"t":"soon"}"#] {
+        std::fs::write(si.join("unvalidated").join("p-3.json"), junk).unwrap();
+        assert_eq!(read_mark(&si, "p-3"), None, "{junk}");
+    }
+    // Saving the config drops the marks of panes that left the mode; the others stay.
+    let cfg = cfg_with("p-1", Level::Debate);
+    sync_in(&si, &cfg).unwrap();
+    assert!(read_mark(&si, "p-1").is_some() && read_mark(&si, "p-2").is_none() && !si.join("unvalidated").join("p-3.json").exists());
+    assert_eq!(read_config(&si), cfg);
+    sync_in(&si, &Config::default()).unwrap();
+    assert!(read_mark(&si, "p-1").is_none());
+    clear_mark(&si, "p-1"); // nothing there: no error
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// One family is all Second Opinion had: the level is met (A4), and the hook log says with what.
+#[test]
+fn the_hook_log_says_when_one_family_was_all_there_was() {
+    const ONE: &str = "(context continue (default) [context_used=continue by=default] families=1 answered=2 failed=0 cross=1 truncated=0 · thread panel-1)\n\nFine.";
+    let d = tmpdir("onefam");
+    let si = d.join("si");
+    write_config(&si, &cfg_with("p-1", Level::Debate)).unwrap();
+    let tp = d.join("t.jsonl");
+    let stop_at = |models: Value| {
+        let mut input = json!({ "question": "review", "rounds": 1 });
+        if !models.is_null() {
+            input["models"] = models;
+        }
+        let lines = [prompt("p1", "x"), edit("e1", "src/vault.rs", 2), result("e1", "ok", false), tool("c1", SO_PANEL, input), result("c1", ONE, false)];
+        std::fs::write(&tp, lines.join("\n")).unwrap();
+        let out = hook_decide(&json!({ "hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": tp.to_string_lossy(), "orchestra_pane": "p-1" }), &si);
+        let log = std::fs::read_to_string(si.join("hook.log")).unwrap();
+        (out, serde_json::from_str::<Value>(log.lines().last().unwrap()).unwrap())
+    };
+    // Second Opinion chose the panel and one family is what answered: allowed, and said.
+    let (out, log) = stop_at(Value::Null);
+    assert_eq!(out, None);
+    assert_eq!((log["decision"].as_str(), log["oneFamily"].as_bool(), log.get("unvalidated")), (Some("allow"), Some(true), None), "{log}");
+    // The agent chose two models of one family itself: that is not "all there is".
+    let (out, log) = stop_at(json!(["argon", "neon"]));
+    assert!(out.is_some_and(|o| o["decision"] == "block" && o["reason"].as_str().unwrap().contains("families")));
+    assert_eq!((log["decision"].as_str(), log.get("oneFamily")), (Some("block"), None), "{log}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Claude Code writes what a Stop hook said twice: as a meta user line and as an attachment. Either one shows whose
+/// hook held the agent (ours holds once per turn; somebody else's does not use up ours).
+#[test]
+fn a_stop_hook_that_held_the_agent_is_seen_in_the_attachment_too() {
+    let held = |text: &str, event: &str| json!({ "type": "attachment", "attachment": { "type": "hook_blocking_error", "hookName": event, "hookEvent": event, "blockingError": { "blockingError": text, "command": "x" } } }).to_string();
+    let ours = turn_of(&[prompt("p1", "x"), held(&format!("{MARKER} consult first"), "Stop")]);
+    assert!(ours.stop_blocked && !ours.foreign_stop);
+    let theirs = turn_of(&[prompt("p1", "x"), held("run the tests first", "Stop")]);
+    assert!(!theirs.stop_blocked && theirs.foreign_stop);
+    // Another event, or no text: nothing is claimed.
+    for l in [held("run the tests first", "PreToolUse"), held("", "Stop"), held("  ", "Stop")] {
+        let t = turn_of(&[prompt("p1", "x"), l]);
+        assert!(!t.stop_blocked && !t.foreign_stop);
+    }
+    // A new prompt is a new turn: what was held before does not count against it.
+    let next = turn_of(&[prompt("p1", "x"), held(&format!("{MARKER} consult first"), "Stop"), prompt("p2", "y")]);
+    assert!(!next.stop_blocked);
+}
+
+/// Every code the indicator can get has a text in both languages (the UI shows nothing for a code it does not know),
+/// and the lists a mark file is checked against are the codes the hook really writes.
+#[test]
+fn every_code_the_indicator_gets_has_a_text_in_both_languages() {
+    let reasons = [Reason::Path(String::new()), Reason::Subagent(1), Reason::Diff { lines: 1, files: 1 }, Reason::Failures(String::new()), Reason::Agents(1), Reason::Long(1), Reason::Edits(1)];
+    let unmet = [Unmet::NoConsult, Unmet::Failed, Unmet::Stale, Unmet::Families, Unmet::Counts, Unmet::Cold, Unmet::FollowUp];
+    assert_eq!(reasons.iter().map(Reason::code).collect::<Vec<_>>(), REASON_CODES);
+    assert_eq!(unmet.iter().map(|u| u.code()).collect::<Vec<_>>(), UNMET_CODES);
+    for (lang, text) in [("en", include_str!("../../src/lib/locales/en/simode.ts")), ("es", include_str!("../../src/lib/locales/es/simode.ts"))] {
+        let has = |key: String| assert!(text.contains(&format!("'{key}':")), "{lang}: no text for {key}");
+        REASON_CODES.iter().for_each(|c| has(format!("simode.reason.{c}")));
+        UNMET_CODES.iter().for_each(|c| has(format!("simode.unmet.{c}")));
+        // "idle" is the one state that shows nothing.
+        ["due", "blocked", "pending", "ok", "unvalidated"].iter().for_each(|s| has(format!("simode.state.{s}")));
+    }
 }
