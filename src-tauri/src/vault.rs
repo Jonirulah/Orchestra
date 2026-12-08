@@ -410,9 +410,25 @@ mod tests {
         format!("test:vault-{tag}-{}-{n}:password", std::process::id())
     }
 
+    /// Credential Manager entries a test made, removed when it ends, also when an assertion fails (failed runs used to
+    /// leave `test:vault-*` entries in the user's Credential Manager).
+    struct Cleanup(Vec<String>);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            for k in &self.0 {
+                let _ = delete(k);
+            }
+        }
+    }
+
+    /// The tests that use the real Credential Manager run one at a time: run in parallel they failed now and then.
+    static CRED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn round_trip_in_the_credential_manager() {
+        let _one = CRED.lock().unwrap_or_else(|e| e.into_inner());
         let k = scratch("rt");
+        let _cleanup = Cleanup(vec![k.clone()]);
         assert!(!exists(&k));
         set(&k, "p@ss wörd ñ 123").unwrap();
         assert!(exists(&k));
@@ -436,8 +452,10 @@ mod tests {
 
     #[test]
     fn copy_secret() {
+        let _one = CRED.lock().unwrap_or_else(|e| e.into_inner());
         let a = scratch("ca");
         let b = scratch("cb");
+        let _cleanup = Cleanup(vec![a.clone(), b.clone()]);
         set(&a, "value").unwrap();
         secret_copy(a.clone(), b.clone()).unwrap();
         assert_eq!(get(&b).as_deref(), Some("value"));

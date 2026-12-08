@@ -18,8 +18,33 @@ import type { MenuItem } from './ctxmenu.ts';
 import { tk } from './i18n.ts';
 
 /** What the backend says a launch needs (`codex_hooks_info`): `[event, command]` pairs, empty when the paths of this
- *  install cannot be written for the shells Codex runs hooks with; `timeout` in seconds. */
-export interface CodexHooksInfo { commands: [string, string][]; timeout: number }
+ *  install cannot be written for the shells Codex runs hooks with; `timeout` in seconds; `problem` = why there are
+ *  none, as a code (hooks_codex.rs `HooksInfo`). */
+export interface CodexHooksInfo { commands: [string, string][]; timeout: number; problem?: string | null }
+
+/** The codes the backend gives for an install whose paths cannot carry the hooks. */
+const PROBLEMS = ['cx-path-chars', 'cx-path-form'];
+
+/** Why this install's hooks cannot go on a command line, as a code for the UI (null = they can). `cx-no-answer` = the
+ *  backend did not answer; `cx-unknown` = it said something this module does not pass on. */
+export function codexHooksProblem(info: CodexHooksInfo | null | undefined): string | null {
+  if (!info) return 'cx-no-answer';
+  if (codexHooksUsable(info)) return null;
+  const problem: unknown = (info as { problem?: unknown }).problem;
+  return typeof problem === 'string' && PROBLEMS.includes(problem) ? problem : 'cx-unknown';
+}
+
+/**
+ * Which tool calls start the PostToolUse hook: the ones whose result the mode reads (the shell, patches, subagent
+ * launches, MCP tools such as Second Opinion's). Reading tools (update_plan, view_image, wait…) start none.
+ * Codex reads it as a regex, UNANCHORED (codex-rs/hooks/src/engine/matcher.rs): a namespaced `x__spawn_agent` matches
+ * too, and a name that merely contains one of these costs one process more, never one less. The `.` makes it a regex
+ * (only letters, digits, `_` and `|` would be exact names). PreToolUse has NO matcher: the guard rules hold for every
+ * tool (a rule may name none), as Orchestra's guard hook does in Claude Code; Rust's regex has no look-around to say
+ * "all but the reading tools".
+ */
+export const CODEX_POST_MATCHER = 'Bash|apply_patch|spawn_agent|mcp__.';
+const MATCHERS: Record<string, string> = { PostToolUse: CODEX_POST_MATCHER };
 
 /** The first thing missing, or 'ran' (hooks_codex.rs `Doctor`). */
 export type CodexDoctorState = 'no-cli' | 'old' | 'hooks-off' | 'never-ran' | 'no-pane' | 'ran';
@@ -47,7 +72,10 @@ const NO_DAEMON = /(?:^| )--no-daemon(?= |$)/;
 const TRUST_BYPASS = /(?:^| )--dangerously-bypass-hook-trust(?= |$)/;
 /** The user's own "no approvals, no sandbox" launch: only then are the hooks run without Codex's review step. */
 const USER_BYPASS = /(?:^| )(?:--yolo|--dangerously-bypass-approvals-and-sandbox)(?= |$)/;
-const HOOKS_GIVEN = /(?:^| )(?:-c|--config)[ =]'?hooks\./;
+/** Hooks the launch already declares, in every spelling Codex's `-c`/`--config` takes: a separate or attached value
+ *  (`-c x`, `-cx`, `-c=x`, `--config x`, `--config=x`), quoted either way or not, with spaces before the key (Codex trims
+ *  it), one event (`hooks.Stop=…`) or the whole table (`hooks={…}`). */
+const HOOKS_GIVEN = /(?:^| )(?:-c|--config)(?:=|\s+)?['"]?\s*hooks\s*[.=]/;
 const EVENT = /^[A-Za-z]{1,40}$/;
 
 const lastArg = (args: readonly string[] | undefined): string => args?.[args.length - 1] ?? '';
@@ -78,7 +106,8 @@ export function codexHooksUsable(info: CodexHooksInfo | null | undefined): info 
 /** One `-c` value: the hook of an event as a TOML inline declaration. The text is the same in every pane and launch
  *  (Codex remembers its trust by the hash of the declaration), so nothing of the pane goes in it. */
 export function codexHookOverride(event: string, command: string, timeout: number): string {
-  return `hooks.${event}=[{hooks=[{type='command',command='${command}',timeout=${timeout}}]}]`;
+  const matcher = MATCHERS[event] ? `matcher='${MATCHERS[event]}',` : '';
+  return `hooks.${event}=[{${matcher}hooks=[{type='command',command='${command}',timeout=${timeout}}]}]`;
 }
 
 /** One word of a Windows PowerShell 5.1 command line: single-quoted, with each `"` escaped for the program that gets
@@ -131,9 +160,9 @@ export function codexHooksMissing(p: HookPane, now: CodexHooksNow = source()): '
 }
 
 /** Menu of the mode's button in a Codex pane without the hooks: says where they are turned on, not "not available". */
-export function codexOffMenu(why: 'off' | 'unsupported', openSettings: () => void): MenuItem[] {
+export function codexOffMenu(why: 'off' | 'unsupported', openSettings: () => void, code = 'cx-unknown'): MenuItem[] {
   return [
-    { id: 'codex-hooks', label: tk(`codexhooks.menu.${why}`), disabled: true },
+    { id: 'codex-hooks', label: tk(`codexhooks.menu.${why}`, { code }), disabled: true },
     { id: 'settings', label: tk('codexhooks.menu.settings'), run: openSettings },
   ];
 }

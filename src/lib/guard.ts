@@ -58,7 +58,7 @@ export function fmtDuration(secs: number | null | undefined): string {
 
 /** Warning codes that are shown highlighted, in the order they matter. Unknown codes are dropped (never painted raw). */
 export const WARNING_CODES = [
-  'cut', 'last-run-failed', 'zero-tests', 'no-test-evidence', 'risky-unvalidated', 'test-erosion', 'dirty-after-test', 'no-tests', 'exit-masked', 'failed-unretried',
+  'cut', 'last-run-failed', 'zero-tests', 'no-test-evidence', 'output-truncated', 'risky-unvalidated', 'test-erosion', 'dirty-after-test', 'no-tests', 'exit-masked', 'failed-unretried',
   'outside-writes', 'force-push', 'reset-hard', 'partial',
 ] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];

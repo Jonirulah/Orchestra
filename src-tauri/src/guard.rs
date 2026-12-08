@@ -463,23 +463,6 @@ pub fn evaluate(rules: &[Loaded], ev: &Event, fired: &HashSet<String>, today: &s
     d
 }
 
-/// Agents must not change the rules: a write aimed at the guard folder (file tool or shell command naming it).
-pub fn touches_guard_dir(ev: &Event, data: &Path) -> bool {
-    let dir = norm_path(&guard_dir(data).to_string_lossy(), "");
-    let writes = matches!(ev.tool, "Write" | "Edit" | "MultiEdit" | "NotebookEdit");
-    if writes && ["file_path", "notebook_path"].iter().filter_map(|k| ev.input[*k].as_str()).any(|p| is_inside(&norm_path(p, ev.cwd), &dir)) {
-        return true;
-    }
-    if let Some(cmd) = ev.command() {
-        let c = cmd.replace('\\', "/").replace("//", "/").to_lowercase();
-        let d = dir.to_lowercase();
-        // Also the msys form of the same folder (`/c/Users/…`).
-        let msys = if d.as_bytes().get(1) == Some(&b':') { format!("/{}{}", &d[..1], &d[2..]) } else { d.clone() };
-        return c.contains(&d) || c.contains(&msys) || c.contains("guard/rules.json") || c.contains("guard/projects/") || c.contains("guard/config.json");
-    }
-    false
-}
-
 // ───────────────────────────── session state, log, stats ─────────────────────────────
 
 fn today_utc() -> String {
@@ -612,12 +595,12 @@ fn prune_sessions(data: &Path) {
 
 // ───────────────────────────── hooks in Orchestra's settings ─────────────────────────────
 
-/// Which hooks the current config and rules need: (receipts, rules).
+/// Which hooks the current config needs: (receipts, rules). The rules hook (PreToolUse) is there whenever the rules
+/// switch is on, also with no enabled rule: it keeps agents from writing the guard folder (a first rule, a project
+/// file) and says nothing otherwise.
 pub fn wanted(data: &Path) -> (bool, bool) {
     let cfg = load_config(data);
-    let today = today_utc();
-    let any_rule = cfg.rules && load_rules(data).0.iter().any(|l| l.rule.enabled && !l.rule.expired(&today));
-    (cfg.receipts, any_rule)
+    (cfg.receipts, cfg.rules)
 }
 
 fn is_ours(entry: &Value) -> bool {

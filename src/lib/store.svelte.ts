@@ -40,7 +40,7 @@ import type { MdPalette } from './mdcolor.ts';
 import { cleanEnvRows, setCodeMode, spawnEnv } from './agentenv.ts';
 import { isClaudeLaunch, launchArgs, setSubagents, type SubagentEnv } from './claudelaunch.ts';
 import { PANE_ENV, cleanLevel, levelOf, siAvailable, siConfig, siExperimental, siLine, siMenu, withSiSettings, type SiLevel, type SiLineView, type SiSource } from './simode.ts';
-import { codexHookedPane, codexHooksMissing, codexHooksSource, codexOffMenu, codexPane, withCodexHooks, type CodexHooksInfo } from './codexhooks.ts'; // codex-x
+import { codexHookedPane, codexHooksMissing, codexHooksProblem, codexHooksSource, codexOffMenu, codexPane, withCodexHooks, type CodexHooksInfo } from './codexhooks.ts'; // codex-x
 import * as cxbe from './codexhooksbe.ts'; // codex-x
 import type { MenuItem } from './ctxmenu.ts';
 // agents-x (agy-x): Orchestra's hooks for Antigravity (opt-in plugin per account)
@@ -550,7 +550,7 @@ class AppState {
     if (agyAccountOf(pane, this.accounts) && !agyHookedPane(pane)) return agyMenu({ openSettings: () => { this.settingsTab = 'addons'; this.settingsOpen = true; } });
     // codex-x: a Codex pane without the hooks says where they are turned on, not "not available for this agent".
     const missing = codexHooksMissing(pane);
-    if (missing) return codexOffMenu(missing, () => { this.settingsTab = 'addons'; this.settingsOpen = true; });
+    if (missing) return codexOffMenu(missing, () => { this.settingsTab = 'addons'; this.settingsOpen = true; }, codexHooksProblem(this.codexHooksInfo) ?? undefined);
     const { level, source } = this.siLevelOf(pane);
     const own = cleanLevel(pane.si);
     return siMenu({

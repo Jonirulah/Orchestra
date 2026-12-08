@@ -88,11 +88,16 @@ fn go_ok(text: &str) -> bool {
 ///
 /// `weak`: per-test lines count as well. Only right when the exit code is known to be 0, since they say that tests ran,
 /// not that every one passed. `own`: the evidence patterns the project's owner gave for this command; a match is
-/// evidence, and when its first group captures a number, that number is how many tests ran (0 = none).
-pub fn of(text: &str, weak: bool, own: &[&Regex]) -> Evidence {
+/// evidence, and when its first group captures a number, that number is how many tests ran (0 = none). `alone`: the
+/// test commands are the only ones of the call whose output is in `text`. When another command printed into it too,
+/// the runner's own "0 tests" is not overridden by a count that could be that command's text.
+///
+/// Order: the owner's pattern, then (with `alone`) a summary that counts tests, then "no test ran", then per-test lines.
+/// A runner that prints one summary per part (cargo: one per test binary, an empty doc-test target says "0 passed";
+/// go: `[no test files]` per package) is not "0 tests" when another of its parts ran tests.
+pub fn of(text: &str, weak: bool, own: &[&Regex], alone: bool) -> Evidence {
     static S: OnceLock<Regex> = OnceLock::new();
     static W: OnceLock<Regex> = OnceLock::new();
-    static Z: OnceLock<Regex> = OnceLock::new();
     let mut zero = false;
     for r in own {
         for c in r.captures_iter(text).take(500) {
@@ -102,23 +107,88 @@ pub fn of(text: &str, weak: bool, own: &[&Regex]) -> Evidence {
             }
         }
     }
-    if re(&S, SUMMARY).is_match(text) || go_ok(text) || (weak && re(&W, WEAK).is_match(text)) {
+    let summary = || re(&S, SUMMARY).is_match(text) || go_ok(text);
+    if alone && summary() {
         return Evidence::Ran;
     }
-    if zero || re(&Z, ZERO).is_match(text) {
+    if zero || shows_zero(text) {
         return Evidence::Zero;
+    }
+    if !alone && summary() {
+        return Evidence::Ran;
+    }
+    if weak && re(&W, WEAK).is_match(text) {
+        return Evidence::Ran;
     }
     Evidence::Nothing
 }
 
-/// The output shows a failure (for runs whose exit code is hidden by a pipe or an `||`).
+/// The output says that no test ran. The empty parts of a runner that ran tests in another part do not count.
+fn shows_zero(text: &str) -> bool {
+    static Z: OnceLock<Regex> = OnceLock::new();
+    static CARGO_RAN: OnceLock<Regex> = OnceLock::new();
+    static CARGO_EMPTY: OnceLock<Regex> = OnceLock::new();
+    let zero = re(&Z, ZERO);
+    if !zero.is_match(text) {
+        return false;
+    }
+    let cargo_ran = re(&CARGO_RAN, r"test result: ok\. [1-9]\d* passed").is_match(text);
+    let go_ran = go_ok(text);
+    if !cargo_ran && !go_ran {
+        return true;
+    }
+    let empty = re(&CARGO_EMPTY, r"^\s*running 0 tests\s*$|test result: ok\. 0 passed");
+    text.lines().any(|l| zero.is_match(l) && !(cargo_ran && empty.is_match(l)) && !(go_ran && l.contains("[no test files]")))
+}
+
+/// What the output says about a failure (for runs whose exit code is hidden by a pipe or an `||`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// A runner's summary or the build says that it failed.
+    Summary,
+    /// Words that also show up in green runs: `panicked at` (a `#[should_panic]` test with its output shown), Godot's
+    /// `SCRIPT ERROR` for an error a test expects, "2 errors" in a log line, a traceback that a test printed. A summary
+    /// that counts passed tests wins over them.
+    Incidental,
+    None,
+}
+
+/// The failure words of a run's output, `Summary` before `Incidental`.
+pub fn failure(text: &str) -> Failure {
+    static H: OnceLock<Regex> = OnceLock::new();
+    static I: OnceLock<Regex> = OnceLock::new();
+    static E: OnceLock<Regex> = OnceLock::new();
+    static P: OnceLock<Regex> = OnceLock::new();
+    let hard = re(
+        &H,
+        concat!(
+            r"(?m)test result: FAILED|error: could not compile|error: test failed|\b[1-9]\d* (?:failed|failing|failures?)\b",
+            r"|\b[1-9]\d* tests? failed\b|^(?:\x{2139}|#) fail\s+[1-9]|\bFailed:\s+[1-9]|\bFailures: [1-9]",
+            r"|^FAILED\b|^\s*FAIL\b|npm ERR!|\bfailures:\s*$",
+            // vitest's summary block (unhandled errors fail the run), GUT's totals.
+            r"|^\s*Errors\s+[1-9]\d* errors?\b|^Failing Tests\s+[1-9]",
+        ),
+    );
+    if hard.is_match(text) {
+        return Failure::Summary;
+    }
+    // "5 passed, 2 errors" (pytest), "Overall Summary: 8 test cases | 1 errors" (gdUnit4): errors on the summary line.
+    let errors = re(&E, r"\b[1-9]\d* errors?\b");
+    let passed = re(&P, r"\b\d+ passed\b|Overall Summary:");
+    if text.lines().any(|l| errors.is_match(l) && passed.is_match(l)) {
+        return Failure::Summary;
+    }
+    let incidental = re(&I, r"(?m)^error(?:\[E\d+\])?:|\b[1-9]\d* errors?\b|Traceback \(most recent call last\)|SCRIPT ERROR|panicked at");
+    if incidental.is_match(text) {
+        Failure::Incidental
+    } else {
+        Failure::None
+    }
+}
+
+/// The output shows a failure of any kind (builds, linters and type checkers whose exit code is hidden).
 pub fn shows_failure(text: &str) -> bool {
-    static R: OnceLock<Regex> = OnceLock::new();
-    re(
-        &R,
-        r"(?m)test result: FAILED|error: could not compile|^error(?:\[E\d+\])?:|\b[1-9]\d* (?:failed|failing|failures?|errors?)\b|^FAILED\b|^\s*FAIL\b|npm ERR!|Traceback \(most recent call last\)|SCRIPT ERROR|panicked at|\bfailures:\s*$",
-    )
-    .is_match(text)
+    failure(text) != Failure::None
 }
 
 /// The output of a build, linter or type checker says that it went well (same use as `shows_failure`).
@@ -136,24 +206,24 @@ mod tests {
     #[test]
     fn counts_of_ten_and_more_are_not_read_as_zero() {
         for text in ["10 passed", "running 10 tests", "20 passing (3ms)", "Tests run: 10, Failures: 0, Errors: 0", "Ran 10 tests in 0.1s", "100 tests ran"] {
-            assert_ne!(of(text, true, &[]), Evidence::Zero, "{text}");
+            assert_ne!(of(text, true, &[], true), Evidence::Zero, "{text}");
         }
         // "0 tests failed" is about failures, not about how many ran.
-        assert_eq!(of("100% tests passed, 0 tests failed out of 9", false, &[]), Evidence::Ran);
-        assert_eq!(of("0 tests failed", false, &[]), Evidence::Nothing);
+        assert_eq!(of("100% tests passed, 0 tests failed out of 9", false, &[], true), Evidence::Ran);
+        assert_eq!(of("0 tests failed", false, &[], true), Evidence::Nothing);
     }
 
     #[test]
     fn the_owners_pattern_counts_what_its_group_captures() {
         let r = Regex::new(r"failures: 0 of (\d+)").unwrap();
-        assert_eq!(of("failures: 0 of 14", false, &[&r]), Evidence::Ran);
-        assert_eq!(of("failures: 0 of 0", false, &[&r]), Evidence::Zero);
-        assert_eq!(of("net: failures: 0 of 0\nui: failures: 0 of 3", false, &[&r]), Evidence::Ran);
-        assert_eq!(of("failures: 2 of 14", false, &[&r]), Evidence::Nothing);
+        assert_eq!(of("failures: 0 of 14", false, &[&r], true), Evidence::Ran);
+        assert_eq!(of("failures: 0 of 0", false, &[&r], true), Evidence::Zero);
+        assert_eq!(of("net: failures: 0 of 0\nui: failures: 0 of 3", false, &[&r], true), Evidence::Ran);
+        assert_eq!(of("failures: 2 of 14", false, &[&r], true), Evidence::Nothing);
         // Without a group, or with one that is not a number, the match itself is the evidence.
         let plain = Regex::new(r"(?m)^(PASS)\b").unwrap();
-        assert_eq!(of("PASS join", false, &[&plain]), Evidence::Ran);
-        assert_eq!(of("nothing", false, &[&plain]), Evidence::Nothing);
+        assert_eq!(of("PASS join", false, &[&plain], true), Evidence::Ran);
+        assert_eq!(of("nothing", false, &[&plain], true), Evidence::Nothing);
     }
 
     #[test]

@@ -271,6 +271,15 @@ any model: it reads the subagent's transcript and counts. It costs no tokens.
   matched nothing — is reported as `zero-tests`, and an exit 0 whose output shows no test at all (it was sent to a file, for
   example) as `no-test-evidence`: neither is a pass. Builds, linters and type checkers (`cargo build`, `tsc`, `eslint`,
   `npm run lint`, `cargo test --no-run`) go by their exit code.
+- **What counts as the runner's output:** text that the same command line prints itself (`echo`, `printf`, `Write-Output`,
+  `Write-Host`) is never evidence, and when another command prints into the same output, the runner's own "0 tests" is not
+  overridden by a count that could be that command's text. When the exit code is hidden (`| tail`, `;`), a summary that counts
+  passed tests (`test result: ok. 9 passed`, `Tests 41 passed`) wins over incidental words such as `panicked at` (a
+  `should_panic` test), Godot's `SCRIPT ERROR` or "2 errors" in a log line; a summary that says failed (`1 failed`,
+  `ℹ fail 1`, `test result: FAILED`) is a failure.
+- **Long outputs:** when Claude Code keeps only the start of a long output, the receipt reads the end of the saved file (the
+  last 64 KB, only from the session's `tool-results` folder). If it cannot, the run is `output-truncated` (unknown), not
+  `no-test-evidence`.
 - **Test erosion:** `test-erosion` — what the subagent's own edits did to tests that were already there: test files deleted,
   tests removed, tests ignored or skipped (`#[ignore]`, `@pytest.mark.skip`, `it.skip`, `xit`, `test.todo`, GUT's `pending()`,
   `t.Skip()` …), assertions removed, numeric tolerances widened, lint allows added in test code — with the files (three at
@@ -331,7 +340,10 @@ with these words".
   `repeat` (a warn rule fires once per session unless `repeat` is true; a block rule always fires).
 - The page shows, for each rule, its switch, how many times it fired and when it last did, plus the recent firings (rule, tool and
   what was stopped). Rules with mistakes are listed and ignored.
-- Agents can read the rules (`list_rules` MCP tool) but cannot add, edit or disable them: writes to the rules folder are denied.
+- Agents can read the rules (`list_rules` MCP tool, or the files themselves) but cannot add, edit or disable them: writes to the rules
+  folder, and to the settings and programs agents start with, are denied (judged by the path they resolve to; reading is never refused).
+  This holds as soon as the rules switch is on, before the first rule exists: the hook is there with no rule and says nothing
+  to tool calls that do not touch that folder.
 - Rules and receipts reach Claude Code agents **launched from Orchestra** through hooks in Orchestra's own settings file (the one it
   already passes with `--settings`). Your Claude settings are not modified. Switching them applies to agents launched afterwards.
   The hooks of the [Super Intelligence mode](#super-intelligence-mode) travel in that same file: a terminal in the mode gets all of
@@ -648,18 +660,19 @@ verified live)*.
   call slower than 2 s: no snapshot, and the transcript decides as before (changes made by a script, a program, a shell command it
   does not recognise as a write, or an MCP tool are then neither risk signals nor do they make a consult stale). Consults from
   before this version, or whose call the hook did not see, are judged by the transcript. A subagent working in a separate
-  worktree is seen only through its receipt. Codex and Antigravity terminals do not pass the advisor's call to the hook yet: there
-  the work tree feeds the risk signals but consults are judged by the transcript. The indicator in the pane header still reads
+  worktree is seen only through its receipt. Codex terminals pass the hook only the advisor's answer (PostToolUse):
+  the snapshot is taken then, so a change made while the advisor worked counts as seen. Antigravity terminals do not pass the
+  advisor's call to the hook yet: there the work tree feeds the risk signals but consults are judged by the transcript. The indicator in the pane header still reads
   the transcript only. It holds a turn once: the second time it lets it go and the turn is recorded as unvalidated.
-- **Orchestra's own files**: in a Claude Code terminal with the mode's hooks, a call that writes into `si`, `bin` or `guard` of Orchestra's
+- **Orchestra's own files**: in a terminal with the mode's hooks (Claude Code; Codex and Antigravity through their adapters), a call that writes into `si`, `bin` or `guard` of Orchestra's
   data folder is refused with code `SI-P1` (the detail goes to `si/hook.log`), also inside subagents and when the terminal's level
   is off. File tools are judged by the path they write (relative, other case, `/` or `\`, `\\?\`, Git Bash `/c/…`, `~`,
   `%APPDATA%`, `$env:USERPROFILE`…); shell commands by redirections and write or remove verbs (`rm`, `del`, `Remove-Item`, `mv`,
   the destination of `cp`/`Copy-Item`, `Set-Content`, `Out-File`, `tee`, `sed -i`, `New-Item`, `truncate`, `git checkout`/
   `restore`/`clean`…). Reading, listing, searching or copying from them is never refused. It is a barrier against the obvious
   write, not a sandbox: a `cd` in one call and a relative write in the next, paths built from variables, encoded commands, a
-  script that writes the file, 8.3 names and junctions get through. Codex and Antigravity terminals do not have it yet (their
-  adapters pass the mode only launches of work). Each file or shell call now starts the hook once (about 25-30 ms); it decides
+  script that writes the file, 8.3 names and junctions get through. In Codex and Antigravity terminals it is experimental (not
+  verified live). Each file or shell call now starts the hook once (about 25-30 ms); it decides
   from the call alone, reads no transcript and logs nothing unless it refuses.
 - **The indicator**: the status line of the terminal gets a second line, for example
   `SI · consult · risk: sensitive path · 0 this turn · 2 in session · consult due`. States: *consult due* (the turn fired and no
@@ -688,7 +701,11 @@ everything about it says *experimental (not verified live)* until the check at t
   may not know `--no-daemon` or hooks given with `-c`), the terminal shows Codex's own error and you turn the setting off or
   update Codex. **Check** tells you which.
 - **How the hooks get there**: on the terminal's own command line, at every launch: `codex --no-daemon -c hooks.<Event>=[…]`
-  for `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`, each one running Orchestra's own executable. **Orchestra writes
+  for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` and `PreModelRequest`, each one running Orchestra's own
+  executable. `PreToolUse` runs for every tool call (a guard rule may name no tool); `PostToolUse` only for the shell,
+  `apply_patch`, `spawn_agent` and MCP tools, the ones whose result the mode reads, so a reading tool such as `update_plan`
+  starts one program and not two. `PreModelRequest` runs once per request to the model, so that the tool calls of one answer
+  are taken as made together, as in Claude Code. **Orchestra writes
   nothing in `~/.codex` or in an account's folder.** A Codex config folder of Orchestra's own was not used because it would hide
   your settings, sign-in and trust decisions; `-c` values are a layer of their own, which Codex adds to the hooks you already
   have. `--no-daemon` is there because a session that runs in Codex's shared background server does not have the terminal's
@@ -704,10 +721,16 @@ everything about it says *experimental (not verified live)* until the check at t
   with the reason (the second time it always passes); launching agents is refused once until the plan has been consulted.
   Codex's tools are read as the ones your rules already name: its shell tool as `Bash`, `apply_patch` as an `Edit` or `Write`
   of each file in the patch, `spawn_agent` as `Agent`, and MCP tools by their own name (`mcp__second-opinion__ask` is a consult).
+  Each shell call and each file change is also put to the mode's own checks, whether the terminal is in the mode or not: a call
+  that would change Orchestra's own files (the mode's folder, its programs, the guard rules) is refused with code `SI-P1`.
+  When a guard rule and the mode answer the same call, a refusal wins and both notes reach the agent.
 - **What they cannot do**, shown as **unvalidated** and never as held: a turn that Codex or another hook of yours continues
-  anyway. Also: what Codex subagents change is not counted in the turn and gets **no receipts**; *the same test failed twice*
-  never fires (Codex gives a hook no exit code); a shell command passed as a list of words is always treated as work; and an
-  install or data folder with `%`, `^`, `$`, a backtick or quotes in its path gets no hooks at all (the card says so).
+  anyway. Also: a Codex subagent that came back is counted as a change of the turn whatever it did (Codex says nothing of
+  what it changed), and it gets **no receipts**; *the same test failed twice* is read from the command's output (Codex gives a
+  hook no exit code), the way receipts read a run whose exit code is hidden, so a test runner that prints no failure is not
+  seen; a shell command passed as a list of words is always treated as work; and an install or data folder that cannot be
+  written into a hook command (characters such as `%` or quotes, and no short name to use instead) gets no hooks at all: the
+  card and the SI menu say so with a code (`cx-path-chars`, `cx-path-form`).
   As everywhere else, any failure lets the agent continue.
 - **Check** (button on the card) says the first thing that is missing: Codex CLI not found, a Codex older than the release the
   hooks were written for, Codex's `hooks` feature turned off, hooks that Codex has not run yet (not accepted in *Hooks need

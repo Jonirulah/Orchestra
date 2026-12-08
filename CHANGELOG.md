@@ -15,14 +15,14 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   script, a formatter, an MCP tool or a subagent now make a consult stale and count as risk signals; a plain `git commit` of
   what was reviewed does not. Bounded (2 s per git call, 5000 paths); without git, outside a repository or past the bounds the
   transcript decides as before. A stale blind consult is now told that, not the empty-diff hint.
-- **Super Intelligence mode: Orchestra's own files are off limits.** While a Claude Code terminal has the mode's hooks, a file or shell call
+- **Super Intelligence mode: Orchestra's own files are off limits.** While a terminal has the mode's hooks (Claude Code; Codex and Antigravity through their adapters), a file or shell call
   that writes into `si`, `bin` or `guard` of Orchestra's data folder is refused (code `SI-P1`, the detail in `si/hook.log`), in
   subagents and with the terminal's level off too, so an agent cannot switch the mode off by rewriting its settings. Reading,
   listing, searching or copying from those folders is never refused. A barrier against the obvious write, not a sandbox: a `cd`
   in one call and a relative write in the next, paths built from variables, encoded commands, scripts, 8.3 names and junctions
   get through. The hook now also sees Write, Edit, MultiEdit, NotebookEdit, Bash and PowerShell calls; it answers those from the
-  call alone (no transcript read, no log line unless it refuses). Codex and Antigravity terminals do not have the barrier yet:
-  their adapters pass the mode only launches of work.
+  call alone (no transcript read, no log line unless it refuses). In Codex and Antigravity terminals their adapters pass the
+  same writes and shell commands to it (experimental, not verified live).
 - **Super Intelligence mode: an empty blind is not cold.** At *max*, a blind advisor that Second Opinion says got no file
   (`delta=0`) does not count as the cold look when the turn changed code; the agent is told it probably committed before
   consulting and to pass `base_ref` or attach the files. `avail=` decides whether one model family is all there is. Without
@@ -105,11 +105,14 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   existing tests (test files deleted, tests removed, ignored or skipped, assertions removed, tolerances widened, lint allows in
   test code), and `UNVALIDATED risky-edits` the files it edited on the Super Intelligence risk paths, or in a large diff, with
   no Second Opinion consult after. Every receipt states how many code files were edited. Still plain code, no tokens, at most
-  8 lines.
+  8 lines. Text that the command line prints itself (`echo`, `Write-Host` …) is never evidence; with a hidden exit code a
+  passing summary wins over incidental words (`panicked at`, `SCRIPT ERROR`) and a failing one (`ℹ fail 1`) is a failure;
+  a long output kept as a preview is read from its saved file, or reported as `output-truncated`.
 - **Guard rules (Settings → Rules).** Your own rules, checked before an agent uses a tool: `warn` adds a note, `block` denies the
   action with your message. Conditions on tool, path glob, command regex, folder and staged diff; optional expiry; global and
   per-project files that only you edit. The page shows each rule's switch, times fired and last time, and the recent firings.
-  Agents can read them (`list_rules` MCP tool) but cannot change them. Three disabled samples are included.
+  Agents can read them (`list_rules` MCP tool) but cannot change them, also before the first rule exists (the hook is there
+  whenever the rules switch is on). Three disabled samples are included.
 - **One settings file, every hook.** Receipts, guard rules and the Super Intelligence mode reach the Claude Code agents Orchestra
   launches through hooks in Orchestra's own `--settings` file, all in the same file (a terminal takes one); your Claude settings
   are untouched. Each hook is Orchestra's own executable, works offline and lets the agent continue on any failure. A call
@@ -158,6 +161,10 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 
 ### Changed
 
+- **Guard rules: the folder protection refuses writes only.** Writes to the rules folder and to the settings and programs
+  agents start with (`bin` of Orchestra's data folder) are still refused, judged by the path they resolve to (the same barrier as
+  the Super Intelligence mode); reading the rules through a shell (`cat`, `rg`) or a command that merely names a `guard/` path
+  is no longer refused.
 - Token counts are **per turn**: Antigravity reports the totals of a conversation, so the header, the log and the live drawer
   now show this turn's new input and, apart, what was read from the provider's cache (`2.5k (+8.0k cached)→99 tokens`). HTTP
   models report and bill the cached part apart too.

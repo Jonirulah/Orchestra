@@ -32,19 +32,29 @@ use serde_json::{json, Map, Value};
 
 use crate::si_mode::{self, Level};
 
+/// What the output of a run shows: the shell's result in Codex has no exit code, so "failed" is read from its output
+/// the same way the receipts read it.
+use crate::receipt::evidence;
+
 /// The `<kind>` of `--agent-hook <kind> <event> <dir>`.
 pub const KIND: &str = "codex";
-/// The hook events Orchestra registers in Codex, ONE command each. Changing this list, the command or the timeout
-/// changes the hook declarations, and Codex asks every user to review them again (trust goes by their hash).
-pub const EVENTS: [&str; 4] = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"];
+/// The hook events Orchestra registers in Codex, ONE command each. Changing this list, the command, the matcher or the
+/// timeout changes the hook declarations, and Codex asks every user to review them again (trust goes by their hash).
+/// `PreModelRequest` only tells the adapter where one model response ends and the next begins (it prints nothing).
+pub const EVENTS: [&str; 5] = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "PreModelRequest"];
 /// Handler `timeout` in seconds. A hook that takes longer is dropped by Codex and the turn goes on (fail open).
 pub const TIMEOUT_SECS: u32 = 20;
 /// The Codex CLI release whose documentation and source this adapter was written against.
 pub const CHECKED_VERSION: [u32; 3] = [0, 174, 0];
 
 const STDIN_MAX: u64 = 8 * 1024 * 1024;
-/// A shadow transcript past this size starts again at the next prompt.
+/// A shadow transcript past this size is rewritten at the next turn (see `Shadow::rotate`).
 const SHADOW_MAX: u64 = 2 * 1024 * 1024;
+/// Past this a transcript is not read back to be rewritten (it starts again): only a hook that failed to rotate it
+/// for a long time gets there.
+const SHADOW_READ_MAX: u64 = 64 * 1024 * 1024;
+/// Answered consults of the session a rewritten transcript keeps (the core counts them).
+const SHADOW_KEEP_CONSULTS: usize = 256;
 /// What the indicator reads back (the core reads its own tail, 4 MB).
 const SHADOW_TAIL: u64 = 4 * 1024 * 1024;
 const SHADOW_DAYS: u64 = 14;
@@ -85,8 +95,13 @@ fn quotable(p: &str) -> bool {
     absolute(p) && p.chars().all(|c| c.is_alphanumeric() || matches!(c, '\\' | ':' | '.' | '_' | '-' | '~' | ' '))
 }
 
+/// Backslashes, no verbatim prefix (`\\?\C:\…` is `C:\…`, `\\?\UNC\srv\share` is `\\srv\share`), no trailing separator.
 fn clean_path(p: &str) -> String {
-    let p = p.strip_prefix("\\\\?\\").unwrap_or(p).replace('/', "\\");
+    let p = p.replace('/', "\\");
+    let p = match p.strip_prefix("\\\\?\\UNC\\") {
+        Some(share) => format!("\\\\{share}"),
+        None => p.strip_prefix("\\\\?\\").unwrap_or(&p).to_string(),
+    };
     let keep = if p.len() == 3 && p.as_bytes()[1] == b':' { p.as_str() } else { p.trim_end_matches('\\') };
     keep.to_string()
 }
@@ -294,6 +309,7 @@ pub fn handle(event: &str, payload: &str, data: &Path, env: &HookEnv, cores: &Co
         "PreToolUse" => cx.pre_tool(),
         "PostToolUse" => cx.post_tool(),
         "Stop" => cx.stop(),
+        "PreModelRequest" => cx.model_request(),
         _ => return None,
     };
     if let Some(decision) = a.rule {
@@ -323,20 +339,39 @@ impl Cx<'_> {
     }
 
     fn user_prompt(&self) -> Answer {
-        let Some(sh) = &self.shadow else { return Answer::quiet() };
-        let made;
-        let turn = if self.turn.is_empty() {
-            made = format!("t{}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
-            made.as_str()
-        } else {
-            self.turn
-        };
-        sh.begin_turn(turn);
+        if let Some(sh) = &self.shadow {
+            let made;
+            let turn = if self.turn.is_empty() {
+                made = format!("t{}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+                made.as_str()
+            } else {
+                self.turn
+            };
+            sh.begin_turn(turn);
+        }
+        // Asked whether the pane is in the mode or not: the core decides what a prompt means to it. What it says goes
+        // to the model only where the mode can work (a pane in the mode, a session to record).
         let out = (self.cores.si)(&self.core_input("UserPromptSubmit", json!({ "prompt": self.v["prompt"].as_str().unwrap_or("") })), &self.si_dir);
-        match out.as_ref().and_then(|o| o["hookSpecificOutput"]["additionalContext"].as_str()).filter(|t| !t.trim().is_empty()) {
+        match out.as_ref().and_then(|o| o["hookSpecificOutput"]["additionalContext"].as_str()).filter(|t| !t.trim().is_empty() && self.shadow.is_some()) {
             Some(text) => Answer::says(context("UserPromptSubmit", text)),
             None => Answer::quiet(),
         }
+    }
+
+    /// A model request of the turn starts: the tool calls that follow, until the next one, are ONE response of the
+    /// model (Codex starts them while that response still streams, so their order says nothing about it). Prints
+    /// nothing: Codex only logs what this event's hooks say.
+    fn model_request(&self) -> Answer {
+        let Some(sh) = &self.shadow else { return Answer::quiet() };
+        // Compactions are model requests too, without tool calls of the turn.
+        if self.v["kind"].as_str().is_some_and(|k| k != "sampling") || self.turn.is_empty() {
+            return Answer::quiet();
+        }
+        if let Some(request) = self.v["request_id"].as_str().filter(|r| valid_message_id(r)) {
+            sh.ensure_turn(self.turn);
+            sh.set_message(self.turn, request);
+        }
+        Answer::quiet()
     }
 
     fn pre_tool(&self) -> Answer {
@@ -348,7 +383,7 @@ impl Cx<'_> {
         let mapped = map_tool(name, &self.v["tool_input"], self.cwd);
         if let Some(sh) = &self.shadow {
             sh.ensure_turn(self.turn);
-            sh.append(&tool_use_line(&mapped, id));
+            sh.append(&tool_use_line(&mapped, id, sh.message(self.turn).as_deref()));
         }
         // 1. The user's guard rules (they also hold inside subagents). One Codex call can be several Claude-shaped
         //    ones (a patch over three files): the first refusal wins, the notes add up.
@@ -362,26 +397,24 @@ impl Cx<'_> {
                 self.record_denied(&mapped, id, reason);
                 return Answer { out: Some(deny(reason)), rule: Some("deny") };
             }
-            if let Some(n) = h["additionalContext"].as_str().filter(|n| !n.trim().is_empty()) {
-                if !notes.iter().any(|x| x == n) {
-                    notes.push(n.to_string());
-                }
-            }
+            add_note(&mut notes, h);
         }
-        // 2. The mode: the plan is consulted before work is launched.
-        if self.shadow.is_some() {
-            for m in mapped.iter().filter(|m| si_mode::is_work_launch(&m.tool, &m.input)) {
-                let input = self.core_input("PreToolUse", json!({ "tool_name": m.tool, "tool_input": m.input, "tool_use_id": id }));
-                let out = (self.cores.si)(&input, &self.si_dir);
-                let h = out.as_ref().map(|o| &o["hookSpecificOutput"]);
-                if let Some(reason) = h.filter(|h| h["permissionDecision"].as_str() == Some("deny")).and_then(|h| h["permissionDecisionReason"].as_str()).filter(|r| !r.trim().is_empty()) {
-                    self.record_denied(&mapped, id, reason);
-                    return Answer::says(deny(reason));
-                }
+        let rule = (!notes.is_empty()).then_some("warn");
+        // 2. The mode's core gets every write, shell command and work launch, in or out of the mode and inside
+        //    subagents too: it refuses a launch before the plan is consulted, and it is where a barrier around
+        //    Orchestra's own folders is decided. It answers nothing when it has nothing to say. A refusal wins.
+        for m in mapped.iter().filter(|m| for_the_mode(m)) {
+            let input = self.core_input("PreToolUse", json!({ "tool_name": m.tool, "tool_input": m.input, "tool_use_id": id }));
+            let Some(out) = (self.cores.si)(&input, &self.si_dir) else { continue };
+            let h = &out["hookSpecificOutput"];
+            if let Some(reason) = Some(h).filter(|h| h["permissionDecision"].as_str() == Some("deny")).and_then(|h| h["permissionDecisionReason"].as_str()).filter(|r| !r.trim().is_empty()) {
+                self.record_denied(&mapped, id, reason);
+                return Answer::says(deny(reason));
             }
+            add_note(&mut notes, h);
         }
         if !notes.is_empty() {
-            return Answer { out: Some(context("PreToolUse", &notes.join("\n"))), rule: Some("warn") };
+            return Answer { out: Some(context("PreToolUse", &notes.join("\n"))), rule };
         }
         Answer::quiet()
     }
@@ -394,7 +427,6 @@ impl Cx<'_> {
     }
 
     fn post_tool(&self) -> Answer {
-        let Some(sh) = &self.shadow else { return Answer::quiet() };
         let name = self.v["tool_name"].as_str().unwrap_or("");
         if name.is_empty() {
             return Answer::quiet();
@@ -402,13 +434,27 @@ impl Cx<'_> {
         let id = self.v["tool_use_id"].as_str().unwrap_or("");
         let mapped = map_tool(name, &self.v["tool_input"], self.cwd);
         let resp = &self.v["tool_response"];
-        let failed = response_failed(resp);
-        // Only an advisor's answer is read by the mode, and only its first line.
-        let consult = mapped.iter().any(|m| si_mode::consult_of(&m.tool, &m.input).is_some());
-        let text = if consult { consult_head(&response_text(resp)) } else { String::new() };
-        sh.ensure_turn(self.turn);
-        sh.append(&tool_result_line(&ids_of(&mapped, id), failed, &text));
-        Answer::quiet()
+        let consults: Vec<&Mapped> = mapped.iter().filter(|m| si_mode::consult_of(&m.tool, &m.input).is_some()).collect();
+        if let Some(sh) = &self.shadow {
+            let failed = result_failed(mapped.iter().any(|m| m.tool == "Bash"), resp);
+            // Only an advisor's answer is read by the mode, and only its first line.
+            let text = if consults.is_empty() { String::new() } else { consult_head(&response_text(resp)) };
+            sh.ensure_turn(self.turn);
+            sh.append(&tool_result_line(&ids_of(&mapped, id), failed, &text));
+        }
+        // Second Opinion's answers go to the mode's core as they came (in memory only), in or out of the mode: what
+        // it adds there reaches the model.
+        let mut notes: Vec<String> = Vec::new();
+        for m in consults {
+            let input = self.core_input("PostToolUse", json!({ "tool_name": m.tool, "tool_input": m.input, "tool_response": resp, "tool_use_id": id }));
+            if let Some(out) = (self.cores.si)(&input, &self.si_dir) {
+                add_note(&mut notes, &out["hookSpecificOutput"]);
+            }
+        }
+        if notes.is_empty() {
+            return Answer::quiet();
+        }
+        Answer::says(context("PostToolUse", &notes.join("\n")))
     }
 
     fn stop(&self) -> Answer {
@@ -437,6 +483,26 @@ fn deny(reason: &str) -> String {
 
 fn context(event: &str, text: &str) -> String {
     ascii_json(&json!({ "hookSpecificOutput": { "hookEventName": event, "additionalContext": text } }))
+}
+
+/// A core's `additionalContext`, once.
+fn add_note(notes: &mut Vec<String>, h: &Value) {
+    if let Some(n) = h["additionalContext"].as_str().filter(|n| !n.trim().is_empty()) {
+        if !notes.iter().any(|x| x == n) {
+            notes.push(n.to_string());
+        }
+    }
+}
+
+/// The Claude-shaped calls the mode's core is asked about on PreToolUse: writes, shell commands, work launches.
+/// Tools that only read are not (the core has nothing to refuse there).
+fn for_the_mode(m: &Mapped) -> bool {
+    matches!(m.tool.as_str(), "Bash" | "PowerShell" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") || si_mode::is_work_launch(&m.tool, &m.input)
+}
+
+/// A request id Codex made, as it may go into a file and a transcript line.
+fn valid_message_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
 }
 
 // ───────────────────────────── the shadow transcript ─────────────────────────────
@@ -472,15 +538,77 @@ impl Shadow<'_> {
     fn begin_turn(&self, turn: &str) {
         let f = self.file();
         match std::fs::metadata(&f) {
-            Ok(m) if m.len() > SHADOW_MAX => {
-                let _ = std::fs::remove_file(&f);
-            }
+            Ok(m) if m.len() > SHADOW_MAX => self.rotate(m.len()),
             Ok(_) => {}
             Err(_) => prune(&self.dir),
         }
         self.append(&json!({ "type": "user", "promptId": turn, "message": { "role": "user", "content": "" } }));
         let _ = std::fs::write(self.turn_file(), turn);
         let _ = std::fs::write(self.dir.join(format!("pane-{}.json", self.pane)), json!({ "session": self.session, "t": now_secs() }).to_string());
+    }
+
+    /// A transcript past its cap, at the start of a turn: rewritten with what the session still needs, never deleted.
+    /// Kept: the consults that answered in the part that goes (their call and result lines, the last
+    /// [`SHADOW_KEEP_CONSULTS`]: the core counts the session's consults and when the last one answered from them) and
+    /// everything from the last prompt on (the turn that just ended). The rest goes. Written beside it, then renamed.
+    fn rotate(&self, len: u64) {
+        let f = self.file();
+        let text = if len <= SHADOW_READ_MAX { std::fs::read_to_string(&f).unwrap_or_default() } else { String::new() };
+        let lines: Vec<&str> = text.lines().collect();
+        let parsed: Vec<Option<Value>> = lines.iter().map(|l| serde_json::from_str(l).ok()).collect();
+        let last_prompt = parsed.iter().rposition(|v| v.as_ref().is_some_and(|v| v["type"] == "user" && v["promptId"].is_string())).unwrap_or(lines.len());
+        // Consult calls of the part that goes, by tool_use id -> line; then the results that answered them.
+        let mut calls: HashMap<String, usize> = HashMap::new();
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        for (i, v) in parsed[..last_prompt].iter().enumerate() {
+            let Some(v) = v else { continue };
+            for it in v["message"]["content"].as_array().into_iter().flatten() {
+                match it["type"].as_str() {
+                    Some("tool_use") if si_mode::consult_of(it["name"].as_str().unwrap_or(""), &it["input"]).is_some() => {
+                        calls.insert(it["id"].as_str().unwrap_or("").to_string(), i);
+                    }
+                    Some("tool_result") => {
+                        if let Some(call) = calls.remove(it["tool_use_id"].as_str().unwrap_or("")) {
+                            pairs.push((call, i));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let skip = pairs.len().saturating_sub(SHADOW_KEEP_CONSULTS);
+        let mut keep: Vec<usize> = pairs[skip..].iter().flat_map(|(a, b)| [*a, *b]).collect();
+        keep.sort_unstable();
+        keep.dedup();
+        let mut out = String::new();
+        for i in keep.into_iter().chain(last_prompt..lines.len()) {
+            out.push_str(lines[i]);
+            out.push('\n');
+        }
+        let tmp = self.dir.join(format!("{}.jsonl.tmp", self.session));
+        if std::fs::write(&tmp, out).is_err() || std::fs::rename(&tmp, &f).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(&f);
+        }
+    }
+
+    /// The model request the next tool calls of `turn` belong to (see [`Cx::model_request`]).
+    fn set_message(&self, turn: &str, request: &str) {
+        let _ = std::fs::write(self.message_file(), json!({ "turn": turn, "request": request }).to_string());
+    }
+
+    /// The model request of `turn` the calls belong to; `None` when none was seen in this turn (each call is then its
+    /// own message, as before this was known).
+    fn message(&self, turn: &str) -> Option<String> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(self.message_file()).ok()?).ok()?;
+        if turn.is_empty() || v["turn"].as_str() != Some(turn) {
+            return None;
+        }
+        v["request"].as_str().filter(|r| valid_message_id(r)).map(str::to_string)
+    }
+
+    fn message_file(&self) -> PathBuf {
+        self.dir.join(format!("{}.msg", self.session))
     }
 
     /// Any other event: a turn whose prompt was never seen (the hooks were trusted after it, a turn something else
@@ -501,7 +629,7 @@ fn prune(dir: &Path) {
     let limit = Duration::from_secs(SHADOW_DAYS * 86_400);
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if !(name.ends_with(".jsonl") || name.ends_with(".turn") || name.starts_with("pane-")) {
+        if !(name.ends_with(".jsonl") || name.ends_with(".turn") || name.ends_with(".msg") || name.starts_with("pane-")) {
             continue;
         }
         let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > limit);
@@ -516,10 +644,16 @@ fn ids_of(mapped: &[Mapped], id: &str) -> Vec<String> {
     (0..mapped.len().max(1)).map(|i| if i == 0 || id.is_empty() { id.to_string() } else { format!("{id}#{i}") }).collect()
 }
 
-fn tool_use_line(mapped: &[Mapped], id: &str) -> Value {
+/// `message` = the model request the call belongs to: Claude Code's lines of one message share `message.id`, and the
+/// core takes the calls of one message as made together.
+fn tool_use_line(mapped: &[Mapped], id: &str, message: Option<&str>) -> Value {
     let ids = ids_of(mapped, id);
     let content: Vec<Value> = mapped.iter().zip(&ids).map(|(m, id)| json!({ "type": "tool_use", "id": id, "name": m.shadow_tool, "input": m.shadow_input })).collect();
-    json!({ "type": "assistant", "message": { "role": "assistant", "content": content } })
+    let mut line = json!({ "type": "assistant", "message": { "role": "assistant", "content": content } });
+    if let Some(m) = message {
+        line["message"]["id"] = json!(m);
+    }
+    line
 }
 
 fn tool_result_line(ids: &[String], failed: bool, text: &str) -> Value {
@@ -1077,9 +1211,9 @@ fn read_only_git(rest: &[&str]) -> bool {
 
 // ───────────────────────────── tool results ─────────────────────────────
 
-/// Did the tool call fail, as far as its hook payload says? Only shapes that say so are read: at rust-v0.174.0 a
-/// shell command's `tool_response` is its output text alone (no exit code), so a failed test run is NOT seen and
-/// "the same test or build failed twice" cannot fire for Codex.
+/// Did the tool call fail, as far as the SHAPE of its hook payload says? At rust-v0.174.0 a shell command's
+/// `tool_response` is its output text alone (no exit code: core/src/tools/context.rs `post_tool_use_response` of
+/// `ExecCommandToolOutput`), so for the shell [`result_failed`] also reads the output.
 pub fn response_failed(resp: &Value) -> bool {
     match resp {
         Value::String(s) => text_failed(s),
@@ -1095,6 +1229,12 @@ pub fn response_failed(resp: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// [`response_failed`], and for a shell command (whose result is its output alone) what the output shows: read the
+/// way the receipts read a run whose exit code is hidden (receipt_evidence.rs `shows_failure`, the same source).
+pub fn result_failed(shell: bool, resp: &Value) -> bool {
+    response_failed(resp) || (shell && evidence::shows_failure(&response_text(resp)))
 }
 
 /// `Exit code: N` / `Process exited with code N` on the first line (how Codex heads some tool outputs).
@@ -1306,12 +1446,20 @@ pub struct HooksInfo {
     /// `[event, command]` pairs; empty when the paths of this install cannot be written for Codex's shells.
     pub commands: Vec<(String, String)>,
     pub timeout: u32,
+    /// Why there is no command, as a code for the UI (no path in it): `cx-path-chars` = a path has characters neither
+    /// form can carry and no short name; `cx-path-form` = a path that is not a full local or share path.
+    pub problem: Option<&'static str>,
 }
 
 pub fn hooks_info(exe: &Path, data: &Path) -> HooksInfo {
     let (exe, data) = (exe.to_string_lossy(), data.to_string_lossy());
     let commands: Option<Vec<(String, String)>> = EVENTS.iter().map(|e| hook_command(&exe, &data, e).map(|c| (e.to_string(), c))).collect();
-    HooksInfo { commands: commands.unwrap_or_default(), timeout: TIMEOUT_SECS }
+    let problem = match &commands {
+        Some(_) => None,
+        None if [&exe, &data].iter().all(|p| absolute(&clean_path(p))) => Some("cx-path-chars"),
+        None => Some("cx-path-form"),
+    };
+    HooksInfo { commands: commands.unwrap_or_default(), timeout: TIMEOUT_SECS, problem }
 }
 
 /// The hook commands of this Orchestra, for the launch of Codex panes.

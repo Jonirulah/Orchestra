@@ -50,12 +50,13 @@ test('helpers', () => {
 });
 
 test('a green that proves nothing, test erosion and risky edits are flagged, not dropped', () => {
-  for (const c of ['zero-tests', 'no-test-evidence', 'test-erosion', 'risky-unvalidated'] as const) {
+  for (const c of ['zero-tests', 'no-test-evidence', 'output-truncated', 'test-erosion', 'risky-unvalidated'] as const) {
     assert.ok(WARNING_CODES.includes(c), c);
     assert.equal(receiptLevel({ ...base, warnings: [c] }), 'bad', `${c} alone must not read as a clean receipt`);
   }
   const r = { ...base, warnings: ['dirty-after-test', 'test-erosion', 'risky-unvalidated', 'zero-tests', 'cut'] };
   assert.deepEqual(receiptWarnings(r), ['cut', 'zero-tests', 'risky-unvalidated', 'test-erosion', 'dirty-after-test']);
   assert.equal(warningKey('no-test-evidence'), 'noTestEvidence');
+  assert.equal(warningKey('output-truncated'), 'outputTruncated');
   assert.equal(warningKey('risky-unvalidated'), 'riskyUnvalidated');
 });
