@@ -570,6 +570,9 @@ closed. It is **off** until you tick an account and confirm.
   the tool descriptions refreshes when the agent session restarts.
 - **OpenRouter key** (optional): kept in the Windows Credential Manager and also written into the MCP config of each account where
   the server is registered, because the server needs it when Orchestra is closed.
+- **When the agent consults by itself**: the server gives the agent short usage instructions (MCP server instructions), so
+  it asks on its own before big or risky work, before calling something important done and when a failure resists two
+  attempts, with no rule needed in your CLAUDE.md or AGENTS.md. The Super Intelligence mode is only needed to *require* it.
 - **Session context**: from Claude Code and Codex the server reads the current session transcript; from Antigravity and opencode
   there is no transcript, so the agent has to put the context in the question or pass files.
 
@@ -775,7 +778,9 @@ The Settings card lists the agents it works with: a terminal whose agent has no 
 unavailable, and one whose hooks were built from the agent's documentation and not yet seen working says *experimental (not
 verified live)*.
 
-- **Turn it on**: the **SI** button in the terminal's header → *Consult*, *Debate* or *Max* (*Off* to stop; *Follow the default*
+- **Levels**: the default is **On demand**: nothing is enforced and the agent consults Second Opinion on its own when it judges
+  it worthwhile (the addon tells it when: before big work, before calling something done, when stuck).
+- **Turn it on**: the **SI** button in the terminal's header → *Consult*, *Debate* or *Max* (*On demand* to stop enforcing; *Follow the default*
   to go back to the account's or the global level). **Settings → Addons → Second Opinion → Super Intelligence mode** has the
   default level for new and existing terminals, a default per account, and the rules below. Second Opinion must be registered in
   that Claude account.

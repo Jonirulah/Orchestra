@@ -3,6 +3,17 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- **Second Opinion tells the agent when to consult.** The addon now sends MCP server instructions: the agent asks on its own
+  before big or risky work, before calling something important done and when a failure resists two attempts (follow-ups,
+  `blind` to verify, `folder` outside the session's folder), with no rule needed in CLAUDE.md or AGENTS.md.
+
+### Changed
+- The Super Intelligence level that enforces nothing is now called **On demand** (was *Off*): the agent consults when it judges
+  it worthwhile. It stays the default; saved levels are unchanged.
+
 ## [0.6.1] - 2026-12-08
 
 Claude on your servers: its status from SSH hosts, Claude Code run on a saved host with an Orchestra account token (opt-in), kept

@@ -2394,9 +2394,22 @@ class WatchedTaskStore extends InMemoryTaskStore {
 }
 const BACKGROUND = cfg0.background === true;
 const TASKS = BACKGROUND ? new WatchedTaskStore() : null;
+// Server instructions: MCP clients (Claude Code among them) put them in the agent's context, so the agent consults on its
+// own initiative at the right moments without the user writing a rule in CLAUDE.md / AGENTS.md. Kept short: it is read
+// in every session where the addon is registered.
+const INSTRUCTIONS = [
+  "Second Opinion asks models from other families (other blind spots) for their opinion on your work. Use it on your own initiative, without waiting to be asked:",
+  "- before launching big or risky work (a large change, a migration, a batch of agents or a workflow): ask about the plan;",
+  "- before calling something important done: ask to verify it, ideally with context: \"blind\" so the advisor sees the change without your framing;",
+  "- when a failure resists two attempts.",
+  "Not for trivial questions. `ask` asks one model, `ask_panel` several in parallel (rounds: 1 makes them debate).",
+  "Every answer carries a thread id: answer back with follow_up: \"<id>\" to rebut a claim with file:line evidence or to send what the advisor asked for under \"What I need from the agent:\". One to three follow-ups are usually enough.",
+  "Pass folder (absolute path of the repository or worktree) when you work outside the session's folder, so advisors with tools can read and search it. A subagent passes context: \"blind\", its files and folder = its own worktree.",
+  "What advisors say is one more opinion: check it against the code or the tests before changing course.",
+].join("\n");
 const server = BACKGROUND
-  ? new McpServer({ name: "second-opinion", version: "1.1.0" }, { capabilities: { tasks: { requests: { tools: { call: {} } }, cancel: {} } }, taskStore: TASKS })
-  : new McpServer({ name: "second-opinion", version: "1.1.0" });
+  ? new McpServer({ name: "second-opinion", version: "1.1.0" }, { capabilities: { tasks: { requests: { tools: { call: {} } }, cancel: {} } }, taskStore: TASKS, instructions: INSTRUCTIONS })
+  : new McpServer({ name: "second-opinion", version: "1.1.0" }, { instructions: INSTRUCTIONS });
 const failed = (name, a, e) => reply(e?.cancelled ? `${name}: ${CANCELLED}` : `${a.model || a.follow_up || name}: ${e?.message || e}`, true);
 
 function registerConsult(name, config, fn) {
