@@ -6,12 +6,15 @@
   import { ACCOUNT_COLORS, hostSecretKey } from '../lib/model.ts';
   import type { Host } from '../lib/model.ts';
   import { folderOrder } from '../lib/hostview.ts';
+  import RemoteStatusLine from './RemoteStatusLine.svelte';
 
   let h = $state<Host>({ ...app.hostDialog!, tags: [...app.hostDialog!.tags] });
   /** Folders that already exist (in the sidebar order), to suggest them in the «Folder» field. */
   const folders = folderOrder(app.hosts, app.settings.hostFolders);
   let tagsText = $state(h.tags.join(', '));
   const exists = $derived(app.hosts.some((x) => x.id === h.id));
+  /** The status line block talks to the SAVED host (its login and secrets are the ones in the vault). */
+  const savedHost = $derived(app.hosts.find((x) => x.id === h.id));
   const valid = $derived(h.host.trim().length > 0);
 
   // ---- access (password / key): the UI only WRITES secrets, never reads them ----
@@ -156,6 +159,11 @@
       <label class="chk"><input type="checkbox" bind:checked={h.tmux} /> {@html t('host.dialog.tmuxLabel')}</label>
       <label class="chk"><input type="checkbox" bind:checked={h.remoteMetrics} /> {t('host.dialog.remoteMetricsLabel')}</label>
       <span class="hint">{t('host.dialog.remoteMetricsHint')}</span>
+      <label class="chk"><input type="checkbox" bind:checked={h.claudeStatus} /> {t('host.dialog.claudeStatusLabel')}</label>
+      <span class="hint">{t('host.dialog.claudeStatusHint')}</span>
+      {#if h.claudeStatus}
+        {#if savedHost}<RemoteStatusLine host={savedHost} />{:else}<span class="hint">{t('host.dialog.rsl.saveFirst')}</span>{/if}
+      {/if}
       <div class="field"><span>{t('host.dialog.colorLabel')}</span>
         <div class="colors">
           <button class="sw none" class:on={!h.color} onclick={() => (h.color = undefined)} title={t('host.dialog.noColorTitle')}>∅</button>

@@ -1,0 +1,345 @@
+//! Claude Code running on an SSH host: the two things that need the server itself (everything else comes from the pane's
+//! terminal output, see src/lib/remoteclaude.ts).
+//!
+//! 1. Reading and writing `~/.claude/settings.json` for the explicit "Show Claude status from this host" action. The
+//!    frontend decides WHAT to write (src/lib/remotestatusline.ts) and the user confirms it; this module only moves bytes.
+//!    The write is a compare-and-swap in ONE remote script: the file must still be exactly what the user saw, then the new
+//!    content goes to a temporary file in the same folder that replaces it with `mv` (the old mode is kept). A symlinked
+//!    settings.json (dotfiles managers) is never replaced.
+//! 2. The tail of a session transcript for the agent card (`tail -c`), located by its session UUID only.
+//!
+//! Transport (same as remote_metrics.rs / sftp.rs): the system `ssh` with `remote_metrics::base_args` (StrictHostKeyChecking=yes,
+//! BatchMode unless the vault has a secret, which travels by NAME through askpass), one process per call, arguments as an
+//! array, and the remote command is the constant `sh -s`: the script goes over stdin. The only variable parts of a script
+//! are a validated UUID and base64 text, so nothing the server or the user typed can become shell syntax. Server output is
+//! data: size-capped and parsed, never executed.
+
+use std::process::Command;
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::mcp_exec::run_process_input;
+use crate::remote_metrics::{base_args, build_env, classify, Dest, Kind};
+
+/// Largest settings.json Orchestra will read or write.
+pub const MAX_SETTINGS: usize = 256 * 1024;
+/// Bytes of transcript read from the end of the file on the server, and the local cap (a bit more, never less).
+pub const TAIL_BYTES: usize = 900_000;
+const MAX_TAIL_OUT: usize = TAIL_BYTES + 64 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(25);
+/// Heredoc delimiter of the base64 blocks; base64 can never contain `_`, so it cannot appear inside them.
+const EOF_MARK: &str = "ORCHESTRA_B64_END";
+
+const READ_SCRIPT: &str = r#"f="$HOME/.claude/settings.json"
+if [ -L "$f" ]; then echo 'orchestra:link'
+elif [ -f "$f" ]; then echo 'orchestra:file'; cat -- "$f"
+elif [ -e "$f" ]; then echo 'orchestra:other'
+else echo 'orchestra:none'; fi
+"#;
+
+fn ssh_command(dest: &Dest) -> Command {
+    let mut a = base_args(dest);
+    a.push("sh".into());
+    a.push("-s".into());
+    let mut c = Command::new("ssh");
+    c.args(a);
+    for (k, v) in build_env(dest) {
+        c.env(k, v);
+    }
+    c
+}
+
+/// Runs `script` on the host. `Err` carries a short reason: `hostkey`, `auth`, `network: …`, `timeout`, `ssh: …`.
+fn run(dest: &Dest, script: &str, cap: usize) -> Result<(Vec<u8>, bool), String> {
+    dest.validate()?;
+    let out = run_process_input(ssh_command(dest), script.as_bytes().to_vec(), TIMEOUT, cap);
+    if let Some(e) = out.spawn_error {
+        return Err(e);
+    }
+    if out.timed_out {
+        return Err("timeout".into());
+    }
+    if out.exit_code == Some(255) || out.exit_code.is_none() {
+        let (kind, msg) = classify(&String::from_utf8_lossy(&out.stderr), out.exit_code, false);
+        return Err(match kind {
+            Kind::HostKey => "hostkey".into(),
+            Kind::Auth => "auth".into(),
+            Kind::Network => format!("network: {msg}"),
+            _ => format!("ssh: {msg}"),
+        });
+    }
+    Ok((out.stdout, out.truncated))
+}
+
+// ---------- settings.json ----------
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsFile {
+    /// `file`, `none` (no settings.json yet), `link` (a symlink: Orchestra won't replace it) or `other` (not a regular file).
+    pub state: String,
+    pub content: String,
+}
+
+/// Splits the read script's output: marker line, then the file.
+pub fn parse_read(out: &[u8], truncated: bool) -> Result<SettingsFile, String> {
+    if truncated || out.len() > MAX_SETTINGS + 64 {
+        return Err("settings.json is too large".into());
+    }
+    let text = String::from_utf8(out.to_vec()).map_err(|_| "settings.json is not UTF-8 text".to_string())?;
+    let (first, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
+    let state = match first.trim_end_matches('\r') {
+        "orchestra:file" => "file",
+        "orchestra:none" => "none",
+        "orchestra:link" => "link",
+        "orchestra:other" => "other",
+        _ => return Err("unexpected answer from the server".into()),
+    };
+    Ok(SettingsFile { state: state.into(), content: if state == "file" { rest.to_string() } else { String::new() } })
+}
+
+fn valid_b64(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+}
+
+/// Base64 text as heredoc lines of 76 characters (some `base64 -d` dislike very long lines).
+fn b64_block(b64: &str) -> String {
+    let mut s = String::new();
+    for chunk in b64.as_bytes().chunks(76) {
+        s.push_str(std::str::from_utf8(chunk).unwrap_or(""));
+        s.push('\n');
+    }
+    s
+}
+
+/// The write script. `expected` = base64 of the content the user confirmed (`None`: the file must not exist).
+/// Answers one line: `orchestra:ok`, `orchestra:changed`, `orchestra:link` or `orchestra:error`.
+pub fn write_script(expected: Option<&str>, next: &str) -> Result<String, String> {
+    if !valid_b64(next) || expected.is_some_and(|e| !valid_b64(e)) {
+        return Err("invalid content".into());
+    }
+    if next.len() > MAX_SETTINGS * 4 / 3 + 8 || expected.is_some_and(|e| e.len() > MAX_SETTINGS * 4 / 3 + 8) {
+        return Err("settings.json is too large".into());
+    }
+    let mut s = String::from(
+        "umask 077\n\
+         d=\"$HOME/.claude\"; f=\"$d/settings.json\"; t=\"$d/.settings.json.orchestra-$$\"\n\
+         if [ -L \"$f\" ]; then echo 'orchestra:link'; exit 0; fi\n\
+         mkdir -p \"$d\" || { echo 'orchestra:error'; exit 0; }\n\
+         same() { if command -v cmp >/dev/null 2>&1; then cmp -s \"$1\" \"$2\"; else [ \"$(cksum < \"$1\")\" = \"$(cksum < \"$2\")\" ]; fi; }\n",
+    );
+    match expected {
+        None => s.push_str("if [ -e \"$f\" ]; then echo 'orchestra:changed'; exit 0; fi\n"),
+        Some(e) => {
+            s.push_str(&format!("base64 -d > \"$t.old\" <<'{EOF_MARK}' || {{ rm -f \"$t.old\"; echo 'orchestra:error'; exit 0; }}\n"));
+            s.push_str(&b64_block(e));
+            s.push_str(&format!("{EOF_MARK}\n"));
+            s.push_str("if [ ! -f \"$f\" ] || ! same \"$t.old\" \"$f\"; then rm -f \"$t.old\"; echo 'orchestra:changed'; exit 0; fi\nrm -f \"$t.old\"\n");
+        }
+    }
+    s.push_str(&format!("base64 -d > \"$t\" <<'{EOF_MARK}' || {{ rm -f \"$t\"; echo 'orchestra:error'; exit 0; }}\n"));
+    s.push_str(&b64_block(next));
+    s.push_str(&format!("{EOF_MARK}\n"));
+    s.push_str(
+        "if [ -f \"$f\" ]; then m=$(stat -c %a \"$f\" 2>/dev/null) && chmod \"$m\" \"$t\" 2>/dev/null; fi\n\
+         if mv -f \"$t\" \"$f\"; then echo 'orchestra:ok'; else rm -f \"$t\"; echo 'orchestra:error'; fi\n",
+    );
+    Ok(s)
+}
+
+pub fn parse_write(out: &[u8]) -> Result<String, String> {
+    let text = String::from_utf8_lossy(out);
+    match text.lines().map(str::trim).find(|l| l.starts_with("orchestra:")) {
+        Some("orchestra:ok") => Ok("ok".into()),
+        Some("orchestra:changed") => Ok("changed".into()),
+        Some("orchestra:link") => Ok("link".into()),
+        _ => Err("could not write settings.json".into()),
+    }
+}
+
+/// Reads the host's `~/.claude/settings.json` (nothing is created).
+#[tauri::command(async)]
+pub fn remote_claude_settings_read(dest: Dest) -> Result<SettingsFile, String> {
+    let (out, truncated) = run(&dest, READ_SCRIPT, MAX_SETTINGS + 4096)?;
+    parse_read(&out, truncated)
+}
+
+/// Replaces the host's `~/.claude/settings.json` with `next` (base64) only if it still is `expected` (base64; `None` = it
+/// must not exist). Returns `ok`, `changed` (someone edited it meanwhile: nothing written) or `link` (a symlink: nothing written).
+#[tauri::command(async)]
+pub fn remote_claude_settings_write(dest: Dest, expected: Option<String>, next: String) -> Result<String, String> {
+    let script = write_script(expected.as_deref(), &next)?;
+    let (out, _) = run(&dest, &script, 4096)?;
+    parse_write(&out)
+}
+
+// ---------- transcript tail for the agent card ----------
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteCard {
+    pub title: Option<String>,
+    pub current: Option<String>,
+    pub model: Option<String>,
+    pub last_prompt: Option<String>,
+    pub ctx_tokens: u64,
+    pub last_request_at: Option<u64>,
+    pub cache_ttl: u64,
+    pub todos: Vec<crate::agents::Todo>,
+}
+
+/// The tail script for a session. `None` unless `id` is a lower-case session UUID (the only variable part).
+pub fn tail_script(id: &str) -> Option<String> {
+    if !crate::agents::is_session_id(id) {
+        return None;
+    }
+    Some(format!(
+        "for f in \"$HOME\"/.claude/projects/*/{id}.jsonl; do\n\
+         if [ -f \"$f\" ]; then tail -c {TAIL_BYTES} -- \"$f\"; exit 0; fi\n\
+         done\nexit 3\n"
+    ))
+}
+
+/// Summary of a transcript tail. The first line is dropped when the tail may have cut it.
+pub fn card_from_tail(out: &[u8]) -> RemoteCard {
+    let mut text = String::from_utf8_lossy(out).into_owned();
+    if out.len() >= TAIL_BYTES {
+        if let Some(i) = text.find('\n') {
+            text.drain(..=i);
+        }
+    }
+    let p = crate::agents::parse_transcript(&text);
+    RemoteCard {
+        title: p.title,
+        current: p.current,
+        model: p.model,
+        last_prompt: p.last_prompt,
+        ctx_tokens: p.ctx_tokens,
+        last_request_at: p.last_request_at,
+        cache_ttl: if p.cache_ttl == 0 { 3600 } else { p.cache_ttl },
+        todos: p.todos,
+    }
+}
+
+/// The card of the Claude session `session_id` on the host, read from the end of its transcript under `~/.claude/projects`.
+/// `Ok(None)` if the server has no such transcript (another config folder, a nested ssh, or a made-up id).
+#[tauri::command(async)]
+pub fn remote_agent_card(dest: Dest, session_id: String) -> Result<Option<RemoteCard>, String> {
+    let script = tail_script(&session_id).ok_or("invalid session id")?;
+    dest.validate()?;
+    let out = run_process_input(ssh_command(&dest), script.into_bytes(), TIMEOUT, MAX_TAIL_OUT);
+    if let Some(e) = out.spawn_error {
+        return Err(e);
+    }
+    if out.timed_out {
+        return Err("timeout".into());
+    }
+    match out.exit_code {
+        Some(0) => Ok(Some(card_from_tail(&out.stdout))),
+        Some(3) => Ok(None),
+        code => {
+            let (kind, msg) = classify(&String::from_utf8_lossy(&out.stderr), code, false);
+            Err(match kind {
+                Kind::HostKey => "hostkey".into(),
+                Kind::Auth => "auth".into(),
+                Kind::Network => format!("network: {msg}"),
+                _ => format!("ssh: {msg}"),
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_output_is_split_and_checked() {
+        let f = parse_read(b"orchestra:file\n{\"a\":1}\n", false).unwrap();
+        assert_eq!(f, SettingsFile { state: "file".into(), content: "{\"a\":1}\n".into() });
+        assert_eq!(parse_read(b"orchestra:none\n", false).unwrap().state, "none");
+        assert_eq!(parse_read(b"orchestra:link\n", false).unwrap().state, "link");
+        assert_eq!(parse_read(b"orchestra:link\nsecret", false).unwrap().content, "", "only a regular file has content");
+        assert!(parse_read(b"motd banner\norchestra:file\n{}", false).is_err(), "the marker must be the first line");
+        assert!(parse_read(b"orchestra:file\n{}", true).is_err(), "truncated = too large, never half a file");
+        assert!(parse_read(b"orchestra:file\n\xff\xfe", false).is_err());
+    }
+
+    #[test]
+    fn write_script_only_embeds_base64_and_compares_first() {
+        let s = write_script(Some("e30K"), "eyJhIjoxfQo=").unwrap();
+        // Compare-and-swap before writing; temp file + mv in the same folder; symlink refused first.
+        let link = s.find("[ -L \"$f\" ]").unwrap();
+        let cmp = s.find("same \"$t.old\" \"$f\"").unwrap();
+        let mv = s.find("mv -f \"$t\" \"$f\"").unwrap();
+        assert!(link < cmp && cmp < mv);
+        assert!(s.contains("e30K\n") && s.contains("eyJhIjoxfQo=\n"));
+        assert!(!s.contains("orchestra:ok'; exit"), "ok only after mv");
+        // A missing file is expected: the script refuses if one appeared.
+        let n = write_script(None, "e30K").unwrap();
+        assert!(n.contains("if [ -e \"$f\" ]; then echo 'orchestra:changed'"));
+        // Anything that is not base64 never reaches the script (a quote, a newline, the delimiter...).
+        for bad in ["e30K'", "e30K\nrm -rf ~", "ORCHESTRA_B64_END", "$(id)", "a b"] {
+            assert!(write_script(None, bad).is_err(), "{bad:?}");
+            assert!(write_script(Some(bad), "e30K").is_err(), "{bad:?}");
+        }
+        let long = "A".repeat(MAX_SETTINGS * 2);
+        assert!(write_script(None, &long).is_err());
+    }
+
+    #[test]
+    fn base64_lines_are_short_and_never_the_delimiter() {
+        let b = b64_block(&"A".repeat(200));
+        assert!(b.lines().all(|l| l.len() <= 76 && l != EOF_MARK));
+        assert_eq!(b.lines().collect::<String>(), "A".repeat(200));
+    }
+
+    #[test]
+    fn write_answer_is_read_strictly() {
+        assert_eq!(parse_write(b"orchestra:ok\n").unwrap(), "ok");
+        assert_eq!(parse_write(b"banner\norchestra:changed\n").unwrap(), "changed");
+        assert_eq!(parse_write(b"orchestra:link\n").unwrap(), "link");
+        assert!(parse_write(b"orchestra:error\n").is_err());
+        assert!(parse_write(b"").is_err());
+        assert!(parse_write(b"orchestra:okay").is_err());
+    }
+
+    #[test]
+    fn tail_script_takes_only_a_session_uuid() {
+        let id = "0f5a2c3e-1b2d-4c5e-8f90-123456789abc";
+        let s = tail_script(id).unwrap();
+        assert!(s.contains(&format!("\"$HOME\"/.claude/projects/*/{id}.jsonl")));
+        assert!(s.contains(&format!("tail -c {TAIL_BYTES} --")));
+        for bad in ["../../etc/passwd", "0F5A2C3E-1B2D-4C5E-8F90-123456789ABC", "x; rm -rf ~", "", "0f5a2c3e-1b2d-4c5e-8f90-123456789ab*"] {
+            assert!(tail_script(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn card_from_a_cut_tail_drops_the_partial_first_line() {
+        let line = |v: serde_json::Value| v.to_string();
+        let body = [
+            line(serde_json::json!({"type":"user","message":{"role":"user","content":"fix the login bug"}})),
+            line(serde_json::json!({"type":"assistant","timestamp":"2026-11-22T10:00:00Z","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200},"content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"a","status":"completed"},{"content":"b","status":"in_progress","activeForm":"Doing b"}]}}]}})),
+            line(serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}})),
+            line(serde_json::json!({"type":"assistant","message":{"id":"m2","model":"claude-opus-5-5","usage":{"input_tokens":3,"output_tokens":1},"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"npm test"}}]}})),
+        ]
+        .join("\n");
+        let c = card_from_tail(body.as_bytes());
+        assert_eq!(c.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(c.todos.len(), 2);
+        assert!(c.current.as_deref().is_some_and(|x| x.contains("npm test")), "{:?}", c.current);
+        assert_eq!(c.last_prompt.as_deref(), Some("fix the login bug"));
+        assert!(c.ctx_tokens > 0);
+        // A tail as long as the cap starts mid-line: that line is not parsed (it would be garbage or a wrong prompt).
+        let mut cut = String::from("{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"CUT\"}}\n");
+        cut.push_str(&" ".repeat(TAIL_BYTES));
+        cut.push('\n');
+        cut.push_str(&body);
+        let c = card_from_tail(cut.as_bytes());
+        assert_eq!(c.last_prompt.as_deref(), Some("fix the login bug"));
+        let garbage = card_from_tail(b"\xff\xfe not json at all\n{");
+        assert_eq!(garbage, RemoteCard { cache_ttl: 3600, ..Default::default() });
+    }
+}

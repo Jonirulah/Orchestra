@@ -73,6 +73,8 @@ export default {
   'agents.card.aria': 'Ficha del agente',
   'agents.card.since': '{status} · hace {d}',
   'agents.card.asks': 'Pide',
+  'agents.card.onHost': 'en {host}',
+  'agents.card.remoteTitle': 'Claude en este host SSH, visto por lo que escribe en su terminal (estado de Claude de este host)',
   'agents.card.ctx': 'CONTEXTO',
   'agents.card.ctxOf': '{n} de {w} · {pct} %',
   'agents.card.compactMark': 'autocompactar a {n}',

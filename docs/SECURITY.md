@@ -18,7 +18,7 @@ own services, as they do outside Orchestra.
 | MCP audit log | `…\mcp\audit.jsonl` | One line per agent call; rotated at 1 MB. For `run_command` it also holds the command and the first 2 KB of its output. |
 | MCP jobs index and transfer settings | `…\mcp\jobs.json`, `…\mcp\host-ops.json` | Job id → host (no output); optional limits for file transfers and jobs (see below). |
 | Last Claude session per pane | in `state.json` (`lastSession`: session UUID + account folder) | Not secret. Only used to build `claude --resume <id>` on restart (see below). |
-| Claude credentials | untouched | Orchestra never writes Claude's files. By default it never reads OAuth tokens either (only the identity block of `.claude.json`). The one exception is the opt-in usage query below. |
+| Claude credentials | untouched | Orchestra never writes Claude's files on this computer (on an SSH host it writes one `statusLine` entry only when you confirm it, see *Claude status from SSH hosts*). By default it never reads OAuth tokens either (only the identity block of `.claude.json`). The one exception is the opt-in usage query below. |
 
 ## The MCP server
 
@@ -348,6 +348,42 @@ counts toward `fail2ban` / `MaxSessions` limits, and it reuses the same saved cr
 - **Reads only** the six `/proc` files listed in ARCHITECTURE.md (aggregate numbers); nothing is written on the server; no process list
   or file content is read. Linux only: other systems get "Remote metrics need a Linux server" and no other command is tried.
 
+## Claude status from SSH hosts
+
+Off by default; per saved host ("Show Claude status from this host"). Never exported in a backup or the hosts export, and never
+imported switched on: it makes Orchestra answer terminal output of that host.
+
+- **What it reads.** Two private OSC sequences in the pane's output: Claude Code's program status (OSC 7501) and Orchestra's status
+  line data (OSC 7502). Anything printed in the pane can produce them (a `cat` of a crafted file, another program), so both are
+  untrusted data: the raw sequence is capped before decoding (4 KB / 96 KB), base64 must be strict and UTF-8 valid, only
+  `app=claude-code` is accepted (statuses of the CLI's children, with an `id`, are ignored; the session id is taken only from the
+  status line JSON and must be a UUID), unknown states are ignored, numbers are clamped and texts lose control and
+  bidi characters and are cut before they reach the sidebar, toasts or Windows notifications. A sequence only updates the pane it
+  arrived on. Rows are rebuilt on the agent scan (~2 s), so a flood changes the sidebar at most once per scan. Worst case of a spoof:
+  a fake agent row and its notifications for that pane, and, on a pane with an Orchestra account, wrong usage data for that account
+  until newer real data arrives: bars, the 80/95 % alerts and the automatic account choice for NEW panes read it (kept in memory only,
+  never written to the quota files, gone on restart).
+- **What it writes to the terminal.** Only the answer to Claude Code's probe (the constant `ESC ] 7501 ; ? ESC \`), only on these
+  panes, at most once per 5 s per pane, and never through the user-input path. ConPTY drops an OSC written to its input, so it is
+  sent as win32-input-mode key events (the same characters), only after ConPTY asked for that mode (`CSI ? 9001 h`); otherwise
+  it is written raw (and ConPTY drops it), never as key-event text a terminal would not understand. If a program prints the probe at a shell prompt, those characters
+  arrive at the prompt as typed text (not executed by themselves); this is the residual risk of answering a terminal probe, the same
+  every terminal that answers device queries has.
+- **What it writes on the server.** Nothing, unless you run *Check the Claude status line on the server…* and confirm. Then exactly
+  one `statusLine` entry in `~/.claude/settings.json`, shown verbatim before writing. Why on the server and not with `--settings` as
+  for local panes: Claude Code runs on the server, so its settings are there. The entry is a constant command (versioned marker
+  `: orchestra-statusline v1`) that uses `sh`, `awk`, `base64`, `git` and `tr`; it writes only to the terminal of the Claude process
+  that ran it (`/dev/tty`, or the pty of a parent process found through `/proc`) and starts nothing that stays running. A foreign
+  status line is never replaced; it can be wrapped (its entry is kept base64-encoded inside ours and restored exactly on removal).
+  The write is one script: the file must still be byte for byte what you were shown (`cmp`), the new content goes to a temporary
+  file in the same folder, takes the old file's mode and replaces it with `mv`; a symlinked `settings.json` is refused.
+- **Transport.** The read, the write and the card's transcript read use the system `ssh` with the same arguments, vault/askpass and
+  `StrictHostKeyChecking=yes` as the server metrics (above). The remote command is the constant `sh -s`; the script goes over stdin
+  and its only variable parts are base64 text (checked for its alphabet) or a session UUID (checked). The transcript is located by
+  that UUID under `~/.claude/projects/*/` (the path Claude reports is not used), read with `tail -c 900000`, capped locally and
+  parsed as data. Card reads happen only while you have the card open, at most every 15 s per pane, and stop after a host-key or
+  login failure.
+
 ## Git branch chip
 
 The chip runs the system `git` on local folders, read-only: only `status --porcelain=v2 --branch -z` and `rev-parse` are ever invoked, with a fixed argument
@@ -440,7 +476,7 @@ host get their spec rebuilt from the host at load time anyway). Settings go thro
 Account tags are capped (30 tags, 100 members, 40-character names without control or bidi characters; more tags reject the file), keep
 only members that are Claude accounts of the same file, and on merge every member is mapped through the imported accounts (an id that
 is not one of the file's accounts is dropped, so a file cannot point a tag at an unrelated local account). The local "last used" mark
-of a tag is neither exported nor imported.
+of a tag is neither exported nor imported. A host's `claudeStatus` is neither exported nor imported.
 The summary shows a warning while *Workspaces* is ticked (and when hosts carry a remote command or jump host): only import backups you
 made yourself. *Replace* needs the usual second click.
 

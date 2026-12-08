@@ -43,6 +43,17 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - **Backup → Replace hosts** kept a host's "has a saved password" flag when the file had a host with the same id and access method
   but another address or jump host, so ssh could send that password to the file's server. The destination and jump host must match
   now.
+- **Claude status from SSH hosts.** A Claude Code running inside an SSH pane now shows under *Active agents* like a local one:
+  *working*, *needs permission* (with what it asks), *idle*, its title and context, with the usual notifications. New per-host
+  setting **Show Claude status from this host** (off by default): in that host's SSH panes Orchestra answers Claude Code's status
+  probe (OSC 7501) and reads what it reports. Nothing is installed on the server for this part.
+- **Claude status line on a server (explicit, confirmed).** From the same host dialog, *Check the Claude status line on the
+  server…* reads `~/.claude/settings.json` over SSH and offers one change, showing the exact entry: a `statusLine` (POSIX `sh` +
+  `awk`, no `jq`) that sends Claude's status line data to the terminal in a private OSC 7502 and draws a short line in Claude. With
+  it the agent shows its model, context %, session cost and branch; its card reads the tail of the session transcript over SSH
+  (task, todos, current tool, last prompt); and, when the pane runs with an Orchestra account, the 5 h / 7 d usage of that account
+  is updated (in memory). A status line that is not Orchestra's is never replaced: it can only be wrapped, and removing Orchestra's
+  puts it back exactly. Linux servers; inside tmux only the status line works, with tmux `allow-passthrough on`.
 
 ## [0.6.0] - 2026-12-08
 

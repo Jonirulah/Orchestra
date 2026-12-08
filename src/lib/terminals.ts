@@ -46,6 +46,10 @@ export interface TermHooks {
   onShiftHint?(id: string): void;
   /** Claude markdown colors for that pane's output, or null (not Claude or the setting is off). */
   mdColors?(id: string): MdPalette | null;
+  /** Claude Code's program status (OSC 7501) arrived. `win32Input`: ConPTY's input is in win32-input-mode (see remoteclaude.ts). */
+  onProgramStatus?(id: string, data: string, win32Input: boolean): void;
+  /** Orchestra's status line on a server sent Claude's status line JSON (OSC 7502). */
+  onClaudeBar?(id: string, data: string): void;
   /** Environment the process is launched with: the spec's plus the agents' own variables, with the settings of NOW (agentenv.ts). */
   spawnEnv?(pane: Pane): Record<string, string> | undefined;
   /** Arguments with the settings of NOW (e.g. Claude's bypass, claudelaunch.ts); never saved in the spec. */
@@ -126,6 +130,8 @@ interface Entry {
   md?: MdColorizer;
   /** Row where the user last sent a prompt (usage-limit trigger, see markSubmit). */
   limitMark?: IMarker;
+  /** ConPTY's input mode: on once it asks for win32-input-mode (`CSI ? 9001 h`, sent at start), off until then or after `l`. */
+  win32Input: boolean;
 }
 
 const entries = new Map<string, Entry>();
@@ -255,7 +261,7 @@ function create(id: string): Entry {
   getStash().appendChild(el);
   term.open(el);
 
-  const entry: Entry = { id, term, fit, search, el, glRetry: freshRetry(), mounted: false, lastCols: 0, lastRows: 0 };
+  const entry: Entry = { id, term, fit, search, el, glRetry: freshRetry(), mounted: false, lastCols: 0, lastRows: 0, win32Input: false };
 
   term.onData((d) => { hooks.onInput?.(id, d); be.ptyWrite(id, d); });
   // Mouse in the old encoding (X10, without 1006): xterm delivers it through onBinary, one character per byte. Without this the app
@@ -265,6 +271,7 @@ function create(id: string): Entry {
   term.onTitleChange((t) => hooks.onTitle(id, t));
   term.onBell(() => { if (opts.bell === 'flash') hooks.onBell(id); });
   registerCwdOsc(term, id);
+  registerClaudeOsc(term, entry);
   // Copy on select: wait until the user releases (the selection changes on every mouse move).
   let selTimer: number | undefined;
   term.onSelectionChange(() => {
@@ -405,6 +412,19 @@ function registerCwdOsc(term: Terminal, id: string): void {
   const emit = (p: string | null) => { if (p) hooks.onCwd?.(id, p); return !!p; };
   term.parser.registerOscHandler(9, (data) => emit(parseOsc9(data)));
   term.parser.registerOscHandler(7, (data) => emit(parseOsc7(data)));
+}
+
+/** Claude on SSH hosts (remoteclaude.ts): OSC 7501 / 7502 go to the store, which decides whether the pane takes part.
+ *  Both are consumed (xterm paints nothing for them anyway). ConPTY's win32-input-mode is tracked to know how to answer. */
+function registerClaudeOsc(term: Terminal, entry: Entry): void {
+  term.parser.registerOscHandler(7501, (data) => { hooks.onProgramStatus?.(entry.id, data, entry.win32Input); return true; });
+  term.parser.registerOscHandler(7502, (data) => { hooks.onClaudeBar?.(entry.id, data); return true; });
+  const mode = (on: boolean) => (params: (number | number[])[]) => {
+    if (params.some((p) => p === 9001)) entry.win32Input = on;
+    return false; // xterm keeps handling the other private modes of the same sequence
+  };
+  term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, mode(true));
+  term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, mode(false));
 }
 
 /** Real launch environment: computed on every start or restart, never saved in the spec. */

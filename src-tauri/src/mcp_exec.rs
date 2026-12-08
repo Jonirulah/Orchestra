@@ -46,7 +46,17 @@ pub fn run_process(cmd: Command, timeout: Duration, cap: usize) -> RunOutput {
 }
 
 /// Same as `run_process`, but with the given standard input (e.g. a file uploaded over ssh).
-pub fn run_process_stdin(mut cmd: Command, stdin: Stdio, timeout: Duration, cap: usize) -> RunOutput {
+pub fn run_process_stdin(cmd: Command, stdin: Stdio, timeout: Duration, cap: usize) -> RunOutput {
+    run_with(cmd, stdin, None, timeout, cap)
+}
+
+/// Same as `run_process`, with `input` written to the child's standard input (then closed). Used to send a script to
+/// a constant remote `sh -s` (remote_claude.rs), so nothing from the script travels as an argument.
+pub fn run_process_input(cmd: Command, input: Vec<u8>, timeout: Duration, cap: usize) -> RunOutput {
+    run_with(cmd, Stdio::piped(), Some(input), timeout, cap)
+}
+
+fn run_with(mut cmd: Command, stdin: Stdio, input: Option<Vec<u8>>, timeout: Duration, cap: usize) -> RunOutput {
     cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -59,6 +69,13 @@ pub fn run_process_stdin(mut cmd: Command, stdin: Stdio, timeout: Duration, cap:
             return RunOutput { spawn_error: Some(format!("could not run ssh: {e}")), ..Default::default() };
         }
     };
+    // Written from a thread: a child that doesn't read its input must not block us (the deadline still applies).
+    if let (Some(data), Some(mut w)) = (input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = w.write_all(&data);
+        });
+    }
     let out = child.stdout.take().map(|s| drain(s, cap));
     let err = child.stderr.take().map(|s| drain(s, cap));
     let end = Instant::now() + timeout;

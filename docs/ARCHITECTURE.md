@@ -351,6 +351,33 @@ CPU % comes from /proc/stat deltas (busy = user+nice+system+irq+softirq vs idle+
 disk rates use the REAL local time between received lines, a counter that goes down gives 0 and the first line has no rates.
 The demo (`backend.ts`) fakes samples, and a host named `bad.*` fakes a host-key failure.
 
+## Claude on SSH hosts (`remoteclaude.ts`, `remoteclaudehub.ts`, `remotestatusline.ts`, `remote_claude.rs`)
+
+Opt-in per saved host (`Host.claudeStatus`). Nothing runs on the server for the status itself; everything comes from the pane's
+output, which already reaches xterm through ConPTY unchanged (measured: ConPTY passes OSC 7501/7502 from `ssh.exe`).
+
+1. **Status (OSC 7501).** Claude Code probes with `ESC ] 7501 ; ? ESC \`; when answered it reports `state=<working|blocked|idle|…>
+   :app=claude-code[:kind][:title][:msg]` and `state=clear` when it leaves; statuses with `:id=` are the CLI's children (a child ending sends
+   `state=clear:id=…`) and are ignored. The session id comes only from the status line (7502). `terminals.ts` registers xterm OSC handlers for 7501 and
+   7502 on every pane and tracks ConPTY's win32-input-mode (`CSI ? 9001 h/l`). The store hands them to `RemoteClaudeHub`, which
+   ignores panes that are not SSH panes of a host with the setting, answers the probe (at most once per 5 s per pane) and keeps a
+   `RemoteAgent` per pane. **ConPTY swallows an OSC written to its input**, so the answer is written as win32-input-mode key events
+   (`ESC [ 0 ; 0 ; <char> ; 1 ; 0 ; 1 _` and its key-up), which ConPTY turns into the exact characters for `ssh.exe` (verified with
+   `od -c` on the server). Mapping: working → `busy`, blocked → `waiting`, done/idle/stopped/failed → `idle`, clear → row removed;
+   only the status line seen (no 7501, e.g. inside tmux) → `running`, dropped after 30 min without news.
+2. **Status line (OSC 7502).** `remotestatusline.ts` builds the one `statusLine` entry the host dialog can write (with `rslView`
+   deciding install / update / wrap / remove from the file read); `remote_claude.rs` reads and writes `~/.claude/settings.json` over
+   `ssh … sh -s` (compare-and-swap in one script). The command sends `ESC ] 7502 ; <base64 JSON> ; <branch> BEL` to `/dev/tty`
+   (DCS-wrapped inside tmux) and prints a line drawn by a POSIX `awk` JSON walker (gawk, mawk and busybox awk).
+3. **Rows.** On every agent scan the store asks the hub for the rows of the running panes and appends them after the local ones
+   (`AgentInfo.remote = { host, costUsd, branch }`, `pid` 0, no `configDir`, no tokens, no subagents). Transitions notify like local
+   agents; auto-compact, session tracking/resume, Super Intelligence and Antigravity bookkeeping only use the local list.
+4. **Card.** Opening a remote agent's card calls `remote_agent_card(dest, sessionId)`: the transcript is found by UUID under
+   `~/.claude/projects/*/`, its last 900 KB are parsed with the same `agents::parse_transcript` as local ones, and `cleanCard`
+   checks the result. One in flight per pane, 15 s minimum gap, none after a host-key or login failure.
+5. **Quota.** `rate_limits` of a pane whose spec carries `ORCHESTRA_ACCOUNT` (a known Claude account; never `pane.ref`, which is the
+   host id) are kept in memory per account and merged by `mergeQuota` over the file data in `pollQuota` (newest `at` wins).
+
 ## Git branch chip (`git.rs`, `gitinfo.ts`, `GitChip.svelte`, `SettingsGit.svelte`)
 
 Phase 1: local panes only (`pane.kind !== 'ssh'`). The design has three independent parts so a remote phase can reuse two of them.

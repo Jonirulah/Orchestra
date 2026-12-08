@@ -162,7 +162,7 @@ function scrub<T>(v: T): T {
 
 // If someone adds a field to Host or Account and doesn't list it here, svelte-check says so (the backup would silently lose it).
 const HOST_KEYS = ['id', 'name', 'group', 'tags', 'color', 'host', 'user', 'port', 'authMethod', 'identityFile', 'hasPassword', 'hasPassphrase',
-  'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'forwards', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
+  'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'claudeStatus', 'forwards', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
 const ACCOUNT_KEYS = ['id', 'name', 'dir', 'isDefault', 'color', 'provider', 'env', 'si'] as const satisfies readonly (keyof Account)[];
 const _hostKeysComplete: Exclude<keyof Host, (typeof HOST_KEYS)[number]> extends never ? true : never = true;
 const _accountKeysComplete: Exclude<keyof Account, (typeof ACCOUNT_KEYS)[number]> extends never ? true : never = true;
@@ -307,6 +307,8 @@ function sanitizeHost(raw: unknown): Host | null {
     agentAccess: ACCESS.includes(raw.agentAccess as AgentAccess) ? raw.agentAccess : 'none',
     tmux: raw.tmux === true ? true : undefined,
     remoteMetrics: raw.remoteMetrics === true ? true : undefined,
+    // `claudeStatus` is never imported switched on (nor exported): it makes Orchestra answer terminal output of that
+    // host (the Claude status probe), so only the user turns it on, on this machine (see SECURITY.md).
     // Saved port forwards: numbers only (normalizeHost validates them).
     forwards: raw.forwards,
     hostKeyPolicy: raw.hostKeyPolicy,
@@ -365,7 +367,8 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
   settings.agentEnv = exportableEnv(state.settings.agentEnv); // own variables: without the ones with secret-looking names
   const hosts = state.hosts.map((h) => {
     const o: Record<string, unknown> = {};
-    for (const k of HOST_KEYS) if (k !== 'hasPassword' && k !== 'hasPassphrase' && h[k] !== undefined) o[k] = clone(h[k]);
+    // Not `claudeStatus` either: it is never imported switched on (see parseHost), so it isn't exported.
+    for (const k of HOST_KEYS) if (k !== 'hasPassword' && k !== 'hasPassphrase' && k !== 'claudeStatus' && h[k] !== undefined) o[k] = clone(h[k]);
     return o as unknown as Host;
   });
   const accounts = state.accounts.map((a) => {

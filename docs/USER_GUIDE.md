@@ -150,6 +150,43 @@ When it cannot read the server, the bar shows `n/a` and a tooltip with the reaso
 
 ![Server metrics unavailable](screenshots/statusbar-remote-unavailable.png)
 
+### Claude status from an SSH host
+
+When you run Claude Code inside an SSH pane, Orchestra can show it under **ACTIVE AGENTS** like a local agent. In the host dialog
+tick **Show Claude status from this host** (off by default, per saved host; `~/.ssh/config` aliases and quick connects have no
+setting). From then on, in that host's SSH panes:
+
+- **Status, with nothing installed.** Claude Code asks the terminal whether it understands its status messages (OSC 7501);
+  Orchestra answers, and Claude then reports *working*, *needs permission* (with what it asks), *idle*, and a short title. The row
+  appears when Claude starts and goes away when it exits or the connection closes. Notifications, sounds and *Agents that need you*
+  work as for local agents. Auto-compact, resume on restart and the Super Intelligence mode never act on remote agents.
+- **More with the status line (optional, explicit).** Below the setting, **Check the Claude status line on the server…** reads
+  the server's `~/.claude/settings.json` and offers ONE change, showing the exact entry it will write:
+  - *Install* when there is no status line (or *Update* an older Orchestra one). The entry is a small POSIX `sh` + `awk` command (no
+    `jq`; needs `sh`, `awk` and `base64`, so Linux servers): it draws a short line inside Claude (model, context, cost, branch,
+    effort, 5 h usage) and sends the data Claude gives its status line to the terminal, privately (OSC 7502, not painted).
+  - *Wrap and install* when you already have a status line. Orchestra never replaces it: your command keeps drawing the line and
+    Orchestra's part only sends the data. *Remove* later puts your entry back exactly as it was.
+  - *Remove* when Orchestra's is installed.
+
+  The rest of `settings.json` is kept (rewritten as formatted JSON: very large integers or `1.0`-style numbers may change form). The write only happens if the file is still what you were shown; a symlinked
+  `settings.json` (dotfiles managers) is never replaced. The entry applies to every Claude Code session of that user on the server,
+  including ones you start from other terminals (they just get the short line; outside Orchestra the private data is ignored).
+
+  With it the agent shows its **model, context %, session cost and git branch**, and its card (hover the row) reads the end of the
+  session transcript over SSH: **task, todos, current tool and last prompt**. Each card read is a short SSH connection (at most one
+  every 15 s per pane, only while the card is open; a host-key or login failure stops them until you save the host again). Token
+  totals and subagents are not shown for remote agents.
+- **Usage (5 h / 7 d).** If the pane runs with an Orchestra Claude account (its environment names it), the status line's
+  `rate_limits` update that account's bars, in memory (newest wins against the local data). A pane without an account shows the
+  status but records no usage.
+
+Limits: Claude's config folder on the server must be `~/.claude` (another `CLAUDE_CONFIG_DIR` is not read or written). Inside
+**tmux** the status probe is not answered (tmux does not pass it), so the row says *running* and only the status line's data
+arrives, and only if tmux has `set -g allow-passthrough on` (tmux 3.3+); Orchestra does not change your tmux options. Over a
+nested `ssh` or `docker exec` the status may come from another machine than the host; the card then finds no transcript and shows
+what the status said.
+
 ### Files (SFTP)
 
 The folder button in an SSH pane header opens the **Files** drawer for that host (hosts added to Orchestra; panes opened straight

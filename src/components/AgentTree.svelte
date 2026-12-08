@@ -23,7 +23,10 @@
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
   onMount(() => {
     // With the card open, the clock ticks every second (durations); otherwise every 5 s is enough for the cache.
-    const t = setInterval(() => { if (card || Date.now() / 1000 - now >= 5) now = Date.now() / 1000; }, 1000);
+    const t = setInterval(() => {
+      if (card || Date.now() / 1000 - now >= 5) now = Date.now() / 1000;
+      if (card) app.wantAgentCard(card.id); // a remote agent refreshes its card while it is open (throttled in the store)
+    }, 1000);
     // Any scroll (sidebar included; the event does not bubble, hence capture) moves the row somewhere else.
     const onScroll = () => { if (card) hideCard(); };
     window.addEventListener('scroll', onScroll, true);
@@ -51,6 +54,7 @@
     const r = rowEl.getBoundingClientRect();
     const side = rowEl.closest('aside')?.getBoundingClientRect().right ?? r.right;
     card = { id, top: r.top, bottom: r.bottom, sideRight: side };
+    app.wantAgentCard(id);
   }
   function enterAgent(id: string, rowEl: HTMLElement | null) {
     clearTimeout(closeTimer);
@@ -208,9 +212,9 @@ ${t('agents.sub.openTitle')}`}>
       sideRight={card.sideRight}
       account={acc ? { name: acc.name, color: acc.color } : undefined}
       cache={cache(ca)}
-      branch={gitState.byPane[ca.paneId]?.branch ?? undefined}
+      branch={ca.remote ? (ca.remote.branch ?? undefined) : (gitState.byPane[ca.paneId]?.branch ?? undefined)}
       mark={marks[ca.paneId]}
-      compactAt={app.settings.autoCompact && kindOf(ca.agent).autoCompact ? app.settings.autoCompactCtxK * 1000 : null}
+      compactAt={app.settings.autoCompact && kindOf(ca.agent).autoCompact && !ca.remote ? app.settings.autoCompactCtxK * 1000 : null}
       statusText={agentStatusText(ca)}
       {now}
       onenter={() => clearTimeout(closeTimer)}
