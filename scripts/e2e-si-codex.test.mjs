@@ -16,7 +16,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FAKE = path.join(HERE, 'fixtures', 'codex', 'fake-codex.mjs');
 const ECHO = path.join(HERE, 'fixtures', 'codex', 'hook-echo.mjs');
 const WIN = process.platform === 'win32';
-const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'];
+const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'PreModelRequest'];
 const doctor = (state, more = {}) => ({ state, cli: 'C:\\x\\codex.cmd', version: '0.174.0', checkedVersion: '0.174.0', hooksFeature: true, lastHookSecs: null, verified: 'docs-only', ...more });
 
 test('the work folder is deleted only when it is new, empty or its own; never the account folder', () => {
@@ -187,9 +187,12 @@ test('doubles: from the launch to the hook, through PowerShell and through cmd, 
   try {
     const plainRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'orchcodexplain'));
     try {
-      const payload = { hook_event_name: 'Stop', session_id: 's-1', note: 'a "quoted" word, a \\ backslash and añadir ✓' };
+      const payload = { hook_event_name: 'Stop', session_id: 's-1', tool_name: 'Bash', note: 'a "quoted" word, a \\ backslash and añadir ✓' };
       const script = path.join(root, 'script.json');
-      fs.writeFileSync(script, JSON.stringify(EVENTS.map((event) => ({ event, payload: { ...payload, hook_event_name: event } }))));
+      // Plus a reading tool: its PreToolUse runs (the guard rules hold for every tool), its PostToolUse starts nothing.
+      const reading = ['PreToolUse', 'PostToolUse'].map((event) => ({ event, payload: { ...payload, hook_event_name: event, tool_name: 'update_plan' } }));
+      fs.writeFileSync(script, JSON.stringify([...EVENTS.map((event) => ({ event, payload: { ...payload, hook_event_name: event } })), ...reading]));
+      const RUNS = EVENTS.length + 1;
       const spacedDir = doubles(root, 'with space', 'cmd');
       const plainDir = doubles(plainRoot, 'bin', 'cmd');
       // The two forms the backend writes (hooks_codex.rs `hook_command`): bare for plain paths, through cmd for the others.
@@ -206,20 +209,21 @@ test('doubles: from the launch to the hook, through PowerShell and through cmd, 
         const hooked = withCodexHooks(['-Command', '& codex'], info).at(-1);
         for (const shell of ['powershell', 'cmd']) {
           const got = launch(hooked, f.dir, { FAKE_CODEX_SCRIPT: script, FAKE_CODEX_TRUSTED: '1', FAKE_CODEX_SHELL: shell === 'cmd' ? 'cmd' : '' });
-          assert.equal(got.runs.length, 4, `${name} via ${shell}: ${JSON.stringify(got).slice(0, 600)}`);
+          assert.equal(got.runs.length, RUNS, `${name} via ${shell}: ${JSON.stringify(got).slice(0, 600)}`);
+          assert.deepEqual(got.skipped, [{ event: 'PostToolUse', tool: 'update_plan' }], `${name} via ${shell}: the matcher reached Codex`);
           for (const run of got.runs) {
             assert.equal(run.exit, 0, `${name} via ${shell}: ${run.stderr}`);
             const heard = JSON.parse(run.stdout.split(/\r?\n/).pop());
             assert.deepEqual(heard.argv, ['--agent-hook', 'codex', run.event, f.data], `${name} via ${shell}`);
             assert.equal(heard.pane, 't-x1', 'the pane variable reaches the hook');
-            assert.deepEqual(JSON.parse(heard.stdin), { ...payload, hook_event_name: run.event }, `${name} via ${shell}: payload`);
+            assert.deepEqual(JSON.parse(heard.stdin), { ...payload, hook_event_name: run.event, tool_name: run.tool }, `${name} via ${shell}: payload`);
           }
         }
         // Hooks that were not reviewed do not run; the user's own bypass launch runs them.
         const unreviewed = launch(hooked, f.dir, { FAKE_CODEX_SCRIPT: script });
         assert.deepEqual([unreviewed.review, unreviewed.runs.length], [true, 0], name);
         const bypass = launch(withCodexHooks(['-Command', '& codex --yolo'], info).at(-1), f.dir, { FAKE_CODEX_SCRIPT: script });
-        assert.deepEqual([bypass.review, bypass.runs.length, bypass.rest], [false, 4, ['--no-daemon', '--dangerously-bypass-hook-trust', '--yolo']], name);
+        assert.deepEqual([bypass.review, bypass.runs.length, bypass.rest], [false, RUNS, ['--no-daemon', '--dangerously-bypass-hook-trust', '--yolo']], name);
       }
       assert.ok(ran.includes('spaced'));
       if (!ran.includes('plain')) console.log('# note: the temp folder is not a plain path here, so the bare form of the hook command was not run');

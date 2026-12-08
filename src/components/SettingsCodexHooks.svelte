@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { t } from '../lib/i18n.ts';
   import { app } from '../lib/store.svelte.ts';
-  import { codexDoctorText, codexHooksUsable, type CodexDoctor } from '../lib/codexhooks.ts';
+  import { codexDoctorText, codexHooksProblem, codexHooksUsable, type CodexDoctor } from '../lib/codexhooks.ts';
   import { codexHooksDoctor } from '../lib/codexhooksbe.ts';
 
   let doctor = $state<CodexDoctor | null>(null);
@@ -29,7 +29,7 @@
   {#if app.settings.codexHooks}
     <p class="hint" data-testid="codex-hooks-trust">{t('codexhooks.settings.trust')}</p>
     <p class="hint" data-testid="codex-hooks-limits">{t('codexhooks.settings.limits')}</p>
-    {#if unsupported}<p class="s-state bad" role="alert" data-testid="codex-hooks-unsupported">{t('codexhooks.settings.unsupported')}</p>{/if}
+    {#if unsupported}<p class="s-state bad" role="alert" data-testid="codex-hooks-unsupported">{t('codexhooks.settings.unsupported', { code: codexHooksProblem(app.codexHooksInfo) ?? 'cx-unknown' })}</p>{/if}
     <p class="cx-doctor">
       <button type="button" class="btn" disabled={checking} data-testid="codex-hooks-check" onclick={() => void check()}>{t('codexhooks.settings.check')}</button>
       {#if doctor}<span data-testid="codex-hooks-doctor" data-state={doctor.state}>{codexDoctorText(doctor)}</span>
