@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4.svg">
-  <img alt="Version 0.6.0" src="https://img.shields.io/badge/version-0.6.0-orange.svg">
+  <img alt="Version 0.6.1" src="https://img.shields.io/badge/version-0.6.1-orange.svg">
 </p>
 
 Orchestra puts your terminals in an adjustable grid on the right and, on the left, a sidebar with your Claude Code / Codex / Antigravity /
@@ -39,7 +39,7 @@ xterm.js: an executable of about 23 MB, no Electron.
 
 ## Super Intelligence: your agent talks it over with other models
 
-> **New in this release.** The Second Opinion addon is no longer a one-shot question: your agent keeps a **conversation**
+> **New in 0.6.0.** The Second Opinion addon is no longer a one-shot question: your agent keeps a **conversation**
 > with advisors from other model families (Gemini, GPT, Claude, a local model), and a **panel of them debates itself**, all on
 > the subscriptions you already have.
 
@@ -340,8 +340,8 @@ Get the files from the [Releases](../../releases) page. Two options:
 
 | File | What it is |
 |---|---|
-| `Orchestra_0.6.0_x64-setup.exe` | NSIS installer, **per-user** (no administrator rights), English / Spanish. |
-| `Orchestra_0.6.0_x64-portable.exe` | Portable executable (about 23 MB). Put it anywhere and run it. |
+| `Orchestra_0.6.1_x64-setup.exe` | NSIS installer, **per-user** (no administrator rights), English / Spanish. |
+| `Orchestra_0.6.1_x64-portable.exe` | Portable executable (about 23 MB). Put it anywhere and run it. |
 
 Notes:
 
@@ -478,7 +478,7 @@ Documentation index: [docs/README.md](docs/README.md).
 
 ## Status and known limitations
 
-Orchestra 0.6.0 (0.1.0 was the first public release) is a one-person project, used daily by its author on Windows 11 with live Claude Code sessions and real SSH
+Orchestra 0.6.1 (0.1.0 was the first public release) is a one-person project, used daily by its author on Windows 11 with live Claude Code sessions and real SSH
 servers. It is installed and updated through its own installer and updater, and CI (type checks, unit tests and Rust tests) runs on
 every push. What changed in each version, and how each change was tested, is in the [changelog](CHANGELOG.md).
 

@@ -3,7 +3,11 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
-## [Unreleased]
+## [0.6.1] - 2026-12-08
+
+Claude on your servers: its status from SSH hosts, Claude Code run on a saved host with an Orchestra account token (opt-in), kept
+alive in tmux. Also account tags, switching account when one hits its usage limit (opt-in), editing remote text files in the
+Files drawer and an encrypted backup that carries the saved secrets. Contributed by @YisusOnDev (#2-#8).
 
 ### Added
 - **Account tags** (Settings → Agents → *Account tags*): groups of Claude accounts, each with its own **queue** (the order of
@@ -53,15 +57,6 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   it and offers *Relaunch with <account>*. Closing the pane ends the session on the server; a normal remote pane leaves nothing
   running when closed. `allow-passthrough on` lets Claude's status-line OSC sequences through.
 
-### Changed
-- **Security rules.** "Secrets never go into environment values" now has one stated exception (the remote `claude` of an opt-in
-  remote Claude pane), and "the usage query is the only code that reads a Claude OAuth token" now reads "…from Claude's own files".
-- The vault refuses to copy `claude-token:` entries, the SSH askpass never answers with one, and they only accept a token-shaped value.
-
-### Fixed
-- **Backup → Replace hosts** kept a host's "has a saved password" flag when the file had a host with the same id and access method
-  but another address or jump host, so ssh could send that password to the file's server. The destination and jump host must match
-  now.
 - **Claude status from SSH hosts.** A Claude Code running inside an SSH pane now shows under *Active agents* like a local one:
   *working*, *needs permission* (with what it asks), *idle*, its title and context, with the usual notifications. New per-host
   setting **Show Claude status from this host** (off by default): in that host's SSH panes Orchestra answers Claude Code's status
@@ -73,6 +68,16 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   (task, todos, current tool, last prompt); and, when the pane runs with an Orchestra account, the 5 h / 7 d usage of that account
   is updated (in memory). A status line that is not Orchestra's is never replaced: it can only be wrapped, and removing Orchestra's
   puts it back exactly. Linux servers; inside tmux only the status line works, with tmux `allow-passthrough on`.
+
+### Changed
+- **Security rules.** "Secrets never go into environment values" now has one stated exception (the remote `claude` of an opt-in
+  remote Claude pane), and "the usage query is the only code that reads a Claude OAuth token" now reads "…from Claude's own files".
+- The vault refuses to copy `claude-token:` entries, the SSH askpass never answers with one, and they only accept a token-shaped value.
+
+### Fixed
+- **Backup → Replace hosts** kept a host's "has a saved password" flag when the file had a host with the same id and access method
+  but another address or jump host, so ssh could send that password to the file's server. The destination and jump host must match
+  now.
 
 ## [0.6.0] - 2026-12-08
 
