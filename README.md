@@ -140,7 +140,8 @@ click **SI** in the header of a Claude terminal and choose a level (or set a def
   follow-up says are asked of the agent, not checked.
 - **What it cannot see.** Changes made by a script, a program or an MCP tool are not risk signals and do not make a consult
   stale (a check of the work tree is planned). It holds a turn once; the second time it lets it go and marks it unvalidated.
-- **Its own files.** In a terminal with the mode's hooks, writes into Orchestra's `si`, `bin` and `guard` folders are refused,
+- **Its own files.** In a Claude Code terminal with the mode's hooks (not yet in Codex or Antigravity terminals), writes into
+  Orchestra's `si`, `bin` and `guard` folders are refused,
   in subagents too, so the agent cannot switch the mode off by editing its settings. Reading them is fine. It stops the obvious
   write (file tools, redirections, `rm`, `mv`, `Set-Content`…), not every way around it: it is not a sandbox.
 - **What you see.** A second line under the terminal's status: `SI · debate · risk: large diff · 1 this turn · 4 in session ·

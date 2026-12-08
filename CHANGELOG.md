@@ -10,13 +10,14 @@ Intelligence" in the README). Around it: subagent receipts and guard rules, mach
 bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 
 ### Added
-- **Super Intelligence mode: Orchestra's own files are off limits.** While a terminal has the mode's hooks, a file or shell call
+- **Super Intelligence mode: Orchestra's own files are off limits.** While a Claude Code terminal has the mode's hooks, a file or shell call
   that writes into `si`, `bin` or `guard` of Orchestra's data folder is refused (code `SI-P1`, the detail in `si/hook.log`), in
   subagents and with the terminal's level off too, so an agent cannot switch the mode off by rewriting its settings. Reading,
   listing, searching or copying from those folders is never refused. A barrier against the obvious write, not a sandbox: a `cd`
   in one call and a relative write in the next, paths built from variables, encoded commands, scripts, 8.3 names and junctions
   get through. The hook now also sees Write, Edit, MultiEdit, NotebookEdit, Bash and PowerShell calls; it answers those from the
-  call alone (no transcript read, no log line unless it refuses).
+  call alone (no transcript read, no log line unless it refuses). Codex and Antigravity terminals do not have the barrier yet:
+  their adapters pass the mode only launches of work.
 - **Super Intelligence mode: an empty blind is not cold.** At *max*, a blind advisor that Second Opinion says got no file
   (`delta=0`) does not count as the cold look when the turn changed code; the agent is told it probably committed before
   consulting and to pass `base_ref` or attach the files. `avail=` decides whether one model family is all there is. Without

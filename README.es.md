@@ -148,7 +148,8 @@ o por cuenta, en **Ajustes → Addons → Second Opinion**).
 - **Qué no ve.** Los cambios hechos con un script, un programa o una herramienta MCP no son señal de riesgo ni dejan vieja una
   consulta (está prevista una comprobación del árbol de trabajo). Retiene un turno una vez; la segunda lo deja pasar y lo marca
   como sin validar.
-- **Sus propios archivos.** En un terminal con los hooks del modo se rechaza escribir en las carpetas `si`, `bin` y `guard` de
+- **Sus propios archivos.** En un terminal de Claude Code con los hooks del modo (todavía no en los de Codex ni Antigravity) se
+  rechaza escribir en las carpetas `si`, `bin` y `guard` de
   Orchestra, también desde subagentes, para que el agente no pueda apagar el modo editando sus ajustes. Leerlas sí se puede.
   Para la escritura obvia (herramientas de archivos, redirecciones, `rm`, `mv`, `Set-Content`…), no todos los rodeos: no es un
   sandbox.
