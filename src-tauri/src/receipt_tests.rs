@@ -1732,3 +1732,17 @@ fn a_syntax_check_or_an_import_is_not_listed_as_a_script_that_was_not_counted() 
     assert_eq!(r.not_counted_count, 0, "{:?}", r.not_counted);
     assert!(!render(&r).contains("not counted as a test"));
 }
+
+#[test]
+fn state_and_estado_prefixes_are_notes_only_with_a_notes_or_data_extension() {
+    for code in ["src/state.rs", "src/_state.ts", "src/lib/state.svelte.ts", "app/estado.py", "src/_estado_machine.go", "E:/repo/src/State.RS"] {
+        assert!(is_code_file(code, &[]), "{code} is code");
+    }
+    for note in ["_estado.md", "docs/state.json", "_state", "estado.yaml", "notes/_state.toml", "E:/repo/_estado.yml", "STATE.txt", "x/state.mdx"] {
+        assert!(!is_code_file(note, &[]), "{note} is a note");
+    }
+    // Windows paths as the file tools give them.
+    assert!(!is_code_file(r"E:\repo\_estado.json", &[]));
+    assert!(!is_code_file(r"E:\repo\docs\notes.md", &[]));
+    assert!(is_code_file(r"E:\repo\src\state.rs", &[]));
+}

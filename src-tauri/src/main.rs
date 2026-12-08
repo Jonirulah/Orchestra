@@ -38,6 +38,7 @@ mod remote_metrics;
 mod second_opinion;
 mod sftp;
 mod si_mode;
+mod si_protect;
 mod shells;
 mod so_live;
 mod sshcfg;

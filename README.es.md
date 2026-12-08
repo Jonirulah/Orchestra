@@ -137,23 +137,33 @@ o por cuenta, en **Ajustes → Addons → Second Opinion**).
   ajustes de tu cuenta no se tocan). Si un turno que ha saltado termina sin consulta, se devuelve al agente **una vez** con el
   motivo; lanzar agentes se rechaza **una vez** hasta que se haya consultado el plan. Nunca entra en bucle: a la segunda deja
   terminar, y si algo falla el hook deja pasar.
-- **Qué cuenta.** Una consulta que se pudiera cumplir como un trámite no valdría nada, así que: solo cuenta si un asesor
+- **Qué cuenta.** Una consulta solo cuenta si un asesor
   **respondió** (un error, o un panel en el que no respondió nadie, no cuenta) y solo si llegó **después del último cambio de
   código** del turno: una edición, un comando de shell que escribe un archivo o un subagente que vuelve habiendo cambiado código.
   Si se cambia código después de consultar, toca otra consulta. Un *debate* necesita respuestas de **dos familias de modelos**;
   si Second Opinion solo tiene una, el nivel se puede cumplir y el indicador dice *una sola familia*. En *max*, «en frío» es
-  `blind` y nada más.
+  `blind` y nada más, y un asesor a ciegas al que no se le mostró ningún archivo (`delta=0`, casi siempre porque los cambios ya
+  estaban en un commit) no cuenta si el turno cambió código. El hook comprueba las respuestas (quién respondió, qué familias, a
+  ciegas o no, cuándo); la ronda cruzada y lo que dice un seguimiento se le piden al agente, no se comprueban.
+- **Qué no ve.** Los cambios hechos con un script, un programa o una herramienta MCP no son señal de riesgo ni dejan vieja una
+  consulta (está prevista una comprobación del árbol de trabajo). Retiene un turno una vez; la segunda lo deja pasar y lo marca
+  como sin validar.
+- **Sus propios archivos.** En un terminal de Claude Code con los hooks del modo (todavía no en los de Codex ni Antigravity) se
+  rechaza escribir en las carpetas `si`, `bin` y `guard` de
+  Orchestra, también desde subagentes, para que el agente no pueda apagar el modo editando sus ajustes. Leerlas sí se puede.
+  Para la escritura obvia (herramientas de archivos, redirecciones, `rm`, `mv`, `Set-Content`…), no todos los rodeos: no es un
+  sandbox.
 - **Qué ves.** Una segunda línea bajo el estado del terminal: `SI · debate · riesgo: diff grande · 1 en este turno · 4 en la
   sesión · consultado`, también en el árbol de agentes, con aviso cuando queda poca cuota de Google para los asesores. Cuando el
   hook dejó seguir un turno sin la consulta que pide su nivel (nunca la pide dos veces), la línea dice **sin validar** hasta que
-  responda la siguiente consulta, y queda en el registro del hook. Flota sobre el terminal, así que nada cambia de tamaño. Tu
+  responda una consulta que cumpla el nivel, y queda en el registro del hook. Flota sobre el terminal, así que nada cambia de tamaño. Tu
   propia statusline recibe el nivel en `ORCHESTRA_SI_LEVEL`.
 
 | Nivel | Qué debe hacer el agente cuando salta | Qué cuesta por turno que salta |
 |---|---|---|
 | **consult** | Preguntar a un asesor. Él decide si sigue el hilo de la sesión o pregunta a ciegas | 1 respuesta de asesor: unos 10-30 s; la entrada es la sesión hasta ese momento (los 10k-100k tokens de la tabla de arriba) |
-| **debate** | Un panel respondido por dos familias de modelos y una ronda cruzada | 2 respuestas por modelo del panel (con dos modelos, 4), 1-2 min; la ronda cruzada reenvía el hilo |
-| **max** | Un panel con ronda cruzada, al menos un asesor preguntado **a ciegas** (solo el diff y tu petición, sin el relato del agente) y cada objeción respondida con pruebas en un seguimiento | Un debate más una consulta a ciegas y un turno de seguimiento: 6 respuestas de asesor o más, 2-4 min o más si los asesores leen el proyecto |
+| **debate** | Un panel respondido por dos familias de modelos (la ronda cruzada se pide, no se comprueba) | 2 respuestas por modelo del panel (con dos modelos, 4), 1-2 min; la ronda cruzada reenvía el hilo |
+| **max** | Un debate, al menos un asesor preguntado **a ciegas** al que se le mostró el cambio (solo el diff y tu petición, sin el relato del agente) y un seguimiento respondido (se le pide al agente que responda ahí cada objeción con pruebas; el hook comprueba que el seguimiento se respondió, no lo que dice) | Un debate más una consulta a ciegas y un turno de seguimiento: 6 respuestas de asesor o más, 2-4 min o más si los asesores leen el proyecto |
 
 Viene **apagado**. Con qué agentes funciona sale de lo que pueden hacer los hooks de cada uno, y Ajustes los enumera: un
 terminal cuyo agente no puede retener el final de un turno muestra el modo como no disponible en vez de fingirlo, y los hooks

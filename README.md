@@ -130,22 +130,31 @@ click **SI** in the header of a Claude terminal and choose a level (or set a def
   account settings are never edited). If a turn that fired ends without a consult, the agent is sent back **once** with the
   reason; launching agents is refused **once** until the plan has been consulted. It never loops: the second time it lets the
   agent finish, and if anything fails the hook allows.
-- **What counts.** A consult that could be met as a formality would be worth nothing, so: a consult counts only if an advisor
+- **What counts.** A consult counts only if an advisor
   **answered** (an error, or a panel where nobody answered, does not), and only if it came **after the last code change** of the
   turn: an edit, a shell command that writes a file, or a subagent that comes back having changed code. Change code after the
   consult and another one is due. A *debate* needs answers from **two model families**; when Second Opinion has a single family
-  the level can still be met and the indicator says *one family*. For *max*, cold means `blind` and nothing else.
+  the level can still be met and the indicator says *one family*. For *max*, cold means `blind` and nothing else, and a blind
+  advisor that was shown no file (`delta=0`, usually because the changes were committed first) does not count when the turn
+  changed code. The hook checks the answers (who answered, which families, blind or not, when); the cross round and what a
+  follow-up says are asked of the agent, not checked.
+- **What it cannot see.** Changes made by a script, a program or an MCP tool are not risk signals and do not make a consult
+  stale (a check of the work tree is planned). It holds a turn once; the second time it lets it go and marks it unvalidated.
+- **Its own files.** In a Claude Code terminal with the mode's hooks (not yet in Codex or Antigravity terminals), writes into
+  Orchestra's `si`, `bin` and `guard` folders are refused,
+  in subagents too, so the agent cannot switch the mode off by editing its settings. Reading them is fine. It stops the obvious
+  write (file tools, redirections, `rm`, `mv`, `Set-Content`…), not every way around it: it is not a sandbox.
 - **What you see.** A second line under the terminal's status: `SI · debate · risk: large diff · 1 this turn · 4 in session ·
   consulted`, also in the agent tree, with a warning when the Google quota for the advisors is low. When the hook let a turn go
-  on without the consult its level asks for (it never asks twice), the line says **unvalidated** until the next consult answers,
+  on without the consult its level asks for (it never asks twice), the line says **unvalidated** until a consult that meets the level answers,
   and the hook log records it. It floats over the terminal, so nothing is resized. Your own statusline gets the level in
   `ORCHESTRA_SI_LEVEL`.
 
 | Level | What the agent must do when it fires | What it costs per fired turn |
 |---|---|---|
 | **consult** | Ask one advisor. It chooses whether to continue the session's thread or ask blind | 1 advisor answer: about 10-30 s; input = the session so far (the 10k-100k tokens of the table above) |
-| **debate** | A panel answered by two model families, plus one cross round | 2 answers per panel model (with two models: 4), about 1-2 min; the cross round re-sends the thread |
-| **max** | A panel with a cross round, at least one advisor asked **blind** (only the diff and your request, none of the agent's story), and every objection answered with evidence in a follow-up | A debate plus a blind consult and a follow-up turn: 6 or more advisor answers, 2-4 min or longer when advisors read the project |
+| **debate** | A panel answered by two model families (a cross round is asked for, not checked) | 2 answers per panel model (with two models: 4), about 1-2 min; the cross round re-sends the thread |
+| **max** | A debate, at least one advisor asked **blind** that was shown the change (only the diff and your request, none of the agent's story), and a follow-up that answered (the agent is asked to answer every objection with evidence there; the hook checks that the follow-up was answered, not what it says) | A debate plus a blind consult and a follow-up turn: 6 or more advisor answers, 2-4 min or longer when advisors read the project |
 
 It is **off** by default. Which agents it works with comes from what each agent's hooks can do, and Settings lists them: a
 terminal whose agent cannot hold back the end of a turn shows the mode as unavailable instead of pretending, and hooks that were
