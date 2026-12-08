@@ -20,6 +20,8 @@ export interface SoConfig {
   images_max?: number;
   images_max_mb?: number;
   session_images?: number;
+  /** Consults may run as MCP background tasks (the agent keeps working and gets the answer later). Off by default. */
+  background?: boolean;
   [k: string]: unknown;
 }
 

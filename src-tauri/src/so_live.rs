@@ -112,6 +112,11 @@ pub struct LiveEvent {
     pub images_note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<String>,
+    /// start of a follow-up: the thread it continues and the turn of this model in it (2 = first follow-up).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u64>,
     // rotate / end
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
@@ -166,6 +171,8 @@ pub fn parse_live_line(line: &str) -> Option<LiveEvent> {
         images: v["images"].as_u64(),
         images_note: s(&v, "images_note", TEXT_MAX),
         question: s(&v, "question", TEXT_MAX),
+        thread: s(&v, "thread", 60),
+        turn: v["turn"].as_u64(),
         account: s(&v, "account", 120),
         reason: s(&v, "reason", TEXT_MAX),
         ms: v["ms"].as_u64(),
@@ -366,6 +373,11 @@ mod tests {
         assert_eq!((e.kind.as_str(), e.step.as_deref(), e.text.as_deref(), e.t), ("step", Some("tool"), Some("read a.rs"), 5));
         let e = parse_live_line(r#"{"type":"start","model":"neon","label":"Gemini 4 Neon","id":"g4","provider":"agy","chars":900,"images":2,"question":"why?","extra":"dropped"}"#).unwrap();
         assert_eq!((e.model_id.as_deref(), e.chars, e.images, e.question.as_deref()), (Some("g4"), Some(900), Some(2), Some("why?")));
+        assert_eq!((e.thread.as_deref(), e.turn), (None, None));
+        // A follow-up says which thread and turn.
+        let e = parse_live_line(r#"{"type":"start","model":"neon","thread":"panel-4f2a9c","turn":3}"#).unwrap();
+        assert_eq!((e.thread.as_deref(), e.turn), (Some("panel-4f2a9c"), Some(3)));
+        assert!(serde_json::to_string(&e).unwrap().contains(r#""thread":"panel-4f2a9c","turn":3"#));
         let e = parse_live_line(r#"{"type":"answer","text":"all","final":true}"#).unwrap();
         assert!(e.is_final);
         let e = parse_live_line(r#"{"type":"error","msg":"boom"}"#).unwrap();

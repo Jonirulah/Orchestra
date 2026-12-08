@@ -571,7 +571,8 @@ fn register_agy(ctx: &Ctx, t: &AgentTarget, def: &DefInput, action: Action) -> R
 
 /// Display names of the models that pending Second Opinion calls ask, in order and without repeats: the model's
 /// `label` in the user's config, else the template's `label` for the same alias and id, else the alias. A call with
-/// no models asks the configured default (`ask_default` / `panel_default`). `base` = Orchestra's data folder.
+/// no models asks the configured default (`ask_default` / `panel_default`), or, with `follow_up`, the models of that
+/// thread (`<data>/threads/<id>.json`). `base` = Orchestra's data folder.
 pub(crate) fn consult_labels(base: Option<&Path>, calls: &[crate::agents::Consult]) -> Vec<String> {
     let template: Value = serde_json::from_str(TEMPLATE).unwrap_or(Value::Null);
     let cfg: Value = base
@@ -579,7 +580,39 @@ pub(crate) fn consult_labels(base: Option<&Path>, calls: &[crate::agents::Consul
         .and_then(|t| serde_json::from_str(&t).ok())
         .filter(|v: &Value| v["models"].is_object())
         .unwrap_or_else(|| template.clone());
-    consult_labels_with(&cfg, &template, calls)
+    let calls: Vec<crate::agents::Consult> = calls
+        .iter()
+        .map(|c| match (&c.follow_up, base) {
+            (Some(id), Some(b)) if c.models.is_empty() => {
+                // A thread that is gone (or an id that is not one): say so instead of guessing the defaults.
+                let mut models = thread_members(&paths(b).data, id);
+                if models.is_empty() {
+                    models.push(if valid_thread_id(id) { format!("thread {id}") } else { "follow-up".to_string() });
+                }
+                crate::agents::Consult { models, ..c.clone() }
+            }
+            _ => c.clone(),
+        })
+        .collect();
+    consult_labels_with(&cfg, &template, &calls)
+}
+
+/// Is this a thread id the addon could have made? (`[a-z0-9][a-z0-9-]{2,40}`: never a path.)
+pub(crate) fn valid_thread_id(id: &str) -> bool {
+    (3..=41).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !id.starts_with('-')
+}
+
+/// Models of a Second Opinion thread, in the order the addon wrote them (empty if the id is not valid or the
+/// thread is gone).
+pub(crate) fn thread_members(data: &Path, id: &str) -> Vec<String> {
+    if !valid_thread_id(id) {
+        return vec![];
+    }
+    let text = std::fs::read_to_string(data.join("threads").join(format!("{id}.json"))).unwrap_or_default();
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    v["members"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default()
 }
 
 pub(crate) fn consult_labels_with(cfg: &Value, template: &Value, calls: &[crate::agents::Consult]) -> Vec<String> {

@@ -160,10 +160,11 @@
       {/if}
       {#if cv.start}
         <div class="ev sent">
-          <div class="lbl">{t('agents.live.sent')}<span class="ts">{fmtClock(cv.start.t)}</span></div>
+          <div class="lbl">{cv.start.thread ? t('agents.live.followUp', { turn: cv.start.turn ?? '?' }) : t('agents.live.sent')}<span class="ts">{fmtClock(cv.start.t)}</span></div>
           {#if cv.start.question}<div class="txt">{cv.start.question}</div>{/if}
           <div class="meta">
             <span>{cv.start.modelId ?? cv.start.model}</span>
+            {#if cv.start.thread}<span title={t('agents.live.threadTitle')}>{t('agents.live.thread', { id: cv.start.thread })}</span>{/if}
             {#if cv.start.chars}<span>{t('agents.live.sentMeta', { chars: cv.start.chars.toLocaleString() })}</span>{/if}
             {#if cv.start.images}<span>{t('agents.live.images', { n: cv.start.images })}</span>{/if}
             {#if cv.start.folder}<span class="path" title={cv.start.folder}>{t('agents.live.folder', { folder: cv.start.folder })}</span>{/if}

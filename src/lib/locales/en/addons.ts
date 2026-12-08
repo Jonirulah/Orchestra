@@ -71,6 +71,8 @@ export default {
   'addons.so.imagesMaxHint': '0 = never send images.',
   'addons.so.imagesMaxMb': 'Max size per image (MB)',
   'addons.so.sessionImages': 'Latest session images',
+  'addons.so.background': 'Consults in the background',
+  'addons.so.backgroundHint': 'Let agents that support MCP tasks keep working while a consult runs and get the answer later. Other agents wait as always. Applies to sessions started after saving.',
   'addons.so.sessionImagesHint': 'How many of the latest images in the transcript are sent too (they stay as [image n] in the text).',
   'addons.so.localBase': 'Base URL of the local server',
   'addons.so.localBaseHint': 'For example http://127.0.0.1:8080/v1',

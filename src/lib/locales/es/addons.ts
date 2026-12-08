@@ -71,6 +71,8 @@ export default {
   'addons.so.imagesMaxHint': '0 = no enviar nunca imágenes.',
   'addons.so.imagesMaxMb': 'Tamaño máximo por imagen (MB)',
   'addons.so.sessionImages': 'Últimas imágenes de la sesión',
+  'addons.so.background': 'Consultas en segundo plano',
+  'addons.so.backgroundHint': 'Los agentes que admiten tareas MCP siguen trabajando mientras dura la consulta y reciben la respuesta después. Los demás esperan como siempre. Vale para las sesiones que empiecen tras guardar.',
   'addons.so.sessionImagesHint': 'Cuántas de las últimas imágenes de la transcripción se envían también (en el texto quedan como [image n]).',
   'addons.so.localBase': 'URL base del servidor local',
   'addons.so.localBaseHint': 'Por ejemplo http://127.0.0.1:8080/v1',

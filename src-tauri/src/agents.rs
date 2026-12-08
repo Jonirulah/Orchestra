@@ -167,6 +167,8 @@ pub struct Parsed {
 pub struct Consult {
     pub panel: bool,
     pub models: Vec<String>,
+    /// `follow_up`: the thread it continues (its models are read from the thread when none are named).
+    pub follow_up: Option<String>,
 }
 
 /// Is this tool call a Second Opinion consult (`mcp__<…second-opinion>__ask` / `__ask_panel`)? Dry runs send nothing,
@@ -187,9 +189,10 @@ fn consult_call(name: &str, input: &Value) -> Option<Consult> {
         .filter(|s| !s.is_empty())
         .collect()
     };
+    let follow_up = input["follow_up"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     match tool {
-        "ask" => Some(Consult { panel: false, models: names(&input["model"]) }),
-        "ask_panel" => Some(Consult { panel: true, models: names(&input["models"]) }),
+        "ask" => Some(Consult { panel: false, models: names(&input["model"]), follow_up }),
+        "ask_panel" => Some(Consult { panel: true, models: names(&input["models"]), follow_up }),
         _ => None,
     }
 }
@@ -263,6 +266,7 @@ fn summarize(name: &str, input: &Value) -> String {
         "Agent" | "Task" => format!("subagent: {}", short(s("description"), 60)),
         "WebFetch" | "WebSearch" => format!("{name}: {}", short(&format!("{}{}", s("url"), s("query")), 60)),
         _ => match consult_call(name, input) {
+            Some(Consult { models, follow_up: Some(t), .. }) if models.is_empty() => format!("Second Opinion: follow-up {t}"),
             Some(c) if c.models.is_empty() => format!("Second Opinion: {}", if c.panel { "default panel" } else { "default model" }),
             Some(c) => format!("Second Opinion: {}", c.models.join(", ")),
             None => name.to_string(),
@@ -752,13 +756,17 @@ mod tests {
         let res = |id: &str| line(json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}}));
         // One model, named.
         let p = parse_transcript(&tu("a", "mcp__second-opinion__ask", json!({"model": "neon", "question": "?"})));
-        assert_eq!(p.consults, vec![Consult { panel: false, models: vec!["neon".into()] }]);
+        assert_eq!(p.consults, vec![Consult { panel: false, models: vec!["neon".into()], follow_up: None }]);
         assert_eq!(p.current.as_deref(), Some("Second Opinion: neon"));
         // Default model / default panel: no names.
         let p = parse_transcript(&tu("a", "mcp__second-opinion__ask", json!({"question": "?"})));
-        assert_eq!(p.consults, vec![Consult { panel: false, models: vec![] }]);
+        assert_eq!(p.consults, vec![Consult { panel: false, models: vec![], follow_up: None }]);
         let p = parse_transcript(&tu("a", "mcp__plugin_x_second-opinion__ask_panel", json!({"question": "?"})));
-        assert_eq!(p.consults, vec![Consult { panel: true, models: vec![] }]);
+        assert_eq!(p.consults, vec![Consult { panel: true, models: vec![], follow_up: None }]);
+        // A follow-up: the thread it continues, and the label says so.
+        let p = parse_transcript(&tu("a", "mcp__second-opinion__ask_panel", json!({"follow_up": "panel-4f2a9c", "question": "?", "cross": true})));
+        assert_eq!(p.consults, vec![Consult { panel: true, models: vec![], follow_up: Some("panel-4f2a9c".into()) }]);
+        assert_eq!(p.current.as_deref(), Some("Second Opinion: follow-up panel-4f2a9c"));
         // Two in parallel in one message, plus a Bash after them: both consults stay.
         let two = line(json!({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": "a", "name": "mcp__second-opinion__ask", "input": {"model": "neon"}},

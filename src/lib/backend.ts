@@ -859,6 +859,8 @@ export interface LiveEvent {
   text?: string; step?: string; part?: number; final?: boolean;
   model?: string; label?: string; modelId?: string; provider?: string; effort?: string; chars?: number;
   folder?: string; folderNote?: string; images?: number; imagesNote?: string; question?: string;
+  /** start of a follow-up: the thread it continues and this model's turn in it (2 = first follow-up). */
+  thread?: string; turn?: number;
   account?: string; reason?: string; ms?: number; ok?: boolean; tokens?: number; inputTokens?: number; outputTokens?: number; note?: string;
 }
 export interface LiveChunk { events: LiveEvent[]; nextOffset: number; done: boolean }
