@@ -8,6 +8,12 @@ export default {
   'policy.resetSoonestHint': 'Spends the quota that renews soonest first',
   'policy.mostFreeLabel': 'Most free',
   'policy.mostFreeHint': 'The one that has used the least quota',
+  // Tag policies (Settings → Agents → Account tags): the queue breaks ties
+  'policy.inOrderLabel': 'In order',
+  'policy.inOrderHint': 'Always the first free account of the queue; the ones below are a reserve',
+  'policy.tagMostFreeHint': 'The one that has used the least quota; ties go round the queue',
+  'policy.tagRoundRobinHint': 'The next one in the queue after the last used, wrapping around',
+  'policy.tagResetSoonestHint': 'Spends the quota that renews soonest first; ties go round the queue',
   // Why an account was picked automatically (shown in a toast)
   'policy.reason.allExhausted': 'all exhausted; «{name}» frees up first',
   'policy.reason.allExhaustedIn': 'all exhausted; «{name}» frees up first (in {time})',
@@ -15,6 +21,7 @@ export default {
   'policy.reason.mostFree': 'most free ({pct} % used)',
   'policy.reason.roundRobin': 'round-robin',
   'policy.reason.roundRobinNoData': 'round-robin (no quota data yet)',
+  'policy.reason.inOrder': 'first free in the queue',
   // Usage windows
   'policy.durationNow': 'now',
   'policy.window.reset': 'reset',
