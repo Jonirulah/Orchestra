@@ -29,7 +29,12 @@ test('ask_panel without models asks two different families when two are usable, 
   // The configured default is argon + neon: two models of ONE family. A model of another family is enabled too, and so
   // is a Claude model, which is the family of the agent that asks (no host variable = Claude Code): the last resort.
   const d = dataDir(config(['argon', 'neon', 'claude-sonnet', 'qwen'], { providers: { local: { base: api.base } } }));
-  const cli = { SECOND_OPINION_AGY: FAKE, SECOND_OPINION_CLAUDE: FAKE_CLAUDE };
+  // The default Claude account is ~/.claude: a home of our own with a sign-in, so the result does not depend on whether
+  // the machine running the tests has one (CI does not).
+  const home = tmp('so-home-');
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude', '.credentials.json'), '{}');
+  const cli = { SECOND_OPINION_AGY: FAKE, SECOND_OPINION_CLAUDE: FAKE_CLAUDE, USERPROFILE: home, HOME: home };
   await doctor(d, cli); // the health check has seen them working: only such a model is brought into a panel
   const s = server({ SECOND_OPINION_DATA_DIR: d, ...cli, FAKE_AGY_LOG: flog, FAKE_CLAUDE_LOG: clog });
   try {
