@@ -22,6 +22,34 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
+// ---------- output redaction ----------
+
+#[test]
+fn redact_hides_home_and_account_folders_in_every_spelling() {
+    let d = tmp("redact");
+    let idx = Index::open_with(&d.join("i.sqlite"), CAP_BYTES, Some(NOW)).unwrap();
+    let home = PathBuf::from(r"C:\Users\Someone");
+    let accounts = vec![
+        sources::Account { fmt: Fmt::Claude, dir: home.join(".claude"), is_default: true },
+        sources::Account { fmt: Fmt::Claude, dir: home.join(".claude-work"), is_default: false },
+        sources::Account { fmt: Fmt::Agy, dir: home.join(".antigravity-alt").join(".gemini"), is_default: false },
+        sources::Account { fmt: Fmt::Codex, dir: PathBuf::from(r"D:\tools\config"), is_default: false },
+    ];
+    idx.set_labels(sources::labels(&accounts, None));
+    idx.set_redactions(Some(&home), &accounts);
+    let raw = r#"cat C:/Users/Someone/.claude-work/x.md; dir C:\Users\someone\.claude\y; "C:\\Users\\Someone\\.antigravity-alt"; /c/Users/Someone/z; projects/C--Users-Someone/m; D:\tools\config ok"#;
+    let out = idx.redact(raw);
+    assert!(!out.to_lowercase().contains("someone"), "{out}");
+    assert!(!out.contains(".claude-work") && !out.contains(".antigravity-alt"), "{out}");
+    assert!(out.contains("~/[Claude · 2]/x.md"), "{out}");
+    assert!(out.contains(r"~\.claude\y"), "default folder names stay: {out}");
+    assert!(out.contains("[Antigravity · 1]"), "{out}");
+    assert!(out.contains(r"D:\tools\config ok"), "a plain folder name is never redacted: {out}");
+    // Non-ASCII text around a needle keeps its bytes.
+    assert_eq!(idx.redact("ñ C:/Users/Someone ü"), "ñ ~ ü");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 // ---------- parsers ----------
 
 #[test]
@@ -429,6 +457,55 @@ fn cap_drops_oldest_sessions() {
     assert!(!idx.search(&q("new")).unwrap().hits.is_empty());
     // An evicted, unchanged file is not read again.
     assert_eq!(idx.index_sources(&[src(&a, "claude:old", Fmt::Claude, "w")]).files_read, 0);
+}
+
+#[test]
+fn cap_is_enforced_during_a_pass_not_only_at_the_end() {
+    // 60 sessions of ~0.8 MB of text each against a 1.5 MB cap: evicting only at the end would leave a ~50 MB file
+    // (SQLite does not shrink); evicting every few files keeps it near the cap.
+    let d = tmp("capmid");
+    let big = "lorem ipsum dolor sit amet ".repeat(150);
+    let mut srcs = Vec::new();
+    for s in 0..60 {
+        let f = d.join(format!("s{s}.jsonl"));
+        write(&f, &(0..200).map(|i| claude_line(&format!("s{s}m{i}"), "user", &format!("s{s} {i} {big}"), "2026-12-01T00:00:00Z")).collect::<String>());
+        srcs.push(src(&f, &format!("claude:s{s}"), Fmt::Claude, "w"));
+    }
+    let cap = 1_500_000;
+    let idx = Index::open_with(&d.join("i.sqlite"), cap, Some(NOW)).unwrap();
+    let st = idx.index_sources(&srcs);
+    assert!(st.sessions_evicted >= 30, "{st:?}");
+    let size = std::fs::metadata(d.join("i.sqlite")).unwrap().len();
+    assert!(size < 6 * cap, "index file grew to {size} bytes with a {cap} cap");
+    drop(idx);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn low_disk_pauses_indexing_and_max_age_skips_old_files() {
+    let d = tmp("guards");
+    let old = d.join("old.jsonl");
+    let new = d.join("new.jsonl");
+    write(&old, &claude_line("o1", "user", "ancient words here", "2025-01-01T00:00:00Z"));
+    write(&new, &claude_line("n1", "user", "fresh words here", "2026-12-06T00:00:00Z"));
+    let month_ago = SystemTime::now() - Duration::from_secs(40 * 86_400);
+    File::options().write(true).open(&old).unwrap().set_modified(month_ago).unwrap();
+    let srcs = [src(&old, "claude:old", Fmt::Claude, "w"), src(&new, "claude:new", Fmt::Claude, "w")];
+
+    let mut idx = Index::open_with(&d.join("a.sqlite"), CAP_BYTES, None).unwrap();
+    idx.min_free = u64::MAX;
+    let st = idx.index_sources(&srcs);
+    assert_eq!(st.files_read, 0, "{st:?}");
+    assert!(idx.status().error.unwrap_or_default().contains("paused"));
+
+    let mut idx = Index::open_with(&d.join("b.sqlite"), CAP_BYTES, None).unwrap();
+    idx.max_age_days = Some(14);
+    let st = idx.index_sources(&srcs);
+    assert_eq!(st.files_read, 1, "{st:?}");
+    assert!(idx.search(&q("ancient")).unwrap().hits.is_empty());
+    assert_eq!(idx.search(&q("fresh")).unwrap().hits.len(), 1);
+    drop(idx);
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 // ---------- query & arguments ----------

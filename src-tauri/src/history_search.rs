@@ -38,8 +38,13 @@ use sources::{Account, Source};
 
 /// Bump when the schema or what is indexed changes: the index is rebuilt.
 const SCHEMA: i64 = 1;
-/// Size cap of the index (bytes). Beyond it the oldest sessions are dropped.
-pub const CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Default size cap of the index (bytes); `ORCHESTRA_HISTORY_CAP_MB` changes it. Beyond it the oldest sessions are dropped,
+/// also in the middle of a pass. Measured: ~29 MB of index per GB of transcripts (13 GB → 377 MB).
+pub const CAP_BYTES: u64 = 1024 * 1024 * 1024;
+/// Indexing pauses (and says so in the status) when the index drive has less free space than this.
+pub const MIN_FREE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+/// Files between two checks of the free space during a pass.
+const CHECK_EVERY_FILES: usize = 25;
 /// Pause between background passes.
 const PASS_EVERY: Duration = Duration::from_secs(180);
 /// Delay of the first pass after start (the app is busy starting).
@@ -90,7 +95,13 @@ pub struct Index {
     labels: RwLock<HashMap<String, String>>,
     /// Claude oauth accountUuid → account key (from `session-owner` lines).
     owners: RwLock<HashMap<String, String>>,
+    /// Lowercase needle → replacement applied to every text shown (home folder → `~`, account folder → its label).
+    redact: RwLock<Vec<(String, String)>>,
     cap: u64,
+    /// Free space the index drive must keep (0 = no check, for tests).
+    min_free: u64,
+    /// Only transcripts modified in the last N days are indexed (None = all).
+    max_age_days: Option<u64>,
     /// For tests: the clock used for recency and the «current session» window.
     now: Option<i64>,
     stop: AtomicBool,
@@ -148,6 +159,21 @@ pub fn tilde(p: &str, home: Option<&str>) -> String {
     p
 }
 
+/// Free bytes of the drive holding `path` (the disk with the longest mount point that prefixes it).
+fn free_bytes(path: &Path) -> Option<u64> {
+    let p = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks
+        .list()
+        .iter()
+        .filter_map(|d| {
+            let m = d.mount_point().to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+            p.starts_with(&m).then_some((m.len(), d.available_space()))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, free)| free)
+}
+
 fn home_str() -> Option<String> {
     std::env::var("USERPROFILE").ok().or_else(|| std::env::var("HOME").ok()).filter(|h| !h.is_empty())
 }
@@ -163,8 +189,15 @@ pub struct PassStats {
 }
 
 impl Index {
+    /// The app's index: cap from `ORCHESTRA_HISTORY_CAP_MB` (64–16384, default 1 GB), free-space guard on, and
+    /// `ORCHESTRA_HISTORY_MAX_DAYS` (1–3650) to index only recent transcripts.
     pub fn open(path: &Path) -> Result<Index, String> {
-        Self::open_with(path, CAP_BYTES, None)
+        let env_u64 = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let cap = env_u64("ORCHESTRA_HISTORY_CAP_MB").map(|mb| mb.clamp(64, 16384) * 1024 * 1024).unwrap_or(CAP_BYTES);
+        let mut idx = Self::open_with(path, cap, None)?;
+        idx.min_free = MIN_FREE_BYTES;
+        idx.max_age_days = env_u64("ORCHESTRA_HISTORY_MAX_DAYS").map(|d| d.clamp(1, 3650));
+        Ok(idx)
     }
 
     pub fn open_with(path: &Path, cap: u64, now: Option<i64>) -> Result<Index, String> {
@@ -193,7 +226,10 @@ impl Index {
             status: RwLock::new(Status::default()),
             labels: RwLock::new(HashMap::new()),
             owners: RwLock::new(HashMap::new()),
+            redact: RwLock::new(Vec::new()),
             cap,
+            min_free: 0,
+            max_age_days: None,
             now,
             stop: AtomicBool::new(false),
         };
@@ -213,11 +249,78 @@ impl Index {
         *self.labels.write() = l;
     }
 
+    /// What `redact` replaces: the home folder in its usual spellings (`C:\Users\x`, `C:/Users/x`, `/c/Users/x`, JSON-escaped,
+    /// Claude's `C--Users-x` project folders) by `~`, and each account's own folder (`.claude-work`) by `[<label>]`, so agents
+    /// see account labels, never folder or user names. Longest needles first.
+    pub fn set_redactions(&self, home: Option<&Path>, accounts: &[Account]) {
+        let mut v: Vec<(String, String)> = Vec::new();
+        if let Some(h) = home.map(|h| h.to_string_lossy().replace('\\', "/")).filter(|h| h.trim_end_matches('/').len() > 3) {
+            let h = h.trim_end_matches('/').to_ascii_lowercase();
+            v.push((h.clone(), "~".into()));
+            v.push((h.replace('/', "\\"), "~".into()));
+            v.push((h.replace('/', "\\\\"), "~".into()));
+            v.push((h.replace([':', '/'], "-"), "~".into()));
+            if let Some((drive, rest)) = h.split_once(':') {
+                v.push((format!("/{drive}{rest}"), "~".into()));
+            }
+            let base = home.unwrap_or(Path::new(""));
+            let labels = self.labels.read();
+            for a in accounts {
+                let folder = a.dir.strip_prefix(base).ok().and_then(|r| r.components().next()).or_else(|| a.dir.components().last());
+                let Some(name) = folder.map(|c| c.as_os_str().to_string_lossy().into_owned()) else { continue };
+                if name.len() < 3 || !name.starts_with('.') || [".claude", ".gemini", ".codex", ".claude.json"].contains(&name.to_lowercase().as_str()) {
+                    continue;
+                }
+                let label = labels.get(&a.key()).cloned().unwrap_or_else(|| "account".into());
+                v.push((name.to_ascii_lowercase(), format!("[{label}]")));
+            }
+        }
+        v.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        v.dedup_by(|a, b| a.0 == b.0);
+        *self.redact.write() = v;
+    }
+
+    /// Applies `set_redactions` (ASCII case-insensitive; lowercasing ASCII keeps byte offsets).
+    pub fn redact(&self, s: &str) -> String {
+        let r = self.redact.read();
+        let mut out = s.to_string();
+        for (needle, with) in r.iter() {
+            if needle.is_empty() {
+                continue;
+            }
+            let lower = out.to_ascii_lowercase();
+            if !lower.contains(needle.as_str()) {
+                continue;
+            }
+            let mut res = String::with_capacity(out.len());
+            let mut last = 0;
+            for (i, _) in lower.match_indices(needle.as_str()) {
+                res.push_str(&out[last..i]);
+                res.push_str(with);
+                last = i + needle.len();
+            }
+            res.push_str(&out[last..]);
+            out = res;
+        }
+        out
+    }
+
     fn label(&self, account: &str, provider: &str) -> String {
         self.labels.read().get(account).cloned().unwrap_or_else(|| match provider {
             "codex" => "Codex".into(),
             "antigravity" => "Antigravity".into(),
             _ => "Claude".into(),
+        })
+    }
+
+    /// Some(message) when the drive of the index has less than `min_free` free.
+    fn low_disk(&self) -> Option<String> {
+        if self.min_free == 0 {
+            return None;
+        }
+        let free = free_bytes(&self.path)?;
+        (free < self.min_free).then(|| {
+            format!("Indexing paused: {} MB free on the index drive (needs {} MB)", free >> 20, self.min_free >> 20)
         })
     }
 
@@ -253,9 +356,27 @@ impl Index {
             s.error = None;
         }
         let home = home_str();
+        let oldest_ms = self.max_age_days.map(|d| (self.now() - (d * 86_400) as i64) * 1000);
         for (i, src) in sources.iter().enumerate() {
             if self.stop.load(Ordering::Relaxed) {
                 break;
+            }
+            if i % CHECK_EVERY_FILES == 0 {
+                if let Some(e) = self.low_disk() {
+                    self.status.write().error = Some(e);
+                    break;
+                }
+            }
+            // Two file sizes: cheap enough to check after every file, so a first pass never overshoots by much.
+            if i > 0 && self.db_bytes() > self.cap {
+                st.sessions_evicted += self.enforce_cap();
+            }
+            if let Some(oldest) = oldest_ms {
+                let recent = std::fs::metadata(&src.path).map(|m| mtime_ms(&m) >= oldest).unwrap_or(false);
+                if !recent {
+                    self.status.write().pass_done = i as u64 + 1;
+                    continue;
+                }
             }
             match self.index_file(src, home.as_deref()) {
                 Ok((read, bytes, added)) => {
@@ -269,7 +390,7 @@ impl Index {
             }
             self.status.write().pass_done = i as u64 + 1;
         }
-        st.sessions_evicted = self.enforce_cap();
+        st.sessions_evicted += self.enforce_cap();
         st.ms = t0.elapsed().as_millis() as u64;
         {
             let mut s = self.status.write();
@@ -430,11 +551,18 @@ impl Index {
         ids.len() as u64
     }
 
-    /// Full pass: detect accounts and files, label them and index what changed.
-    pub fn pass(&self, home: &Path, codex_home: Option<&Path>, state_json: Option<&str>) -> PassStats {
+    /// Accounts on this PC → labels, Claude owners and redactions (cheap: folder listing and small files).
+    pub fn refresh_accounts(&self, home: &Path, codex_home: Option<&Path>, state_json: Option<&str>) -> Vec<Account> {
         let accounts: Vec<Account> = sources::accounts(home, codex_home);
         self.set_labels(sources::labels(&accounts, state_json));
         *self.owners.write() = sources::claude_account_uuids(&accounts, home);
+        self.set_redactions(Some(home), &accounts);
+        accounts
+    }
+
+    /// Full pass: detect accounts and files, label them and index what changed.
+    pub fn pass(&self, home: &Path, codex_home: Option<&Path>, state_json: Option<&str>) -> PassStats {
+        let accounts = self.refresh_accounts(home, codex_home, state_json);
         let map = sources::claude_session_accounts(&accounts);
         let srcs = sources::discover(&accounts, &map);
         self.index_sources(&srcs)
@@ -740,13 +868,13 @@ impl Index {
                     account: self.label(&r.10, &r.9),
                     provider: r.9.clone(),
                     project: r.11.clone(),
-                    title: r.13.clone(),
+                    title: r.13.as_deref().map(|t| self.redact(t)),
                     role: Role::from_code(r.4).as_str().into(),
                     tool: r.6.clone(),
                     subagent: r.12 != 0,
-                    snippet,
-                    before,
-                    after,
+                    snippet: self.redact(&snippet),
+                    before: before.map(|b| self.redact(&b)),
+                    after: after.map(|a| self.redact(&a)),
                     score: (score * 1000.0).round() / 1000.0,
                 });
             }
@@ -808,7 +936,7 @@ impl Index {
             })
             .map_err(|e| e.to_string())?;
         for (seq, ts, role, result, tool, text) in rows.flatten() {
-            let text = parse::clip(&text, READ_TEXT_MAX);
+            let text = self.redact(&parse::clip(&text, READ_TEXT_MAX));
             total += text.len();
             if total > OUTPUT_MAX {
                 truncated = true;
@@ -867,8 +995,12 @@ pub fn start(data_dir: PathBuf) {
                     return;
                 }
             };
-            let _ = INDEX.set(idx.clone());
             let Some(home) = user_home() else { return };
+            // Labels and redactions before the first answer: nothing is served with folder or user names.
+            let state = std::fs::read_to_string(data_dir.join("state.json")).ok();
+            let codex_home = std::env::var_os("CODEX_HOME").map(PathBuf::from);
+            idx.refresh_accounts(&home, codex_home.as_deref(), state.as_deref());
+            let _ = INDEX.set(idx.clone());
             std::thread::sleep(FIRST_PASS_AFTER);
             loop {
                 let state = std::fs::read_to_string(data_dir.join("state.json")).ok();
