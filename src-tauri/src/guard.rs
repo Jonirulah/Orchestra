@@ -677,14 +677,25 @@ const GUARD_SETTINGS: &str = "orchestra-settings-guard.json";
 
 /// Re-applies the hooks to the settings files that already exist in `<data>/bin` (after a toggle), and keeps the
 /// hooks-only file used when usage capture is off. Returns that file's path when it carries any hook.
+/// The files of the Super Intelligence mode are refreshed too (same writer, quota.rs): a pane launched in that mode
+/// takes ONLY that file, so the guard hooks have to follow the toggles there as well.
 pub fn refresh_settings(data: &Path) -> Option<PathBuf> {
     let bin = data.join("bin");
     let main = bin.join("orchestra-settings.json");
     if let Ok(s) = std::fs::read_to_string(&main) {
-        let _ = crate::quota::write_if_changed(&main, &with_hooks(s, &bin));
+        let _ = crate::quota::write_settings(&main, s, &bin, None);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let si_dir = data.join("si");
+        for name in [crate::si_mode::SETTINGS_NAME, crate::si_mode::SETTINGS_PLAIN_NAME] {
+            let f = bin.join(name);
+            if let Ok(s) = std::fs::read_to_string(&f) {
+                let _ = crate::quota::write_settings(&f, s, &bin, Some((&exe, &si_dir)));
+            }
+        }
     }
     let only = bin.join(GUARD_SETTINGS);
-    let text = with_hooks("{}".into(), &bin);
+    let text = crate::quota::settings_with_all_hooks("{}".into(), &bin, None);
     let has = serde_json::from_str::<Value>(&text).is_ok_and(|v| v.get("hooks").is_some());
     let _ = std::fs::create_dir_all(&bin);
     let _ = crate::quota::write_if_changed(&only, &text);

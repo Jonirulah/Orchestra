@@ -235,6 +235,8 @@ any model: it reads the subagent's transcript and counts. It costs no tokens.
   code (`.md` and state files do not count); files written outside the working folder or worktree; commands that failed and were
   never retried successfully; git operations (commit, push, merge, reset; forced pushes and `reset --hard` are flagged); number
   of tool calls, duration, and whether the agent ended by itself or was cut.
+- **Refused is not failed:** a call that a guard rule or the Super Intelligence mode refused never ran, so it is not listed as a
+  failed command or a failed run. Second Opinion consults a subagent makes count as tool calls and nothing else.
 - **Honest limits:** exit code 0 is not coverage. A command that is not recognised is reported as "not recognised", never as
   "passed". When the exit code is hidden by a pipe or `;`, the receipt says so and reads the result from the output if it can.
 - **Ask for one:** agents connected to Orchestra's MCP server can call `agent_receipt {session, agent}`.
@@ -264,6 +266,8 @@ with these words".
 - Agents can read the rules (`list_rules` MCP tool) but cannot add, edit or disable them: writes to the rules folder are denied.
 - Rules and receipts reach Claude Code agents **launched from Orchestra** through hooks in Orchestra's own settings file (the one it
   already passes with `--settings`). Your Claude settings are not modified. Switching them applies to agents launched afterwards.
+  The hooks of the [Super Intelligence mode](#super-intelligence-mode) travel in that same file: a terminal in the mode gets all of
+  them, and a rule of yours and the mode can both answer the same tool call (a refusal by either one stands).
 - If anything goes wrong (a broken rules file, an unreadable transcript), the agent simply continues: a rule never blocks by
   accident. Shell commands are matched by their text, so a rule is a guard against mistakes, not a sandbox.
 
@@ -468,7 +472,9 @@ works in **Claude Code** terminals only (other agents show it as unavailable).
   the turn is long work (25 or more commands and edits).
 - **What happens**: when such a turn ends without the consult its level asks for, the agent is sent back once with the reason and
   what the level expects; launching agents is refused once until the plan has been consulted. The second time it always passes.
-  With *Max* the consult must include a panel, one advisor asked cold (`context: "blind"`) and a follow-up answering the objections.
+  With *Max* the consult must include a panel, one advisor asked cold and a follow-up answering the objections. Cold means
+  `context: "blind"` or `"fresh"`, asked for by the agent or picked by Second Opinion itself (its default at effort `max`): the
+  hook reads the `[context_used=…]` tag on the first line of the answer.
 - **The indicator**: the status line of the terminal gets a second line, for example
   `SI · consult · risk: sensitive path · 0 this turn · 2 in session · consult due`. States: *consult due* (the turn fired and no
   consult yet), *consult requested* (the hook held the end of the turn once), *consulted*, *objections pending* (the advisor asked for

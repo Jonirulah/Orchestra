@@ -238,8 +238,29 @@ pub struct ConsultCall {
     pub follow_up: bool,
     pub cross: bool,
     pub rounds: u32,
-    /// The advisor did not get the agent's narrative (`context: "blind"` / `"fresh"`, or `include_session: false`).
+    /// The advisor did not get the agent's narrative (`context: "blind"` / `"fresh"`, or `include_session: false`),
+    /// asked for by the agent OR picked by Second Opinion on its own: the answer's `[context_used=…]` tag says so.
     pub cold: bool,
+}
+
+/// Second Opinion states the context it really used in a fixed tag on the FIRST line of the answer:
+/// `[context_used=continue|fresh|blind(+blind_one) by=agent|default]`. `Some(true)` = at least one advisor answered
+/// without the session thread. Only the first line is read: the rest is the advisor's text, which is untrusted.
+pub fn context_used_cold(result: &str) -> Option<bool> {
+    let first = result.lines().next()?;
+    let first = first.get(..first.char_indices().nth(2000).map_or(first.len(), |(i, _)| i))?;
+    let at = first.find("[context_used=")?;
+    let tag = &first[at + "[context_used=".len()..];
+    let tag = &tag[..tag.find(']')?];
+    let (mode, by) = tag.split_once(" by=")?;
+    if !matches!(by, "agent" | "default") {
+        return None;
+    }
+    match mode {
+        "continue" => Some(false),
+        "fresh" | "blind" | "continue+blind_one" | "fresh+blind_one" | "blind+blind_one" => Some(true),
+        _ => None,
+    }
 }
 
 /// `mcp__<…second-opinion>__ask` / `__ask_panel`: the consult it makes, if it really sends something.
@@ -315,7 +336,10 @@ pub struct Turn {
     pub session_consults: u32,
     runs: HashMap<String, String>,
     streak: HashMap<String, u32>,
-    pending_consults: HashSet<String>,
+    /// Consult calls without a result yet: tool_use id -> index in `consults`.
+    pending_consults: HashMap<String, usize>,
+    /// Launch calls (Agent / Task / Workflow) without a result yet.
+    pending_launches: HashSet<String>,
 }
 
 const EDIT_TOOLS: &[&str] = &["Edit", "Write", "MultiEdit", "NotebookEdit"];
@@ -364,7 +388,7 @@ impl Turn {
             self.consults.push(c);
             self.session_consults += 1;
             if !id.is_empty() {
-                self.pending_consults.insert(id.to_string());
+                self.pending_consults.insert(id.to_string(), self.consults.len() - 1);
             }
             return;
         }
@@ -388,6 +412,9 @@ impl Turn {
             self.lines = self.lines.saturating_add(n);
         } else if is_work_launch(name, input) {
             self.agents += 1;
+            if !id.is_empty() {
+                self.pending_launches.insert(id.to_string());
+            }
         } else if SHELL_TOOLS.contains(&name) {
             let cmd = input["command"].as_str().unwrap_or("");
             if !id.is_empty() && is_test_or_build(cmd) {
@@ -411,13 +438,23 @@ impl Turn {
             }
             return;
         }
-        if self.pending_consults.remove(id) {
+        if let Some(i) = self.pending_consults.remove(id) {
+            let text = text_of(&it["content"]);
             // Advisors end with this heading when they need something only the agent can get.
-            self.needs_input = !failed && text_of(&it["content"]).contains("What I need from the agent");
+            self.needs_input = !failed && text.contains("What I need from the agent");
+            // The context Second Opinion really used (its default may be fresh or blind without the agent asking).
+            if !failed && context_used_cold(&text) == Some(true) {
+                if let Some(c) = self.consults.get_mut(i) {
+                    c.cold = true;
+                }
+            }
             return;
         }
         let text = text_of(&it["content"]);
-        if text.contains(MARKER) && text.contains("PreToolUse") {
+        // Our own deny of a launch. Claude Code 2.1.339 gives the agent the bare reason as an error result (it starts
+        // with the marker); older builds prefixed it with "PreToolUse:<tool> hook error".
+        let ours = text.trim_start().starts_with(MARKER) || (text.contains(MARKER) && text.contains("PreToolUse"));
+        if self.pending_launches.remove(id) && failed && ours || text.contains(MARKER) && text.contains("PreToolUse") {
             self.launch_denied = true;
         }
     }
@@ -746,34 +783,69 @@ pub fn hooks_json(exe: &Path, si_dir: &Path) -> Value {
     })
 }
 
-/// Content of the settings file with the hooks: the usual one (`base`, may be empty) plus `hooks`.
+fn is_ours(entry: &Value) -> bool {
+    entry["hooks"].as_array().is_some_and(|h| h.iter().any(|x| x["args"].as_array().is_some_and(|a| a.iter().any(|s| s.as_str() == Some(HOOK_FLAG)))))
+}
+
+/// Adds the mode's hooks to a settings JSON. Hooks of others in the same file (guard rules, receipts) are KEPT: only
+/// the entries that run `--si-hook` are rebuilt, at the end of each event's list, so calling it twice changes nothing.
+pub fn apply_hooks(settings: &mut Value, exe: &Path, si_dir: &Path) {
+    if !settings.is_object() {
+        *settings = json!({});
+    }
+    let mut hooks = settings.get("hooks").filter(|h| h.is_object()).cloned().unwrap_or_else(|| json!({}));
+    let map = hooks.as_object_mut().expect("object");
+    for list in map.values_mut() {
+        if let Some(a) = list.as_array_mut() {
+            a.retain(|e| !is_ours(e));
+        }
+    }
+    if let Value::Object(mine) = hooks_json(exe, si_dir) {
+        for (event, entries) in mine {
+            let slot = map.entry(event).or_insert_with(|| json!([]));
+            if !slot.is_array() {
+                *slot = json!([]);
+            }
+            if let (Some(a), Value::Array(e)) = (slot.as_array_mut(), entries) {
+                a.extend(e);
+            }
+        }
+    }
+    settings["hooks"] = hooks;
+}
+
+/// Content of the settings file with the hooks: `base` (may be empty; may already carry other hooks) plus ours.
 pub fn settings_with_hooks(base: &str, exe: &Path, si_dir: &Path) -> String {
     let mut v: Value = serde_json::from_str(base).ok().filter(Value::is_object).unwrap_or_else(|| json!({}));
-    v["hooks"] = hooks_json(exe, si_dir);
+    apply_hooks(&mut v, exe, si_dir);
     serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
 }
 
+pub const SETTINGS_NAME: &str = "orchestra-settings-si.json";
+pub const SETTINGS_PLAIN_NAME: &str = "orchestra-settings-si-plain.json";
+
 /// Writes `<bin>/orchestra-settings-si.json` (with the statusline wrapper) or `…-si-plain.json` (hooks only) and
-/// returns its path. The usual `orchestra-settings.json` is left as it is: launching without the mode keeps using it.
+/// returns its path. Both also carry the guard hooks (rules, receipts) that are on: a pane takes ONE `--settings` file. The usual `orchestra-settings.json` is left as it is: launching without the mode keeps using it.
 pub fn prepare_in(bin_dir: &Path, si_dir: &Path, exe: &Path, statusline: bool, skip_bypass_prompt: bool) -> Result<PathBuf, String> {
     std::fs::create_dir_all(si_dir).map_err(|e| e.to_string())?;
     let (name, base) = if statusline {
         let usual = crate::quota::prepare_in(bin_dir, skip_bypass_prompt)?;
-        ("orchestra-settings-si.json", std::fs::read_to_string(usual).map_err(|e| e.to_string())?)
+        (SETTINGS_NAME, std::fs::read_to_string(usual).map_err(|e| e.to_string())?)
     } else {
         std::fs::create_dir_all(bin_dir).map_err(|e| e.to_string())?;
         let base = if skip_bypass_prompt { json!({ "skipDangerousModePermissionPrompt": true }) } else { json!({}) };
-        ("orchestra-settings-si-plain.json", base.to_string())
+        (SETTINGS_PLAIN_NAME, base.to_string())
     };
+    // One writer for every settings file of Orchestra (quota.rs): the guard hooks (rules, receipts) first, ours after.
     let path = bin_dir.join(name);
-    crate::quota::write_if_changed(&path, &settings_with_hooks(&base, exe, si_dir))?;
+    crate::quota::write_settings(&path, base, bin_dir, Some((exe, si_dir)))?;
     Ok(path)
 }
 
 /// Removes the settings files with hooks (the mode was turned off everywhere). Sessions already running keep the
 /// hooks they loaded, which allow everything once no pane has a level.
 pub fn remove_in(bin_dir: &Path) {
-    for n in ["orchestra-settings-si.json", "orchestra-settings-si-plain.json"] {
+    for n in [SETTINGS_NAME, SETTINGS_PLAIN_NAME] {
         let _ = std::fs::remove_file(bin_dir.join(n));
     }
 }

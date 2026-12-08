@@ -5,33 +5,11 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
-### Added
-- **Subagent receipts.** When a subagent returns, Orchestra computes a receipt from its transcript with plain code (no model, no
-  tokens) and hands it to the parent agent in at most 8 lines: last test/build commands and exit codes, `dirty-after-test` (code
-  edited after the last passing run), files written outside the working tree, commands that failed and were never retried, git
-  operations, tool calls, duration and whether it ended by itself or was cut. Also at the top of the subagent viewer (warnings
-  highlighted) and as the `agent_receipt` MCP tool. Unrecognised commands are never counted as passed.
-- **Guard rules (Settings → Rules).** Your own rules, checked before an agent uses a tool: `warn` adds a note, `block` denies the
-  action with your message. Conditions on tool, path glob, command regex, folder and staged diff; optional expiry; global and
-  per-project files that only you edit. The page shows each rule's switch, times fired and last time, and the recent firings.
-  Agents can read them (`list_rules` MCP tool) but cannot change them. Three disabled samples are included.
-- Both use hooks in Orchestra's own `--settings` file for the Claude Code agents it launches; your Claude settings are untouched,
-  and any failure lets the agent continue.
-- **Search past sessions.** A local full-text index (SQLite FTS5) of the Claude Code, Codex and Antigravity transcripts of every
-  detected account: user messages, agent replies, tool calls and truncated tool results, with date, account, project and
-  subagent. Keys, tokens and e-mails are removed before indexing; built in the background and updated incrementally (only
-  files that changed). Search it from the top of **Consumption** (a result opens the stretch of the session around it) or, for
-  agents, with the new MCP tools `search_history` and `read_history`; the calling session is left out of its own results.
-  The Codex parser is built from the documented format and is not yet verified against a live install.
-Second Opinion becomes a conversation: follow-ups, panel debates and threads ("Super Intelligence" in the README).
+Second Opinion becomes a conversation (follow-ups, panel debates, threads) that Orchestra can require by itself ("Super
+Intelligence" in the README). Around it: subagent receipts and guard rules, machine load and VRAM for agents and in the status
+bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 
 ### Added
-- Second Opinion: OpenAI-style advisors (OpenRouter, OpenAI, local server) can read and search the project folder themselves,
-  read-only, through a tool loop (`read_file`, `list_dir`, `grep`, `glob`) with limits on rounds, output and cost per consult.
-- Second Opinion: a health check of every advisor (installed and version, signed in, quota or credit, models offered, what it can
-  do in the folder), shown per provider in **Settings → Addons → Second Opinion** with a Re-check button and a live test, and to
-  agents as the `providers` tool. Broken models are refused with the reason, or replaced by another provider when allowed.
-- Second Opinion: every consult without `follow_up` states the context it used in a fixed tag, `[context_used=… by=agent|default]`.
 
 - **Second Opinion follow-ups**: every consult returns a thread id; `follow_up: "<id>"` answers the advisor in the same
   conversation and sends only the new question, files, images or folder. Antigravity models resume their own conversation on the
@@ -57,6 +35,12 @@ Second Opinion becomes a conversation: follow-ups, panel debates and threads ("S
 - **Roles** for advisors: `role` / `roles` with `red_team` (find the smallest counter-example) or `oracle` (invariants and edge
   cases before looking at the code).
 - GPT 6.2 Sol and GPT 6 Luna (OpenRouter) in the default model list, with their prices.
+- Second Opinion: OpenAI-style advisors (OpenRouter, OpenAI, local server) can read and search the project folder themselves,
+  read-only, through a tool loop (`read_file`, `list_dir`, `grep`, `glob`) with limits on rounds, output and cost per consult.
+- Second Opinion: a health check of every advisor (installed and version, signed in, quota or credit, models offered, what it can
+  do in the folder), shown per provider in **Settings → Addons → Second Opinion** with a Re-check button and a live test, and to
+  agents as the `providers` tool. Broken models are refused with the reason, or replaced by another provider when allowed.
+- Second Opinion: every consult without `follow_up` states the context it used in a fixed tag, `[context_used=… by=agent|default]`.
 - **Super Intelligence mode** (per terminal, Claude Code only, off by default): the **SI** button of a terminal sets a level
   (*consult*, *debate*, *max*) and Orchestra starts that terminal's Claude with hooks, through its own `--settings` file, that
   check the turn: when it shows risk (sensitive paths, a large change, the same test failing twice, launching agents, long work;
@@ -64,7 +48,38 @@ Second Opinion becomes a conversation: follow-ups, panel debates and threads ("S
   is sent back once; launching agents without a consulted plan is refused once. A second line under the terminal's status and
   in the agent tree shows the level, why it fired, the consults of the turn and the session, the state and a low Google quota.
   Default level, per-account default, trigger and sensitive paths in Settings → Addons → Second Opinion; the level reaches your
-  statusline as `ORCHESTRA_SI_LEVEL`. The hook is Orchestra's own executable: offline, it allows on any error.
+  statusline as `ORCHESTRA_SI_LEVEL`. At *max* the advisor asked cold may be one Second Opinion picked by itself: the hook reads
+  the `[context_used=…]` tag of the answer, not only the `context` argument.
+- **Subagent receipts.** When a subagent returns, Orchestra computes a receipt from its transcript with plain code (no model, no
+  tokens) and hands it to the parent agent in at most 8 lines: last test/build commands and exit codes, `dirty-after-test` (code
+  edited after the last passing run), files written outside the working tree, commands that failed and were never retried, git
+  operations, tool calls, duration and whether it ended by itself or was cut. Also at the top of the subagent viewer (warnings
+  highlighted) and as the `agent_receipt` MCP tool. Unrecognised commands are never counted as passed.
+- **Guard rules (Settings → Rules).** Your own rules, checked before an agent uses a tool: `warn` adds a note, `block` denies the
+  action with your message. Conditions on tool, path glob, command regex, folder and staged diff; optional expiry; global and
+  per-project files that only you edit. The page shows each rule's switch, times fired and last time, and the recent firings.
+  Agents can read them (`list_rules` MCP tool) but cannot change them. Three disabled samples are included.
+- **One settings file, every hook.** Receipts, guard rules and the Super Intelligence mode reach the Claude Code agents Orchestra
+  launches through hooks in Orchestra's own `--settings` file, all in the same file (a terminal takes one); your Claude settings
+  are untouched. Each hook is Orchestra's own executable, works offline and lets the agent continue on any failure. A call
+  refused by a rule or by the mode is not counted as a failed command in the receipt.
+- **Machine load for agents.** Two read-only MCP tools: `machine_status` (CPU, RAM, commit, GPU load and VRAM per card, top
+  processes with a rough kind and the Orchestra pane they belong to) and `wait_for_resources` (waits until thresholds hold, oldest
+  caller first, at most 10 minutes per call). Command lines are never returned. The pane header shows the same reading for its
+  own processes when it is significant.
+- **GPU usage and VRAM in the status bar** (VRAM on by default, GPU usage optional), from Windows' own GPU counters, with the
+  programs using the most VRAM in the tooltip and a GPU chart in the usage history; for an SSH tab with server metrics, the
+  server's first NVIDIA card when `nvidia-smi` is there.
+- **Files and long jobs on a host, for agents.** On hosts at `ask` or `full`: `upload_file` / `download_file` (SFTP, one file up
+  to 2 GiB, SHA-256 checked; `transfer_status` follows big ones) and `job_start` / `job_status` / `job_tail` / `job_stop` /
+  `job_list` (a command detached on the host that survives a dropped connection; logs kept 7 days). At `ask` you approve each
+  one; local paths are limited to non-system disks and your Desktop, Documents and Downloads; everything is audited.
+- **Search past sessions.** A local full-text index (SQLite FTS5) of the Claude Code, Codex and Antigravity transcripts of every
+  detected account: user messages, agent replies, tool calls and truncated tool results, with date, account, project and
+  subagent. Keys, tokens and e-mails are removed before indexing; built in the background and updated incrementally (only
+  files that changed). Search it from the top of **Consumption** (a result opens the stretch of the session around it) or, for
+  agents, with the new MCP tools `search_history` and `read_history`; the calling session is left out of its own results.
+  The Codex parser is built from the documented format and is not yet verified against a live install.
 
 ### Changed
 

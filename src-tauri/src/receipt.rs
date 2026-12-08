@@ -591,6 +591,15 @@ struct Call {
     result: String,
 }
 
+/// A call refused by one of Orchestra's own hooks before it ran (a guard rule, or the Super Intelligence mode asking
+/// for a consult first): Claude Code hands the agent the hook's reason as an error result. Nothing was executed, so it
+/// is neither a failed command nor a failed test run. Only the START of the result counts: a command's own output
+/// comes after Claude Code's "Exit code N" line, so a command cannot pass for a refusal by printing these words.
+fn refused_by_hook(c: &Call) -> bool {
+    let t = c.result.trim_start();
+    c.error == Some(true) && (t.starts_with(crate::guard_hook::DENY_PREFIX) || t.starts_with(crate::si_mode::MARKER))
+}
+
 fn result_text(c: &Value) -> String {
     match c {
         Value::String(s) => s.clone(),
@@ -707,6 +716,9 @@ pub fn compute(text: &str, ctx: &Ctx) -> Receipt {
     );
 
     for (i, c) in calls.iter().enumerate() {
+        if refused_by_hook(c) {
+            continue;
+        }
         match c.name.as_str() {
             "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => {
                 let p = c.input["file_path"].as_str().or_else(|| c.input["notebook_path"].as_str()).unwrap_or("");

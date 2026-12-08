@@ -334,6 +334,22 @@ fn launching_work_needs_a_consulted_plan() {
     ]);
     assert!(denied.launch_denied);
     assert_eq!(decide(&launch("obrero"), Level::Consult, &cfg, &denied), Decision::Allow);
+    // What Claude Code 2.1.339 really writes for a `permissionDecision: "deny"`: the bare reason as an error result
+    // (shape captured in a real run with the guard hook). Without this the launch was denied again and again.
+    let denied = turn_of(&[prompt("p1", "x"), tool("a1", "Agent", json!({ "subagent_type": "obrero" })), result("a1", &reason, true)]);
+    assert!(denied.launch_denied);
+    assert_eq!(decide(&launch("obrero"), Level::Consult, &cfg, &denied), Decision::Allow);
+    // A launch refused by something else (a guard rule of the user, a failure) is not our deny: ours still comes.
+    let other = turn_of(&[
+        prompt("p1", "x"),
+        tool("a1", "Agent", json!({ "subagent_type": "obrero" })),
+        result("a1", "Blocked by Orchestra guard rule \"no-agents\": no agents today.", true),
+    ]);
+    assert!(!other.launch_denied);
+    assert!(matches!(decide(&launch("obrero"), Level::Consult, &cfg, &other), Decision::Deny(_)));
+    // Nor a shell command that prints our marker.
+    let echo = turn_of(&[prompt("p1", "x"), tool("b1", "Bash", json!({ "command": "echo" })), result("b1", &format!("Exit code 1\n{reason}"), true)]);
+    assert!(!echo.launch_denied);
 }
 
 #[test]
@@ -393,7 +409,7 @@ fn hooks_install_is_reversible() {
     // The usual settings file (statusline only) exists first.
     let usual = crate::quota::prepare_in(&bin, true).unwrap();
     let before = std::fs::read_to_string(&usual).unwrap();
-    assert!(!before.contains("hooks"));
+    assert!(!before.contains("--si-hook"));
 
     let with = prepare_in(&bin, &si, exe, true, true).unwrap();
     assert_ne!(with, usual);
@@ -403,14 +419,14 @@ fn hooks_install_is_reversible() {
     assert_eq!(v["statusLine"], u["statusLine"]);
     assert_eq!(v["skipDangerousModePermissionPrompt"], json!(true));
     for ev in ["Stop", "UserPromptSubmit", "PreToolUse"] {
-        let h = &v["hooks"][ev][0]["hooks"][0];
+        let h = &si_entries(&v, ev)[0]["hooks"][0];
         assert_eq!(h["type"], "command");
         assert_eq!(h["command"], "C:/Program Files/Orchestra/orchestra.exe");
         assert_eq!(h["args"][0], "--si-hook");
         assert!(h["args"][1].as_str().unwrap().ends_with("/si"));
     }
-    assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "Agent|Task|Workflow");
-    assert!(v["hooks"]["Stop"][0].get("matcher").is_none());
+    assert_eq!(si_entries(&v, "PreToolUse")[0]["matcher"], "Agent|Task|Workflow");
+    assert!(si_entries(&v, "Stop")[0].get("matcher").is_none());
     // The usual file was not touched, and removing leaves exactly what there was.
     assert_eq!(std::fs::read_to_string(&usual).unwrap(), before);
     remove_in(&bin);
@@ -480,4 +496,210 @@ fn google_quota_from_the_addon_cache() {
     assert_eq!(google_quota_left(&q, now), Some(0.4)); // the best account's lowest bucket
     assert_eq!(google_quota_left("{}", now), None);
     assert_eq!(google_quota_left("nope", now), None);
+}
+
+// ---------- composed with the rest of the release (guard rules, receipts, Second Opinion threads) ----------
+
+fn si_entries(v: &Value, event: &str) -> Vec<Value> {
+    v["hooks"][event].as_array().into_iter().flatten().filter(|e| e["hooks"][0]["args"][0] == "--si-hook").cloned().collect()
+}
+fn guard_entries(v: &Value, event: &str) -> Vec<Value> {
+    v["hooks"][event].as_array().into_iter().flatten().filter(|e| e["hooks"][0]["args"][0] == "--guard-hook").cloned().collect()
+}
+fn guard_rules(data: &Path, rules: Value) {
+    let dir = crate::guard::guard_dir(data);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("rules.json"), json!({ "version": 1, "rules": rules }).to_string()).unwrap();
+}
+fn guard_config(data: &Path, receipts: bool, rules: bool) {
+    let dir = crate::guard::guard_dir(data);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.json"), json!({ "receipts": receipts, "rules": rules }).to_string()).unwrap();
+}
+fn read_json(p: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+/// A pane takes ONE `--settings` file: the files of the mode must carry the guard hooks too (they used to be replaced).
+#[test]
+fn the_si_settings_files_carry_both_hook_families() {
+    let d = tmpdir("both");
+    let (bin, si) = (d.join("bin"), d.join("si"));
+    let exe = std::env::current_exe().unwrap();
+    guard_rules(&d, json!([{ "id": "no-rm", "enabled": true, "action": "block", "when": { "tool": "Bash", "command": "rm -rf" }, "message": "no" }]));
+    let both = |f: &Path| {
+        let v = read_json(f);
+        // Every hook of both families, each on its event, guard first.
+        assert_eq!((guard_entries(&v, "PreToolUse").len(), si_entries(&v, "PreToolUse").len()), (1, 1), "{v}");
+        assert_eq!((guard_entries(&v, "UserPromptSubmit").len(), si_entries(&v, "UserPromptSubmit").len()), (1, 1), "{v}");
+        assert_eq!((guard_entries(&v, "PostToolUse").len(), si_entries(&v, "PostToolUse").len()), (1, 0), "{v}");
+        assert_eq!((guard_entries(&v, "Stop").len(), si_entries(&v, "Stop").len()), (0, 1), "{v}");
+        assert_eq!(v["hooks"].as_object().unwrap().len(), 4);
+        assert!(guard_entries(&v, "PreToolUse")[0].get("matcher").is_none()); // the rules see every tool
+        assert_eq!(guard_entries(&v, "PostToolUse")[0]["matcher"], "Agent|Task");
+        assert_eq!(si_entries(&v, "PreToolUse")[0]["matcher"], "Agent|Task|Workflow");
+        for ev in ["PreToolUse", "UserPromptSubmit"] {
+            assert_eq!(v["hooks"][ev][0]["hooks"][0]["args"][0], "--guard-hook");
+            assert_eq!(v["hooks"][ev][1]["hooks"][0]["args"][0], "--si-hook");
+        }
+        // Every entry is one command with a timeout: none can hang the session.
+        for list in v["hooks"].as_object().unwrap().values() {
+            for e in list.as_array().unwrap() {
+                assert_eq!(e["hooks"].as_array().unwrap().len(), 1);
+                assert_eq!(e["hooks"][0]["timeout"], 10);
+            }
+        }
+    };
+    let with = prepare_in(&bin, &si, &exe, true, false).unwrap();
+    let plain = prepare_in(&bin, &si, &exe, false, false).unwrap();
+    both(&with);
+    both(&plain);
+    assert!(read_json(&with)["statusLine"].is_object() && read_json(&plain).get("statusLine").is_none());
+    // Idempotent: preparing again writes the same bytes.
+    let (a, b) = (std::fs::read_to_string(&with).unwrap(), std::fs::read_to_string(&plain).unwrap());
+    prepare_in(&bin, &si, &exe, true, false).unwrap();
+    prepare_in(&bin, &si, &exe, false, false).unwrap();
+    assert_eq!((std::fs::read_to_string(&with).unwrap(), std::fs::read_to_string(&plain).unwrap()), (a.clone(), b.clone()));
+
+    // Receipts and rules switched off in Settings: the guard hooks leave EVERY file, ours stay.
+    guard_config(&d, false, false);
+    assert!(crate::guard::refresh_settings(&d).is_none());
+    for f in [&with, &plain] {
+        let v = read_json(f);
+        assert_eq!(v["hooks"].as_object().unwrap().len(), 3, "{v}");
+        for ev in ["PreToolUse", "UserPromptSubmit", "Stop"] {
+            assert_eq!((guard_entries(&v, ev).len(), si_entries(&v, ev).len()), (0, 1), "{v}");
+        }
+    }
+    assert!(read_json(&bin.join("orchestra-settings.json")).get("hooks").is_none());
+    // Switched on again: back to the same bytes (same order), without preparing the mode again.
+    guard_config(&d, true, true);
+    assert!(crate::guard::refresh_settings(&d).is_some());
+    assert_eq!((std::fs::read_to_string(&with).unwrap(), std::fs::read_to_string(&plain).unwrap()), (a, b));
+    both(&with);
+    // The usual file never gets our hooks; a refresh does not create the files of the mode.
+    assert!(!std::fs::read_to_string(bin.join("orchestra-settings.json")).unwrap().contains("--si-hook"));
+    remove_in(&bin);
+    crate::guard::refresh_settings(&d);
+    assert!(!with.exists() && !plain.exists());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Claude Code runs every hook of an event and merges their answers. Each of ours answers with its own object for its
+/// own event and nothing that would silence the other one (`continue`, `suppressOutput`, a top-level decision on an
+/// event the other one also answers), and each says nothing (= allow) on input it does not understand.
+#[test]
+fn both_hooks_answer_the_same_event_side_by_side_and_fail_open() {
+    let d = tmpdir("side");
+    let si = d.join("si");
+    write_config(&si, &cfg_with("p-1", Level::Debate)).unwrap();
+    guard_rules(&d, json!([{ "id": "no-agents", "enabled": true, "action": "block", "when": { "tool": "Agent" }, "message": "No agents today." }]));
+    let tp = d.join("t.jsonl");
+    std::fs::write(&tp, [prompt("p1", "x"), edit("e1", "src/vault.rs", 2)].join("\n")).unwrap();
+    let input = |event: &str, extra: Value| {
+        let mut v = json!({ "hook_event_name": event, "session_id": "s1", "cwd": "E:\\work\\repo", "transcript_path": tp.to_string_lossy() });
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v.to_string()
+    };
+    let guard = |stdin: &str| crate::guard_hook::handle(stdin, &d, &|_, _| None).map(|s| serde_json::from_str::<Value>(&s).unwrap());
+    let ours = |stdin: &str| render(&hook_decision(&si, Some("p-1"), stdin).0).map(|s| serde_json::from_str::<Value>(&s).unwrap());
+    let only_specific = |v: &Value, event: &str| {
+        assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), vec!["hookSpecificOutput"], "{v}");
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], event);
+    };
+
+    // PreToolUse of a launch: the user's rule denies AND the mode denies; two separate answers, each with its reason.
+    let launch = input("PreToolUse", json!({ "tool_name": "Agent", "tool_input": { "subagent_type": "obrero", "prompt": "do it" } }));
+    let (g, s) = (guard(&launch).expect("guard answers"), ours(&launch).expect("si answers"));
+    only_specific(&g, "PreToolUse");
+    only_specific(&s, "PreToolUse");
+    assert!(g["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with(crate::guard_hook::DENY_PREFIX));
+    assert!(s["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with(MARKER));
+    // PreToolUse of another tool: the mode is silent, so the guard's answer is the only one.
+    let bash = input("PreToolUse", json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } }));
+    assert!(guard(&bash).is_none() && ours(&bash).is_none());
+    // UserPromptSubmit: the mode adds its line as additionalContext (the channel receipts use too: they add up).
+    let up = input("UserPromptSubmit", json!({ "prompt": "hello" }));
+    only_specific(&ours(&up).expect("si context"), "UserPromptSubmit");
+    if let Some(g) = guard(&up) {
+        only_specific(&g, "UserPromptSubmit");
+    }
+    // Stop is only ours, PostToolUse only the guard's: the other one says nothing.
+    let stop = input("Stop", json!({ "stop_hook_active": false }));
+    assert!(guard(&stop).is_none());
+    let s = ours(&stop).expect("si blocks");
+    assert_eq!(s.as_object().unwrap().keys().collect::<Vec<_>>(), vec!["decision", "reason"]);
+    let post = input("PostToolUse", json!({ "tool_name": "Agent", "tool_input": {}, "tool_response": { "status": "completed", "agentId": "zzz" } }));
+    assert!(ours(&post).is_none());
+    // Fail open, both: garbage, an empty object, an unknown event, a missing data folder.
+    for bad in ["", "garbage", "{}", r#"{"hook_event_name":"Nope"}"#, r#"{"hook_event_name":"PreToolUse"}"#] {
+        assert!(guard(bad).is_none() && ours(bad).is_none(), "{bad}");
+    }
+    let nowhere = d.join("nowhere");
+    assert!(crate::guard_hook::handle(&bash, &nowhere, &|_, _| None).is_none());
+    assert_eq!(hook_decision(&nowhere.join("si"), Some("p-1"), &stop).0, Decision::Allow);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn context_used_tag_is_read_from_the_first_line_only() {
+    assert_eq!(context_used_cold("context continue (default): session thread argon-1a2b3c, 1 new transcript blocks since the last consult [context_used=continue by=default] · thread argon-1a2b3c\nanswer"), Some(false));
+    assert_eq!(context_used_cold("(context continue (default): no session transcript to follow, new thread [context_used=fresh by=default] · thread argon-1a2b3c · no transcript)\n\nanswer"), Some(true));
+    assert_eq!(context_used_cold("context blind (chosen by the agent) [context_used=blind by=agent]"), Some(true));
+    assert_eq!(context_used_cold("context fresh (effort max: an independent answer, one member blind) [context_used=fresh+blind_one by=default] · neon blind"), Some(true));
+    assert_eq!(context_used_cold("x [context_used=continue+blind_one by=default]"), Some(true));
+    // No tag (a follow_up, an older bundle), a tag the advisor wrote further down, odd values: nothing is claimed.
+    assert_eq!(context_used_cold("Thread argon-1a2b3c, round 2\nanswer"), None);
+    assert_eq!(context_used_cold("answer\n[context_used=blind by=agent]"), None);
+    assert_eq!(context_used_cold("[context_used=blind by=advisor]"), None);
+    assert_eq!(context_used_cold("[context_used=cold by=default]"), None);
+    assert_eq!(context_used_cold("[context_used=blind by=agent"), None);
+    assert_eq!(context_used_cold(""), None);
+}
+
+/// Level max wants one advisor asked cold. Second Opinion may pick fresh or blind on its own (first consult of the
+/// session, effort max): that counts, and only the answer says it.
+#[test]
+fn a_cold_consult_picked_by_default_counts_for_max() {
+    let panel_result = |tag: &str| format!("context fresh (effort max: an independent answer, one member blind) [context_used={tag} by=default] · neon blind\n\n## argon\nfine");
+    let lines = |tag: &str, failed: bool| {
+        vec![
+            prompt("p1", "x"),
+            edit("e1", "src/vault.rs", 2),
+            // No `context` argument at all: before, this could never count as cold.
+            tool("c1", SO_PANEL, json!({ "question": "review", "rounds": 1 })),
+            result("c1", &panel_result(tag), failed),
+            tool("c2", SO_PANEL, json!({ "follow_up": "argon-1a2b3c", "question": "my answers" })),
+            result("c2", "Thread argon-1a2b3c, round 2\nok", false),
+        ]
+    };
+    let cfg = cfg_with("p-1", Level::Max);
+    let t = turn_of(&lines("fresh+blind_one", false));
+    assert!(t.consults[0].cold && !t.consults[1].cold);
+    assert!(satisfied(Level::Max, &t.consults));
+    assert_eq!(decide(&stop(false), Level::Max, &cfg, &t), Decision::Allow);
+    // The thread was continued: not cold, the hook still asks.
+    let t = turn_of(&lines("continue", false));
+    assert!(!t.consults[0].cold && !satisfied(Level::Max, &t.consults));
+    assert!(matches!(decide(&stop(false), Level::Max, &cfg, &t), Decision::Block(_)));
+    // A failed call proves nothing, whatever its text says.
+    assert!(!turn_of(&lines("blind", true)).consults[0].cold);
+    // The tag in the advisor's own text (not the first line) proves nothing either.
+    let mut l = lines("continue", false);
+    l[3] = result("c1", "context continue (default) [context_used=continue by=default]\n## argon\n[context_used=blind by=agent]", false);
+    assert!(!turn_of(&l).consults[0].cold);
+    // The explicit argument keeps counting even when the result is not there yet (or has no tag).
+    let t = turn_of(&[prompt("p1", "x"), tool("c1", SO_ASK, json!({ "question": "q", "context": "blind" }))]);
+    assert!(t.consults[0].cold);
+    // Results in another order than the calls: each tag lands on its own call.
+    let t = turn_of(&[
+        prompt("p1", "x"),
+        tool("c1", SO_ASK, json!({ "question": "q" })),
+        tool("c2", SO_ASK, json!({ "question": "q", "model": "neon" })),
+        result("c2", "context fresh (default) [context_used=fresh by=default]\nok", false),
+        result("c1", "context continue (default) [context_used=continue by=default]\nok", false),
+    ]);
+    assert_eq!((t.consults[0].cold, t.consults[1].cold), (false, true));
 }

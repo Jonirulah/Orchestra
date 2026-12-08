@@ -128,7 +128,27 @@ click **SI** in the header of a Claude terminal and choose a level (or set a def
 
 It is **off** by default and works only in Claude Code terminals: Codex is not covered, and Antigravity's hooks have no verified
 way to hold back the end of a turn, so those terminals show the mode as unavailable instead of pretending. The mode cannot make a
-weak consult good; it guarantees that one happens when the turn calls for it, and that you can see it did.
+weak consult good; it guarantees that one happens when the turn calls for it, and that you can see it did. At **max**, the
+cold advisor may be one Second Opinion chose by itself (at effort `max` one panel member goes blind): the hook reads the
+`[context_used=…]` tag that every answer carries.
+
+### Also new in this release
+
+- **Subagent receipts and guard rules.** When a subagent returns, the parent gets a receipt computed by code, not by a model:
+  last test and build commands with their exit codes, code edited after the last passing run, writes outside the working
+  tree, failed commands never retried, git operations, and whether it ended by itself or was cut. **Settings → Rules** holds
+  your own `warn` / `block` rules, checked before an agent uses a tool. They ride in the same `--settings` file as the Super
+  Intelligence hooks, and a call a rule refused is not reported as a failed command.
+- **Machine load, with GPU and VRAM.** The status bar shows VRAM (and, optionally, GPU usage); agents can call
+  `machine_status` and `wait_for_resources` before they start something heavy, so two of them do not fill the RAM or the VRAM
+  at once.
+- **Files and long jobs on SSH hosts, for agents.** `upload_file` / `download_file` over SFTP with SHA-256, and detached jobs
+  (`job_start`, `job_status`, `job_tail`, `job_stop`) that survive a dropped connection, under the same per-host permission
+  and audit as `run_command`.
+- **Search past sessions.** A local full-text index of your Claude Code, Codex and Antigravity transcripts, from the top of
+  **Consumption** and, for agents, as `search_history` / `read_history`. Keys, tokens and e-mails are removed before indexing.
+
+The [user guide](docs/USER_GUIDE.md) has a section for each.
 
 ## Features
 
@@ -182,7 +202,10 @@ weak consult good; it guarantees that one happens when the turn calls for it, an
   query to Anthropic that works even with no terminal open.
 - **Active-agents tree** with status, tasks, subagents and tokens per session (main thread and subagents separately); click to
   focus the terminal. **`Ctrl+Shift+A`** jumps to the next agent waiting for you (across tabs) and the *Need attention* list shows
-  them all; optional Windows notification when Orchestra is not in front. **Subagent viewer**: a read-only drawer that follows a subagent's transcript live.
+  them all; optional Windows notification when Orchestra is not in front. **Subagent viewer**: a read-only drawer that follows a subagent's transcript live,
+  with the subagent's **receipt** at the top (what it really ran and changed, counted by code).
+- **Guard rules** (Settings → Rules): your own `warn` / `block` rules, checked before a Claude Code agent uses a tool.
+- **Machine load for agents**: the MCP tools `machine_status` and `wait_for_resources` (CPU, RAM, GPU and VRAM, top processes).
 - Account selection policy (manual, round-robin, soonest reset, most free quota) and optional **auto-compact** while you are away
   (types `/compact` into an idle Claude shortly before its prompt cache expires; experimental).
 - A local **MCP server** lets agents see the hosts and terminals you explicitly allow (per-host permission, audit log). Access per host is
@@ -198,11 +221,11 @@ weak consult good; it guarantees that one happens when the turn calls for it, an
   sent anywhere). By period (today, 7 or 30 days), session, project, model and subagent, in input-token equivalents or estimated
   USD at API prices; a drawer per pane shows the current session. **Advice** cards point at the biggest wastes (files read whole
   again and again, caches that expire during pauses, a heavy fixed base…) with the saving as "before → after" and the assumption
-  behind it. **Copy report for your AI** gives a Markdown summary to paste into a chat, and the MCP server exposes the same report
+  behind it. **Search past sessions** (full text, local index; agents get `search_history`). **Copy report for your AI** gives a Markdown summary to paste into a chat, and the MCP server exposes the same report
   as the `usage_report` tool.
 
 **Status bar**
-- A thin bar at the bottom: hostname, CPU, RAM, disk read/write, network down/up, uptime, working / waiting agents and the highest
+- A thin bar at the bottom: hostname, CPU, RAM, VRAM and GPU usage, disk read/write, network down/up, uptime, working / waiting agents and the highest
   Claude usage window. Pick, reorder and time the items; right-click it for a quick menu.
 - **Per tab**: each tab can have its own items, and context items (focused pane, SSH target, git branch, SSH latency, agent account
   and state) follow the focused pane.
@@ -371,8 +394,8 @@ every push. What changed in each version, and how each change was tested, is in 
   Windows 11 by forcing the bundled console host, not on a Windows 10 machine. The author does not use Windows 10: reports from it
   are welcome.
 - **Windows only.** No macOS or Linux build. Binaries are not code-signed, so SmartScreen may warn on first run.
-- **Not included**: MCP typing into terminals and file transfer over MCP (the MCP server lists hosts and terminals, reads terminals and
-  runs commands), snippets and broadcast, usage bars for Codex / opencode. SSH panes do not show the git chip; remote metrics are
+- **Not included**: MCP typing into terminals (the MCP server lists hosts and terminals, reads terminals, runs commands, moves
+  files and runs jobs), snippets and broadcast, usage bars for Codex / opencode. SSH panes do not show the git chip; remote metrics are
   Linux-only; Codex / opencode sessions are only detected by process name (no tokens or session data).
 
 ## Contributing

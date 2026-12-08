@@ -133,7 +133,29 @@ o por cuenta, en **Ajustes → Addons → Second Opinion**).
 
 Viene **apagado** y solo funciona en terminales de Claude Code: Codex no está cubierto, y los hooks de Antigravity no tienen una
 forma comprobada de retener el final de un turno, así que en esos terminales el modo aparece como no disponible en vez de
-fingirlo. El modo no hace buena una consulta floja; garantiza que la hay cuando el turno la pide, y que puedes verlo.
+fingirlo. El modo no hace buena una consulta floja; garantiza que la hay cuando el turno la pide, y que puedes verlo. En
+**max**, el asesor en frío puede ser uno que Second Opinion eligió por su cuenta (con esfuerzo `max` un miembro del panel va a
+ciegas): el hook lee la etiqueta `[context_used=…]` que lleva cada respuesta.
+
+### También nuevo en esta versión
+
+- **Recibos de subagentes y reglas de guarda.** Cuando un subagente vuelve, el agente padre recibe un recibo calculado por
+  código, no por un modelo: últimos comandos de test y de compilación con su código de salida, código editado después de la
+  última pasada correcta, escrituras fuera del árbol de trabajo, comandos que fallaron y no se repitieron, operaciones de git, y
+  si terminó solo o lo cortaron. **Ajustes → Reglas** guarda tus propias reglas `warn` / `block`, que se comprueban antes de que
+  un agente use una herramienta. Van en el mismo archivo `--settings` que los hooks de Super Intelligence, y una llamada que
+  una regla rechazó no cuenta como comando fallido.
+- **Carga de la máquina, con GPU y VRAM.** La barra de estado muestra la VRAM (y, si quieres, el uso de la GPU); los agentes
+  pueden llamar a `machine_status` y `wait_for_resources` antes de lanzar algo pesado, para que dos de ellos no llenen la RAM o
+  la VRAM a la vez.
+- **Archivos y trabajos largos en hosts SSH, para los agentes.** `upload_file` / `download_file` por SFTP con SHA-256, y
+  trabajos desacoplados (`job_start`, `job_status`, `job_tail`, `job_stop`) que sobreviven a un corte de conexión, con el mismo
+  permiso por host y la misma auditoría que `run_command`.
+- **Buscar en sesiones pasadas.** Un índice local de texto completo de tus transcripciones de Claude Code, Codex y Antigravity,
+  desde lo alto de **Consumo** y, para los agentes, como `search_history` / `read_history`. Las claves, los tokens y los correos
+  se quitan antes de indexar.
+
+La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
 
 ## Funciones
 
@@ -189,7 +211,10 @@ fingirlo. El modo no hace buena una consulta floja; garantiza que la hay cuando 
   consulta a Anthropic **opcional** que funciona incluso sin ningún terminal abierto.
 - **Árbol de agentes activos** con estado, tareas, subagentes y tokens por sesión (hilo principal y subagentes por separado); clic
   para enfocar el terminal. **`Ctrl+Shift+A`** salta al siguiente agente que te espera (también en otras pestañas) y la lista
-  *Necesitan atención* los enseña todos; aviso de Windows opcional cuando Orchestra no está delante. **Visor de subagentes**: un cajón de solo lectura que sigue en directo la transcripción de un subagente.
+  *Necesitan atención* los enseña todos; aviso de Windows opcional cuando Orchestra no está delante. **Visor de subagentes**: un cajón de solo lectura que sigue en directo la transcripción de un subagente,
+  con el **recibo** del subagente arriba (lo que de verdad ejecutó y cambió, contado por código).
+- **Reglas de guarda** (Ajustes → Reglas): tus propias reglas `warn` / `block`, que se comprueban antes de que un agente de Claude Code use una herramienta.
+- **Carga de la máquina para los agentes**: las herramientas MCP `machine_status` y `wait_for_resources` (CPU, RAM, GPU y VRAM, procesos que más gastan).
 - Política de selección de cuenta (manual, por turnos, reinicio más cercano, más cuota libre) y **autocompactado** opcional mientras
   estás ausente (escribe `/compact` en un Claude inactivo poco antes de que caduque su caché del prompt; experimental).
 - Un **servidor MCP** local permite que los agentes vean los hosts y terminales que permitas expresamente (permiso por host,
@@ -203,11 +228,11 @@ fingirlo. El modo no hace buena una consulta floja; garantiza que la hay cuando 
   se envía nada). Por periodo (hoy, 7 o 30 días), sesión, proyecto, modelo y subagente, en equivalentes de token de entrada o en
   USD estimados a precios de la API; un cajón por panel muestra la sesión actual. Las tarjetas de **consejos** señalan los mayores
   derroches (ficheros leídos enteros una y otra vez, cachés que caducan en las pausas, una base fija pesada…) con el ahorro como
-  «antes → después» y la suposición que hay detrás. **Copiar informe para tu IA** da un resumen en Markdown para pegar en un chat, y
+  «antes → después» y la suposición que hay detrás. **Buscar en sesiones pasadas** (texto completo, índice local; los agentes tienen `search_history`). **Copiar informe para tu IA** da un resumen en Markdown para pegar en un chat, y
   el servidor MCP ofrece el mismo informe como herramienta `usage_report`.
 
 **Barra de estado**
-- Una barra fina abajo: nombre del equipo, CPU, RAM, lectura/escritura de disco, red de bajada/subida, tiempo encendido, agentes
+- Una barra fina abajo: nombre del equipo, CPU, RAM, VRAM y uso de la GPU, lectura/escritura de disco, red de bajada/subida, tiempo encendido, agentes
   trabajando / esperando y la ventana de uso de Claude más alta. Elige, reordena y ajusta el ritmo de los elementos; clic derecho
   para un menú rápido.
 - **Por pestaña**: cada pestaña puede tener sus propios elementos, y los elementos de contexto (panel enfocado, destino SSH, rama de
@@ -386,8 +411,8 @@ pruebas de Rust) se ejecuta en cada subida. Qué cambió en cada versión, y có
   se comprobó en Windows 11 forzando el anfitrión de consola incluido, no en un equipo con Windows 10. El autor no usa Windows 10:
   se agradecen los informes desde ahí.
 - **Solo Windows.** No hay versión para macOS ni Linux. Los binarios no están firmados, así que SmartScreen puede avisar al abrirlos.
-- **No incluido**: escribir en terminales y transferir archivos por MCP (el servidor MCP lista hosts y terminales, lee terminales y
-  ejecuta órdenes), fragmentos y difusión, barras de uso de Codex / opencode. Los paneles SSH no muestran la rama de git; las
+- **No incluido**: escribir en terminales por MCP (el servidor MCP lista hosts y terminales, lee terminales, ejecuta órdenes,
+  mueve archivos y lanza trabajos), fragmentos y difusión, barras de uso de Codex / opencode. Los paneles SSH no muestran la rama de git; las
   métricas remotas son solo para Linux; las sesiones de Codex / opencode solo se detectan por el nombre del proceso (sin tokens ni datos de sesión).
 
 ## Contribuir

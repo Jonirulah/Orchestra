@@ -508,3 +508,66 @@ fn the_harness_saying_it_completed_wins_over_a_missing_final_text() {
     // Even if the file was written a moment ago.
     assert_eq!(compute(&text, &Ctx { finished: true, running: true, ..ctx() }).ended, "self");
 }
+
+// ---------- composed with the hooks of this release (guard rules, Super Intelligence, Second Opinion) ----------
+
+/// A call refused by a hook never ran: it is not a failed command and not a failed test run.
+#[test]
+fn a_call_refused_by_a_hook_is_not_a_failed_command() {
+    let refused = "Blocked by Orchestra guard rule \"pinned-engine\": use tools/test.sh. (This rule was set by the user. Do not work around it; if the action is really needed, ask the user.)";
+    let mut t = T::new();
+    t.edit("E:/repo/src/a.rs");
+    let id = t.call("Bash", json!({"command": "npm test"}));
+    t.result(&id, refused, true);
+    let id = t.call("Bash", json!({"command": "rm -rf build"}));
+    t.result(&id, refused, true);
+    let id = t.call("Agent", json!({"subagent_type": "obrero", "prompt": "x"}));
+    t.result(&id, "[Orchestra SI] Super Intelligence mode (level \"consult\"): consult the PLAN before launching work.", true);
+    t.sh("tools/test.sh && npm test", 0, "ok").done("Done.");
+    let r = t.receipt();
+    assert_eq!((r.runs_total, r.runs_passed, r.runs_failed), (1, 1, 0), "{:?}", r.runs);
+    assert_eq!(r.failed_count, 0, "{:?}", r.failed_unretried);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    assert_eq!(r.tool_calls, 5);
+
+    // Refused and never run at all: there is NO run, so the edit is reported as untested (not as a failed run).
+    let mut t = T::new();
+    t.edit("E:/repo/src/a.rs");
+    let id = t.call("Bash", json!({"command": "npm test"}));
+    t.result(&id, refused, true);
+    t.done("Done.");
+    let r = t.receipt();
+    assert_eq!((r.runs_total, r.failed_count), (0, 0));
+    assert_eq!(r.warnings, vec!["no-tests".to_string()]);
+
+    // A command that really failed and only PRINTS those words is still a failure (its result starts with the exit code).
+    let mut t = T::new();
+    t.edit("E:/repo/src/a.rs").sh("npm test", 1, refused).done("Done.");
+    let r = t.receipt();
+    assert_eq!((r.runs_failed, r.failed_count), (1, 1));
+    assert!(has(&r, "last-run-failed") && has(&r, "failed-unretried"));
+}
+
+/// Second Opinion consults inside a subagent (failed or not) and hook feedback lines are not commands, edits or a cut.
+#[test]
+fn second_opinion_calls_and_hook_feedback_do_not_confuse_the_receipt() {
+    let mut t = T::new();
+    t.edit("E:/repo/src/a.rs").sh("npm test", 0, "ok");
+    let id = t.call("mcp__second-opinion__ask", json!({"question": "review", "files": ["E:/elsewhere/notes.md"]}));
+    t.result(&id, "argon: provider not reachable", true);
+    let id = t.call("mcp__second-opinion__ask_panel", json!({"question": "review", "context": "blind"}));
+    t.result(&id, "context blind (chosen by the agent) [context_used=blind by=agent]\n\n## argon\nThe test `npm test` FAILED, exit 1.", false);
+    // A Stop-style hook kept the agent working: a meta line, then the real final answer.
+    t.push(json!({"type": "user", "isMeta": true, "message": {"role": "user", "content": "Stop hook feedback:\n[Orchestra SI] Super Intelligence mode (level \"consult\"): this turn needs a second opinion."}}));
+    t.done("Consulted; done.");
+    let r = t.receipt();
+    assert_eq!(r.ended, "self");
+    assert_eq!((r.runs_total, r.runs_passed, r.runs_failed, r.failed_count), (1, 1, 0, 0));
+    assert_eq!((r.code_edits, r.outside_count, r.tool_calls), (1, 0, 4));
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // Left at the hook's feedback, with nothing after it: it did not finish by itself.
+    let mut t = T::new();
+    t.edit("E:/repo/src/a.rs").sh("npm test", 0, "ok").done("Done.");
+    t.push(json!({"type": "user", "isMeta": true, "message": {"role": "user", "content": "Stop hook feedback:\nkeep going"}}));
+    assert_eq!(t.receipt().ended, "cut");
+}

@@ -140,9 +140,12 @@ fn pre_tool_use(v: &Value, data: &Path, diff: &dyn Fn(&str, bool) -> Option<Stri
     Some(json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": note } }).to_string())
 }
 
+/// How every refusal of this hook starts (receipt.rs tells a refused call from a failed one by it).
+pub const DENY_PREFIX: &str = "Blocked by Orchestra guard rule";
+
 fn deny(h: &Hit) -> String {
     let reason = format!(
-        "Blocked by Orchestra guard rule \"{}\": {} (This rule was set by the user. Do not work around it; if the action is really needed, ask the user.)",
+        "{DENY_PREFIX} \"{}\": {} (This rule was set by the user. Do not work around it; if the action is really needed, ask the user.)",
         h.id, h.message
     );
     json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason } }).to_string()

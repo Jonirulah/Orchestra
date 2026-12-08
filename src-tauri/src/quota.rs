@@ -166,9 +166,16 @@ pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<bool, Strin
     if std::fs::read_to_string(path).map(|s| s == content).unwrap_or(false) {
         return Ok(false);
     }
-    let tmp = path.with_extension("tmp");
+    // A temp name of its own: two commands may prepare the same file at once (usage capture and the Super
+    // Intelligence mode both rewrite `orchestra-settings.json` after a toggle) and must not steal each other's temp.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{}-{n}.tmp", std::process::id()));
     std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })?;
     Ok(true)
 }
 
@@ -186,6 +193,24 @@ pub fn settings_json(wrapper: &Path, skip_bypass_prompt: bool) -> String {
     serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
 }
 
+/// `base` (JSON text of a settings file of Orchestra) with every hook Orchestra wants in it: the guard hooks (rules and
+/// subagent receipts, guard.rs; only the ones that are on) and, with `si` = (exe, si dir), the Super Intelligence
+/// hooks (si_mode.rs) after them. Each family only rebuilds its own entries, so the order of the calls does not lose
+/// anything and running it again changes nothing.
+pub(crate) fn settings_with_all_hooks(base: String, bin_dir: &Path, si: Option<(&Path, &Path)>) -> String {
+    let text = crate::guard::with_hooks(base, bin_dir);
+    match si {
+        Some((exe, si_dir)) => crate::si_mode::settings_with_hooks(&text, exe, si_dir),
+        None => text,
+    }
+}
+
+/// THE writer of the `--settings` files Orchestra passes to the Claude panes it launches (the usual one, the
+/// hooks-only one, the two of the Super Intelligence mode). A pane takes one file, so each file carries all the hooks.
+pub(crate) fn write_settings(path: &Path, base: String, bin_dir: &Path, si: Option<(&Path, &Path)>) -> Result<bool, String> {
+    write_if_changed(path, &settings_with_all_hooks(base, bin_dir, si))
+}
+
 /// Puts the wrapper and the settings in `bin_dir` (idempotent). Returns the settings path.
 pub fn prepare_in(bin_dir: &Path, skip_bypass_prompt: bool) -> Result<PathBuf, String> {
     std::fs::create_dir_all(bin_dir).map_err(|e| e.to_string())?;
@@ -193,7 +218,7 @@ pub fn prepare_in(bin_dir: &Path, skip_bypass_prompt: bool) -> Result<PathBuf, S
     let settings = bin_dir.join(SETTINGS_NAME);
     write_if_changed(&wrapper, WRAPPER)?;
     // Guard rules and subagent receipts: their hooks ride in this same file (guard.rs), only when they are on.
-    write_if_changed(&settings, &crate::guard::with_hooks(settings_json(&wrapper, skip_bypass_prompt), bin_dir))?;
+    write_settings(&settings, settings_json(&wrapper, skip_bypass_prompt), bin_dir, None)?;
     Ok(settings)
 }
 
