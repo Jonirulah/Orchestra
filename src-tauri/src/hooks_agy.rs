@@ -8,15 +8,16 @@
 //! | --- | --- | --- |
 //! | `PreInvocation` (`invocationNum` 0 = a new turn) | the mode's one line of context; queued guard notes | `{"injectSteps":[{"systemMessage":{"systemMessage":…}}]}` |
 //! | `PreToolUse` | guard rules (block / warn), "consult the plan before launching work" | `{"decision":"deny","reason":…}` or nothing |
-//! | `PostToolUse` | only bookkeeping (did the call fail, what an advisor answered) | nothing |
+//! | `PostToolUse` | only bookkeeping, from the `result` agy hands over (did the call fail, what an advisor answered) | nothing |
 //! | `Stop` | Super Intelligence mode: hold the turn once when it shows risk and nobody was consulted | `{"decision":"continue","reason":…}` or nothing |
 //!
 //! Three things differ from Claude Code and are handled here:
 //!
 //! - **No transcript the cores can read.** agy's transcript has another shape, so the adapter keeps its own journal per
 //!   conversation in Claude Code's JSONL shape (`<data>/agent-hooks/agy/<conversation>.jsonl`), written from the hook
-//!   events, and hands its path to the cores as `transcript_path`. It keeps no file content: only paths, line counts,
-//!   commands and the flags of a Second Opinion call.
+//!   events, and hands its path to the cores as `transcript_path`. It keeps no file content and no command output:
+//!   only paths, line counts, commands, and of a Second Opinion call its flags and the answer. agy's own transcript is
+//!   never read (a step reaches it only after its hooks have run).
 //! - **`PreToolUse` cannot add context** (its output is `decision`/`reason` only), so a `warn` rule's note is queued and
 //!   delivered by the next `PreInvocation`, which fires before every model call: the model reads it right after the tool
 //!   result, as in Claude Code. The adapter NEVER answers `allow`: in agy that would approve the call for the user.
@@ -51,15 +52,18 @@ pub const PANE_VARS: [&str; 3] = [MARKER_ENV, EXE_ENV, DIR_ENV];
 const ADVISOR_ENV: &str = "SECOND_OPINION_DEPTH";
 
 const STDIN_MAX: u64 = 8 * 1024 * 1024;
-/// What is read back from a journal (and from agy's transcript when looking for an advisor's answer).
+/// What is read back from a journal.
 const TAIL_BYTES: u64 = 2 * 1024 * 1024;
 /// A journal past this size starts again at the next turn.
 const JOURNAL_MAX: u64 = 8 * 1024 * 1024;
 const JOURNAL_DAYS: u64 = 14;
 const NOTES_MAX: usize = 20;
 /// How Second Opinion's tools are reached in agy (its tool list has `call_mcp_tool`, not the MCP tools themselves).
-const AGY_MCP_HINT: &str = "(In Antigravity, `ask` and `ask_panel` are tools of the MCP server `second-opinion`: call them through `call_mcp_tool`.)";
+/// The argument is named: in the live run, told only the tool, the agent first sent `prompt` and got an MCP error.
+const AGY_MCP_HINT: &str = "(In Antigravity, `ask` and `ask_panel` are tools of the MCP server `second-opinion`: call them through `call_mcp_tool` with ServerName `second-opinion`, ToolName `ask` or `ask_panel`, and the tool's own arguments in Arguments, for example {\"question\": \"...\"}.)";
 const NOTE_CHARS: usize = 2000;
+/// How much of an advisor's answer the journal keeps (the core reads its first line and looks for one heading).
+const ANSWER_CHARS: usize = 16_000;
 /// How long after this hook asked agy to go on a model call still counts as that continuation.
 const HELD_SECS: u64 = 30;
 const LOG_MAX: u64 = 256 * 1024;
@@ -439,20 +443,25 @@ impl Cx<'_> {
         let Some(name) = call["name"].as_str().filter(|n| !n.is_empty()) else { return (None, None) };
         let mapped = map_tool(name, &call["args"]);
         let error = self.v["error"].as_str().filter(|e| !e.trim().is_empty());
-        // The hook is not given the result. Two things in it matter to the mode and are looked up in agy's own
-        // transcript: what an advisor answered, and whether a shell command failed.
-        let step = self.v["stepIdx"].as_u64().and_then(|i| transcript_step(self.v["transcriptPath"].as_str().unwrap_or(""), i));
+        // agy hands over the tool's own result (seen live with 1.5.26; hooks.md says it does not, and the step reaches
+        // its transcript only after this hook has run). Two things in it matter to the mode: whether a shell command
+        // failed, and what an advisor answered. Nothing else of it is kept.
+        let result = self.v["result"].as_str().filter(|r| !r.trim().is_empty());
         let consult = si_mode::consult_of(&mapped.tool, &mapped.input).is_some();
         let shell = matches!(mapped.tool.as_str(), "Bash" | "PowerShell");
-        let failed = error.is_some() || (shell && step.as_deref().is_some_and(command_failed));
-        let content = match (error, consult) {
-            (Some(e), _) => clip(e, NOTE_CHARS),
-            (None, true) => step.as_deref().map(advisor_answer).unwrap_or_default(),
-            _ => String::new(),
+        let line = match (error, consult, result) {
+            (Some(e), _, _) => Some((true, clip(e, NOTE_CHARS))),
+            // A Second Opinion answer says on its first line what the advisor was given. Text without it is the
+            // server's own refusal, shown as a result: no consult.
+            (None, true, Some(r)) => Some((!is_advisor_answer(r), clip(r, ANSWER_CHARS))),
+            // No result at all: nothing is known about the answer, so nothing is said about it (to the core, a call
+            // without a result is not a consult).
+            (None, true, None) => None,
+            (None, false, r) => Some((shell && r.is_some_and(command_failed), String::new())),
         };
         let id = call_id(self.v);
-        // A call this hook refused already has its result (the refusal), whatever agy reports about it afterwards.
-        if !self.answered(&id) {
+        // A call this hook refused already has its result (the refusal); agy sends no PostToolUse for it anyway.
+        if let Some((failed, content)) = line.filter(|_| !self.answered(&id)) {
             self.append(&tool_result(&id, failed, &content));
         }
         (None, None)
@@ -545,37 +554,24 @@ fn read_tail(path: &Path, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-// ───────────────────────────── agy's own transcript ─────────────────────────────
+// ───────────────────────────── the result agy gives ─────────────────────────────
 
-/// The text agy logged for step `idx` (`transcript_full.jsonl`: one JSON object per step with `step_index` and
-/// `content`), if it is there already. Only a `.jsonl` file is read, and only its tail.
-fn transcript_step(path: &str, idx: u64) -> Option<String> {
-    let p = Path::new(path);
-    if !p.is_absolute() || p.extension().and_then(|x| x.to_str()) != Some("jsonl") {
-        return None;
-    }
-    let text = read_tail(p, TAIL_BYTES)?;
-    let needle = format!("\"step_index\":{idx}");
-    text.lines().rev().filter(|l| l.contains(&needle)).find_map(|l| {
-        let v: Value = serde_json::from_str(l).ok()?;
-        (v["step_index"].as_u64() == Some(idx)).then(|| v["content"].as_str().unwrap_or("").to_string())
+/// The result of a shell command whose exit code was not zero. agy says it on the first line ("Command exited with
+/// code 1."); what follows is the command's own output, which can say anything.
+fn command_failed(result: &str) -> bool {
+    let head = result.lines().next().unwrap_or("").to_ascii_lowercase();
+    ["exited with code", "exit code"].iter().any(|says| {
+        head.find(says).is_some_and(|at| {
+            let rest = head[at + says.len()..].trim_start_matches([':', ' ', '=']);
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+            digits.parse::<i64>().is_ok_and(|n| n != 0)
+        })
     })
 }
 
-/// A shell step whose command ended with a non-zero exit code.
-fn command_failed(step: &str) -> bool {
-    let low = step.to_ascii_lowercase();
-    let Some(at) = low.find("exit code") else { return false };
-    let rest = low[at + "exit code".len()..].trim_start_matches([':', ' ', '=']);
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
-    digits.parse::<i64>().is_ok_and(|n| n != 0)
-}
-
-/// The advisor's answer inside an MCP step, from the `[context_used=…]` tag Second Opinion starts every answer with
-/// (the core reads the tag on the first line). Without the tag, the step text as it is.
-fn advisor_answer(step: &str) -> String {
-    let from = step.find("[context_used=").unwrap_or(0);
-    clip(&step[from..], 16_000).replace("\\n", "\n")
+/// A Second Opinion answer: its first line carries the tag the core reads (`[context_used=fresh by=default]`).
+fn is_advisor_answer(result: &str) -> bool {
+    si_mode::answer_head(result).0.is_some()
 }
 
 // ───────────────────────────── tool names and arguments ─────────────────────────────
@@ -602,9 +598,10 @@ fn arg<'a>(args: &'a Value, names: &[&str]) -> Option<&'a Value> {
     })
 }
 
-/// agy writes string arguments JSON-quoted in its transcript (its bundled transcript reader, swarm_board/main.mjs:
-/// "`tool_calls` [{name, args}] whose string args are JSON-quoted", unquotes them the same way): a value that is a
-/// whole JSON string is read as the string it quotes; anything else (`"C:\Program Files\x.exe" --go`) stays as it is.
+/// agy writes string arguments JSON-quoted in its compact transcript (seen live, and its bundled transcript reader,
+/// swarm_board/main.mjs, unquotes them the same way). The hook payloads of the live run carried plain values; should a
+/// build quote them too, a value that is a whole JSON string is read as the string it quotes. Anything else
+/// (`"C:\Program Files\x.exe" --go`) stays as it is.
 fn unquote(s: &str) -> String {
     let t = s.trim();
     if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
@@ -621,9 +618,11 @@ fn arg_str(args: &Value, names: &[&str]) -> String {
 
 const PATH_ARGS: &[&str] = &["TargetFile", "AbsolutePath", "FilePath", "Path", "File", "Uri", "NotebookPath", "DirectoryPath", "SearchPath", "SearchDirectory"];
 
-/// agy tool call -> Claude Code tool call. Names come in two vocabularies: the model's tools (`write_to_file`) and the
-/// step types hooks.md describes (`run_command`, lowercased step type); both are accepted. Argument names are the ones
-/// of the tool schemas inside the agy binary (`CommandLine`, `Cwd`, `TargetFile`, `ServerName`, `Subagents`, …).
+/// agy tool call -> Claude Code tool call. The live run (agy 1.5.26, a Gemini model) used `write_file` {Path, Content},
+/// `read_file` {Path}, `edit_file` {Path, Target, Replacement}, `run_command` {CommandLine} and `call_mcp_tool`
+/// {ServerName, ToolName, Arguments}. The other names and arguments are the ones of the tool schemas inside the agy
+/// binary (`write_to_file`, `replace_file_content`, `TargetFile`, `Cwd`, `Subagents`, …) and of hooks.md (the
+/// lowercased step type); all are accepted.
 pub fn map_tool(name: &str, args: &Value) -> Mapped {
     let n = name.to_ascii_lowercase();
     let path = arg_str(args, PATH_ARGS);
@@ -667,7 +666,7 @@ pub fn map_tool(name: &str, args: &Value) -> Mapped {
             } else if arg(args, &["CodeContent"]).is_some() {
                 plain("Write", json!({ "file_path": path, "content": arg_str(args, &["CodeContent"]) }))
             } else {
-                plain("Edit", json!({ "file_path": path, "old_string": arg_str(args, &["TargetContent", "OldString", "Pattern", "Old"]), "new_string": arg_str(args, &["ReplacementContent", "NewString", "Replacement", "New"]) }))
+                plain("Edit", json!({ "file_path": path, "old_string": arg_str(args, &["TargetContent", "Target", "OldString", "Pattern", "Old"]), "new_string": arg_str(args, &["ReplacementContent", "NewString", "Replacement", "New"]) }))
             }
         }
         "notebook_edit" | "edit_notebook" => plain("NotebookEdit", json!({ "notebook_path": path, "new_source": arg_str(args, &["NewSource", "Source", "Content", "CodeContent"]) })),

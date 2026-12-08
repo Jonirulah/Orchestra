@@ -86,11 +86,29 @@ fn pre_tool(id: &str, name: &str, args: Value) -> Value {
     v["stepIdx"] = json!(3);
     v
 }
+// What agy 1.5.26 puts in `result` (copied from the live run in fixtures/agy_hook_probe.jsonl).
+const RESULT_WRITE: &str = "Created file.";
+const RESULT_CMD_OK: &str = "Command exited with code 0.\n\nCommand output:\nprobe-shell\r\n";
+const RESULT_CMD_FAILED: &str = "Command exited with code 1.\n\nNo output from the command.";
+const RESULT_ADVISOR: &str = "(context continue (default): no session transcript to follow, new thread [context_used=fresh by=default] · thread hydrogen-22a0b7 · session not found (pass session_id or files) · no folder (pass folder))\n\n## hydrogen (gemini-4-hydrogen-xhigh) — 0.2 s · 10→5 tokens · Google subscription\n\nanswer from default with gemini-4-hydrogen-xhigh (2267 bytes, saw 0 images)";
+const MCP_ERROR: &str = "MCP error -32602: Input validation error: Invalid arguments for tool ask: Invalid input: expected string, received undefined at question";
+
+/// PostToolUse as agy sends it: always both `error` ("" when there was none) and `result` ("" when the call failed).
 fn post_tool(id: &str, name: &str, args: Value, error: Option<&str>) -> Value {
+    let result = match name {
+        _ if error.is_some() => "",
+        "call_mcp_tool" => RESULT_ADVISOR,
+        "run_command" => RESULT_CMD_OK,
+        _ => RESULT_WRITE,
+    };
+    post_tool_with(id, name, args, error.unwrap_or(""), Some(result))
+}
+fn post_tool_with(id: &str, name: &str, args: Value, error: &str, result: Option<&str>) -> Value {
     let mut v = pre_tool(id, name, args);
     v["hookEventName"] = json!("PostToolUse");
-    if let Some(e) = error {
-        v["error"] = json!(e);
+    v["error"] = json!(error);
+    if let Some(r) = result {
+        v["result"] = json!(r);
     }
     v
 }
@@ -632,27 +650,207 @@ fn a_command_that_names_its_folder_is_judged_there() {
     assert_eq!(out.expect("refused")["decision"], "deny");
 }
 
+/// The calls of the live run (agy 1.5.26, gemini-4-hydrogen-low): names and arguments as the hook got them.
 #[test]
-fn a_failed_command_and_an_advisors_answer_are_read_from_agys_transcript() {
-    assert!(command_failed("Command finished.\nExit code: 3\nOutput: boom"));
-    assert!(command_failed("exit code 101"));
-    assert!(!command_failed("Exit code: 0\nOutput: ok"));
-    assert!(!command_failed("no code at all"));
-    let step = "Tool result: [context_used=blind by=default] gemini says\\nyes.\\n## What I need from the agent\\n- the test log";
-    let a = advisor_answer(step);
-    assert!(a.starts_with("[context_used=blind by=default]"), "{a}");
-    assert_eq!(si_mode::context_used_cold(&a), Some(true));
-    assert!(a.contains("\n## What I need from the agent"));
+fn the_tool_calls_of_the_live_run_are_understood() {
+    let shell = if cfg!(windows) { "PowerShell" } else { "Bash" };
+    let m = map_tool("write_file", &json!({ "Content": "alpha\n", "Overwrite": true, "Path": "C:\\e2e\\repo\\probe_a.txt" }));
+    assert_eq!((m.tool.as_str(), &m.input), ("Write", &json!({ "file_path": "C:\\e2e\\repo\\probe_a.txt", "content": "alpha\n" })));
+    let m = map_tool("read_file", &json!({ "Path": "C:\\e2e\\repo\\notes.txt" }));
+    assert_eq!((m.tool.as_str(), &m.input), ("Read", &json!({ "file_path": "C:\\e2e\\repo\\notes.txt" })));
+    let m = map_tool("edit_file", &json!({ "Path": "C:\\e2e\\repo\\notes.txt", "Replacement": "done", "Target": "notes" }));
+    assert_eq!((m.tool.as_str(), &m.input), ("Edit", &json!({ "file_path": "C:\\e2e\\repo\\notes.txt", "old_string": "notes", "new_string": "done" })));
+    let m = map_tool("run_command", &json!({ "CommandLine": "echo probe-shell", "WaitMsBeforeAsync": 5000, "toolSummary": "Echo probe-shell" }));
+    assert_eq!((m.tool.as_str(), &m.input, m.cwd), (shell, &json!({ "command": "echo probe-shell" }), None));
+    let m = map_tool("call_mcp_tool", &json!({ "Arguments": { "question": "Please review" }, "ServerName": "second-opinion", "ToolName": "ask" }));
+    assert_eq!((m.tool.as_str(), &m.input), ("mcp__second-opinion__ask", &json!({ "question": "Please review" })));
+}
 
-    let d = tmpdir("transcript");
-    let t = d.join("transcript_full.jsonl");
-    std::fs::write(&t, [json!({ "step_index": 3, "type": "MCP_TOOL", "content": "three" }).to_string(), json!({ "step_index": 31, "type": "RUN_COMMAND", "content": "thirty-one" }).to_string()].join("\n")).unwrap();
-    let p = t.to_string_lossy().into_owned();
-    assert_eq!(transcript_step(&p, 3).as_deref(), Some("three"));
-    assert_eq!(transcript_step(&p, 31).as_deref(), Some("thirty-one"));
-    assert_eq!(transcript_step(&p, 1), None);
-    assert_eq!(transcript_step("relative.jsonl", 3), None);
-    assert_eq!(transcript_step(&d.join("state.json").to_string_lossy(), 3), None, "only a .jsonl file is read");
+/// agy 1.5.26 hands the hook the tool's own result (seen live; its documentation says it does not, and its transcript
+/// gets the step only after the hook has run). The mode needs two things from it. The first: did a test or build fail.
+#[test]
+fn a_failed_command_is_read_in_the_result_agy_gives() {
+    assert!(command_failed(RESULT_CMD_FAILED));
+    assert!(command_failed("The command exited with code 101."));
+    assert!(command_failed("Exit code: 3\nOutput: boom"));
+    assert!(!command_failed(RESULT_CMD_OK));
+    // Only the first line is agy's: what the command printed can say anything.
+    assert!(!command_failed("Command exited with code 0.\n\nCommand output:\nchild exited with code 7\n"));
+    assert!(!command_failed("no code at all"));
+    assert!(!command_failed(""));
+
+    // The same test failing twice in a row is one of the core's risk signals: the failures must be in the journal.
+    let args = json!({ "CommandLine": "cargo test", "WaitMsBeforeAsync": 5000, "toolSummary": "Run the tests" });
+    let r = Rig::new("failed-cmd", Level::Consult);
+    for (n, id) in ["c1", "c2"].into_iter().enumerate() {
+        r.call("PreInvocation", &pre_inv(n as u64));
+        assert_eq!(r.call("PreToolUse", &pre_tool(id, "run_command", args.clone())), None);
+        assert_eq!(r.call("PostToolUse", &post_tool_with(id, "run_command", args.clone(), "", Some(RESULT_CMD_FAILED))), None);
+    }
+    let journal = r.journal();
+    assert_eq!(journal.matches("\"is_error\":true").count(), 2, "{journal}");
+    assert!(!journal.contains("No output from the command"), "what a command printed is not kept: {journal}");
+    r.call("PreInvocation", &pre_inv(2));
+    let held = r.call("Stop", &stop()).expect("held: the same test failed twice");
+    assert!(held["reason"].as_str().unwrap().contains("failed twice in a row (`cargo test`)"), "{held}");
+
+    // One that passed in between breaks the streak.
+    let r = Rig::new("passed-cmd", Level::Consult);
+    for (n, (id, result)) in [("c1", RESULT_CMD_FAILED), ("c2", RESULT_CMD_OK), ("c3", RESULT_CMD_FAILED)].into_iter().enumerate() {
+        r.call("PreInvocation", &pre_inv(n as u64));
+        r.call("PreToolUse", &pre_tool(id, "run_command", args.clone()));
+        r.call("PostToolUse", &post_tool_with(id, "run_command", args.clone(), "", Some(result)));
+    }
+    r.call("PreInvocation", &pre_inv(3));
+    assert_eq!(r.call("Stop", &stop()), None);
+}
+
+/// The second: what the advisor answered. A consult counts when what came back is a Second Opinion answer: the first
+/// line of the result, kept as it is, carries the tag the core reads. An MCP error, a result that is not an answer, or
+/// no result at all is no consult.
+#[test]
+fn an_advisors_answer_is_read_in_the_result_agy_gives() {
+    // A change under net/, the hold, and the consult the agent makes because of it.
+    let asked = |tag: &str| {
+        let r = Rig::new(tag, Level::Consult);
+        r.call("PreInvocation", &pre_inv(0));
+        r.tool("c1", "write_to_file", write_args("C:\\work\\repo\\net\\proto.txt", "x"));
+        r.call("PreInvocation", &pre_inv(1));
+        assert!(r.call("Stop", &stop()).is_some(), "held");
+        r.call("PreInvocation", &pre_inv(2));
+        assert_eq!(r.call("PreToolUse", &pre_tool("c2", "call_mcp_tool", so_ask(json!({})))), None);
+        r
+    };
+    // The turn ends (it is never held twice); `true` = the hook log says it went on without its consult.
+    let ends_unvalidated = |r: &Rig| {
+        r.call("PreInvocation", &pre_inv(3));
+        assert_eq!(r.call("Stop", &stop()), None, "never held twice");
+        std::fs::read_to_string(r.data.join("si").join("hook.log")).unwrap().contains("\"unvalidated\":true")
+    };
+    let last = |r: &Rig| serde_json::from_str::<Value>(r.journal().lines().last().unwrap()).unwrap();
+
+    // The answer: its first line reaches the core untouched.
+    let r = asked("answer");
+    r.call("PostToolUse", &post_tool_with("c2", "call_mcp_tool", so_ask(json!({})), "", Some(RESULT_ADVISOR)));
+    let block = last(&r)["message"]["content"][0].clone();
+    assert_eq!((block["type"].as_str(), block["is_error"].as_bool()), (Some("tool_result"), Some(false)), "{block}");
+    assert_eq!(block["content"].as_str().unwrap().lines().next(), RESULT_ADVISOR.lines().next());
+    assert_eq!(si_mode::answer_head(block["content"].as_str().unwrap()).0.map(|c| c.mode), Some(si_mode::ContextMode::Fresh));
+    assert_eq!(pane_si(&r.data, &r.pane).unwrap().state, "ok");
+    assert!(!ends_unvalidated(&r), "consulted: the turn ends validated");
+
+    // An MCP error (the live run: the agent first sent `prompt` instead of `question`).
+    let r = asked("mcp-error");
+    r.call("PostToolUse", &post_tool_with("c2", "call_mcp_tool", so_ask(json!({})), MCP_ERROR, Some("")));
+    let block = last(&r)["message"]["content"][0].clone();
+    assert_eq!((block["is_error"].as_bool(), block["content"].as_str()), (Some(true), Some(MCP_ERROR)));
+    assert!(ends_unvalidated(&r), "a failed consult is no consult: let go, and marked");
+
+    // A result that is not a Second Opinion answer (the server's own refusal, shown as text).
+    let r = asked("not-an-answer");
+    r.call("PostToolUse", &post_tool_with("c2", "call_mcp_tool", so_ask(json!({})), "", Some("hydrogen: no agy account with quota left. Tried: none enabled")));
+    assert_eq!(last(&r)["message"]["content"][0]["is_error"], true);
+    assert!(ends_unvalidated(&r));
+
+    // No result at all (an agy that does not hand it over): nothing is known about the answer, so nothing is claimed.
+    let r = asked("no-result");
+    r.call("PostToolUse", &post_tool_with("c2", "call_mcp_tool", so_ask(json!({})), "", None));
+    assert_eq!(last(&r)["type"], "assistant", "no result line: {}", r.journal());
+    assert!(ends_unvalidated(&r));
+}
+
+// ───────────────────────────── the live run, replayed ─────────────────────────────
+
+/// Every hook payload of one real turn, scrubbed (agy 1.5.26 `-p`, gemini-4-hydrogen-low, 2026-12-08, an isolated
+/// config home, the plugin files of this repository and this adapter answering). The turn creates and edits ordinary
+/// files, tries to write under a folder a block rule protects, runs two commands (one fails), edits `net/proto.txt`,
+/// is held, consults Second Opinion through `call_mcp_tool` (first with a wrong argument) and ends.
+const LIVE_TURN: &str = include_str!("fixtures/agy_hook_probe.jsonl");
+const LIVE_CONV: &str = "00000000-0000-4000-8000-000000000001";
+
+/// The data folder of that run: the mode at "consult", one block rule.
+fn live_rig(tag: &str) -> Rig {
+    let r = Rig::new(tag, Level::Consult);
+    r.rules(json!([{
+        "id": "probe-no-forbidden", "enabled": true, "action": "block", "message": "Nothing is written under forbidden/ (the owner of this test said so).",
+        "when": [{ "tool": ["Write", "Edit", "MultiEdit", "NotebookEdit"], "path": "C:/e2e/repo/forbidden/**" }, { "tool": ["Bash", "PowerShell"], "command": "(?i)forbidden[\\\\/]" }],
+    }]));
+    r
+}
+
+#[test]
+fn the_live_turn_replayed_gets_the_same_answers() {
+    let r = live_rig("live");
+    let mut said: Vec<String> = Vec::new();
+    let mut states: Vec<String> = Vec::new();
+    let mut events = 0;
+    for line in LIVE_TURN.lines().filter(|l| !l.trim().is_empty()) {
+        let v: Value = serde_json::from_str(line).expect("a fixture line");
+        let event = v["event"].as_str().unwrap();
+        events += 1;
+        if let Some(out) = r.call(event, &v["payload"]) {
+            let kind = if out["injectSteps"].is_array() { "context" } else { out["decision"].as_str().unwrap_or("?") };
+            said.push(format!("{event}:{kind}"));
+            let text = out["reason"].as_str().unwrap_or("");
+            match kind {
+                "deny" => assert!(text.contains("the owner of this test said so"), "{out}"),
+                "continue" => assert!(text.starts_with(si_mode::MARKER) && text.contains("C:/e2e/repo/net/proto.txt") && text.ends_with(AGY_MCP_HINT), "{out}"),
+                _ => assert!(out["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap().starts_with(si_mode::MARKER), "{out}"),
+            }
+        }
+        let state = pane_si(&r.data, &r.pane).map(|i| i.state).unwrap_or_default();
+        if states.last() != Some(&state) {
+            states.push(state);
+        }
+    }
+    assert_eq!(events, 45);
+    // What the hook answered live (the rest of the 45 calls: nothing on stdout), and its log.
+    assert_eq!(said, ["PreInvocation:context", "PreToolUse:deny", "Stop:continue"]);
+    assert_eq!(r.log(), ["UserPromptSubmit:context", "PreToolUse:deny", "Stop:block", "Stop:allow"]);
+    let log = std::fs::read_to_string(r.data.join("si").join("hook.log")).unwrap();
+    assert!(!log.contains("unvalidated") && !log.contains("unreadable"), "the consult counted and the journal was read: {log}");
+    // What the indicator shows along the turn.
+    assert_eq!(states, ["idle", "due", "blocked", "ok"]);
+    let end = pane_si(&r.data, &r.pane).unwrap();
+    assert_eq!((end.level.as_str(), end.turn, end.session, end.reason.as_deref()), ("consult", 1, 1, Some("path")));
+
+    // The journal: one result per call, with what the mode needs and nothing of what was written.
+    let journal = std::fs::read_to_string(state_dir(&r.data).join(format!("{LIVE_CONV}.jsonl"))).unwrap();
+    let lines: Vec<Value> = journal.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let result_of = |id: &str| {
+        let found: Vec<&Value> = lines.iter().flat_map(|l| l["message"]["content"].as_array().into_iter().flatten()).filter(|b| b["type"] == "tool_result" && b["tool_use_id"] == id).collect();
+        assert_eq!(found.len(), 1, "one result for {id}");
+        (found[0]["is_error"].as_bool().unwrap(), found[0]["content"].as_str().unwrap().to_string())
+    };
+    assert_eq!(result_of("call_6710643875303800412"), (false, String::new()), "echo probe-shell");
+    assert_eq!(result_of("call_17248778072459408828"), (true, String::new()), "cmd /c exit 3");
+    let (refused, why) = result_of("call_5023609060306731636");
+    assert!(refused && why.contains("probe-no-forbidden"), "the refused write: {why}");
+    let (failed, why) = result_of("call_5356378467665821780");
+    assert!(failed && why.starts_with("MCP error -32602"), "the consult with the wrong argument: {why}");
+    let (failed, answer) = result_of("call_13980599359006694511");
+    assert!(!failed && answer.starts_with("(context continue (default)") && answer.lines().next().unwrap().contains("[context_used=fresh by=default]"), "{answer}");
+    let writes: Vec<&Value> = lines.iter().flat_map(|l| l["message"]["content"].as_array().into_iter().flatten()).filter(|b| b["type"] == "tool_use" && b["name"] == "Write").collect();
+    assert_eq!(writes.len(), 2);
+    assert!(writes.iter().all(|w| w["input"]["content"] == "~\n"), "line counts only: {writes:?}");
+    let edit = lines.iter().flat_map(|l| l["message"]["content"].as_array().into_iter().flatten()).find(|b| b["name"] == "Edit").unwrap();
+    assert_eq!(edit["input"], json!({ "file_path": "C:\\e2e\\repo\\notes.txt", "old_string": "~\n", "new_string": "~\n" }));
+}
+
+/// The same payloads with the mode off: the rule still refuses, nothing else is said and nothing is kept.
+#[test]
+fn the_live_turn_with_the_mode_off_keeps_only_the_rule() {
+    let r = live_rig("live-off");
+    si_mode::write_config(&r.data.join("si"), &si_mode::Config::default()).unwrap();
+    let mut said = Vec::new();
+    for line in LIVE_TURN.lines().filter(|l| !l.trim().is_empty()) {
+        let v: Value = serde_json::from_str(line).unwrap();
+        if let Some(out) = r.call(v["event"].as_str().unwrap(), &v["payload"]) {
+            said.push(format!("{}:{}", v["event"].as_str().unwrap(), out["decision"].as_str().unwrap_or("?")));
+        }
+    }
+    assert_eq!(said, ["PreToolUse:deny"]);
+    assert!(!state_dir(&r.data).join(format!("{LIVE_CONV}.jsonl")).exists(), "no journal with the mode off");
 }
 
 // ───────────────────────────── the indicator ─────────────────────────────
@@ -962,6 +1160,8 @@ fn the_modes_texts_say_how_the_tools_are_reached_in_agy() {
     for text in [ctx.as_str(), launch["reason"].as_str().unwrap(), held["reason"].as_str().unwrap()] {
         assert!(text.starts_with(si_mode::MARKER), "{text}");
         assert!(text.ends_with(AGY_MCP_HINT) && text.contains("`second-opinion`") && text.contains("`call_mcp_tool`"), "{text}");
+        // The live run: told only the tool, the agent first sent `prompt` and got an MCP error. The argument is named.
+        assert!(text.contains("ServerName") && text.contains("ToolName") && text.contains("Arguments") && text.contains("question"), "{text}");
     }
     // The core still tells its own hold and its own refusal apart in the journal: neither is asked twice.
     assert_eq!(r.call("Stop", &stop()), None);
