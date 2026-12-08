@@ -40,6 +40,8 @@ import type { MdPalette } from './mdcolor.ts';
 import { cleanEnvRows, setCodeMode, spawnEnv } from './agentenv.ts';
 import { isClaudeLaunch, launchArgs, setSubagents, type SubagentEnv } from './claudelaunch.ts';
 import { PANE_ENV, cleanLevel, levelOf, siAvailable, siConfig, siExperimental, siLine, siMenu, withSiSettings, type SiLevel, type SiLineView, type SiSource } from './simode.ts';
+import { codexHookedPane, codexHooksMissing, codexHooksSource, codexOffMenu, codexPane, withCodexHooks, type CodexHooksInfo } from './codexhooks.ts'; // codex-x
+import * as cxbe from './codexhooksbe.ts'; // codex-x
 import type { MenuItem } from './ctxmenu.ts';
 import type { EnvRow } from './agentenv.ts';
 import { SshConn } from './sshconn.ts';
@@ -165,6 +167,8 @@ class AppState {
   private usageSettings = $state('');
   /** Path of the `--settings` that carries the Super Intelligence hooks (empty = not armed). */
   private siSettings = $state('');
+  /** codex-x: what a Codex launch needs to carry Orchestra's hooks (null: the setting is off or the backend has not answered). */
+  codexHooksInfo = $state<CodexHooksInfo | null>(null);
   /** Fraction of Google quota left for Second Opinion (null = unknown). */
   siQuota = $state<number | null>(null);
   /** State of the local MCP server (null = not queried yet). */
@@ -263,6 +267,7 @@ class AppState {
     }
     await this.prepareUsage();
     await this.prepareSi();
+    await this.prepareCodexHooks(); // codex-x
     await this.applyMcp();
     void be.onMcpApproval(
       (r) => { if (!this.mcpApprovals.some((x) => x.id === r.id)) this.mcpApprovals = [...this.mcpApprovals, r]; },
@@ -472,8 +477,24 @@ class AppState {
     return pane.kind === 'agent' ? { ...env, [PANE_ENV]: pane.id } : env;
   }
 
+  /** codex-x: asks the backend for the hook commands while "hooks in Codex terminals" is on; the capability lookup
+   *  (simode.ts) and the launch read the result. Nothing is written anywhere: the hooks travel on the command line. */
+  private async prepareCodexHooks(): Promise<void> {
+    codexHooksSource(() => ({ on: this.settings.codexHooks, info: this.codexHooksInfo }));
+    this.codexHooksInfo = this.settings.codexHooks ? await cxbe.codexHooksInfo() : null;
+  }
+
   /** Launch command with the hooks' settings file while the mode is armed; remembers whether this process has them. */
   private siLaunchArgs(pane: Pane, args: string[]): string[] {
+    // codex-x: a Codex pane gets Orchestra's hooks on its command line while the setting is on, whatever its level
+    // (the guard rules use them too); with the setting off the command is the one of today.
+    if (codexPane(pane)) {
+      const out = codexHookedPane(pane) ? withCodexHooks(args, this.codexHooksInfo) : args;
+      const has = out[out.length - 1] !== args[args.length - 1];
+      const mine = this.paneById(pane.id);
+      if (mine && !!mine.siHooked !== has) { if (has) mine.siHooked = true; else delete mine.siHooked; this.persist(); }
+      return out;
+    }
     if (!siAvailable(pane)) return args;
     const hooked = !!this.siSettings;
     const own = this.paneById(pane.id);
@@ -519,6 +540,9 @@ class AppState {
 
   /** Menu of a pane's Super Intelligence button. */
   siMenuFor(pane: Pane): MenuItem[] {
+    // codex-x: a Codex pane without the hooks says where they are turned on, not "not available for this agent".
+    const missing = codexHooksMissing(pane);
+    if (missing) return codexOffMenu(missing, () => { this.settingsTab = 'addons'; this.settingsOpen = true; });
     const { level, source } = this.siLevelOf(pane);
     const own = cleanLevel(pane.si);
     return siMenu({
@@ -1795,6 +1819,7 @@ class AppState {
     if (keys.includes('scanIntervalSec')) this.armScan();
     if (keys.includes('captureUsage') || keys.includes('claudeBypass')) void this.prepareUsage();
     if (keys.some((k) => k === 'captureUsage' || k === 'claudeBypass' || k.startsWith('si'))) this.applySi();
+    if (keys.includes('codexHooks')) void this.prepareCodexHooks(); // codex-x
     if (keys.includes('usageQuery') || keys.includes('usageQueryMin')) this.armUsageQuery();
     if (keys.includes('latencyBadge') || keys.includes('latencyIntervalSec')) this.conn.arm();
     if (keys.includes('mcpEnabled') || keys.includes('mcpExposeLocal')) void this.applyMcp();
@@ -1923,6 +1948,7 @@ class AppState {
     this.persistNow();
     void this.prepareUsage();
     this.applySi();
+    void this.prepareCodexHooks(); // codex-x
     void this.applyMcp();
   }
 }

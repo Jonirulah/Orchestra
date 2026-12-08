@@ -8,7 +8,12 @@
 //! The Super Intelligence core reads the turn from a Claude Code transcript. Codex's own transcript "isn't a stable
 //! interface for hooks" (its docs), so the adapter keeps a SHADOW transcript per session, written from the hook
 //! payloads themselves: one Claude-shaped line per prompt, tool call and tool result, with the least each line needs
-//! (tool names, file paths, line counts, the scrubbed shell command; never prompts, file contents or command output).
+//! (tool names, file paths, line counts, the scrubbed shell command and the first line of a Second Opinion answer,
+//! which is the tag the mode reads; never prompts, file contents or command output). The pane id comes from the hook
+//! process's environment (`ORCHESTRA_PANE`, set by Orchestra when it starts the pane), never from the payload.
+//!
+//! What the mode decides is logged by its own core (`<data>/si/hook.log`, one line per decision, by pane id); the
+//! adapter adds a line only when a guard rule decided (`"agent":"codex","by":"guard"`).
 //!
 //! EXPERIMENTAL (not verified live): written from the documentation and the source of Codex CLI rust-v0.174.0
 //! (https://learn.chatgpt.com/docs/hooks.md, https://github.com/openai/codex/tree/rust-v0.174.0/codex-rs/hooks).
@@ -50,21 +55,12 @@ const DOCTOR_EVENT: &str = "doctor";
 
 // ───────────────────────────── capabilities ─────────────────────────────
 
-/// What Orchestra can do in a Codex pane. Same field names as the agent descriptors (`agent_kinds`); until those
-/// carry it, this constant is the source for the UI.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Caps {
-    /// "claude" | "codex" | "agy-plugin" | "none"
-    pub hooks: &'static str,
-    pub si_mode: bool,
-    pub guard_rules: bool,
-    pub receipts: bool,
-    /// "live" = proven with the installed CLI (scripts/e2e-si-codex.mjs) | "docs-only".
-    pub verified: &'static str,
+/// What Orchestra can do in a Codex pane: the Codex line of the agent descriptor (src/lib/agentkinds.json), the one
+/// source for the interface and the backend. `verified` stays "docs-only" until scripts/e2e-si-codex.mjs passes
+/// against an installed Codex CLI.
+pub fn caps() -> crate::agent_kinds::Caps {
+    crate::agent_kinds::caps(KIND)
 }
-
-pub const CAPS: Caps = Caps { hooks: "codex", si_mode: true, guard_rules: true, receipts: false, verified: "docs-only" };
 
 // ───────────────────────────── the hook command ─────────────────────────────
 
@@ -1267,7 +1263,7 @@ pub fn doctor(f: &DoctorFacts) -> Doctor {
         }
     };
     let dotted = |v: [u32; 3]| format!("{}.{}.{}", v[0], v[1], v[2]);
-    Doctor { state, cli: f.cli.clone(), version: version.map(dotted), checked_version: dotted(CHECKED_VERSION), hooks_feature, last_hook_secs: f.last_hook.map(|(age, _)| age), verified: CAPS.verified }
+    Doctor { state, cli: f.cli.clone(), version: version.map(dotted), checked_version: dotted(CHECKED_VERSION), hooks_feature, last_hook_secs: f.last_hook.map(|(age, _)| age), verified: caps().verified }
 }
 
 /// Looks at this machine: the CLI on PATH, its version and features (asked to the CLI itself), and the stamp the
@@ -1308,13 +1304,12 @@ pub struct HooksInfo {
     /// `[event, command]` pairs; empty when the paths of this install cannot be written for Codex's shells.
     pub commands: Vec<(String, String)>,
     pub timeout: u32,
-    pub caps: Caps,
 }
 
 pub fn hooks_info(exe: &Path, data: &Path) -> HooksInfo {
     let (exe, data) = (exe.to_string_lossy(), data.to_string_lossy());
     let commands: Option<Vec<(String, String)>> = EVENTS.iter().map(|e| hook_command(&exe, &data, e).map(|c| (e.to_string(), c))).collect();
-    HooksInfo { commands: commands.unwrap_or_default(), timeout: TIMEOUT_SECS, caps: CAPS }
+    HooksInfo { commands: commands.unwrap_or_default(), timeout: TIMEOUT_SECS }
 }
 
 /// The hook commands of this Orchestra, for the launch of Codex panes.

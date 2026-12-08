@@ -1140,7 +1140,7 @@ fn the_hook_command_reads_the_same_in_powershell_and_cmd() {
         assert!(cmd.contains(&format!(" --agent-hook codex {event} ")), "{cmd}");
         assert!(!cmd.contains("p-") && !cmd.contains('\n'), "{cmd}");
     }
-    assert_eq!((info.timeout, info.caps.clone()), (TIMEOUT_SECS, CAPS));
+    assert_eq!(info.timeout, TIMEOUT_SECS);
     assert!(hooks_info(Path::new(r"C:\50% off\orchestra.exe"), Path::new(r"C:\data")).commands.is_empty());
 }
 
@@ -1169,7 +1169,11 @@ fn a_real_folder_with_spaces_uses_its_short_name_or_cmd() {
 
 #[test]
 fn capabilities_say_what_is_proven() {
-    assert_eq!(serde_json::to_value(CAPS).unwrap(), json!({ "hooks": "codex", "siMode": true, "guardRules": true, "receipts": false, "verified": "docs-only" }));
+    // The Codex line of the agent descriptor: hooks through this adapter, the mode and the rules wired, no receipts,
+    // and nothing of it seen in a live run yet.
+    let c = caps();
+    assert_eq!((c.hooks, c.si_mode, c.guard_rules, c.receipts, c.verified), ("codex", true, true, false, "docs-only"));
+    assert_eq!(doctor(&DoctorFacts::default()).verified, "docs-only");
     assert_eq!(serde_json::to_value(ascii_json(&json!({ "a": "\u{e9}\u{1f600}\"\\" }))).unwrap(), json!("{\"a\":\"\\u00e9\\ud83d\\ude00\\\"\\\\\"}"));
     assert_eq!(serde_json::from_str::<Value>(&ascii_json(&json!({ "a": "\u{e9}\u{1f600}\"\\" }))).unwrap(), json!({ "a": "\u{e9}\u{1f600}\"\\" }));
 }
