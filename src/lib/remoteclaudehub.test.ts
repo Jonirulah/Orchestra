@@ -61,6 +61,10 @@ test('a remote Claude pane (account token) reports to the account it was opened 
   // Plant: an ORCHESTRA_ACCOUNT in the spec must not move a token pane's quota to another account.
   assert.equal(remotePaneAccount(rc('acc1', { ORCHESTRA_ACCOUNT: 'acc2' }), ['acc1', 'acc2']), 'acc1');
   assert.equal(remotePaneAccount(rc('gone'), ['acc1']), null, 'a deleted account is nobody');
+  // A kept-alive session born with another account: its usage is that account's, not the one the pane was opened with.
+  const kept: Pane = { ...rc('acc1'), remote: { accountId: 'acc1', cwd: '~', sessionId: SID, tmux: 'orch-ab12cd34', liveAccountId: 'acc2' } };
+  assert.equal(remotePaneAccount(kept, ['acc1', 'acc2']), 'acc2');
+  assert.equal(remotePaneAccount({ ...kept, remote: { ...kept.remote!, liveAccountId: 'gone' } }, ['acc1', 'acc2']), null);
 });
 
 test('probe: answered once per window, only on opted-in panes, with win32-input keys unless ConPTY said otherwise', () => {
