@@ -717,8 +717,10 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
       const fileSsh = reIdAgainst(src.sshOnlyAccounts, current.accounts.map((a) => a.id), () => uid('acc'))
         .map((a) => (sshHad.has(a.id) ? { ...a, hasToken: true } : a));
       // A restore never deletes a token: the SSH-only accounts here that hold one and aren't in the file stay.
+      // They go first, so the cap (100) never drops one of them (that would leave its token without a card).
       const inFile = new Set(fileSsh.map((a) => idKey(a.id)));
-      ssh = [...fileSsh, ...cur.filter((a) => a.hasToken && !inFile.has(idKey(a.id)))];
+      const keep = cur.filter((a) => a.hasToken && !inFile.has(idKey(a.id)));
+      ssh = [...keep, ...fileSsh.slice(0, Math.max(0, SSH_ONLY_LIMITS.count - keep.length))];
     }
     if (replaceLocal) {
       // Same id as an account that already holds a token here: its vault entry (`claude-token:<id>`) is still valid.

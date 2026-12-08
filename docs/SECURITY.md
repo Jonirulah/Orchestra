@@ -427,8 +427,10 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
 - **Lifetime.** A kept-alive `claude` keeps its token in its environment on the server until it exits (`/exit`) or the session is
   ended. Closing the pane ends it (the pane's close button asks twice; every other way of closing that one pane, such as
   Ctrl+Shift+W, ends it too): Orchestra runs one `ssh` with no terminal (`-T`, `BatchMode=yes` without a saved
-  secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. Closing
-  Orchestra, a lost connection or a restart do not end it. Panes dropped by *Replace* in a backup restore or by closing a whole
+  secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. The same
+  happens, without a click, when the pane's account is removed or no longer holds a token (also at the next start, or after a
+  backup restore that leaves it without one; see [Token-only accounts](#token-only-accounts)). Closing Orchestra, a lost
+  connection or a restart do not end it otherwise. Panes dropped by *Replace* in a backup restore or by closing a whole
   tab are not ended, nor is a session whose end failed (no network, or a typed-password host): list leftovers on the server with
   `tmux -L orchestra ls` and end them with `tmux -L orchestra kill-session -t <name>`.
 - **Unattended token delivery.** If the server rebooted, an automatic reconnection (exit 255) finds no session and creates a new

@@ -307,7 +307,7 @@ test('backup replace never drops an SSH-only account that holds a token here; on
   assert.ok(r.ok);
   const here: BackupState = { ...state(), sshOnlyAccounts: [sshOnly('acc-tok', { hasToken: true }), sshOnly('acc-flagless')] };
   const next = replaceFromBackup(here, r.sections, accountsOnly).state;
-  assert.deepEqual(next.sshOnlyAccounts?.map((a) => a.id), ['acc-file', 'acc-tok']);
+  assert.deepEqual(next.sshOnlyAccounts?.map((a) => a.id), ['acc-tok', 'acc-file']);
 });
 
 test('backup merge: the same SSH-only id in another case is the same account (skipped, not a duplicate)', () => {
@@ -325,4 +325,15 @@ test('launchableAccount: only an existing account that holds a token, from eithe
   assert.equal(launchableAccount(accs, ssh, 'l1')?.id, 'l1');
   assert.equal(launchableAccount(accs, ssh, 's1')?.id, 's1');
   for (const id of ['l2', 's2', 'gone', undefined]) assert.equal(launchableAccount(accs, ssh, id), undefined, String(id));
+});
+
+test('backup replace: the cap never drops a token-only account that holds a token here', () => {
+  const s = state();
+  s.sshOnlyAccounts = Array.from({ length: SSH_ONLY_LIMITS.count }, (_, i) => sshOnly(`f${i}`));
+  const r = parseBackup(fileOf(s));
+  assert.ok(r.ok);
+  const here: BackupState = { ...state(), sshOnlyAccounts: [sshOnly('acc-tok', { hasToken: true })] };
+  const next = normalizeSshOnly(replaceFromBackup(here, r.sections, accountsOnly).state.sshOnlyAccounts, []);
+  assert.equal(next.length, SSH_ONLY_LIMITS.count);
+  assert.ok(next.some((a) => a.id === 'acc-tok' && a.hasToken), 'its token would be left without a card');
 });

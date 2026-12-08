@@ -308,6 +308,7 @@ class AppState {
     // its vault entry still exists (deleted by hand in Credential Manager, or another computer's state).
     await be.setRemoteClaude(this.settings.remoteClaude);
     await this.checkTokens();
+    this.demoteOrphans(); // a flag the vault no longer backs: the pane opens as plain SSH (see refreshSshSpec)
     for (const d of be.demoProviderAccounts()) { // browser demo only
       if (!this.accounts.some((a) => a.dir === d.dir)) this.accounts.push({ id: uid('acc'), name: d.name, dir: d.dir, isDefault: false, provider: d.provider, color: d.color });
     }

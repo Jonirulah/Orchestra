@@ -105,7 +105,8 @@ in there and without installing anything.
    that account) and run `claude setup-token`. Copy the token it prints (`sk-ant-oat…`), then close that terminal: the token stays in
    its scrollback until you do.
 3. **Settings → Accounts**, on that account's card: paste it in *Token for SSH hosts* and **Save**. It goes to the Windows Credential
-   Manager and is never shown again; *Remove token* deletes it (removing the account does too).
+   Manager and is never shown again; *Remove token* deletes it (removing the account does too) and turns that account's Claude
+   panes into plain SSH panes, ending their kept-alive sessions on the server.
 4. **The host key must already be known**: connect once to the host with a normal pane and accept its fingerprint. Remote Claude panes
    never accept an unknown key.
 5. Optional: in the host dialog, **Claude folder on this host** (`~`, `~/app` or `/srv/app`; empty = `~`).
