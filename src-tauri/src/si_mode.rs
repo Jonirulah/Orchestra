@@ -373,6 +373,8 @@ pub struct ConsultCall {
     pub at: u32,
     /// What came back. `None` = no result yet: a call without an answer is not a consult.
     pub answer: Option<Answer>,
+    /// The tool_use id of the call (its work-tree snapshot is kept under it).
+    pub id: String,
 }
 
 impl ConsultCall {
@@ -454,6 +456,7 @@ pub fn consult_of(name: &str, input: &Value) -> Option<ConsultCall> {
         picked: names_given(&input[if panel { "models" } else { "model" }]),
         at: 0,
         answer: None,
+        id: String::new(),
     })
 }
 
@@ -611,6 +614,22 @@ fn is_our_deny(text: &str) -> bool {
     text.trim_start().starts_with(MARKER) || (text.contains(MARKER) && text.contains("PreToolUse"))
 }
 
+/// A path whose change matters for a consult: code, or anything under a sensitive path.
+fn counts_as_change(path: &str, cfg: &Config) -> bool {
+    !is_note(path) || sensitive_glob(path, &cfg.globs).is_some()
+}
+
+/// What the snapshots of the work tree ([`crate::si_tree`]) say about the turn. Paths are absolute, with `/`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TreeFacts {
+    /// Consults with a snapshot taken when they were sent (tool_use id) -> what changed since.
+    pub consults: HashMap<String, Vec<String>>,
+    /// What changed since the prompt of the turn (`None` = no snapshot of it).
+    pub turn_files: Option<Vec<String>>,
+    /// Lines of the files in `turn_files` that the transcript does not know (`None` = not known).
+    pub turn_lines: Option<u32>,
+}
+
 /// What the current turn did, as far as the hooks and the indicator care. Fed line by line; a new user prompt resets it
 /// (what belongs to the session stays).
 #[derive(Debug, Clone, Default)]
@@ -647,6 +666,10 @@ pub struct Turn {
     pub asked_t: u64,
     /// User and assistant lines recognised in everything fed. 0 = not a transcript this code can read.
     pub seen: u32,
+    /// What the work tree says (set by the hook from its snapshots; `None` = no snapshot, the transcript decides).
+    pub tree: Option<TreeFacts>,
+    /// The last message with an edit of a code file that went through (edit tools).
+    edit_at: Option<u32>,
     /// Ordinal of the current assistant message (one message = several lines, one per content block).
     batch: u32,
     batch_msg: Option<String>,
@@ -721,6 +744,7 @@ impl Turn {
     /// An edit that went through.
     fn edited(&mut self, e: PendingEdit) {
         if !e.note {
+            self.edit_at = self.edit_at.max(Some(e.at));
             return self.mark_code(e.at, ChangeKind::Edit);
         }
         if self.note_edits.len() >= MAX_TRACKED {
@@ -812,9 +836,40 @@ impl Turn {
         best
     }
 
-    /// This consult came after the last change to the code of the turn (it may have reviewed it).
+    /// This consult came after the last change to the code of the turn (it may have reviewed it). With a snapshot of the
+    /// work tree taken when it was sent: no code file changed since, whatever changed it, and no edit tool changed
+    /// code in a later message (a path the snapshot cannot see: outside the repository, ignored). Without one: the
+    /// order of the transcript.
     fn saw_last_change(&self, c: &ConsultCall, cfg: &Config) -> bool {
+        if let Some(since) = self.tree.as_ref().and_then(|t| t.consults.get(&c.id)) {
+            return !since.iter().any(|p| counts_as_change(p, cfg)) && !self.certain_change_after(c.at, cfg);
+        }
         self.last_change(cfg).is_none_or(|(at, _)| c.at > at)
+    }
+
+    /// The transcript SHOWS a change in a message after `at`: an edit tool's edit of code (or of a sensitive path), or a
+    /// subagent receipt that says it edited.
+    fn certain_change_after(&self, at: u32, cfg: &Config) -> bool {
+        let sensitive = |p: &str| sensitive_glob(p, &cfg.globs).is_some();
+        self.edit_at.is_some_and(|e| e > at)
+            || self.note_edits.iter().any(|(e, p)| *e > at && sensitive(p))
+            || self.pending_edits.values().any(|e| e.at > at && (!e.note || sensitive(&e.path)))
+            || self.receipts.iter().any(|x| x.at > at && matches!(x.verdict, Verdict::Risky | Verdict::Edited))
+    }
+
+    /// The turn changed code: the transcript shows it, or the work tree does.
+    fn code_changed(&self, cfg: &Config) -> bool {
+        self.last_change(cfg).is_some() || self.tree.as_ref().and_then(|t| t.turn_files.as_ref()).is_some_and(|f| f.iter().any(|p| counts_as_change(p, cfg)))
+    }
+
+    /// Files the work tree shows changed in this turn join the edit tools' ones (each once), with their lines.
+    pub fn add_tree_files(&mut self, cfg: &Config) {
+        let Some(t) = &self.tree else { return };
+        let Some(files) = &t.turn_files else { return };
+        let known: HashSet<String> = self.files.iter().map(|f| norm_path(f)).collect();
+        let new: Vec<String> = files.iter().filter(|p| counts_as_change(p, cfg) && !known.contains(&norm_path(p))).cloned().collect();
+        self.lines = self.lines.saturating_add(t.turn_lines.unwrap_or(0));
+        self.files.extend(new);
     }
 
     /// The message that carries the launch being checked now (PreToolUse), when the transcript already has it.
@@ -825,6 +880,7 @@ impl Turn {
     fn tool_use(&mut self, name: &str, id: &str, input: &Value) {
         if let Some(mut c) = consult_of(name, input) {
             c.at = self.batch;
+            c.id = id.chars().take(128).collect();
             if self.consults.len() < MAX_TRACKED {
                 self.consults.push(c);
                 if !id.is_empty() {
@@ -1199,7 +1255,6 @@ fn standing_at(level: Level, turn: &Turn, cfg: &Config, launch: Option<u32>) -> 
     if level == Level::Off {
         return Standing::default();
     }
-    let changed = turn.last_change(cfg).map(|(at, _)| at);
     let valid: Vec<&ConsultCall> = turn.consults.iter().filter(|c| c.answered() && turn.saw_last_change(c, cfg) && launch.is_none_or(|l| c.at < l)).collect();
     if valid.is_empty() {
         return unmet(if turn.consults.is_empty() {
@@ -1224,7 +1279,7 @@ fn standing_at(level: Level, turn: &Turn, cfg: &Config, launch: Option<u32>) -> 
         return unmet(if valid.iter().any(|c| c.panel && families(c).is_none()) { Unmet::Counts } else { Unmet::Families });
     };
     if level == Level::Max && launch.is_none() {
-        if !valid.iter().any(|c| c.is_cold_in(changed.is_some())) {
+        if !valid.iter().any(|c| c.is_cold_in(turn.code_changed(cfg))) {
             return Standing { unmet: Some(Unmet::Cold), one_family };
         }
         if !valid.iter().any(|c| c.follow_up) {
@@ -1497,7 +1552,7 @@ fn turn_for(input: &Value) -> Turn {
 
 /// What one hook call decides, reading the config and the transcript; pure but for those two reads (no log line, no
 /// mark). `None` = the pane is not in the mode. With the decision go the level, the config and the turn it was taken on.
-fn decision_of(si_dir: &Path, pane: &str, input: &Value) -> Option<(Decision, Level, Config, Turn)> {
+fn decision_of(si_dir: &Path, pane: &str, input: &Value) -> Option<(Decision, Level, Config, Turn, Option<&'static str>)> {
     if !valid_pane_id(pane) {
         return None;
     }
@@ -1506,9 +1561,93 @@ fn decision_of(si_dir: &Path, pane: &str, input: &Value) -> Option<(Decision, Le
     if level == Level::Off {
         return None;
     }
-    let turn = turn_for(input);
+    let mut turn = turn_for(input);
+    let tree = tree_for(si_dir, pane, input, &mut turn, &cfg);
     let d = decide(input, level, &cfg, &turn);
-    Some((d, level, cfg, turn))
+    Some((d, level, cfg, turn, tree))
+}
+
+/// At a Stop or a launch check: what the work tree says since the turn's prompt (Stop only) and since each answered
+/// consult that has a snapshot, put in `turn.tree` (the files of the turn join the risk signals). Runs git only when
+/// there is a snapshot to compare with. Returns a code for the log (`None` = nothing to do): `ok`, `ok-lines-unknown`,
+/// `none` (no snapshot to compare with), or why there is no snapshot now (`nogit`, `notrepo`, `timeout`, `cap`…);
+/// then the transcript decides alone.
+fn tree_for(si_dir: &Path, pane: &str, input: &Value, turn: &mut Turn, cfg: &Config) -> Option<&'static str> {
+    use crate::si_tree as tree;
+    let stop = match input["hook_event_name"].as_str() {
+        Some("Stop") => true,
+        Some("PreToolUse") if is_work_launch(input["tool_name"].as_str().unwrap_or(""), &input["tool_input"]) => false,
+        _ => return None,
+    };
+    if input["agent_id"].as_str().is_some_and(|s| !s.is_empty()) {
+        return None;
+    }
+    let snaps: Vec<(String, tree::Snapshot)> =
+        turn.consults.iter().filter(|c| c.answered() && !c.id.is_empty()).filter_map(|c| tree::load_consult(si_dir, pane, &c.id).map(|s| (c.id.clone(), s))).collect();
+    let start = if stop { tree::load_turn(si_dir, pane) } else { None };
+    if snaps.is_empty() && start.is_none() {
+        return Some("none");
+    }
+    let git = tree::Git::default();
+    let now = match tree::take(input["cwd"].as_str().unwrap_or(""), &git) {
+        Ok(s) => s,
+        Err(code) => return Some(code),
+    };
+    // What the commits between a snapshot's HEAD and now changed, once per HEAD.
+    let mut committed: HashMap<Option<String>, Option<Vec<String>>> = HashMap::new();
+    let mut since = |then: &tree::Snapshot| -> Option<Vec<String>> {
+        if !then.root.eq_ignore_ascii_case(&now.root) {
+            return None;
+        }
+        let between = if then.head == now.head {
+            Vec::new()
+        } else {
+            committed.entry(then.head.clone()).or_insert_with(|| now.head.as_deref().and_then(|h| tree::committed_between(&now.root, then.head.as_deref(), h, &git).ok())).clone()?
+        };
+        Some(tree::changed(then, &now, &between, |p| tree::stat_of(&now.root, p)))
+    };
+    let mut facts = TreeFacts::default();
+    for (id, s) in &snaps {
+        if let Some(rel) = since(s) {
+            facts.consults.insert(id.clone(), tree::absolute(&now.root, &rel));
+        }
+    }
+    let mut code = "ok";
+    if let Some(rel) = start.as_ref().and_then(&mut since) {
+        let abs = tree::absolute(&now.root, &rel);
+        let known: HashSet<String> = turn.files.iter().map(|f| norm_path(f)).collect();
+        let unknown: Vec<String> = rel.iter().zip(&abs).filter(|(_, a)| counts_as_change(a, cfg) && !known.contains(&norm_path(a))).map(|(r, _)| r.clone()).collect();
+        facts.turn_lines = tree::lines_since(&now.root, start.as_ref().and_then(|s| s.head.as_deref()), &unknown, &git);
+        if facts.turn_lines.is_none() {
+            code = "ok-lines-unknown";
+        }
+        facts.turn_files = Some(abs);
+    }
+    turn.tree = Some(facts);
+    turn.add_tree_files(cfg);
+    Some(code)
+}
+
+/// The snapshot of the work tree when an advisor is asked (PreToolUse of a Second Opinion call): what the advisor
+/// could see. Kept under the call's tool_use id; one log line. Nothing is ever refused here.
+fn consult_snapshot(input: &Value, dir: &Path) {
+    let started = std::time::Instant::now();
+    if input["agent_id"].as_str().is_some_and(|s| !s.is_empty()) {
+        return;
+    }
+    let Some(pane) = input["orchestra_pane"].as_str().map(str::to_string).or_else(|| std::env::var(PANE_ENV).ok()).filter(|p| valid_pane_id(p)) else { return };
+    let level = read_config(dir).level_of(&pane);
+    if level == Level::Off {
+        return;
+    }
+    let id = input["tool_use_id"].as_str().unwrap_or("");
+    let code = match crate::si_tree::take(input["cwd"].as_str().unwrap_or(""), &crate::si_tree::Git::default()) {
+        Ok(s) if crate::si_tree::store_consult(dir, &pane, id, &s) => "ok",
+        Ok(_) => "store",
+        Err(code) => code,
+    };
+    let line = json!({ "t": now_secs(), "pane": pane, "level": level.as_str(), "event": "PreToolUse", "decision": "allow", "tree": code, "ms": started.elapsed().as_millis() as u64 });
+    log_line(dir, &line.to_string());
 }
 
 /// [`decision_of`] for a hook input still in text, for the tests that only look at the decision.
@@ -1557,6 +1696,11 @@ fn decide_and_record(input: &Value, dir: &Path) -> Option<Value> {
         if let Some(d) = barrier(input, dir, tool) {
             return Some(d);
         }
+        // An advisor is asked: the work tree as it is now is what it could see.
+        if consult_of(tool, &input["tool_input"]).is_some() {
+            consult_snapshot(input, dir);
+            return None;
+        }
         // A file or shell call is only looked at for the barrier: no config, no transcript, no log line.
         if !LAUNCH_TOOLS.contains(&tool) {
             return None;
@@ -1564,8 +1708,17 @@ fn decide_and_record(input: &Value, dir: &Path) -> Option<Value> {
     }
     let pane = input["orchestra_pane"].as_str().map(str::to_string).or_else(|| std::env::var(PANE_ENV).ok())?;
     let pane = pane.as_str();
-    let (d, level, cfg, turn) = decision_of(dir, pane, input)?;
+    let (d, level, cfg, turn, tree) = decision_of(dir, pane, input)?;
     let event = input["hook_event_name"].as_str().unwrap_or("");
+    // A new turn: the work tree as it is at the prompt (the files the turn changes are counted against it).
+    let tree = if event == "UserPromptSubmit" {
+        let s = crate::si_tree::take(input["cwd"].as_str().unwrap_or(""), &crate::si_tree::Git::default());
+        crate::si_tree::store_turn(dir, pane, s.as_ref().ok());
+        crate::si_tree::prune(dir);
+        Some(s.err().unwrap_or("ok"))
+    } else {
+        tree
+    };
     let what = match &d {
         Decision::Allow | Decision::Yield(_) => "allow",
         Decision::Block(_) => "block",
@@ -1595,6 +1748,9 @@ fn decide_and_record(input: &Value, dir: &Path) -> Option<Value> {
     }
     if event != "UserPromptSubmit" && turn.seen == 0 {
         line["transcript"] = json!("unreadable");
+    }
+    if let Some(code) = tree {
+        line["tree"] = json!(code);
     }
     line["ms"] = json!(started.elapsed().as_millis() as u64);
     log_line(dir, &line.to_string());
@@ -1646,6 +1802,10 @@ pub fn run_hook(args: &[String]) -> i32 {
 /// The tools the PreToolUse hook sees: launches (the plan check) and the file and shell tools (the write barrier,
 /// decided from the call alone: [`crate::si_protect`]).
 pub const PRE_TOOL_MATCHER: &str = "Agent|Task|Workflow|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell";
+/// Second Opinion's advisor calls (the server may be registered with a prefix, e.g. by a plugin): the snapshot of the
+/// work tree the consult is checked against. A regular expression for Claude Code (it has `.`), anchored. The same
+/// names [`consult_of`] accepts.
+pub const CONSULT_MATCHER: &str = "^mcp__.*second[-_]opinion__ask(_panel)?$";
 
 /// The `hooks` block: Orchestra's exe in exec form (no shell), with a short timeout.
 pub fn hooks_json(exe: &Path, si_dir: &Path) -> Value {
@@ -1655,7 +1815,7 @@ pub fn hooks_json(exe: &Path, si_dir: &Path) -> Value {
     json!({
         "Stop": [{ "hooks": [hook] }],
         "UserPromptSubmit": [{ "hooks": [hook] }],
-        "PreToolUse": [{ "matcher": PRE_TOOL_MATCHER, "hooks": [hook] }],
+        "PreToolUse": [{ "matcher": PRE_TOOL_MATCHER, "hooks": [hook] }, { "matcher": CONSULT_MATCHER, "hooks": [hook] }],
     })
 }
 
