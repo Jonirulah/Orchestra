@@ -8,8 +8,9 @@
 //! between changed and that were clean at the time count too. A file that was dirty and then committed unchanged keeps
 //! its stat: a plain `git commit` changes nothing.
 //!
-//! git is run like `git.rs` runs it (fixed argument array, no shell, `--no-optional-locks`, `core.fsmonitor=false`, no
-//! prompts, a timeout and an output cap): `rev-parse --show-toplevel`, `status --porcelain=v2 --branch -z` (v2 rather
+//! The top level is the nearest folder up from `cwd` with a `.git` (as git finds it, without a call). git is run like
+//! `git.rs` runs it (fixed argument array, no shell, `--no-optional-locks`, `core.fsmonitor=false`, no prompts, a
+//! timeout and an output cap): `status --porcelain=v2 --branch -z` (v2 rather
 //! than v1 so that `HEAD` comes in the same call; `--no-renames`, `--no-ahead-behind`, untracked files listed one by
 //! one), `diff --name-only` / `--numstat` between commits (`--no-ext-diff --no-textconv`) and, for an unborn `HEAD`,
 //! `hash-object -t tree --stdin` (the empty tree). Nothing is written into the repository.
@@ -45,7 +46,7 @@ pub struct Stat {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
-    /// git's top level, as git prints it (forward slashes).
+    /// The work tree's top level (forward slashes).
     pub root: String,
     /// `None` = no commit yet.
     pub head: Option<String>,
@@ -140,11 +141,9 @@ pub fn parse_status_v2(raw: &[u8]) -> Option<(Option<String>, Vec<String>)> {
 /// The snapshot of the work tree `cwd` belongs to. `Err(code)`: `nocwd`, `nogit`, `notrepo`, `timeout`, `cap`, `parse`.
 pub fn take(cwd: &str, git: &Git) -> Result<Snapshot, &'static str> {
     let dir = validate_cwd(cwd).map_err(|_| "nocwd")?;
-    let top = git.run(&dir, &["rev-parse", "--show-toplevel"])?;
-    let root = String::from_utf8_lossy(&top).trim().to_string();
-    if root.is_empty() {
-        return Err("notrepo");
-    }
+    // The top level as git finds it: the nearest folder up with a `.git` (a folder, or a file for a linked worktree or
+    // a submodule). Found without a git call (each costs ~40 ms on Windows); git itself then says whether it is one.
+    let root = dir.ancestors().find(|d| d.join(".git").exists()).ok_or("notrepo")?.to_string_lossy().replace('\\', "/");
     let raw = git.run(
         Path::new(&root),
         &["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--no-ahead-behind", "--untracked-files=all", "--ignore-submodules=dirty"],

@@ -207,3 +207,20 @@ fn timing_on_a_real_repo() {
         eprintln!("TIMING real repo run {i}: take {ms} ms ({:?} entries, {:?}), compare {} ms {:?}", s.as_ref().map(|s| s.files.len()).ok(), s.as_ref().err(), t2.elapsed().as_millis(), cmp.map(|c| c.map(|v| v.len())));
     }
 }
+
+#[test]
+fn the_root_is_found_from_a_subfolder_and_in_a_linked_worktree() {
+    let r = Repo::new("root");
+    r.write("src/deep/a.rs", "x\n");
+    r.commit_all("one");
+    r.write("src/deep/a.rs", "xy\n");
+    let top = r.snap();
+    let sub = take(&r.dir.join("src").join("deep").to_string_lossy(), &Git::default()).unwrap();
+    assert_eq!((sub.root.as_str(), sub.files.keys().map(String::as_str).collect::<Vec<_>>()), (top.root.as_str(), vec!["src/deep/a.rs"]));
+    // A linked worktree has a `.git` FILE.
+    let wt = r.dir.parent().unwrap().join("wt");
+    r.git(&["worktree", "add", "-q", &wt.to_string_lossy(), "-b", "side"]);
+    std::fs::write(wt.join("src").join("deep").join("b.rs"), "new\n").unwrap();
+    let s = take(&wt.to_string_lossy(), &Git::default()).unwrap();
+    assert!(s.root.to_lowercase().ends_with("/wt") && s.files.contains_key("src/deep/b.rs"), "{s:?}");
+}
