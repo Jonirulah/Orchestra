@@ -30,4 +30,5 @@ export default {
   'mcp.approval.allowTransfer': 'Transfer it',
   'mcp.approval.allowJobStart': 'Start it',
   'mcp.approval.allowJobStop': 'Stop it',
+  'mcp.approval.warningOp': 'Only approve it if you understand what it does. It acts on the remote host with your account there (and, for a download, writes that file on this PC).',
 } as const;

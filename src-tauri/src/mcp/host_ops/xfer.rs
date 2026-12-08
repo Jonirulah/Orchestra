@@ -122,6 +122,7 @@ impl Mover for SftpMover {
 
     fn upload(&self, d: &Dest, local: &Path, remote: &str, overwrite: bool, cancel: &AtomicBool, tick: &mut dyn FnMut(u64)) -> Result<String, String> {
         let mut c = Conn::open(d)?;
+        let remote = &expand_home(remote, &c.home);
         let parent = match remote.rfind('/') {
             Some(0) => "/".to_string(),
             Some(i) => remote[..i].to_string(),
@@ -165,6 +166,7 @@ impl Mover for SftpMover {
 
     fn download(&self, d: &Dest, remote: &str, tmp: &mut std::fs::File, cancel: &AtomicBool, tick: &mut dyn FnMut(u64)) -> Result<u64, String> {
         let mut c = Conn::open(d)?;
+        let remote = &expand_home(remote, &c.home);
         let n = c.cli.download(remote, tmp, cancel, tick).map_err(|e| c.explain(e))?;
         tmp.flush().map_err(|e| e.to_string())?;
         Ok(n)
@@ -208,7 +210,7 @@ mod tests {
         let mut sink = Vec::new();
         r.read_to_end(&mut sink).unwrap();
         assert_eq!(hex(&r.hasher.finalize()), sha256_file(&p).unwrap());
-        assert_eq!(sha256_file(&d.join("missing")).is_err(), true);
+        assert!(sha256_file(&d.join("missing")).is_err());
         let t = local_tmp(&p, 0xab);
         assert!(t.to_string_lossy().ends_with("f.bin.orchestra-part"));
         std::fs::write(&t, b"").unwrap();

@@ -30,4 +30,5 @@ export default {
   'mcp.approval.allowTransfer': 'Transferir',
   'mcp.approval.allowJobStart': 'Lanzarlo',
   'mcp.approval.allowJobStop': 'Detenerlo',
+  'mcp.approval.warningOp': 'Apruébalo solo si entiendes lo que hace. Actúa en el host remoto con tu cuenta allí (y, en una descarga, escribe ese archivo en este PC).',
 } as const;

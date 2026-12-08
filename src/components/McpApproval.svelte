@@ -52,7 +52,7 @@
             <p class="note">{t('mcp.approval.timeoutNote', { secs: r.timeoutSecs })} {t('mcp.approval.expires', { secs: r.expiresInSecs })}</p>
           {/if}
         {/if}
-        <p class="warn">{t('mcp.approval.warning')}</p>
+        <p class="warn">{t(op ? 'mcp.approval.warningOp' : 'mcp.approval.warning')}</p>
         {#if more > 0}<p class="note">{t('mcp.approval.queue', { n: more })}</p>{/if}
       </div>
       <div class="foot">

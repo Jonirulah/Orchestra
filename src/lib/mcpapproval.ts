@@ -1,8 +1,9 @@
 // Which title and button the MCP approval dialog shows for each kind of request (McpApproval.svelte).
 import type { McpApprovalOp } from './backend.ts';
+import type { Key } from './i18n.ts';
 
 /** Dictionary key of the dialog title: run_command keeps the original one. */
-export function approvalTitleKey(op: McpApprovalOp | undefined): string {
+export function approvalTitleKey(op: McpApprovalOp | undefined): Key {
   switch (op?.kind) {
     case 'upload': return 'mcp.approval.titleUpload';
     case 'download': return 'mcp.approval.titleDownload';
@@ -13,7 +14,7 @@ export function approvalTitleKey(op: McpApprovalOp | undefined): string {
 }
 
 /** Dictionary key of the approve button. */
-export function approvalAllowKey(op: McpApprovalOp | undefined): string {
+export function approvalAllowKey(op: McpApprovalOp | undefined): Key {
   switch (op?.kind) {
     case 'upload':
     case 'download': return 'mcp.approval.allowTransfer';

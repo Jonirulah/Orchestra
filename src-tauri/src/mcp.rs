@@ -2466,8 +2466,9 @@ mod tests {
         assert_eq!(&names[5..], ["upload_file", "download_file", "transfer_status", "job_start", "job_status", "job_tail", "job_stop", "job_list"]);
         for t in tools {
             assert_eq!(t["inputSchema"]["type"], "object");
-            // Only run_command executes things: the rest stay read-only.
-            assert_eq!(t["annotations"]["readOnlyHint"], t["name"] != "run_command");
+            // Only run_command, the transfers and starting/stopping a job change things: the rest stay read-only.
+            let writes = ["run_command", "upload_file", "download_file", "transfer_status", "job_start", "job_stop"];
+            assert_eq!(t["annotations"]["readOnlyHint"], !writes.contains(&t["name"].as_str().unwrap()));
         }
         let run = &tools[3];
         assert_eq!(run["inputSchema"]["required"], json!(["host", "cmd"]));

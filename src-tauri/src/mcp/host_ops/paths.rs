@@ -108,7 +108,8 @@ impl Policy {
     /// Gate 2 on an already resolved path.
     pub fn check_resolved(&self, real: &Path) -> Result<(), String> {
         let k = key(real);
-        let shown = k.clone();
+        let raw = real.to_string_lossy();
+        let shown = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
         if self.deny.iter().any(|d| inside(&k, &key(d))) {
             return Err(format!("'{shown}' is in a protected folder (credentials, app data or system): agents may not transfer it"));
         }
