@@ -149,7 +149,8 @@ o por cuenta, en **Ajustes → Addons → Second Opinion**).
   hora de cada archivo que lista `git status`) al enviar el mensaje, al preguntar a un asesor y al terminar. Una consulta cuenta
   solo si ningún archivo de código cambió después de hacerla, lo haya cambiado lo que sea (una shell, un script, un formateador,
   una herramienta MCP, un subagente); un `git commit` de lo revisado no es un cambio. Los archivos que el turno cambió así
-  cuentan como señal de riesgo igual que las ediciones.
+  cuentan como señal de riesgo igual que las ediciones. No sabe quién escribió un archivo: otro agente, una compilación o tú
+  escribiendo en el mismo árbol de trabajo durante el turno también cuentan.
 - **Qué no ve.** Fuera de un repositorio git, archivos ignorados, más de 5000 rutas cambiadas, o sin git o con git tardando más
   de 2 s: entonces solo cuenta la transcripción y los cambios hechos con un script o una herramienta MCP no se ven. Los
   terminales de Codex y Antigravity todavía no le pasan al hook la llamada al asesor, así que allí el árbol solo alimenta las

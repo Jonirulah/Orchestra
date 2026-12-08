@@ -641,7 +641,9 @@ verified live)*.
   the snapshot shows changed in the turn join the risk signals (sensitive paths, file count; lines from `git diff --numstat`
   against the turn's starting commit, untracked files by their lines). The text the agent gets names the reason; `si/hook.log`
   carries a `tree` code per call (`ok`, `none`, `notrepo`, `nogit`, `timeout`, `cap`…). Cost per snapshot (debug build): ~35 ms
-  in a small repository, ~60 ms in one of 31k files, ~100 ms with 5000 changed paths.
+  in a small repository, ~60 ms in one of 31k files, ~100 ms with 5000 changed paths. The snapshot cannot tell who wrote a
+  file: another agent, a build or the user writing in the same work tree during the turn makes a consult stale and counts as
+  this turn's change too. An edit that keeps a file's size and restores its modification time is not seen.
 - **What it cannot see**: outside a git repository, ignored files, a tree with more than 5000 changed paths, git missing or a git
   call slower than 2 s: no snapshot, and the transcript decides as before (changes made by a script, a program, a shell command it
   does not recognise as a write, or an MCP tool are then neither risk signals nor do they make a consult stale). Consults from

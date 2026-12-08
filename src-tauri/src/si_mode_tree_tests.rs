@@ -35,9 +35,6 @@ impl Repo {
             .expect("git must be installed for these tests");
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
-    fn abs(&self, rel: &str) -> String {
-        format!("{}/{rel}", self.dir.to_string_lossy().replace('\\', "/"))
-    }
     /// Writes a file; the size changes with the text, so nothing hangs on the clock's resolution.
     fn write(&self, rel: &str, text: &str) {
         let p = self.dir.join(rel);
@@ -87,6 +84,15 @@ impl Play {
         self.event(json!({ "hook_event_name": "UserPromptSubmit", "prompt": "do the work" }));
         self
     }
+    /// Works through a junction to the repository (the form the agent's tools then use).
+    fn through_junction(mut self) -> Play {
+        let link = self.base.join("link");
+        let out = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&self.repo.dir).output().unwrap();
+        assert!(out.status.success(), "mklink /J: {}", String::from_utf8_lossy(&out.stdout));
+        self.cwd = link.to_string_lossy().into_owned();
+        self.event(json!({ "hook_event_name": "UserPromptSubmit", "prompt": "do the work" }));
+        self
+    }
     fn event(&mut self, mut v: Value) -> Option<Value> {
         v["cwd"] = json!(self.cwd);
         hook(&self.base, v, &self.tx)
@@ -99,7 +105,8 @@ impl Play {
     fn edit(&mut self, rel: &str, text: &str) -> &mut Play {
         let id = self.id("e");
         self.repo.write(rel, text);
-        self.tx.edit(&id, &self.repo.abs(rel));
+        let path = format!("{}/{rel}", self.cwd.replace('\\', "/"));
+        self.tx.edit(&id, &path);
         self
     }
     /// A shell command the transcript cannot read as a write (a script, a formatter), and what it really did.
@@ -164,6 +171,9 @@ fn tree3_edit_and_commit_after_the_consult_is_a_change() {
         r.commit_all("gen");
     });
     assert!(blocked(&p.stop()), "edit + commit after the consult");
+    for l in log_lines(&p.base) {
+        eprintln!("TIMING hook {} tree={} {} ms", l["event"], l["tree"], l["ms"]);
+    }
     // A file that was clean when the advisor was asked, changed and committed since.
     let mut p = Play::new("t3b", Level::Consult);
     p.edit("src/net/proto.rs", "pub fn a() { 1 }\n").consult();
@@ -268,8 +278,7 @@ fn tree8_the_launch_check_sees_a_script_change_after_the_plan_consult() {
     p.consult();
     p.shell("python codegen.py", |r| {
         for i in 0..5 {
-            r.write(&format!("src/net/gen{i}.rs"), "pub fn g() {}
-");
+            r.write(&format!("src/net/gen{i}.rs"), "pub fn g() {}\n");
         }
     });
     let id = p.id("a");
@@ -279,4 +288,18 @@ fn tree8_the_launch_check_sees_a_script_change_after_the_plan_consult() {
     let why = out.as_ref().and_then(|o| o["hookSpecificOutput"]["permissionDecisionReason"].as_str()).unwrap_or_default().to_string();
     assert!(why.contains("came before your last code change"), "the plan consult did not see what the script wrote: {out:?}");
     assert!(why.contains("`src/net/gen0.rs`, `src/net/gen1.rs`, `src/net/gen2.rs` (+2 more)."), "{why}");
+}
+
+#[cfg(windows)]
+#[test]
+fn tree9_through_a_junction_a_file_counts_once() {
+    let mut cfgd = cfg(Level::Consult);
+    cfgd.globs.clear();
+    cfgd.max_files = 2;
+    let mut p = Play::new("t9", Level::Consult).through_junction();
+    write_config(&p.base.join("si"), &cfgd).unwrap();
+    p.edit("src/lib.rs", "pub mod net;\npub mod a;\n");
+    p.shell("cargo fmt", |r| r.write("src/lib.rs", "pub mod net;\npub mod a;\npub mod b;\n"));
+    let out = p.stop();
+    assert!(!blocked(&out), "one file, edited by a tool and by a shell, is one file: {out:?}");
 }

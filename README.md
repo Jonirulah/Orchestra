@@ -141,7 +141,8 @@ click **SI** in the header of a Claude terminal and choose a level (or set a def
 - **The work tree.** In a git repository the hook also looks at the files themselves: it notes the work tree (HEAD, and size
   and time of every file `git status` lists) at the prompt, when an advisor is asked and at the end. A consult counts only if
   no code file changed after it was asked, whatever changed it (a shell, a script, a formatter, an MCP tool, a subagent); a plain
-  `git commit` of what was reviewed is not a change. Files the turn changed this way count as risk signals like edits.
+  `git commit` of what was reviewed is not a change. Files the turn changed this way count as risk signals like edits. It
+  cannot tell who wrote a file: another agent, a build or you writing in the same work tree during the turn count too.
 - **What it cannot see.** Outside a git repository, ignored files, more than 5000 changed paths, or git missing or slower than
   2 s: then only the transcript counts, and changes made by a script or an MCP tool are invisible. Codex and Antigravity
   terminals do not send the advisor's call to the hook yet, so there the work tree only feeds the risk signals. It holds a turn

@@ -140,10 +140,13 @@ pub fn parse_status_v2(raw: &[u8]) -> Option<(Option<String>, Vec<String>)> {
 
 /// The snapshot of the work tree `cwd` belongs to. `Err(code)`: `nocwd`, `nogit`, `notrepo`, `timeout`, `cap`, `parse`.
 pub fn take(cwd: &str, git: &Git) -> Result<Snapshot, &'static str> {
-    let dir = validate_cwd(cwd).map_err(|_| "nocwd")?;
+    validate_cwd(cwd).map_err(|_| "nocwd")?;
     // The top level as git finds it: the nearest folder up with a `.git` (a folder, or a file for a linked worktree or
     // a submodule). Found without a git call (each costs ~40 ms on Windows); git itself then says whether it is one.
-    let root = dir.ancestors().find(|d| d.join(".git").exists()).ok_or("notrepo")?.to_string_lossy().replace('\\', "/");
+    // Walked up `cwd` as given, NOT its canonical form: through a junction or a `subst` drive the paths must keep the
+    // form the agent's tools use, or the same file would count twice.
+    let root = Path::new(cwd).ancestors().find(|d| d.join(".git").exists()).ok_or("notrepo")?.to_string_lossy().replace('\\', "/");
+    let root = if root.len() > 3 { root.trim_end_matches('/').to_string() } else { root };
     let raw = git.run(
         Path::new(&root),
         &["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--no-ahead-behind", "--untracked-files=all", "--ignore-submodules=dirty"],
