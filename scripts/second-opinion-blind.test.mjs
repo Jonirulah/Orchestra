@@ -50,9 +50,9 @@ test('the home folder goes as "~" in every spelling, and the account folders ins
 test('file names that hold keys: the shared list, and the wider one for new files nobody has committed', () => {
   for (const f of ['.netrc', 'home/_netrc', '.pgpass', '.git-credentials', '.htpasswd', 'store.jks', 'vault.kdbx', 'x.ppk', 'AuthKey_AB12.p8', 'release.keystore', 'id_dsa', 'id_rsa.pub', '.env.local', 'deploy.pem'])
     assert.ok(secretName(f), `${f} should never be read`);
-  for (const f of ['.env', 'conf/keys.local.json', 'settings.local.yaml', 'token.txt', 'access_token', 'secrets/github-token.json', 'passwords.txt', 'id_work', '.npmrc', '.pypirc', 'prod.tfvars', 'terraform.tfstate', 'kubeconfig', 'my-credentials.json', 'client_secret.json', 'api_key.txt'])
+  for (const f of ['.env', 'conf/keys.local.json', 'settings.local.yaml', 'token.txt', 'access_token', 'secrets/github-token.json', 'passwords.txt', 'id_work', '.npmrc', '.pypirc', 'prod.tfvars', 'terraform.tfstate', 'kubeconfig', 'my-credentials.json', 'client_secret.json', 'api_key.txt', 'docs/passwords.md'])
     assert.ok(riskyNewName(f), `${f} should not be sent as a new file`);
-  for (const f of ['src/token.rs', 'src/tokenizer.py', 'lib/id_utils.ts', 'docs/passwords.md', 'src/auth/token_bucket.go', 'README.md', 'src/main.js', 'data/local.json', 'environment.ts', 'src/ApiKeyForm.svelte'])
+  for (const f of ['src/token.rs', 'src/tokenizer.py', 'lib/id_utils.ts', 'src/auth/token_bucket.go', 'README.md', 'src/main.js', 'data/local.json', 'environment.ts', 'src/ApiKeyForm.svelte'])
     assert.ok(!riskyNewName(f), `${f} is source code: it must be reviewed`);
   // A .netrc pasted anywhere loses its password; prose that only talks about passwords stays.
   assert.equal(scrub('machine example.invalid login someone password hunter2abc'), 'machine example.invalid login someone password [key]');

@@ -224,6 +224,20 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 
 ### Security
 
+- **Second Opinion's privacy filter and blind delta close the leaks an independent review found.** A quoted secret goes whole
+  (`MY_PASSWORD="two words 123"` used to lose only its first word; also single, backtick and `\"…\"` quotes, YAML, PowerShell,
+  `set "X=…"`, `--password …`, short values such as Godot's `release_password="abc123"`). Private PEM blocks go also as
+  removed/added diff lines, escaped in one JSON string or cut without their END. The home folder goes in its 8.3 short
+  name, URL-encoded, through UNC shares and without the drive; account folders go also after `%HOME%`, `$env:HOME`,
+  `$USERPROFILE`…, wherever the configured accounts, `CLAUDE_CONFIG_DIR` or `CODEX_HOME` live, and when they were created
+  after the server started. More token prefixes (`npm_`, `pypi-`, `hf_`, `whsec_`, `ya29.`, `AGE-SECRET-KEY-1`, `xapp-`,
+  SendGrid) and `Authorization:` with any scheme. New files never sent by path (`secrets/`, `.ssh/`, `.gnupg/`, `.aws/`,
+  `.docker/config.json`, `.kube/config`) and by name (`*.env`, `.dev.vars`, `.my.cnf`, `.yarnrc.yml`, `auth.json`,
+  `service-account*.json`, `*-key.json`, `*.ovpn` / `.asc` / `.der`, SQL dumps, Godot's `export_presets.cfg`), and
+  scripts or docs named after a secret (`set_api_key.ps1`, `passwords.md`); a new file reached through a junction or a
+  linked folder to outside the repository is not read. Session transcripts are read bounded (first 2 MB + last 16 MB),
+  git's diff output is bounded and the delta is cut before it is filtered (a large diff used to be filtered whole). The
+  filter is also faster: 10 MB in ~0.15 s instead of ~1.3 s.
 - Second Opinion rejects a project folder that **contains** one of its protected folders (for example a parent of Orchestra's data
   folder, where the keys and threads live), not only one inside them.
 - Second Opinion: `session_id` can no longer name a file outside the session folders (`../`); a thread is never continued with

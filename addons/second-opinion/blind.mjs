@@ -18,7 +18,7 @@ export const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" +
 const GIT_ENV = { GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" };
 export function git(dir, args, opts = {}) {
   const r = spawnSync("git", [...GIT_SAFE, "-C", dir, ...args], { encoding: "utf8", maxBuffer: 256 << 20, windowsHide: true, timeout: 30_000, env: { ...process.env, ...GIT_ENV }, ...opts });
-  return { ok: r.status === 0, out: r.stdout || "", err: r.stderr || "" };
+  return { ok: r.status === 0, out: r.stdout || "", err: r.stderr || "", code: r.error?.code || null };
 }
 const one = (dir, args) => { const r = git(dir, args); return r.ok ? r.out.trim() : null; };
 
@@ -78,6 +78,8 @@ function headBytes(text, max) {
   return b.subarray(0, i).toString("utf8");
 }
 const DELTA_MAX = 120_000;
+// git's diff output is read up to max(DIFF_OUT_MIN, 64 × the cap); the privacy filter runs on at most SCRUB_BUDGET × the cap.
+const DIFF_OUT_MIN = 8 << 20, SCRUB_BUDGET = 8;
 // New (untracked) files in a delta: how many, and how much of their text. At depth (effort xhigh or max), the second.
 export const FRESH_MAX = { files: 30, bytes: 60_000 };
 export const FRESH_MAX_DEEP = { files: 60, bytes: 200_000 };
@@ -129,25 +131,43 @@ export function gitDelta(dir, o = {}) {
   const shown = stat.filter((s) => !secretName(s.path));
   // A tracked binary has no lines to count: git says "Binary files differ", which is all there is to show of it.
   const binary = new Set(shown.filter((s) => s.add === "-" && s.del === "-").map((s) => s.path));
-  let chunks = [];
+  let chunks = [], diffCut = false;
   if (base.sha && shown.length) {
-    const d = git(dir, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", base.sha, "--", ".", ...hidden.map((p) => `:(exclude,literal)${p}`)]);
-    if (d.ok) chunks = d.out.split(/^(?=diff --git )/m).filter((c) => c.startsWith("diff --git "));
+    // Bounded: git's output stops at diffMax (what is past it could never be shown anyway); the files it did not reach
+    // are named below. The last chunk of a cut output is incomplete: it is shown only in part.
+    const diffMax = Math.max(DIFF_OUT_MIN, maxBytes * 64);
+    const d = git(dir, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", base.sha, "--", ".", ...hidden.map((p) => `:(exclude,literal)${p}`)], { maxBuffer: diffMax });
+    diffCut = !d.ok && d.code === "ENOBUFS";
+    if (d.ok || diffCut) chunks = d.out.split(/^(?=diff --git )/m).filter((c) => c.startsWith("diff --git "));
   }
   // One item per changed file (same order as the numstat when the counts agree; else named from its own header).
   const nameOf = (c) => (c.match(/^\+\+\+ b\/(.+)$/m) || c.match(/^--- a\/(.+)$/m) || c.match(/^diff --git a\/(.+?) b\//) || [])[1] || "?";
-  const items = chunks.map((c, i) => { const s = chunks.length === shown.length ? shown[i] : null; const p = s?.path || nameOf(c); return { path: p, stat: s ? `+${s.add} -${s.del}` : "", body: scrub(c.replace(/\n+$/, "")), binary: binary.has(p) || /^Binary files .* differ$/m.test(c) }; });
+  // The bodies are scrubbed only when they are about to be shown (see `fit` below), never all of them up front.
+  const items = chunks.map((c, i) => { const s = chunks.length === shown.length ? shown[i] : null; const p = s?.path || nameOf(c); return { path: p, stat: s ? `+${s.add} -${s.del}` : "", raw: c.replace(/\n+$/, ""), binary: binary.has(p) || /^Binary files .* differ$/m.test(c), partial: diffCut && i === chunks.length - 1 }; });
+  // Tracked files git's bounded output did not reach: named, never dropped in silence.
+  const reached = new Set(items.map((it) => it.path));
+  const unreached = diffCut ? shown.filter((s) => !reached.has(s.path)) : [];
   // New files (not in git yet): their contents go, so they are held to more than the tracked ones. Never the ones
   // whose name says keys, tokens or local settings (riskyNewName); at most cap.files of them and cap.bytes of their
   // text, the most recently modified first (the work under review is the newest thing in the folder). What is left
   // out is named with its size, never dropped in silence.
   const cap = { files: Math.max(1, o.fresh?.files ?? FRESH_MAX.files), bytes: Math.max(1000, o.fresh?.bytes ?? FRESH_MAX.bytes) };
   const skipped = [], unread = [], capped = [], cand = [];
+  // The real place of the repository: a new file is read only if it really is inside it. git lists the files under a
+  // junction (Windows) or a linked folder as the repository's own; their real place may be anywhere on the disk.
+  const top = one(dir, ["rev-parse", "--show-toplevel"]);
+  let realTop = null; try { realTop = fs.realpathSync.native(top || dir); } catch {}
+  const inside = (abs) => {
+    let real; try { real = fs.realpathSync.native(abs); } catch { return false; }
+    const r = realTop ? path.relative(realTop, real) : "..";
+    return r !== "" && !r.startsWith("..") && !path.isAbsolute(r);
+  };
   for (const f of fresh) {
     if (riskyNewName(f)) { hidden.push(f); continue; }
     const abs = path.join(dir, f);
     let st; try { st = fs.lstatSync(abs); } catch { continue; }
     if (!st.isFile()) { unread.push(`${f} (${st.isSymbolicLink() ? "a link, not followed" : "not a regular file"})`); continue; }
+    if (!inside(abs)) { unread.push(`${f} (through a link to outside the repository, not followed)`); continue; }
     if (BINARY.test(f)) { skipped.push(`${f} (binary, ${st.size} bytes)`); continue; }
     cand.push({ f, abs, size: st.size, mtime: st.mtimeMs });
   }
@@ -163,7 +183,7 @@ export function gitDelta(dir, o = {}) {
     // Read at most what could ever be shown (what is left of the cap), never the whole file.
     const r = readTextBounded(c.abs, { maxChars: take.get(c.f) });
     if (r.error) { (/binary/.test(r.error) ? skipped : unread).push(`${c.f} (${r.error})`); continue; }
-    items.push({ path: c.f, fresh: true, stat: `new file, ${c.size} bytes`, body: `<new_file path="${c.f}">\n${scrub(r.text)}\n</new_file>`, partial: r.cut });
+    items.push({ path: c.f, fresh: true, stat: `new file, ${c.size} bytes`, raw: r.text, wrap: c.f, partial: r.cut });
   }
   capped.sort((a, b) => (a.f < b.f ? -1 : 1));
 
@@ -176,22 +196,43 @@ export function gitDelta(dir, o = {}) {
   let newSent = 0;
   // A file counts as sent when text of it is in the message (whole or in part): not a binary, which is only named.
   const went = (it) => { if (it.binary) return; sentPaths.push(it.path); if (it.fresh) newSent++; };
+  // The privacy filter runs on what may be shown, not on the whole delta (a diff can be hundreds of MB): a body is
+  // scrubbed whole only when its raw size could fit, and never more than SCRUB_BUDGET × maxBytes in all.
+  let budget = maxBytes * SCRUB_BUDGET;
+  const wrap = (it, t) => (it.wrap != null ? `<new_file path="${it.wrap}">\n${t}\n</new_file>` : t);
+  const scrubbed = (it) => { if (it.body == null) { budget -= it.raw.length; it.body = wrap(it, scrub(it.raw)); } return it.body; };
   for (const it of items) {
-    const n = bytes(it.body) + 2;
-    if (n <= room && !it.partial) { parts.push(it.body); room -= n; went(it); } else left.push(it);
+    const rawN = bytes(it.raw) + 2;
+    if (!it.partial && budget > 0 && rawN <= room * 1.25 + 4096) {
+      const n = bytes(scrubbed(it)) + 2;
+      if (n <= room) { parts.push(it.body); room -= n; went(it); continue; }
+    }
+    left.push(it);
   }
-  // What did not fit whole: its head, shared out among the files left, while there is room worth using.
+  // What did not fit whole: its head, shared out among the files left, while there is room worth using. Only that head
+  // is scrubbed (with a margin past the cut, so that a key across the cut is still caught whole).
+  const headOf = (it, share) => {
+    if (it.body != null) return headBytes(it.body, share);
+    for (let n = share + 4096; ; n *= 2) {
+      const rawHead = headBytes(it.raw, n);
+      budget -= rawHead.length;
+      const t = wrap(it, scrub(rawHead)).replace(/\n<\/new_file>$/, "");
+      if (rawHead.length >= it.raw.length || bytes(t) >= share + 1024) return headBytes(t, share);
+    }
+  };
   const cutList = [];
   for (const [k, it] of left.entries()) {
     const share = Math.floor(room / (left.length - k)) - 200;
-    if (share >= 1500) {
-      const head2 = headBytes(it.body, share);
-      parts.push(`${head2}\n…[${it.path}: cut here for size, ${bytes(it.body) - bytes(head2)} more bytes not shown${it.partial ? " (and the file is longer still)" : ""}]${it.fresh ? "\n</new_file>" : ""}`);
+    if (share >= 1500 && budget > 0) {
+      const head2 = headOf(it, share);
+      const total = it.body != null ? bytes(it.body) : bytes(it.raw);
+      parts.push(`${head2}\n…[${it.path}: cut here for size, ${Math.max(0, total - bytes(head2))} more bytes not shown${it.partial ? " (and the file is longer still)" : ""}]${it.fresh ? "\n</new_file>" : ""}`);
       room -= bytes(head2) + 200;
       cutList.push(`${it.path} | ${it.stat} | shown only in part`);
       went(it);
     } else cutList.push(`${it.path} | ${it.stat} | NOT shown`);
   }
+  for (const s of unreached) cutList.push(`${s.path} | +${s.add} -${s.del} | NOT shown (the diff is longer than git's output is allowed to be)`);
   // `cut`: the advisor did not get everything it could have read. For size, by name (key files), over the cap of new
   // files, or unreadable. A binary is not text: it is named, and that is all there is to send of it.
   const cnt = (k, one, many = one + "s") => `${k} ${k === 1 ? one : many}`;
@@ -224,7 +265,24 @@ export function gitDelta(dir, o = {}) {
 // their own): command output, notifications of background tasks, hook and system text, messages from other agents.
 const MACHINE = /^\s*(<(task-notification|local-command-(stdout|stderr|caveat)|bash-(input|stdout|stderr)|system-reminder|user-prompt-submit-hook|teammate-message|command-message|new-diagnostics|ide_[a-z_]+|session-start-hook|stop-hook|subagent[a-z_-]*)[\s>]|\[Request interrupted|Caveat: The messages below were generated|Stop hook feedback|PreToolUse:|PostToolUse:)/i;
 const COMMAND = /<command-name>\s*(\/?[^<\s]+)\s*<\/command-name>/;
-const lines = (file) => fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+const lines = (file) => readJsonlBounded(file);
+
+// A transcript can be hundreds of MB (and past V8's longest string): it is read bounded, its head (where the request
+// is) and its tail (the latest messages), cut at line ends. What lies between is not read.
+export const TRANSCRIPT_HEAD = 2 << 20, TRANSCRIPT_TAIL = 16 << 20;
+/** The parsed lines of a .jsonl file, reading at most `head` bytes from its start and `tail` from its end. */
+export function readJsonlBounded(file, { head = TRANSCRIPT_HEAD, tail = TRANSCRIPT_TAIL } = {}) {
+  const parse = (text) => text.split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const fd = fs.openSync(file, "r");
+  try {
+    const size = fs.fstatSync(fd).size;
+    const read = (pos, n) => { const b = Buffer.alloc(n); let got = 0; while (got < n) { const k = fs.readSync(fd, b, got, n - got, pos + got); if (!k) break; got += k; } return b.subarray(0, got); };
+    if (size <= head + tail) return parse(read(0, size).toString("utf8"));
+    const h = read(0, head), t = read(size - tail, tail);
+    const hEnd = h.lastIndexOf(0x0a), tStart = t.indexOf(0x0a);
+    return [...parse(h.subarray(0, Math.max(0, hEnd)).toString("utf8")), ...parse(tStart < 0 ? "" : t.subarray(tStart + 1).toString("utf8"))];
+  } finally { fs.closeSync(fd); }
+}
 
 /**
  * The developer's messages in a Claude Code transcript (parsed entries), oldest first: what a person typed, and nothing
