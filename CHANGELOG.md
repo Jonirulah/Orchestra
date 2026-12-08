@@ -3,6 +3,19 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- **Switch account on usage limit** (Settings → Agents, off by default). When a Claude terminal shows Claude Code's usage-limit
+  notice after you send a prompt, its conversation continues on another signed-in account with `claude --resume`. The account is
+  chosen with the account selection policy (*Manual* takes the next one), skipping the one that hit the limit, the ones the usage
+  bars show exhausted and the ones that showed the notice earlier (until the reset time it gave, 5 h by default), so it never
+  loops. With every account exhausted it does not switch and says which one frees up first. A notice (and a Windows notification
+  when Orchestra is not in front) and a line in the terminal say from which account to which and why. Only a notice that appears
+  after a prompt counts (never scrollback or the conversation `--resume` draws again), at most one switch per prompt, and it
+  waits while the prompt has unsent text. Notice patterns and reset-time parsing ported from Agentrium (MIT, see
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
 ## [0.6.0] - 2026-12-08
 
 Second Opinion becomes a conversation (follow-ups, panel debates, threads) that Orchestra can require by itself ("Super

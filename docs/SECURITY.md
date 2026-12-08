@@ -386,6 +386,17 @@ file contents); they are shown only in the local window and are not logged or se
 Off by default. When enabled, Orchestra types `/compact` into an idle Claude prompt after you have been away. It never types
 anything else and never when an agent is busy or waiting for permission.
 
+## Switching account on usage limit
+
+Off by default. The trigger is terminal output, which is untrusted: anything printed in a Claude pane (a file, a command's output,
+the model's own text) could imitate Claude Code's limit notice. What that can do is bounded: the line must match an anchored
+pattern and be at most 240 characters; it only counts after the user pressed Enter in that pane and before that turn is over,
+only while Claude reports itself idle, at most once per prompt and not within 30 s of the previous switch. The effect is the same
+as the manual account switch: the pane is relaunched with `claude --resume <id>` (same id validation as below) on another of
+the user's own signed-in Claude accounts, chosen by the user's policy. Printed text cannot choose the account, run anything or
+write to the PTY; nothing is typed into the terminal, and the prompt is not sent again. The lines Orchestra writes about the switch
+are tested never to match the patterns, whatever the account names. The scan reads at most the last 120 rows of the pane.
+
 ## Resuming Claude sessions
 
 With *Resume Claude conversations on restart* (on by default) a pane is relaunched with `claude --resume <id>`. The id comes from the
