@@ -8,7 +8,7 @@
 // If the account is out of quota it stops there and says so (everything up to the model is still checked).
 // It spends a few thousand tokens of the test account. CAREFUL: the sidebar of the screenshots lists this machine's agent
 // accounts (names, emails): keep them out of the repository. Writes <work>/result.json, <work>/si-*.png and prints the excerpts.
-// Usage: node scripts/e2e-si-mode.mjs <orchestra.exe> <work folder> <test account CLAUDE_CONFIG_DIR>
+// Usage: node scripts/e2e-si-mode.mjs <orchestra.exe> <work folder> <test account CLAUDE_CONFIG_DIR> [model]
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -31,7 +31,8 @@ fs.writeFileSync(P('repo/notes.txt'), 'notes\n');
 fs.writeFileSync(P('repo/net/proto.txt'), 'version = 1\nport = 7777\n');
 const bundle = path.join(ROOT, 'src-tauri', 'addons', 'second-opinion.mjs');
 fs.writeFileSync(P('repo/.mcp.json'), JSON.stringify({ mcpServers: { 'second-opinion': { command: 'node', args: [bundle], env: { SECOND_OPINION_DATA_DIR: P('data/addons/second-opinion') } } } }, null, 2));
-fs.writeFileSync(P('repo/.claude/settings.local.json'), JSON.stringify({ enableAllProjectMcpServers: true }, null, 2));
+// A cheaper model for the pane, set in the scratch repo's own settings (optional 4th argument; default sonnet).
+fs.writeFileSync(P('repo/.claude/settings.local.json'), JSON.stringify({ enableAllProjectMcpServers: true, model: process.argv[5] || 'sonnet' }, null, 2));
 const git = (...a) => execFileSync('git', a, { cwd: P('repo'), stdio: 'ignore' });
 git('init', '-q'); git('add', '-A'); git('-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '-m', 'init');
 
