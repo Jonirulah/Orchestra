@@ -2460,7 +2460,7 @@ mod tests {
         let r = rpc(&core, json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
         let tools = r["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list_hosts", "list_terminals", "read_terminal", "run_command", "usage_report"]);
+        assert_eq!(names, ["list_hosts", "list_terminals", "read_terminal", "run_command", "usage_report", "search_history", "read_history"]);
         for t in tools {
             assert_eq!(t["inputSchema"]["type"], "object");
             // Only run_command executes things: the rest stay read-only.

@@ -266,7 +266,7 @@ impl Index {
             let base = home.unwrap_or(Path::new(""));
             let labels = self.labels.read();
             for a in accounts {
-                let folder = a.dir.strip_prefix(base).ok().and_then(|r| r.components().next()).or_else(|| a.dir.components().last());
+                let folder = a.dir.strip_prefix(base).ok().and_then(|r| r.components().next()).or_else(|| a.dir.components().next_back());
                 let Some(name) = folder.map(|c| c.as_os_str().to_string_lossy().into_owned()) else { continue };
                 if name.len() < 3 || !name.starts_with('.') || [".claude", ".gemini", ".codex", ".claude.json"].contains(&name.to_lowercase().as_str()) {
                     continue;
@@ -914,7 +914,7 @@ impl Index {
     /// Entries `around - before ..= around + after` of one indexed session.
     pub fn read(&self, session: &str, around: i64, before: i64, after: i64) -> Result<Value, String> {
         let c = self.r.lock();
-        let row: Option<(i64, String, String, Option<String>, i64, Option<String>, i64, Option<String>)> = c
+        let row: Option<SessionRow> = c
             .query_row("SELECT id, provider, account, project, sub, parent, n, title FROM sessions WHERE key=?1", [session], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
             })
@@ -1238,3 +1238,6 @@ pub async fn history_read(session: String, around: i64, before: Option<i64>, aft
     .await
     .map_err(|e| e.to_string())?
 }
+
+/// id, provider, account, project, sub, parent, n, title of a `sessions` row.
+type SessionRow = (i64, String, String, Option<String>, i64, Option<String>, i64, Option<String>);

@@ -15,11 +15,30 @@ fn parse_all(fmt: Fmt, text: &str) -> (Vec<parse::Entry>, Meta) {
     (v, meta)
 }
 
-fn tmp(name: &str) -> PathBuf {
+/// Temporary folder removed on drop (declare it before the index that lives in it: drops run in reverse order).
+struct TmpDir(PathBuf);
+impl std::ops::Deref for TmpDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+impl AsRef<Path> for TmpDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+impl Drop for TmpDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(name: &str) -> TmpDir {
     let d = std::env::temp_dir().join(format!("orch-hist-{name}-{}-{}", std::process::id(), now_secs()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    TmpDir(d)
 }
 
 // ---------- output redaction ----------
