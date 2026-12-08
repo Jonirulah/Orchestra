@@ -276,14 +276,32 @@ const NETRC = /\b((?:machine|login)\s{1,8}\S{1,256}\s{1,8}(?:login\s{1,8}\S{1,25
 // (an identifier) stays.
 const PREFIXED = /\b(gh[pousr]_|github_pat_|xox[abprs]-|xapp-|AIza|glpat-|AKIA|ASIA|whsec_|shpat_|dop_v1_)[A-Za-z0-9_-]{16,}|\b(npm_|hf_)[A-Za-z0-9]{20,}|\bpypi-[A-Za-z0-9_-]{16,}|\bya29\.[A-Za-z0-9_-]{16,}|\bAGE-SECRET-KEY-1[A-Z0-9]{16,}|\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g;
 
+// E-mail addresses, found from their "@" (a regex that starts with the local part is tried at every character: 0.85 s
+// on 10 MB; this, a few ms). Bounded like RFC 5321: local part ≤ 64, domain ≤ 253 (an unbounded [..]+@ was quadratic
+// on a long run without spaces: 60k characters 3.2 s, 180k ~30 s, which hung the consult).
+const EMAIL_DOMAIN = /@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/g, EMAIL_LOCAL = /[A-Za-z0-9._%+-]/;
+function scrubEmails(t) {
+  if (!t.includes("@")) return t;
+  let out = "", from = 0;
+  EMAIL_DOMAIN.lastIndex = 0;
+  for (let m; (m = EMAIL_DOMAIN.exec(t)); ) {
+    let s = m.index;
+    const min = Math.max(from, m.index - 64);
+    while (s > min && EMAIL_LOCAL.test(t[s - 1])) s--;
+    if (s === m.index) continue;
+    out += t.slice(from, s) + "[email]";
+    from = m.index + m[0].length;
+  }
+  return out + t.slice(from);
+}
+
 export function scrub(t) {
-  return scrubPem(ownIdentity()(String(t))
+  const s = scrubPem(ownIdentity()(String(t))
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ""))
     .replace(NETRC, (all, head, v) => (v !== "[key]" && LITERAL.test(v) ? `${head}[key]` : all))
-    // Bounded (RFC 5321: local part ≤ 64, domain ≤ 253): an unbounded [..]+@ is quadratic on a long run without spaces
-    // (measured: 60k characters 3.2 s, 180k ~30 s, which hung the consult; bounded 13 ms).
-    .replace(/([a-z][a-z0-9+.-]{1,20}:\/\/[^\s:\/@]{0,64}):[^\s@\/]{3,128}@/gi, "$1:[key]@") // scheme://user:password@host
-    .replace(/[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/g, "[email]")
+    // scheme://user:password@host (anchored on "://": a rule that starts with the scheme is tried at every letter).
+    .replace(/(:\/\/[^\s:\/@]{0,64}):[^\s@\/]{3,128}@/g, "$1:[key]@");
+  return scrubEmails(s)
     .replace(/\b(sk|rk|pk)[-_][A-Za-z0-9_-]{16,}/g, (m) => (/\d/.test(m) ? "[key]" : m))
     .replace(PREFIXED, "[key]")
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "[key]") // JWT

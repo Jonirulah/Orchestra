@@ -475,10 +475,18 @@ grew too much since the last consult, or the conversation could not be resumed. 
   when the agent's own framing may be the problem. A blind consult never becomes the session thread.
 
   New untracked files are held to more: at most 30 files and 60 KB of their text (60 files and 200 KB at `xhigh` / `max`),
-  the most recently modified first; the rest are named with their size. Their contents are never sent when the name looks
-  like keys or local settings (`.env*`, `.netrc`, `.pgpass`, `.git-credentials`, `.htpasswd`, `.npmrc`, `.pypirc`,
-  `kubeconfig`, `*.pem` / `.key` / `.p12` / `.jks` / `.kdbx`…, SSH key names (`id_rsa*`, `id_<x>` without an extension), `*.local.json|yaml|toml|ini`, `*.tfvars`, `*.tfstate`,
-  and any name with *token*, *password*, *api_key*, *private_key*… that is not source code or docs): they are named only.
+  the most recently modified first; the rest are named with their size. Their contents are never sent when the name or the
+  path looks like keys or local settings: `.env*` and `*.env`, `.dev.vars`, `.netrc`, `.pgpass`, `.my.cnf`, `.git-credentials`,
+  `.htpasswd`, `.npmrc`, `.pypirc`, `.yarnrc.yml`, `auth.json`, `credentials*`, `service-account*.json`, `*-key.json`,
+  `kubeconfig`, key and certificate stores (`*.pem` / `.key` / `.p12` / `.pfx` / `.jks` / `.keystore` / `.kdbx` / `.ovpn` /
+  `.asc` / `.der`…), SSH key names (`id_rsa*`, `id_<x>` without an extension), anything under `secrets/`, `.ssh/`, `.gnupg/`,
+  `.aws/`'s credential files, `.docker/config.json`, `.kube/config`, `*.local.json|yaml|toml|ini|env`, `*.tfvars`,
+  `*.tfstate`, database dumps (`*dump*.sql`, `*.dump`), Godot's `export_presets.cfg` and `.godot/export_credentials.cfg`
+  (signing and notarization passwords), and any name with *token*, *password*, *api_key*, *private_key*… that is not
+  source code (scripts and docs count: `set_api_key.ps1`, `passwords.md` are named only). They are named only. A new file
+  whose real place is outside the repository (reached through a junction or a linked folder inside it) is never read.
+  Changed tracked files with key-file names (`.env`, `*.env`, `.ssh/…`, `export_credentials.cfg`…) are named, never shown;
+  the other tracked files go through the filter below (a tracked `export_presets.cfg` loses its password values).
   Anything named only, cut, over the cap or unreadable sets `truncated=1`; binaries are named, not counted as cut.
 
   When there is nothing to show (no folder, not a repository, or nothing differs from the base), the advisor is told plainly
@@ -486,14 +494,27 @@ grew too much since the last consult, or the conversation could not be resumed. 
   change already committed while the base is that same commit: pass `base_ref` = the commit before your changes, or attach
   the files.
 
-**What is filtered before anything is sent**: keys, tokens, passwords (including `.netrc` lines), PEM blocks and e-mails become
-`[key]` / `[email]`; and an identity filter writes your home folder as `~` in every spelling tools use (`C:\Users\<you>`,
-`C:/Users/<you>`, doubled backslashes inside JSON, `/c/Users/<you>`, `/mnt/c/Users/<you>`), Claude Code's encoded form of it
-as `[home]`, and agent account folders (`.claude-<name>`, `.codex-<name>`, `.antigravity-<name>`, `.opencode-<name>`,
-`.gemini-<name>`) as `.claude-[account-1]` and so on. This applies to the transcript, the delta, file headers and tool errors;
-an API advisor is shown the folder through the same filter. Limits: CLI advisors (Antigravity, Claude, Codex) are given the
-real folder path, because they open files by it, and Antigravity gets the real paths of attached images; your user name
-on its own, outside a path, is not filtered; Windows short (8.3) names such as `C:\Users\ABCDEF~1` are not recognised.
+**What is filtered before anything is sent**: keys, tokens and passwords become `[key]`: `name = value` pairs whose name says
+what they hold (`API_KEY=…`, `"password": "…"`, YAML `token: …`, PowerShell `$env:X_TOKEN = "…"`, cmd `set "X_SECRET=…"`,
+`--password …`), a quoted value always whole (double, single or backtick quotes, `\"…\"` inside JSON; a quote that does not
+close takes the rest of the line); `.netrc` lines; `Authorization:` headers of any scheme; URLs with `user:password@`; tokens
+known by their prefix (`sk-` with a digit, `sk-ant-`, `sk-or-`, `ghp_` / `gho_` / `ghs_` / `ghu_` / `ghr_`, `github_pat_`,
+`glpat-`, `xox?-`, `xapp-`, `AIza`, `AKIA`, `npm_`, `pypi-`, `hf_`, `whsec_`, `ya29.`, `AGE-SECRET-KEY-1`, SendGrid, JWTs);
+private PEM blocks (also as removed or added diff lines, escaped in one JSON string, or cut without their END line). E-mails
+become `[email]`. An identity filter writes your home folder as `~` in every spelling tools use (`C:\Users\<you>`,
+`C:/Users/<you>`, doubled backslashes inside JSON, `/c/Users/<you>`, `/mnt/c/Users/<you>`, the 8.3 short name
+`C:\Users\<YOUNAM>~1`, URL-encoded `C%3A%5CUsers%5C…` and `file:///C:/Users/<you%20name>`, UNC shares `\\localhost\c$\Users\…`
+and `\\?\C:\Users\…`, and `\Users\<you>` without the drive), Claude Code's encoded form of it as `[home]`, agent account
+folders (`.claude-<name>`, `.codex-<name>`, `.antigravity-<name>`, `.opencode-<name>`, `.gemini-<name>`) as
+`.claude-[account-1]` and so on, also after `$HOME`, `${HOME}`, `%HOME%`, `%USERPROFILE%`, `$env:HOME`… and the folders of
+the accounts configured in the Second Opinion card or named by `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, wherever they live and
+under any name, as `[account-dir-1]`. Account folders created while the server runs are picked up without a restart. This
+applies to the transcript, the delta, file headers and tool errors; an API advisor is shown the folder through the same
+filter. A huge session transcript is read bounded (its first 2 MB and last 16 MB), and a huge diff is cut before it is
+filtered. Limits: CLI advisors (Antigravity, Claude, Codex) are given the real folder path, because they open files by it,
+and Antigravity gets the real paths of attached images; your user name on its own, outside a path, is not filtered; nor is
+a secret with no telling name or prefix (`x = "hunter2"`), an unquoted value that looks like a plain word
+(`password: correcthorse`), a short name of another folder than the home, or a key split across two tool outputs.
 
 When the agent does not pass `context`, its effort decides (Claude Code tells the addon through `CLAUDE_EFFORT`; other hosts
 count as the default): `low` to `high` continue; `xhigh` continues until the thread has **Fresh thread after N turns** turns
