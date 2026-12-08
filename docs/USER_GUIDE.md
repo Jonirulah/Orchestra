@@ -222,6 +222,50 @@ calls, results and errors as they happen. **Follow** keeps the view at the lates
 
 ![Subagent viewer](screenshots/subagent-drawer.png)
 
+### Subagent receipts
+
+A subagent ends with a summary such as "done, tests pass". A **receipt** is what Orchestra can check about that claim without asking
+any model: it reads the subagent's transcript and counts. It costs no tokens.
+
+- **Where you see it:** at the top of the subagent viewer. Warnings are highlighted in red.
+- **Where the agent sees it:** when the subagent returns, the parent agent receives the receipt as a short note (at most 8 lines)
+  next to the subagent's own answer. For background subagents it arrives with the "finished" notification.
+- **What it says:** the last test and build commands and their exit codes (`cargo`, `npm`, `pytest`, `go test`, `godot --headless`,
+  gate scripts …); `dirty-after-test` — code files edited **after** the last passing run, so the passing run did not test the final
+  code (`.md` and state files do not count); files written outside the working folder or worktree; commands that failed and were
+  never retried successfully; git operations (commit, push, merge, reset; forced pushes and `reset --hard` are flagged); number
+  of tool calls, duration, and whether the agent ended by itself or was cut.
+- **Honest limits:** exit code 0 is not coverage. A command that is not recognised is reported as "not recognised", never as
+  "passed". When the exit code is hidden by a pipe or `;`, the receipt says so and reads the result from the output if it can.
+- **Ask for one:** agents connected to Orchestra's MCP server can call `agent_receipt {session, agent}`.
+- **Your own commands:** add them to `testPatterns` (regular expressions) in `guard/config.json` inside Orchestra's data folder;
+  `ignoreEdits` lists globs of files that never count as code.
+
+![Subagent receipt](screenshots/subagent-receipt.png)
+
+### Guard rules
+
+**Settings → Rules** holds rules of yours that are checked **before** an agent uses a tool — also plain code, no model. Use them for
+things you have had to say more than once: "nothing is written under this drive", "this repo runs with that engine", "no commit
+with these words".
+
+- A **warn** rule adds its note to what the agent reads; a **block** rule denies the action and gives the agent your message.
+- Rules live in JSON files that **only you** edit: `guard/rules.json` (everywhere) and one file per project in `guard/projects/`
+  (**Add project rules…** creates it). **Open rules folder** shows them; **Reload** reads them again. Three disabled samples are
+  included.
+- A rule has an `id`, `action` (`warn` or `block`), `message`, and `when`: one condition or a list (any of them). Inside a condition
+  every field must match: `tool` (name or glob), `path` (glob on the file a tool writes, or on the write targets of a shell
+  command), `command` and `commandNot` (regular expressions on a shell command), `cwd` (glob) and `diff` (regular expression on the
+  added lines of the staged diff). Optional: `source`, `date`, `expires` (`YYYY-MM-DD`, the rule stops after that day) and
+  `repeat` (a warn rule fires once per session unless `repeat` is true; a block rule always fires).
+- The page shows, for each rule, its switch, how many times it fired and when it last did, plus the recent firings (rule, tool and
+  what was stopped). Rules with mistakes are listed and ignored.
+- Agents can read the rules (`list_rules` MCP tool) but cannot add, edit or disable them: writes to the rules folder are denied.
+- Rules and receipts reach Claude Code agents **launched from Orchestra** through hooks in Orchestra's own settings file (the one it
+  already passes with `--settings`). Your Claude settings are not modified. Switching them applies to agents launched afterwards.
+- If anything goes wrong (a broken rules file, an unreadable transcript), the agent simply continues: a rule never blocks by
+  accident. Shell commands are matched by their text, so a rule is a guard against mistakes, not a sandbox.
+
 ### Usage bars
 
 Claude accounts show **5 h** and **7 d** bars with time to reset in the sidebar. They come from two sources:

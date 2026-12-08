@@ -411,8 +411,11 @@ class AppState {
 
   /** Prepares the statusline wrapper and remembers the `--settings` path (empty if off or on failure). */
   private async prepareUsage(): Promise<void> {
-    this.usageSettings = this.settings.captureUsage ? (await be.quotaPrepare(this.settings.claudeBypass)) ?? '' : '';
+    // With usage capture off, the hooks of receipts and guard rules still need a (hooks-only) settings file.
+    this.usageSettings = (this.settings.captureUsage ? await be.quotaPrepare(this.settings.claudeBypass) : await be.guardSettingsPath()) ?? '';
   }
+  /** Receipts or guard rules were switched: the `--settings` file of the Claude panes launched from now on may change. */
+  refreshClaudeSettings(): void { void this.prepareUsage(); }
 
   /** "Don't ask whether you trust the folder": before launching a Claude, its folder is marked trusted in its account's
    *  .claude.json (claude_trust.rs). Time-capped and never blocks the launch: on failure, Claude asks as usual. */
@@ -901,7 +904,7 @@ class AppState {
   }
 
   /** Are usage limits being captured in new Claudes? */
-  get capturingUsage(): boolean { return !!this.usageSettings; }
+  get capturingUsage(): boolean { return this.settings.captureUsage && !!this.usageSettings; }
 
   // ---------- MCP: local server so agents can see hosts and terminals ----------
 

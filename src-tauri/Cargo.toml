@@ -24,6 +24,8 @@ arboard = { version = "3.7.0", default-features = false, features = ["image-data
 png = "0.18"
 # SHA-256 of the bundled ConPTY before loading it (conpty_bundle.rs). It was already in the tree.
 sha2 = "0.10"
+# Guard rules (command regex) and receipt command recognition. Linear-time engine; it was already in the tree.
+regex = "1"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 # Windows notification when an agent starts waiting for you and the window is not in front.

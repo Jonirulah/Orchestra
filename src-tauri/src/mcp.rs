@@ -522,6 +522,8 @@ fn tool_defs() -> Value {
     ]);
     if let Value::Array(a) = &mut defs {
         a.extend(crate::machine::mcp_tool_defs());
+        // Subagent receipts and guard rules (read-only): defined in guard.rs.
+        a.extend(crate::guard::mcp_tool_defs());
     }
     defs
 }
@@ -539,6 +541,11 @@ fn call_tool(core: &McpCore, name: &str, args: &Value) -> RpcResult {
         "usage_report" => Ok(tool_usage_report(core, args)),
         "machine_status" => Ok(tool_machine_status(core, args)),
         "wait_for_resources" => Ok(tool_wait_for_resources(core, args)),
+        "agent_receipt" | "list_rules" => {
+            let (text, is_error) = crate::guard::mcp_call(name, args);
+            core.log(name, None, None, !is_error, text.len(), is_error.then_some("rejected"));
+            Ok(tool_result(text, is_error))
+        }
         n if host_ops::handles(n) => Ok(host_ops::call(core, n, args)),
         _ => {
             core.log(name, None, None, false, 0, Some("unknown tool"));
@@ -2504,7 +2511,7 @@ mod tests {
         // The rest come from the feature modules; their relative order is not part of the contract.
         let mut rest: Vec<&str> = names[5..].to_vec();
         rest.sort_unstable();
-        let mut want = vec!["upload_file", "download_file", "transfer_status", "job_start", "job_status", "job_tail", "job_stop", "job_list", "machine_status", "wait_for_resources"];
+        let mut want = vec!["upload_file", "download_file", "transfer_status", "job_start", "job_status", "job_tail", "job_stop", "job_list", "machine_status", "wait_for_resources", "agent_receipt", "list_rules"];
         want.sort_unstable();
         assert_eq!(rest, want);
         for t in tools {
@@ -3171,7 +3178,7 @@ mod tests {
         assert_eq!(st, 200, "{head}");
         assert!(head.contains("application/json"), "{head}");
         let v: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 15);
+        assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 17);
         println!("TOOLS_LIST_RESPONSE={body}");
 
         // read_terminal end to end over HTTP
@@ -3681,7 +3688,7 @@ mod tests {
         };
         let (st, _, body) = send(&auth(&srv), &chunked(LIST, 7));
         assert_eq!(st, 200);
-        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["tools"].as_array().unwrap().len(), 15);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["tools"].as_array().unwrap().len(), 17);
         // without a token: 401 without reading the body
         assert_eq!(send("", &chunked(LIST, 7)).0, 401);
         // chunked body exceeding the cap: 413

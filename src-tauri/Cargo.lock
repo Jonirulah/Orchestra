@@ -2672,6 +2672,7 @@ dependencies = [
  "parking_lot",
  "png",
  "portable-pty",
+ "regex",
  "serde",
  "serde_json",
  "sha2",

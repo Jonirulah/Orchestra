@@ -8,6 +8,7 @@
   import { t } from '../lib/i18n.ts';
   import { emptyState, mergeChunk, buildItems, preview, fmtTime, atBottom, pollDelay } from '../lib/subtranscript.ts';
   import Icon from './Icon.svelte';
+  import ReceiptCard from './ReceiptCard.svelte';
 
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
 
@@ -97,6 +98,7 @@
       </div>
       <div class="desc" title={sub?.description ?? view.subId}>{sub?.description ?? view.subId}</div>
       {#if !sub}<div class="note">{t('agents.sub.gone')}</div>{/if}
+      <ReceiptCard paneId={view.paneId} subId={view.subId} {running} />
     </header>
 
     <div class="list" bind:this={listEl} onscroll={onScroll} role="log" aria-live="off">
