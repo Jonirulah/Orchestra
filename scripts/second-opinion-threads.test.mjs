@@ -569,7 +569,7 @@ test('context continue: the 2nd consult resumes the session thread with only the
     const r2 = await s.call('ask', { ...base, question: 'Q2' });
     assert.ok(!r2.isError, r2.content[0].text);
     // The first line opens with the tag a hook reads and the counts; what the server did with the context comes after.
-    assert.match(r2.content[0].text, new RegExp(`^\\[context_used=continue by=default\\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=\\d+ · context continue \\(default\\): session thread ${id}, 1 new transcript blocks since the last consult · thread ${id}`));
+    assert.match(r2.content[0].text, new RegExp(`^\\[context_used=continue by=default\\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=\\d+ delta=0 · effort [^·]+ · context continue \\(default\\): session thread ${id}, 1 new transcript blocks since the last consult · thread ${id}`));
     assert.match(r2.content[0].text, /turn 2/);
     const c2 = sent();
     assert.ok(c2.conversation, 'same agy conversation');
@@ -619,8 +619,9 @@ test('context blind: no transcript and no plan, only the question, what the deve
       await s.start();
       const r = await s.call('ask', { model: 'neon', session_id: g.SID, folder: repo, question: 'BLIND-Q is this right?', context: 'blind', role: 'red_team' });
       assert.ok(!r.isError, r.content[0].text);
-      assert.match(r.content[0].text, /^\[context_used=blind by=agent\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=\d+ · context blind \(chosen by the agent\) · /);
-      assert.match(r.content[0].text.split('\n')[0], /blind: no transcript · delta since HEAD \([^)]*\) \([0-9a-f]{10}\): 0 commits, 1 changed \+ 2 new files/);
+      // (truncated=1: the new .env is named, not sent, so the advisor did not get everything; delta=2: the two files it did get)
+      assert.match(r.content[0].text, /^\[context_used=blind by=agent\] families=1 answered=1 failed=0 cross=0 truncated=1 avail=\d+ delta=2 · effort [^·]+ · context blind \(chosen by the agent\) · /);
+      assert.match(r.content[0].text.split('\n')[0], /blind: no transcript · delta since HEAD \([^)]*\) \([0-9a-f]{10}\): 0 commits, 1 changed \+ 2 new files; sent 2 \(1 new\); NOT sent in full: 1 hidden by name; base set by the server/);
       const c = readLog(flog).filter((x) => x.content).pop().content;
       assert.ok(!/SECRET-PLAN|<session_transcript>/.test(c), 'no transcript');
       assert.match(c, /<owner_request>[\s\S]*DEVELOPER-TYPED make add\(\) subtract[\s\S]*<\/owner_request>/);
@@ -638,7 +639,7 @@ test('context blind: no transcript and no plan, only the question, what the deve
       await p.start();
       const r = await p.call('ask_panel', { models: ['argon', 'neon'], session_id: g.SID, folder: repo, question: 'PANEL-Q', roles: { argon: 'oracle' } });
       assert.ok(!r.isError, r.content[0].text);
-      assert.match(r.content[0].text, /^\[context_used=fresh\+blind_one by=default\] families=1 answered=2 failed=0 cross=0 truncated=0 avail=\d+ · context fresh \(effort max: an independent answer, one member blind\) · [^\n]*neon blind/);
+      assert.match(r.content[0].text, /^\[context_used=fresh\+blind_one by=default\] families=1 answered=2 failed=0 cross=0 truncated=1 avail=\d+ delta=2 · effort [^·]+ · context fresh \(effort max: an independent answer, one member blind\) · [^\n]*neon blind/);
       const cs = readLog(flog).filter((x) => x.content).map((x) => x.content);
       assert.equal(cs.length, 3, 'the oracle in its two calls, and the blind member');
       const withT = cs.filter((x) => x.includes('SECRET-PLAN')), without = cs.filter((x) => !x.includes('SECRET-PLAN'));

@@ -130,23 +130,26 @@ export function readTextBounded(file, { start = null, end = null, maxChars = ATT
 
 const sizeText = (n) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 /**
- * The <file> blocks of the `files` parameter ("path" or "path#L10-200"). Returns { text, cut }: `cut` = something was
- * clipped or left out for size (the caller declares it). `scrub` = the privacy filter.
+ * The <file> blocks of the `files` parameter ("path" or "path#L10-200"). Returns { text, cut, paths }: `cut` =
+ * something was clipped or left out for size (the caller declares it); `paths` = the files whose text is really in the
+ * blocks. `scrub` = the privacy filter (for the contents and for the path each block is headed with).
  */
 export function readFiles(list = [], { maxTotal = ATTACH.total, perFile = ATTACH.perFile, scrub = (t) => t } = {}) {
   let out = "", used = 0, cut = false;
+  const paths = [];
   for (const spec of list) {
     const m = String(spec).match(/^(.*?)(?:#L?(\d+)(?:-L?(\d+))?)?$/);
     const file = m[1], start = m[2] ? +m[2] : null, end = m[3] ? +m[3] : null;
     const left = maxTotal - used;
-    if (left <= 0) { out += `\n<file path="${spec}">[left out: total cap for files]</file>\n`; cut = true; continue; }
+    if (left <= 0) { out += `\n<file path="${scrub(String(spec))}">[left out: total cap for files]</file>\n`; cut = true; continue; }
     const cap = Math.min(left, perFile);
     const r = readTextBounded(file, { start, end, maxChars: cap });
-    if (r.error) { out += `\n<file path="${file}">[${/^could not be read/.test(r.error) ? r.error : `not attached: ${r.error}`}]</file>\n`; continue; }
+    if (r.error) { out += `\n<file path="${scrub(String(file))}">[${/^could not be read/.test(r.error) ? r.error : `not attached: ${r.error}`}]</file>\n`; continue; }
     let t = scrub(r.text);
     if (r.cut) { cut = true; t += `\n…[cut: the file is ${sizeText(r.size)}; only the first ${t.length} characters${start ? " of that range" : ""} are here. Pass a line range (path#L10-200) for another part]`; }
     used += t.length;
-    out += `\n<file path="${spec}">\n${t}\n</file>\n`;
+    out += `\n<file path="${scrub(String(spec))}">\n${t}\n</file>\n`;
+    paths.push(file);
   }
-  return { text: out, cut };
+  return { text: out, cut, paths };
 }

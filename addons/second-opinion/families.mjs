@@ -109,12 +109,14 @@ export function panelSubstitute(cfg, health, model, list, hostFam = null) {
  *   truncated = 1 when anything meant for an advisor was cut or left out for size, or a limit stopped its reading;
  *   avail     = model families Second Opinion can ask right now (usableFamilies): with avail=1, one family is all
  *               there is. Never below `families`.
+ *   delta     = files a BLIND advisor that answered really received: the ones of the delta the server built plus the
+ *               ones the agent attached (each file once). 0 when it got no file at all, and in every other mode.
  */
-export function countTokens({ families = 0, answered = 0, failed = 0, cross = false, truncated = false, avail = 0 } = {}) {
-  return `families=${families} answered=${answered} failed=${failed} cross=${cross ? 1 : 0} truncated=${truncated ? 1 : 0} avail=${Math.max(avail, families)}`;
+export function countTokens({ families = 0, answered = 0, failed = 0, cross = false, truncated = false, avail = 0, delta = 0 } = {}) {
+  return `families=${families} answered=${answered} failed=${failed} cross=${cross ? 1 : 0} truncated=${truncated ? 1 : 0} avail=${Math.max(avail, families)} delta=${Math.max(0, Math.trunc(delta) || 0)}`;
 }
 
-const COUNT_KEYS = /\b(families|answered|failed|cross|truncated|avail)=/gi;
+const COUNT_KEYS = /\b(families|answered|failed|cross|truncated|avail|delta)=/gi;
 /** Text that came from outside (a provider error, a file name) on its way into the first line: one line, and nothing in it can pass for the tag. */
 export const inert = (t) => String(t ?? "").replace(/[\r\n]+/g, " ").replace(/\[context_used=/gi, "(context_used=").replace(COUNT_KEYS, "$1:");
 /**

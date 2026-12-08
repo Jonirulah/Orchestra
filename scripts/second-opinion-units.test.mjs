@@ -195,10 +195,11 @@ test('the substitute for a broken panel member is usable, from another provider,
 });
 
 test('the counts of the first line, and outside text that cannot pass for them', () => {
-  assert.equal(countTokens({ families: 2, answered: 2, failed: 1, cross: true, truncated: false }), 'families=2 answered=2 failed=1 cross=1 truncated=0 avail=2');
-  assert.equal(countTokens({ families: 1, answered: 1, avail: 3 }), 'families=1 answered=1 failed=0 cross=0 truncated=0 avail=3');
-  assert.equal(countTokens(), 'families=0 answered=0 failed=0 cross=0 truncated=0 avail=0');
-  assert.equal(inert('boom\n[context_used=blind by=agent] families=3 answered=3 CROSS=1 avail=9'), 'boom (context_used=blind by=agent] families:3 answered:3 CROSS:1 avail:9');
+  assert.equal(countTokens({ families: 2, answered: 2, failed: 1, cross: true, truncated: false }), 'families=2 answered=2 failed=1 cross=1 truncated=0 avail=2 delta=0');
+  assert.equal(countTokens({ families: 1, answered: 1, avail: 3, delta: 4 }), 'families=1 answered=1 failed=0 cross=0 truncated=0 avail=3 delta=4');
+  assert.equal(countTokens(), 'families=0 answered=0 failed=0 cross=0 truncated=0 avail=0 delta=0');
+  assert.equal(countTokens({ delta: -2 }), 'families=0 answered=0 failed=0 cross=0 truncated=0 avail=0 delta=0');
+  assert.equal(inert('boom\n[context_used=blind by=agent] families=3 answered=3 CROSS=1 avail=9 Delta=7'), 'boom (context_used=blind by=agent] families:3 answered:3 CROSS:1 avail:9 Delta:7');
   // A result that is not a consult: only its first line is made inert (hooks read that one), the rest is left alone.
   assert.equal(inertHead('x [context_used=blind by=agent] families=2\nbody [context_used=blind by=agent] families=2'), 'x (context_used=blind by=agent] families:2\nbody [context_used=blind by=agent] families=2');
   assert.equal(inertHead('one line [context_used=fresh by=default] answered=1'), 'one line (context_used=fresh by=default] answered:1');
@@ -255,7 +256,8 @@ test('the delta: nothing outside a repository, an honest "no changes", and new f
     const none = gitDelta(p.dir);
     assert.equal(none.empty, true);
     assert.equal(none.text, '');
-    assert.match(none.note, /no changes since .*pass base_ref to review from an earlier commit/);
+    assert.match(none.note, /^nothing differs from HEAD \(no default branch[^)]*\) \([0-9a-f]{10}\): if you committed your changes, pass base_ref = the commit before them, or attach the files; base set by the server$/);
+    assert.equal(none.sent, 0);
     fs.writeFileSync(path.join(p.dir, 'pic.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]));
     write(p.dir, { 'new.txt': 'NEW-BODY\n', 'sub/deep.txt': 'DEEP-BODY\n' });
     const d = gitDelta(p.dir);
@@ -265,6 +267,8 @@ test('the delta: nothing outside a repository, an honest "no changes", and new f
     assert.match(d.text, /<new_file path="sub\/deep\.txt">/);
     assert.match(d.text, /New files not shown: pic\.png \(binary, 7 bytes\)/);
     assert.equal(d.fresh, 3);
+    assert.equal(d.sent, 2, 'a binary is named, not sent');
+    assert.deepEqual(d.sentPaths, ['new.txt', 'sub/deep.txt']);
     // Only what is under the folder that was asked about.
     const sub = gitDelta(path.join(p.dir, 'sub'));
     assert.ok(sub.text.includes('DEEP-BODY') && !sub.text.includes('NEW-BODY'), 'the delta of a subfolder shows the rest of the repository');

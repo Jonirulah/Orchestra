@@ -49,12 +49,12 @@ export const text = (r) => r?.content?.[0]?.text ?? '';
 export const firstLine = (r) => text(r).split('\n')[0];
 /**
  * The counts of the first result line, read as strictly as the hook that uses them (the tag opens the line, the counts
- * follow its `]` with single spaces, in this order): { mode, by, families, answered, failed, cross, truncated, avail }
- * or null.
+ * follow its `]` with single spaces, in this order): { mode, by, families, answered, failed, cross, truncated, avail,
+ * delta } or null.
  */
 export function counts(r) {
-  const m = firstLine(r).match(/^\[context_used=([a-z]+(?:\+blind_one)?) by=(agent|default)\] families=(\d+) answered=(\d+) failed=(\d+) cross=([01]) truncated=([01]) avail=(\d+)( |$)/);
-  return m ? { mode: m[1], by: m[2], families: +m[3], answered: +m[4], failed: +m[5], cross: +m[6], truncated: +m[7], avail: +m[8] } : null;
+  const m = firstLine(r).match(/^\[context_used=([a-z]+(?:\+blind_one)?) by=(agent|default)\] families=(\d+) answered=(\d+) failed=(\d+) cross=([01]) truncated=([01]) avail=(\d+) delta=(\d+)( |$)/);
+  return m ? { mode: m[1], by: m[2], families: +m[3], answered: +m[4], failed: +m[5], cross: +m[6], truncated: +m[7], avail: +m[8], delta: +m[9] } : null;
 }
 
 /** OpenAI-style API that answers "<model> saw <n> messages". opts: delay (ms), reply(body, n) → text or message. */

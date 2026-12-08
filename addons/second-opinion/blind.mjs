@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { secretName } from "./privacy.mjs";
+import { secretName, riskyNewName } from "./privacy.mjs";
 import { readTextBounded, BINARY } from "./guards.mjs";
 
 // git runs with the repository's own hooks, fsmonitor, external diff and textconv drivers turned off (a planted
@@ -78,12 +78,18 @@ function headBytes(text, max) {
   return b.subarray(0, i).toString("utf8");
 }
 const DELTA_MAX = 120_000;
+// New (untracked) files in a delta: how many, and how much of their text. At depth (effort xhigh or max), the second.
+export const FRESH_MAX = { files: 30, bytes: 60_000 };
+export const FRESH_MAX_DEEP = { files: 60, bytes: 200_000 };
 
 /**
  * The delta from the base to the working tree of `dir` (a repository or a folder inside one; only what is under it).
- * o = { baseRef, recorded, maxBytes, scrub }. Returns:
- *   { text, cut, base, how, head, commits, files, fresh, empty, note } — `text` is "" when nothing changed (empty);
- *   `cut` = something was left out or clipped for size (its stat is in the text);
+ * o = { baseRef, recorded, maxBytes, scrub, fresh: { files, bytes } (the cap of new files) }. Returns:
+ *   { text, cut, base, how, head, commits, files, fresh, sent, newSent, sentPaths, empty, note } — `text` is "" when
+ *   nothing changed (empty); `sent` = files whose text is in the message, whole or in part (`sentPaths`: which ones,
+ *   relative to `dir`; `newSent`: how many of them are new files);
+ *   `cut` = the advisor did not get everything it could have read: clipped for size, hidden by name (key files), over
+ *   the cap of new files or unreadable (each is listed in the text). Binaries are named only, and do not count;
  *   { error } for a base_ref that is not a commit; null when `dir` is not in a git repository.
  * Files that usually hold keys (the same names the read-only tools refuse) are named, never shown.
  */
@@ -115,10 +121,14 @@ export function gitDelta(dir, o = {}) {
   }
   const commits = base.sha && head ? Number(one(dir, ["rev-list", "--count", `${base.sha}..${head}`]) || 0) : 0;
   const how = base.how;
-  if (!stat.length && !fresh.length) return { text: "", cut: false, empty: true, base: base.sha, how, head, commits, files: 0, fresh: 0, note: `no changes since ${how}${base.sha ? ` (${short(base.sha)})` : ""}: pass base_ref to review from an earlier commit` };
+  const chosen = `base ${o.baseRef ? "chosen by the agent" : "set by the server"}`;
+  // Nothing to show. The likeliest reason for an agent that means well: it committed its work, and the base is that commit.
+  if (!stat.length && !fresh.length) return { text: "", cut: false, empty: true, base: base.sha, how, head, commits, files: 0, fresh: 0, sent: 0, newSent: 0, sentPaths: [], note: `nothing differs from ${how}${base.sha ? ` (${short(base.sha)})` : ""}: if you committed your changes, pass base_ref = the commit before them, or attach the files; ${chosen}` };
 
   const hidden = stat.filter((s) => secretName(s.path)).map((s) => s.path);
   const shown = stat.filter((s) => !secretName(s.path));
+  // A tracked binary has no lines to count: git says "Binary files differ", which is all there is to show of it.
+  const binary = new Set(shown.filter((s) => s.add === "-" && s.del === "-").map((s) => s.path));
   let chunks = [];
   if (base.sha && shown.length) {
     const d = git(dir, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", base.sha, "--", ".", ...hidden.map((p) => `:(exclude,literal)${p}`)]);
@@ -126,29 +136,49 @@ export function gitDelta(dir, o = {}) {
   }
   // One item per changed file (same order as the numstat when the counts agree; else named from its own header).
   const nameOf = (c) => (c.match(/^\+\+\+ b\/(.+)$/m) || c.match(/^--- a\/(.+)$/m) || c.match(/^diff --git a\/(.+?) b\//) || [])[1] || "?";
-  const items = chunks.map((c, i) => { const s = chunks.length === shown.length ? shown[i] : null; return { path: s?.path || nameOf(c), stat: s ? `+${s.add} -${s.del}` : "", body: scrub(c.replace(/\n+$/, "")) }; });
-  const skipped = [];
+  const items = chunks.map((c, i) => { const s = chunks.length === shown.length ? shown[i] : null; const p = s?.path || nameOf(c); return { path: p, stat: s ? `+${s.add} -${s.del}` : "", body: scrub(c.replace(/\n+$/, "")), binary: binary.has(p) || /^Binary files .* differ$/m.test(c) }; });
+  // New files (not in git yet): their contents go, so they are held to more than the tracked ones. Never the ones
+  // whose name says keys, tokens or local settings (riskyNewName); at most cap.files of them and cap.bytes of their
+  // text, the most recently modified first (the work under review is the newest thing in the folder). What is left
+  // out is named with its size, never dropped in silence.
+  const cap = { files: Math.max(1, o.fresh?.files ?? FRESH_MAX.files), bytes: Math.max(1000, o.fresh?.bytes ?? FRESH_MAX.bytes) };
+  const skipped = [], unread = [], capped = [], cand = [];
   for (const f of fresh) {
-    if (secretName(f)) { hidden.push(f); continue; }
+    if (riskyNewName(f)) { hidden.push(f); continue; }
     const abs = path.join(dir, f);
     let st; try { st = fs.lstatSync(abs); } catch { continue; }
-    if (!st.isFile()) { skipped.push(`${f} (${st.isSymbolicLink() ? "a link, not followed" : "not a regular file"})`); continue; }
+    if (!st.isFile()) { unread.push(`${f} (${st.isSymbolicLink() ? "a link, not followed" : "not a regular file"})`); continue; }
     if (BINARY.test(f)) { skipped.push(`${f} (binary, ${st.size} bytes)`); continue; }
-    // Read at most what could ever be shown (the budget), never the whole file.
-    const r = readTextBounded(abs, { maxChars: maxBytes });
-    if (r.error) { skipped.push(`${f} (${r.error})`); continue; }
-    items.push({ path: f, fresh: true, stat: `new file, ${st.size} bytes`, body: `<new_file path="${f}">\n${scrub(r.text)}\n</new_file>`, partial: r.cut });
+    cand.push({ f, abs, size: st.size, mtime: st.mtimeMs });
   }
+  const take = new Map();
+  let roomNew = cap.bytes;
+  for (const c of [...cand].sort((a, b) => b.mtime - a.mtime || (a.f < b.f ? -1 : 1))) {
+    if (take.size >= cap.files || roomNew < 200) { capped.push(c); continue; }
+    take.set(c.f, Math.min(roomNew, maxBytes));
+    roomNew -= Math.min(c.size, roomNew);
+  }
+  for (const c of cand) {
+    if (!take.has(c.f)) continue;
+    // Read at most what could ever be shown (what is left of the cap), never the whole file.
+    const r = readTextBounded(c.abs, { maxChars: take.get(c.f) });
+    if (r.error) { (/binary/.test(r.error) ? skipped : unread).push(`${c.f} (${r.error})`); continue; }
+    items.push({ path: c.f, fresh: true, stat: `new file, ${c.size} bytes`, body: `<new_file path="${c.f}">\n${scrub(r.text)}\n</new_file>`, partial: r.cut });
+  }
+  capped.sort((a, b) => (a.f < b.f ? -1 : 1));
 
   const hashes = base.sha && head && commits ? (one(dir, ["log", "--format=%h", "-n", "30", `${base.sha}..${head}`]) || "").split("\n").filter(Boolean) : [];
   const intro = `${fellBack}Base: ${base.sha ? short(base.sha) : "none"} (${how}). Snapshot under review: the working tree now${head ? ` (HEAD ${short(head)})` : ""}.\n`
     + `Since the base: ${commits} commit${commits === 1 ? "" : "s"}${hashes.length ? ` (${hashes.join(", ")}${commits > hashes.length ? ", …" : ""}; their messages are not shown: they are the agent's own account)` : ""}, ${shown.length} tracked file${shown.length === 1 ? "" : "s"} changed (committed or not) and ${fresh.length} new file${fresh.length === 1 ? "" : "s"} not in git yet.\n`
     + `You do NOT get the agent's conversation or plan: judge the change on its own.`;
   let room = maxBytes - bytes(intro) - 600;
-  const parts = [], left = [];
+  const parts = [], left = [], sentPaths = [];
+  let newSent = 0;
+  // A file counts as sent when text of it is in the message (whole or in part): not a binary, which is only named.
+  const went = (it) => { if (it.binary) return; sentPaths.push(it.path); if (it.fresh) newSent++; };
   for (const it of items) {
     const n = bytes(it.body) + 2;
-    if (n <= room && !it.partial) { parts.push(it.body); room -= n; } else left.push(it);
+    if (n <= room && !it.partial) { parts.push(it.body); room -= n; went(it); } else left.push(it);
   }
   // What did not fit whole: its head, shared out among the files left, while there is room worth using.
   const cutList = [];
@@ -159,16 +189,34 @@ export function gitDelta(dir, o = {}) {
       parts.push(`${head2}\n…[${it.path}: cut here for size, ${bytes(it.body) - bytes(head2)} more bytes not shown${it.partial ? " (and the file is longer still)" : ""}]${it.fresh ? "\n</new_file>" : ""}`);
       room -= bytes(head2) + 200;
       cutList.push(`${it.path} | ${it.stat} | shown only in part`);
+      went(it);
     } else cutList.push(`${it.path} | ${it.stat} | NOT shown`);
   }
-  const cut = cutList.length > 0;
+  // `cut`: the advisor did not get everything it could have read. For size, by name (key files), over the cap of new
+  // files, or unreadable. A binary is not text: it is named, and that is all there is to send of it.
+  const cnt = (k, one, many = one + "s") => `${k} ${k === 1 ? one : many}`;
+  const missing = [
+    cutList.length ? `${cutList.length} CUT for size` : "",
+    hidden.length ? `${hidden.length} hidden by name` : "",
+    capped.length ? `${cnt(capped.length, "new file")} over the cap` : "",
+    unread.length ? `${unread.length} not readable` : "",
+  ].filter(Boolean);
+  const cut = missing.length > 0;
+  const nBinary = items.filter((it) => it.binary).length + skipped.length;
+  const kb = Math.round(cap.bytes / 1000);
   const tail = [
-    cut ? `Left out or cut for size (stat of what you did not get in full; ask the agent for these, or read them in the folder if you can):\n${cutList.slice(0, 200).join("\n")}${cutList.length > 200 ? `\n…and ${cutList.length - 200} more` : ""}` : "",
+    cutList.length ? `Left out or cut for size (stat of what you did not get in full; ask the agent for these, or read them in the folder if you can):\n${cutList.slice(0, 200).join("\n")}${cutList.length > 200 ? `\n…and ${cutList.length - 200} more` : ""}` : "",
+    capped.length ? `New files over the cap (${cap.files} files or ${kb} KB of new files), named only: ${capped.slice(0, 80).map((c) => `${c.f} (${c.size} bytes)`).join(", ")}${capped.length > 80 ? ` …and ${capped.length - 80} more` : ""}` : "",
+    unread.length ? `New files that could not be read: ${unread.slice(0, 60).join(", ")}${unread.length > 60 ? ` …and ${unread.length - 60} more` : ""}` : "",
     skipped.length ? `New files not shown: ${skipped.slice(0, 60).join(", ")}${skipped.length > 60 ? ` …and ${skipped.length - 60} more` : ""}` : "",
     hidden.length ? `Changed files that look like key or credential files (named, never shown): ${hidden.slice(0, 40).join(", ")}${hidden.length > 40 ? " …" : ""}` : "",
+    !sentPaths.length ? "NOTHING of the change is shown above (see why in the lines before this one): you are not looking at the work under review, say so in your answer." : "",
   ].filter(Boolean).join("\n");
   const text = [intro, parts.join("\n\n"), tail].filter(Boolean).join("\n\n");
-  return { text, cut, empty: false, base: base.sha, how, head, commits, files: shown.length, fresh: fresh.length, note: `delta since ${how}${base.sha ? ` (${short(base.sha)})` : ""}: ${commits} commit${commits === 1 ? "" : "s"}, ${shown.length} changed + ${fresh.length} new file${fresh.length === 1 ? "" : "s"}, ${(bytes(text) / 1000).toFixed(0)} KB${cut ? `, CUT for size (${cutList.length} file${cutList.length === 1 ? "" : "s"} not in full)` : ""}` };
+  return {
+    text, cut, empty: false, base: base.sha, how, head, commits, files: shown.length, fresh: fresh.length, sent: sentPaths.length, newSent, sentPaths,
+    note: `delta since ${how}${base.sha ? ` (${short(base.sha)})` : ""}: ${cnt(commits, "commit")}, ${stat.length} changed + ${cnt(fresh.length, "new file")}; sent ${sentPaths.length} (${newSent} new)${cut ? `; NOT sent in full: ${missing.join(", ")}` : ""}${nBinary ? `; ${nBinary} binary, named only` : ""}; ${chosen}`,
+  };
 }
 
 // ---------- the developer's own request ----------

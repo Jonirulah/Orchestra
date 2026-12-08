@@ -127,9 +127,9 @@ test('the first line opens with the context tag and the counts; a follow-up and 
     await s.start();
     const one = await s.call('ask', { model: 'qwen', question: 'q', include_session: false, folder: 'no' });
     assert.ok(!one.isError, text(one));
-    assert.match(firstLine(one), /^\[context_used=(continue|fresh) by=default\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=2 · /);
+    assert.match(firstLine(one), /^\[context_used=(continue|fresh) by=default\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=2 delta=0 · /);
     const both = await s.call('ask_panel', { question: 'q', include_session: false, folder: 'no' });
-    assert.match(firstLine(both), /^\[context_used=(continue|fresh) by=default\] families=2 answered=2 failed=0 cross=0 truncated=0 avail=2 · /);
+    assert.match(firstLine(both), /^\[context_used=(continue|fresh) by=default\] families=2 answered=2 failed=0 cross=0 truncated=0 avail=2 delta=0 · /);
     const id = threadId(text(both));
     // An explicit follow-up: the advisors carry on with what they have, and the line says who chose that.
     const fu = await s.call('ask_panel', { follow_up: id, question: 'and now?' });
@@ -242,7 +242,7 @@ test('the counts end with avail: how many model families can be asked right now,
     const d = dataDir(c), cli = { SECOND_OPINION_AGY: FAKE };
     await doctor(d, cli);
     let r = await ask(d, cli);
-    assert.match(firstLine(r), /^\[context_used=fresh by=default\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=2 · /, 'avail is the last count, after truncated');
+    assert.match(firstLine(r), /^\[context_used=fresh by=default\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=2 delta=0 · /, 'avail and delta are the last counts, after truncated');
     // The other family is broken (its CLI does not answer): one family is all there is, and the line says so.
     const d2 = dataDir(c);
     await doctor(d2);
@@ -276,8 +276,9 @@ test('blind sends everything that changed since the base: commits, uncommitted c
     assert.match(got, /<git_delta>\nBase: [0-9a-f]{10} \(base_ref [0-9a-f]{40}\)/);
     assert.match(got, /Since the base: 1 commit /);
     assert.match(got, /look like key or credential files[^\n]*\.env/);
-    assert.match(firstLine(r), /^\[context_used=blind by=agent\] families=1 answered=1 failed=0 cross=0 truncated=0 avail=1 · /);
-    assert.match(firstLine(r), /delta since base_ref [0-9a-f]{40} \([0-9a-f]{10}\): 1 commit, 2 changed \+ 2 new files/);
+    // The new .env was not sent (named only): the advisor did not get everything, and the line says so.
+    assert.match(firstLine(r), /^\[context_used=blind by=agent\] families=1 answered=1 failed=0 cross=0 truncated=1 avail=1 delta=3 · /);
+    assert.match(firstLine(r), /delta since base_ref [0-9a-f]{40} \([0-9a-f]{10}\): 1 commit, 2 changed \+ 2 new files; sent 3 \(1 new\); NOT sent in full: 1 hidden by name; base chosen by the agent/);
     // A base that is not a commit, or not a ref at all, is refused before anything is sent.
     const none = await s.call('ask', { model: 'qwen', question: 'q', context: 'blind', folder: p.dir, base_ref: 'no-such-branch', include_session: false });
     assert.equal(none.isError, true);
