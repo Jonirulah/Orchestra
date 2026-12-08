@@ -634,15 +634,15 @@ verified live)*.
 - **What it cannot see**: changes made by a script or program, by a shell command it does not recognise as a write, or by an MCP
   tool are neither risk signals nor do they make a consult stale (a check of the work tree is planned). It holds a turn once:
   the second time it lets it go and the turn is recorded as unvalidated.
-- **Orchestra's own files**: in a Claude Code terminal with the mode's hooks, a call that writes into `si`, `bin` or `guard` of Orchestra's
+- **Orchestra's own files**: in a terminal with the mode's hooks (Claude Code; Codex and Antigravity through their adapters), a call that writes into `si`, `bin` or `guard` of Orchestra's
   data folder is refused with code `SI-P1` (the detail goes to `si/hook.log`), also inside subagents and when the terminal's level
   is off. File tools are judged by the path they write (relative, other case, `/` or `\`, `\\?\`, Git Bash `/c/…`, `~`,
   `%APPDATA%`, `$env:USERPROFILE`…); shell commands by redirections and write or remove verbs (`rm`, `del`, `Remove-Item`, `mv`,
   the destination of `cp`/`Copy-Item`, `Set-Content`, `Out-File`, `tee`, `sed -i`, `New-Item`, `truncate`, `git checkout`/
   `restore`/`clean`…). Reading, listing, searching or copying from them is never refused. It is a barrier against the obvious
   write, not a sandbox: a `cd` in one call and a relative write in the next, paths built from variables, encoded commands, a
-  script that writes the file, 8.3 names and junctions get through. Codex and Antigravity terminals do not have it yet (their
-  adapters pass the mode only launches of work). Each file or shell call now starts the hook once (about 25-30 ms); it decides
+  script that writes the file, 8.3 names and junctions get through. In Codex and Antigravity terminals it is experimental (not
+  verified live). Each file or shell call now starts the hook once (about 25-30 ms); it decides
   from the call alone, reads no transcript and logs nothing unless it refuses.
 - **The indicator**: the status line of the terminal gets a second line, for example
   `SI · consult · risk: sensitive path · 0 this turn · 2 in session · consult due`. States: *consult due* (the turn fired and no

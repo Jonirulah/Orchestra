@@ -407,6 +407,16 @@ impl Cx<'_> {
                 word = Some(json!({ "decision": "context", "by": "guard" }));
             }
         }
+        // The mode's write barrier (Orchestra's own folders: the mode, its programs, the guard rules) holds at every
+        // level and inside subagents, as in Claude Code terminals. The core decides from the call alone and logs it.
+        if deny.is_none() && matches!(mapped.tool.as_str(), "Bash" | "PowerShell" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") {
+            if let Some(s) = (self.cores.si)(&input, &self.si_dir) {
+                let h = &s["hookSpecificOutput"];
+                if h["permissionDecision"].as_str() == Some("deny") {
+                    deny = h["permissionDecisionReason"].as_str().map(str::to_string);
+                }
+            }
+        }
         if self.journaling() {
             // Written before the core is asked, as Claude Code writes the assistant message before its hooks run:
             // the core finds the call it is asked about. Calls of one model answer share the message id.

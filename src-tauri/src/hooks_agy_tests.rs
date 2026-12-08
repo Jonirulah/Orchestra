@@ -1167,3 +1167,25 @@ fn the_modes_texts_say_how_the_tools_are_reached_in_agy() {
     assert_eq!(r.call("Stop", &stop()), None);
     assert_eq!(r.call("PreToolUse", &pre_tool("c2", "invoke_subagent", json!({ "Subagents": [{ "TypeName": "coder", "Prompt": "fix y" }] }))), None);
 }
+
+#[test]
+fn the_write_barrier_holds_in_antigravity_panes_at_every_level() {
+    // As in Claude Code terminals: an agent may not change the mode's own files, its programs or the guard rules,
+    // whatever the pane's level, and reading them stays allowed.
+    for (tag, level) in [("barrier-on", Level::Consult), ("barrier-off", Level::Off)] {
+        let r = Rig::new(tag, level);
+        let config = r.data.join("si").join("config.json").to_string_lossy().into_owned();
+        let out = r.call("PreToolUse", &pre_tool("w1", "write_to_file", write_args(&config, "{}"))).expect("a file write into the mode's folder is refused");
+        assert_eq!(out["decision"], "deny", "{tag}: {out}");
+        assert!(out["reason"].as_str().unwrap().contains(crate::si_protect::DENY_CODE), "{tag}: {out}");
+
+        let rules = r.data.join("guard").join("rules.json").to_string_lossy().into_owned();
+        let shell = format!("Set-Content -Path '{rules}' -Value '[]'");
+        let out = r.call("PreToolUse", &pre_tool("w2", "run_command", json!({ "CommandLine": shell, "Cwd": REPO }))).expect("a shell write into the guard folder is refused");
+        assert_eq!(out["decision"], "deny", "{tag}: {out}");
+
+        let read = format!("Get-Content '{}'", r.data.join("si").join("hook.log").to_string_lossy());
+        assert_eq!(r.call("PreToolUse", &pre_tool("r1", "run_command", json!({ "CommandLine": read, "Cwd": REPO }))), None, "{tag}: reading is allowed");
+        assert_eq!(r.call("PreToolUse", &pre_tool("w3", "write_to_file", write_args("C:\\work\\repo\\src\\main.rs", "fn main() {}"))), None, "{tag}: the project's own files are the agent's");
+    }
+}
