@@ -11,7 +11,8 @@
   import AgyBars from './AgyBars.svelte';
   import { POLICIES } from '../lib/policy.ts';
   import { PROVIDERS, accountTitle, providerOf } from '../lib/model.ts';
-  import { buildAccountView, effectiveFilter, providerCounts } from '../lib/accountview.ts';
+  import { kindOf } from '../lib/agentkinds.ts';
+  import { buildAccountView, effectiveFilter, providerChipLabel, providerCounts } from '../lib/accountview.ts';
   import type { AccountsFilter } from '../lib/accountview.ts';
   import type { Account } from '../lib/model.ts';
   import { statusLabel } from '../lib/providers.ts';
@@ -313,13 +314,13 @@
         <div class="chips" role="group" aria-label={t('sidebar.accounts.filterAria')}>
           {#each ['all', ...provList] as f (f)}
             <button type="button" class="chip" class:on={filterEff === f} aria-pressed={filterEff === f} onclick={() => setFilter(f as AccountsFilter)}>
-              {tk(`sidebar.accounts.chip.${f}`)}<span class="n">{f === 'all' ? app.accounts.length : counts[f as keyof typeof counts]}</span>
+              {f === 'all' ? t('sidebar.accounts.chip.all') : providerChipLabel(f)}<span class="n">{f === 'all' ? app.accounts.length : counts[f as keyof typeof counts]}</span>
             </button>
           {/each}
         </div>
       {/if}
       {#each sections as sec (sec.provider ?? 'flat')}
-        {#if sec.heading && sec.labelKey}<div class="grp" in:fly={{ x: -10, duration: dur(150) }}>{t('sidebar.accounts.groupHead', { label: t(sec.labelKey), n: sec.accounts.length })}</div>{/if}
+        {#if sec.heading && sec.label}<div class="grp" in:fly={{ x: -10, duration: dur(150) }}>{t('sidebar.accounts.groupHead', { label: sec.label, n: sec.accounts.length })}</div>{/if}
         {#each sec.accounts as a (a.id)}
         {@const pr = app.profileOf(a)}
         {#if renaming === a.id}
@@ -329,6 +330,9 @@
             onblur={(e) => finishRename(a, e)} onkeydown={renameKey} />
         </div>
         {:else}
+        <!-- kinds: what a row shows comes from the account's kind (agentkinds.json): who manages it, its usage source,
+             whether its session can be asked. -->
+        {@const kind = kindOf(providerOf(a))}
         <button class="item" draggable="true" ondragstart={(e) => dragStart(e, reqOf(a))} in:fly={{ x: -10, duration: dur(150) }}
           oncontextmenu={(e) => accountCtx(e, a)} onkeydown={(e) => accountKey(e, a)}
           onmouseenter={() => mcpHover(a.id)} onmouseleave={() => mcpHover(null)} onfocus={() => mcpHover(a.id)} onblur={() => mcpHover(null)}
@@ -336,12 +340,14 @@
           <span class="dot" style:background={a.color}></span>
           <span class="txt wide">
             <span class="name">{accountTitle(a)}</span>
-            {#if providerOf(a) === 'claude'}
+            {#if kind.account.manager === 'claude'}
               <span class="sub">{pr?.loggedIn ? [pr.email, pr.plan].filter(Boolean).join(' · ') : t('sidebar.accounts.notLoggedIn')}</span>
               <UsageBars accountId={a.id} />
+            {:else if !kind.sessionStatus}
+              <span class="sub">{kind.status === 'experimental' ? t('sidebar.accounts.experimental') : t('sidebar.accounts.unchecked')}</span>
             {:else}
               <span class="sub">{app.providerStatus[a.id] ? statusLabel(app.providerStatus[a.id]) : t('sidebar.accounts.unchecked')}</span>
-              {#if providerOf(a) === 'antigravity'}<AgyBars accountId={a.id} />{/if}
+              {#if kind.usage === 'agy'}<AgyBars accountId={a.id} />{/if}
             {/if}
           </span>
         </button>

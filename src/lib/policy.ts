@@ -1,6 +1,7 @@
 // Automatic account choice when CREATING a terminal. Pure module (tested with node --test).
 import { providerOf } from './model.ts';
 import type { Account } from './model.ts';
+import { kindOf } from './agentkinds.ts';
 import { t, tk } from './i18n.ts';
 
 /** Usage of a quota window: `used` in 0..100, `resetsAt` in epoch seconds. */
@@ -150,7 +151,7 @@ export function usageViews(q: Quota | undefined, now: number): { five: WindowVie
 export function pickAccount(policy: AccountPolicy, cands: Candidate[], lastId: string | undefined, now: number): Pick | null {
   if (policy === 'manual') return null;
   // Claude accounts only: Codex and opencode have no quota or policy (they're never chosen automatically).
-  cands = cands.filter((c) => providerOf(c.acc) === 'claude');
+  cands = cands.filter((c) => kindOf(providerOf(c.acc)).usage === 'claude'); // kinds: the quota source of the descriptor
   const logged = cands.filter((c) => c.loggedIn);
   if (!logged.length) return null;
   const free = logged.filter((c) => !exhausted(c.quota, now));

@@ -1,8 +1,9 @@
 // Which items each context menu carries. Pure: receives the actions already built (the store's) and returns the model.
 // Tested with node --test; the component (ContextMenu.svelte) only paints.
-import { ACCOUNT_COLORS, PRESETS, accountTitle, providerOf } from './model.ts';
+import { ACCOUNT_COLORS, PRESETS, PROVIDERS, accountTitle, providerOf } from './model.ts';
+import { kindOf } from './agentkinds.ts';
 import type { Account, Provider } from './model.ts';
-import { ACCOUNTS_SORTS, providerGroupKey } from './accountview.ts';
+import { ACCOUNTS_SORTS, providerGroupLabel } from './accountview.ts';
 import type { AccountsFilter, AccountsSort } from './accountview.ts';
 import { HOSTS_SORTS } from './hostview.ts';
 import type { HostsSort } from './hostview.ts';
@@ -31,14 +32,17 @@ export interface AccountMenuCtx {
 
 /** An account's menu. Only offers what exists for its provider (Claude has no session check). */
 export function accountMenu(c: AccountMenuCtx): MenuItem[] {
-  const claude = providerOf(c.account) === 'claude';
+  // kinds: what an account's menu offers depends on its descriptor: who manages it (Claude profile) and whether it has
+  // a command to check the session.
+  const kind = kindOf(providerOf(c.account));
+  const claude = kind.account.manager === 'claude';
   const items: MenuItem[] = [
     { id: 'open', label: t('ctx.account.newTerminal'), run: c.openTerminal },
     claude
       ? { id: 'signin', label: c.signedIn ? t('ctx.account.signInAgain') : t('ctx.account.signIn'), hint: '/login', run: c.signIn }
       : { id: 'signin', label: c.signedIn ? t('ctx.account.signInAgain') : t('ctx.account.signIn'), run: c.signIn },
   ];
-  if (!claude) {
+  if (kind.sessionStatus) {
     items.push({ id: 'check', label: c.checking ? t('ctx.account.checking') : t('ctx.account.check'), disabled: c.checking, run: c.check });
   }
   items.push(
@@ -151,7 +155,8 @@ export interface AccountsViewMenuCtx {
 
 /** Menu of the Accounts section's sort/group button: "Sort by" (submenu), "Group by provider" and "Show: …". */
 export function accountsViewMenu(c: AccountsViewMenuCtx): MenuItem[] {
-  const provs: Provider[] = ['claude', 'codex', 'opencode', 'antigravity'];
+  // kinds: one "Show" entry per agent kind that is offered (the stable ones, plus an experimental one once it has accounts).
+  const provs: Provider[] = PROVIDERS.filter((p) => kindOf(p).status === 'stable' || (c.counts[p] ?? 0) > 0);
   return tidy([
     {
       id: 'sort',
@@ -164,9 +169,9 @@ export function accountsViewMenu(c: AccountsViewMenuCtx): MenuItem[] {
     { id: 'show:all', label: t('ctx.accountsView.show', { name: t('ctx.accountsView.all') }), checked: c.filter === 'all', run: () => c.setFilter('all') },
     ...provs.map((p): MenuItem => ({
       id: `show:${p}`,
-      label: t('ctx.accountsView.show', { name: t(providerGroupKey(p)) }),
+      label: t('ctx.accountsView.show', { name: providerGroupLabel(p) }),
       checked: c.filter === p,
-      disabled: c.counts[p] === 0,
+      disabled: !c.counts[p],
       run: () => c.setFilter(p),
     })),
   ]);

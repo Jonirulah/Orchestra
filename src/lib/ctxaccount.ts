@@ -4,6 +4,7 @@ import { copyText, openAccountDir } from './backend.ts';
 import { accountMenu } from './ctxitems.ts';
 import type { AccountMenuCtx } from './ctxitems.ts';
 import { providerOf } from './model.ts';
+import { kindOf } from './agentkinds.ts';
 import type { Account } from './model.ts';
 import type { MenuItem } from './ctxmenu.ts';
 import { t } from './i18n.ts';
@@ -18,7 +19,7 @@ async function copyPath(dir: string): Promise<void> {
  * in its text field in Settings). `over` changes other actions (in Settings, opening a terminal closes the dialog).
  */
 export function accountMenuFor(a: Account, rename: () => void, over: Partial<AccountMenuCtx> = {}): MenuItem[] {
-  const claude = providerOf(a) === 'claude';
+  const claude = kindOf(providerOf(a)).account.manager === 'claude'; // kinds: who manages the account (its descriptor)
   return accountMenu({
     account: a,
     signedIn: claude ? !!app.profileOf(a)?.loggedIn : app.providerStatus[a.id]?.status === 'signedIn',

@@ -41,7 +41,7 @@ export default {
   'settings.agents.sound.pop': 'Pop',
   'settings.agents.sound.ping': 'Ping',
   'settings.agents.restoreLabel': 'Resume Claude conversations on restart',
-  'settings.agents.restoreHint': 'Resume each Claude conversation in its pane when Orchestra reopens. Only if its transcript still exists and you did not end it yourself (/exit); otherwise a fresh Claude starts.',
+  'settings.agents.restoreHint': 'Resume each Claude conversation in its pane when Orchestra reopens. Only if its transcript still exists and you did not end it yourself (/exit); otherwise a fresh Claude starts. Antigravity panes do the same with the conversation their agy had open (experimental: read from the log agy writes, not verified live).',
   'settings.agents.captureLabel': 'Capture usage limits',
   'settings.agents.captureHint': 'Adds a small statusline wrapper to Claude started from Orchestra; your own statusline keeps working. Applies to terminals started after you change it.',
   'settings.agents.quotaLabel': 'Warn when an account nears its 5 h limit',

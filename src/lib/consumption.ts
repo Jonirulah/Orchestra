@@ -8,12 +8,15 @@ import type {
 import { tokK } from './tokfmt.ts';
 import { tk, tn, getLocale } from './i18n.ts';
 import type { ConsumptionEvidence } from './backend.ts';
+import { AGENT_KINDS } from './agentkinds.ts';
 
-/** Where the data comes from. Today there is only a Claude analyzer; codex/opencode will come later (see research). */
-export type ConsumptionProvider = 'claude' | 'codex' | 'opencode' | 'antigravity';
-export const CONSUMPTION_PROVIDERS: readonly ConsumptionProvider[] = ['claude', 'codex', 'opencode', 'antigravity'];
+// kinds: the providers of the usage screens are the STABLE agent kinds of the descriptors (agentkinds.json); the ones with
+// an analyzer are those with `consumption: true`. An experimental kind has no chip here.
+/** Where the data comes from (the id of an agent kind). Today there is only a Claude analyzer; the rest will come later. */
+export type ConsumptionProvider = string;
+export const CONSUMPTION_PROVIDERS: readonly ConsumptionProvider[] = AGENT_KINDS.filter((k) => k.status === 'stable').map((k) => k.id);
 /** Providers with an analyzer built. */
-export const CONSUMPTION_READY: readonly ConsumptionProvider[] = ['claude'];
+export const CONSUMPTION_READY: readonly ConsumptionProvider[] = AGENT_KINDS.filter((k) => k.consumption).map((k) => k.id);
 
 /** "eq" = equivalent in input tokens (shown by default); "usd" = estimate at API price. */
 export type Unit = 'eq' | 'usd';

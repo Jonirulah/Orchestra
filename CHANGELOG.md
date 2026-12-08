@@ -89,6 +89,16 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   files that changed). Search it from the top of **Consumption** (a result opens the stretch of the session around it) or, for
   agents, with the new MCP tools `search_history` and `read_history`; the calling session is left out of its own results.
   The Codex parser is built from the documented format and is not yet verified against a live install.
+- **One descriptor per agent** (`src/lib/agentkinds.json`): what Orchestra knows about each terminal agent (program, process
+  names, launch, sign-in and resume arguments, config home and its environment, session check, transcripts, MCP reader, usage,
+  hooks and capabilities) is one entry read by the interface and the backend, instead of lists spread over the code. Adding an
+  agent is adding an entry (User guide → *Adding an agent*). Nothing changes for Claude, Codex, opencode and Antigravity.
+- **GitHub Copilot CLI and Qwen Code** as *experimental* agents, built from their documentation only and not verified live:
+  offered when their program is on PATH; an account and panes, nothing else (not even an entry in the agents tree: their
+  process names are not documented).
+- **Antigravity panes** show their account, model and context size, and reopen their conversation on restart
+  (`agy --conversation <id>`) under the existing *Resume conversations* setting. Read from the files agy writes; no percentage
+  (agy does not write the model's window). Resuming in a pane is *experimental*: not verified live.
 
 ### Changed
 

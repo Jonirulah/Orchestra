@@ -26,6 +26,8 @@ export default {
   'sidebar.background.running': 'sigue en marcha',
   'sidebar.background.closeTitle': 'Cerrar este terminal',
   'sidebar.accounts.unchecked': 'sesión sin comprobar (Ajustes → Cuentas)',
+  // kinds: un tipo de agente hecho solo con su documentación (agentkinds.json, estado experimental)
+  'sidebar.accounts.experimental': 'experimental (sin verificar en vivo)',
   'sidebar.accounts.viewTitle': 'Ordenar, agrupar y filtrar cuentas',
   'sidebar.accounts.refreshTitle': 'Refrescar ahora las cuentas y su uso (renueva con Claude Code las sesiones caducadas)',
   'sidebar.accounts.refreshing': 'Refrescando…',

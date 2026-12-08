@@ -59,6 +59,30 @@ Right-click an account: **New terminal with this account**, **Sign in…** / **S
 **Change color**, **Open folder in Explorer**, **Copy folder path**, **Remove from Orchestra**. Removing only forgets the account
 here: its folder and sign-in are never deleted. Settings → Accounts → **Restore N removed** brings them back.
 
+### Adding an agent
+
+Every terminal agent Orchestra knows is ONE entry of `src/lib/agentkinds.json`, read by the interface and by the backend alike
+(both refuse a file with an unknown field or value, so a typo fails at build time and in the tests, never at run time). A new
+agent is a new entry; code is only needed for what the data cannot say (an adapter for its hooks, a parser for its transcripts).
+The fields:
+
+| Field | What it says |
+| --- | --- |
+| `id`, `name`, `aliases`, `status`, `docs` | Identity. `status: "experimental"` + `verified: "docs-only"` = built from the vendor's documentation only: it is offered **only when its program is on PATH** (or you already have an account of it) and is labelled *experimental (not verified live)*. |
+| `detect`, `process` | Program names looked for on PATH and in the usual install folders; process names that mean "this agent runs in the pane". |
+| `launch` | `command`, `loginArgs` (sign-in subcommand, or `null` when it signs in from inside), `isolatedArgs` (extra arguments for an account with its own folder), `resumeArgs` (`{id}` = the conversation) and `sessions` (how Orchestra learns the pane's conversation: `claude`, `agy-log` or `none`). |
+| `account` | Config home: `defaultDir`, `dirPrefix` for accounts with their own folder (`ownFolders: false` = only the usual one), and the environment that points the agent at a folder (`env`, e.g. `CODEX_HOME={dir}`; `processEnv` = set only around the agent). |
+| `sessionStatus` | The command that tells whether the account is signed in, its parser and timeout (`null` = no **Check sign-in status**). |
+| `transcripts` | Where its sessions are written and which parser reads them (search of past sessions). |
+| `mcp` | Which reader gives it a column in the **MCP view**, whether Orchestra may write it, and its per-server sign-in command. |
+| `usage`, `statusline`, `autoCompact`, `consumption` | Usage bars, status-line capture, auto-compact and the Consumption screen: on only for an agent that really has them. |
+| `hooks`, `capabilities`, `secondOpinion` | Kind of hooks (`claude`, `codex`, `agy-plugin`, `none`), what they give (`siMode`, `guardRules`, `receipts`) and the Second Opinion provider it can be asked through. |
+
+Two agents are there as data only, from their documentation and **not verified live**: **GitHub Copilot CLI** (`copilot`, sign-in
+with `copilot login`; only its usual folder is offered) and **Qwen Code** (`qwen`, it signs in from inside; own folders through
+`QWEN_HOME`). They get an account and panes, nothing else: no entry in the agents tree (their process names are not documented, so
+none is listed), no usage, hooks, MCP column or session check.
+
 ## SSH
 
 ### Open an SSH host
@@ -215,6 +239,13 @@ settings say so and the chip stays hidden. SSH panes show no chip.
 **ACTIVE AGENTS** lists every running agent with its status (*working*, *needs permission*, *idle* …), the current tool, context size
 (`ctx`), prompt-cache countdown (`cache 58 min`; red and amber when it is about to go cold), tasks, subagents and tokens per session
 (main thread and subagents separately). Click an agent to focus its terminal.
+
+An **Antigravity** pane says more than "running": its account, the model and the context of the conversation it has open, read
+from what `agy` itself writes (its launch log names the conversation; the conversation's transcript has the model and the tokens
+of the last answer). There is no percentage, because agy does not write the size of the model's window; and no *working* / *idle*.
+With **Resume Claude conversations on restart** on, an Antigravity pane also reopens the conversation it had
+(`agy --conversation <id>`) while that conversation is still on disk and you did not quit agy yourself. *Experimental*: the flag is
+the one `agy --help` documents, but resuming in a pane has not been verified live.
 
 Click a **subagent** to open the **subagent viewer**, a read-only drawer on the right that shows its prompt, assistant text, tool
 calls, results and errors as they happen. **Follow** keeps the view at the latest event (it switches off if you scroll up);

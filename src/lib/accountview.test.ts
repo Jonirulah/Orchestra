@@ -67,10 +67,12 @@ test('filter: a provider that no longer has accounts behaves as All', () => {
 });
 
 test('providerCounts counts every provider and treats a missing provider as claude', () => {
-  assert.deepEqual(providerCounts(ALL), { claude: 3, codex: 2, opencode: 1, antigravity: 0 });
+  // One counter per agent kind of the descriptors: the experimental ones (no accounts here) count 0.
+  const rest = { copilot: 0, qwen: 0 };
+  assert.deepEqual(providerCounts(ALL), { claude: 3, codex: 2, opencode: 1, antigravity: 0, ...rest });
   const legacy = { id: 'z', name: 'old', dir: 'C:/z', isDefault: false, color: '#fff' } as unknown as Account;
-  assert.deepEqual(providerCounts([legacy]), { claude: 1, codex: 0, opencode: 0, antigravity: 0 });
-  assert.deepEqual(providerCounts([]), { claude: 0, codex: 0, opencode: 0, antigravity: 0 });
+  assert.deepEqual(providerCounts([legacy]), { claude: 1, codex: 0, opencode: 0, antigravity: 0, ...rest });
+  assert.deepEqual(providerCounts([]), { claude: 0, codex: 0, opencode: 0, antigravity: 0, ...rest });
 });
 
 // ---------- grouping ----------

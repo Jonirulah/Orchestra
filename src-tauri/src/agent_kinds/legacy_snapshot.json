@@ -1,0 +1,463 @@
+{
+  "accountDirs": {
+    "": {
+      "relative\\.codex-x": "err Unknown provider",
+      "~\\..\\.codex-x": "err Unknown provider",
+      "~\\.antigravity-work": "err Unknown provider",
+      "~\\.antigravity-x/y": "err Unknown provider",
+      "~\\.claude-work": "err Unknown provider",
+      "~\\.codex": "err Unknown provider",
+      "~\\.codex-": "err Unknown provider",
+      "~\\.codex-a b": "err Unknown provider",
+      "~\\.codex-work": "err Unknown provider",
+      "~\\.codex-ñ": "err Unknown provider",
+      "~\\.copilot-work": "err Unknown provider",
+      "~\\.opencode-a.b_c-d": "err Unknown provider",
+      "~\\.opencode-work": "err Unknown provider",
+      "~\\.qwen-work": "err Unknown provider",
+      "~\\sub\\.codex-x": "err Unknown provider"
+    },
+    "antigravity": {
+      "relative\\.codex-x": "err The folder must be an absolute path",
+      "~\\..\\.codex-x": "err The folder path must not contain . or ..",
+      "~\\.antigravity-work": "ok ~\\.antigravity-work",
+      "~\\.antigravity-x/y": "err The folder must be directly inside your user folder",
+      "~\\.claude-work": "err The folder name must look like .antigravity-name",
+      "~\\.codex": "err The folder name must look like .antigravity-name",
+      "~\\.codex-": "err The folder name must look like .antigravity-name",
+      "~\\.codex-a b": "err The folder name must look like .antigravity-name",
+      "~\\.codex-work": "err The folder name must look like .antigravity-name",
+      "~\\.codex-ñ": "err The folder name must look like .antigravity-name",
+      "~\\.copilot-work": "err The folder name must look like .antigravity-name",
+      "~\\.opencode-a.b_c-d": "err The folder name must look like .antigravity-name",
+      "~\\.opencode-work": "err The folder name must look like .antigravity-name",
+      "~\\.qwen-work": "err The folder name must look like .antigravity-name",
+      "~\\sub\\.codex-x": "err The folder must be directly inside your user folder"
+    },
+    "claude": {
+      "relative\\.codex-x": "err Unknown provider",
+      "~\\..\\.codex-x": "err Unknown provider",
+      "~\\.antigravity-work": "err Unknown provider",
+      "~\\.antigravity-x/y": "err Unknown provider",
+      "~\\.claude-work": "err Unknown provider",
+      "~\\.codex": "err Unknown provider",
+      "~\\.codex-": "err Unknown provider",
+      "~\\.codex-a b": "err Unknown provider",
+      "~\\.codex-work": "err Unknown provider",
+      "~\\.codex-ñ": "err Unknown provider",
+      "~\\.copilot-work": "err Unknown provider",
+      "~\\.opencode-a.b_c-d": "err Unknown provider",
+      "~\\.opencode-work": "err Unknown provider",
+      "~\\.qwen-work": "err Unknown provider",
+      "~\\sub\\.codex-x": "err Unknown provider"
+    },
+    "codex": {
+      "relative\\.codex-x": "err The folder must be an absolute path",
+      "~\\..\\.codex-x": "err The folder path must not contain . or ..",
+      "~\\.antigravity-work": "err The folder name must look like .codex-name",
+      "~\\.antigravity-x/y": "err The folder must be directly inside your user folder",
+      "~\\.claude-work": "err The folder name must look like .codex-name",
+      "~\\.codex": "err The folder name must look like .codex-name",
+      "~\\.codex-": "err The folder name must look like .codex-name",
+      "~\\.codex-a b": "err The folder name must look like .codex-name",
+      "~\\.codex-work": "ok ~\\.codex-work",
+      "~\\.codex-ñ": "err The folder name must look like .codex-name",
+      "~\\.copilot-work": "err The folder name must look like .codex-name",
+      "~\\.opencode-a.b_c-d": "err The folder name must look like .codex-name",
+      "~\\.opencode-work": "err The folder name must look like .codex-name",
+      "~\\.qwen-work": "err The folder name must look like .codex-name",
+      "~\\sub\\.codex-x": "err The folder must be directly inside your user folder"
+    },
+    "gemini": {
+      "relative\\.codex-x": "err Unknown provider",
+      "~\\..\\.codex-x": "err Unknown provider",
+      "~\\.antigravity-work": "err Unknown provider",
+      "~\\.antigravity-x/y": "err Unknown provider",
+      "~\\.claude-work": "err Unknown provider",
+      "~\\.codex": "err Unknown provider",
+      "~\\.codex-": "err Unknown provider",
+      "~\\.codex-a b": "err Unknown provider",
+      "~\\.codex-work": "err Unknown provider",
+      "~\\.codex-ñ": "err Unknown provider",
+      "~\\.copilot-work": "err Unknown provider",
+      "~\\.opencode-a.b_c-d": "err Unknown provider",
+      "~\\.opencode-work": "err Unknown provider",
+      "~\\.qwen-work": "err Unknown provider",
+      "~\\sub\\.codex-x": "err Unknown provider"
+    },
+    "opencode": {
+      "relative\\.codex-x": "err The folder must be an absolute path",
+      "~\\..\\.codex-x": "err The folder path must not contain . or ..",
+      "~\\.antigravity-work": "err The folder name must look like .opencode-name",
+      "~\\.antigravity-x/y": "err The folder must be directly inside your user folder",
+      "~\\.claude-work": "err The folder name must look like .opencode-name",
+      "~\\.codex": "err The folder name must look like .opencode-name",
+      "~\\.codex-": "err The folder name must look like .opencode-name",
+      "~\\.codex-a b": "err The folder name must look like .opencode-name",
+      "~\\.codex-work": "err The folder name must look like .opencode-name",
+      "~\\.codex-ñ": "err The folder name must look like .opencode-name",
+      "~\\.copilot-work": "err The folder name must look like .opencode-name",
+      "~\\.opencode-a.b_c-d": "ok ~\\.opencode-a.b_c-d",
+      "~\\.opencode-work": "ok ~\\.opencode-work",
+      "~\\.qwen-work": "err The folder name must look like .opencode-name",
+      "~\\sub\\.codex-x": "err The folder must be directly inside your user folder"
+    }
+  },
+  "detect": {
+    "agyAccountDirs": [
+      "~\\.antigravity-a"
+    ],
+    "all": {
+      "antigravityDir": "~\\.gemini",
+      "antigravityDirs": [
+        "~\\.antigravity-a"
+      ],
+      "antigravityExe": "~\\bin\\agy.exe",
+      "antigravityInstalled": true,
+      "codexDir": "~\\.codex",
+      "codexInstalled": true,
+      "opencodeDir": "~\\.local/share/opencode",
+      "opencodeInstalled": true
+    },
+    "noHome": {
+      "antigravityDir": null,
+      "antigravityDirs": [],
+      "antigravityExe": "~\\bin\\agy.exe",
+      "antigravityInstalled": true,
+      "codexDir": null,
+      "codexInstalled": true,
+      "opencodeDir": null,
+      "opencodeInstalled": true
+    },
+    "nothing": {
+      "antigravityDir": null,
+      "antigravityDirs": [],
+      "antigravityExe": null,
+      "antigravityInstalled": false,
+      "codexDir": null,
+      "codexInstalled": false,
+      "opencodeDir": null,
+      "opencodeInstalled": false
+    },
+    "onlyLocalAppData": {
+      "antigravityDir": "~\\.gemini",
+      "antigravityDirs": [
+        "~\\.antigravity-a"
+      ],
+      "antigravityExe": "~\\lad\\agy\\bin\\agy.exe",
+      "antigravityInstalled": true,
+      "codexDir": "~\\.codex",
+      "codexInstalled": false,
+      "opencodeDir": "~\\.local/share/opencode",
+      "opencodeInstalled": false
+    }
+  },
+  "history": {
+    "accounts": [
+      "claude ~\\.claude default",
+      "claude ~\\.claude-used own",
+      "claude ~\\.claude-work own",
+      "codex ~\\.codex default",
+      "codex ~\\.codex-new own",
+      "codex ~\\.codex-used own",
+      "codex ~\\.codex-work own",
+      "antigravity ~\\.gemini default",
+      "antigravity ~\\.antigravity-a own"
+    ],
+    "accountsCodexHomeIsDefault": [
+      "claude ~\\.claude default",
+      "claude ~\\.claude-used own",
+      "claude ~\\.claude-work own",
+      "codex ~\\.codex default",
+      "codex ~\\.codex-new own",
+      "codex ~\\.codex-used own",
+      "codex ~\\.codex-work own",
+      "antigravity ~\\.gemini default",
+      "antigravity ~\\.antigravity-a own"
+    ],
+    "accountsWithCodexHome": [
+      "claude ~\\.claude default",
+      "claude ~\\.claude-used own",
+      "claude ~\\.claude-work own",
+      "codex ~\\.codex default",
+      "codex ~\\.codex-new own",
+      "codex ~\\.codex-used own",
+      "codex ~\\.codex-work own",
+      "codex ~\\elsewhere-codex own",
+      "antigravity ~\\.gemini default",
+      "antigravity ~\\.antigravity-a own"
+    ],
+    "validSessionKey": {
+      ":x": false,
+      "CLAUDE:x": false,
+      "agy:0a1b2c3d": false,
+      "antigravity:0a1b2c3d": true,
+      "claude:..": false,
+      "claude:0a1b2c3d": true,
+      "claude:a/agent-x": true,
+      "codex:0a1b2c3d": true,
+      "copilot:0a1b2c3d": false,
+      "gemini:0a1b2c3d": false,
+      "opencode:0a1b2c3d": false,
+      "qwen:0a1b2c3d": false,
+      "x": false
+    }
+  },
+  "prepare": {
+    "antigravity": {
+      "again": {
+        "created": false,
+        "wroteConfig": false
+      },
+      "files": [],
+      "first": {
+        "created": true,
+        "wroteConfig": false
+      },
+      "used": {
+        "created": false,
+        "wroteConfig": false
+      },
+      "usedFiles": [
+        "keep.txt = \"x\""
+      ]
+    },
+    "claude": {
+      "again": {
+        "err": "Unknown provider"
+      },
+      "files": [],
+      "first": {
+        "err": "Unknown provider"
+      },
+      "used": {
+        "err": "Unknown provider"
+      },
+      "usedFiles": [
+        "keep.txt = \"x\""
+      ]
+    },
+    "codex": {
+      "again": {
+        "created": false,
+        "wroteConfig": false
+      },
+      "files": [
+        "config.toml = \"cli_auth_credentials_store = \\\"file\\\"\\n\""
+      ],
+      "first": {
+        "created": true,
+        "wroteConfig": true
+      },
+      "used": {
+        "created": false,
+        "wroteConfig": false
+      },
+      "usedFiles": [
+        "keep.txt = \"x\""
+      ]
+    },
+    "opencode": {
+      "again": {
+        "created": false,
+        "wroteConfig": false
+      },
+      "files": [
+        "data/",
+        "state/"
+      ],
+      "first": {
+        "created": true,
+        "wroteConfig": false
+      },
+      "used": {
+        "created": false,
+        "wroteConfig": false
+      },
+      "usedFiles": [
+        "data/",
+        "keep.txt = \"x\"",
+        "state/"
+      ]
+    }
+  },
+  "processes": {
+    "machine": {
+      "": "other",
+      "AGY.EXE": "agy",
+      "agy": "agy",
+      "agy.exe": "agy",
+      "agyle.exe": "other",
+      "antigravity-helper.exe": "agy",
+      "antigravity.exe": "agy",
+      "claude": "claude",
+      "claude-code.exe": "other",
+      "claude.exe": "claude",
+      "codex": "codex",
+      "codex-x86_64-pc-windows-msvc.exe": "codex",
+      "codex.exe": "codex",
+      "codexa.exe": "codex",
+      "gemini.exe": "other",
+      "node.exe": "node",
+      "opencode": "other",
+      "opencode-cli.exe": "other",
+      "opencode.exe": "other",
+      "powershell.exe": "other"
+    },
+    "pane": {
+      "": null,
+      "AGY.EXE": {
+        "agent": "antigravity",
+        "pid": 9,
+        "status": "running"
+      },
+      "agy": {
+        "agent": "antigravity",
+        "pid": 9,
+        "status": "running"
+      },
+      "agy.exe": {
+        "agent": "antigravity",
+        "pid": 9,
+        "status": "running"
+      },
+      "agyle.exe": null,
+      "antigravity-helper.exe": null,
+      "antigravity.exe": null,
+      "claude": null,
+      "claude-code.exe": null,
+      "claude.exe": null,
+      "codex": {
+        "agent": "codex",
+        "pid": 9,
+        "status": "running"
+      },
+      "codex-x86_64-pc-windows-msvc.exe": {
+        "agent": "codex",
+        "pid": 9,
+        "status": "running"
+      },
+      "codex.exe": {
+        "agent": "codex",
+        "pid": 9,
+        "status": "running"
+      },
+      "codexa.exe": {
+        "agent": "codex",
+        "pid": 9,
+        "status": "running"
+      },
+      "gemini.exe": null,
+      "node.exe": null,
+      "opencode": {
+        "agent": "opencode",
+        "pid": 9,
+        "status": "running"
+      },
+      "opencode-cli.exe": {
+        "agent": "opencode",
+        "pid": 9,
+        "status": "running"
+      },
+      "opencode.exe": {
+        "agent": "opencode",
+        "pid": 9,
+        "status": "running"
+      },
+      "powershell.exe": null
+    },
+    "paneOrder": {
+      "agy": "antigravity",
+      "agy+opencode": "opencode",
+      "agy+opencode+codex": "codex"
+    }
+  },
+  "status": {
+    "agyEnv": {
+      "default": [],
+      "own": [
+        "USERPROFILE=~\\.antigravity-work",
+        "HOME=~",
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1"
+      ]
+    },
+    "agyUsageArgs": [
+      "usage",
+      "--json"
+    ],
+    "antigravity": {
+      "default": {
+        "err": "Unknown provider"
+      },
+      "own": {
+        "err": "Unknown provider"
+      },
+      "ownBadDir": {
+        "err": "Unknown provider"
+      }
+    },
+    "claude": {
+      "default": {
+        "err": "Unknown provider"
+      },
+      "own": {
+        "err": "Unknown provider"
+      },
+      "ownBadDir": {
+        "err": "Unknown provider"
+      }
+    },
+    "codex": {
+      "default": {
+        "args": [
+          "login",
+          "status"
+        ],
+        "env": [],
+        "prog": "codex"
+      },
+      "own": {
+        "args": [
+          "login",
+          "status"
+        ],
+        "env": [
+          "CODEX_HOME=~\\.codex-work"
+        ],
+        "prog": "codex"
+      },
+      "ownBadDir": {
+        "err": "The folder must be directly inside your user folder"
+      }
+    },
+    "opencode": {
+      "default": {
+        "args": [
+          "auth",
+          "list",
+          "--format",
+          "json"
+        ],
+        "env": [],
+        "prog": "opencode"
+      },
+      "own": {
+        "args": [
+          "auth",
+          "list",
+          "--format",
+          "json",
+          "--standalone"
+        ],
+        "env": [
+          "XDG_DATA_HOME=~\\.opencode-work\\data",
+          "XDG_STATE_HOME=~\\.opencode-work\\state"
+        ],
+        "prog": "opencode"
+      },
+      "ownBadDir": {
+        "err": "The folder must be directly inside your user folder"
+      }
+    }
+  }
+}
