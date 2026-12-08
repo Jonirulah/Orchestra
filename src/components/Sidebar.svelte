@@ -10,6 +10,7 @@
   import UsageBars from './UsageBars.svelte';
   import AgyBars from './AgyBars.svelte';
   import { POLICIES } from '../lib/policy.ts';
+  import { tagPolicyLabel } from '../lib/acctags.ts';
   import { PROVIDERS, accountTitle, providerOf } from '../lib/model.ts';
   import { kindOf } from '../lib/agentkinds.ts';
   import { buildAccountView, effectiveFilter, providerChipLabel, providerCounts } from '../lib/accountview.ts';
@@ -359,6 +360,15 @@
             <span class="ico" style="color:var(--accent)"><Icon name="swap" /></span>
             <span class="txt"><span class="name">{t('sidebar.accounts.auto')}</span><span class="sub">{POLICIES.find((p) => p.id === app.settings.accountPolicy)?.label}</span></span>
           </button>
+          <!-- Account tags (acctags.ts): open with the tag's own queue and policy instead of the global one -->
+          {#each app.accountTags as tg (tg.id)}
+            <button class="item auto" onclick={() => app.openAuto(undefined, tg.id)} title={t('sidebar.accounts.tagTitle', { tag: tg.name })}>
+              <span class="ico" style="color:var(--accent)"><Icon name="swap" /></span>
+              <span class="txt"><span class="name">{tg.name}</span><span class="sub">{tg.accounts.length === 1
+                ? t('sidebar.accounts.tagSubOne', { policy: tagPolicyLabel(tg.policy) })
+                : t('sidebar.accounts.tagSubMany', { policy: tagPolicyLabel(tg.policy), n: tg.accounts.length })}</span></span>
+            </button>
+          {/each}
           {:else}<!-- the usual loose launcher; with a «Default Codex» account it is redundant (buildAccountView already omits it) -->
           <button class="item" draggable="true" ondragstart={(e) => dragStart(e, { kind: 'codex' })} onclick={() => app.open({ kind: 'codex' })}
             onmouseenter={() => mcpHover('codex-launcher')} onmouseleave={() => mcpHover(null)} onfocus={() => mcpHover('codex-launcher')} onblur={() => mcpHover(null)}>
