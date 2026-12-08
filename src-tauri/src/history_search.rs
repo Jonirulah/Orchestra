@@ -983,8 +983,17 @@ fn user_home() -> Option<PathBuf> {
     home_str().map(PathBuf::from)
 }
 
+/// `ORCHESTRA_HISTORY_INDEX` set to `off`, `0`, `false` or `no`: nothing is indexed (test runs of the app on a scratch
+/// data folder would otherwise copy the user's real transcripts into it).
+fn index_switched_off(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"))
+}
+
 /// Opens `<data dir>/history/index.sqlite` and starts the background indexer.
 pub fn start(data_dir: PathBuf) {
+    if index_switched_off(std::env::var("ORCHESTRA_HISTORY_INDEX").ok().as_deref()) {
+        return;
+    }
     std::thread::Builder::new()
         .name("history-index".into())
         .spawn(move || {

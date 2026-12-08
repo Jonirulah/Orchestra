@@ -717,7 +717,7 @@ Codex and Antigravity, every account Orchestra detects. Click a result to read t
   (system reminders, CLAUDE.md, environment blocks) and thinking are left out.
 - **Where**: a local SQLite index in `history/index.sqlite` in Orchestra's data folder, about 30 MB per GB of transcripts and at
   most 1 GB (the oldest sessions are dropped first; `ORCHESTRA_HISTORY_CAP_MB` changes the cap and `ORCHESTRA_HISTORY_MAX_DAYS`
-  indexes only recent sessions). Indexing pauses while that drive has less than 5 GB free. It is built in the background a few
+  indexes only recent sessions; `ORCHESTRA_HISTORY_INDEX=off` turns the index off). Indexing pauses while that drive has less than 5 GB free. It is built in the background a few
   seconds after start and then updated every few minutes, reading only files that changed. Keys, tokens and e-mail addresses are
   removed **before** indexing, and results show `~` for your home folder and the account name for account folders; nothing is
   sent anywhere.

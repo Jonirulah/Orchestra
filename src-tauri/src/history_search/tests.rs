@@ -44,6 +44,17 @@ fn tmp(name: &str) -> TmpDir {
 // ---------- output redaction ----------
 
 #[test]
+fn the_index_can_be_switched_off_by_the_environment() {
+    for v in ["off", "OFF", " 0 ", "false", "No"] {
+        assert!(index_switched_off(Some(v)), "{v:?} must switch the index off");
+    }
+    for v in ["", "on", "1", "true", "yes", "offline"] {
+        assert!(!index_switched_off(Some(v)), "{v:?} must leave the index on");
+    }
+    assert!(!index_switched_off(None));
+}
+
+#[test]
 fn redact_hides_home_and_account_folders_in_every_spelling() {
     let d = tmp("redact");
     let idx = Index::open_with(&d.join("i.sqlite"), CAP_BYTES, Some(NOW)).unwrap();
