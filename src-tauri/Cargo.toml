@@ -30,6 +30,8 @@ tauri-plugin-process = "2"
 tauri-plugin-notification = "2"
 # Native "Upload…" dialog of the SFTP explorer (called from Rust: no permissions in the page).
 tauri-plugin-dialog = "2"
+# Local index of agent transcripts (history_search.rs): SQLite with FTS5, compiled in (no system SQLite needed).
+rusqlite = { version = "0.37", features = ["bundled"] }
 
 [profile.dev]
 debug = 0

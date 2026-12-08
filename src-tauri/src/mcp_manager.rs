@@ -158,7 +158,7 @@ fn h64(parts: &[&str]) -> u64 {
     h.finish()
 }
 
-fn secret_word(s: &str) -> bool {
+pub(crate) fn secret_word(s: &str) -> bool {
     let l = s.to_ascii_lowercase();
     ["key", "token", "secret", "password", "passwd", "pwd", "auth", "bearer", "credential", "cookie", "session"]
         .iter()
@@ -166,7 +166,7 @@ fn secret_word(s: &str) -> bool {
 }
 
 /// Does it look like a key by itself? (known prefixes or a long block without path separators).
-fn looks_like_token(s: &str) -> bool {
+pub(crate) fn looks_like_token(s: &str) -> bool {
     let t = s.trim();
     let prefixes = ["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "xox", "glpat-", "AKIA", "AIza", "eyJ"];
     if prefixes.iter().any(|p| t.starts_with(p)) && t.len() >= 12 {

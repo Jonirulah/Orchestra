@@ -13,6 +13,7 @@ mod fonts;
 mod git;
 mod glass;
 mod history;
+mod history_search;
 mod hostkey;
 mod idle;
 mod mcp;
@@ -206,11 +207,15 @@ fn main() {
             updater::update_env,
             updater::update_check,
             updater::update_install,
+            history_search::history_status,
+            history_search::history_search,
+            history_search::history_read,
         ])
         .setup(|app| {
             // Our own ConPTY on Windows 10 (mouse in terminal apps): before opening any PTY.
             if let Ok(dir) = store::base_dir(app.handle()) {
                 conpty_bundle::init(&dir);
+                history_search::start(dir);
             }
             app.manage(mcp::McpManager::new(app.handle()));
             let rm = remote_metrics::Manager::new(std::sync::Arc::new(remote_metrics::SshLauncher), Default::default());
