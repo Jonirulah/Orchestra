@@ -6,6 +6,8 @@
   import { t } from '../lib/i18n.ts';
   import { agentStatusText, consultText } from '../lib/agentstatus.ts';
   import { tokSummary } from '../lib/tokfmt.ts';
+  import { paneRes, usePaneRes } from '../lib/paneres.svelte.ts';
+  import { paneResText } from '../lib/paneres.ts';
   import { fmtMs } from '../lib/latency.ts';
   import { countdownFrac, fmtClock, fmtDowntime, gaveUpText } from '../lib/sshdrop.ts';
   import Icon from './Icon.svelte';
@@ -31,6 +33,9 @@
   const ag = $derived(app.agentOf(pane.id));
   /** Text of the agent status (if the status has no key, it is shown as is). */
   /** Session context and tokens, next to the agent status in the header («289k · ↑4.7M ↓1.5M»). */
+  /** CPU / RAM / VRAM of the pane's processes, only when significant (a Godot render, a build…). */
+  const resText = $derived(paneResText(paneRes.by[pane.id]));
+  onMount(() => usePaneRes(() => app.workspaces.flatMap((w) => w.panes.map((p) => p.id))));
   const toks = $derived(ag ? tokSummary(ag.ctxTokens ?? 0, (ag.tokens?.input ?? 0) + (ag.tokens?.cacheCreate ?? 0), ag.tokens?.output ?? 0) : '');
   const bell = $derived(live?.bell && Date.now() - live.bell < 2500);
   /** SSH that has not written anything yet: it is resolving, connecting or negotiating. Once a prompt or a password arrives there is output. */
@@ -147,6 +152,7 @@
     {:else if badge.mode !== 'none'}<span class="lat {badge.mode === 'live' ? badge.level : 'none'}" title={latTitle}><i class="ld"></i>{latLabel}</span>{/if}
 
     {#if ag}{@const nRun = ag.subagents.filter((x) => x.state === 'running').length}<span class="agb" class:busy={ag.status === 'busy'} class:waiting={ag.status === 'waiting'}>{nRun ? t('pane.badgeWithSub', { status: agentStatusText(ag), n: nRun }) : agentStatusText(ag)}</span>{#if toks}<span class="agtok" title={t('pane.tokensTitle')}>{toks}</span>{/if}{/if}
+    {#if resText}<span class="agtok pres" title={t('pane.resTitle')}>{resText}</span>{/if}
 
     {#if pane.kind === 'agent' && app.claudeAccounts.length > 0 && pane.ref !== 'codex' && (!acc || providerOf(acc) === 'claude')}
       <span class="acct-wrap">
@@ -258,6 +264,8 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
   .grow { flex: 1; }
   .agb { font-size: 10.5px; padding: 0 7px; border-radius: 9px; background: var(--raise); color: var(--ok); white-space: nowrap; }
   .agtok { font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  /* The resource line gives way first (and ellipsizes) when the header is narrow. */
+  .pres { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1000 auto; }
   /* Latency badge: same visual weight as .agtok, with a dot in the level color. */
   .lat { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; cursor: default; }
   .lat .ld { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }

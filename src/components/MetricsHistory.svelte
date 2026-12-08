@@ -81,6 +81,9 @@
   const ramPct = $derived(view.map((p) => pct(p.ramUsed, p.ramTotal)));
   const swapPct = $derived(view.map((p) => pct(p.swapUsed, p.swapTotal)));
   const hasSwap = $derived(swapPct.some((v) => v !== null));
+  const gpuPct = $derived(view.map((p) => (typeof p.gpu === 'number' ? p.gpu : null)));
+  const vramPct = $derived(view.map((p) => pct(p.vramUsed ?? null, p.vramTotal ?? null)));
+  const hasGpu = $derived(gpuPct.some((v) => v !== null) || vramPct.some((v) => v !== null));
   const netMax = $derived(niceBytes(Math.max(0, ...view.map((p) => Math.max(p.netIn, p.netOut)))));
   const diskMax = $derived(niceBytes(Math.max(0, ...view.map((p) => Math.max(p.diskRead ?? 0, p.diskWrite ?? 0)))));
 
@@ -95,6 +98,14 @@
         ...(hasSwap ? [{ id: 'swap', vals: swapPct, color: 'var(--muted)', dash: true, label: t('statusbar.hist.swap') }] : []),
       ],
     },
+    ...(hasGpu ? [{
+      id: 'gpu', title: t('statusbar.hist.gpu'), yMax: 100, fmt: fmtPct,
+      series: [
+        { id: 'gpu', vals: gpuPct, color: 'var(--accent)' },
+        // Memory lines are blue across the panel (RAM too); dashed so it is not read as the load line.
+        { id: 'vram', vals: vramPct, color: 'var(--info)', dash: true, label: t('statusbar.hist.vram') },
+      ],
+    }] : []),
     {
       id: 'net', title: t('statusbar.hist.net'), yMax: netMax, fmt: fmtRate, scale: fmtRate(netMax),
       series: [
@@ -128,6 +139,10 @@
   const ramGB = $derived.by(() => {
     const p = hp ?? view[view.length - 1];
     return p ? `${fmtBytes(p.ramUsed)} / ${fmtBytes(p.ramTotal)}` : '';
+  });
+  const vramGB = $derived.by(() => {
+    const p = hp ?? view[view.length - 1];
+    return p && typeof p.vramUsed === 'number' ? `${fmtBytes(p.vramUsed)}${p.vramTotal ? ` / ${fmtBytes(p.vramTotal)}` : ''}` : '';
   });
   const span = $derived(spanMinutes(dom));
   const title = $derived(src.kind === 'remote' ? t('statusbar.hist.server', { host: src.host }) : t('statusbar.hist.local'));
@@ -163,6 +178,7 @@
             </span>
           {/each}
           {#if c.id === 'ram' && ramGB}<span class="gb">{ramGB}</span>{/if}
+          {#if c.id === 'gpu' && vramGB}<span class="gb">{vramGB}</span>{/if}
         </div>
         <svg class="ch" width={CW} height={CH} viewBox="0 0 {CW} {CH}" role="img" aria-label={c.title}
           onpointermove={onMove} onpointerleave={() => (hoverT = null)}>

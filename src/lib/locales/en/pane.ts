@@ -18,6 +18,7 @@ export default {
   'pane.restart': 'Restart',
   'pane.closePane': 'Close pane',
   'pane.dropHere': 'Drop here',
+  'pane.resTitle': 'What the processes of this pane use now: share of the whole CPU · RAM · dedicated GPU memory (shown only when it is significant)',
   'pane.tokensTitle': 'Context in use · new input ↑ · output ↓ (whole session)',
   'pane.connecting': 'Connecting to {host}…',
   'pane.connectingSlow': 'Still trying… check the address, your VPN or the firewall. Ctrl+C cancels.',

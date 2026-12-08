@@ -979,14 +979,25 @@ export async function metricsSample(): Promise<import('./statusbar.ts').Metrics>
     diskRead: Math.max(0, 8e6 * (1 + Math.sin(t / 3))), diskWrite: Math.max(0, 2e6 * (1 + Math.sin(t / 5))),
     netIn: Math.max(0, 1.2e6 * (1 + Math.sin(t / 2))), netOut: Math.max(0, 2.5e5 * (1 + Math.sin(t / 4))),
     uptime: 3 * 86400 + 5 * 3600 + Math.floor(t % 3600), hostname: 'demo-host',
+    gpu: {
+      name: 'NVIDIA GeForce RTX 3060', util: Math.max(0, 35 + 30 * Math.sin(t / 5)), vramUsed: (7.4 + 0.6 * Math.sin(t / 20)) * GB, vramTotal: 12 * GB,
+      top: [{ name: 'godot.exe', vram: 3.1 * GB }, { name: 'python.exe', vram: 2.2 * GB }, { name: 'dwm.exe', vram: 0.8 * GB }, { name: 'msedgewebview2.exe', vram: 0.4 * GB }],
+    },
   };
+}
+/** CPU / RAM / VRAM of each pane's process tree (machine.rs). Demo mode: the first pane busy with a GPU job. */
+export async function machinePanes(ids: string[] = []): Promise<unknown> {
+  if (inTauri) return invoke('machine_panes');
+  const GB = 1024 ** 3;
+  const t = Date.now() / 1000;
+  return ids.slice(0, 1).map((paneId) => ({ paneId, cpu: 22 + 8 * Math.sin(t / 6), ram: 3.4 * GB, vram: 3.1 * GB, procs: 6 }));
 }
 /** Releases the sampler on the Rust side (when the bar is turned off); also stops and clears the history. */
 export function metricsReset(): void { if (inTauri) void invoke('metrics_reset'); }
 /** Last hour of local metrics (one point every ~5 s). In demo mode: 42 made-up minutes, with a gap. */
 export async function metricsHistory(): Promise<HistPoint[]> {
   if (inTauri) return invoke('metrics_history');
-  return demoHistory(Date.now() / 1000, 42, { seed: 1, ramGB: 32 });
+  return demoHistory(Date.now() / 1000, 42, { seed: 1, ramGB: 32, vramGB: 12 });
 }
 
 // ---------- server metrics over SSH (see remote_metrics.rs and remotemetrics.ts) ----------
