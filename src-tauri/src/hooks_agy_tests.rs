@@ -166,11 +166,18 @@ fn odd_input_says_nothing() {
         ("Stop", json!({ "hookEventName": "Stop" }).to_string()),
         ("Stop", json!({ "hookEventName": "Stop", "conversationId": "../../x" }).to_string()),
         ("PreToolUse", stop().to_string()),
+        // The event on the command line and the one in the payload must agree.
+        ("PreInvocation", stop().to_string()),
         ("SessionStart", common("SessionStart", CONV).to_string()),
         ("PreToolUse", common("PreToolUse", CONV).to_string()),
+        // A conversation id is a file name here: nothing that could leave the state folder.
+        ("PreInvocation", { let mut v = pre_inv(0); v["conversationId"] = json!("../../x"); v["rootConversationId"] = json!("../../x"); v.to_string() }),
+        ("PreInvocation", { let mut v = pre_inv(0); v["conversationId"] = json!("C:\\x"); v.to_string() }),
     ] {
         assert_eq!(handle(event, &payload, &r.data, &r.env, &cores), None, "{event}: {payload}");
     }
+    assert!(!state_dir(&r.data).exists() && !r.data.join("x.jsonl").exists(), "nothing was written");
+    assert!(r.log().is_empty());
 }
 
 // ───────────────────────────── Stop: held once, then released ─────────────────────────────
