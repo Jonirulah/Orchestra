@@ -67,6 +67,18 @@ Tauri 2 (Rust), Svelte 5 y xterm.js: un ejecutable de unos 15 MB, sin Electron.
 - **Modo en segundo plano opcional.** Con **Ajustes → Addons → Second Opinion → Consultas en segundo plano**, los agentes que
   admiten tareas MCP siguen trabajando mientras dura la consulta y reciben la respuesta después; cancelar una consulta para el
   proceso del modelo.
+- **Cada asesor comprueba el código por sí mismo.** Todos pueden leer y buscar en la carpeta del proyecto, solo lectura: los
+  modelos de Antigravity con `read_file` y el buscador de Orchestra, Claude con Read/Grep/Glob, Codex en su sandbox de solo
+  lectura y, ahora, los modelos de estilo OpenAI (OpenRouter, OpenAI, un servidor local) con un bucle de herramientas
+  `read_file`, `list_dir`, `grep` y `glob` encerrado en esa carpeta (sin escribir ni ejecutar; secretos y salidas por `..` o
+  uniones, rechazados). El bucle para a las 20 rondas, 400 KB de salida de herramientas o 0,50 $ por consulta (todo
+  configurable); un modelo sin herramientas responde con lo enviado y la cabecera lo dice. La cabecera y el registro cuentan
+  rondas, archivos leídos, búsquedas, tokens en caché y coste.
+- **Sabe qué asesores funcionan.** Una comprobación mira, por proveedor y cuenta, si la CLI está instalada (y es reciente), si
+  hay sesión iniciada, cuánta cuota o saldo queda, qué modelos ofrece de verdad la cuenta y qué puede hacer el asesor en la
+  carpeta. **Ajustes → Addons → Second Opinion** muestra una fila por proveedor con un punto de estado, el detalle y el arreglo;
+  la herramienta `providers` da lo mismo a los agentes. Un modelo roto se rechaza de entrada con el motivo (o, si lo permites,
+  se sustituye por uno de otro proveedor) en vez de fallar a mitad de consulta.
 
 Pruebas reales, 2026-12-08 (tokens por turno: entrada nueva y, aparte, la parte leída de la caché del proveedor):
 
@@ -78,6 +90,7 @@ Pruebas reales, 2026-12-08 (tokens por turno: entrada nueva y, aparte, la parte 
 | Neon, sesión de 83k caracteres, luego dos `continue` | 13,1 s · 26,8k (+8,4k en caché) | 11,1 s y 5,6 s · 27,7k y 29,7k (+8,8k / +8,0k en caché) |
 | GPT 6 Luna (OpenRouter), sesión de 96k tokens | 2,4 s · 96k tokens · 0,012 $ | seguimiento: 95 nuevos (+96,5k en caché) · 0,0011 $ |
 | Neon, revisión `blind` de un cambio sin commit | | 29,5 s: leyó el archivo, encontró un fallo con valores falsy, no vio transcripción |
+| GPT 6 Luna, bucle de herramientas en un proyecto pequeño | 2,1 s · 1,9k→89 tokens · 0,0003 $ · 1 ronda, leyó 2 archivos, `archivo:línea` correcto | |
 
 En un panel sobre servidor autoritativo frente a lockstep para 200 zombis en un juego cooperativo de Godot, `cross` hizo que
 cada modelo atacara la respuesta del otro: Argon vio que el único `PackedByteArray` por tick de Neon (1,6-2,4 KB) supera el MTU

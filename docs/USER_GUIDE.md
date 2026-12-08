@@ -226,7 +226,7 @@ and opencode. Each cell says whether the server is there, on or off, and, once t
 
 ## Addons: Second Opinion
 
-**Settings → Addons → Second Opinion** gives your agents the MCP tools `ask` (one model), `ask_panel` (several in parallel) and `threads`,
+**Settings → Addons → Second Opinion** gives your agents the MCP tools `ask` (one model), `ask_panel` (several in parallel), `threads` and `providers`,
 to get the opinion of a model from another family on what they are doing. It is a small Node.js server (`node <script>`, so
 Node.js must be on PATH) that Orchestra registers at user level in the agent accounts you tick; it keeps working when Orchestra is
 closed. It is **off** until you tick an account and confirm.
@@ -301,13 +301,55 @@ own ~8k prefix, and then each turn pays the conversation again. Start fresh when
 the earlier turns no longer matter, or when the advisor's account has run out of quota. Threads are kept 14 days
 (`addons/second-opinion/threads` in the data folder); a turn that was cancelled or failed for every model is not recorded.
 
+**Every advisor can verify in the code.** When the agent passes `folder` (or the session has a repository), the advisor reads
+and searches the project itself instead of trusting the summary it was sent. All of it is read-only:
+
+| Provider | Reads | Searches | Writing blocked by |
+|---|---|---|---|
+| Antigravity (Gemini, Claude/GPT through agy) | `read_file` | Orchestra's search server (`grep`, `glob`) | its settings deny writes, commands and URLs |
+| Claude Code | Read | Grep, Glob | only those tools are allowed; no MCP servers, safe mode |
+| Codex | read-only sandbox | `rg`, `git grep` in the sandbox | read-only sandbox without network |
+| OpenRouter, OpenAI, local server | `read_file`, `list_dir` | `grep`, `glob` | there is no write tool |
+
+OpenAI-style models get those four tools in a loop (several calls per round, in parallel), confined to the folder: `..`, junctions
+and links out of it, absolute paths elsewhere, `.env`/key/certificate files and very large or binary files are refused. The loop
+stops at `http_tool_rounds` rounds (20), `http_tool_bytes` of tool output (400 KB) or `http_cost_cap` dollars per consult
+($0.50, for models with a price), then the model must answer with what it has. A model that does not support tools (or has
+`"tools": false` in `models.json`) answers only from what was sent, and the header says so. The header and the log show the tool
+rounds, files read and searches, cached tokens and the cost. **Paid models cost per call**: a tool round re-sends the
+conversation (mostly from the provider's cache), so a consult that reads many files costs several times a plain one; keep the
+cap low if you share a key.
+
+### Checking your advisors
+
+The card's **Advisors: are they ready?** section checks every provider in use, without spending quota:
+
+- **Installed**: where the CLI (`agy`, `claude`, `codex`) is, its version and whether it is older than the oldest one checked;
+  a PATH entry that points to a folder that no longer exists is named.
+- **Signed in**: `agy usage` for each Google account, the sign-in files of Claude and Codex, and for an API key a free check
+  (OpenRouter `/key`, other APIs `/models`). An OpenRouter key put where another API is expected, or a key OpenRouter does
+  not know ("User not found"), is reported with the fix.
+- **Quota or credit**: what is left in each Antigravity quota family (Gemini, Claude/GPT) and of an OpenRouter key's limit.
+- **Models**: whether the account still offers each model id (`agy models`).
+- **Node.js**: without it no advisor can run, and the card says so.
+- **Tools**: a self-test of the read-only tools (read, search, and an escape attempt that must be refused).
+
+Each provider (and each account, when there are several) is a row with a green, amber or red dot; open it for the details and
+the fix. The check runs when the card opens and soon after Orchestra starts, and is kept 10 minutes; **Re-check** runs it again.
+In the model table, a broken model has a red dot and its reason, and the server refuses it with that same reason. With
+**Replace a broken advisor** ticked, a consult to a broken model goes to a usable one of another provider instead, and the
+answer says so; a model that works with a problem (one quota family at 0, an old version) answers with a one-line health
+warning in its header. **Live test** on a model makes one real call (it uses quota): the model must read a file in a temporary
+folder and fail to write another. Agents can ask the same with the `providers` tool (`refresh: true` checks again).
+
 **Consults in the background** (off by default): when ticked, `ask` and `ask_panel` accept MCP tasks, so an agent that supports
 them gets the call back at once and the answer when it is ready; agents that do not support tasks wait as always. It applies to
 agent sessions started after saving. Cancelling a consult, in either mode, stops the model's process.
 
 **Privacy**: when an agent uses it, the session transcript (system reminders, emails and keys stripped) and the question are
-sent to Google (Antigravity), OpenAI (Codex), OpenRouter or your local server, depending on the model. Models with tools may also
-read the project folder the agent passes, read-only. The addon's settings, quota cache and log live in `addons/second-opinion` in
+sent to Google (Antigravity), OpenAI (Codex), OpenRouter or your local server, depending on the model. Every model, HTTP ones
+included, may also read the project folder the agent passes (or the session's repository), read-only: what it reads is sent to
+that provider too. The addon's settings, quota cache and log live in `addons/second-opinion` in
 Orchestra's data folder (**Open data folder**).
 
 ## Consumption

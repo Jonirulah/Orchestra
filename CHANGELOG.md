@@ -8,6 +8,12 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 Second Opinion becomes a conversation: follow-ups, panel debates and threads ("Super Intelligence" in the README).
 
 ### Added
+- Second Opinion: OpenAI-style advisors (OpenRouter, OpenAI, local server) can read and search the project folder themselves,
+  read-only, through a tool loop (`read_file`, `list_dir`, `grep`, `glob`) with limits on rounds, output and cost per consult.
+- Second Opinion: a health check of every advisor (installed and version, signed in, quota or credit, models offered, what it can
+  do in the folder), shown per provider in **Settings → Addons → Second Opinion** with a Re-check button and a live test, and to
+  agents as the `providers` tool. Broken models are refused with the reason, or replaced by another provider when allowed.
+- Second Opinion: every consult without `follow_up` states the context it used in a fixed tag, `[context_used=… by=agent|default]`.
 
 - **Second Opinion follow-ups**: every consult returns a thread id; `follow_up: "<id>"` answers the advisor in the same
   conversation and sends only the new question, files, images or folder. Antigravity models resume their own conversation on the

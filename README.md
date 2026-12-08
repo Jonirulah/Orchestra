@@ -65,6 +65,17 @@ xterm.js: an executable of about 15 MB, no Electron.
   are kept 14 days.
 - **Optional background mode.** With **Settings → Addons → Second Opinion → Consults in the background**, agents that support MCP
   tasks keep working while a consult runs and get the answer later; cancelling a consult stops the model's process.
+- **Every advisor checks the code itself.** Each one can read and search the project folder, read-only: Antigravity models
+  with `read_file` plus Orchestra's search server, Claude with Read/Grep/Glob, Codex in its read-only sandbox, and now
+  OpenAI-style models (OpenRouter, OpenAI, a local server) through a tool loop with `read_file`, `list_dir`, `grep` and
+  `glob` confined to that folder (no writes, no commands, secrets and `..`/junction escapes refused). The loop stops at 20
+  rounds, 400 KB of tool output or $0.50 per consult (all configurable); a model without tool support answers from what was
+  sent, and the header says so. The header and the log count tool rounds, files read, searches, cached tokens and cost.
+- **It knows which advisors work.** A health check finds, per provider and account, whether the CLI is installed (and
+  recent enough), signed in, how much quota or credit is left, which models the account really offers, and what the advisor
+  can do in the folder. **Settings → Addons → Second Opinion** shows one row per provider with a status dot, details and the
+  fix; the `providers` tool gives agents the same. A broken model is refused up front with the reason (or, if you allow it,
+  replaced by one of another provider), instead of failing in the middle of a consult.
 
 Real runs, 2026-12-08 (tokens are per turn: new input, then the part read from the provider's cache):
 
@@ -76,6 +87,7 @@ Real runs, 2026-12-08 (tokens are per turn: new input, then the part read from t
 | Neon, session of 83k characters, then two `continue` | 13.1 s · 26.8k (+8.4k cached) | 11.1 s and 5.6 s · 27.7k and 29.7k (+8.8k / +8.0k cached) |
 | GPT 6 Luna (OpenRouter), session of 96k tokens | 2.4 s · 96k tokens · $0.012 | follow-up: 95 new (+96.5k cached) · $0.0011 |
 | Neon, `blind` review of an uncommitted change | | 29.5 s: read the file, found a falsy-value bug, saw no transcript |
+| GPT 6 Luna, tool loop on a small project | 2.1 s · 1.9k→89 tokens · $0.0003 · 1 tool round, read 2 files, right `file:line` | |
 
 In a panel on server-authoritative sync against lockstep for 200 zombies in a Godot co-op game, `cross` made each model attack
 the other's answer: Argon caught that Neon's single `PackedByteArray` per tick (1.6-2.4 KB) is over the ~1200-byte MTU and
