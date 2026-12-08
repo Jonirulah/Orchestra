@@ -10,7 +10,7 @@ import { providerOf } from './model.ts';
 import type { Account } from './model.ts';
 import { kindOf } from './agentkinds.ts';
 import { exhausted, fmtDuration, nextReset, pressure } from './policy.ts';
-import type { Candidate, Pick } from './policy.ts';
+import type { Candidate, Pick, Quota, Window } from './policy.ts';
 import { t } from './i18n.ts';
 
 /** `in-order` exists only for tags: the global list has no user-controlled order, a tag's queue does. */
@@ -63,7 +63,9 @@ export function cleanTagName(v: unknown): string {
   return v.replace(CTRL, '').replace(/\s+/g, ' ').trim().slice(0, TAG_LIMITS.name).trim();
 }
 
-const nameKey = (n: string): string => n.toLocaleLowerCase();
+/** Case-insensitive name comparison that doesn't depend on the machine's locale. */
+export const tagNameKey = (n: string): string => n.normalize('NFKC').toLowerCase();
+const nameKey = tagNameKey;
 
 function newTagId(taken: ReadonlySet<string>): string {
   let id: string;
@@ -189,6 +191,15 @@ export function markUsed(tags: readonly AccountTag[], id: string, accountId: str
 
 // ---------- choice ----------
 
+/** When an exhausted account is usable again: the LATEST reset among its windows at the limit (not the earliest of any window,
+ *  which may be a window that isn't the bottleneck). Not exhausted: `now`. No data: Infinity. */
+export function freesAt(q: Quota | undefined, now: number): number {
+  const ws = [q?.fiveHour, q?.sevenDay, ...(q?.limits ?? []).filter((l) => l.active).map((l) => ({ used: l.percent, resetsAt: l.resetsAt }))];
+  const blocking = ws.filter((w): w is Window => !!w && w.used >= 99 && w.resetsAt > now).map((w) => w.resetsAt);
+  if (blocking.length) return Math.max(...blocking);
+  return exhausted(q, now) ? Infinity : now;
+}
+
 export interface TagPick extends Pick {
   /** Every free member was exhausted: this is the one that frees up first. */
   exhausted: boolean;
@@ -214,10 +225,11 @@ export interface ChooseOpts {
  * Pure: the caller records the choice (`markUsed`). The rotation on a limit can call it with `exclude: [current]`.
  */
 export function chooseForTag(tag: AccountTag, cands: readonly Candidate[], now: number, opts: ChooseOpts = {}): TagPick | null {
+  const order = [...new Set(tag.accounts)]; // the input may not be normalized
   const byId = new Map(cands.map((c) => [c.acc.id, c]));
   const skip = new Set(opts.exclude ?? []);
   const queue: Candidate[] = [];
-  for (const id of tag.accounts) {
+  for (const id of order) {
     const c = byId.get(id);
     if (c && c.loggedIn && isClaude(c.acc) && !skip.has(id) && !queue.includes(c)) queue.push(c);
   }
@@ -226,17 +238,17 @@ export function chooseForTag(tag: AccountTag, cands: readonly Candidate[], now: 
 
   const free = queue.filter((c) => !exhausted(c.quota, now));
   if (!free.length) {
-    const c = [...queue].sort((a, b) => nextReset(a.quota, now) - nextReset(b.quota, now) || pos(a) - pos(b))[0];
-    const r = nextReset(c.quota, now);
+    const c = [...queue].sort((a, b) => freesAt(a.quota, now) - freesAt(b.quota, now) || pos(a) - pos(b))[0];
+    const r = freesAt(c.quota, now);
     return { acc: c.acc, exhausted: true, reason: isFinite(r)
       ? t('policy.reason.allExhaustedIn', { name: c.acc.name, time: fmtDuration(r - now) })
       : t('policy.reason.allExhausted', { name: c.acc.name }) };
   }
 
   // Queue order rotated to start right after the reference account (the last used, or `after`).
-  const fromId = opts.after ?? tag.last;
-  const start = tag.accounts.indexOf(fromId ?? '');
-  const ring = start < 0 ? free : [...tag.accounts.slice(start + 1), ...tag.accounts.slice(0, start + 1)]
+  // `after` first; if it is no longer in the queue (e.g. removed from the tag), `tag.last`.
+  const start = [opts.after, tag.last].map((id) => (id ? order.indexOf(id) : -1)).find((i) => i >= 0) ?? -1;
+  const ring = start < 0 ? free : [...order.slice(start + 1), ...order.slice(0, start + 1)]
     .map((id) => free.find((c) => c.acc.id === id))
     .filter((c): c is Candidate => !!c);
   const turn = (c: Candidate) => ring.indexOf(c);

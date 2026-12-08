@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addTag, chooseForTag, cleanTagName, markUsed, moveInQueue, normalizeTags, pruneTags, removeTag, renameTag, setMember,
+  addTag, chooseForTag, cleanTagName, freesAt, markUsed, moveInQueue, normalizeTags, pruneTags, removeTag, renameTag, setMember,
   setTagPolicy, shiftMember, TAG_LIMITS,
 } from './acctags.ts';
 import type { AccountTag, TagPolicy } from './acctags.ts';
@@ -177,4 +177,56 @@ test('members: added at the end of the queue, removed with their last, reordered
   assert.equal(markUsed(tags, 't1', 'b')[0].last, 'a', 'a non-member is never recorded');
   assert.equal(setTagPolicy(tags, 't1', 'reset-soonest')[0].policy, 'reset-soonest');
   assert.equal(setTagPolicy(tags, 't1', 'manual' as TagPolicy)[0].policy, 'round-robin', 'manual is not a tag policy');
+});
+
+// ---------- review follow-ups: rotation shapes and edge cases ----------
+
+test('`after` that is no longer in the queue falls back to `last`, then to the queue head', () => {
+  const cs = [cand('a'), cand('b'), cand('c')];
+  const tg = tag('round-robin', ['a', 'b', 'c'], 'b');
+  assert.equal(pickId(tg, cs, { after: 'gone' }), 'c');
+  assert.equal(pickId({ ...tg, last: 'gone' }, cs, { after: 'gone' }), 'a');
+});
+
+test('round-robin counts from `last` even when `last` itself is exhausted, signed out or excluded', () => {
+  const tg = tag('round-robin', ['a', 'b', 'c'], 'b');
+  assert.equal(pickId(tg, [cand('a'), cand('b', q(100)), cand('c')]), 'c');
+  assert.equal(pickId(tg, [cand('a'), cand('b', undefined, false), cand('c')]), 'c');
+  assert.equal(pickId(tg, [cand('a'), cand('b'), cand('c')], { exclude: ['b'] }), 'c');
+});
+
+test('rotation shape { exclude: [x], after: x }: never x, and ties continue after x', () => {
+  const cs = [cand('a', q(20)), cand('b', q(20)), cand('c', q(20))];
+  for (const p of ['most-free', 'reset-soonest', 'round-robin', 'in-order'] as const) {
+    const r = pickId(tag(p, ['a', 'b', 'c'], 'a'), cs, { exclude: ['b'], after: 'b' });
+    assert.notEqual(r, 'b', p);
+    if (p !== 'in-order') assert.equal(r, 'c', `${p}: the next one after b`);
+  }
+});
+
+test('reset-soonest: an exact tie goes to the queue order', () => {
+  const cs = [cand('a', q(30, NOW + 600)), cand('b', q(30, NOW + 600))];
+  assert.equal(pickId(tag('reset-soonest', ['b', 'a']), cs), 'b');
+  assert.equal(pickId(tag('reset-soonest', ['a', 'b']), cs), 'a');
+});
+
+test('all exhausted: decided by when the blocking window frees up, not by the earliest reset of any window', () => {
+  // a: weekly at 100 % for 5 days, its 5 h window resets in 10 min (that doesn't free it). b: 5 h at 100 % for 1 h.
+  const a = cand('a', q(50, NOW + 600, 100, NOW + 5 * 86400));
+  const b = cand('b', q(100, NOW + 3600));
+  assert.equal(freesAt(a.quota, NOW), NOW + 5 * 86400);
+  assert.equal(freesAt(b.quota, NOW), NOW + 3600);
+  assert.equal(freesAt(q(10), NOW), NOW);
+  const r = chooseForTag(tag('most-free', ['a', 'b']), [a, b], NOW)!;
+  assert.equal(r.acc.id, 'b');
+  assert.equal(r.exhausted, true);
+  // Same moment: the queue decides.
+  const c = cand('c', q(100, NOW + 3600));
+  assert.equal(pickId(tag('in-order', ['c', 'b']), [b, c]), 'c');
+});
+
+test('duplicate ids in an unnormalized queue do not break the choice', () => {
+  const cs = [cand('a'), cand('b')];
+  assert.equal(pickId(tag('round-robin', ['a', 'a', 'b'], 'a'), cs), 'b');
+  assert.equal(pickId(tag('in-order', ['b', 'b', 'a']), cs), 'b');
 });
