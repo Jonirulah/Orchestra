@@ -62,6 +62,10 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+pub(crate) fn valid_session_id(id: &str) -> bool {
+    valid_session(id)
+}
+
 fn valid_session(id: &str) -> bool {
     id.len() == 36 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-')
 }
@@ -99,6 +103,16 @@ fn tracked() -> &'static Mutex<HashMap<String, (PathBuf, String)>> {
 /// `agents.rs` records here the main transcript of each pane with a Claude agent.
 pub(crate) fn track(pane_id: &str, transcript: &Path, session_id: &str) {
     tracked().lock().insert(pane_id.to_string(), (transcript.to_path_buf(), session_id.to_string()));
+}
+
+/// (main transcript, session id) of the agent in `pane_id`, if tracked.
+pub(crate) fn tracked_pane(pane_id: &str) -> Option<(PathBuf, String)> {
+    tracked().lock().get(pane_id).cloned()
+}
+
+/// Every tracked (main transcript, session id).
+pub(crate) fn tracked_sessions() -> Vec<(PathBuf, String)> {
+    tracked().lock().values().cloned().collect()
 }
 
 /// Forgets the panes that no longer have an agent.

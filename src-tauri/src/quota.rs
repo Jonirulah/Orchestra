@@ -192,7 +192,8 @@ pub fn prepare_in(bin_dir: &Path, skip_bypass_prompt: bool) -> Result<PathBuf, S
     let wrapper = bin_dir.join(WRAPPER_NAME);
     let settings = bin_dir.join(SETTINGS_NAME);
     write_if_changed(&wrapper, WRAPPER)?;
-    write_if_changed(&settings, &settings_json(&wrapper, skip_bypass_prompt))?;
+    // Guard rules and subagent receipts: their hooks ride in this same file (guard.rs), only when they are on.
+    write_if_changed(&settings, &crate::guard::with_hooks(settings_json(&wrapper, skip_bypass_prompt), bin_dir))?;
     Ok(settings)
 }
 

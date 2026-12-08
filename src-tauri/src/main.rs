@@ -12,6 +12,8 @@ mod consumption;
 mod fonts;
 mod git;
 mod glass;
+mod guard;
+mod guard_hook;
 mod history;
 mod hostkey;
 mod idle;
@@ -24,6 +26,7 @@ mod portfwd;
 mod providers;
 mod pty;
 mod quota;
+mod receipt;
 mod remote_metrics;
 mod second_opinion;
 mod sftp;
@@ -83,6 +86,10 @@ fn main() {
         if vault::is_askpass_invocation(&args) {
             std::process::exit(vault::run_askpass(&args));
         }
+        // Claude Code runs this exe as a hook (guard rules, subagent receipts): it answers on stdout and exits.
+        if guard_hook::is_hook_invocation(&args) {
+            std::process::exit(guard_hook::run(&args));
+        }
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -135,6 +142,13 @@ fn main() {
             consumption::consumption_report,
             consumption::consumption_save_report,
             subtranscript::agent_transcript,
+            receipt::agent_receipt,
+            guard::guard_state,
+            guard::guard_set_config,
+            guard::guard_set_rule,
+            guard::guard_add_project,
+            guard::guard_open_dir,
+            guard::guard_settings_path,
             so_live::so_live_list,
             so_live::so_live_read,
             idle::system_idle_seconds,
@@ -210,6 +224,7 @@ fn main() {
         .setup(|app| {
             // Our own ConPTY on Windows 10 (mouse in terminal apps): before opening any PTY.
             if let Ok(dir) = store::base_dir(app.handle()) {
+                guard::set_data_dir(dir.clone());
                 conpty_bundle::init(&dir);
             }
             app.manage(mcp::McpManager::new(app.handle()));
