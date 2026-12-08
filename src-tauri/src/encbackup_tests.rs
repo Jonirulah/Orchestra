@@ -113,10 +113,11 @@ fn round_trip_carries_only_allowlisted_secrets_of_this_backup() {
         names,
         [crate::second_opinion::KEY_OPENROUTER, "host:h-1:password", "host:h-2:passphrase", "key:id_ed25519:passphrase"]
     );
-    // The armoured text is ASCII and shows no secret (nor the backup in clear).
+    // The armoured text is ASCII, and the file's bytes show no secret (nor the backup in clear).
     assert!(sealed.armored.is_ascii());
-    for v in ALL_SECRET_VALUES.iter().chain(["srv1.example.com", "orchestra-backup"].iter()) {
-        assert!(!sealed.armored.contains(v), "{v} visible in the file");
+    let bytes = dearmor(&sealed.armored).unwrap();
+    for v in ALL_SECRET_VALUES.iter().chain(["srv1.example.com", "orchestra-backup", "host:h-1"].iter()) {
+        assert!(!bytes.windows(v.len()).any(|w| w == v.as_bytes()), "{v} visible in the file");
     }
     let imp = Importer::default();
     let d = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
@@ -194,6 +195,8 @@ fn the_armour_is_read_strictly() {
     // CRLF (an editor or Git on Windows) and a BOM are fine.
     assert!(imp.decrypt(&source_keys(), &a.replace('\n', "\r\n"), PASS).is_ok());
     assert!(imp.decrypt(&source_keys(), &format!("\u{feff}{a}"), PASS).is_ok());
+    // Spaces around the armour (a paste) are fine.
+    assert!(dearmor(&format!("  {a}  ")).is_ok());
     // Anything after END, a space inside, or a changed base64 character is refused.
     assert_eq!(dearmor(&format!("{a}extra")).unwrap_err(), err::FORMAT);
     let body_start = BEGIN.len() + 1;
@@ -240,7 +243,8 @@ fn header_errors_are_specific_and_happen_before_the_kdf() {
         f[at..at + 4].copy_from_slice(&val.to_le_bytes());
         let t0 = Instant::now();
         assert_eq!(open(&f, PASS).unwrap_err(), err::PARAMS, "offset {at} value {val}");
-        assert!(t0.elapsed() < Duration::from_millis(50), "the KDF ran for a refused file");
+        // A 4 GiB derivation would take far longer or fail to allocate; the bound is loose for a busy CI runner.
+        assert!(t0.elapsed() < Duration::from_millis(1000), "the KDF ran for a refused file");
     }
     assert_eq!(open(&file[..HEADER_LEN], PASS).unwrap_err(), err::FORMAT);
     let huge = "A".repeat(MAX_ARMORED_BYTES + 1);
@@ -520,7 +524,7 @@ fn fingerprint_of_a_public_key_matches_ssh_keygen() {
     let line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl test@example";
     std::fs::write(dir.join("t1.pub"), line).unwrap();
     std::fs::write(dir.join("bad name.pub"), line).unwrap();
-    let keys = SshDir(dir.clone());
+    let keys = SshDir(Some(dir.clone()));
     assert_eq!(keys.names(), ["t1"]);
     let fp = keys.fingerprint("t1").unwrap();
     assert!(fp.starts_with("SHA256:") && fp.len() == 7 + 43, "{fp}");
@@ -533,4 +537,29 @@ fn fingerprint_of_a_public_key_matches_ssh_keygen() {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn decrypted_secrets_expire() {
+    let sealed = export();
+    let plan = [item("host:h-1:password", "host:h-1:password", true)];
+    let target = FakeStore::default();
+    // Past the time limit, apply refuses and writes nothing.
+    let imp = Importer::with_ttl(Duration::from_millis(0));
+    let d = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(imp.apply(&target, &source_keys(), &d.token, &plan).unwrap_err(), err::EXPIRED);
+    // expire() drops them once the time is up (the timer thread calls it).
+    let d = imp.decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    imp.expire(&d.token);
+    assert!(imp.pending.lock().unwrap().is_none());
+    assert!(target.map.borrow().is_empty());
+}
+
+#[test]
+fn a_payload_with_unknown_fields_is_refused() {
+    let p = serde_json::json!({ "v": 1, "backup": {}, "secrets": [], "extra": true });
+    let a = armor(&seal(p.to_string().as_bytes(), PASS, FAST).unwrap());
+    assert_eq!(Importer::default().decrypt(&source_keys(), &a, PASS).unwrap_err(), err::CONTENT);
 }

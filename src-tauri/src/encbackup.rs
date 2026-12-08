@@ -130,7 +130,10 @@ impl KdfParams {
 
 /// Unicode NFC, so the same passphrase typed on another PC or keyboard layout derives the same key.
 fn normalize(pass: &str) -> Zeroizing<String> {
-    Zeroizing::new(pass.nfc().collect())
+    // Sized up front (NFC grows text at most 3x) so pushing never reallocates and leaves an unwiped copy behind.
+    let mut out = Zeroizing::new(String::with_capacity(pass.len() * 3 + 4));
+    out.extend(pass.nfc());
+    out
 }
 
 /// Minimum passphrase rule, enforced here so no caller can skip it: 12 characters or more, with at least 6 different ones.
@@ -141,7 +144,7 @@ pub fn passphrase_ok(pass: &str) -> bool {
     if !(MIN_PASSPHRASE_CHARS..=MAX_PASSPHRASE_CHARS).contains(&n) {
         return false;
     }
-    let mut distinct: Vec<char> = Vec::with_capacity(MIN_PASSPHRASE_DISTINCT);
+    let mut distinct: Zeroizing<Vec<char>> = Zeroizing::new(Vec::with_capacity(MIN_PASSPHRASE_DISTINCT));
     for c in p.chars() {
         if !distinct.contains(&c) {
             distinct.push(c);
@@ -281,7 +284,8 @@ pub fn dearmor(text: &str) -> Result<Vec<u8>, &'static str> {
     if text.len() > MAX_ARMORED_BYTES {
         return Err(err::TOO_BIG);
     }
-    let t = text.trim_start_matches('\u{feff}').trim_matches(|c| c == '\r' || c == '\n');
+    // Leading and trailing whitespace (a paste, an editor) is fine; inside, only line breaks are.
+    let t = text.trim_start_matches('\u{feff}').trim();
     let inner = t.strip_prefix(BEGIN).ok_or(err::NOT_ENCRYPTED)?.strip_suffix(END).ok_or(err::FORMAT)?;
     let b64: String = inner.chars().filter(|c| *c != '\r' && *c != '\n').collect();
     base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()).map_err(|_| err::FORMAT)
@@ -364,11 +368,13 @@ pub trait KeyDir {
     fn fingerprint(&self, name: &str) -> Option<String>;
 }
 
-pub struct SshDir(pub PathBuf);
+/// `None` when the user folder cannot be found: no keys (never a path relative to the current folder).
+pub struct SshDir(pub Option<PathBuf>);
 
 impl KeyDir for SshDir {
     fn names(&self) -> Vec<String> {
-        let Ok(rd) = std::fs::read_dir(&self.0) else { return vec![] };
+        let Some(dir) = &self.0 else { return vec![] };
+        let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
         rd.flatten()
             .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".pub")).map(str::to_string))
             .filter(|n| crate::vault::valid_key_name(n).is_ok())
@@ -377,7 +383,7 @@ impl KeyDir for SshDir {
     }
     fn fingerprint(&self, name: &str) -> Option<String> {
         crate::vault::valid_key_name(name).ok()?;
-        pub_fingerprint(&self.0.join(format!("{name}.pub")))
+        pub_fingerprint(&self.0.as_ref()?.join(format!("{name}.pub")))
     }
 }
 
@@ -415,6 +421,7 @@ struct PayloadOut<'a> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PayloadIn {
     v: u32,
     backup: Box<RawValue>,
@@ -517,6 +524,8 @@ struct Pending {
 #[derive(Default)]
 pub struct Importer {
     pending: Mutex<Option<Pending>>,
+    /// How long decrypted secrets wait (`PENDING_TTL`; the tests shorten it).
+    ttl: Option<Duration>,
 }
 
 /// One secret of the decrypted file, as the frontend sees it: the name, never the value.
@@ -584,6 +593,14 @@ fn key_matches(keys: &dyn KeyDir, s: &SecretEntry) -> bool {
 }
 
 impl Importer {
+    pub fn with_ttl(ttl: Duration) -> Self {
+        Importer { pending: Mutex::new(None), ttl: Some(ttl) }
+    }
+
+    fn ttl(&self) -> Duration {
+        self.ttl.unwrap_or(PENDING_TTL)
+    }
+
     pub fn decrypt(&self, keys: &dyn KeyDir, armored: &str, pass: &str) -> Result<Decrypted, &'static str> {
         let file = dearmor(armored)?;
         let plain = open(&file, pass)?;
@@ -620,7 +637,7 @@ impl Importer {
     pub fn expire(&self, token: &str) {
         let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let same = unhex16(token).is_some_and(|t| g.as_ref().is_some_and(|p| ct_eq(&p.token, &t)));
-        if same && g.as_ref().is_some_and(|p| p.at.elapsed() >= PENDING_TTL) {
+        if same && g.as_ref().is_some_and(|p| p.at.elapsed() >= self.ttl()) {
             *g = None;
         }
     }
@@ -638,7 +655,7 @@ impl Importer {
         let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some(p) = pending else { return Err(err::EXPIRED) };
         let Some(t) = unhex16(token) else { return Err(err::EXPIRED) };
-        if !ct_eq(&p.token, &t) || p.at.elapsed() > PENDING_TTL {
+        if !ct_eq(&p.token, &t) || p.at.elapsed() > self.ttl() {
             return Err(err::EXPIRED);
         }
         let mut seen_from: Vec<&str> = vec![];
@@ -674,7 +691,7 @@ impl Importer {
 static IMPORTER: std::sync::LazyLock<Importer> = std::sync::LazyLock::new(Importer::default);
 
 fn ssh_dir() -> SshDir {
-    SshDir(crate::vault::ssh_dir().unwrap_or_default())
+    SshDir(crate::vault::ssh_dir().ok())
 }
 
 /// Writes next to the target and renames, so a failed write never leaves half a backup under the chosen name.
