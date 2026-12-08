@@ -1826,7 +1826,9 @@ class AppState {
   /** A remote Claude pane that ended cleanly (`/exit`: code 0) starts a new conversation next time, like a local one. */
   private endRemoteSession(id: string): void {
     const p = this.paneById(id);
-    if (!p?.remote) return;
+    // Kept alive: exit 0 can also be a failure inside the session or a crash (it can't be told from /exit): keep the id, the
+    // server resumes it only if its transcript exists.
+    if (!p?.remote || p.remote.tmux) return;
     p.remote = nextRemoteSession(p.remote, { setting: true, ended: true });
     this.persist();
   }
@@ -1888,7 +1890,7 @@ class AppState {
     this.refreshSshSpec(p);
     const s = $state.snapshot(p.spec) as PaneSpec;
     if (!s.remoteClaude) return;
-    const name = p.title;
+    const name = `${p.title} (${p.remote.tmux})`;
     void be.remoteClaudeEnd({ id: p.id, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude })
       .then((ok) => this.toast(ok ? t('store.toast.keptAliveEnded', { name }) : t('store.toast.keptAliveEndFailed', { name, error: '' })))
       .catch((e) => this.toast(t('store.toast.keptAliveEndFailed', { name, error: String(e) })));

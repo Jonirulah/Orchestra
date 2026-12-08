@@ -128,12 +128,14 @@ folder doesn't exist or no token arrives, the pane says so in one line and nothi
 It survives a dropped connection or closing Orchestra; when the pane opens again (or reconnects) it reattaches to the same Claude
 instead of starting another one. The pane shows a *kept alive* chip.
 
-- **Closing the pane ends it** on the server (the close button asks twice). Closing Orchestra or losing the connection does not.
+- **Closing the pane ends it** on the server (the close button asks twice; Ctrl+Shift+W ends it too). Closing Orchestra or losing the
+  connection does not. If something fails inside the session (no `claude`, a bad folder), its message stays on screen for 8 s, then
+  the session ends.
 - If the session was started with another account than the pane's (for example you changed the pane's account while it was kept
   alive), the pane shows the real one and a strip with **Relaunch with <account>**: that ends the session and starts a new one with
   your account, resuming the conversation if its transcript is on the server.
-- Leftover sessions (a tab closed or replaced by a backup restore): `tmux ls | grep orch-` on the server, then
-  `tmux kill-session -t <name>`.
+- Leftover sessions (a tab closed or replaced by a backup restore, or an end that failed): `tmux -L orchestra ls` on the server, then
+  `tmux -L orchestra kill-session -t <name>`. Orchestra uses its own tmux server (`-L orchestra`), separate from yours.
 
 ### Save a password or a key passphrase in the vault
 

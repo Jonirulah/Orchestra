@@ -366,10 +366,12 @@ Residual risks (also stated in the confirmation):
 *Open Claude here, kept alive* runs the same thing inside a named tmux session on the server (`orch-` + 8 random characters,
 saved with the pane), so Claude survives a dropped connection or closing Orchestra and the pane reattaches to it.
 
-- **Where the token lives.** The handshake runs inside the new session's own window (its pty gets `stty -echo` and `mesg n` too), so
-  the token only ever exists in that window's `claude` environment. The tmux server is started by the outer script, which never
-  has it; the session and global tmux environments never get it (checked live). The script itself travels to the window as `S`
-  (no token) and is removed from the shell and the session environment before the handshake.
+- **Orchestra's own tmux server.** Every tmux command uses `tmux -L orchestra -f /dev/null`: a separate server without your
+  `~/.tmux.conf`, so your hooks or plugins can't add panes or move where the typed token lands.
+- **Where the token lives.** The handshake runs inside the new session's own window (its pty gets `stty -echo` and `mesg n` too). The
+  token is typed through the tmux client and server as keystrokes to that window's `read`, and only that window's `claude` gets it
+  in its environment; no tmux environment (session or global) ever holds it (checked live). The script itself travels to the
+  window as `S` (no token) and is removed from the shell and the session environment before the handshake.
 - **The account mark.** When the session is created, Rust's script records `ORCHESTRA_ACCOUNT=<account id>` in the session
   environment: the id taken from the token entry name that is being sent, never the token. A session becomes "ready"
   (`ORCHESTRA_READY=1`) only after its token arrived; one left waiting (a drop during the handshake) is ended and recreated.
@@ -378,15 +380,20 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
   nonce, once; it **disarms the token handshake** for that launch (a ready marker printed later, by Claude or anyone, sends
   nothing) and passes the id to the window as the `remote-account` event. The terminal stream itself is never trusted for it: an
   OSC 7503 typed by a program without the nonce is ignored.
+- **Creating is the only way to get the token.** A kept-alive launch accepts the ready marker only after the script's
+  `OSC 7503 ; <nonce> ; created` (printed right before the session is created). If that report were lost, or a marker were printed
+  before it, nothing is sent (the pane waits and fails closed).
 - **The report is display only.** Anything running as your user on the server can change the session environment, so the report
   only changes what the pane *shows* (title and a strip "started with X, not Y"), and only to an existing account that holds a
   token. It never picks the token: the next new session still gets the account you chose. *Relaunch with <chosen>* ends the
   session on the server and creates a new one with your choice (one-off; restarts and reconnections always reattach).
 - **Lifetime.** A kept-alive `claude` keeps its token in its environment on the server until it exits (`/exit`) or the session is
-  ended. Closing the pane (two clicks) ends it: Orchestra runs one `ssh` with no terminal (`-T`, `BatchMode=yes` without a saved
+  ended. Closing the pane ends it (the pane's close button asks twice; every other way of closing that one pane, such as
+  Ctrl+Shift+W, ends it too): Orchestra runs one `ssh` with no terminal (`-T`, `BatchMode=yes` without a saved
   secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. Closing
   Orchestra, a lost connection or a restart do not end it. Panes dropped by *Replace* in a backup restore or by closing a whole
-  tab are not ended: list leftovers on the server with `tmux ls | grep orch-` and end them with `tmux kill-session -t <name>`.
+  tab are not ended, nor is a session whose end failed (no network, or a typed-password host): list leftovers on the server with
+  `tmux -L orchestra ls` and end them with `tmux -L orchestra kill-session -t <name>`.
 - **Unattended token delivery.** If the server rebooted, an automatic reconnection (exit 255) finds no session and creates a new
   one, so it sends the token again without you clicking, to the same host with the same checks.
 - **tmux options** set on the session: `status off`, `allow-passthrough on` (OSC sequences of Claude's status line reach the pane

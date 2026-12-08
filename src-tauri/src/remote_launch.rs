@@ -53,6 +53,10 @@ pub struct RemoteClaude {
     pub fresh: bool,
 }
 
+/// Every tmux command of kept-alive panes runs on Orchestra's own tmux server (`-L orchestra`) without the user's config
+/// (`-f /dev/null`): the user's hooks, plugins or extra panes can't move where the typed token lands.
+pub const TMUX: &str = "tmux -L orchestra -f /dev/null";
+
 /// `orch-` and 8 lowercase letters or digits: the only thing that goes into a `tmux` command.
 pub fn is_tmux_name(s: &str) -> bool {
     s.strip_prefix("orch-").is_some_and(|r| r.len() == 8 && r.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
@@ -156,13 +160,15 @@ fn dq(s: &str) -> String {
 /// program on the server inherits it.
 fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>) -> String {
     let n = nonce;
+    // Inside a kept-alive session a failure ends the session (and the attached pane): leave the message on screen first.
+    let x = if tmux.is_some() { "sleep 8; exit" } else { "exit" };
     let mut s = String::new();
     // A `set -x` in `.bashrc` would trace `T=<token>` to the terminal; a `set -a` would export it to `stty`.
     s.push_str("set +xva 2>/dev/null; ");
     if let Some(name) = tmux {
         // Inside the kept-alive session's own pty: refuse `write`/`wall` there too, and drop the script copy (`S`, no token)
-        // from this shell and from the session environment.
-        s.push_str(&format!("mesg n 2>/dev/null; unset S; tmux set-environment -t ={name} -u S >/dev/null 2>&1; "));
+        // from this shell and from the session environment. Targets quoted: zsh expands a bare `=word`.
+        s.push_str(&format!("mesg n 2>/dev/null; unset S; {TMUX} set-environment -t \"={name}\" -u S >/dev/null 2>&1; "));
     }
     // `claude` from the native installer lives in ~/.local/bin, which a non-login shell may lack; npm under nvm needs nvm.sh.
     s.push_str("PATH=\"$PATH:$HOME/.local/bin:$HOME/.claude/local:$HOME/.npm-global/bin\"; ");
@@ -172,24 +178,24 @@ fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>) ->
     s.push_str("case \"$CL\" in /*) ;; *) [ -s \"$HOME/.nvm/nvm.sh\" ] && . \"$HOME/.nvm/nvm.sh\" >/dev/null 2>&1; ");
     s.push_str(find_claude);
     s.push_str(";; esac; ");
-    s.push_str("case \"$CL\" in /*) ;; *) echo \"orchestra: claude is not installed on this server (or it is not on its PATH).\"; exit 127;; esac; ");
-    s.push_str(&format!("cd {} || exit 1; ", cd_arg(cwd)));
+    s.push_str(&format!("case \"$CL\" in /*) ;; *) echo \"orchestra: claude is not installed on this server (or it is not on its PATH).\"; {x} 127;; esac; "));
+    s.push_str(&format!("cd {} || {{ {x} 1; }}; ", cd_arg(cwd)));
     // One id for both cases: resumed when its transcript exists, otherwise a new conversation with that id. No glob (zsh aborts
     // on a glob with no match) and `command` so an alias can't stand in.
     s.push_str(&format!(
         "R=; command find \"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/projects\" -mindepth 2 -maxdepth 2 -name \"{session_id}.jsonl\" 2>/dev/null | command grep -q . && R=1; "
     ));
     // Handshake. Echo off (again: `.bashrc` may have turned it on), and no marker (so no token) if it cannot be turned off.
-    s.push_str("stty -echo 2>/dev/null || { echo \"orchestra: cannot turn the terminal echo off; the account token was not sent.\"; exit 1; }; ");
+    s.push_str(&format!("stty -echo 2>/dev/null || {{ echo \"orchestra: cannot turn the terminal echo off; the account token was not sent.\"; {x} 1; }}; "));
     s.push_str(&format!("printf \"orchestra: delivering the account token...\\r\\n%s%s\" \"ORCH-\" \"{n}\"; T=; "));
     s.push_str(&format!(
         "while IFS= read -r L; do case \"$L\" in {n}.) break;; {n}:T:*) T=\"${{L#{n}:T:}}\";; esac; done; "
     ));
     s.push_str("stty echo 2>/dev/null; printf \"\\r\\033[2K\"; unset L; ");
-    s.push_str("[ -n \"$T\" ] || { echo \"orchestra: the account token did not reach the server.\"; exit 1; }; ");
+    s.push_str(&format!("[ -n \"$T\" ] || {{ echo \"orchestra: the account token did not reach the server.\"; {x} 1; }}; "));
     if let Some(name) = tmux {
         // Only a session that got its token is "ready": one left waiting for it (a drop during the handshake) is recreated.
-        s.push_str(&format!("tmux set-environment -t ={name} ORCHESTRA_READY 1 >/dev/null 2>&1; "));
+        s.push_str(&format!("{TMUX} set-environment -t \"={name}\" ORCHESTRA_READY 1 >/dev/null 2>&1; "));
     }
     s.push_str(&format!(
         "if [ -n \"$R\" ]; then {TOKEN_ENV}=\"$T\" exec \"$CL\" --resume={session_id}; else {TOKEN_ENV}=\"$T\" exec \"$CL\" --session-id {session_id}; fi"
@@ -230,38 +236,44 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
     Ok(format!("sh -c '{outer}'"))
 }
 
-/// The outer script of a kept-alive pane. A session that already holds its token (`ORCHESTRA_READY=1`) is reattached with NO
-/// handshake: the script first prints the report `OSC 7503 ; <nonce> ; <account it was born with> BEL`, which disarms the
-/// pane's watch (nothing will be typed) and tells Orchestra the real account. Otherwise any leftover session is ended and a new
-/// one runs the inner script (the handshake happens inside its window, so the token only ever lives in that window's
-/// `claude`; the tmux server never sees it), recording the account id (never the token) as `ORCHESTRA_ACCOUNT`. Ending: when
-/// claude exits the session is gone and the script exits 0; detached with the session still alive, it exits 3.
+/// The outer script of a kept-alive pane, on Orchestra's own tmux server ([`TMUX`]).
+///
+/// - A session that already holds its token (`ORCHESTRA_READY=1`) is reattached with NO handshake: the script first prints the
+///   report `OSC 7503 ; <nonce> ; ORCHESTRA_ACCOUNT=<id> BEL`, which disarms the pane's watch for good and tells Orchestra the
+///   account the session was born with.
+/// - Otherwise it prints `OSC 7503 ; <nonce> ; created BEL` (the only thing that lets the watch accept the ready marker of a
+///   kept-alive launch: if this report is lost, the token is never sent), ends any leftover session and creates a new one that
+///   runs the inner script. The handshake happens inside that window: the token is typed through the tmux client to that
+///   window's `read`, and only that window's `claude` gets it in its environment (no tmux environment ever holds it). The
+///   session records the account id (never the token) as `ORCHESTRA_ACCOUNT`.
+/// - When claude exits the session is gone and the script exits 0; detached with the session still alive, it exits 3.
 fn keep_alive_script(name: &str, account: &str, nonce: &str, inner: &str, fresh: bool) -> String {
     let n = nonce;
-    let t = format!("-t ={name}");
+    let t = format!("-t \"={name}\"");
     let mut s = String::from("stty -echo 2>/dev/null; mesg n 2>/dev/null; ");
     s.push_str("command -v tmux >/dev/null 2>&1 || { echo \"orchestra: tmux is not installed on this server, so the session cannot be kept alive.\"; exit 1; }; ");
     if fresh {
-        s.push_str(&format!("tmux kill-session {t} >/dev/null 2>&1; "));
+        s.push_str(&format!("{TMUX} kill-session {t} >/dev/null 2>&1; "));
     }
-    s.push_str(&format!("if [ \"$(tmux show-environment {t} ORCHESTRA_READY 2>/dev/null)\" = ORCHESTRA_READY=1 ]; then "));
-    s.push_str(&format!("A=$(tmux show-environment {t} ORCHESTRA_ACCOUNT 2>/dev/null); "));
+    s.push_str(&format!("if [ \"$({TMUX} show-environment {t} ORCHESTRA_READY 2>/dev/null)\" = ORCHESTRA_READY=1 ]; then "));
+    s.push_str(&format!("A=$({TMUX} show-environment {t} ORCHESTRA_ACCOUNT 2>/dev/null); "));
     s.push_str(&format!("printf \"\\033]7503;%s;%s\\007\" \"{n}\" \"$A\"; "));
     s.push_str("else ");
-    s.push_str(&format!("tmux kill-session {t} >/dev/null 2>&1; S={}; ", dq(inner)));
-    s.push_str("if command -v bash >/dev/null 2>&1; then R=\"exec bash -ic \\\"\\$S\\\"\"; elif command -v zsh >/dev/null 2>&1; then R=\"exec zsh -ic \\\"\\$S\\\"\"; else R=\"eval \\\"\\$S\\\"\"; fi; ");
+    s.push_str(&format!("printf \"\\033]7503;%s;created\\007\" \"{n}\"; "));
+    s.push_str(&format!("{TMUX} kill-session {t} >/dev/null 2>&1; S={}; ", dq(inner)));
+    s.push_str("if command -v bash >/dev/null 2>&1; then R=\"exec bash -ic \\\"\\$S\\\"\"; elif command -v zsh >/dev/null 2>&1; then R=\"exec zsh -ic \\\"\\$S\\\"\"; else R=\"exec sh -c \\\"\\$S\\\"\"; fi; ");
     s.push_str(&format!(
-        "tmux new-session -d -s {name} -e \"S=$S\" \"$R\" || {{ echo \"orchestra: could not start the tmux session (tmux 3.2 or later is needed).\"; exit 1; }}; "
+        "{TMUX} new-session -d -s {name} -e \"S=$S\" \"$R\" || {{ echo \"orchestra: could not start the tmux session (tmux 3.2 or later is needed).\"; exit 1; }}; "
     ));
-    s.push_str(&format!("tmux set-environment {t} ORCHESTRA_ACCOUNT {account} >/dev/null 2>&1; unset S R; "));
+    s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_ACCOUNT {account} >/dev/null 2>&1; unset S R; "));
     s.push_str("fi; ");
-    // Also on reattach (sessions of an older Orchestra): no tmux status bar, OSC sequences of Claude's status line through
-    // (DCS passthrough), and Claude's title forwarded to the pane header.
+    // Also on reattach: no tmux status bar, OSC sequences of Claude's status line through (DCS passthrough), and Claude's title
+    // forwarded to the pane header.
     for o in ["status off", "allow-passthrough on", "set-titles on", "set-titles-string \"#{pane_title}\""] {
         // Options take a pane target: `=name:` (exact session, its current window); a bare `=name` is refused there.
-        s.push_str(&format!("tmux set-option -t ={name}: {o} >/dev/null 2>&1; "));
+        s.push_str(&format!("{TMUX} set-option -t \"={name}:\" {o} >/dev/null 2>&1; "));
     }
-    s.push_str(&format!("tmux attach-session {t}; tmux has-session {t} 2>/dev/null && exit 3; exit 0"));
+    s.push_str(&format!("{TMUX} attach-session {t}; {TMUX} has-session {t} 2>/dev/null && exit 3; exit 0"));
     s
 }
 
@@ -270,7 +282,7 @@ pub fn end_command(name: &str) -> Result<String, String> {
     if !is_tmux_name(name) {
         return Err("Invalid tmux session name.".into());
     }
-    Ok(format!("sh -c 'tmux kill-session -t ={name} 2>/dev/null; exit 0'"))
+    Ok(format!("sh -c '{TMUX} kill-session -t \"={name}\" 2>/dev/null; exit 0'"))
 }
 
 /// `-o` options the frontend may pass for a remote Claude pane (what `sshArgs` in model.ts builds), with their values.
@@ -369,7 +381,7 @@ pub fn launch(
     spec.cwd = None;
     spec.env = clean_env(&spec.env);
     let hs = crate::pty::Handshake {
-        watch: MarkerWatch::new(&nonce),
+        watch: if r.tmux.is_some() { MarkerWatch::new_keep_alive(&nonce) } else { MarkerWatch::new(&nonce) },
         nonce,
         token_key: r.token_key,
         deadline: std::time::Instant::now() + WATCH_WINDOW,
@@ -450,6 +462,10 @@ pub struct MarkerWatch {
     /// Body of the OSC being read (capped).
     osc: Vec<u8>,
     fired: bool,
+    /// Kept-alive launch: the ready marker only counts after `OSC 7503 ; <nonce> ; created` (fails closed if it is lost).
+    gated: bool,
+    /// The `created` report was seen and not yet taken (see [`MarkerWatch::take_created`]).
+    created: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -481,12 +497,30 @@ impl MarkerWatch {
             esc: Esc::None,
             osc: Vec::new(),
             fired: false,
+            gated: false,
+            created: false,
         }
+    }
+
+    /// `true` once, after the `created` report of a kept-alive launch (the pane then shows its chosen account again).
+    pub fn take_created(&mut self) -> bool {
+        std::mem::take(&mut self.created)
+    }
+
+    /// The watch of a kept-alive launch: see [`MarkerWatch::gated`].
+    pub fn new_keep_alive(nonce: &str) -> Self {
+        Self { gated: true, ..Self::new(nonce) }
     }
 
     fn osc_end(&mut self) -> Hit {
         let body = std::mem::take(&mut self.osc);
         match body.strip_prefix(self.report.as_slice()) {
+            Some(b"created") if self.gated => {
+                self.gated = false;
+                self.created = true;
+                Hit::None
+            }
+            Some(b"created") => Hit::None,
             Some(rest) => {
                 let v = String::from_utf8_lossy(rest);
                 let id = v.strip_prefix("ORCHESTRA_ACCOUNT=").filter(|id| is_token_key(&format!("{TOKEN_KEY_PREFIX}{id}")));
@@ -511,7 +545,7 @@ impl MarkerWatch {
                     if self.seen.len() > self.marker.len() {
                         self.seen.remove(0);
                     }
-                    if self.seen == self.marker {
+                    if self.seen == self.marker && !self.gated {
                         hit = Hit::Ready;
                     }
                     Esc::None

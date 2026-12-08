@@ -105,7 +105,18 @@ impl Session {
             *g = None;
             return None;
         }
-        match hs.watch.feed(chunk) {
+        let hit = hs.watch.feed(chunk);
+        if hs.watch.take_created() {
+            // A new kept-alive session: it is born with the chosen account (clears a stale "started with another account").
+            if let (Some(f), Some(acc)) = (hs.report.clone(), crate::remote_launch::account_of(&hs.token_key)) {
+                let acc = acc.to_string();
+                if hit == Hit::None {
+                    return Some(HandshakeStep::Report(f, Some(acc)));
+                }
+                f(Some(acc));
+            }
+        }
+        match hit {
             Hit::None => None,
             Hit::Ready => g.take().map(|h| HandshakeStep::Send(h.nonce, h.token_key)),
             // Reattached: the handshake is dropped (the token is never read or sent for this launch).

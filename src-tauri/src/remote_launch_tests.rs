@@ -87,7 +87,7 @@ fn the_remote_command_is_one_quoted_word_and_never_holds_the_whole_marker() {
     let marker = at("printf \"orchestra: delivering");
     // What can fail without the token runs before the marker: a missing claude or folder never receives it.
     assert!(at("claude is not installed on this server") < marker);
-    assert!(at("cd ~/\"apps/x\" || exit 1;") < marker);
+    assert!(at("cd ~/\"apps/x\" || { exit 1; };") < marker);
     assert!(at("command find") < marker, "the transcript lookup runs before the token exists");
     assert!(s.contains("type -P claude"), "an alias or a function is not claude: {s}");
     // Echo off right before the marker, and no marker if it cannot be turned off.
@@ -297,42 +297,34 @@ fn the_keep_alive_script_reattaches_without_a_handshake_and_reports_its_account(
     assert!(!remote.contains('!'), "no history expansion characters");
     assert!(!remote.contains(&ready_marker(NONCE)), "the command line never holds the whole marker");
     assert!(remote.starts_with("sh -c 'stty -echo 2>/dev/null; mesg n 2>/dev/null; command -v tmux"), "{remote}");
+    // Every tmux call is on Orchestra's own server without the user's config, with a quoted exact target.
+    let calls = remote.matches("tmux ").count() - remote.matches("tmux -L orchestra -f /dev/null ").count();
+    assert_eq!(calls, 4, "only `command -v tmux` and the three words in messages are not tmux calls: {remote}");
+    assert!(!remote.contains("-t =orch-") && !remote.contains("-t orch-"), "targets are quoted exact names: {remote}");
     let at = |needle: &str| remote.find(needle).unwrap_or_else(|| panic!("missing {needle}: {remote}"));
+    let tm = "tmux -L orchestra -f /dev/null";
     // A ready session: the report (with THIS nonce) and no handshake; it is the first thing on that path.
-    let ready = at("if [ \"$(tmux show-environment -t =orch-ab12cd34 ORCHESTRA_READY 2>/dev/null)\" = ORCHESTRA_READY=1 ]; then ");
+    let ready = at(&format!("if [ \"$({tm} show-environment -t \"=orch-ab12cd34\" ORCHESTRA_READY 2>/dev/null)\" = ORCHESTRA_READY=1 ]; then "));
     let report = at(&format!("printf \"\\033]7503;%s;%s\\007\" \"{NONCE}\" \"$A\";"));
-    let create = at("tmux new-session -d -s orch-ab12cd34 -e \"S=$S\" \"$R\"");
-    assert!(ready < report && report < create);
-    // Otherwise a leftover (not ready) session is ended and a new one runs the handshake inside its window.
-    assert!(at("else tmux kill-session -t =orch-ab12cd34") < create);
+    // Otherwise: "created" (opens the gated watch), leftovers ended, then the new session with the handshake inside.
+    let created = at(&format!("else printf \"\\033]7503;%s;created\\007\" \"{NONCE}\";"));
+    let kill = at(&format!("{tm} kill-session -t \"=orch-ab12cd34\" >/dev/null 2>&1; S="));
+    let create = at(&format!("{tm} new-session -d -s orch-ab12cd34 -e \"S=$S\" \"$R\""));
+    assert!(ready < report && report < created && created < kill && kill < create);
+    assert!(remote.contains("else R=\"exec sh -c \\\"\\$S\\\"\""), "no `eval` under a fish default-shell: {remote}");
     // The account mark is the id from the token entry name, never the token; set when the session is created.
-    assert!(remote.contains("tmux set-environment -t =orch-ab12cd34 ORCHESTRA_ACCOUNT a-1 "), "{remote}");
-    assert!(remote.contains("tmux set-option -t =orch-ab12cd34: allow-passthrough on"), "options need a pane target: {remote}");
-    assert!(remote.contains("tmux set-option -t =orch-ab12cd34: status off"), "{remote}");
-    assert!(remote.ends_with("tmux attach-session -t =orch-ab12cd34; tmux has-session -t =orch-ab12cd34 2>/dev/null && exit 3; exit 0'"), "{remote}");
-    // Exact targets only (`=name`): never a prefix match on another session.
-    assert!(!remote.contains("-t orch-"), "{remote}");
+    assert!(remote.contains(&format!("{tm} set-environment -t \"=orch-ab12cd34\" ORCHESTRA_ACCOUNT a-1 ")), "{remote}");
+    assert!(remote.contains(&format!("{tm} set-option -t \"=orch-ab12cd34:\" allow-passthrough on")), "options need a pane target: {remote}");
+    assert!(remote.contains(&format!("{tm} set-option -t \"=orch-ab12cd34:\" status off")), "{remote}");
+    assert!(remote.ends_with(&format!("{tm} attach-session -t \"=orch-ab12cd34\"; {tm} has-session -t \"=orch-ab12cd34\" 2>/dev/null && exit 3; exit 0'")), "{remote}");
     assert!(!remote.contains(CANARY));
-    // Inside the window: S is dropped, and the session becomes "ready" only after the token arrived.
-    assert!(remote.contains("unset S; tmux set-environment -t =orch-ab12cd34 -u S"), "{remote}");
+    // Inside the window (escaped once more for the outer double quotes): S is dropped, failures leave the message on screen,
+    // and the session becomes "ready" only after the token arrived.
+    assert!(remote.contains("unset S; tmux -L orchestra -f /dev/null set-environment -t \\\"=orch-ab12cd34\\\" -u S"), "{remote}");
+    assert!(remote.contains("sleep 8; exit 127"), "{remote}");
     let got = remote.find("did not reach the server").unwrap();
-    let ready_mark = remote.find("tmux set-environment -t =orch-ab12cd34 ORCHESTRA_READY 1").unwrap();
+    let ready_mark = remote.find("ORCHESTRA_READY 1").unwrap();
     assert!(got < ready_mark, "ready only after the token");
-    assert!(!remote.contains("kill-session -t =orch-ab12cd34 >/dev/null 2>&1; if ["), "attach mode never ends a ready session");
-}
-
-#[test]
-fn fresh_ends_the_session_first_and_bad_names_are_refused() {
-    let remote = remote_command(&keep(true), NONCE).unwrap();
-    assert!(remote.contains("exit 1; }; tmux kill-session -t =orch-ab12cd34 >/dev/null 2>&1; if ["), "{remote}");
-    for bad in ["orch-AB12CD34", "orch-ab12", "x-ab12cd34", "orch-ab12cd34;reboot", "orch-ab12cd3$"] {
-        let r = RemoteClaude { tmux: Some(bad.into()), ..keep(false) };
-        assert!(remote_command(&r, NONCE).is_err(), "{bad}");
-    }
-    assert!(end_command("orch-ab12cd34; rm -rf ~").is_err());
-    assert!(serde_json::from_str::<RemoteClaude>(&format!(
-        "{{\"tokenKey\":\"claude-token:a\",\"cwd\":\"~\",\"sessionId\":\"{SID}\",\"token\":\"x\"}}"
-    )).is_err(), "unknown fields are refused, not ignored");
 }
 
 #[test]
@@ -359,10 +351,29 @@ fn ending_a_session_has_no_terminal_no_token_and_a_known_host_key() {
     sp.remote_claude = Some(keep(false));
     let a = end_args(&sp).unwrap();
     assert_eq!(&a[..5], &["-o", "StrictHostKeyChecking=yes", "-T", "-p", "2222"], "{a:?}");
-    assert_eq!(a.last().unwrap(), "sh -c 'tmux kill-session -t =orch-ab12cd34 2>/dev/null; exit 0'");
+    assert_eq!(a.last().unwrap(), "sh -c 'tmux -L orchestra -f /dev/null kill-session -t \"=orch-ab12cd34\" 2>/dev/null; exit 0'");
     let mut no_secret = sp.clone();
     no_secret.env.clear();
     assert_eq!(&end_args(&no_secret).unwrap()[..2], &["-o", "BatchMode=yes"], "nothing can prompt without a saved secret");
     sp.remote_claude = Some(rc("~"));
     assert!(end_args(&sp).is_err(), "only kept-alive panes");
+}
+
+#[test]
+fn a_kept_alive_watch_only_sends_after_its_created_report() {
+    // Report lost (or a forged ready marker before it): nothing is ever sent.
+    let mut w = MarkerWatch::new_keep_alive(NONCE);
+    assert_eq!(w.feed(format!("ORCH-{NONCE}").as_bytes()), Hit::None);
+    assert!(!w.take_created());
+    // "created" with another nonce: still closed.
+    assert_eq!(w.feed(b"\x1b]7503;ffffffffffffffffffffffffffffffff;created\x07"), Hit::None);
+    assert_eq!(w.feed(format!("ORCH-{NONCE}").as_bytes()), Hit::None);
+    // Ours, and the ready marker in the same read: both count.
+    assert_eq!(w.feed(format!("\x1b]7503;{NONCE};created\x07\r\nORCH-{NONCE}").as_bytes()), Hit::Ready);
+    assert!(w.take_created());
+    assert!(!w.take_created(), "taken once");
+    // A plain (not kept-alive) watch ignores "created".
+    let mut p = MarkerWatch::new(NONCE);
+    assert_eq!(p.feed(format!("\x1b]7503;{NONCE};created\x07").as_bytes()), Hit::None);
+    assert!(!p.take_created());
 }

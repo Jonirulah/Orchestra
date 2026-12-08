@@ -61,5 +61,5 @@ export default {
   'store.toast.tokenRemoved': "Token quitado de \"{name}\"",
   'store.toast.keptAliveOtherAccount': "Esta sesión mantenida viva usa {real}, no {chosen} (conserva la cuenta con la que se inició)",
   'store.toast.keptAliveEnded': "Sesión mantenida viva de \"{name}\" terminada en el servidor",
-  'store.toast.keptAliveEndFailed': "No se pudo terminar la sesión mantenida viva de \"{name}\" en el servidor; termínala allí con tmux kill-session {error}",
+  'store.toast.keptAliveEndFailed': "No se pudo terminar la sesión mantenida viva de \"{name}\" en el servidor; termínala allí con tmux -L orchestra kill-session -t <nombre> {error}",
 } as const;
