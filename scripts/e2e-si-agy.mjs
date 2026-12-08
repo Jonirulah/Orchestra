@@ -21,9 +21,11 @@
 // A passive plugin of this script (e2e-capture) records the raw hook payloads: <work>/capture/hooks.jsonl, and
 // <work>/fixtures/ gets them scrubbed (no user folder, no ids of the run).
 // CAREFUL: result.json and the screenshots stay in <work>; keep them out of the repository.
-// Usage: node scripts/e2e-si-agy.mjs <orchestra.exe> <work folder> [model] [--dry] [--turns=trivial,small,deny,risk] [--floor=0.06]
+// Usage: node scripts/e2e-si-agy.mjs <orchestra.exe> <work folder> [model] [--dry] [--replay] [--turns=trivial,small,deny,risk] [--floor=0.06]
 //   --dry: everything except the model turns (costs no quota).
-import { spawn, execFileSync } from 'node:child_process';
+//   --replay: also give the installed plugin the recorded hook payloads of one real turn and read the indicator (costs
+//     no quota; with --dry it is the whole check that can be made without a model).
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -33,8 +35,9 @@ import { fileURLToPath } from 'node:url';
 const argv = process.argv.slice(2);
 const flags = argv.filter((a) => a.startsWith('--'));
 const [exe, work, modelArg] = argv.filter((a) => !a.startsWith('--'));
-if (!exe || !work) { console.error('usage: e2e-si-agy.mjs <exe> <workdir> [model] [--dry] [--turns=a,b]'); process.exit(2); }
+if (!exe || !work) { console.error('usage: e2e-si-agy.mjs <exe> <workdir> [model] [--dry] [--replay] [--turns=a,b] [--floor=0.06]'); process.exit(2); }
 const dry = flags.includes('--dry');
+const replay = flags.includes('--replay');
 const wanted = flags.find((f) => f.startsWith('--turns='))?.slice(8).split(',').filter(Boolean) ?? ['trivial', 'small', 'deny', 'risk'];
 const model = modelArg || 'gemini-4-hydrogen-low';
 // No model turn is started while the account's weekly Gemini quota is below this fraction (0 = no floor).
@@ -246,8 +249,13 @@ try {
   await click("document.querySelector('.xterm-screen')");
   for (let i = 0; i < 4 && !(await ev(`!!${DEAD}`)); i++) { await key('c', 'KeyC', 67, { modifiers: 2 }); await sleep(1500); }
   await waitFor(`!!${DEAD}`, 20000, 'the pane exited');
-  await click(DEAD);
-  try { await waitFor(`!${DEAD}`, 20000, 'the pane restarted'); } catch (e) { out.screen = (await screen()).slice(-1500); await shot('agy-fail.png'); throw e; }
+  // The bar slides in: a click that lands while it still moves misses the button (seen on a loaded machine). Again, then.
+  out.restartClicks = 0;
+  for (let i = 0; i < 3 && (await ev(`!!${DEAD}`)); i++) {
+    await sleep(700);
+    await click(DEAD); out.restartClicks++;
+    try { await waitFor(`!${DEAD}`, 8000, 'the pane restarted'); } catch (e) { if (i === 2) { out.screen = (await screen()).slice(-1500); await shot('agy-fail.png'); throw e; } }
+  }
   await sleep(1500);
   up = await agyUp(60);
   check('agy restarted in the pane', up, true);
@@ -366,7 +374,53 @@ try {
     }
   }
 
-  if (!dry) check('the decision core could read every turn of the translated journal', hookLog().some((l) => l.transcript === 'unreadable'), false);
+  // ---- --replay (costs no quota): the hook payloads of a real turn, through the plugin as the card installed it ----
+  // src-tauri/src/fixtures/agy_hook_probe.jsonl is every hook payload of ONE real turn of agy 1.5.26 (a write the block
+  // rule refuses, two commands, an edit under net/, the hold, a consult through `call_mcp_tool`, the end). Each one is
+  // given to the command of the installed hooks.json, in the plugin's folder and with the variables this pane has, the
+  // way agy runs a hook. No model is called: it shows what the installed plugin, this exe and the pane's indicator do
+  // with what agy really sends. It does not show that agy sends it again.
+  if (replay) {
+    const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, 'hooks.json'), 'utf8')).orchestra;
+    const commandOf = (event) => { const h = hooks[event]?.[0]; return (h?.hooks?.[0] ?? h)?.command ?? null; };
+    const paneEnv = { ...env, USERPROFILE: HOME, ORCHESTRA_PANE: paneId, ORCHESTRA_AGENT_HOOKS: 'agy', ORCHESTRA_AGENT_HOOK_EXE: path.resolve(exe), ORCHESTRA_AGENT_HOOK_DIR: P('data') };
+    // The fixture names the scratch folder of its run `C:\e2e`: back to the folder of this run (the rule is written for it).
+    const here = path.resolve(work);
+    const there = 'C:' + path.win32.sep + 'e2e';
+    const back = (v) => (typeof v === 'string' ? v.replaceAll(there, here).replaceAll('C:/e2e', here.replaceAll(path.win32.sep, '/'))
+      : Array.isArray(v) ? v.map(back) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, back(x)])) : v);
+    const recorded = jsonl(path.join(ROOT, 'src-tauri', 'src', 'fixtures', 'agy_hook_probe.jsonl'));
+    const before = hookLog().length;
+    const seen = { said: [], indicators: [], notRegistered: 0 };
+    const look = async () => { const ind = await indicator(); if (ind?.[1] && seen.indicators.at(-1) !== ind[1]) seen.indicators.push(ind[1]); return ind?.[1] ?? ''; };
+    // The indicator follows the agent scan (every ~2 s): wait for the line a moment of the turn must show.
+    const until = async (re, ms) => { const end = Date.now() + ms; for (;;) { if (re.test(await look()) || Date.now() > end) return; await sleep(400); } };
+    let stops = 0;
+    for (const { event, payload } of recorded) {
+      const command = commandOf(event);
+      if (!command) { seen.notRegistered++; continue; } // PostInvocation: agy has it, the plugin does not ask for it
+      const p = back(payload);
+      const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', ...command.split(' ')], { cwd: PLUGIN, env: paneEnv, input: JSON.stringify(p), encoding: 'utf8', timeout: 20_000, windowsHide: true });
+      let said = null; try { said = JSON.parse(r.stdout); } catch { /* nothing on stdout = no objection */ }
+      if (said) seen.said.push({ word: `${event}:${said.injectSteps ? 'context' : said.decision}`, text: String(said.reason ?? said.injectSteps?.[0]?.systemMessage?.systemMessage ?? '').slice(0, 400) });
+      await look();
+      const file = String(p.toolCall?.args?.Path ?? '');
+      if (event === 'PostToolUse' && /proto\.txt$/.test(file) && p.toolCall?.name === 'edit_file') { await until(/consult due$/, 8000); await shot('agy-replay-due.png'); }
+      if (event === 'Stop') { stops++; await until(stops === 1 ? /consult requested$/ : /consulted$/, 8000); await shot(stops === 1 ? 'agy-replay-held.png' : 'agy-replay-after.png'); }
+    }
+    seen.hooks = hookLog().slice(before).map((l) => `${l.event}:${l.decision}${l.unvalidated ? '!unvalidated' : ''}`);
+    out.replay = seen;
+    out.indicatorAfter = await indicator();
+    check('replay: the installed plugin answered as in the real turn (notice, refusal, hold)', seen.said.map((s) => s.word), ['PreInvocation:context', 'PreToolUse:deny', 'Stop:continue']);
+    check('replay: the refusal carries the owner\'s message', seen.said.find((s) => s.word === 'PreToolUse:deny')?.text.includes('the owner of this test said so') ?? false, true);
+    check('replay: held once, then let go because it was consulted', seen.hooks, ['UserPromptSubmit:context', 'PreToolUse:deny', 'Stop:block', 'Stop:allow']);
+    check('replay indicator: a consult was due before the turn tried to end', seen.indicators.map(plain).includes('SI · consult · risk: sensitive path · 0 this turn · 0 in session · consult due'), true);
+    check('replay indicator: consult requested while the turn was held', seen.indicators.map(plain).includes('SI · consult · risk: sensitive path · 0 this turn · 0 in session · consult requested'), true);
+    check('replay indicator: consulted, with the reason and the counts', plain(out.indicatorAfter?.[1]), 'SI · consult · risk: sensitive path · 1 this turn · 1 in session · consulted');
+    out.treeRow = await ev('document.querySelector(\'[data-testid="si-row"]\')?.innerText.replace(/\\s+/g, " ").trim() ?? null');
+  }
+
+  if (!dry || replay) check('the decision core could read every turn of the translated journal', hookLog().some((l) => l.transcript === 'unreadable'), false);
 
   // ---- remove with the button ----
   await openCard();
