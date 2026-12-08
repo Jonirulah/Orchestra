@@ -117,6 +117,7 @@ export interface AgentKind {
 
 // ---------- strict parser ----------
 
+const STATUSES = ['stable', 'experimental'] as const;
 const ADAPTERS = ['claude', 'agy', 'plain'] as const;
 const SESSION_SOURCES = ['claude', 'agy-log', 'none'] as const;
 const MANAGERS = ['claude', 'provider'] as const;
@@ -126,12 +127,15 @@ const MCP_READERS = ['claude', 'codex', 'opencode', 'agy'] as const;
 const PANE_KINDS = ['claude', 'codex', 'shell'] as const;
 const USAGE = ['claude', 'agy', 'none'] as const;
 const HOOKS = ['claude', 'codex', 'agy-plugin', 'none'] as const;
+const VERIFIED = ['live', 'docs-only'] as const;
 const SO_ACCOUNTS = ['claude', 'codex', 'agy'] as const;
 const SO_TARGETS = ['claude', 'codex', 'opencode', 'agy'] as const;
 
-// The same patterns, character for character, as agent_kinds.rs (`patterns`): they decide what may reach a command line
-// or a path. A path segment starts with a letter or digit, or with ONE dot and then one: never `.`, `..` or `-x`.
+// The same patterns, character for character, as agent_kinds.rs (`PATTERNS`; a test there compares them): they decide
+// what may reach a command line or a path. A path segment starts with a letter or digit, or with ONE dot and then one:
+// never `.`, `..` or `-x`. Only explicit ASCII sets (no \s, \w, \b...): those do not mean the same in both languages.
 const RE_ID = /^[a-z][a-z0-9-]{1,23}$/;
+const RE_LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._()+-]*$/;
 const RE_COMMAND = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const RE_ARG = /^[A-Za-z0-9._=:\/-]+$/;
 const RE_EXE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(exe|cmd|bat)$/;
@@ -142,7 +146,8 @@ const RE_REL = /^\.?[A-Za-z0-9][A-Za-z0-9._-]*(\/\.?[A-Za-z0-9][A-Za-z0-9._-]*)*
 const RE_VAR = /^[A-Z][A-Z0-9_]*$/;
 const RE_RESUME_ARG = /^[A-Za-z0-9._=:\/-]*(\{id\})?$/;
 const RE_VALUE = /^(\{dir\}(\/\.?[A-Za-z0-9][A-Za-z0-9._-]*)*|\{parent\}|[A-Za-z0-9._-]*)$/;
-const RE_URL = /^https:\/\/[^\s"'<>]+$/;
+const RE_LOCATION = /^[A-Za-z0-9.<][A-Za-z0-9 ._<>\/-]*$/;
+const RE_URL = /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._~\/?#=&%+-]*)?$/;
 
 class KindsError extends Error {}
 function fail(path: string, what: string): never { throw new KindsError(`agentkinds.json: ${path} ${what}`); }
@@ -191,8 +196,8 @@ function parseKind(v: unknown, path: string): AgentKind {
   const so = obj(o.secondOpinion, `${path}.secondOpinion`, ['account', 'target']);
   const kind: AgentKind = {
     id: str(o.id, `${path}.id`, RE_ID),
-    name: str(o.name, `${path}.name`, /\S/),
-    status: oneOf(o.status, `${path}.status`, ['stable', 'experimental'] as const),
+    name: str(o.name, `${path}.name`, RE_LABEL),
+    status: oneOf(o.status, `${path}.status`, STATUSES),
     docs: strs(o.docs, `${path}.docs`, RE_URL),
     aliases: strs(o.aliases, `${path}.aliases`, RE_ID),
     detect: {
@@ -242,7 +247,7 @@ function parseKind(v: unknown, path: string): AgentKind {
       const tr = obj(x, p, ['parser', 'location', 'envHome']);
       return {
         parser: orNull(tr.parser, `${p}.parser`, (y, yp) => oneOf(y, yp, TRANSCRIPT_PARSERS)),
-        location: str(tr.location, `${p}.location`, /\S/),
+        location: str(tr.location, `${p}.location`, RE_LOCATION),
         envHome: orNull(tr.envHome, `${p}.envHome`, (y, yp) => str(y, yp, RE_VAR)),
       };
     }),
@@ -259,7 +264,7 @@ function parseKind(v: unknown, path: string): AgentKind {
     consumption: bool(o.consumption, `${path}.consumption`),
     hooks: oneOf(o.hooks, `${path}.hooks`, HOOKS),
     capabilities: { siMode: bool(caps.siMode, `${path}.capabilities.siMode`), guardRules: bool(caps.guardRules, `${path}.capabilities.guardRules`), receipts: bool(caps.receipts, `${path}.capabilities.receipts`) },
-    verified: oneOf(o.verified, `${path}.verified`, ['live', 'docs-only'] as const),
+    verified: oneOf(o.verified, `${path}.verified`, VERIFIED),
     secondOpinion: {
       account: orNull(so.account, `${path}.secondOpinion.account`, (x, p) => oneOf(x, p, SO_ACCOUNTS)),
       target: orNull(so.target, `${path}.secondOpinion.target`, (x, p) => oneOf(x, p, SO_TARGETS)),

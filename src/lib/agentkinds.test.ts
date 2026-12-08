@@ -9,6 +9,7 @@ import {
 
 const FILE = fileURLToPath(new URL('./agentkinds.json', import.meta.url));
 const AGREE = fileURLToPath(new URL('./fixtures/agentkinds_agree.json', import.meta.url));
+const EDITS = fileURLToPath(new URL('./fixtures/agentkinds_edits.json', import.meta.url));
 const raw = () => JSON.parse(fs.readFileSync(FILE, 'utf8'));
 const LEGACY = ['claude', 'codex', 'opencode', 'antigravity'];
 
@@ -71,32 +72,30 @@ test('strict: a value of the wrong type or outside its list is an error', () => 
   bad((_, all) => { all.kinds = {}; }, /kinds must be a list/);
 });
 
-test('what ends up in a command line or a path is restricted to safe characters', () => {
-  const bad = (edit: (k: any) => void) => {
+// The same list of edits as `shared_edits_both_parsers_reject_and_accept_the_same_files` (agent_kinds/tests.rs): what ends
+// up in a command line or a path is restricted to safe characters, and both languages draw the line in the same place.
+test('shared edits: both parsers reject and accept the same files', () => {
+  const edits = JSON.parse(fs.readFileSync(EDITS, 'utf8'));
+  const apply = (e: { kind: number | null; path: (string | number)[]; value: unknown }) => {
     const data = raw();
-    edit(data.kinds[1]);
-    assert.throws(() => parseAgentKinds(data), /invalid value/);
+    const path = [...(e.kind === null ? [] : ['kinds', e.kind]), ...e.path];
+    const slot = at(data, path.slice(0, -1));
+    const last = path[path.length - 1];
+    assert.ok(last in slot, `the edit must replace an existing field: ${JSON.stringify(e)}`);
+    slot[last] = e.value;
+    return data;
   };
-  bad((k) => { k.launch.command = 'codex; rm -rf x'; });
-  bad((k) => { k.launch.command = '$(calc)'; });
-  bad((k) => { k.launch.loginArgs = ['login', '| iex']; });
-  bad((k) => { k.launch.isolatedArgs = ["'x'"]; });
-  bad((k) => { k.launch.resumeArgs = ['resume', '{id} --x']; });
-  bad((k) => { k.mcp.loginArgs = ['mcp', '`n']; });
-  bad((k) => { k.sessionStatus.args = ['login', '&&', 'x']; });
-  bad((k) => { k.detect.exes = ['..\\codex.exe']; });
-  bad((k) => { k.detect.exes = ['codex.ps1']; });
-  bad((k) => { k.account.dirPrefix = '.codex'; });
-  bad((k) => { k.account.dirPrefix = '..\\x-'; });
-  bad((k) => { k.account.defaultDir = '../.codex'; });
-  bad((k) => { k.account.defaultDir = 'C:/x'; });
-  bad((k) => { k.account.env = [{ var: 'codex home', value: '{dir}' }]; });
-  bad((k) => { k.account.env = [{ var: 'CODEX_HOME', value: '{dir}/../x' }]; });
-  bad((k) => { k.account.env = [{ var: 'CODEX_HOME', value: '{home}' }]; });
-  bad((k) => { k.account.prepare.dirs = ['a/b']; });
-  bad((k) => { k.account.prepare.files = [{ name: '..\\x', content: '' }]; });
-  bad((k) => { k.id = 'Codex'; });
-  bad((k) => { k.docs = ['http://example.com']; });
+  assert.ok(edits.invalid.length >= 80, `invalid edits: ${edits.invalid.length}`);
+  for (const e of edits.invalid) assert.throws(() => parseAgentKinds(apply(e)), /^Error: agentkinds\.json: /, `must be rejected: ${JSON.stringify(e)}`);
+  for (const e of edits.valid) assert.doesNotThrow(() => parseAgentKinds(apply(e)), `must be accepted: ${JSON.stringify(e)}`);
+  // A sample of the messages (the unsafe ones name the value).
+  const msg = (kind: number, path: string[], value: unknown) => {
+    try { parseAgentKinds(apply({ kind, path, value })); } catch (err) { return String((err as Error).message); }
+    return '';
+  };
+  assert.equal(msg(1, ['launch', 'command'], 'codex; rm -rf x'), 'agentkinds.json: $.kinds[1].launch.command has an invalid value: "codex; rm -rf x"');
+  assert.equal(msg(1, ['account', 'defaultDir'], '../.codex'), 'agentkinds.json: $.kinds[1].account.defaultDir has an invalid value: "../.codex"');
+  assert.equal(msg(1, ['docs'], ['http://example.com']), 'agentkinds.json: $.kinds[1].docs[0] has an invalid value: "http://example.com"');
 });
 
 test('rules between fields', () => {
