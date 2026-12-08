@@ -1817,6 +1817,13 @@ function contextPlan(a, models, panel) {
 
 // With "fallback_on_broken": true in the config, a model the health check found broken is replaced by the first usable
 // one (ask default, panel, then the rest) of ANOTHER provider; the header says so. Off by default: the call fails instead.
+// One line about the advisors the last health check found degraded (usable, with a problem: quota of one family at 0,
+// an old version, no credit left...).
+function healthNote(names) {
+  const rep = doctorCached();
+  const w = names.filter((n) => rep?.models?.[n]?.status === "warn").map((n) => `${n}: ${rep.models[n].reason}`);
+  return w.length ? ` · health warning: ${w.join("; ")}` : "";
+}
 function brokenSwap(model) {
   const cfg = loadConfig(), rep = doctorCached();
   const h = rep?.models?.[model];
@@ -1854,7 +1861,7 @@ async function askTool(a, signal) {
   catch (e) { return reply(`${model}: ${e.message}`, true); }
   const id = newThread(model, a, [{ name: model, ok: true, ...x, folder }], folder, signal);
   markSession(id, cp);
-  return reply(`(${cp.note}${swapped} · ${id ? `thread ${id} · ` : ""}${info}${imageSummary(images, imageNotes)})\n\n${x.header}\n\n${x.text}${threadHint(id)}`);
+  return reply(`(${cp.note}${swapped}${healthNote([model])} · ${id ? `thread ${id} · ` : ""}${info}${imageSummary(images, imageNotes)})\n\n${x.header}\n\n${x.text}${threadHint(id)}`);
 }
 
 // A new consult that is not blind becomes the session thread (what was sent: the transcript up to its newest part).
@@ -1894,7 +1901,7 @@ async function panelTool(a, signal) {
   // Effort max: every member fresh and the last one blind (no transcript: it is not anchored by the agent's story).
   const blindOf = (m) => cp.mode === "blind" || (cp.blindOne && list.length > 1 && m === list[list.length - 1]);
   const prepared = list.map((m) => ({ m, ...prepareInput(a, m, { blind: blindOf(m), role: roleOf(a, m) }) }));
-  const head = `${cp.note}${cp.blindOne && list.length > 1 ? ` · ${list[list.length - 1]} blind` : ""}`;
+  const head = `${cp.note}${cp.blindOne && list.length > 1 ? ` · ${list[list.length - 1]} blind` : ""}${healthNote(list)}`;
   if (a.dry_run) return reply(`${head}\n` + prepared.map((p) => `${p.m}: ${p.info}${p.folderNote ? ` · ${p.folderNote}` : ""}, ${p.user.length} characters`).join("\n") + imageSummary(prepared[0].images, prepared[0].imageNotes, true));
   const call = liveCall(a.question);
   const res = await Promise.allSettled(prepared.map((p) => p.tooBig ? Promise.reject(new Error(p.tooBig)) : askOne(p.m, p.user, { effort: a.effort, folder: p.folder, images: p.images, folderNote: p.folderNote, call, question: a.question, signal })));

@@ -144,3 +144,16 @@ test('a broken model is refused with the reason; fallback_on_broken asks another
     }
   } finally { api.srv.close(); }
 });
+
+test('a degraded model (usable, with a problem) still answers, with a one-line health warning in the header', async () => {
+  const env = { SECOND_OPINION_AGY: FAKE, FAKE_AGY_VERSION: '1.0.3' };
+  const d = dataDir(config(['argon']));
+  await doctor(d, env);
+  const s = server({ SECOND_OPINION_DATA_DIR: d, ...env });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'argon', question: 'q', include_session: false });
+    assert.ok(!r.isError, r.content[0].text);
+    assert.match(r.content[0].text.split('\n')[0], / · health warning: argon: version 1\.0\.3 is older than 1\.5\.25/);
+  } finally { s.close(); }
+});
