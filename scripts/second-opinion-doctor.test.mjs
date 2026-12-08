@@ -8,7 +8,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { server } from './second-opinion-client.mjs';
+import { server, emptyCodexHome } from './second-opinion-client.mjs';
 
 const ROOT = path.join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BUNDLE = process.env.SO_BUNDLE || path.join(ROOT, 'src-tauri', 'addons', 'second-opinion.mjs'); // SO_BUNDLE: an older bundle, to see these tests fail
@@ -33,7 +33,7 @@ const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k
 // The CLIs a test does not double are the inert one (found, and broken): the health check never runs the agy, claude or
 // codex of this machine (their `usage` goes to the real account). A test that wants "not installed" passes undefined.
 const NO_CLI = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion', 'no-cli.mjs');
-const SAFE = { SECOND_OPINION_NO_DOCTOR: '1', SECOND_OPINION_AGY: NO_CLI, SECOND_OPINION_CLAUDE: NO_CLI, SECOND_OPINION_CODEX: NO_CLI };
+const SAFE = { SECOND_OPINION_NO_DOCTOR: '1', SECOND_OPINION_AGY: NO_CLI, SECOND_OPINION_CLAUDE: NO_CLI, SECOND_OPINION_CODEX: NO_CLI, CODEX_HOME: emptyCodexHome() };
 // Runs `--doctor --force` (async: the fake HTTP servers live in this same process) and returns { rep, out }. With `args`,
 // another health mode (`--doctor-live <model>`): `rep` is then its JSON.
 function doctor(d, env = {}, base = cleanEnv(), args = ['--doctor', '--force']) {

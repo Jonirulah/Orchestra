@@ -27,7 +27,7 @@ import { scrub, validSessionId, SECRET } from "./privacy.mjs";
 import { norm, realOf, localPath, forbiddenIn, readFiles as readFilesBounded, BINARY } from "./guards.mjs";
 import { familyOf, hostFamily, familiesOf, usableFamilies, defaultPanel, panelSubstitute, countTokens, inert, inertHead } from "./families.mjs";
 import { GIT_SAFE, git as gitRun, gitDelta, gitHead, ownerMessages, ownerRequestBlock } from "./blind.mjs";
-import { CEILING, isDeep, limitsFor, systemAt, budgetHint, DEEP_FOLLOW_UP, httpEffort, effortRejected, codexEffort, agyEffort, cmpVersion } from "./depth.mjs";
+import { CEILING, isDeep, limitsFor, systemAt, budgetHint, DEEP_FOLLOW_UP, httpEffort, effortRejected, codexEffort, agyEffort, cmpVersion, helpHasFlag } from "./depth.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.SECOND_OPINION_DATA_DIR || DIR;
@@ -1144,6 +1144,48 @@ function codexExe(prov) {
   const cands = [process.env.SECOND_OPINION_CODEX, prov.exe, path.join(process.env.LOCALAPPDATA || "", "Programs", "OpenAI", "Codex", "bin", "codex.exe")].filter(Boolean);
   return cands.find((c) => fs.existsSync(c)) || "codex";
 }
+// ---------- Codex CLI: what the installed one can do, and what its config starts ----------
+// Read from its own --version and `exec --help`, never assumed (once per executable). NOT CHECKED WITH A REAL CODEX: it
+// was not installed where this was written; the tests run against a double.
+const codexFactsCache = new Map();
+function codexFacts(prov, env) {
+  const exe = codexExe(prov);
+  if (!codexFactsCache.has(exe)) codexFactsCache.set(exe, (async () => {
+    const [v, h] = await Promise.all([runBrief(exe, ["--version"], env, 15_000), runBrief(exe, ["exec", "--help"], env, 15_000)]);
+    const help = h.ok ? h.out : "";
+    return { version: vParts(v.out).join(".") || null, help, ephemeral: helpHasFlag(help, "--ephemeral") };
+  })().catch(() => ({ version: null, help: "", ephemeral: false })));
+  return codexFactsCache.get(exe);
+}
+/**
+ * What the config.toml of a Codex account starts with every `codex exec`, the advisor's too: its MCP servers (the
+ * read-only sandbox covers the commands Codex runs, not those servers) and a notify or hook program. Names only: no
+ * value of the file is ever kept or returned.
+ */
+function codexLoads(env = {}) {
+  const home = env.CODEX_HOME || process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+  let t = ""; try { t = fs.readFileSync(path.join(home, "config.toml"), "utf8").slice(0, 1_000_000); } catch {}
+  const mcp = new Map(); // id → enabled
+  let own = null, top = true, hooks = false;
+  for (const l of t.split(/\r?\n/)) {
+    if (/^\s*#/.test(l)) continue;
+    const h = l.match(/^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/);
+    if (h) {
+      top = false;
+      const m = h[1].match(/^mcp_servers\s*\.\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*(\..*)?$/);
+      const id = m ? m[1] || m[2] || m[3] : null;
+      own = id && !m[4] ? id : null; // the server's own table, not one below it (its env)
+      if (id && !mcp.has(id)) mcp.set(id, true);
+      if (/^hooks(\s*\.|$)/.test(h[1])) hooks = true;
+      continue;
+    }
+    if (own && /^\s*enabled\s*=\s*false\b/.test(l)) mcp.set(own, false);
+    if (top && /^\s*notify\s*=/.test(l) && !/^\s*notify\s*=\s*\[\s*\]\s*(#.*)?$/.test(l)) hooks = true;
+    if (top && /^\s*mcp_servers\s*=/.test(l)) mcp.set("(inline table)", true);
+  }
+  if (!hooks) { try { hooks = fs.existsSync(path.join(home, "hooks.json")); } catch {} }
+  return { mcp: [...mcp].filter(([, on]) => on).map(([id]) => scrub(String(id)).slice(0, 40)), hooks };
+}
 // Images: `codex exec --image <file>` (the -i/--image flag of the shared options, seen in the 0.174.0 binary; NOT TESTED
 // for real: Codex is not installed on the development machine). They go before --sandbox: --image takes several values
 // and would swallow the trailing "-".
@@ -1155,11 +1197,15 @@ async function callCodex(cfg, mod, prov, user, effort, folder, env = {}, images 
     const imgPaths = images.length ? writeImages(path.join(empty, "images"), images) : [];
     const system = systemAt(SYSTEM, deep) + "\n" + (folder ? withFolder(folder, { tools: "(read only)", search: searchCodex(deep), blocked: BLOCKED_CODEX, deep }) : NO_FOLDER)
       + (imgPaths.length ? `\n${IMG_DATA}\n${IMG_ATTACHED}` : "");
-    const eff = effort || mod.effort;
-    const args = ["exec", ...imgPaths.flatMap((p) => ["--image", p]), "--sandbox", "read-only", "--skip-git-repo-check", "--color", "never", "--output-last-message", out, "--cd", folder || empty,
-      ...(mod.id ? ["-m", mod.id] : []), ...(eff ? ["-c", `model_reasoning_effort=${eff === "max" ? "xhigh" : eff}`] : []), ...(prov.args || []), "-"];
+    // Effort: "max" goes as it is to a CLI that takes it; an older one gets xhigh and the header says so (never lowered
+    // without a word). --ephemeral (no session file kept by Codex) only when its --help lists it.
+    const facts = await codexFacts(prov, env);
+    const eff = codexEffort(effort || mod.effort, facts.version, facts.help);
+    let effNote = eff.note;
+    const argsFor = (level) => ["exec", ...imgPaths.flatMap((p) => ["--image", p]), "--sandbox", "read-only", "--skip-git-repo-check", "--color", "never", ...(facts.ephemeral ? ["--ephemeral"] : []), "--output-last-message", out, "--cd", folder || empty,
+      ...(mod.id ? ["-m", mod.id] : []), ...(level ? ["-c", `model_reasoning_effort=${level}`] : []), ...(prov.args || []), "-"];
     const closing = folder ? "Look in the folder at whatever you need and answer the <agent_question>. Do not modify anything." : "Answer the <agent_question> now with what you have here: do not use tools.";
-    const { so, se, code, cutOff } = await new Promise((ok, bad) => {
+    const run = (args) => new Promise((ok, bad) => {
       if (signal?.aborted) return bad(cancelledError());
       const p = launch(codexExe(prov), args, { cwd: empty, windowsHide: true, env: { ...process.env, NO_COLOR: "1", SECOND_OPINION_DEPTH: "1", ...env } });
       let so = "", se = "", cutOff = null;
@@ -1172,15 +1218,27 @@ async function callCodex(cfg, mod, prov, user, effort, folder, env = {}, images 
       p.on("close", (code) => { clearTimeout(t); stopWatching(); ok({ so, se, code, cutOff }); });
       p.stdin.end(system + "\n\n" + user + "\n\n" + closing);
     });
+    const readOut = () => { try { return fs.readFileSync(out, "utf8").trim(); } catch { return ""; } };
+    let { so, se, code, cutOff } = await run(argsFor(eff.send));
+    // This Codex does not take "max" after all (whatever its version says): once more with xhigh, and the header says so.
+    if (eff.send === "max" && !cutOff && code !== 0 && !readOut() && /model_reasoning_effort|reasoning effort|unknown variant/i.test(se + so)) {
+      effNote = "effort max refused by this Codex: xhigh was used";
+      ({ so, se, code, cutOff } = await run(argsFor("xhigh")));
+    }
     if (cutOff === CANCELLED) throw cancelledError();
     if (cutOff) throw new Error(`codex (${mod.id || "default"}): ${cutOff}`);
-    let text = ""; try { text = fs.readFileSync(out, "utf8").trim(); } catch {}
+    const text = readOut();
     if (code !== 0 || !text) {
       const msg = (se + "\n" + so).trim().split("\n").filter((l) => /error|auth|login|quota|limit|model|denied/i.test(l)).slice(-4).join(" | ") || `exit ${code}`;
       throw new Error(`codex (${mod.id || "default"}): ${msg.slice(0, 600)}`);
     }
-    const u = (so.match(/tokens used:?\s*([\d,.]+)/i) || [])[1];
-    return { text, output: u ? Number(u.replace(/[,.]/g, "")) : undefined, cost: 0, note: "ChatGPT subscription" };
+    // Usage: Codex prints "tokens used" and the number on stderr (stdout carries the answer). It is the total of the
+    // turn, not an output count: it goes in the note as what it is.
+    const used = /tokens used:?\s*(\d[\d,.]*)/i;
+    const u = (se.match(used) || so.match(used) || [])[1];
+    const total = u ? Number(u.replace(/[,.]/g, "")) : 0;
+    const kept = facts.ephemeral ? "" : ` · session kept by Codex in its own folder (${facts.help ? "this CLI has no --ephemeral" : "its --help could not be read"})`;
+    return { text, cost: 0, note: "ChatGPT subscription" + (total ? ` · ${total >= 1000 ? (total / 1000).toFixed(1) + "k" : total} tokens in all` : "") + kept, effortNote: effNote || null };
   } finally {
     try { fs.rmSync(empty, { recursive: true, force: true }); } catch {}
   }
@@ -1834,8 +1892,16 @@ async function checkCli(type, prov, cfg, models) {
       if (!a.signedIn) a.problems.push({ msg: `no Claude sign-in found in ${c.dir ? "this account's folder" : "~/.claude"}`, fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `claude` once in a terminal to sign in" });
     } else if (type === "codex") {
       const home = c.dir || process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
-      a.signedIn = fs.existsSync(path.join(home, "auth.json"));
-      if (!a.signedIn) a.problems.push({ msg: "Codex is not signed in (no auth.json)", fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `codex login`" });
+      // A sign-in kept in the OS keyring leaves no auth.json: the CLI itself is asked, and only its exit code is used
+      // (what it prints can show a masked key). An older CLI without `login status` fails here: the file decides, as before.
+      a.signedIn = fs.existsSync(path.join(home, "auth.json")) || (await runBrief(r.exe, ["login", "status"], accountEnv("codex", c), 15_000)).ok;
+      a.loads = codexLoads(accountEnv("codex", c));
+      if (a.loads.mcp.length || a.loads.hooks) {
+        const n = a.loads.mcp.length;
+        const what = [n ? `${n} MCP server${n === 1 ? "" : "s"} (${a.loads.mcp.slice(0, 6).join(", ")}${n > 6 ? ", ..." : ""})` : "", a.loads.hooks ? "a notify or hook program" : ""].filter(Boolean).join(" and ");
+        a.problems.push({ msg: `its Codex config starts ${what} with every consult: the read-only sandbox does not cover them`, fix: "set `enabled = false` under each [mcp_servers.<name>] and remove `notify` and the hooks in the config.toml of this Codex account (Second Opinion cannot turn them off for it yet)" });
+      }
+      if (!a.signedIn) a.problems.unshift({ msg: "Codex is not signed in (no auth.json, and `codex login status` does not say it is)", fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `codex login`" });
     }
     a.writeBlock = writeBlockOf(type, a.id, r.version);
     if (a.writeBlock.state === "FAILED") a.problems.push({ msg: `a live test could write a file with this account${a.writeBlock.version ? ` (${type} ${a.writeBlock.version})` : ""}: writes are NOT blocked`, fix: `do not give this advisor a project folder; update ${type} and run the live test again in the Second Opinion card` });
@@ -1922,7 +1988,7 @@ function capsOf(type, mod, self, pr = null) {
     : { read: self.read, search: self.search, writeBlocked: true, how: `read_file/list_dir/grep/glob, read-only (self-test: read ${self.read ? "ok" : "FAILED"}, search ${self.search ? "ok" : "FAILED"}, escape ${self.confined ? "refused" : "NOT refused"})` };
   if (type === "agy") return { read: true, search: self.search, writeBlocked: s.blocked, probe: s.probe, how: "read_file + the read-only search server (grep/glob); writes, commands and URLs denied by its settings" + s.note };
   if (type === "claude") return { read: true, search: true, writeBlocked: s.blocked, probe: s.probe, how: "Read/Grep/Glob only, everything else denied (dontAsk), no MCP, safe mode" + s.note };
-  if (type === "codex") return { read: true, search: true, writeBlocked: s.blocked, probe: s.probe, how: "read-only sandbox without network (rg, git grep)" + s.note };
+  if (type === "codex") return { read: true, search: true, writeBlocked: s.blocked, probe: s.probe, how: "read-only sandbox without network (rg, git grep)" + s.note + ((pr?.accounts || []).some((a) => a.loads && (a.loads.mcp.length || a.loads.hooks)) ? "; the MCP servers and hooks of the Codex config are NOT covered by that sandbox" : "") };
   return { read: false, search: false, writeBlocked: true, how: "unknown provider type" };
 }
 

@@ -115,8 +115,18 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   what it saw per account and CLI version. The health check and the `providers` tool now say whether the write-block of an
   account was verified by a live test, is *not live-tested* (it rests on the settings passed to the CLI) or *FAILED* (the test
   wrote a file: a warning on the account, write-blocked: no on its models and in the header of their answers).
+- Second Opinion's health check **warns when a Codex account's config starts MCP servers or a `notify`/hook program**: Codex
+  runs them next to the advisor too and its read-only sandbox does not cover them. They are named with the fix; turning them
+  off for the advisor is not done yet.
 
 ### Fixed
+
+- **Second Opinion with Codex** (tested against a stand-in of its CLI only: not verified with a real Codex): a sign-in kept in the
+  OS keyring is no longer reported as "not signed in" (`codex login status` is asked when there is no `auth.json`); the tokens
+  Codex reports reach the header (they were looked for in the wrong stream) as the total they are; effort `max` is no longer
+  lowered to `xhigh` without a word (sent as `max` from Codex 0.174.0 on, else `xhigh` and said, and a CLI that refuses it is
+  asked once more with `xhigh`); and the consult runs with `--ephemeral` when the CLI has it, so it is not kept in Codex's
+  sessions folder.
 
 - **Long sessions lost the question with Antigravity models** (also in 0.5.x): agy silently cuts a message over ~191 KB, so a
   long transcript could push the question out. The whole message is now kept under 175 KB (the transcript shrinks to the first

@@ -442,6 +442,15 @@ and searches the project itself instead of trusting the summary it was sent. All
 | Codex | read-only sandbox | `rg`, `git grep` in the sandbox | read-only sandbox without network |
 | OpenRouter, OpenAI, local server | `read_file`, `list_dir` | `grep`, `glob` | there is no write tool |
 
+**Codex is not verified with a real Codex.** It was not installed where this was built, so everything about it is tested
+against a stand-in of its CLI. What the server does: it runs the consult with `--ephemeral` when the installed CLI lists that
+flag, so the prompt is not kept in Codex's sessions folder (otherwise the header says the session was kept); effort `max` goes
+as `max` from Codex 0.174.0 on and as `xhigh` before it, said in the header (a CLI that refuses `max` is asked once more with
+`xhigh`); and the header shows the total tokens Codex reports. One thing it does **not** do yet: Codex starts the MCP servers
+and the `notify` or hook programs of its own `config.toml` with every run, the advisor's included, and its read-only sandbox
+does not cover them. The health check warns on that account and names them; disable them there (`enabled = false` under each
+`[mcp_servers.<name>]`) if the advisor must have no side effects.
+
 OpenAI-style models get those four tools in a loop (several calls per round, in parallel), confined to the folder: `..`, junctions
 and links out of it, absolute paths elsewhere, `.env`/key/certificate files and very large or binary files are refused. The loop
 stops at `http_tool_rounds` rounds (20), `http_tool_bytes` of tool output (400 KB) or `http_cost_cap` dollars per consult
@@ -457,7 +466,8 @@ The card's **Advisors: are they ready?** section checks every provider in use, w
 
 - **Installed**: where the CLI (`agy`, `claude`, `codex`) is, its version and whether it is older than the oldest one checked;
   a PATH entry that points to a folder that no longer exists is named.
-- **Signed in**: `agy usage` for each Google account, the sign-in files of Claude and Codex, and for an API key a free check
+- **Signed in**: `agy usage` for each Google account, the sign-in files of Claude and Codex (for Codex also `codex login
+  status`, because a sign-in kept in the OS keyring leaves no file), and for an API key a free check
   (OpenRouter `/key`, other APIs `/models`). An OpenRouter key put where another API is expected, or a key OpenRouter does
   not know ("User not found"), is reported with the fix.
 - **Quota or credit**: what is left in each Antigravity quota family (Gemini, Claude/GPT) and of an OpenRouter key's limit.
