@@ -1638,8 +1638,17 @@ fn the_real_mode_core_refuses_writes_into_orchestras_own_folders() {
         refused(go(with(shell(format!("echo x > {}", si.join("config.json").display())), json!({ "agent_id": "a1" }))), "a subagent");
         let patch = format!("*** Begin Patch\n*** Add File: {}\n+x\n*** End Patch", si.join("config.json").display());
         refused(go(with(fixture("pre_apply_patch"), json!({ "tool_input": { "command": patch } }))), "a patch");
+        // Relative to the call's folder (Codex puts the command's own workdir in the top-level `cwd`).
+        let here = json!({ "cwd": data.display().to_string() });
+        refused(go(with(shell(r"echo x > si\config.json".into()), here.clone())), "a relative redirection");
+        refused(go(with(with(fixture("pre_bash"), json!({ "tool_input": { "command": ["powershell", "-Command", "Set-Content si/config.json x"] } })), here.clone())), "a command as a list of words");
+        let si_file = si.join("config.json").display().to_string();
+        for patch in [format!("*** Begin Patch\n*** Delete File: {si_file}\n*** End Patch"), "*** Begin Patch\n*** Update File: notes.txt\n*** Move to: si/config.json\n@@\n-a\n+b\n*** End Patch".to_string()] {
+            refused(go(with(with(fixture("pre_apply_patch"), json!({ "tool_input": { "command": patch } })), here.clone())), "a patch that deletes or moves into it");
+        }
         // Reading them is not writing them.
         assert_eq!(go(shell(format!("cat {}", si.join("hook.log").display()))), None, "a read (pane {pane:?})");
+        assert_eq!(go(with(shell(r"type si\hook.log".into()), here.clone())), None, "a relative read (pane {pane:?})");
         assert_eq!(go(fixture("pre_bash")), None, "elsewhere (pane {pane:?})");
     }
 }
