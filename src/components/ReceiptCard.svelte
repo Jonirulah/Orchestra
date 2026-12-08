@@ -40,7 +40,7 @@
   function details(c: WarningCode, x: Receipt): { items: string[]; more: number } {
     if (c === 'test-erosion') return { items: x.erosionFiles ?? [], more: moreCount((x.erosionFiles ?? []).length, x.erosionCount ?? 0) };
     if (c === 'risky-unvalidated') return { items: x.risky ?? [], more: moreCount((x.risky ?? []).length, x.riskyCount ?? 0) };
-    if (c === 'zero-tests' || c === 'no-test-evidence') return { items: x.unproven ? [x.unproven.cmd] : [], more: 0 };
+    if (c === 'zero-tests' || c === 'no-test-evidence' || c === 'output-truncated') return { items: x.unproven ? [x.unproven.cmd] : [], more: 0 };
     if (c === 'dirty-after-test') return { items: x.dirtyAfterTest, more: moreCount(x.dirtyAfterTest.length, x.dirtyCount) };
     if (c === 'outside-writes') return { items: x.outside, more: moreCount(x.outside.length, x.outsideCount) };
     if (c === 'failed-unretried') return { items: x.failedUnretried.map((f) => (f.exit == null ? f.cmd : `${f.cmd} (${t('guard.receipt.exit', { code: f.exit })})`)), more: moreCount(x.failedUnretried.length, x.failedCount) };

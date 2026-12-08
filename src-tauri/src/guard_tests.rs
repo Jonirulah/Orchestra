@@ -406,7 +406,7 @@ fn hooks_install_is_reversible_and_keeps_what_is_not_ours() {
     let once = v.clone();
     apply_hooks(&mut v, "C:\\Program Files\\Orchestra\\orchestra.exe", "C:\\Users\\a\\AppData\\Roaming\\dev.orchestra.app", true, true);
     assert_eq!(v, once);
-    // Only receipts: no PreToolUse of ours (no process per tool call when there are no rules).
+    // Only receipts (rules switch off): no PreToolUse of ours, no process per tool call.
     apply_hooks(&mut v, "o.exe", "d", true, false);
     assert_eq!(v["hooks"]["PreToolUse"], json!([foreign]));
     assert_eq!(v["hooks"]["PostToolUse"].as_array().unwrap().len(), 1);
@@ -430,16 +430,24 @@ fn settings_files_follow_the_switches() {
     std::fs::write(&main, "{\n  \"statusLine\": { \"type\": \"command\", \"command\": \"x\" }\n}\n").unwrap();
     let read = |p: &Path| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap();
 
-    // Defaults: receipts on, no enabled rule → receipt hooks only.
-    assert_eq!(wanted(&data), (true, false));
+    // Defaults: receipts on, rules on with no rule yet → PreToolUse too: it keeps agents out of the guard folder
+    // before the first rule exists.
+    assert_eq!(wanted(&data), (true, true));
     let only = refresh_settings(&data).expect("hooks-only file");
-    assert!(read(&main)["hooks"]["PostToolUse"].is_array() && read(&main)["hooks"].get("PreToolUse").is_none());
+    assert!(read(&main)["hooks"]["PostToolUse"].is_array() && read(&main)["hooks"]["PreToolUse"].is_array());
     assert_eq!(read(&main)["statusLine"]["command"], "x");
     assert!(read(&only)["hooks"]["UserPromptSubmit"].is_array() && read(&only).get("statusLine").is_none());
 
-    // The samples are disabled: still no PreToolUse. Enabling one adds it; an expired one does not count.
-    ensure_samples(&data);
+    // The rules switch off: no PreToolUse.
+    save_config(&data, |c| c.rules = false).unwrap();
     assert_eq!(wanted(&data), (true, false));
+    refresh_settings(&data);
+    assert!(read(&main)["hooks"].get("PreToolUse").is_none());
+    save_config(&data, |c| c.rules = true).unwrap();
+
+    // The samples are disabled (or expired): PreToolUse stays, for the guard folder.
+    ensure_samples(&data);
+    assert_eq!(wanted(&data), (true, true));
     set_rule_enabled(&data, "global/sample-repo-engine", true).unwrap();
     assert_eq!(wanted(&data), (true, true));
     refresh_settings(&data);
@@ -494,4 +502,17 @@ fn command_regex_is_a_search_and_anchors_narrow_it() {
     assert_eq!(ids("node --test"), ["loose"]);
     assert_eq!(ids("cd x && node --test"), ["loose"]);
     assert_eq!(ids("npm test"), Vec::<String>::new());
+}
+
+#[test]
+fn with_the_rules_switch_on_and_no_rule_the_hook_still_guards_its_folder_and_is_silent_otherwise() {
+    let data = tmp("norules");
+    assert!(load_rules(&data).0.is_empty());
+    assert_eq!(wanted(&data), (true, true), "PreToolUse is installed with no rule yet");
+    let rules_file = guard_dir(&data).join("rules.json").to_string_lossy().into_owned();
+    let out = hook(&data, &pre("Write", json!({"file_path": rules_file, "content": "{\"rules\": []}"}), S1)).expect("refused");
+    assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert!(hook(&data, &pre("Bash", json!({"command": "cargo test"}), S1)).is_none(), "no rule: nothing to say");
+    assert!(hook(&data, &pre("Read", json!({"file_path": rules_file}), S1)).is_none());
+    let _ = std::fs::remove_dir_all(&data);
 }

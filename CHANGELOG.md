@@ -100,11 +100,14 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   existing tests (test files deleted, tests removed, ignored or skipped, assertions removed, tolerances widened, lint allows in
   test code), and `UNVALIDATED risky-edits` the files it edited on the Super Intelligence risk paths, or in a large diff, with
   no Second Opinion consult after. Every receipt states how many code files were edited. Still plain code, no tokens, at most
-  8 lines.
+  8 lines. Text that the command line prints itself (`echo`, `Write-Host` …) is never evidence; with a hidden exit code a
+  passing summary wins over incidental words (`panicked at`, `SCRIPT ERROR`) and a failing one (`ℹ fail 1`) is a failure;
+  a long output kept as a preview is read from its saved file, or reported as `output-truncated`.
 - **Guard rules (Settings → Rules).** Your own rules, checked before an agent uses a tool: `warn` adds a note, `block` denies the
   action with your message. Conditions on tool, path glob, command regex, folder and staged diff; optional expiry; global and
   per-project files that only you edit. The page shows each rule's switch, times fired and last time, and the recent firings.
-  Agents can read them (`list_rules` MCP tool) but cannot change them. Three disabled samples are included.
+  Agents can read them (`list_rules` MCP tool) but cannot change them, also before the first rule exists (the hook is there
+  whenever the rules switch is on). Three disabled samples are included.
 - **One settings file, every hook.** Receipts, guard rules and the Super Intelligence mode reach the Claude Code agents Orchestra
   launches through hooks in Orchestra's own `--settings` file, all in the same file (a terminal takes one); your Claude settings
   are untouched. Each hook is Orchestra's own executable, works offline and lets the agent continue on any failure. A call

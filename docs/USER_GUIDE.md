@@ -271,6 +271,15 @@ any model: it reads the subagent's transcript and counts. It costs no tokens.
   matched nothing — is reported as `zero-tests`, and an exit 0 whose output shows no test at all (it was sent to a file, for
   example) as `no-test-evidence`: neither is a pass. Builds, linters and type checkers (`cargo build`, `tsc`, `eslint`,
   `npm run lint`, `cargo test --no-run`) go by their exit code.
+- **What counts as the runner's output:** text that the same command line prints itself (`echo`, `printf`, `Write-Output`,
+  `Write-Host`) is never evidence, and when another command prints into the same output, the runner's own "0 tests" is not
+  overridden by a count that could be that command's text. When the exit code is hidden (`| tail`, `;`), a summary that counts
+  passed tests (`test result: ok. 9 passed`, `Tests 41 passed`) wins over incidental words such as `panicked at` (a
+  `should_panic` test), Godot's `SCRIPT ERROR` or "2 errors" in a log line; a summary that says failed (`1 failed`,
+  `ℹ fail 1`, `test result: FAILED`) is a failure.
+- **Long outputs:** when Claude Code keeps only the start of a long output, the receipt reads the end of the saved file (the
+  last 64 KB, only from the session's `tool-results` folder). If it cannot, the run is `output-truncated` (unknown), not
+  `no-test-evidence`.
 - **Test erosion:** `test-erosion` — what the subagent's own edits did to tests that were already there: test files deleted,
   tests removed, tests ignored or skipped (`#[ignore]`, `@pytest.mark.skip`, `it.skip`, `xit`, `test.todo`, GUT's `pending()`,
   `t.Skip()` …), assertions removed, numeric tolerances widened, lint allows added in test code — with the files (three at
@@ -332,6 +341,8 @@ with these words".
 - The page shows, for each rule, its switch, how many times it fired and when it last did, plus the recent firings (rule, tool and
   what was stopped). Rules with mistakes are listed and ignored.
 - Agents can read the rules (`list_rules` MCP tool) but cannot add, edit or disable them: writes to the rules folder are denied.
+  This holds as soon as the rules switch is on, before the first rule exists: the hook is there with no rule and says nothing
+  to tool calls that do not touch that folder.
 - Rules and receipts reach Claude Code agents **launched from Orchestra** through hooks in Orchestra's own settings file (the one it
   already passes with `--settings`). Your Claude settings are not modified. Switching them applies to agents launched afterwards.
   The hooks of the [Super Intelligence mode](#super-intelligence-mode) travel in that same file: a terminal in the mode gets all of
