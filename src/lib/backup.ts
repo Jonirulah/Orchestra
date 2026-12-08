@@ -17,6 +17,8 @@ import { sanitizeCustomThemes, withUniqueIds } from './themeimport.ts';
 import { t } from './i18n.ts';
 import { mergeSaved, normalizeSaved, SAVED_LIMITS } from './savedws.ts';
 import type { SavedWorkspace } from './savedws.ts';
+import { normalizeTags, pruneTags, TAG_LIMITS } from './acctags.ts';
+import type { AccountTag } from './acctags.ts';
 
 export const BACKUP_APP = 'orchestra-backup';
 export const BACKUP_FORMAT = 1;
@@ -44,6 +46,8 @@ export interface BackupState {
   ignoredDirs: string[];
   /** Saved workspaces (savedws.ts). Optional: older states and backups don't have it. */
   savedWorkspaces?: SavedWorkspace[];
+  /** Account tags (acctags.ts). Optional: older states don't have it. */
+  accountTags?: AccountTag[];
 }
 
 export interface BackupFile {
@@ -59,6 +63,8 @@ export interface BackupFile {
   activeId: string;
   ignoredDirs: string[];
   savedWorkspaces: SavedWorkspace[];
+  /** Account tags, members by account id, without `last`. Travels with the accounts section. */
+  accountTags: AccountTag[];
 }
 
 /** Already validated and clean: what the import dialog offers. */
@@ -72,11 +78,15 @@ export interface BackupSections {
   ignoredDirs: string[];
   /** Absent = the file predates saved workspaces (when replacing, the current ones stay). */
   savedWorkspaces?: SavedWorkspace[];
+  /** Absent = the file predates account tags (when replacing accounts, the current tags stay, pruned to the new accounts). */
+  accountTags?: AccountTag[];
 }
 
 export interface BackupSummary {
   hosts: number;
   accounts: number;
+  /** Account tags it brings (part of the accounts section). */
+  tags: number;
   themes: number;
   workspaces: number;
   panes: number;
@@ -102,6 +112,7 @@ export interface BackupReport {
   settings: boolean;
   hostsAdded: number; hostsSkipped: number;
   accountsAdded: number; accountsSkipped: number;
+  tagsAdded: number; tagsMerged: number;
   themesAdded: number; themesSkipped: number;
   workspacesAdded: number; workspacesSkipped: number;
   panesAdded: number;
@@ -387,6 +398,8 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     activeId: state.activeId, ignoredDirs: state.ignoredDirs.filter((d) => typeof d === 'string'),
     // They already come without live ids, Claude session or secret environment (savedws.ts); normalizeSaved guarantees it again.
     savedWorkspaces: normalizeSaved(clone(state.savedWorkspaces ?? [])),
+    // `last` is local (which account this PC opened last): it doesn't travel.
+    accountTags: normalizeTags(pruneTags(state.accountTags ?? [], state.accounts), { keepLast: false }),
   });
 }
 
@@ -422,6 +435,7 @@ export function parseBackup(input: string): ParseBackupResult {
   if (!dirsRaw) return fail(t('settings.data.backup.errTooMany', { what: 'ignoredDirs' }));
   if (!wsRaw) return fail(t('settings.data.backup.errTooMany', { what: 'workspaces' }));
   if (Array.isArray(raw.savedWorkspaces) && raw.savedWorkspaces.length > SAVED_LIMITS.count) return fail(t('settings.data.backup.errTooMany', { what: 'savedWorkspaces' }));
+  if (Array.isArray(raw.accountTags) && raw.accountTags.length > TAG_LIMITS.tags) return fail(t('settings.data.backup.errTooMany', { what: 'accountTags' }));
 
   let ws: WsResult;
   try { ws = sanitizeWorkspaces(wsRaw); } catch { return fail(t('settings.data.backup.errTooMany', { what: 'panes' })); }
@@ -448,9 +462,11 @@ export function parseBackup(input: string): ParseBackupResult {
   };
   if (typeof raw.activeId === 'string' && ws.workspaces.some((w) => w.id === raw.activeId)) sections.activeId = raw.activeId;
   if (Array.isArray(raw.savedWorkspaces)) sections.savedWorkspaces = normalizeSaved(raw.savedWorkspaces);
+  // Members only among the file's own Claude accounts (by their id in the file); the store maps them when applying.
+  if (Array.isArray(raw.accountTags)) sections.accountTags = pruneTags(normalizeTags(raw.accountTags, { keepLast: false }), sections.accounts);
 
   const summary: BackupSummary = {
-    hosts: hosts.length, accounts: sections.accounts.length, themes: sections.customThemes.length,
+    hosts: hosts.length, accounts: sections.accounts.length, tags: sections.accountTags?.length ?? 0, themes: sections.customThemes.length,
     workspaces: ws.workspaces.length, panes: ws.workspaces.reduce((n, w) => n + w.panes.length, 0),
     saved: sections.savedWorkspaces?.length ?? 0,
     hasSettings: sections.settings !== null, droppedPanes: ws.dropped, droppedHosts,
@@ -470,7 +486,7 @@ const themeSig = (d: ThemeDef): string => JSON.stringify([d.name, d.background, 
 
 function emptyReport(mode: BackupReport['mode']): BackupReport {
   return {
-    mode, settings: false, hostsAdded: 0, hostsSkipped: 0, accountsAdded: 0, accountsSkipped: 0,
+    mode, settings: false, hostsAdded: 0, hostsSkipped: 0, accountsAdded: 0, accountsSkipped: 0, tagsAdded: 0, tagsMerged: 0,
     themesAdded: 0, themesSkipped: 0, workspacesAdded: 0, workspacesSkipped: 0, panesAdded: 0,
     savedAdded: 0, savedSkipped: 0,
   };
@@ -493,6 +509,31 @@ function remapPane(p: Pick<Pane, 'ref' | 'kind' | 'spec'>, hostMap: Map<string, 
     p.ref = accMap.get(old);
     if (p.spec.env?.ORCHESTRA_ACCOUNT === old) p.spec.env.ORCHESTRA_ACCOUNT = p.ref as string;
   }
+}
+
+/**
+ * Tags of a file into the current ones. Every member goes through `accMap` (file id -> id here) or is dropped: an unmapped file
+ * id could be an unrelated account here. A tag with the same name (case-insensitive) gets the new members at the end of its
+ * queue and keeps its policy; another one is added (new id if it collides) while there is room. Then pruned to Claude accounts.
+ */
+function mergeTags(cur: AccountTag[], incoming: AccountTag[], accMap: Map<string, string>, accounts: Account[]): { tags: AccountTag[]; added: number; merged: number } {
+  const tags = clone(cur);
+  let added = 0, merged = 0;
+  for (const tg of incoming) {
+    const members = [...new Set(tg.accounts.map((id) => accMap.get(id)).filter((id): id is string => !!id))];
+    const same = tags.find((x) => x.name.toLocaleLowerCase() === tg.name.toLocaleLowerCase());
+    if (same) {
+      const before = same.accounts.length;
+      same.accounts = [...same.accounts, ...members.filter((id) => !same.accounts.includes(id))].slice(0, TAG_LIMITS.members);
+      if (same.accounts.length !== before) merged++;
+      continue;
+    }
+    if (tags.length >= TAG_LIMITS.tags) continue;
+    const id = tags.some((x) => x.id === tg.id) ? uid('tag') : tg.id;
+    tags.push({ id, name: tg.name, accounts: members.slice(0, TAG_LIMITS.members), policy: tg.policy });
+    added++;
+  }
+  return { tags: pruneTags(tags, accounts), added, merged };
 }
 
 /** Merge: adds what isn't there (dedupe by id, then by destination/folder), with new ids on collisions. Doesn't mutate `current` or `backup`. */
@@ -537,6 +578,12 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
     }
     const have = new Set(state.ignoredDirs.map(normDir));
     for (const d of src.ignoredDirs) if (!have.has(normDir(d))) { state.ignoredDirs.push(d); have.add(normDir(d)); }
+    if (src.accountTags?.length) {
+      const m = mergeTags(state.accountTags ?? [], src.accountTags, accMap, state.accounts);
+      state.accountTags = m.tags;
+      report.tagsAdded = m.added;
+      report.tagsMerged = m.merged;
+    }
   }
 
   if (picks.themes) {
@@ -616,6 +663,9 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     state.accounts = src.accounts;
     state.ignoredDirs = src.ignoredDirs;
     report.accountsAdded = src.accounts.length;
+    // A file without tags (older Orchestra) keeps the current ones, with only the members that still exist.
+    state.accountTags = pruneTags(src.accountTags ?? current.accountTags ?? [], src.accounts);
+    report.tagsAdded = src.accountTags?.length ?? 0;
   }
   if (picks.themes) {
     state.customThemes = src.customThemes;

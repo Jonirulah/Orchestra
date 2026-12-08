@@ -69,7 +69,7 @@ test('round trip: what is exported reads back the same (minus secrets and live s
   assert.ok(r.ok);
   const s = stateA();
   assert.deepEqual(r.summary, {
-    hosts: 2, accounts: 2, themes: 1, workspaces: 2, panes: 4, saved: 0, hasSettings: true, droppedPanes: 0, droppedHosts: 0, hostsWithCommand: 2,
+    hosts: 2, accounts: 2, tags: 0, themes: 1, workspaces: 2, panes: 4, saved: 0, hasSettings: true, droppedPanes: 0, droppedHosts: 0, hostsWithCommand: 2,
     appVersion: '0.1.0', exportedAt: '2026-11-06T12:00:00.000Z',
   });
   const expHosts = s.hosts.map((h) => { const { hasPassword: _a, hasPassphrase: _b, ...rest } = h; return rest; });
@@ -322,7 +322,7 @@ test('merging the backup into an empty state adds everything, with ids intact', 
   assert.equal(state.settings.fontSize, 17);
   assert.equal(state.settings.theme, 'custom:night');
   assert.deepEqual(report, {
-    mode: 'merge', settings: true, hostsAdded: 2, hostsSkipped: 0, accountsAdded: 2, accountsSkipped: 0, themesAdded: 1, themesSkipped: 0,
+    mode: 'merge', settings: true, hostsAdded: 2, hostsSkipped: 0, accountsAdded: 2, accountsSkipped: 0, tagsAdded: 0, tagsMerged: 0, themesAdded: 1, themesSkipped: 0,
     workspacesAdded: 2, workspacesSkipped: 0, panesAdded: 4, savedAdded: 0, savedSkipped: 0,
   });
 });
@@ -600,4 +600,96 @@ test('statusbar: a tab\'s own list travels in the backup (export and import) and
   assert.ok(dirty.ok);
   assert.deepEqual(dirty.sections.workspaces[0].statusBarItems, ['cpu', 'branch']);
   assert.equal('statusBarItems' in dirty.sections.workspaces[1], false);
+});
+
+// ---------- account tags ----------
+
+const tagged = (): BackupState => ({
+  ...stateA(),
+  accounts: [...stateA().accounts, { id: 'acc-cx', name: 'Codex', dir: 'C:\Users\me\.codex', isDefault: true, color: '#10a37f', provider: 'codex' }],
+  accountTags: [
+    { id: 'tag-w', name: 'Work', accounts: ['acc-2', 'acc-1', 'acc-cx', 'acc-gone'], policy: 'in-order', last: 'acc-2' },
+    { id: 'tag-h', name: 'Home', accounts: ['acc-1'], policy: 'round-robin' },
+  ],
+});
+
+test('tags travel in the backup: only Claude members that exist, without the local `last`', () => {
+  const file = make(tagged());
+  assert.deepEqual(file.accountTags, [
+    { id: 'tag-w', name: 'Work', accounts: ['acc-2', 'acc-1'], policy: 'in-order' },
+    { id: 'tag-h', name: 'Home', accounts: ['acc-1'], policy: 'round-robin' },
+  ]);
+  const r = parseBackup(serializeBackup(file));
+  assert.ok(r.ok);
+  assert.equal(r.summary.tags, 2);
+  assert.deepEqual(r.sections.accountTags, file.accountTags);
+});
+
+test('tags from a hostile file: too many = rejected; members not among the file\'s accounts and `last` are dropped', () => {
+  const raw = JSON.parse(text(tagged()));
+  raw.accountTags = Array.from({ length: 31 }, (_, i) => ({ name: `t${i}` }));
+  const big = parseBackup(JSON.stringify(raw));
+  assert.equal(big.ok, false);
+  raw.accountTags = [{ id: 'x', name: ' Evil\u202e ', accounts: ['acc-1', 'acc-local-only', '-oProxy'], policy: 'manual', last: 'acc-1' }, 'junk'];
+  const r = parseBackup(JSON.stringify(raw));
+  assert.ok(r.ok);
+  assert.deepEqual(r.sections.accountTags, [{ id: 'x', name: 'Evil', accounts: ['acc-1'], policy: 'most-free' }]);
+});
+
+test('older files without tags: merge keeps the current ones, replace keeps them pruned to the new accounts', () => {
+  const raw = JSON.parse(text(stateA()));
+  delete raw.accountTags;
+  const r = parseBackup(JSON.stringify(raw));
+  assert.ok(r.ok);
+  assert.equal(r.sections.accountTags, undefined);
+  const cur = tagged();
+  assert.deepEqual(mergeBackup(cur, r.sections, ALL_PICKS).state.accountTags, cur.accountTags);
+  const rep = replaceFromBackup(cur, { ...r.sections, accounts: [stateA().accounts[1]] }, only('accounts')).state.accountTags!;
+  assert.deepEqual(rep.map((x) => x.accounts), [['acc-2'], []]);
+  assert.equal(rep[0].last, 'acc-2', 'a member that remains keeps being the last one used');
+});
+
+test('merge tags: members follow the account map, a same-name tag gets the new members at the end and keeps its policy', () => {
+  // The file's accounts have other ids for the same folders, plus a new one; its tag names one id that is NOT in the file.
+  const file = tagged();
+  file.accounts = [
+    { id: 'f-main', name: 'Main', dir: 'C:\Users\me\.claude', isDefault: true, color: '#f5b942', provider: 'claude' },
+    { id: 'f-new', name: 'New', dir: 'C:\Users\me\.claude-new', isDefault: false, color: '#ffffff', provider: 'claude' },
+  ];
+  file.accountTags = [
+    { id: 'tag-w', name: 'WORK', accounts: ['f-new', 'f-main'], policy: 'round-robin' },
+    { id: 'tag-h', name: 'Travel', accounts: ['f-new'], policy: 'reset-soonest' },
+  ];
+  const sec = sectionsOf(file);
+  // Plant: a file tag naming a LOCAL id that the file doesn't have must not slip in through the merge.
+  sec.accountTags![1].accounts.push('acc-2');
+  const cur: BackupState = { ...stateA(), accountTags: [{ id: 'tag-w', name: 'Work', accounts: ['acc-2'], policy: 'in-order' }] };
+  const { state, report } = mergeBackup(cur, sec, only('accounts'));
+  const newId = state.accounts.find((a) => a.name === 'New')!.id;
+  assert.deepEqual(state.accountTags![0], { id: 'tag-w', name: 'Work', accounts: ['acc-2', newId, 'acc-1'], policy: 'in-order' });
+  assert.deepEqual(state.accountTags![1].accounts, [newId], 'acc-2 is not in the file: dropped');
+  assert.equal(state.accountTags![1].policy, 'reset-soonest');
+  assert.equal(state.accountTags![1].id, 'tag-h');
+  assert.equal(report.tagsAdded, 1);
+  assert.equal(report.tagsMerged, 1);
+  // Without the accounts checkbox, tags don't move.
+  assert.deepEqual(mergeBackup(cur, sec, only('settings', 'hosts', 'themes', 'workspaces')).state.accountTags, cur.accountTags);
+});
+
+test('merge tags: a clashing tag id gets a new one and the cap of 30 tags is kept', () => {
+  const sec = sectionsOf(tagged());
+  const cur: BackupState = { ...stateA(), accountTags: [{ id: 'tag-h', name: 'Other', accounts: [], policy: 'most-free' }] };
+  const tags = mergeBackup(cur, sec, only('accounts')).state.accountTags!;
+  assert.deepEqual(tags.map((x) => x.name), ['Other', 'Work', 'Home']);
+  assert.notEqual(tags[2].id, 'tag-h');
+  const full: BackupState = { ...stateA(), accountTags: Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, name: `t${i}`, accounts: [], policy: 'most-free' as const })) };
+  assert.equal(mergeBackup(full, sec, only('accounts')).state.accountTags!.length, 30);
+});
+
+test('replace accounts brings the file\'s tags', () => {
+  const sec = sectionsOf(tagged());
+  const cur: BackupState = { ...stateA(), accountTags: [{ id: 'tag-z', name: 'Mine', accounts: ['acc-1'], policy: 'most-free' }] };
+  const tags = replaceFromBackup(cur, sec, only('accounts')).state.accountTags!;
+  assert.deepEqual(tags.map((x) => x.name), ['Work', 'Home']);
+  assert.deepEqual(replaceFromBackup(cur, sec, only('hosts')).state.accountTags, cur.accountTags, 'other sections leave tags alone');
 });
