@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { inTauri } from './backend.ts';
 import type { Entry, Listing, ProgressMsg, SftpDest } from './sftp.ts';
+import type { Saved, TextFile } from './sftpedit.ts';
 import { joinPath, parentPath, baseName } from './sftp.ts';
 
 export interface StatInfo { exists: boolean; isDir: boolean; size: number }
@@ -30,6 +31,12 @@ df('/home/deploy/trip photos/beach.jpg', 4_200_000, T0 - 86400 * 9); df('/home/d
 df('/var/log/syslog', 48_000_000, T0 - 30); df('/var/log/auth.log', 1_200_000, T0 - 60, 0o100640);
 df('/srv/app/.env', 512, T0 - 86400, 0o100600); df('/etc/hostname', 12, T0 - 86400 * 300); df('/etc/os-release', 386, T0 - 86400 * 300);
 const DEMO_HOME = '/home/deploy';
+/** Demo contents for the text editor; other demo files open with a placeholder line (binary-looking names refuse). */
+const demoText = new Map<string, string>([
+  ['/home/deploy/docker-compose.yml', 'services:\n  app:\n    image: node:22-alpine\n    restart: unless-stopped\n    ports:\n      - "3000:3000"\n'],
+  ['/home/deploy/deploy.sh', '#!/bin/sh\nset -eu\ncd ~/app && git pull --ff-only && docker compose up -d --build\n'],
+  ['/etc/hostname', 'web-01\n'],
+]);
 
 function demoList(path: string): Listing {
   let p = path.trim() || DEMO_HOME;
@@ -73,6 +80,19 @@ function demoXfer(id: string, total: number, onDone: () => string | null, fail =
   demoTimers.set(id, tm);
 }
 
+const demoPlaceholder = (path: string) => `# ${baseName(path)}\n`;
+
+function demoReadText(path: string): TextFile {
+  const n = demoFs.get(path);
+  if (!n) throw new Error(`E_NOFILE: ${path}`);
+  if (n.dir) throw new Error(`E_NOTFILE: ${path}`);
+  if (n.size > 2 * 1024 * 1024) throw new Error(`E_TOOBIG: ${path}`);
+  if (/\.(gz|zst|jpg|png|bin)$/i.test(path)) throw new Error('E_BINARY: NUL byte');
+  const text = demoText.get(path) ?? demoPlaceholder(path);
+  // Demo "hash": the content itself (only compared for equality).
+  return { path, text, bom: false, size: text.length, mtime: n.mtime, sha256: text };
+}
+
 // ---------- API ----------
 
 export async function sftpList(dest: SftpDest, path: string): Promise<Listing> {
@@ -106,6 +126,28 @@ export async function sftpRemove(dest: SftpDest, dir: string, names: string[]): 
     return;
   }
   await invoke('sftp_remove', { dest, dir, names });
+}
+
+/** Opens a remote text file for the editor (Rust: E_TOOBIG, E_BINARY, E_NOTUTF8, E_NOTFILE). */
+export async function sftpReadText(dest: SftpDest, path: string): Promise<TextFile> {
+  if (!inTauri) { await new Promise((r) => setTimeout(r, 150)); return demoReadText(path); }
+  return invoke<TextFile>('sftp_read_text', { dest, path });
+}
+
+/** Saves the editor's text. `expect` = `sha256` of what was opened; E_CHANGED / E_GONE unless `force`. */
+export async function sftpWriteText(dest: SftpDest, path: string, text: string, bom: boolean, expect: string | null, force: boolean): Promise<Saved> {
+  if (!inTauri) {
+    await new Promise((r) => setTimeout(r, 200));
+    const n = demoFs.get(path);
+    const cur = n && !n.dir ? demoText.get(path) ?? demoPlaceholder(path) : null;
+    if (!force && cur === null && expect !== null) throw new Error(`E_GONE: ${path}`);
+    if (!force && cur !== null && cur !== text && cur !== expect) throw new Error(`E_CHANGED: ${path}`);
+    const mtime = Math.floor(Date.now() / 1000);
+    demoText.set(path, text);
+    df(path, text.length, mtime, n && !n.dir ? n.perm : 0o100644);
+    return { size: text.length, mtime, sha256: text };
+  }
+  return invoke<Saved>('sftp_write_text', { dest, path, text, bom, expect, force });
 }
 
 export async function sftpUpload(id: string, dest: SftpDest, local: string, dir: string, name: string, overwrite: boolean): Promise<void> {

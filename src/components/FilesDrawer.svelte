@@ -14,6 +14,8 @@
   } from '../lib/sftp.ts';
   import type { Clash, Entry, SortKey, Transfer } from '../lib/sftp.ts';
   import Icon from './Icon.svelte';
+  import FileEditor from './FileEditor.svelte';
+  import { canEdit } from '../lib/sftpedit.ts';
 
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
 
@@ -41,6 +43,8 @@
   let clashAll = $state(false);
   let dragOver = $state(false);
   let opMsg = $state<string | null>(null);
+  /** Remote path open in the text editor. */
+  let editing = $state<string | null>(null);
   let panel = $state<HTMLElement>();
   let listEl = $state<HTMLDivElement>();
   let token = 0;
@@ -48,6 +52,7 @@
   const shown = $derived(sortEntries(filterEntries(entries, query, showHidden), sortKey, sortDesc));
   const sel = $derived(shown.filter((e) => selected.has(e.name)));
   const selFiles = $derived(sel.filter((e) => !e.isDir));
+  const editable = $derived(sel.length === 1 && canEdit(sel[0]) ? sel[0] : null);
   const pane = $derived(view?.paneId ? app.paneById(view.paneId) : undefined);
   const active = $derived(files.items.filter((x) => x.state === 'run' || x.state === 'queued').length);
   const finished = $derived(files.items.length - active);
@@ -77,7 +82,7 @@
     const v = files.view;
     if (!v) return;
     untrack(() => {
-      path = ''; pathInput = ''; entries = []; error = null; query = ''; selected = new Set(); renaming = null; creating = false; confirmDel = null; opMsg = null;
+      path = ''; pathInput = ''; entries = []; error = null; query = ''; selected = new Set(); renaming = null; creating = false; confirmDel = null; opMsg = null; editing = null;
       void load(v.start ?? '').then(() => { if (error && v.start) void load(''); });
     });
     files.onDrop = (paths) => void uploadPaths(paths);
@@ -165,6 +170,8 @@
     if (await op(() => sb.sftpRemove(d, path, names))) confirmDel = null;
   }
 
+  function editSel() { if (editable) editing = joinPath(path, editable.name); }
+
   function downloadSel() { if (host) for (const e of selFiles) void files.download(host, joinPath(path, e.name), e.name); }
 
   function remotePaths(): string[] { return (sel.length ? sel.map((e) => joinPath(path, e.name)) : [path]); }
@@ -231,7 +238,7 @@
   }
 
   function onListKey(ev: KeyboardEvent) {
-    if (renaming || creating || (ev.target as HTMLElement)?.tagName === 'INPUT') return;
+    if (renaming || creating || editing || (ev.target as HTMLElement)?.tagName === 'INPUT') return;
     if (ev.key === 'F2') { ev.preventDefault(); startRename(); }
     else if (ev.key === 'Delete' && sel.length) { ev.preventDefault(); confirmDel = sel.map((e) => e.name); }
     else if (ev.key === 'Enter' && sel.length === 1) { ev.preventDefault(); open(sel[0]); }
@@ -246,7 +253,7 @@
   }
 
   function onWindowKey(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || !files.view) return;
+    if (e.key !== 'Escape' || !files.view || editing) return;
     if ((e.target as HTMLElement)?.closest?.('.xterm')) return;
     if (app.settingsOpen || app.hostDialog || app.accountDialog || app.paletteOpen || app.hostKeyPrompt) return;
     e.preventDefault();
@@ -296,6 +303,7 @@
         <span class="cnt" class:none={!sel.length}>{sel.length === 1 ? t('files.selectedOne') : sel.length ? t('files.selected', { n: sel.length }) : t('files.noneSelected')}</span>
         <span class="sp"></span>
         <button class="ib" title={t('files.download')} aria-label={t('files.download')} disabled={!selFiles.length} onclick={downloadSel}><Icon name="download" size={13} /></button>
+        <button class="ib" title={t('files.editTitle')} aria-label={t('files.edit')} disabled={!editable} onclick={editSel}><Icon name="filetext" size={13} /></button>
         <button class="ib" title={t('files.rename')} aria-label={t('files.rename')} disabled={sel.length !== 1} onclick={startRename}><Icon name="edit" size={13} /></button>
         <button class="ib" title={t('files.copyPath')} aria-label={t('files.copyPath')} disabled={!path} onclick={copyPaths}><Icon name="copy" size={13} /></button>
         {#if pane}<button class="ib" title={t('files.pastePath')} aria-label={t('files.pastePath')} disabled={!path} onclick={pastePaths}><Icon name="terminal" size={13} /></button>{/if}
@@ -426,6 +434,11 @@
       </div>
     {/if}
   </aside>
+  {#if editing}
+    {@const target = editing}
+    <FileEditor dest={sftpDest(host)} path={target} onclose={() => { editing = null; void tick().then(() => listEl?.focus()); }}
+      ondownload={() => void files.download(host, target, target.slice(target.lastIndexOf('/') + 1))} onsaved={() => void load(path, true)} />
+  {/if}
 {/if}
 
 {#if files.notice}
