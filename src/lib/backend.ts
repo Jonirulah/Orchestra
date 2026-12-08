@@ -1289,3 +1289,38 @@ export async function guardSettingsPath(): Promise<string | null> {
   if (!inTauri) return null;
   try { return await invoke<string | null>('guard_settings_path'); } catch { return null; }
 }
+
+// ---------- history search (history_search.rs) ----------
+
+export interface HistoryStatus {
+  ready: boolean; indexing: boolean; files: number; sessions: number; entries: number; bytes: number;
+  passDone: number; passTotal: number; lastPassMs: number; lastPassAt: number; error: string | null;
+}
+export interface HistoryHit {
+  session: string; seq: number; date: string | null; account: string; provider: string; project: string | null; title: string | null;
+  role: 'user' | 'assistant' | 'tool'; tool: string | null; subagent: boolean; snippet: string; before: string | null; after: string | null; score: number; partial?: boolean;
+}
+export interface HistoryEntry { seq: number; date: string | null; role: 'user' | 'assistant' | 'tool'; text: string; tool?: string; result?: boolean }
+export interface HistoryRead { session: string; account: string; provider: string; project: string | null; title: string | null; subagent: boolean; entries: HistoryEntry[] }
+export interface HistoryQuery { query: string; account?: string; project?: string; since?: string; until?: string; role?: 'user' | 'assistant' | 'tool'; limit?: number }
+
+const demoHistoryStatus: HistoryStatus = { ready: true, indexing: false, files: 3, sessions: 3, entries: 42, bytes: 65536, passDone: 3, passTotal: 3, lastPassMs: 120, lastPassAt: 0, error: null };
+const demoHit = (seq: number, role: HistoryHit['role'], snippet: string): HistoryHit => ({
+  session: 'claude:demo-session', seq, date: '2026-12-01 10:00', account: 'Claude · Work', provider: 'claude', project: '~/Projects/game', title: null,
+  role, tool: role === 'tool' ? 'Bash' : null, subagent: false, snippet, before: null, after: null, score: 1,
+});
+
+export async function historyStatus(): Promise<HistoryStatus | null> {
+  return inTauri ? invoke<HistoryStatus | null>('history_status') : demoHistoryStatus;
+}
+export async function historySearch(args: HistoryQuery): Promise<{ hits: HistoryHit[]; ms: number; status: HistoryStatus }> {
+  if (!inTauri) return { hits: [demoHit(3, 'user', `why does the «${args.query}» fail?`), demoHit(4, 'assistant', `«${args.query}» is fixed by splitting the packet.`)], ms: 4, status: demoHistoryStatus };
+  return invoke('history_search', { args });
+}
+export async function historyRead(session: string, around: number, before?: number, after?: number): Promise<HistoryRead> {
+  if (!inTauri) {
+    return { session, account: 'Claude · Work', provider: 'claude', project: '~/Projects/game', title: null, subagent: false,
+      entries: [{ seq: around, date: '2026-12-01 10:00', role: 'user', text: `${session} #${around}` }] };
+  }
+  return invoke('history_read', { session, around, before, after });
+}

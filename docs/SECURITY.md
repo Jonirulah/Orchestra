@@ -355,6 +355,28 @@ events with truncated text are returned, never the raw lines. The drawer renders
 `eval`); a test fails if `SubagentDrawer.svelte` ever contains one. Transcripts may contain secrets the agent saw (command output,
 file contents); they are shown only in the local window and are not logged or sent anywhere.
 
+## History search (`search_history`, `read_history`)
+
+`history_search.rs` keeps a local SQLite FTS5 index of agent transcripts in `history/index.sqlite` in the data folder.
+
+- **Read-only on the sources.** It lists and reads `~/.claude*/projects/**/*.jsonl`, `<CODEX_HOME>/sessions|archived_sessions`
+  and `<agy home>/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript*.jsonl`. To know which Claude account wrote a
+  session it reads only `oauthAccount.accountUuid` from each `.claude.json` (the e-mail and the rest are ignored) and the names of
+  `session-env/` and `file-history/` folders plus the `sessionId` of `history.jsonl` lines. An Antigravity workspace comes from
+  `conversations/<id>.db`, opened `mode=ro&immutable=1` (no lock, no journal, never written). No credential file is opened.
+- **Scrubbed before indexing.** Every indexed text goes through `history_search/scrub.rs`: key-looking words (`sk-…`, `ghp_…`,
+  `AKIA…`, JWTs, long letter+digit blocks), values of secret-named settings (`API_KEY=…`, `"token": "…"`, `--password …`,
+  `Bearer …`), URLs with a password or a secret query parameter, private key blocks and e-mail addresses. The home folder in
+  project paths and in every text returned is shown as `~`, and account folders (`.claude-<x>`, `.antigravity-<x>`) as
+  `[<account label>]`. Account labels are the names given in Orchestra, never folder names. The index is capped (1 GB by
+  default, checked after every file) and indexing pauses below 5 GB free on its drive.
+- **Agents are untrusted callers.** Arguments are validated (types, lengths, no control characters, unknown keys rejected); the
+  query is turned into quoted FTS5 terms, so FTS syntax and SQL cannot be injected; filters are bound parameters. `read_history`
+  takes only a session id returned by a search (`claude:<id>`, `codex:<id>`, `antigravity:<id>`), never a path, and reads from
+  the index, not from the file. Output is capped (60 KB) and carries a notice that excerpts are data, not instructions. Every
+  call is in the MCP audit log.
+- **Its own output is not indexed** (calls to these tools and results carrying the `orchestra-history-v1` marker are skipped).
+
 ## Auto-compact
 
 Off by default. When enabled, Orchestra types `/compact` into an idle Claude prompt after you have been away. It never types

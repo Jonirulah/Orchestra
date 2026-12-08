@@ -1,0 +1,6 @@
+{"id":"5973b6c0-94b8-487b-a530-2aeb6098ae0e","timestamp":"2025-04-02T10:00:00.000Z","instructions":null,"git":null}
+{"record_type":"state"}
+{"type":"message","id":null,"role":"user","content":[{"type":"input_text","text":"why does the MTU check fail"}]}
+{"type":"function_call","id":"fc_1","name":"shell","arguments":"{\"command\":[\"rg\",\"MTU\"]}","call_id":"call_9"}
+{"type":"function_call_output","call_id":"call_9","output":{"content":"src/net.rs:12: const MTU: usize = 1200;","success":true}}
+{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"The MTU constant is 1200 bytes."}]}

@@ -17,6 +17,12 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   Agents can read them (`list_rules` MCP tool) but cannot change them. Three disabled samples are included.
 - Both use hooks in Orchestra's own `--settings` file for the Claude Code agents it launches; your Claude settings are untouched,
   and any failure lets the agent continue.
+- **Search past sessions.** A local full-text index (SQLite FTS5) of the Claude Code, Codex and Antigravity transcripts of every
+  detected account: user messages, agent replies, tool calls and truncated tool results, with date, account, project and
+  subagent. Keys, tokens and e-mails are removed before indexing; built in the background and updated incrementally (only
+  files that changed). Search it from the top of **Consumption** (a result opens the stretch of the session around it) or, for
+  agents, with the new MCP tools `search_history` and `read_history`; the calling session is left out of its own results.
+  The Codex parser is built from the documented format and is not yet verified against a live install.
 
 ## [0.5.2] - 2026-12-07
 

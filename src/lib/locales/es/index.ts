@@ -43,6 +43,7 @@ import ports from './ports.ts';
 import consumption from './consumption.ts';
 import addons from './addons.ts';
 import guard from './guard.ts';
+import history from './history.ts';
 
 export const es: Record<Key, string> = {
   ...app,
@@ -88,4 +89,5 @@ export const es: Record<Key, string> = {
   ...consumption,
   ...addons,
   ...guard,
+  ...history,
 };

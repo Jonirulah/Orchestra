@@ -15,6 +15,7 @@ mod glass;
 mod guard;
 mod guard_hook;
 mod history;
+mod history_search;
 mod hostkey;
 mod idle;
 mod machine;
@@ -222,12 +223,16 @@ fn main() {
             updater::update_env,
             updater::update_check,
             updater::update_install,
+            history_search::history_status,
+            history_search::history_search,
+            history_search::history_read,
         ])
         .setup(|app| {
             // Our own ConPTY on Windows 10 (mouse in terminal apps): before opening any PTY.
             if let Ok(dir) = store::base_dir(app.handle()) {
                 guard::set_data_dir(dir.clone());
                 conpty_bundle::init(&dir);
+                history_search::start(dir);
             }
             machine::init(app.handle());
             app.manage(mcp::McpManager::new(app.handle()));
