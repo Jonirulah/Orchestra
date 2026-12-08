@@ -21,6 +21,7 @@
 // A passive plugin of this script (e2e-capture) records the raw hook payloads: <work>/capture/hooks.jsonl, and
 // <work>/fixtures/ gets them scrubbed (no user folder, no ids of the run).
 // CAREFUL: result.json and the screenshots stay in <work>; keep them out of the repository.
+// The app's own index of past sessions (<work>/data/history) is deleted at the end: see the note there.
 // Usage: node scripts/e2e-si-agy.mjs <orchestra.exe> <work folder> [model] [--dry] [--replay] [--turns=trivial,small,deny,risk] [--floor=0.06]
 //   --dry: everything except the model turns (costs no quota).
 //   --replay: also give the installed plugin the recorded hook payloads of one real turn and read the indicator (costs
@@ -435,6 +436,9 @@ try {
 } catch (e) { out.ok = false; out.error = String(e?.stack ?? e); }
 finally {
   killApp();
+  // Orchestra's "search past sessions" index has no switch: even with its own data folder, the app indexes the agent
+  // transcripts of the Windows user it runs as (31 MB in one 40 s run). That copy of their text does not stay in <work>.
+  try { fs.rmSync(P('data', 'history'), { recursive: true, force: true, maxRetries: 8, retryDelay: 300 }); } catch (e) { out.historyIndexLeft = String(e); }
   check('the real agy config was not written', realDiff(realBefore, realConfig()), []);
   // Scrubbed copies of the raw payloads: no folder of this machine, no ids of the run.
   try {
