@@ -32,6 +32,7 @@ if (args[0] === 'usage') {
   console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.7 }, { id: 'gemini-5h', window: '5h', remaining_fraction: f, reset_time: '2099-01-01T00:00:00Z' }] }] } } }));
   process.exit(0);
 }
+process.stdin.setEncoding('utf8'); // multi-byte characters split across chunks
 process.stdin.on('data', (d) => (input += d));
 const pluginsDir = path.join(process.cwd(), '.agents', 'plugins');
 const plugins = fs.existsSync(pluginsDir) ? fs.readdirSync(pluginsDir).map((name) => ({ name, manifest: JSON.parse(fs.readFileSync(path.join(pluginsDir, name, 'plugin.json'), 'utf8')), mcp: JSON.parse(fs.readFileSync(path.join(pluginsDir, name, 'mcp_config.json'), 'utf8')) })) : [];

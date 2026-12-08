@@ -365,3 +365,99 @@ test('folder guard: a folder that contains the data folder is rejected, also wit
     }
   } finally { s2.close(); fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+// ---------- agy's silent cut at ~191.5 KB ----------
+
+// A long Claude session: `n` turns of multi-byte text (3 bytes per character), the first one marked FIRST-MESSAGE.
+function longSession(n, chunk = '日本語のテキスト'.repeat(400)) {
+  const cc = tmp('so-long-');
+  const SID = '33333333-3333-4444-8555-666666666666';
+  fs.mkdirSync(path.join(cc, 'projects', 'p'), { recursive: true });
+  let prev = null;
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    const type = i % 2 ? 'assistant' : 'user';
+    const o = { type, uuid: `u${i}`, parentUuid: prev, message: { role: type, content: [{ type: 'text', text: `${i === 0 ? 'FIRST-MESSAGE ' : ''}turn ${i} ${chunk}${i === n - 1 ? ' LAST-MESSAGE' : ''}` }] } };
+    prev = o.uuid;
+    lines.push(JSON.stringify(o));
+  }
+  fs.writeFileSync(path.join(cc, 'projects', 'p', SID + '.jsonl'), lines.join('\n') + '\n');
+  return { cc, SID };
+}
+
+test('agy: the whole message stays under 175 KB in BYTES (multi-byte transcript), first message + latest tail kept, question first and last', async () => {
+  const { cc, SID } = longSession(200); // ~200 × 9.6 KB = ~1.9 MB of UTF-8, ~640k characters
+  const flog = path.join(tmp('so-log-'), 'agy.jsonl');
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(), CLAUDE_CONFIG_DIR: cc, SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'neon', question: 'SENTINEL-QUESTION-42 what now?', session_id: SID, folder: 'no', max_kchars: 2000 });
+    assert.ok(!r.isError, r.content[0].text);
+    assert.match(r.content[0].text, /cut to fit agy's ~175 KB message limit/);
+    const content = readLog(flog).find((x) => x.content).content;
+    const size = Buffer.byteLength(content, 'utf8');
+    assert.ok(size <= 175_000, `message is ${size} bytes`);
+    assert.ok(size > 120_000, `but not needlessly small: ${size} bytes`);
+    assert.ok(content.includes('FIRST-MESSAGE') && content.includes('LAST-MESSAGE'), 'first message and latest tail');
+    assert.ok(!content.includes('�'), 'no character split');
+    const q = content.indexOf('SENTINEL-QUESTION-42');
+    assert.ok(q >= 0 && q < content.indexOf('<session_transcript>'), 'question before the transcript');
+    assert.ok(content.lastIndexOf('SENTINEL-QUESTION-42') > content.indexOf('</session_transcript>'), 'and again after it');
+  } finally { s.close(); }
+});
+
+test('agy: files that alone exceed the limit are refused with a clear reason (ask: error; panel: only that model fails)', async () => {
+  // Files are capped at 80k characters each and 200k in all: 3 × 70k 'ñ' = 200k characters = ~400 KB of UTF-8.
+  const bd = tmp('so-big-');
+  const bigs = [1, 2, 3].map((i) => { const f = path.join(bd, 'big' + i + '.txt'); fs.writeFileSync(f, 'ñ'.repeat(70_000)); return f; });
+  const o = await fakeOpenAI();
+  const c = httpPanelCfg(o.base);
+  c.panel_default = ['neon', 'qwen'];
+  const flog = path.join(tmp('so-log-'), 'agy.jsonl');
+  const d = dataDir(c);
+  const s = server({ SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_AGY: FAKE, FAKE_AGY_LOG: flog });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'neon', question: 'q', include_session: false, folder: 'no', files: bigs });
+    assert.ok(r.isError);
+    assert.match(r.content[0].text, /agy cuts anything over ~190 KB without warning[\s\S]*pass fewer files/);
+    assert.ok(!fs.existsSync(flog), 'agy was not called');
+    const p = await s.call('ask_panel', { question: 'q', include_session: false, folder: 'no', files: bigs });
+    assert.match(p.content[0].text, /## qwen[\s\S]*qwen4 saw 2 messages/);
+    assert.match(p.content[0].text, /neon[\s\S]*agy cuts anything over/);
+    // HTTP keeps the stable layout: context first, the question only at the end (prompt-cache prefix).
+    const userMsg = o.bodies[0].messages[1].content;
+    assert.ok(userMsg.startsWith('<files>'), userMsg.slice(0, 80));
+    assert.equal(userMsg.split('<agent_question>').length, 2, 'question once, at the end');
+    // A follow-up that would be too big for agy is refused too.
+    const id = threadId((await s.call('ask', { model: 'neon', question: 'q', include_session: false, folder: 'no' })).content[0].text);
+    const f = await s.call('ask', { follow_up: id, question: 'and this?', files: bigs });
+    assert.ok(f.isError);
+    assert.match(f.content[0].text, /follow-up not sent: agy cuts anything over/);
+    assert.equal(readThread(threadsDir(d), id).members.neon.turns, 1);
+  } finally { s.close(); o.srv.close(); }
+});
+
+test('rounds: no debate when an answer shows the question did not arrive (agy marker or the advisor says so)', async () => {
+  const replies = ['I did not receive your question, only the context.', 'fine'];
+  const bodies = [];
+  const srv = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (d) => (b += d));
+    req.on('end', () => {
+      const j = JSON.parse(b);
+      bodies.push(j);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { content: j.model === 'qwen4' ? replies[0] : 'ok <truncated 58390 bytes> ok' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+    });
+  });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  const s = server({ SECOND_OPINION_DATA_DIR: dataDir(httpPanelCfg(`http://127.0.0.1:${srv.address().port}/v1`)) });
+  try {
+    await s.start();
+    const r = await s.call('ask_panel', { question: 'q', include_session: false, folder: 'no', rounds: 2 });
+    assert.match(r.content[0].text, /Automatic debate NOT started/);
+    assert.ok(!r.content[0].text.includes('=== DEBATE ROUND'));
+    assert.equal(bodies.length, 2, 'only the first answers');
+  } finally { s.close(); srv.close(); }
+});
