@@ -221,7 +221,10 @@ A remote Claude pane is an `ssh` pane (`ref` = host id) with `pane.remote = { ac
 nonce, appends `-o StrictHostKeyChecking=yes -t … <remote command>` and arms a `pty::Handshake` on the new `Session`. The PTY reader
 feeds output to its `MarkerWatch`; on the marker `pty::send_token` reads the vault and writes the token line into that session only.
 The remote script resumes `<sessionId>` if its transcript exists on the server and creates it otherwise; a clean exit gives the pane
-a new id (`endRemoteSession`). Security model: [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host).
+a new id (`endRemoteSession`). Kept alive: `pane.remote.tmux` names a tmux session; the script reattaches to a ready one
+(reporting its account with a nonce-bound OSC 7503 that `MarkerWatch` turns into `Hit::Report`, emitted as `remote-account`,
+display only: `pane.remote.liveAccountId`) or creates it with the handshake inside; `remote_claude_end` ends it when the pane is
+closed. Security model: [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host).
 
 ## SSH vault (`vault.rs`)
 

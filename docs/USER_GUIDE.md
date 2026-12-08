@@ -122,6 +122,19 @@ folder doesn't exist or no token arrives, the pane says so in one line and nothi
   captured from the server; the account's usage bars still come from your local sign-in of that account. Saved and duplicated
   workspaces and backups bring these panes back as plain SSH panes. Closing the pane ends the remote Claude.
 
+#### Keep it alive (tmux)
+
+*Open Claude here, kept alive (tmux)* runs Claude inside a tmux session on the server (tmux 3.2 or later must be installed there).
+It survives a dropped connection or closing Orchestra; when the pane opens again (or reconnects) it reattaches to the same Claude
+instead of starting another one. The pane shows a *kept alive* chip.
+
+- **Closing the pane ends it** on the server (the close button asks twice). Closing Orchestra or losing the connection does not.
+- If the session was started with another account than the pane's (for example you changed the pane's account while it was kept
+  alive), the pane shows the real one and a strip with **Relaunch with <account>**: that ends the session and starts a new one with
+  your account, resuming the conversation if its transcript is on the server.
+- Leftover sessions (a tab closed or replaced by a backup restore): `tmux ls | grep orch-` on the server, then
+  `tmux kill-session -t <name>`.
+
 ### Save a password or a key passphrase in the vault
 
 1. In the host dialog, set **Authentication** to *Password (saved securely)*, or to *Private key file* and fill the optional

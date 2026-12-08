@@ -361,6 +361,38 @@ Residual risks (also stated in the confirmation):
 - **Not verified with a real `claude` and a real `setup-token` token**: the tests and the manual check use a stand-in `claude` that
   reports its arguments, folder and whether the variable is set.
 
+### Kept alive (tmux)
+
+*Open Claude here, kept alive* runs the same thing inside a named tmux session on the server (`orch-` + 8 random characters,
+saved with the pane), so Claude survives a dropped connection or closing Orchestra and the pane reattaches to it.
+
+- **Where the token lives.** The handshake runs inside the new session's own window (its pty gets `stty -echo` and `mesg n` too), so
+  the token only ever exists in that window's `claude` environment. The tmux server is started by the outer script, which never
+  has it; the session and global tmux environments never get it (checked live). The script itself travels to the window as `S`
+  (no token) and is removed from the shell and the session environment before the handshake.
+- **The account mark.** When the session is created, Rust's script records `ORCHESTRA_ACCOUNT=<account id>` in the session
+  environment: the id taken from the token entry name that is being sent, never the token. A session becomes "ready"
+  (`ORCHESTRA_READY=1`) only after its token arrived; one left waiting (a drop during the handshake) is ended and recreated.
+- **Reattaching sends nothing.** For a ready session the script prints, before anything else, a private
+  `OSC 7503 ; <this launch's nonce> ; ORCHESTRA_ACCOUNT=<id> BEL` and attaches. Rust only accepts that report with the launch's
+  nonce, once; it **disarms the token handshake** for that launch (a ready marker printed later, by Claude or anyone, sends
+  nothing) and passes the id to the window as the `remote-account` event. The terminal stream itself is never trusted for it: an
+  OSC 7503 typed by a program without the nonce is ignored.
+- **The report is display only.** Anything running as your user on the server can change the session environment, so the report
+  only changes what the pane *shows* (title and a strip "started with X, not Y"), and only to an existing account that holds a
+  token. It never picks the token: the next new session still gets the account you chose. *Relaunch with <chosen>* ends the
+  session on the server and creates a new one with your choice (one-off; restarts and reconnections always reattach).
+- **Lifetime.** A kept-alive `claude` keeps its token in its environment on the server until it exits (`/exit`) or the session is
+  ended. Closing the pane (two clicks) ends it: Orchestra runs one `ssh` with no terminal (`-T`, `BatchMode=yes` without a saved
+  secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. Closing
+  Orchestra, a lost connection or a restart do not end it. Panes dropped by *Replace* in a backup restore or by closing a whole
+  tab are not ended: list leftovers on the server with `tmux ls | grep orch-` and end them with `tmux kill-session -t <name>`.
+- **Unattended token delivery.** If the server rebooted, an automatic reconnection (exit 255) finds no session and creates a new
+  one, so it sends the token again without you clicking, to the same host with the same checks.
+- **tmux options** set on the session: `status off`, `allow-passthrough on` (OSC sequences of Claude's status line reach the pane
+  through DCS passthrough), `set-titles on`. tmux 3.2 or later is needed (`new-session -e`); without tmux the pane says so and
+  nothing is sent. Targets are always exact (`-t =name`), never a prefix match on another session.
+
 What it never does: put the token in `ssh` arguments, in `SendEnv`/`SetEnv` (the local `ssh` has no such variable), in a file on the
 server, in `state.json` (only the vault entry name and `hasToken`), backups, saved workspaces, logs or error texts (none of them
 contains it). Backups and saved workspaces bring a remote Claude pane back as a plain SSH pane of its host; `hasToken` and the setting
