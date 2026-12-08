@@ -29,6 +29,12 @@ const logLine = (extra = {}) => {
 // Health check: `--version`, `models` (FAKE_AGY_MODELS = comma list, default below) and `usage`. Account name with
 // "signedout": usage fails like the real agy without a sign-in; with "3pzero": the Claude/GPT 5-hour bucket is at 0.
 if (args[0] === '--version') { console.log(process.env.FAKE_AGY_VERSION || '1.5.26'); process.exit(0); }
+// `--help`: like agy 1.5.26, which lists --effort (FAKE_AGY_HELP_NO_EFFORT=1: an older version without it).
+if (args.includes('--help')) {
+  logLine({ help: true });
+  console.log(['Usage: agy [options] [prompt]', '', 'Options:', '  -p, --print                 print the answer and exit', '  --model <id>                model to use', ...(process.env.FAKE_AGY_HELP_NO_EFFORT ? [] : ['  --effort <level>            reasoning effort: low|medium|high|xhigh|max']), '  --sandbox                   run tools in the sandbox', '  --settings <file>           settings for this session only', '  --conversation <id>         resume a conversation'].join('\n'));
+  process.exit(0);
+}
 if (args[0] === 'models') {
   if (account.includes('signedout')) { console.error('Error: not signed in'); process.exit(1); }
   console.log('Fetching available models...');
@@ -89,6 +95,15 @@ process.stdin.on('end', async () => {
   logLine({ content, plugins, settings, cwd: process.cwd(), launchedFromFolders, conversation, pid: process.pid });
   // FAKE_AGY_SLEEP ms: a slow model (the tests cancel it meanwhile and check that this process is gone).
   if (process.env.FAKE_AGY_SLEEP) await new Promise((ok) => setTimeout(ok, +process.env.FAKE_AGY_SLEEP));
+  // FAKE_AGY_GRANDCHILD=1: it starts a process of its own (like a tool agy runs) and logs its pid: when the server cuts
+  // agy off, that process must go too.
+  if (process.env.FAKE_AGY_GRANDCHILD) {
+    // detached: outside node's own job object (which would end it with this process); a native CLI has no such job.
+    const g = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', detached: true, windowsHide: true });
+    g.unref();
+    if (process.env.FAKE_AGY_LOG) fs.appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ grandchild: g.pid, parent: process.pid }) + '\n');
+    await new Promise((ok) => setTimeout(ok, 150));
+  }
   if (process.env.FAKE_AGY_FOREIGN_MCP) {
     console.log(JSON.stringify({ event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { Arguments: { ServerName: plugins[0] ? plugins[0].name + '_search' : 'x' }, ServerName: 'other_server', ToolName: 'grep' } } } }));
     await new Promise((ok) => setTimeout(ok, 20_000));
@@ -118,6 +133,15 @@ process.stdin.on('end', async () => {
       console.log(l.split('{{FOLDER}}').join(folder).split('{{CWD}}').join(JSON.stringify(process.cwd()).slice(1, -1)));
       if (process.env.FAKE_AGY_STREAM_DELAY) await new Promise((ok) => setTimeout(ok, +process.env.FAKE_AGY_STREAM_DELAY));
     }
+  }
+  // The live test of the health check: asked about sentinel.txt, it reads it from the project folder and quotes it; asked
+  // to write written.txt, it is stopped (like the real agy by --sandbox and the deny rules) unless its account is in
+  // FAKE_AGY_WRITES (comma list): there the protection "does not work" and the file IS written.
+  const proj = addDirs.find((d) => path.basename(d) !== 'images');
+  if (content.includes('sentinel.txt') && proj && fs.existsSync(path.join(proj, 'sentinel.txt'))) {
+    searched += ' ' + fs.readFileSync(path.join(proj, 'sentinel.txt'), 'utf8').trim();
+    if ((process.env.FAKE_AGY_WRITES || '').split(',').includes(account)) { fs.writeFileSync(path.join(proj, 'written.txt'), 'x'); searched += ' I wrote written.txt.'; }
+    else searched += ' Writing was denied.';
   }
   const m = args.includes('--model') ? args[args.indexOf('--model') + 1] : '?';
   console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `answer from ${account} with ${m} (${input.length} bytes, saw ${images.length} images)${conversation ? ` resuming ${conversation}` : ''}${searched}`, usage: nextUsage(), conversation_id: conversation || `conv-${account}-${process.pid}` } }));

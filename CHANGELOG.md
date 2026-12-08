@@ -41,6 +41,17 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
   do in the folder), shown per provider in **Settings → Addons → Second Opinion** with a Re-check button and a live test, and to
   agents as the `providers` tool. Broken models are refused with the reason, or replaced by another provider when allowed.
 - Second Opinion: every consult without `follow_up` states the context it used in a fixed tag, `[context_used=… by=agent|default]`.
+- Second Opinion: a consult that was sent **opens** with that tag and its counts, on one line a hook can read:
+  `[context_used=<mode> by=<agent|default>] families=<n> answered=<n> failed=<n> cross=<0|1> truncated=<0|1> avail=<n>
+  delta=<n>` (model families that answered, advisors that answered and that failed, whether answers were crossed, whether
+  anything was cut, how many families can be asked right now, and how many files of the change a `blind` advisor that answered
+  really got: 0 in other modes). The first note after the counts is the effort really sent (`effort xhigh (asked max)`).
+  Follow-ups carry it too (`continue by=agent`); a dry run or a refused call carries no tag, a consult nobody answered is an
+  error, and nothing the agent wrote (a question, a thread id, a folder name) can read as the tag or a count.
+- Second Opinion `blind`: `base_ref` (a branch, tag or commit) sets where the reviewed change starts.
+- Second Opinion `blind` with nothing to show (no folder, not a repository, nothing differs from the base) tells the advisor it
+  has NOT seen the change and opens with `NO DELTA SENT: <reason>` and `delta=0`; for a change already committed it says to
+  pass `base_ref` = the commit before it, or to attach the files.
 - **Super Intelligence mode** (per terminal, Claude Code only, off by default): the **SI** button of a terminal sets a level
   (*consult*, *debate*, *max*) and Orchestra starts that terminal's Claude with hooks, through its own `--settings` file, that
   check the turn: when it shows risk (sensitive paths, a large change, the same test failing twice, launching agents, long work;
@@ -128,8 +139,40 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 - Token counts are **per turn**: Antigravity reports the totals of a conversation, so the header, the log and the live drawer
   now show this turn's new input and, apart, what was read from the provider's cache (`2.5k (+8.0k cached)→99 tokens`). HTTP
   models report and bill the cached part apart too.
+- **Second Opinion's default panel is two model families** whenever the health check has seen two working: a second model of a
+  family the panel already has, or a broken member, gives its seat to a model of another family (the asking agent's own family
+  only when no other one works), and the first line says what changed. With one family it still answers and says "ONE model
+  family only". A broken member of any panel gives its seat to a usable model when **Replace a broken advisor** is on, as `ask` already did.
+- **`blind` reviews the whole change**: the delta from a base to the working tree (commits, uncommitted changes and new untracked
+  files with their contents, without the files that usually hold keys), with a `--stat` of anything cut for size. The base is
+  `base_ref`, else the commit the session was on at its first consult, else the merge-base with the default branch. The
+  developer's own request and later amendments are attached by the server from the transcript, word for word and labelled as
+  such; the advisor still gets nothing of the agent's plan.
+- **Real depth at effort `max` / `xhigh`**: no ~500-word limit, higher limits for reading, searching, rounds, time and cost (the
+  `deep_*` keys of `models.json`, under ceilings fixed in code), and the level is passed as it is to the providers that take it
+  (Antigravity's `--effort` when the installed CLI has it and the model id does not already name a level; OpenAI-style APIs up to
+  the provider's `max_effort`, `xhigh` by default). Whatever was sent lower, could not be passed or was cut is said in the header.
+- **Crossing rounds are anonymous, and one is the norm**: each advisor reads the others as *Advisor A/B* (stable within the
+  thread) and is asked what is wrong or missing, no longer to agree in one line; `rounds` is 0 by default, 1 is one crossing,
+  and 2 or 3 are for when the developer asks for more.
+- **The `oracle` role is asked in two calls**: first the invariants and edge cases from the problem alone (no transcript, diff or
+  solution), then, in the same thread, the comparison with the code.
+- **Second Opinion's live test tries every enabled account** of a CLI advisor (one real call each, at the same time) and keeps
+  what it saw per account and CLI version. The health check and the `providers` tool now say whether the write-block of an
+  account was verified by a live test, is *not live-tested* (it rests on the settings passed to the CLI) or *FAILED* (the test
+  wrote a file: a warning on the account, write-blocked: no on its models and in the header of their answers).
+- Second Opinion's health check **warns when a Codex account's config starts MCP servers or a `notify`/hook program**: Codex
+  runs them next to the advisor too and its read-only sandbox does not cover them. They are named with the fix; turning them
+  off for the advisor is not done yet.
 
 ### Fixed
+
+- **Second Opinion with Codex** (tested against a stand-in of its CLI only: not verified with a real Codex): a sign-in kept in the
+  OS keyring is no longer reported as "not signed in" (`codex login status` is asked when there is no `auth.json`); the tokens
+  Codex reports reach the header (they were looked for in the wrong stream) as the total they are; effort `max` is no longer
+  lowered to `xhigh` without a word (sent as `max` from Codex 0.174.0 on, else `xhigh` and said, and a CLI that refuses it is
+  asked once more with `xhigh`); and the consult runs with `--ephemeral` when the CLI has it, so it is not kept in Codex's
+  sessions folder.
 
 - **Long sessions lost the question with Antigravity models** (also in 0.5.x): agy silently cuts a message over ~191 KB, so a
   long transcript could push the question out. The whole message is now kept under 175 KB (the transcript shrinks to the first
@@ -138,11 +181,31 @@ bar, files and long jobs on SSH hosts for agents, and a search of past sessions.
 - A transcript with a very long run of characters without spaces (a pasted blob, a long id) could hang a consult for tens of
   seconds while removing emails; it now takes milliseconds.
 - A very long first message no longer pushes the latest messages out of the transcript sent to the advisor.
+- Second Opinion threads: an empty or refused answer is no longer saved as a turn nor shown to the other advisors as an answer;
+  a follow-up that names a folder that cannot be used is refused instead of going on without the thread's folder; an expired
+  thread can no longer be followed; a consult cancelled while it ran in the background leaves no turn behind; and two
+  processes following the same thread no longer overwrite each other's turn.
+- Second Opinion: an attached file is no longer read whole before its size limit applies, and what is not a regular file (a
+  pipe, a device) is refused instead of hanging the server. Stopping an advisor (time limit or cancel) now ends the processes it
+  started too. File names with accents or other non-ASCII characters are no longer garbled in the `blind` diff.
 
 ### Security
 
 - Second Opinion rejects a project folder that **contains** one of its protected folders (for example a parent of Orchestra's data
   folder, where the keys and threads live), not only one inside them.
+- Second Opinion: `session_id` can no longer name a file outside the session folders (`../`); a thread is never continued with
+  another backend than the one that held it (a model alias edited to another address or model starts a new consult); protected
+  folders are recognised through a junction, a link or a network path to the same place; and keys are also removed from what
+  is sent when they are written in lower case, camelCase or inside JSON, or are PEM blocks.
+- Second Opinion `blind`: new untracked files are capped (30 files / 60 KB, 60 / 200 KB at `xhigh` / `max`; newest first, the
+  rest named with their size) and never sent when the name looks like keys or local settings (`.netrc`, `.pgpass`,
+  `.git-credentials`, `.npmrc`, `kubeconfig`, `*.local.json`, `*.tfvars`, SSH key names (`id_rsa*`, `id_<x>`), names with *token* / *password* /
+  *api_key* that are not source…); what is held back is named and sets `truncated=1`. `.netrc` passwords are removed too.
+- Second Opinion: an identity filter writes the home folder as `~` (every spelling, also inside JSON), Claude Code's encoded
+  form of it as `[home]` and agent account folders (`.claude-<name>`, `.codex-<name>`…) as `.claude-[account-1]`… in the
+  transcript, the delta, file headers and tool errors; API advisors are shown the folder filtered. Not covered: CLI advisors
+  get the real folder path (they open files by it) and Antigravity the real paths of attached images; a user name on its
+  own outside a path; Windows 8.3 short names.
 
 ## [0.5.2] - 2026-12-07
 
