@@ -54,6 +54,15 @@ test('the account is only an explicit ORCHESTRA_ACCOUNT of a known Claude accoun
   assert.equal(remotePaneAccount(pane('a', 'h1', 'ssh', { ORCHESTRA_ACCOUNT: 'ghost' }), ['acc1']), null);
 });
 
+test('a remote Claude pane (account token) reports to the account it was opened with, and only a known one', () => {
+  const rc = (accountId: string, env?: Record<string, string>): Pane =>
+    ({ ...pane('rc', 'h1', 'ssh', env), remote: { accountId, cwd: '~', sessionId: SID } });
+  assert.equal(remotePaneAccount(rc('acc1'), ['acc1', 'acc2']), 'acc1');
+  // Plant: an ORCHESTRA_ACCOUNT in the spec must not move a token pane's quota to another account.
+  assert.equal(remotePaneAccount(rc('acc1', { ORCHESTRA_ACCOUNT: 'acc2' }), ['acc1', 'acc2']), 'acc1');
+  assert.equal(remotePaneAccount(rc('gone'), ['acc1']), null, 'a deleted account is nobody');
+});
+
 test('probe: answered once per window, only on opted-in panes, with win32-input keys unless ConPTY said otherwise', () => {
   const { hub, writes, tick } = setup();
   hub.status('p1', '?', true);

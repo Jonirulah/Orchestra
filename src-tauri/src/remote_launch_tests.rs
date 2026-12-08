@@ -270,3 +270,14 @@ fn launch_builds_the_command_and_arms_a_fresh_handshake() {
     assert!(none.is_none());
     assert_eq!(p.cwd.as_deref(), Some("C:/somewhere"));
 }
+
+#[test]
+fn encrypted_backup_never_carries_an_account_token() {
+    // The encrypted backup's allowlist (encbackup.rs) must keep `claude-token:` entries out: they are never exported,
+    // read or written, and cannot be renamed into an allowlisted entry on import.
+    for key in ["claude-token:a-1", "claude-token:host:h1:password", "host:h1:password:claude-token"] {
+        assert!(crate::encbackup::classify(key).is_none(), "{key}");
+    }
+    assert!(!crate::encbackup::compatible("claude-token:a-1", "host:h1:password"));
+    assert!(crate::encbackup::classify("host:h1:password").is_some(), "the allowlist itself still works");
+}

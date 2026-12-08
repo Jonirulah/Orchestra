@@ -45,6 +45,7 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   server's script prints a per-launch nonce marker with the echo off; it never goes into `ssh` arguments, a local environment, a
   file on the server, the state or backups. Only hosts whose key is already known. Security model and residual risks (root on the
   server, commands Claude runs inherit it) in [docs/SECURITY.md](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host).
+  With *Show Claude status from this host* on, the usage it reports goes to the account the pane was opened with.
 
 ### Changed
 - **Security rules.** "Secrets never go into environment values" now has one stated exception (the remote `claude` of an opt-in

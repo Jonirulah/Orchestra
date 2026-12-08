@@ -28,10 +28,11 @@ export function claudeStatusHost(p: Pick<Pane, 'kind' | 'ref'> | undefined, host
   return h?.claudeStatus === true ? h : undefined;
 }
 
-/** The Orchestra Claude account a remote pane runs with: ONLY an explicit `ORCHESTRA_ACCOUNT` in its spec that names a
- *  known Claude account (never `pane.ref`, which is the host id on SSH panes). `null` = nobody's quota. */
-export function remotePaneAccount(p: Pick<Pane, 'spec'> | undefined, claudeAccountIds: readonly string[]): string | null {
-  const id = p?.spec.env?.ORCHESTRA_ACCOUNT;
+/** The Orchestra Claude account a remote pane runs with: the account of a remote Claude pane (`pane.remote`, opened with
+ *  that account's token; see remotelaunch.ts), otherwise ONLY an explicit `ORCHESTRA_ACCOUNT` in its spec, and always one
+ *  that names a known Claude account (never `pane.ref`, which is the host id on SSH panes). `null` = nobody's quota. */
+export function remotePaneAccount(p: Pick<Pane, 'spec' | 'remote'> | undefined, claudeAccountIds: readonly string[]): string | null {
+  const id = p?.remote ? p.remote.accountId : p?.spec.env?.ORCHESTRA_ACCOUNT;
   return id && claudeAccountIds.includes(id) ? id : null;
 }
 
