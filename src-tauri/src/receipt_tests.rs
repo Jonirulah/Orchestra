@@ -1811,6 +1811,10 @@ fn a_green_summary_wins_over_incidental_failure_words_when_the_exit_code_is_hidd
         ("cargo test 2>&1 | tail -5", "thread 'a::c' panicked at src/a.rs:9:5:\nassertion failed", "fail"),
         ("pytest -q 2>&1 | tail -3", "5 passed, 2 errors in 0.40s", "fail"),
         ("pytest -q 2>&1 | tail -3", "1 failed, 3 passed in 0.20s", "fail"),
+        ("node --test 2>&1 | tail -4", "\u{2139} pass 11\n\u{2139} fail 1", "fail"),
+        ("dotnet test 2>&1 | tail -2", "Failed!  - Failed:     1, Passed:    12, Skipped:     0, Total:    13", "fail"),
+        ("ctest 2>&1 | tail -2", "90% tests passed, 1 tests failed out of 10", "fail"),
+        ("mvn test 2>&1 | tail -3", "Tests run: 14, Failures: 1, Errors: 0, Skipped: 0", "fail"),
         ("godot --headless -s addons/gut/gut_cmdln.gd -gexit 2>&1 | tail -5", "SCRIPT ERROR: Parse Error: Expected end of statement.", "fail"),
     ];
     for (cmd, out, outcome) in table {

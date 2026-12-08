@@ -161,7 +161,11 @@ pub fn failure(text: &str) -> Failure {
     static P: OnceLock<Regex> = OnceLock::new();
     let hard = re(
         &H,
-        r"(?m)test result: FAILED|error: could not compile|error: test failed|\b[1-9]\d* (?:failed|failing|failures?)\b|^FAILED\b|^\s*FAIL\b|npm ERR!|\bfailures:\s*$",
+        concat!(
+            r"(?m)test result: FAILED|error: could not compile|error: test failed|\b[1-9]\d* (?:failed|failing|failures?)\b",
+            r"|\b[1-9]\d* tests? failed\b|^(?:\x{2139}|#) fail\s+[1-9]|\bFailed:\s+[1-9]|\bFailures: [1-9]",
+            r"|^FAILED\b|^\s*FAIL\b|npm ERR!|\bfailures:\s*$",
+        ),
     );
     if hard.is_match(text) {
         return Failure::Summary;
