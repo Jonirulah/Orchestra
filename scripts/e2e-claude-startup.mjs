@@ -58,7 +58,7 @@ fs.writeFileSync(P('data/state.json'), JSON.stringify(state, null, 2));
 
 const env = {};
 for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|NO_COLOR|ORCHESTRA_|TERM$|WEBVIEW2_)/i.test(k)) env[k] = v;
-Object.assign(env, { ORCHESTRA_DATA_DIR: P('data'), WEBVIEW2_USER_DATA_FOLDER: P('wv'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9348 --disable-gpu --disable-3d-apis' });
+Object.assign(env, { ORCHESTRA_DATA_DIR: P('data'), ORCHESTRA_HISTORY_INDEX: 'off', WEBVIEW2_USER_DATA_FOLDER: P('wv'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9348 --disable-gpu --disable-3d-apis' });
 
 const out = { mode, ok: true, checks: [] };
 const check = (name, got, want) => { const ok = got === want; out.checks.push({ name, ok, got, want }); if (!ok) out.ok = false; };

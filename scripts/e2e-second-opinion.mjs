@@ -65,7 +65,7 @@ const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PAT
 if (noNode) env[pathKey] = env[pathKey].split(';').filter((d) => d && !fs.existsSync(path.join(d, 'node.exe'))).join(';');
 // ORCHESTRA_SO_HOME: user folder of the addon (changing USERPROFILE for the process leaves WebView2 without CDP); the rest
 // of Orchestra sees the real one but with every agent folder in ignoredDirs. AGY_CLI_FORCE_FILE_TOKEN_STORAGE: never the keychain.
-Object.assign(env, { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ORCHESTRA_SO_HOME: P('home'), ORCHESTRA_DATA_DIR: P('data'), WEBVIEW2_USER_DATA_FOLDER: P('wv'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` });
+Object.assign(env, { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ORCHESTRA_SO_HOME: P('home'), ORCHESTRA_DATA_DIR: P('data'), ORCHESTRA_HISTORY_INDEX: 'off', WEBVIEW2_USER_DATA_FOLDER: P('wv'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` });
 
 let app;
 const killApp = () => { try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* already dead */ } };

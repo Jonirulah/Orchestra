@@ -44,7 +44,7 @@ const env = {};
 for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|NO_COLOR|ORCHESTRA_|TERM$|WEBVIEW2_|AGY_)/i.test(k)) env[k] = v;
 const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
 if (mode === 'fake') env[pathKey] = P('bin') + ';' + env[pathKey];
-Object.assign(env, { ORCHESTRA_DATA_DIR: P('data'), WEBVIEW2_USER_DATA_FOLDER: P('wv'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9351' });
+Object.assign(env, { ORCHESTRA_DATA_DIR: P('data'), ORCHESTRA_HISTORY_INDEX: 'off', WEBVIEW2_USER_DATA_FOLDER: P('wv'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9351' });
 
 let app;
 const killPid = (pid) => { try { execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* already dead */ } };

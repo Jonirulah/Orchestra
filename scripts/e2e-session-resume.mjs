@@ -53,7 +53,7 @@ const env = {};
 for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|NO_COLOR|ORCHESTRA_|TERM$|WEBVIEW2_)/i.test(k)) env[k] = v;
 const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
 env[pathKey] = P('bin') + ';' + env[pathKey];
-Object.assign(env, { ORCHESTRA_DATA_DIR: P('data'), WEBVIEW2_USER_DATA_FOLDER: P('wv'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9347' });
+Object.assign(env, { ORCHESTRA_DATA_DIR: P('data'), ORCHESTRA_HISTORY_INDEX: 'off', WEBVIEW2_USER_DATA_FOLDER: P('wv'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9347' });
 
 const log = () => (fs.existsSync(P('acc/stub.log')) ? fs.readFileSync(P('acc/stub.log'), 'utf8').trim().split(/\r?\n/) : []);
 const starts = () => log().filter((l) => l.startsWith('START')).map((l) => Object.fromEntries(l.split(' ').slice(1, 5).map((kv) => kv.split('='))) );
