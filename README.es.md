@@ -65,10 +65,12 @@ Pruebas reales (Gemini 4 Argon y Neon por Antigravity, 2026-12-08):
 | Neon revisa código y luego responde a un seguimiento | 262 s · 38,7k tokens de entrada (leyó los archivos) | 56 s · 102,8k tokens de entrada, 0 archivos leídos |
 | Panel Argon + Neon, luego `cross` | 16 s / 23 s · 2,6k / 2,3k de entrada | 25 s / 29 s · 6,4k / 6,4k de entrada |
 
-En un debate sobre lockstep frente a sincronización con servidor autoritativo para un juego cooperativo, `cross` hizo que cada
-modelo atacara la respuesta del otro: Argon señaló que la instantánea entera por tick de Neon (1,6-2,4 KB) supera el MTU de UDP
-de ~1200 bytes y se fragmenta, los dos vieron que al otro se le había pasado la compensación de latencia y Neon, ante las
-pruebas, retiró una sospecha que había planteado.
+En un panel sobre servidor autoritativo frente a lockstep para 200 zombis en un juego cooperativo de Godot, `cross` hizo que
+cada modelo atacara la respuesta del otro: Argon vio que el único `PackedByteArray` por tick de Neon (1,6-2,4 KB) supera el MTU
+de ~1200 bytes y se fragmenta, los dos señalaron que al otro se le había pasado la compensación de latencia y Neon, rebatido con
+pruebas, retiró una sospecha que había planteado. En el panel más pequeño de la tabla (cooperativo de 4 jugadores), `cross` hizo
+que Argon añadiera lo que a Neon se le pasó: repetir las entradas recientes en cada paquete UDP para que un paquete perdido no se
+coma un disparo o un salto.
 
 **El coste, sin maquillar:** un seguimiento vuelve a enviar toda la conversación (agy y los modelos HTTP no tienen caché para
 eso; a los asesores Claude y Codex les llegan los turnos anteriores como texto), así que **los tokens de entrada crecen en cada

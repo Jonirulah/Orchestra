@@ -63,9 +63,11 @@ Real runs (Gemini 4 Argon and Neon through Antigravity, 2026-12-08):
 | Neon reviews code, then answers a follow-up about it | 262 s · 38.7k input tokens (read the files) | 56 s · 102.8k input tokens, read 0 files |
 | Panel Argon + Neon, then `cross` | 16 s / 23 s · 2.6k / 2.3k input | 25 s / 29 s · 6.4k / 6.4k input |
 
-In a debate on lockstep against server-authoritative sync for a co-op game, `cross` made each model attack the other's answer:
-Argon pointed out that Neon's whole-state snapshot per tick (1.6-2.4 KB) is over the ~1200-byte UDP MTU and fragments, both
-noticed the other had missed lag compensation, and Neon, shown the evidence, withdrew a suspicion it had raised.
+In a panel on server-authoritative sync against lockstep for 200 zombies in a Godot co-op game, `cross` made each model attack
+the other's answer: Argon caught that Neon's single `PackedByteArray` per tick (1.6-2.4 KB) is over the ~1200-byte MTU and
+fragments, both flagged that the other had missed lag compensation, and Neon, rebutted with evidence, withdrew a suspicion it had
+raised. In the smaller panel of the table (4-player co-op), `cross` had Argon add what Neon missed: redundant recent inputs in
+every UDP packet, so a lost packet does not drop a shot or a jump.
 
 **The honest cost:** a follow-up re-sends the whole conversation (agy and HTTP models have no cache for it; Claude and Codex
 advisors get the earlier turns again as text), so **input tokens grow every turn** (Argon in a debate: 11.1k → 23.5k). What you
