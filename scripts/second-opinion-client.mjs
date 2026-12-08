@@ -43,6 +43,9 @@ export function server(env = {}, cwd = os.tmpdir(), script = BUNDLE) {
     /** Starts a call without waiting: { id, done } (the id is what notifications/cancelled names). */
     begin: (name, args) => { const done = request('tools/call', { name, arguments: args }); return { id, done: done.then((m) => m.result ?? m) }; },
     notify: (method, params) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n'),
+    /** Any other request (tasks/cancel, tasks/get…): the whole JSON-RPC answer. */
+    request,
+    pid: p.pid,
     close: () => { p.stdin.end(); p.kill(); },
     stderr: () => err,
   };

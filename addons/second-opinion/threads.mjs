@@ -5,8 +5,10 @@
 //   claude, codex → { history: [{ q, a }] }: the earlier questions and answers, sent again as text (their CLIs run with no
 //            session saved, so there is nothing to resume; see server.mjs).
 // Stored as <data>/threads/<id>.json (inside the data folder, which forbiddenFolder never lets a model read):
-//   { id, created, updated, key, topic, folder, members: { <alias>: { provider, state, turns, last, folder, account } } }
+//   { id, created, updated, key, topic, folder, base, members: { <alias>: { provider, backend, state, turns, last, folder, account } } }
 // `key` = the calling session (same key as the live files) so `threads` can list the ones of this session.
+// `backend` = { type, url, id }: where that member's conversation lives (a thread is refused if the alias now points
+// elsewhere). `base` = { folder, head }: the repository's HEAD at that consult (the base of a later blind review).
 // Pure helpers (no MCP, no providers) so the tests can import them directly, like live.mjs.
 import fs from "node:fs";
 import path from "node:path";
@@ -24,12 +26,26 @@ export function newThreadId(prefix) {
   return `${p}-${crypto.randomBytes(3).toString("hex")}`;
 }
 
-export function readThread(dir, id) {
+/** Whether a thread was last used more than THREAD_DAYS ago (by its own dates; `mtimeMs` when it has none). */
+export function expired(h, now = Date.now(), mtimeMs = NaN) {
+  const t = Date.parse(h?.updated || h?.created || "");
+  const when = Number.isFinite(t) ? t : mtimeMs;
+  return Number.isFinite(when) && now - when > THREAD_DAYS * 864e5;
+}
+
+/**
+ * Reads a thread. An expired one is refused HERE, on every read (the clean-up only runs when a server starts, so a
+ * long-lived server would otherwise keep answering on threads that should be gone).
+ */
+export function readThread(dir, id, now = Date.now()) {
   if (typeof id !== "string" || !THREAD_ID_RE.test(id)) throw new Error(`"${String(id).slice(0, 60)}" is not a valid thread id`);
+  const file = path.join(dir, id + ".json");
   let h;
-  try { h = JSON.parse(fs.readFileSync(path.join(dir, id + ".json"), "utf8")); }
+  try { h = JSON.parse(fs.readFileSync(file, "utf8")); }
   catch { throw new Error(`there is no thread "${id}" (threads expire after ${THREAD_DAYS} days). List them with the threads tool or start a new consult.`); }
   if (!h || typeof h !== "object" || !h.members || typeof h.members !== "object") throw new Error(`thread "${id}" is damaged: start a new consult`);
+  let mtime = NaN; try { mtime = fs.statSync(file).mtimeMs; } catch {}
+  if (expired(h, now, mtime)) throw new Error(`thread "${id}" expired (not used for more than ${THREAD_DAYS} days): start a new consult`);
   return h;
 }
 
@@ -51,70 +67,152 @@ export function cleanThreads(dir, days = THREAD_DAYS, now = Date.now()) {
     const p = path.join(dir, f);
     try {
       const age = now - fs.statSync(p).mtimeMs;
-      if ((f.endsWith(".json") && age > days * 864e5) || (f.endsWith(".tmp") && age > 864e5)) { fs.rmSync(p, { force: true }); n++; }
+      if ((f.endsWith(".json") && age > days * 864e5) || ((f.endsWith(".tmp") || f.endsWith(".lock")) && age > 864e5)) { fs.rmSync(p, { force: true }); n++; }
     } catch {}
   }
   return n;
 }
 
-export function listThreads(dir) {
+export function listThreads(dir, now = Date.now()) {
   let names; try { names = fs.readdirSync(dir); } catch { return []; }
   return names.filter((f) => f.endsWith(".json") && THREAD_ID_RE.test(f.slice(0, -5)))
     .map((f) => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")); } catch { return null; } })
-    .filter((h) => h && h.members && typeof h.members === "object")
+    .filter((h) => h && h.members && typeof h.members === "object" && !expired(h, now))
     .sort((a, b) => String(b.updated || b.created || "").localeCompare(String(a.updated || a.created || "")));
 }
 
+// ---------- which backend a member's conversation belongs to ----------
+// A member keeps its conversation for one backend: the provider type, the address (http) and the model id. If the alias
+// is later pointed somewhere else in models.json, continuing the thread would send that conversation (the transcript of
+// the session included, for http) to a provider that never had it. So the identity is stored and compared.
+/** Comparable address of an http provider: scheme, host and path, without credentials, query or a trailing "/". */
+export function backendUrl(base) {
+  const s = String(base || "").trim();
+  if (!s) return "";
+  try { const u = new URL(s); return `${u.protocol}//${u.host}${u.pathname}`.replace(/\/+$/, "").toLowerCase(); }
+  catch { return s.replace(/[?#].*$/, "").replace(/\/\/[^@/]*@/, "//").replace(/\/+$/, "").toLowerCase(); }
+}
+/** Identity of the backend that serves `mod` through `prov`: { type, url, id }. */
+export function backendOf(type, prov, mod) {
+  return { type: type || "http", url: (type || "http") === "http" ? backendUrl(prov?.base) : "", id: String(mod?.id || "") };
+}
 /**
- * Creates the thread of a first consult. `results` = [{ name, provider, ok, state, text, folder, account }]: only the
- * members that answered with a state to continue go in. Returns the id, or null if none can be continued (every model
- * failed) or it could not be saved.
+ * Why the conversation stored for a member cannot go on with the backend the alias has NOW (null = it can).
+ * A thread from before the identity was stored only has the provider type: that is compared as before.
  */
-export function createThread(dir, { prefix, key, topic, folder, results }) {
+export function backendChanged(member, now) {
+  const was = member?.backend;
+  if (!was) return member?.provider && member.provider !== now.type ? `its provider changed (${member.provider} then, ${now.type} now)` : null;
+  if (was.type !== now.type) return `its provider changed (${was.type} then, ${now.type} now)`;
+  if ((was.url || "") !== (now.url || "")) return "its provider's address changed";
+  if ((was.id || "") !== (now.id || "")) return `its model changed (${was.id || "default"} then, ${now.id || "default"} now)`;
+  return null;
+}
+
+/**
+ * Creates the thread of a first consult. `results` = [{ name, provider, backend, ok, state, text, folder, account,
+ * turns }]: only the members that answered with a state to continue go in. `base` = { folder, head }: where the
+ * repository was at this consult (the base of a later blind review). Returns the id, or null if none can be continued
+ * (every model failed) or it could not be saved.
+ */
+export function createThread(dir, { prefix, key, topic, folder, results, base = null }) {
   const members = {};
   for (const r of results) {
     if (!r.ok || !r.state) continue;
-    members[r.name] = { provider: r.provider, state: r.state, turns: 1, last: r.text, folder: r.folder || null, account: r.account ?? null };
+    members[r.name] = { provider: r.provider, backend: r.backend ?? null, state: r.state, turns: r.turns || 1, last: r.text, folder: r.folder || null, account: r.account ?? null };
   }
   if (!Object.keys(members).length) return null;
-  const h = { id: newThreadId(prefix), created: new Date().toISOString(), key: key || null, topic: String(topic || "").replace(/\s+/g, " ").trim().slice(0, 160), folder: folder || null, members };
+  const h = { id: newThreadId(prefix), created: new Date().toISOString(), key: key || null, topic: String(topic || "").replace(/\s+/g, " ").trim().slice(0, 160), folder: folder || null, ...(base?.head ? { base } : {}), members };
   saveThread(dir, h);
   return h.id;
 }
 
+// ---------- two processes on the same thread ----------
+// Several servers share one data folder (one per agent session). A lock file taken with "wx" (create or fail) is the
+// only thing two processes cannot both do. A lock whose process is gone, or older than any consult can last, is stale.
+const LOCK_STALE_MS = 2 * 3600e3;
+const pidAlive = (pid) => { if (!Number.isInteger(pid) || pid <= 0) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const lockFile = (dir, id, what) => path.join(dir, `${id}.${crypto.createHash("sha1").update(String(what)).digest("hex").slice(0, 12)}.lock`);
+function takeLock(file) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { fs.mkdirSync(path.dirname(file), { recursive: true }); const fd = fs.openSync(file, "wx"); try { fs.writeSync(fd, JSON.stringify({ pid: process.pid, t: Date.now() })); } finally { fs.closeSync(fd); } return true; }
+    catch (e) {
+      if (e.code !== "EEXIST") return true; // the folder cannot be written at all: saving will say so; do not block here
+      let cur = null, ageMs = Infinity;
+      try { cur = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+      try { ageMs = Date.now() - fs.statSync(file).mtimeMs; } catch { continue; } // released meanwhile: try again
+      // Unreadable = being written right now (young) or junk (old).
+      const stale = cur ? !pidAlive(cur.pid) || ageMs > LOCK_STALE_MS : ageMs > 10_000;
+      if (!stale) return false;
+      try { fs.rmSync(file, { force: true }); } catch { return false; }
+    }
+  }
+  return false;
+}
+const dropLock = (file) => { try { fs.rmSync(file, { force: true }); } catch {} };
+const pause = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {} };
+/** Runs `fn` holding the short lock of a thread's file (read, change, save as one step for every process). */
+export function withThreadLock(dir, id, fn) {
+  const file = lockFile(dir, id, "\u0000file");
+  let held = false;
+  for (let i = 0; i < 150 && !(held = takeLock(file)); i++) pause(20); // up to ~3 s; a save takes milliseconds
+  try { return fn(); } finally { if (held) dropLock(file); }
+}
+
 /**
- * After a follow-up: adds one turn to each member that answered. Read again first (another call may have touched the
- * thread meanwhile). `done` = [{ name, text, state, folder }]. Nothing is written if `done` is empty (cancelled call or
- * every model failed: the agent never saw those answers, so the history stays as it saw it).
+ * After a follow-up: adds one turn to each member that answered. Read again first, under the thread's lock (another
+ * call or another process may have touched the thread meanwhile). `done` = [{ name, text, state, folder, backend,
+ * expect }]. `expect` = the member's turns when this call started: if the thread has moved on since (another process
+ * answered the same member), that answer is NOT written over the newer one; it comes back in `h.conflicts`.
+ * Nothing is written if `done` is empty (cancelled call or every model failed: the agent never saw those answers, so
+ * the history stays as it saw it).
  */
 export function recordTurns(dir, id, done, fallback = null) {
   if (!done.length) return null;
-  let h;
-  try { h = readThread(dir, id); } catch (e) { if (!fallback) throw e; h = fallback; }
-  for (const d of done) {
-    const m = h.members[d.name] || (fallback?.members?.[d.name] ? (h.members[d.name] = { ...fallback.members[d.name] }) : null);
-    if (!m) continue;
-    m.turns = (m.turns || 1) + 1;
-    m.last = d.text;
-    if (d.state) m.state = d.state;
-    if (d.folder !== undefined) m.folder = d.folder;
-  }
-  saveThread(dir, h);
-  return h;
+  return withThreadLock(dir, id, () => {
+    let h;
+    try { h = readThread(dir, id); } catch (e) { if (!fallback) throw e; h = fallback; }
+    const conflicts = [];
+    for (const d of done) {
+      const m = h.members[d.name] || (fallback?.members?.[d.name] ? (h.members[d.name] = { ...fallback.members[d.name] }) : null);
+      if (!m) continue;
+      if (d.expect != null && (m.turns || 1) !== d.expect) { conflicts.push(d.name); continue; }
+      m.turns = (m.turns || 1) + 1;
+      m.last = d.text;
+      if (d.state) m.state = d.state;
+      if (d.folder !== undefined) m.folder = d.folder;
+      if (d.backend) m.backend = d.backend;
+    }
+    if (conflicts.length < done.length) saveThread(dir, h);
+    Object.defineProperty(h, "conflicts", { value: conflicts, enumerable: false });
+    return h;
+  });
 }
 
-/** Follow-ups running in this process: two at once to the same model of the same thread would start from the same state. */
-export function inFlightGuard() {
+/**
+ * Follow-ups in flight: two at once to the same model of the same thread would start from the same state, and the
+ * second to finish would erase the first one's turn. In this process a set is enough; with `dir` (the threads folder)
+ * each claim also takes a lock file, so another server on the same data folder is refused too.
+ */
+export function inFlightGuard(dir = null) {
   const busy = new Set();
   return {
     /** Claims (thread, model) for each name; returns the names already busy (and claims nothing) or [] if claimed. */
     claim(id, names) {
       const taken = names.filter((n) => busy.has(`${id}:${n}`));
       if (taken.length) return taken;
+      if (dir) {
+        const got = [];
+        for (const n of names) {
+          if (takeLock(lockFile(dir, id, n))) { got.push(n); continue; }
+          got.forEach((g) => dropLock(lockFile(dir, id, g)));
+          return [n];
+        }
+      }
       names.forEach((n) => busy.add(`${id}:${n}`));
       return [];
     },
-    release(id, names) { names.forEach((n) => busy.delete(`${id}:${n}`)); },
+    release(id, names) { names.forEach((n) => { if (busy.delete(`${id}:${n}`) && dir) dropLock(lockFile(dir, id, n)); }); },
     size: () => busy.size,
   };
 }
@@ -125,7 +223,24 @@ export function pickMembers(h, names) {
   return { list, missing: list.filter((n) => !h.members[n]) };
 }
 
-export const CROSS_INTRO = "Other advisors answered the same consult. Say where you disagree and why, what they missed, and whether anything of theirs changes your verdict. Judge their points on evidence, not on who said them.";
+// ---------- crossing: each advisor reads the others' answers ----------
+// Anonymous on purpose: an advisor that knows which model wrote an answer tends to defer to the name. They are
+// "Advisor A", "Advisor B"… by their order in the thread (which never changes), so a label means the same advisor in
+// every round. And the question never invites agreement: it asks what is wrong, what is missing and what evidence
+// would change the reader's mind.
+export const CROSS_INTRO = "Other advisors answered the same consult. Their answers are below without names, so judge each point on its evidence, not on who might have written it. For each answer say what is WRONG in it (quote the claim, then the evidence against it: a file and line, a counter-example, a measurement) and what it MISSED. Then say what you withdraw or change in your own answer because of theirs, and, where you still disagree, what evidence would change your mind. Do not repeat what you already said and do not spend words on what you agree with.";
+
+/** Anonymous label of each member, by its order in the thread: { alias: "Advisor A" }. */
+export function advisorLabels(h) {
+  const names = Object.keys(h?.members || {});
+  const letter = (i) => (i < 26 ? String.fromCharCode(65 + i) : `${String.fromCharCode(65 + Math.floor(i / 26) - 1)}${String.fromCharCode(65 + (i % 26))}`);
+  return Object.fromEntries(names.map((n, i) => [n, `Advisor ${letter(i)}`]));
+}
+
+/** The question of crossing round `k` of `n` (ask_panel `rounds`). */
+export function crossQuestion(k, n) {
+  return `Crossing round ${k} of ${n}: read what the other advisors said (in <other_advisors>). What is wrong in each answer, with the evidence? What did each one miss? What do you now withdraw or change in your own answer, and what evidence would change your mind where you still disagree? End with your verdict in one line.`;
+}
 
 /**
  * Message of one follow-up turn for one member. `parts` (already built by the server, so this stays pure):
@@ -142,8 +257,10 @@ export function followUpMessage({ question, cross }, h, name, parts = {}) {
   else if (parts.noFolder) u += `<folder_access>\nIn this turn you can no longer read the project folder: answer with what you already read.\n</folder_access>\n\n`;
   if (cross) {
     const others = Object.entries(h.members).filter(([n]) => n !== name);
-    if (others.length) u += `<other_advisors>\n${CROSS_INTRO}\n` + others.map(([n, o]) => `<advisor name="${n}" turn="${o.turns || 1}">\n${scrub(o.last || "")}\n</advisor>`).join("\n") + `\n</other_advisors>\n\n`;
+    const label = advisorLabels(h);
+    if (others.length) u += `<other_advisors>\n${CROSS_INTRO}\nYou are ${label[name]}.\n` + others.map(([n, o]) => `<advisor label="${label[n]}" turn="${o.turns || 1}">\n${scrub(o.last || "")}\n</advisor>`).join("\n") + `\n</other_advisors>\n\n`;
   }
+  if (parts.deep) u += `${parts.deep}\n\n`;
   if (parts.role) u += parts.role;
   if (parts.sessionDelta != null) {
     u += parts.sessionDelta
@@ -211,10 +328,22 @@ export function findSessionThread(dir, key, now = Date.now()) {
 
 /** Marks thread `id` as the session thread of `session.key` (from what was sent up to `session.last`). */
 export function setSession(dir, id, session) {
-  const h = readThread(dir, id);
-  h.session = session;
-  h.updated = new Date().toISOString();
-  saveThread(dir, h);
+  withThreadLock(dir, id, () => {
+    const h = readThread(dir, id);
+    h.session = session;
+    saveThread(dir, h);
+  });
+}
+
+/**
+ * Where the repository was at this session's FIRST consult: the `base` ({ folder, head, when }) of the oldest thread of
+ * `key` (the calling session) recorded for the repository `sameRepo(folder)` accepts. null when there is none.
+ */
+export function firstBase(dir, key, sameRepo = () => true, now = Date.now()) {
+  if (!key) return null;
+  const mine = listThreads(dir, now).filter((t) => t.key === key && t.base?.head && sameRepo(t.base.folder))
+    .sort((a, b) => String(a.created || "").localeCompare(String(b.created || "")));
+  return mine.length ? { ...mine[0].base, when: mine[0].created } : null;
 }
 
 /**
@@ -247,5 +376,16 @@ export function pickMode({ explicit, effort, turns = 0, freshAfter = 6, panel = 
 export function roleText(role) {
   if (role === "red_team") return `<your_role>\nRED TEAM. Your job is to break what the agent proposes: find the smallest concrete counter-example (an input, a sequence of events, a state, a configuration) that makes it fail, and say exactly how it fails. Ignore style. If you cannot break it, say what you tried.\n</your_role>\n\n`;
   if (role === "oracle") return `<your_role>\nORACLE. Before you look at the agent's code or solution, write down the invariants and edge cases a correct solution must satisfy (numbered). Only then check the solution against each one and say which hold, which break and which you cannot tell.\n</your_role>\n\n`;
+  if (role === "oracle:1") return ORACLE_FIRST;
+  if (role === "oracle:2") return ORACLE_SECOND;
   return "";
+}
+
+// The oracle works in TWO calls of the same conversation, so that its invariants cannot be bent to fit the solution:
+// the first call carries the problem only (no transcript, no diff, no files, no folder), the second one the solution.
+export const ORACLE_FIRST = `<your_role>\nORACLE, step 1 of 2. You get ONLY the problem statement below: no code, no diff, no conversation and no solution, and in this step you cannot read the project. Write down, numbered, the invariants and edge cases that ANY correct solution to this problem must satisfy (inputs, states, orderings, failure modes, limits), each one concrete enough to be checked. Do not guess how it was solved and do not ask for the code: in step 2 you get the solution and check it against this list.\n</your_role>\n\n`;
+export const ORACLE_SECOND = `<your_role>\nORACLE, step 2 of 2. Now you get the solution (the context below). Check it against EACH invariant of your list from step 1, by its number: holds / breaks (say how: the concrete input or sequence of events) / cannot tell (say what you would need). Do not drop or reword an invariant because the solution fails it. After the list, add the invariants you only see now, marked NEW, and end with your verdict in one line.\n</your_role>\n\n`;
+/** The oracle's first message: the developer's request (when the server could copy it) and the agent's question. Nothing else. */
+export function oracleFirstMessage(question, ownerRequest = "", scrub = (t) => t) {
+  return `${ORACLE_FIRST}${ownerRequest ? ownerRequest + "\n\n" : ""}<agent_question>\nThe agent's own statement of the problem (it may describe its solution: ignore that part in this step).\n${scrub(question)}\n</agent_question>`;
 }
