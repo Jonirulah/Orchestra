@@ -606,11 +606,12 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
 
   if (picks.hosts) {
     const old = new Map(current.hosts.map((h) => [h.id, h]));
-    // If the host was already there with the same destination and access method, its saved secret (in the vault, under that id)
-    // is still valid. Not for another destination: a file reusing a host id must not send this host's password to its server.
+    // If the host was already there with the same destination, jump host and access method, its saved secret (in the vault, under
+    // that id) is still valid. Not otherwise: a file reusing a host id must not send this host's password to its server, nor to a
+    // jump host it adds (the askpass answers any password prompt of that ssh).
     state.hosts = src.hosts.map((h) => {
       const prev = old.get(h.id);
-      if (prev && prev.authMethod === h.authMethod && hostKey(prev) === hostKey(h)) {
+      if (prev && prev.authMethod === h.authMethod && hostKey(prev) === hostKey(h) && (prev.proxyJump ?? '') === (h.proxyJump ?? '')) {
         if (prev.hasPassword) h.hasPassword = true;
         if (prev.hasPassphrase) h.hasPassphrase = true;
       }

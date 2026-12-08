@@ -16,7 +16,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ### Fixed
 - **Backup → Replace hosts** kept a host's "has a saved password" flag when the file had a host with the same id and access method
-  but another address, so ssh could send that password to the file's server. The destination must match now, as in Merge.
+  but another address or jump host, so ssh could send that password to the file's server. The destination and jump host must match
+  now.
 
 ## [0.6.0] - 2026-12-08
 

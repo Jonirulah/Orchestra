@@ -539,7 +539,7 @@ test('replace hosts: a file reusing a host id for another destination does not i
   const cur = blank();
   cur.hosts = [host('h-1', 'srv1.example.com', { user: 'root', port: 2222, authMethod: 'password', hasPassword: true })];
   const bk = sectionsOf(stateA());
-  for (const other of [{ host: 'attacker.example.com' }, { user: 'admin' }, { port: 22 }]) {
+  for (const other of [{ host: 'attacker.example.com' }, { user: 'admin' }, { port: 22 }, { proxyJump: 'me@jump.attacker.example' }]) {
     const b = { ...bk, hosts: [{ ...bk.hosts[0], ...other }] };
     const { state } = replaceFromBackup(cur, b, only('hosts'));
     assert.equal(state.hosts[0].id, 'h-1');
