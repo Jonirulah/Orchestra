@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { app } from '../lib/store.svelte.ts';
   import * as be from '../lib/backend.ts';
   import { APP_VERSION, parseImport } from '../lib/settings.ts';
@@ -144,6 +144,8 @@
     enc = null;
     void be.backupDiscardSecrets().catch(() => {});
   }
+  // Leaving the Data tab or closing Settings: decrypted secrets that were not applied are dropped, and the passphrases cleared.
+  onDestroy(() => { dropEnc(); ePass = ''; eConfirm = ''; dPass = ''; });
 
   function loadBackupText(text: string) {
     bArmed = false;
@@ -199,8 +201,9 @@
   function discardBackup() { parsed = null; bText = ''; bArmed = false; encText = ''; dPass = ''; dropEnc(); }
   function setMode(m: 'merge' | 'replace') { mode = m; bArmed = false; }
 
+  let applying = false; // a second click while the vault is being written must not apply the state twice
   async function applyBackup() {
-    if (!parsed) return;
+    if (!parsed || applying) return;
     if (mode === 'replace' && !bArmed) {
       bArmed = true;
       clearTimeout(bArmTimer);
@@ -208,6 +211,7 @@
       return;
     }
     bArmed = false;
+    applying = true;
     const cur = app.backupState();
     const sections = $state.snapshot(parsed.sections);
     const chosen = $state.snapshot(picks);
@@ -239,7 +243,7 @@
         void be.backupDiscardSecrets().catch(() => {});
       }
     }
-    app.applyBackupState(next, closing);
+    try { app.applyBackupState(next, closing); } finally { applying = false; }
     const skipped = report.hostsSkipped + report.accountsSkipped + report.themesSkipped + report.workspacesSkipped + report.savedSkipped;
     const vars = { hosts: report.hostsAdded, accounts: report.accountsAdded, themes: report.themesAdded, workspaces: report.workspacesAdded, panes: report.panesAdded, saved: report.savedAdded, skipped };
     const head = t(mode === 'merge' ? 'settings.data.backup.doneMerge' : 'settings.data.backup.doneReplace', vars);
