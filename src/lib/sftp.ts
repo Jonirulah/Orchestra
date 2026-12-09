@@ -1,6 +1,6 @@
 // SFTP file browser: pure logic (remote paths, sorting, filter, formats, name clashes and the transfer
 // queue). No Svelte or Tauri: tested with node --test (sftp.test.ts). The protocol lives in Rust (sftp.rs).
-import { activeSecretKey } from './model.ts';
+import { activeSecretKey, identitiesOnly } from './model.ts';
 import type { Host } from './model.ts';
 
 /** What Rust receives as `Dest` (same fields as the server metrics). Only the secret's NAME. */
@@ -15,7 +15,7 @@ export function sftpDest(h: Host): SftpDest {
     host: h.host, port: h.port ?? 22,
     ...(h.user ? { user: h.user } : {}),
     ...(h.identityFile ? { identity: h.identityFile } : {}),
-    identitiesOnly: h.authMethod === 'key' && !!h.identityFile,
+    identitiesOnly: identitiesOnly(h),
     ...(jump ? { jump } : {}),
     ...(sk ? { secretKey: sk } : {}),
   };

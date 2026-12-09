@@ -404,6 +404,15 @@ export function hostSecretKey(hostId: string, kind: 'password' | 'passphrase'): 
   return `host:${hostId}:${kind}`;
 }
 
+/** Should ssh offer ONLY the host's key file? Always for the "key" method with a file; and for any method when the file is a
+ *  `.pub`: that is how a key that lives in an agent (1Password, Windows ssh-agent) is chosen. ssh then offers just the agent
+ *  key matching that public key instead of every key the agent has (servers drop the connection after ~6 failed offers). */
+export function identitiesOnly(h: Pick<Host, 'authMethod' | 'identityFile'>): boolean {
+  const f = h.identityFile?.trim();
+  if (!f) return false;
+  return h.authMethod === 'key' || /\.pub$/i.test(f);
+}
+
 /** Saved secret that ssh must receive without typing (or null: classic behavior). */
 export function activeSecretKey(h: Host): string | null {
   if (h.authMethod === 'password' && h.hasPassword) return hostSecretKey(h.id, 'password');
@@ -454,7 +463,7 @@ export function sshArgs(h: Host, policy: HostKeyPolicy = 'confirm'): string[] {
   const args = [...KEEPALIVE];
   if (h.port) args.push('-p', String(h.port));
   if (h.identityFile) args.push('-i', h.identityFile);
-  if (h.authMethod === 'key' && h.identityFile) args.push('-o', 'IdentitiesOnly=yes');
+  if (identitiesOnly(h)) args.push('-o', 'IdentitiesOnly=yes');
   if (activeSecretKey(h)) {
     // A single attempt (doesn't lock the account). askpass can't answer the fingerprint "yes/no":
     // 'accept-new' trusts the first time (a CHANGED fingerprint is still rejected); 'confirm' requires

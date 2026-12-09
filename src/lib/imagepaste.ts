@@ -9,7 +9,7 @@
 // Files dropped on a pane: local panes get the quoted local paths; an SSH pane of a stored host (saved or an unsaved quick
 // connection) uploads any file into a private folder per drop and gets the remote paths (dropupload.ts, sftp_drop.rs).
 // With text in the clipboard everything stays the same (xterm pastes it, with bracketed paste).
-import { activeSecretKey, providerOf } from './model.ts';
+import { activeSecretKey, providerOf, identitiesOnly } from './model.ts';
 import { kindOf } from './agentkinds.ts';
 import type { Account, Host, Pane } from './model.ts';
 
@@ -169,7 +169,7 @@ export function uploadDest(h: Host): UploadDest {
     host: h.host, port: h.port ?? 22,
     ...(h.user ? { user: h.user } : {}),
     ...(h.identityFile ? { identity: h.identityFile } : {}),
-    identitiesOnly: h.authMethod === 'key' && !!h.identityFile,
+    identitiesOnly: identitiesOnly(h),
     ...(jump ? { jump } : {}),
     ...(sk ? { secretKey: sk } : {}),
   };
