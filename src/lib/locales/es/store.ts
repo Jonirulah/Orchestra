@@ -84,7 +84,7 @@ export default {
   'store.toast.remoteSwitchFailed': "No se pudo pasar «{name}» a otra cuenta: {error}",
   'store.remoteSwitch.banner': "── sigue con «{name}» ──",
   'store.autoRotate.dropped': "Se descarta el cambio de cuenta de «{title}»: esperó 10 minutos a que Claude estuviera libre y sin texto por enviar",
-  'store.autoRotate.remoteKeptMates': "«{name}» llegó a su límite de uso (hasta {time}). Su host comparte una cuenta y tiene paneles mantenidos vivos, que nunca rotan solos: cambia la cuenta a mano",
+  'store.autoRotate.remoteKeptMates': "«{name}» llegó a su límite de uso (hasta {time}). Un panel mantenido vivo implicado está soltado, ocupado o parado (una rotación terminaría su sesión): cambia la cuenta a mano",
   'store.autoRotate.remotePinned': "«{name}» llegó a su límite de uso (hasta {time}). {host} está fijado a esa cuenta, así que el panel se queda",
   'store.autoRotate.noOtherRemote': "«{name}» llegó a su límite de uso (hasta {time}) y no hay otra cuenta de Claude con token libre",
   'store.autoRotate.needsHostKey': "{host} comprueba su clave de host antes de cada conexión: la cuenta no se cambia sola allí. Cámbiala a mano",

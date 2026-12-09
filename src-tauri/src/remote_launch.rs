@@ -369,7 +369,7 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
                 Some(k) => account_of(k).ok_or("Invalid account token name.")?,
                 None => SERVER_LOGIN,
             };
-            keep_alive_script(name, account, nonce, &inner, rc.fresh)
+            keep_alive_script(name, account, &rc.session_id, nonce, &inner, rc.fresh)
         }
     };
     if outer.contains('\'') {
@@ -389,7 +389,7 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
 ///   window's `read`, and only that window's `claude` gets it in its environment (no tmux environment ever holds it). The
 ///   session records the account id (never the token) as `ORCHESTRA_ACCOUNT`.
 /// - When claude exits the session is gone and the script exits 0; detached with the session still alive, it exits 3.
-fn keep_alive_script(name: &str, account: &str, nonce: &str, inner: &str, fresh: bool) -> String {
+fn keep_alive_script(name: &str, account: &str, session_id: &str, nonce: &str, inner: &str, fresh: bool) -> String {
     let n = nonce;
     let t = format!("-t \"={name}\"");
     let mut s = String::from("stty -echo 2>/dev/null; mesg n 2>/dev/null; ");
@@ -409,7 +409,9 @@ fn keep_alive_script(name: &str, account: &str, nonce: &str, inner: &str, fresh:
     s.push_str(&format!(
         "{TMUX} start-server \";\" set-option -g history-limit {TMUX_HISTORY} \";\" new-session -d -s {name} -e \"S=$S\" \"$R\" || {{ echo \"orchestra: could not start the tmux session (tmux 3.2 or later is needed).\"; exit 1; }}; "
     ));
-    s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_ACCOUNT {account} >/dev/null 2>&1; unset S R; "));
+    s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_ACCOUNT {account} >/dev/null 2>&1; "));
+    // The conversation it was started with (a checked UUID), so "Kept-alive sessions…" can offer it back once no pane owns it.
+    s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_SESSION {session_id} >/dev/null 2>&1; unset S R; "));
     s.push_str("fi; ");
     // Also on reattach: no tmux status bar, OSC sequences of Claude's status line through (DCS passthrough), and Claude's title
     // forwarded to the pane header.

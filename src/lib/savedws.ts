@@ -13,6 +13,7 @@
 // Saved tabs travel in backups. Read from a FILE (`normalizeSaved(raw)` without `full`), only the plain fields are taken: no
 // remote pane, conversation, tag or level (a remote pane comes back as a plain SSH pane of its host). Only this computer's
 // state.json and a trusted encrypted restore read them `full`.
+import { cleanSleep } from './lifecycle.ts';
 import { isSessionId, restorableSpec, stripResume, uid } from './model.ts';
 import type { GridMode, Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
 import { cleanMode } from './gridlayout.ts';
@@ -135,6 +136,9 @@ export function toSaved(ws: Workspace, opts: ToSavedOpts): SavedWorkspace {
     }
     const ls = p.lastSession;
     if (opts.sessions && p.kind === 'agent' && ls && !ls.ended && isSessionId(ls.id)) sp.session = ls.id;
+    // Hibernated or detached (lifecycle.ts): reopened the same way, never launched by itself. This computer only.
+    const sleep = cleanSleep(p.sleep);
+    if (sleep) sp.sleep = sleep;
     return sp;
   });
   const sw: SavedWorkspace = {
@@ -297,13 +301,15 @@ function paneOf(raw: unknown, cols: number, rows: number, opts: ReadOpts = {}): 
       if (r) p.remote = r;
     }
     if (kind === 'agent' && isSessionId(raw.session)) p.session = raw.session;
+    const sleep = cleanSleep(raw.sleep);
+    if (sleep) p.sleep = sleep;
   }
   return p;
 }
 
 /** A plain copy of a saved pane (what a plain backup carries): no remote pane, conversation, tag or level. */
 export function plainSavedPane(p: SavedPane): SavedPane {
-  const { remote: _r, session: _s, tagId: _t, si: _i, ...rest } = p;
+  const { remote: _r, session: _s, tagId: _t, si: _i, sleep: _z, ...rest } = p;
   return rest;
 }
 

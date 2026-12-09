@@ -42,7 +42,7 @@ export default {
   'host.dialog.commandLabel': 'Command on connect',
   // Static, trusted HTML (painted with {@html}): only the <b> tag.
   'host.dialog.tmuxLabel': 'Persistent <b>tmux</b> session (if the connection drops, you pick up where you left off on reconnect)',
-  'host.dialog.remoteMetricsLabel': 'Show server metrics in the status bar',
+  'host.dialog.remoteMetricsLabel': 'Show server metrics in the status bar and pane footers',
   'host.dialog.remoteMetricsHint': 'Opens a second small SSH connection to this server (it counts toward fail2ban and MaxSessions limits) and uses the same saved credentials. Linux servers only; the host key must already be trusted, so connect with a normal pane first.',
   'host.dialog.claudeStatusLabel': 'Show Claude status from this host',
   'host.dialog.claudeStatusHint': 'In this host\'s SSH panes, Orchestra answers Claude Code\'s status probe and reads what it reports, so a Claude running on the server shows under Active agents. Nothing is written on the server unless you install the status line below (it adds model, context, cost, the agent card and the 5 h / 7 d usage). Inside tmux only the status line works, and only with tmux allow-passthrough on.',

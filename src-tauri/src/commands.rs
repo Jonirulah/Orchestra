@@ -114,12 +114,14 @@ pub fn pty_resize(
     }
 }
 
-/// Kills the process but keeps the session (to show "finished" and allow a restart).
-#[tauri::command]
-pub fn pty_kill(state: State<'_, PtyManager>, id: String) {
+/// Kills the process but keeps the session (to show "finished" and allow a restart). Off the main thread: on Windows the
+/// kill waits for `taskkill` (hibernating several panes at once must not stall the window).
+#[tauri::command(async)]
+pub fn pty_kill(state: State<'_, PtyManager>, id: String) -> Result<(), String> {
     if let Some(s) = state.get(&id) {
         s.kill();
     }
+    Ok(())
 }
 
 /// Kills and forgets the session.

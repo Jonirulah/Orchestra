@@ -236,7 +236,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   Claude accounts, through a `claude setup-token` token kept in the Credential Manager. The token is typed by Orchestra into the
   SSH session after a handshake (echo off), never in arguments, files or the state; nothing is installed on the server. Read the
   [risks](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) before turning it on. Optionally *kept alive* in a
-  tmux session on the server, so it survives a dropped connection or closing Orchestra. An account can also be **only a token**
+  tmux session on the server, so it survives a dropped connection or closing Orchestra; a kept-alive pane can be detached and
+  reattached, and a plain one moved into tmux later (*Make it live*). An account can also be **only a token**
   (no folder or sign-in on this computer), used only for this. Each host can have its own account or **account tag**, and a click
   on the host opens Claude there with it (Shift+click: the shell).
 - **Auto-reconnect** with backoff when an established session drops (countdown bar, *Reconnect now*, *Cancel*) and a **latency
@@ -274,6 +275,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   next free account, inside the pane's tag when it was opened with one (off by default). Limit marks survive a restart and the
   account menus show them. Claude on SSH hosts has its own opt-in for this.
 - Claude conversations **resume after a restart** (`claude --resume <id>`).
+- Claude panes **hibernate** (the moon button, or by themselves after a while idle; off by default) and resume the same
+  conversation with a click.
 - **Claude startup options**: skip the folder-trust prompt, start in bypass-permissions mode, and cap subagents (all optional).
 - **Second Opinion addon** (Settings → Addons, off by default): lets your agents ask models of another family (Gemini through
   Antigravity, GPT through Codex, Claude, OpenRouter or a local server) for an opinion with the session transcript, files, a

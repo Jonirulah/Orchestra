@@ -4,6 +4,7 @@
 // the validators here (field allowlist, bounded sizes, clean strings) and the usual ones (clampSettings, normalizeHost,
 // normalizeAccounts, sanitizeCustomThemes). A secret is never written or read: passwords and passphrases live in Windows
 // Credential Manager, Claude/Codex accounts are folders that aren't touched, and `usageQuery` (which reads a token) never travels.
+import { cleanSleep } from './lifecycle.ts';
 import { ACCOUNT_COLORS, normalizeAccounts, normalizeHost, providerOf, restorableSpec, uid } from './model.ts';
 import type { Account, AgentAccess, Host, Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
 import { clampSettings } from './settings.ts';
@@ -288,6 +289,8 @@ function fullFields(raw: Record<string, unknown>, pane: FilePane): void {
   if (si) pane.si = si;
   if (pane.kind === 'ssh' && pane.ref) { const r = fileRemote(raw.remote); if (r) pane.remote = r; }
   if (pane.kind === 'agent' && isSessionId(raw.session)) pane.session = raw.session;
+  const sleep = cleanSleep(raw.sleep);
+  if (sleep) pane.sleep = sleep; // the store keeps it only where it means something (normalizeSleep)
 }
 
 function sanitizePane(raw: unknown, cols: number, rows: number, taken: Set<string>, full = false): Pane | null {
@@ -510,6 +513,8 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
           const r = p.kind === 'ssh' && p.ref ? fileRemote(clone(p.remote)) : undefined;
           if (r) pane.remote = r;
           if (p.kind === 'agent' && p.lastSession && !p.lastSession.ended && isSessionId(p.lastSession.id)) pane.session = p.lastSession.id;
+          const sleep = cleanSleep(p.sleep);
+          if (sleep) pane.sleep = sleep;
         }
         return pane;
       }),
@@ -765,6 +770,7 @@ function mapFull(p: FilePane | SavedPane, c: MapCtx, live: boolean): void {
 function stripRemote(p: FilePane | SavedPane): void {
   delete p.remote;
   delete p.tagId;
+  delete p.sleep;
   p.icon = 'server';
 }
 

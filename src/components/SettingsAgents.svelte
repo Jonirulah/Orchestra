@@ -3,6 +3,7 @@
   import { POLICIES } from '../lib/policy.ts';
   import SettingsTags from './SettingsTags.svelte';
   import { LIMITS } from '../lib/settings.ts';
+  import { HIBERNATE_CHOICES } from '../lib/lifecycle.ts';
   import { t, tk } from '../lib/i18n.ts';
   import { kindOf } from '../lib/agentkinds.ts';
   import Toggle from './Toggle.svelte';
@@ -195,6 +196,18 @@
     <small>{t('settings.agents.restoreHint')}</small>
   </div>
   <div class="ctl"><Toggle value={s.restoreClaudeSessions} label={t('settings.agents.restoreLabel')} onchange={(v) => app.setting('restoreClaudeSessions', v)} /></div>
+</div>
+
+<div class="s-row">
+  <div class="lbl">
+    <b>{t('lifecycle.settings.hibernateLabel')}</b>
+    <small>{t('lifecycle.settings.hibernateHint')}</small>
+  </div>
+  <div class="ctl">
+    <select value={s.hibernateMinutes} aria-label={t('lifecycle.settings.hibernateLabel')} onchange={(e) => app.setting('hibernateMinutes', Number(e.currentTarget.value))}>
+      {#each HIBERNATE_CHOICES as m (m)}<option value={m}>{m === 0 ? t('lifecycle.settings.off') : t('lifecycle.settings.minutes', { n: m })}</option>{/each}
+    </select>
+  </div>
 </div>
 
 <div class="s-row">

@@ -9,6 +9,7 @@ import { LANGUAGE_SETTINGS, t } from './i18n.ts';
 import type { LanguageSetting } from './i18n.ts';
 import { RECONNECT_CODES } from './reconnect.ts';
 import type { ReconnectCodes } from './reconnect.ts';
+import { HIBERNATE_CHOICES } from './lifecycle.ts';
 import { ACCOUNTS_FILTERS, ACCOUNTS_SORTS } from './accountview.ts';
 import type { AccountsFilter, AccountsSort } from './accountview.ts';
 import { HOSTS_SORTS, cleanFolderList } from './hostview.ts';
@@ -115,6 +116,9 @@ export interface Settings {
   soundVolume: number;
   /** When Orchestra reopens, each Claude pane resumes its conversation (`claude --resume <id>`) instead of starting a new one. */
   restoreClaudeSessions: boolean;
+  /** Minutes without output or input after which an idle Claude pane hibernates (its process closes, a click resumes the same
+   *  conversation; lifecycle.ts). 0 = never. Kept-alive panes never hibernate by themselves. */
+  hibernateMinutes: number;
   /** Cache minutes below which it is marked "about to go cold". */
   cacheWarnMin: number;
   /** Floating card when hovering an agent in the sidebar. */
@@ -298,6 +302,7 @@ export const DEFAULTS: Settings = {
   soundDone: 'bell',
   soundVolume: 60,
   restoreClaudeSessions: true,
+  hibernateMinutes: 0,
   cacheWarnMin: 5,
   agentCard: true,
   agentCardDelayMs: 600,
@@ -407,7 +412,7 @@ export const LIMITS = {
 export const SECTION_KEYS = {
   general: ['closeToTray', 'confirmClose', 'autosaveTabs', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'paneMetrics', 'autoUpdate'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
-  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'flashTaskbar', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
+  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'flashTaskbar', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'hibernateMinutes', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
   sshkeys: [
     'sshHostKeyPolicy', 'sftpDownloadDir', 'sftpAskDownload', 'portsDetect', 'portsAutoOpen',
@@ -507,6 +512,7 @@ export function clampSettings(raw: unknown): Settings {
     soundDone: cleanSoundId(r.soundDone, D.soundDone),
     soundVolume: num(r.soundVolume, LIMITS.soundVolume, D.soundVolume),
     restoreClaudeSessions: bool(r.restoreClaudeSessions, D.restoreClaudeSessions),
+    hibernateMinutes: typeof r.hibernateMinutes === 'number' && HIBERNATE_CHOICES.includes(r.hibernateMinutes) ? r.hibernateMinutes : D.hibernateMinutes,
     cacheWarnMin: num(r.cacheWarnMin, LIMITS.cacheWarnMin, D.cacheWarnMin),
     agentCard: bool(r.agentCard, D.agentCard),
     agentCardDelayMs: num(r.agentCardDelayMs, LIMITS.agentCardDelayMs, D.agentCardDelayMs),

@@ -7,6 +7,7 @@ import type { ItemId } from './statusbar.ts';
 import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
 import type { SiLevel } from './simode.ts';
+import type { Sleep } from './lifecycle.ts';
 import type { HostClaude, RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
 import { cleanHostClaude, validRemoteDir } from './remotelaunch.ts';
 import { cleanClaudeArgs } from './claudeargs.ts';
@@ -54,6 +55,9 @@ export interface Pane {
    *  from an imported file and waits for a click. It keeps its data, so a saved tab never loses it; the grid shows a
    *  placeholder with what to do. Never launched while set. */
   held?: HeldReason;
+  /** No process on purpose (lifecycle.ts): `hibernated` = Claude was closed, a click resumes the same conversation;
+   *  `detached` = a kept-alive pane let go of its tmux session, which keeps running on the server. Never relaunched by itself. */
+  sleep?: Sleep;
 }
 
 /** Why a pane is held: `host` its saved host is gone; `account` its account is gone; `elsewhere` its conversation (or kept-alive

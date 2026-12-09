@@ -78,3 +78,80 @@ export function moveStep(p: { mounted: boolean; running: boolean; kept: boolean 
   if (p.mounted && p.running) return 'relaunch';
   return p.kept ? 'end' : 'account';
 }
+
+// ---------- kept-alive (tmux) panes (plan F1.5b) ----------
+//
+// Inside tmux there is no OSC 7501 (tmux drops an OSC it doesn't know, so Claude's status probe is never answered) and the
+// screen is tmux's alternate screen (the row of a prompt can't be told from a redraw), so the trigger of plain remote panes
+// can't run there. What does cross tmux: the terminal title Claude sets (`set-titles`; its first glyph spins ◐◑◒◓ while it
+// works and is ✳ when it waits for you) and Orchestra's status line (OSC 7502, wrapped in DCS passthrough), whose
+// `rate_limits` say how much of the account's windows is used. A kept-alive pane rotates only after this sequence, each
+// step newer than the one before: the user sends a prompt (Enter), Claude works (spinning title), Claude stops (✳), and a
+// status line arrives with a window at `KEPT_LIMIT_PCT` or more. The store then reads the pane's screen on the server (tmux
+// `capture-pane`, no terminal) and acts only if a usage-limit notice is there (autorotate.ts), which also gives the reset time.
+
+/** A status-line window at or above this (percent) after a turn makes Orchestra look for the limit notice. */
+export const KEPT_LIMIT_PCT = 99;
+
+/** What Claude's terminal title says (its first glyph): working, idle (waiting for you), or unknown (no glyph it knows). */
+export function titleGlyphState(title: string | undefined): 'working' | 'idle' | null {
+  const first = Array.from((title ?? '').trim())[0] ?? '';
+  if (first !== '' && '◐◑◒◓'.includes(first)) return 'working';
+  if (first === '✳') return 'idle';
+  return null;
+}
+
+/** The trigger state of one kept-alive pane. In memory only; a new launch starts it over. */
+export interface KeptWatch {
+  /** When the user last sent a prompt (ms), or null: nothing armed. */
+  armedAt: number | null;
+  /** The title spun (Claude worked) after that prompt. */
+  working: boolean;
+  /** When it first spun after that prompt (ms): status lines from then on carry this turn's numbers. */
+  workingAt: number | null;
+  /** When the title went back to ✳ after working (ms): the turn ended. */
+  endedAt: number | null;
+}
+
+export const keptWatchFresh = (): KeptWatch => ({ armedAt: null, working: false, workingAt: null, endedAt: null });
+
+/** The user sent a prompt: armed again, from scratch. */
+export function keptSubmit(now: number): KeptWatch {
+  return { armedAt: now, working: false, workingAt: null, endedAt: null };
+}
+
+/** A title arrived. Unknown titles change nothing (never taken as idle). */
+export function keptTitle(w: KeptWatch, glyph: 'working' | 'idle' | null, now: number): KeptWatch {
+  if (w.armedAt === null || glyph === null) return w;
+  if (glyph === 'working') return { ...w, working: true, workingAt: w.workingAt ?? now, endedAt: null };
+  return w.working && w.endedAt === null ? { ...w, endedAt: now } : w;
+}
+
+/** The highest window a status line reports, or null when it reports none. */
+export function barPeak(bar: { fiveHour: { used: number } | null; sevenDay: { used: number } | null }): number | null {
+  const v = [bar.fiveHour?.used, bar.sevenDay?.used].filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+  return v.length ? Math.max(...v) : null;
+}
+
+/**
+ * Look for the limit notice now? Only after the whole sequence (armed, worked, stopped), for a status line of this turn (it
+ * arrived once Claude was working after the prompt, `barAt`: never the numbers of an earlier turn) that reports a window at
+ * `KEPT_LIMIT_PCT` or more, with the title still idle, the output settled and nothing typed.
+ */
+export function keptShouldCheck(w: KeptWatch, f: { barAt: number; peak: number | null; glyph: 'working' | 'idle' | null; quietMs: number; draft: boolean }): boolean {
+  if (w.armedAt === null || !w.working || w.workingAt === null || w.endedAt === null) return false;
+  if (f.barAt < w.workingAt || f.peak === null || f.peak < KEPT_LIMIT_PCT) return false;
+  return f.glyph === 'idle' && f.quietMs >= SETTLE_MS && !f.draft;
+}
+
+/** What only waiting can fix: the title is idle again and nothing is typed, but the output hasn't settled yet. */
+export function keptWaitMore(w: KeptWatch, f: { glyph: 'working' | 'idle' | null; quietMs: number; draft: boolean }): boolean {
+  return w.endedAt !== null && f.glyph === 'idle' && !f.draft && f.quietMs < SETTLE_MS;
+}
+
+/** A kept-alive host-mate lets a rotation relaunch it only when it is attached, running and its title says idle with the
+ *  output settled. A detached one (its Claude keeps running unseen) or one that is not running never does: the relaunch would
+ *  end its session. */
+export function keptMateIdle(p: { sleeping: boolean; running: boolean; glyph: 'working' | 'idle' | null; quietMs: number }): boolean {
+  return !p.sleeping && p.running && p.glyph === 'idle' && p.quietMs >= SETTLE_MS;
+}

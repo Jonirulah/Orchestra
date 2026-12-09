@@ -301,6 +301,21 @@ back and marks the pane exited. `panesToMove` adds the host's other remote Claud
 new pane there the open one's account. The limit trigger of remote panes is the same `LimitWatch` machine, run by
 `remoteLimitCheck` on output settling (`TermHooks.onChunk`, `SETTLE_MS`) and on each agent scan; readiness and "idle" come from
 `RemoteClaudeHub.program` (OSC 7501), and `rotateScope` limits the candidates to the pane's tag or the host's default.
+Kept-alive panes (no OSC 7501 inside tmux, alternate screen) have their own trigger (`KeptWatch` in `remoterotate.ts`): an Enter
+arms it (`keptSubmit`), the title glyph moves it (`titleGlyphState`, `keptTitle`: working, then idle), a status line after that
+(`keptBarSeen`) with `barPeak` at `KEPT_LIMIT_PCT` is looked at once the output settles (`keptLimitCheck`), which reads the
+session's screen (`remote_tmux_capture`) and passes a usage-limit line to the same `onRemoteLimitNotice`. `keptReady` is the idle
+rule for kept-alive host-mates (detached = never).
+
+Sleeping panes (`lifecycle.ts`, plan F3): `Pane.sleep` is `hibernated` (Claude closed) or `detached` (a kept-alive pane let go of
+its tmux session). `sleepPane` sets it before `be.ptyKill`, so `onState` skips the reconnection and `/exit` handling for that exit;
+`restartNow` and the reconnection refuse a sleeping pane, PaneView doesn't launch it on mount, and any launch (`onOutput(id, false)`)
+clears it. `wake` runs `restartNow(id, banner, false, keep = true)` (the only call `restartNow` accepts for a sleeping pane): `refreshSshSpec(p, true)` and
+`refreshClaudeResume(p, true)` keep the conversation whatever *Resume conversations* says (startup does the same for sleeping
+panes). `hibernateTick` (every 30 s, every tab) asks `shouldHibernate` with Claude's own status (agent scan or OSC 7501),
+`lastActivity` (`TermHooks.onActivity` per output chunk, non-noise input) and `paneRes` CPU. `makeLive` checks the server with
+`remote_tmux_sessions`, sets a new `remote.tmux` and relaunches; `liveTrialExit` rolls it back if that launch fails within
+`LIVE_TRIAL_MS`.
 
 ## SSH hosts: folders, quick connections, imports and dropped files
 
