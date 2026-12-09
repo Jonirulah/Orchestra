@@ -1,6 +1,7 @@
 // Pure model (no Svelte or Tauri) so it can be tested with `node --test`.
 // Erasable TS syntax only: no enums or namespaces.
 import { cleanSameAs } from './subgroups.ts';
+import { cleanFolderPath } from './folderpath.ts';
 import { t } from './i18n.ts';
 import type { ItemId } from './statusbar.ts';
 import { cleanEnvRows } from './agentenv.ts';
@@ -542,6 +543,9 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
     agentAccess: raw.agentAccess ?? 'none',
   };
   for (const k of ['password', 'passphrase', 'secret']) delete (h as unknown as Record<string, unknown>)[k];
+  // Folder path (`a/b/c`), canonical (folderpath.ts): no empty segments or stray spaces.
+  const group = cleanFolderPath(raw.group);
+  if (group) h.group = group; else delete h.group;
   h.hasPassword = method === 'password' && raw.hasPassword === true ? true : undefined;
   h.hasPassphrase = method === 'key' && raw.hasPassphrase === true ? true : undefined;
   if (h.hasPassword === undefined) delete h.hasPassword;
@@ -571,29 +575,6 @@ export function exportHosts(hosts: Host[]): string {
     return rest;
   });
   return JSON.stringify({ orchestraHosts: 1, hosts: out }, null, 2);
-}
-
-export interface SshConfigEntry {
-  alias: string; hostname?: string; user?: string; port?: number; identityFile?: string; proxyJump?: string;
-}
-
-/** ~/.ssh/config entry -> vault host (with the data already resolved). */
-export function hostFromSshConfig(c: SshConfigEntry): Host {
-  const h = emptyHost();
-  h.name = c.alias;
-  h.host = c.hostname || c.alias;
-  if (c.user) h.user = c.user;
-  if (c.port) h.port = c.port;
-  if (c.proxyJump) h.proxyJump = c.proxyJump;
-  if (c.identityFile) { h.identityFile = c.identityFile; h.authMethod = 'key'; }
-  h.group = 'Imported';
-  return h;
-}
-
-/** ~/.ssh/config entries that aren't vault hosts yet (by alias = name). */
-export function newConfigEntries(cfg: SshConfigEntry[], hosts: Host[]): SshConfigEntry[] {
-  const taken = new Set(hosts.map((h) => h.name.toLowerCase()));
-  return cfg.filter((c) => !taken.has(c.alias.toLowerCase()));
 }
 
 /** Accepts `user@host:port` for a quick connect. */

@@ -283,6 +283,22 @@ new pane there the open one's account. The limit trigger of remote panes is the 
 `remoteLimitCheck` on output settling (`TermHooks.onChunk`, `SETTLE_MS`) and on each agent scan; readiness and "idle" come from
 `RemoteClaudeHub.program` (OSC 7501), and `rotateScope` limits the candidates to the pane's tag or the host's default.
 
+## SSH hosts: folders, quick connections, imports and dropped files
+
+- **Folders** (`hostview.ts`, `folderpath.ts`): `Host.group` is a path (`a/b/c`), cleaned the same way everywhere (state, settings,
+  backups, imports). The manual order is still the `hosts` array plus the `hostFolders` list, now read as a tree (siblings in order
+  of first appearance, walked depth first). Folders move among their siblings with their subtree; reparenting is a rename of the
+  path.
+- **Quick connections** (`quickhost.ts`): `user@host:port` makes a Host record in `AppState.quickHosts`, a list nothing persists,
+  exports or sends to the MCP server. `hostById` / `allHosts` give the by-id lookups (Files, forwards, metrics, latency, drops)
+  both lists; everything that saves or exports reads `hosts`. Remote Claude reads only `hosts`. Saving moves the record to
+  `hosts` with the same id; its last pane closing drops it.
+- **Imports** (`hostimport.ts`, `HostImport.svelte`): `~/.ssh/config` rows from `sshcfg.rs` (Include, first value wins, `Host *`)
+  and JSON hosts files, both through backup.ts `sanitizeHost`; updates go through `saveHost` (hostgrants.ts drops).
+- **Dropped files** (`sftp_drop.rs`, `dropupload.ts`, `imagepasterun.ts`): the Files drawer's SFTP client uploads into a private
+  folder per drop; the store remembers, per pane, the destination it was launched for and what it uploaded, and deletes it when
+  the pane closes (grouped per server).
+
 ## SSH vault (`vault.rs`)
 
 Secrets are stored in the Windows Credential Manager (`keyring` crate, service `dev.orchestra.app`) and are write-only from

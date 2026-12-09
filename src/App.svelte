@@ -6,6 +6,7 @@
   import Grid from './components/Grid.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import HostDialog from './components/HostDialog.svelte';
+  import HostImport from './components/HostImport.svelte';
   import AccountDialog from './components/AccountDialog.svelte';
   import Palette from './components/Palette.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
@@ -59,6 +60,7 @@
     {#if app.settings.statusBar}<StatusBar />{/if}
   </div>
   {#if app.hostDialog}<HostDialog />{/if}
+  {#if app.hostImport}<HostImport />{/if}
   {#if app.settingsOpen}<SettingsDialog />{/if}
   {#if app.accountDialog}<AccountDialog />{/if}
   {#if app.paletteOpen}<Palette />{/if}

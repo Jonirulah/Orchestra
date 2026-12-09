@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HOSTS_SORTS, addFolder, buildHostView, canStepHost, cleanFolderList, compareNames, deleteFolder, folderOf, folderOrder,
+  HOSTS_SORTS, addFolder, buildHostView, canStepFolder, canStepHost, cleanFolderList, compareNames, deleteFolder, folderOf, folderOrder,
   freeFolderName, freezeOrder, moveFolder, moveHost, renameFolder, sortHosts, stepFolder, stepHost, toggleCollapsed,
 } from './hostview.ts';
 import { DEFAULTS, clampSettings } from './settings.ts';
+import { cleanFolderPath } from './folderpath.ts';
 import { normalizeHost } from './model.ts';
 import type { Host } from './model.ts';
 import { buildBackup, parseBackup } from './backup.ts';
@@ -184,4 +185,120 @@ test('full backup: keeps the order of the hosts, their folder and the folder ord
   assert.equal(back.sections.hosts.find((x) => x.id === 'w2')!.group, 'Dev');
   assert.deepEqual(back.sections.settings!.hostFolders, ['Prod', 'Dev']);
   assert.deepEqual(back.sections.settings!.hostFoldersCollapsed, ['Dev']);
+});
+
+// ---------- nested folders (paths a/b/c) ----------
+
+const N = (): Host[] => [
+  mk('p1', 'p1', 'Prod/Web'),
+  mk('p2', 'p2', 'Prod'),
+  mk('p3', 'p3', 'Prod/DB/Main'),
+  mk('d1', 'd1', 'Dev'),
+  mk('p4', 'p4', 'Prod/Web'),
+  mk('x', 'x'),
+];
+const tree = (hosts: Host[], o: Partial<Parameters<typeof buildHostView>[1]> = {}) =>
+  buildHostView(hosts, { sort: 'manual', folders: [], collapsed: [], ...o }).map((f) => `${'  '.repeat(f.depth)}${f.label || '-'}(${f.total}):${ids(f.hosts).join(',')}`);
+
+test('nested: a tree walked depth first, parents implied, totals include subfolders', () => {
+  assert.deepEqual(tree(N()), ['Dev(1):d1', 'Prod(4):p2', '  DB(1):', '    Main(1):p3', '  Web(2):p1,p4', '-(1):x']);
+  assert.deepEqual(folderOrder(N(), []), ['Dev', 'Prod', 'Prod/DB', 'Prod/DB/Main', 'Prod/Web']);
+  // the saved order sets each set of siblings; missing ones go after, A-Z
+  assert.deepEqual(folderOrder(N(), ['Prod/Web', 'Prod']), ['Prod', 'Prod/Web', 'Prod/DB', 'Prod/DB/Main', 'Dev']);
+});
+
+test('nested: collapsing hides the subfolders (the collapsed folder still counts everything)', () => {
+  assert.deepEqual(tree(N(), { collapsed: ['Prod'] }), ['Dev(1):d1', 'Prod(4):p2', '-(1):x']);
+  assert.deepEqual(tree(N(), { collapsed: ['Prod/DB'] }), ['Dev(1):d1', 'Prod(4):p2', '  DB(1):', '  Web(2):p1,p4', '-(1):x']);
+});
+
+test('nested: the text filter shows the path down to the results, expanded', () => {
+  assert.deepEqual(tree(N(), { text: 'p3', collapsed: ['Prod'] }), ['Prod(4):', '  DB(1):', '    Main(1):p3']);
+});
+
+test('nested: A-Z sorts every set of siblings by its own name', () => {
+  const h = [mk('a', 'a', 'Z/b'), mk('b', 'b', 'Z/a'), mk('c', 'c', 'A')];
+  assert.deepEqual(tree(h, { sort: 'name', folders: ['Z', 'Z/b', 'Z/a', 'A'] }), ['A(1):c', 'Z(2):', '  a(1):b', '  b(1):a']);
+  const f = freezeOrder(h, ['Z', 'Z/b', 'Z/a', 'A'], 'name');
+  assert.deepEqual(f.folders, ['A', 'Z', 'Z/a', 'Z/b']);
+});
+
+test('nested: a folder moves among its siblings with its subfolders, never into another folder', () => {
+  const h = N();
+  // Web before DB (both inside Prod)
+  assert.deepEqual(moveFolder(h, [], 'Prod/Web', 'Prod/DB'), ['Dev', 'Prod', 'Prod/Web', 'Prod/DB', 'Prod/DB/Main']);
+  // Prod (with its subtree) before Dev
+  assert.deepEqual(moveFolder(h, [], 'Prod', 'Dev'), ['Prod', 'Prod/DB', 'Prod/DB/Main', 'Prod/Web', 'Dev']);
+  // dropped on a sibling's child: right after that sibling
+  assert.deepEqual(moveFolder(h, [], 'Dev', 'Prod/DB'), ['Prod', 'Prod/DB', 'Prod/DB/Main', 'Prod/Web', 'Dev']);
+  // dropped at a shallower spot: to the end of its own siblings, still inside Prod
+  assert.deepEqual(moveFolder(h, [], 'Prod/DB', null), ['Dev', 'Prod', 'Prod/Web', 'Prod/DB', 'Prod/DB/Main']);
+  // into itself: nothing
+  assert.deepEqual(moveFolder(h, [], 'Prod', 'Prod/Web'), folderOrder(h, []));
+  // the hosts never change folder by moving a folder
+  assert.deepEqual(stepFolder(h, [], 'Prod/DB', 1), ['Dev', 'Prod', 'Prod/Web', 'Prod/DB', 'Prod/DB/Main']);
+  assert.deepEqual(stepFolder(h, [], 'Prod/DB', -1), folderOrder(h, []), 'first of its siblings: no change');
+  assert.equal(canStepFolder(h, [], 'Prod/DB', -1), false);
+  assert.equal(canStepFolder(h, [], 'Prod/DB', 1), true);
+  assert.equal(canStepFolder(h, [], 'Prod/DB/Main', 1), false);
+});
+
+test('nested: renaming moves the subtree; another parent = reparent; never into itself', () => {
+  const h = N();
+  const r = renameFolder(h, [], ['Prod/DB'], 'Prod', 'Live');
+  assert.deepEqual(r.folders, ['Dev', 'Live', 'Live/DB', 'Live/DB/Main', 'Live/Web']);
+  assert.deepEqual(r.collapsed, ['Live/DB']);
+  assert.equal(r.hosts.find((x) => x.id === 'p3')!.group, 'Live/DB/Main');
+  // reparent: Prod/DB -> Dev/DB, at the end of Dev
+  const m = renameFolder(h, [], [], 'Prod/DB', 'Dev/DB');
+  assert.deepEqual(m.folders, ['Dev', 'Dev/DB', 'Dev/DB/Main', 'Prod', 'Prod/Web']);
+  assert.equal(m.hosts.find((x) => x.id === 'p3')!.group, 'Dev/DB/Main');
+  // into its own subtree: refused
+  const bad = renameFolder(h, [], [], 'Prod', 'Prod/Web/Prod');
+  assert.deepEqual(ids(bad.hosts), ids(h));
+  assert.deepEqual(bad.hosts.map((x) => x.group), h.map((x) => x.group));
+  // messy input is cleaned
+  assert.deepEqual(renameFolder(h, [], [], 'Dev', ' A / /B ').folders.slice(-2), ['A', 'A/B']);
+});
+
+test('nested: deleting a folder lifts its hosts and subfolders one level', () => {
+  const d = deleteFolder(N(), [], ['Prod/DB'], 'Prod');
+  assert.equal(d.hosts.length, 6);
+  assert.deepEqual(d.folders, ['Dev', 'DB', 'DB/Main', 'Web']);
+  assert.deepEqual(d.collapsed, ['DB']);
+  assert.equal(d.hosts.find((x) => x.id === 'p2')!.group, undefined);
+  assert.equal(d.hosts.find((x) => x.id === 'p1')!.group, 'Web');
+  const inner = deleteFolder(N(), [], [], 'Prod/DB');
+  assert.equal(inner.hosts.find((x) => x.id === 'p3')!.group, 'Prod/Main');
+});
+
+test('nested: new folder inside another; free names per parent', () => {
+  const h = N();
+  assert.equal(freeFolderName(h, [], 'New folder', 'Prod'), 'Prod/New folder');
+  assert.deepEqual(addFolder(h, [], 'Prod/New folder'), ['Dev', 'Prod', 'Prod/DB', 'Prod/DB/Main', 'Prod/Web', 'Prod/New folder']);
+  assert.equal(freeFolderName(h, [], 'Web', 'Prod'), 'Prod/Web 2');
+});
+
+test('nested: Alt+↑/↓ at the edge follows the order shown', () => {
+  // first of Prod/Web going up: to the end of Prod/DB/Main (the folder shown just before)
+  const r = stepHost(N(), [], 'p1', -1);
+  assert.equal(r.find((x) => x.id === 'p1')!.group, 'Prod/DB/Main');
+});
+
+test('folder paths are canonical everywhere: settings and the backup round trip keep the nesting', () => {
+  assert.equal(cleanFolderPath(' a // b / c '), 'a/b/c');
+  assert.equal(cleanFolderPath(`${'x'.repeat(80)}/y`), `${'x'.repeat(60)}/y`, 'a segment is capped, not the path cut mid-way');
+  assert.equal(cleanFolderPath(Array.from({ length: 12 }, (_, i) => `s${i}`).join('/')).split('/').length, 8);
+  assert.equal(cleanFolderPath(42), '');
+  assert.deepEqual(cleanFolderList([' a / b ', 'a/b', '']), ['a/b']);
+  assert.equal(folderOf({ group: 'Prod / Web ' }), 'Prod/Web');
+  const deep = `${'a'.repeat(50)}/${'b'.repeat(50)}/${'c'.repeat(50)}`;
+  const h = [mk('h1', 'h1', deep)];
+  const settings = clampSettings({ hostFolders: [deep] });
+  const file = buildBackup({ settings, hosts: h, accounts: [], customThemes: [], workspaces: [], activeId: '', ignoredDirs: [] }, { appVersion: 't' });
+  const back = parseBackup(JSON.stringify(file));
+  assert.ok(back.ok);
+  if (!back.ok) return;
+  assert.equal(back.sections.hosts[0].group, deep);
+  assert.deepEqual(back.sections.settings!.hostFolders, [deep]);
 });

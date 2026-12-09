@@ -57,6 +57,8 @@ impl Write for PipeW {
 enum Node {
     Dir,
     File(Vec<u8>),
+    /// A symbolic link (only its own lstat is served; it is never followed).
+    Link,
 }
 
 /// Behaviour switches of the fake server.
@@ -105,18 +107,21 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
             b.extend(0u32.to_be_bytes());
             b
         };
-        let attrs = |n: &Node, mode: Option<&u32>, uid: Option<&u32>| -> Vec<u8> {
+        // Paths whose last part starts with `drop-2020` are old (2020); everything else is "now" (late 2023).
+        let mtime_of = |path: &str| -> u32 { if path.rsplit('/').next().unwrap_or("").starts_with("drop-2020") { 1_600_000_000 } else { 1_700_000_000 } };
+        let attrs = |n: &Node, mode: Option<&u32>, uid: Option<&u32>, path: &str| -> Vec<u8> {
             let mut b = (ATTR_SIZE | ATTR_UIDGID | ATTR_PERM | ATTR_TIME).to_be_bytes().to_vec();
             let (size, perm) = match n {
-                Node::Dir => (4096u64, S_IFDIR | 0o755),
+                Node::Dir => (4096u64, *mode.unwrap_or(&(S_IFDIR | 0o755))),
                 Node::File(d) => (d.len() as u64, *mode.unwrap_or(&0o100644)),
+                Node::Link => (10u64, S_IFLNK | 0o777),
             };
             b.extend(size.to_be_bytes());
             b.extend(uid.copied().unwrap_or(1000).to_be_bytes());
             b.extend(1000u32.to_be_bytes());
             b.extend(perm.to_be_bytes());
-            b.extend(1_700_000_000u32.to_be_bytes());
-            b.extend(1_700_000_000u32.to_be_bytes());
+            b.extend(mtime_of(path).to_be_bytes());
+            b.extend(mtime_of(path).to_be_bytes());
             b
         };
         let s = |x: &str| -> Vec<u8> {
@@ -166,7 +171,7 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                         match fs.get(&path) {
                             Some(nd) => {
                                 let mut b = idb.clone();
-                                b.extend(attrs(nd, modes.get(&path), owners.get(&path)));
+                                b.extend(attrs(nd, modes.get(&path), owners.get(&path), &path));
                                 send(&mut queued, FXP_ATTRS, b);
                             }
                             None => send(&mut queued, FXP_STATUS, status(id, ST_NO_SUCH_FILE, "No such file")),
@@ -241,9 +246,10 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                             let mut b = idb.clone();
                             b.extend((slice.len() as u32).to_be_bytes());
                             for (name, nd) in &slice {
+                                let full = format!("{dir}/{name}");
                                 b.extend(s(name));
                                 b.extend(s(&format!("-rw-r--r-- 1 u u 0 Jan 1 00:00 {name}")));
-                                b.extend(attrs(nd, None, None));
+                                b.extend(attrs(nd, modes.get(&full), owners.get(&full), &full));
                             }
                             send(&mut queued, FXP_NAME, b);
                         }
@@ -288,9 +294,16 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                     }
                     FXP_MKDIR => {
                         let path = rd.string().unwrap();
+                        let a = rd.attrs().unwrap();
                         if fs.contains_key(&path) {
                             send(&mut queued, FXP_STATUS, status(id, 4, "Failure"));
                         } else {
+                            if let Some(m) = a.perm {
+                                modes.insert(path.clone(), S_IFDIR | (m & 0o7777));
+                            }
+                            if opts.new_uid != 1000 {
+                                owners.insert(path.clone(), opts.new_uid);
+                            }
                             fs.insert(path, Node::Dir);
                             send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
                         }
@@ -300,7 +313,7 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                         let has_kids = fs.keys().any(|k| k.starts_with(&format!("{path}/")));
                         let ok = match fs.get(&path) {
                             Some(Node::Dir) => t == FXP_RMDIR && !has_kids,
-                            Some(Node::File(_)) => t == FXP_REMOVE,
+                            Some(Node::File(_)) | Some(Node::Link) => t == FXP_REMOVE,
                             None => false,
                         };
                         if ok {
@@ -346,7 +359,7 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                         let path = handles[&hd].0.clone();
                         if t == FXP_FSTAT {
                             let mut b = idb.clone();
-                            b.extend(attrs(&fs[&path], modes.get(&path), owners.get(&path)));
+                            b.extend(attrs(&fs[&path], modes.get(&path), owners.get(&path), &path));
                             send(&mut queued, FXP_ATTRS, b);
                         } else if path.contains("nochmod") {
                             send(&mut queued, FXP_STATUS, status(id, ST_PERMISSION_DENIED, "Operation not permitted"));
@@ -363,6 +376,10 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                         match (fs.get(&path), a.perm) {
                             (Some(Node::File(_)), Some(m)) => {
                                 modes.insert(path, 0o100000 | (m & 0o7777));
+                                send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
+                            }
+                            (Some(Node::Dir), Some(m)) if !path.contains("nochmod") => {
+                                modes.insert(path, S_IFDIR | (m & 0o7777));
                                 send(&mut queued, FXP_STATUS, status(id, ST_OK, ""));
                             }
                             (Some(_), _) => send(&mut queued, FXP_STATUS, status(id, ST_OK, "")),
@@ -937,4 +954,257 @@ fn real_server_text_editor() {
     assert!(!names.iter().any(|n| n.contains(".orchestra-")), "{names:?}");
     let mut n = 0;
     c.cli.remove_tree(&root, &mut n).unwrap();
+}
+
+// ---------- files dropped on an SSH pane (sftp_drop.rs) ----------
+
+use super::dropup::{drop_dir_name, is_drop_dir_name, plan, remote_name, DropDir, DropFile, MAX_FILES};
+
+const DROP: &str = "drop-20231114-221320-0a1b";
+const PASTE: &str = "/home/u/.cache/orchestra-paste";
+
+fn readers(files: &[(&str, &[u8])]) -> Vec<(Box<dyn Read>, String)> {
+    files.iter().map(|(n, d)| (Box::new(std::io::Cursor::new(d.to_vec())) as Box<dyn Read>, n.to_string())).collect()
+}
+
+fn perm_of(c: &mut Client<PipeR, PipeW>, p: &str) -> u32 {
+    c.lstat(p).unwrap().unwrap().perm.unwrap() & 0o7777
+}
+
+#[test]
+fn drop_creates_private_folders_and_files() {
+    let (mut c, h) = fake_server(base_fs(), 1 << 20, 100);
+    c.init().unwrap();
+    let mut fs = readers(&[("a b.txt", b"hello"), ("it's.bin", &[1, 2, 3])]);
+    let out = c.upload_drop("/home/u", DROP, &mut fs, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let dir = format!("{PASTE}/{DROP}");
+    assert_eq!(out, vec![format!("{dir}/a b.txt"), format!("{dir}/it's.bin")]);
+    assert_eq!(perm_of(&mut c, "/home/u/.cache"), 0o700, "created private when missing");
+    assert_eq!(perm_of(&mut c, PASTE), 0o700);
+    assert_eq!(perm_of(&mut c, &dir), 0o700);
+    assert_eq!(perm_of(&mut c, &format!("{dir}/a b.txt")), 0o600);
+    assert_eq!(perm_of(&mut c, &format!("{dir}/it's.bin")), 0o600);
+    drop(c);
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, &format!("{dir}/a b.txt")), b"hello");
+}
+
+#[test]
+fn drop_leaves_an_existing_cache_alone_and_makes_its_own_folder_private() {
+    let mut fs = base_fs();
+    fs.insert("/home/u/.cache".into(), Node::Dir);
+    fs.insert(PASTE.into(), Node::Dir);
+    let (mut c, _h) = fake_server(fs, 1 << 20, 100);
+    c.init().unwrap();
+    c.setstat_mode_for_test(PASTE, 0o775);
+    let mut files = readers(&[("x", b"1")]);
+    c.upload_drop("/home/u", DROP, &mut files, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    assert_eq!(perm_of(&mut c, "/home/u/.cache"), 0o755, "an existing ~/.cache is not changed");
+    assert_eq!(perm_of(&mut c, PASTE), 0o700, "group-writable orchestra-paste is made private before use");
+}
+
+#[test]
+fn drop_fails_closed_on_a_foreign_or_linked_parent() {
+    // Owned by someone else (the new folder belongs to 1001, the existing parent to 1000).
+    let mut fs = base_fs();
+    fs.insert("/home/u/.cache".into(), Node::Dir);
+    fs.insert(PASTE.into(), Node::Dir);
+    let (mut c, h) = fake_server_with(fs, 1 << 20, 100, Fake { new_uid: 1001, ..Fake::default() });
+    c.init().unwrap();
+    let mut files = readers(&[("x", b"1")]);
+    let e = c.upload_drop("/home/u", DROP, &mut files, &AtomicBool::new(false), &mut |_| {}).unwrap_err();
+    assert!(e.starts_with(E_DENIED), "{e}");
+    drop(c);
+    let fs = h.join().unwrap();
+    assert!(!fs.keys().any(|k| k.contains(DROP)), "nothing is left behind");
+    // A link in place of orchestra-paste.
+    let mut fs = base_fs();
+    fs.insert("/home/u/.cache".into(), Node::Dir);
+    fs.insert(PASTE.into(), Node::Link);
+    let (mut c, _h) = fake_server(fs, 1 << 20, 100);
+    c.init().unwrap();
+    let mut files = readers(&[("x", b"1")]);
+    assert!(c.upload_drop("/home/u", DROP, &mut files, &AtomicBool::new(false), &mut |_| {}).is_err());
+}
+
+#[test]
+fn drop_never_writes_through_an_existing_folder_and_is_all_or_nothing() {
+    // The drop folder already exists: MKDIR fails, nothing is written there.
+    let mut fs = base_fs();
+    fs.insert("/home/u/.cache".into(), Node::Dir);
+    fs.insert(PASTE.into(), Node::Dir);
+    fs.insert(format!("{PASTE}/{DROP}"), Node::Dir);
+    let (mut c, h) = fake_server(fs, 1 << 20, 100);
+    c.init().unwrap();
+    let mut files = readers(&[("x", b"1")]);
+    assert!(c.upload_drop("/home/u", DROP, &mut files, &AtomicBool::new(false), &mut |_| {}).is_err());
+    drop(c);
+    let fs = h.join().unwrap();
+    assert!(!fs.contains_key(&format!("{PASTE}/{DROP}/x")));
+    // A write that fails half way (the fake refuses writes to paths with "full"): the whole drop folder goes.
+    let (mut c, h) = fake_server(base_fs(), 1 << 20, 100);
+    c.init().unwrap();
+    let mut files = readers(&[("ok.txt", b"1"), ("full.bin", b"2")]);
+    assert!(c.upload_drop("/home/u", DROP, &mut files, &AtomicBool::new(false), &mut |_| {}).is_err());
+    drop(c);
+    let fs = h.join().unwrap();
+    assert!(!fs.keys().any(|k| k.contains(DROP)), "the partial drop is removed");
+    // Cancelled: same.
+    let (mut c, h) = fake_server(base_fs(), 1 << 20, 100);
+    c.init().unwrap();
+    let mut files = readers(&[("a", b"1")]);
+    let e = c.upload_drop("/home/u", DROP, &mut files, &AtomicBool::new(true), &mut |_| {}).unwrap_err();
+    assert_eq!(e, E_CANCEL);
+    drop(c);
+    assert!(!h.join().unwrap().keys().any(|k| k.contains(DROP)));
+}
+
+#[test]
+fn drop_refuses_bad_names() {
+    let (mut c, _h) = fake_server(base_fs(), 1 << 20, 100);
+    c.init().unwrap();
+    for (dir, file) in [("../x", "a"), ("drop-2023", "a"), (DROP, "../a"), (DROP, "a/b"), (DROP, "a\u{202e}b")] {
+        let mut files = readers(&[(file, b"1")]);
+        assert_eq!(c.upload_drop("/home/u", dir, &mut files, &AtomicBool::new(false), &mut |_| {}).unwrap_err(), "invalid request", "{dir} {file}");
+    }
+}
+
+#[test]
+fn sweep_removes_only_old_real_drop_folders() {
+    let mut fs = base_fs();
+    fs.insert("/home/u/.cache".into(), Node::Dir);
+    fs.insert(PASTE.into(), Node::Dir);
+    let old = format!("{PASTE}/drop-20200913-122640-00aa");
+    fs.insert(old.clone(), Node::Dir);
+    fs.insert(format!("{old}/f"), Node::File(b"x".to_vec()));
+    let recent = format!("{PASTE}/drop-20231110-000000-00bb");
+    fs.insert(recent.clone(), Node::Dir);
+    let link = format!("{PASTE}/drop-20200913-122640-00cc");
+    fs.insert(link.clone(), Node::Link);
+    let other = format!("{PASTE}/drop-2020-notes");
+    fs.insert(other.clone(), Node::Dir);
+    let img = format!("{PASTE}/img-20200101-000000-0000.png");
+    fs.insert(img.clone(), Node::File(b"p".to_vec()));
+    let (mut c, h) = fake_server(fs, 1 << 20, 100);
+    c.init().unwrap();
+    let mut files = readers(&[("x", b"1")]);
+    c.upload_drop("/home/u", DROP, &mut files, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    drop(c);
+    let fs = h.join().unwrap();
+    assert!(!fs.contains_key(&old) && !fs.contains_key(&format!("{old}/f")), "an old drop folder goes whole");
+    assert!(fs.contains_key(&recent), "a recent one stays");
+    assert!(matches!(fs.get(&link), Some(Node::Link)), "a link is never followed or deleted");
+    assert!(fs.contains_key(&other), "names that are not exactly ours stay");
+    assert!(fs.contains_key(&img), "pasted images are not the sweep's business");
+}
+
+#[test]
+fn cleanup_removes_only_what_was_uploaded() {
+    let (mut c, h) = fake_server(base_fs(), 1 << 20, 100);
+    c.init().unwrap();
+    let mut files = readers(&[("a.txt", b"hello"), ("b.txt", b"xy")]);
+    c.upload_drop("/home/u", DROP, &mut files, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let second = "drop-20231114-221321-0a1c";
+    let mut files = readers(&[("c.txt", b"zz")]);
+    c.upload_drop("/home/u", second, &mut files, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    // The user made something in the second folder: it must survive.
+    let mut f = std::io::Cursor::new(b"work".to_vec());
+    c.upload(&mut f, &format!("{PASTE}/{second}/build.log"), false, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let dirs = vec![
+        DropDir { dir: DROP.into(), files: vec![DropFile { name: "a.txt".into(), size: 5 }, DropFile { name: "b.txt".into(), size: 2 }] },
+        DropDir { dir: second.into(), files: vec![DropFile { name: "c.txt".into(), size: 2 }] },
+        DropDir { dir: "../../etc".into(), files: vec![DropFile { name: "passwd".into(), size: 1 }] },
+    ];
+    assert_eq!(c.cleanup_drops("/home/u", &dirs), 1);
+    drop(c);
+    let fs = h.join().unwrap();
+    assert!(!fs.keys().any(|k| k.contains(DROP)), "the first folder is gone");
+    assert!(!fs.contains_key(&format!("{PASTE}/{second}/c.txt")), "our file in the second one is gone");
+    assert!(fs.contains_key(&format!("{PASTE}/{second}/build.log")), "the user's own file stays, and with it the folder");
+    // A file that changed size is not ours any more.
+    let (mut c, h) = fake_server(base_fs(), 1 << 20, 100);
+    c.init().unwrap();
+    let mut files = readers(&[("a.txt", b"hello")]);
+    c.upload_drop("/home/u", DROP, &mut files, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let dirs = vec![DropDir { dir: DROP.into(), files: vec![DropFile { name: "a.txt".into(), size: 4 }] }];
+    assert_eq!(c.cleanup_drops("/home/u", &dirs), 0);
+    drop(c);
+    assert!(h.join().unwrap().contains_key(&format!("{PASTE}/{DROP}/a.txt")));
+}
+
+#[test]
+fn drop_names_and_plan() {
+    assert_eq!(drop_dir_name(1_700_000_000, 0x0a1b), "drop-20231114-221320-0a1b");
+    assert!(is_drop_dir_name(&drop_dir_name(1_793_454_309, 0xffff)));
+    for bad in ["drop-20231114-221320-0A1B", "drop-20231114-221320-0a1", "drop-20231114-221320-0a1b/..", "x-20231114-221320-0a1b", "drop-2023111-2213200-0a1b", ""] {
+        assert!(!is_drop_dir_name(bad), "{bad}");
+    }
+    assert_eq!(remote_name("a b.txt", &[]), "a b.txt");
+    assert_eq!(remote_name("evil\u{202e}gpj.exe", &[]), "evil_gpj.exe", "bidi controls never reach the typed path");
+    assert_eq!(remote_name("x\u{200b}y\u{7}", &[]), "x_y_");
+    assert_eq!(remote_name("..", &[]), "file");
+    assert_eq!(remote_name("A.txt", &["a.txt".into()]), "A (2).txt", "unique ignoring case");
+    assert_eq!(remote_name("a.txt", &["a.txt".into(), "A (2).txt".into()]), "a (3).txt");
+    let long = format!("{}.tar.gz", "ñ".repeat(200));
+    let n = remote_name(&long, &[]);
+    assert!(n.len() <= 255 && n.ends_with(".gz"), "{n}");
+    let n2 = remote_name(&long, &[n.clone()]);
+    assert!(n2.len() <= 255 && n2.ends_with(" (2).gz") && n2 != n, "{n2}");
+    // plan: folders, too big, unreadable, the caps
+    let stat = |p: &Path| -> Option<(bool, bool, u64)> {
+        let s = p.to_string_lossy();
+        if s.ends_with("dir") { Some((true, false, 0)) } else if s.ends_with("big") { Some((false, true, 500)) } else if s.ends_with("gone") { None } else if s.ends_with("dev") { Some((false, false, 0)) } else { Some((false, true, 100)) }
+    };
+    let paths: Vec<String> = ["C:\\x\\dir", "C:\\x\\big", "C:\\x\\gone", "C:\\x\\dev", "C:\\x\\a.txt", "C:\\y\\a.txt", "C:\\x\\b"].iter().map(|s| s.to_string()).collect();
+    let p = plan(&paths, &stat, 400, 250);
+    assert_eq!(p.folders, ["dir"]);
+    assert_eq!(p.too_big, ["big"]);
+    assert_eq!(p.unreadable, ["gone", "dev"]);
+    assert_eq!(p.files.iter().map(|f| f.1.as_str()).collect::<Vec<_>>(), ["a.txt", "a (2).txt"]);
+    assert_eq!(p.over_limit, ["b"], "past the total cap");
+    let many: Vec<String> = (0..MAX_FILES + 3).map(|i| format!("C:\\f{i}")).collect();
+    let p = plan(&many, &stat, 400, u64::MAX);
+    assert_eq!((p.files.len(), p.over_limit.len()), (MAX_FILES, 3));
+}
+
+/// Drop upload and cleanup against a REAL sshd, with its own known_hosts (never the user's).
+/// `ORCH_DROP_TEST=user@host:port:key_path:known_hosts_path`. `cargo test drop_real_server -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn drop_real_server() {
+    let spec = std::env::var("ORCH_DROP_TEST").expect("ORCH_DROP_TEST");
+    // key and known_hosts are Windows paths (C:\...): split from the right.
+    let mut parts: Vec<&str> = spec.splitn(3, ':').collect();
+    let rest = parts.pop().unwrap();
+    let (key, kh) = {
+        let i = rest.rfind(":C:").or_else(|| rest.rfind(":c:")).expect("key:known_hosts");
+        (rest[..i].to_string(), rest[i + 1..].to_string())
+    };
+    let (uh, port) = (parts[0], parts[1]);
+    let (user, host) = uh.split_once('@').unwrap();
+    let d = Dest { user: Some(user.into()), host: host.into(), port: port.parse().unwrap(), identity: Some(key), identities_only: true, ..Default::default() };
+    let mut args = sftp_args(&d);
+    let at = args.iter().position(|a| a == "--").unwrap();
+    args.splice(at..at, ["-o".to_string(), format!("UserKnownHostsFile={kh}"), "-o".into(), "GlobalKnownHostsFile=none".into()]);
+    let mut child = std::process::Command::new("ssh").args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+    let mut c = Client::new(child.stdout.take().unwrap(), child.stdin.take().unwrap());
+    c.init().unwrap();
+    let home = c.realpath(".").unwrap();
+    let name = drop_dir_name(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(), 0x00ab);
+    let mut files = readers(&[("a b's.txt", b"hello"), ("dup.txt", b"1"), ("Dup (2).txt", b"22")]);
+    let out = c.upload_drop(&home, &name, &mut files, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    eprintln!("uploaded: {out:?}");
+    let dir = format!("{home}/.cache/orchestra-paste/{name}");
+    assert_eq!(c.lstat(&dir).unwrap().unwrap().perm.unwrap() & 0o7777, 0o700);
+    for p in &out {
+        let a = c.lstat(p).unwrap().unwrap();
+        assert_eq!(a.perm.unwrap() & 0o7777, 0o600, "{p}");
+    }
+    let dirs = vec![DropDir { dir: name.clone(), files: vec![
+        DropFile { name: "a b's.txt".into(), size: 5 }, DropFile { name: "dup.txt".into(), size: 1 }, DropFile { name: "Dup (2).txt".into(), size: 2 },
+    ] }];
+    assert_eq!(c.cleanup_drops(&home, &dirs), 1);
+    assert!(c.lstat(&dir).unwrap().is_none(), "removed on cleanup");
+    drop(c);
+    let _ = child.kill();
 }

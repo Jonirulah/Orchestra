@@ -13,7 +13,7 @@
   let open = $state(false);
   let wrap = $state<HTMLElement>();
 
-  const host = $derived(hostOfPane(pane, app.hosts));
+  const host = $derived(hostOfPane(pane, app.allHosts));
   const list = $derived(host ? forwards.ofHost(host.id) : []);
   const bad = $derived(list.some((x) => x.state === 'down' || x.state === 'error'));
 

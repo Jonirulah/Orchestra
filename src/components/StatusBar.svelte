@@ -82,9 +82,9 @@
 
   // ---- server metrics (SSH): one monitor per host while there is any live SSH pane of it, whatever the tab ----
   const rmc = new RmController({ start: rmetricsStart, stop: rmetricsStop });
-  const want = $derived(preview ? new Map() : desiredMonitors(app.workspaces, app.hosts, app.live, s.remoteMetricsInterval));
+  const want = $derived(preview ? new Map() : desiredMonitors(app.workspaces, app.allHosts, app.live, s.remoteMetricsInterval));
   $effect(() => { rmc.sync(want); });
-  const fh = $derived(fp ? hostOfPane(fp, app.hosts) : undefined);
+  const fh = $derived(fp ? hostOfPane(fp, app.allHosts) : undefined);
   const fReq = $derived(fh && !preview && app.live[fp!.id]?.state !== 'exited' ? rmReq(fh, s.remoteMetricsInterval) : null);
   /** Changes only when moving to another target: moving between panes of the same host reuses the last sample without reconnecting. */
   const fKey = $derived(fReq ? rmKey(fReq) : null);
@@ -146,7 +146,7 @@
     switch (id) {
       case 'pane': return { ...base, text: fp.title, level: null, icon: fp.icon, tip: t('statusbar.tip.pane', { title: fp.title }) };
       case 'target': {
-        const tg = sshTarget(fp, app.hosts, app.sshConfig);
+        const tg = sshTarget(fp, app.allHosts, app.sshConfig);
         const text = tg ?? (m?.hostname || fp.title);
         return { ...base, text, level: null, tip: tg ? t('statusbar.tip.targetSsh', { target: tg }) : t('statusbar.tip.targetLocal') };
       }

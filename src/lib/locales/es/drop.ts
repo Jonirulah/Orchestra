@@ -1,0 +1,17 @@
+export default {
+  'drop.alias': 'Soltar archivos no está disponible en paneles abiertos desde ~/.ssh/config: añade el host a Orchestra para poder subirlos.',
+  'drop.unsaved': 'La conexión rápida de este panel ya no existe (no se guardó): vuelve a conectar, o guarda el host, para subir archivos.',
+  'drop.staleDest': 'Este panel sigue conectado a la dirección anterior de {host}: reinícialo para subir archivos allí.',
+  'drop.uploadingOne': 'Subiendo un archivo a {host}…',
+  'drop.uploadingMany': 'Subiendo {n} archivos a {host}…',
+  'drop.uploadedOne': 'Subido a {host} (carpeta privada, se borra al cerrar el panel).',
+  'drop.uploadedMany': '{n} archivos subidos a {host} (carpeta privada, se borran al cerrar el panel).',
+  'drop.copied': 'Subido(s) {n} archivo(s) a {host}. El panel perdió el foco mientras tanto, así que las rutas se copiaron al portapapeles en vez de escribirse.',
+  'drop.uploadedNotTyped': 'Subido(s) {n} archivo(s) a {host}, pero sus rutas no se pudieron escribir ni copiar.',
+  'drop.failed': 'No se pudo subir: {error}',
+  'drop.nothing': 'No hay nada que subir.',
+  'drop.skipped.folders': 'Las carpetas no se suben soltándolas (usa Explorar archivos): {names}.',
+  'drop.skipped.tooBig': 'Más de {mb} MB, no se subieron: {names}.',
+  'drop.skipped.overLimit': '{n} archivo(s) sin subir: como mucho 64 archivos y {mb} MB por vez.',
+  'drop.skipped.unreadable': 'No se pudieron leer: {names}.',
+} as const;

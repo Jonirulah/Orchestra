@@ -63,8 +63,30 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - **Open sessions under each host** in the sidebar: a saved host lists its open SSH and remote Claude panes with their state
   (waiting, working, finished, kept alive…); click to go there, × to close or, for a kept-alive session, end it on the server
   (always with a second click). The list folds with the count next to the host.
+- **Drop any file on an SSH pane.** Dropping files on the pane of a saved host or a quick connection uploads them over SFTP (the
+  Files drawer's transport) into a private folder per drop on the server (`~/.cache/orchestra-paste/drop-…`, folder `0700`,
+  files `0600`) and types the remote paths, quoted for the shell. Any file type, up to 200 MB each and 1 GB / 64 files per drop;
+  folders are skipped with a notice. Closing the pane deletes what it uploaded; leftovers are deleted after 3 days. Before, only
+  images were uploaded, with no cleanup.
+- **Quick connections are hosts.** `user@host:port` creates an unsaved host listed under **Unsaved** in the SSH section, with a
+  save button: its panes get Files, port forwarding, latency and file drops. It is never saved, exported, backed up or shown to
+  agents, and it goes away when its panes close or Orchestra restarts.
+- **Import from `~/.ssh/config` picks hosts.** A dialog with a checkbox per host (already-saved ones unticked) and a target folder.
+  The config is read like ssh does: `Include` is followed, `Host *` and other patterns fill in what a host doesn't set (the first
+  value wins), `~` is expanded. A `ProxyCommand` host keeps its alias as the address; an `IdentityFile` that doesn't exist here no
+  longer forces key authentication.
+- **Import hosts from a file**: Orchestra's own *Export hosts* JSON, Whip's `whip-ssh-servers` and Agentrium's
+  `agentrium-ssh-servers`, with added / updated counts and the rows that could not be imported. Validated like a backup; never
+  brings secrets, agent access or Claude settings. Updating a host already here is opt-in per row and changes only its address,
+  login and notes.
+- **Nested host folders**: a host's group can be a path (`Work/Prod/EU`), shown as a tree with counts; right click a folder for
+  *New subfolder*.
 
 ### Changed
+- *Delete folder* on a host folder now moves its hosts and subfolders up one level (a top-level folder's hosts still go to
+  *No folder*). An existing group name with `/` in it is now read as nested folders, and folder names are cut to 60 characters
+  per level (8 levels, 200 characters in all).
+- The sidebar's SSH menu has *Import from ~/.ssh/config…* (the dialog) instead of *Import all*.
 - **Quieter sounds and notices**: nothing sounds or toasts for the pane you are looking at (focused, active tab, Orchestra in
   front), and *finished* only counts after at least 3 s of work, so quick blips are silent. A turn interrupted by a permission
   prompt still counts as one. At most one Windows notification per pane every 30 s.

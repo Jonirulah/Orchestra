@@ -1,0 +1,17 @@
+export default {
+  'drop.alias': 'Dropping files is not available in panes opened from ~/.ssh/config: add the host to Orchestra to upload them.',
+  'drop.unsaved': "This pane's quick connection is gone (it was not saved): connect again, or save the host, to upload files.",
+  'drop.staleDest': 'This pane is still connected to the old address of {host}: restart it to upload files there.',
+  'drop.uploadingOne': 'Uploading a file to {host}…',
+  'drop.uploadingMany': 'Uploading {n} files to {host}…',
+  'drop.uploadedOne': 'Uploaded to {host} (private folder, deleted when the pane closes).',
+  'drop.uploadedMany': '{n} files uploaded to {host} (private folder, deleted when the pane closes).',
+  'drop.copied': 'Uploaded {n} file(s) to {host}. The pane lost the focus meanwhile, so the paths were copied to the clipboard instead of typed.',
+  'drop.uploadedNotTyped': 'Uploaded {n} file(s) to {host}, but their paths could not be typed or copied.',
+  'drop.failed': 'Could not upload: {error}',
+  'drop.nothing': 'Nothing to upload.',
+  'drop.skipped.folders': 'Folders are not uploaded by dropping (use Browse files): {names}.',
+  'drop.skipped.tooBig': 'Over {mb} MB, not uploaded: {names}.',
+  'drop.skipped.overLimit': '{n} file(s) not uploaded: at most 64 files and {mb} MB per drop.',
+  'drop.skipped.unreadable': 'Could not read: {names}.',
+} as const;

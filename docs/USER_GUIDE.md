@@ -139,7 +139,11 @@ search ignores case and accents (`senal` finds *Señal*), and the list is groupe
 
 ### Open an SSH host
 
-- **Quick connect**: type `user@host:port` in the *Connect* box at the top of the sidebar and press Enter.
+- **Quick connect**: type `user@host:port` in the *Connect* box at the top of the sidebar and press Enter. The connection shows
+  under **Unsaved** at the top of the SSH list, so its panes get Files, port forwarding and file drops like a saved host. It is
+  never saved, exported or shown to agents, and it goes away when its last pane closes (and when Orchestra restarts). Its save
+  button (or right click → *Save host…*) opens the host dialog: save it there to keep it. Remote Claude needs a saved host. Files,
+  forwards and drops log in with your keys or ssh-agent; a server that only takes a password needs the host saved with it.
 - **Saved host**: press `+` next to **SSH** (*New host*), fill in the dialog (Name, Group, Host or IP, User, Port, Authentication, Tags,
   Command on connect…) and **Save**. Then click the host in the sidebar, or drag it into a free tile of the grid.
 - Orchestra runs the system `ssh.exe` inside the pane, so ssh-agent, `ProxyJump` and your `~/.ssh/config` apply as usual. The host
@@ -149,7 +153,7 @@ search ignores case and accents (`senal` finds *Señal*), and the list is groupe
   *working*, *finished*, *idle*, *connecting…*, *reconnecting*, *disconnected*, *exited*, and *kept alive* for a remote Claude kept
   alive in tmux). Click one to go to it (switching tab and bringing it out of the background). Its × closes it; for a kept-alive
   session it ends it on the server, and always asks for a second click. The count with the arrow next to the host folds the list.
-  `~/.ssh/config` aliases and quick connects are not listed.
+  `~/.ssh/config` aliases are not listed.
 
 ### Run Claude on a server (opt-in)
 
@@ -258,11 +262,29 @@ trusted source and press **Trust and connect**. The alternative, **Trust on firs
 time (a *changed* key is always rejected). Choose the policy in Settings → SSH keys (*Host key verification*) or per host in the
 dialog (*Host key check*). Hosts without a saved secret behave as ever: ssh asks you in the terminal.
 
-### Import hosts from `~/.ssh/config`
+### Host folders
 
-Press the layered-squares button next to `+` in the **SSH** section (*Import / export hosts*) and choose **Import all from
-~/.ssh/config (N)**, or right-click the sidebar and choose **Import from ~/.ssh/config**. Aliases that are already hosts are skipped
-("Nothing to import" if all are). Imported hosts show a *From ~/.ssh/config* tag. The same menu has **Export hosts (JSON, no secrets)**.
+The host dialog's *Group* is the host's folder; `/` nests folders (`Work/Prod/EU`). The sidebar shows them as a tree you can fold,
+with the number of hosts inside each one (subfolders included). Drag hosts between folders, or use right click → *Move to*. Drag
+a folder (or Alt+↑/↓) to reorder it among its siblings; it moves with everything inside. To move a folder into another one,
+rename it with the new path (F2, or right click → *Rename folder*: `Prod` → `Work/Prod`). Right click a folder for *New
+subfolder*; *Delete folder* moves its hosts and subfolders up one level (hosts are never deleted).
+
+### Import hosts
+
+The sort button in the **SSH** section header (*Sort, folders, import / export*) has:
+
+- **Import from ~/.ssh/config…**: a list of the hosts in your config with a checkbox each (hosts you already saved start unticked)
+  and the folder to put them in (*Imported* by default; empty = no folder). Values are read the way ssh resolves them: `Include`
+  files are followed and `Host *` fills in what a host doesn't set. A host reached through a `ProxyCommand` keeps its alias as the
+  address, so ssh keeps using your config for it; an `IdentityFile` is used only if that key exists on this computer. `Match`
+  blocks are not applied. Right click on the sidebar → *Import from ~/.ssh/config…* opens the same dialog.
+- **Import hosts from a file…**: a `.json` exported by *Export hosts*, or a server list from Whip (`whip-ssh-servers`) or
+  Agentrium (`agentrium-ssh-servers`). New hosts are ticked; a row whose folder and name match a host you already have is offered
+  as an *update*, unticked: it changes only that host's address, login and notes (a new address drops its saved password and agent
+  access). Rows that bring a remote command, tmux or a jump host are marked. The dialog lists the rows it could not import and
+  why. No secret, agent access or Claude setting is ever imported.
+- **Export hosts (JSON, no secrets)** copies your saved hosts to the clipboard.
 
 ### Auto-reconnect and latency settings
 
@@ -1169,7 +1191,13 @@ Codex and Antigravity, every account Orchestra detects. Click a result to read t
 
 - **Paste an image**: with an image in the clipboard, `Ctrl+V` (or right click) in a pane pastes it. In a local pane Orchestra saves
   it as a PNG in a cache folder (cleaned after 24 hours, up to 25 MB) and types its path; in an SSH pane it uploads it to
-  `~/.cache/orchestra-paste/` on the server and types the remote path. You can also drop image files on a pane.
+  `~/.cache/orchestra-paste/` on the server and types the remote path.
+- **Drop files on a pane**: in a local pane Orchestra types their paths. On the SSH pane of a saved host or a quick connection it
+  uploads them first, any type, into a private folder of their own on the server (`~/.cache/orchestra-paste/drop-…`, only you
+  can read it) and types the remote paths, quoted for the shell. Up to 200 MB per file, 1 GB and 64 files per drop; folders are
+  not uploaded this way (use *Files*), and a notice says what was skipped. Closing the pane deletes what it uploaded (except
+  files you changed, or anything you added to that folder); leftovers are deleted after 3 days. If you switch pane or tab while it
+  uploads, the paths go to the clipboard instead of being typed.
 - **Copy**: `Ctrl+Shift+C`, right click with a selection, copy on select, or OSC 52 from a remote app all go through the system
   clipboard and show a short *Copied (N)* notice, or the error if it failed. In apps that capture the mouse (Claude Code, opencode)
   hold `Shift` while dragging to select.

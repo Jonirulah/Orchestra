@@ -35,7 +35,7 @@ class Files {
 
   private sync(): void { this.items = this.q.items.map((x) => ({ ...x })); }
 
-  host(id: string): Host | undefined { return app.hosts.find((h) => h.id === id); }
+  host(id: string): Host | undefined { return app.hostById(id); }
 
   /** Opens the drawer with the host's browser. Goes through the fingerprint first, as when opening a pane. */
   async open(hostId: string, paneId?: string): Promise<void> {
