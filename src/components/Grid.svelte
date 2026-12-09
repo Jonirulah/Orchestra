@@ -128,11 +128,11 @@
     </div>
   {/each}
 
-  {#each splits.v as g (`${g.i}:${g.start}`)}
+  {#each splits.v as g (`${g.i}:${g.k}`)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="split v" style:left="calc({g.at * 100}% - 4px)" style:top="{g.start * 100}%" style:height="{(g.end - g.start) * 100}%" onpointerdown={(e) => startDrag('col', g.i, e)} ondblclick={() => resetPair('col', g.i)} title={t('grid.splitTitle')}></div>
   {/each}
-  {#each splits.h as g (`${g.i}:${g.start}`)}
+  {#each splits.h as g (`${g.i}:${g.k}`)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="split h" style:top="calc({g.at * 100}% - 4px)" style:left="{g.start * 100}%" style:width="{(g.end - g.start) * 100}%" onpointerdown={(e) => startDrag('row', g.i, e)} ondblclick={() => resetPair('row', g.i)} title={t('grid.splitTitle')}></div>
   {/each}

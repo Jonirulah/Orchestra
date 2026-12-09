@@ -4,7 +4,7 @@ export default {
   'settings.general.closeHide': 'Ocultar en la bandeja',
   'settings.general.closeQuit': 'Salir',
   'settings.general.confirmLabel': 'Preguntar antes de cerrar un panel en marcha',
-  'settings.general.confirmHint': 'Activado: el botón de cerrar necesita un segundo clic, y cerrar un espacio de trabajo con un agente trabajando o esperando pregunta antes. Desactivado: el panel se cierra al instante y se mata su proceso.',
+  'settings.general.confirmHint': 'Activado: el botón de cerrar necesita un segundo clic, y cerrar un espacio de trabajo con un agente trabajando o esperando pregunta antes. Desactivado: el panel se cierra al instante y se mata su proceso (un espacio con una sesión mantenida viva sigue preguntando).',
   'settings.general.accentLabel': 'Color de acento',
   'settings.general.accentHint': 'Resaltados, anillos de foco y el borde del panel activo.',
   'settings.general.accentAria': 'Acento {color}',

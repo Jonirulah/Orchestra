@@ -43,7 +43,7 @@ export default {
   'topbar.layout.auto': 'Automática',
   'topbar.layout.autoTitle': 'Se ajusta al número de paneles (1, 1|1, 1+2, 2×2, 3×2, 4×2…) y crece en vez de mandar un panel a segundo plano',
   'topbar.layout.oneTwoTitle': 'Un panel grande a la izquierda y dos apilados a la derecha',
-  'topbar.layout.button': 'Automática · {cols} × {rows}',
+  'topbar.layout.button': 'Automática · {shape}',
   'topbar.close.title': '¿Cerrar «{name}»?',
   'topbar.close.titleOthers': '¿Cerrar todos los demás espacios de trabajo?',
   'topbar.close.body': 'Sus terminales se cierran y se corta este trabajo:',

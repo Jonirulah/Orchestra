@@ -113,7 +113,8 @@ workspaces, duplicates and backups keep a workspace's layout.
 
 ### Tabs
 
-- **Reorder** by dragging a tab sideways (Esc cancels), or move the active one with `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`.
+- **Reorder** by dragging a tab sideways (Esc cancels), or move the active one with `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`
+  (inside a terminal these no longer scroll; `Shift+PageUp` / `Shift+PageDown` still do). Dragging doesn't scroll the tab bar.
 - **Switch** with `Ctrl+PageUp` / `Ctrl+PageDown`, or go straight to tab N with `Ctrl+Alt+1` … `Ctrl+Alt+9`. On Windows *AltGr* is
   *Ctrl+Alt*, so this only acts when the key types its own digit: AltGr characters such as `@` or `#` still reach the terminal.
   On layouts where AltGr turns most digit keys into symbols (Spanish: 1–6), use the numeric keypad.

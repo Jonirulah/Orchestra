@@ -4,7 +4,7 @@ export default {
   'settings.general.closeHide': 'Hide to tray',
   'settings.general.closeQuit': 'Quit',
   'settings.general.confirmLabel': 'Ask before closing a running pane',
-  'settings.general.confirmHint': 'On: the close button needs a second click, and closing a workspace where an agent is working or waiting asks first. Off: the pane closes immediately and its process is killed.',
+  'settings.general.confirmHint': 'On: the close button needs a second click, and closing a workspace where an agent is working or waiting asks first. Off: the pane closes immediately and its process is killed (a workspace with a kept-alive session still asks).',
   'settings.general.accentLabel': 'Accent color',
   'settings.general.accentHint': 'Highlights, focus rings and the active pane border.',
   'settings.general.accentAria': 'Accent {color}',

@@ -179,15 +179,15 @@ test('splitters skip what a pane spans: in 1+2 the horizontal one only runs alon
   applyLayout(ws, '1+2');
   for (const id of ['a', 'b', 'c']) placePane(ws, mk(id));
   const s = splitSegments(ws.cols, ws.rows, ws.panes);
-  assert.deepEqual(s.v, [{ i: 0, at: 0.5, start: 0, end: 1 }]);
-  assert.deepEqual(s.h, [{ i: 0, at: 0.5, start: 0.5, end: 1 }]);
+  assert.deepEqual(s.v, [{ i: 0, at: 0.5, start: 0, end: 1, k: 0 }]);
+  assert.deepEqual(s.h, [{ i: 0, at: 0.5, start: 0.5, end: 1, k: 1 }]);
   // A plain 2 × 2 has full splitters.
   const g = newWorkspace('t', 2, 2);
   for (const id of ['a', 'b', 'c', 'd']) placePane(g, mk(id));
-  assert.deepEqual(splitSegments(g.cols, g.rows, g.panes).h, [{ i: 0, at: 0.5, start: 0, end: 1 }]);
+  assert.deepEqual(splitSegments(g.cols, g.rows, g.panes).h, [{ i: 0, at: 0.5, start: 0, end: 1, k: 0 }]);
   // The empty big slot blocks it as well.
   removePane(ws, 'a');
-  assert.deepEqual(splitSegments(ws.cols, ws.rows, [...ws.panes, ...emptyCells(ws)]).h, [{ i: 0, at: 0.5, start: 0.5, end: 1 }]);
+  assert.deepEqual(splitSegments(ws.cols, ws.rows, [...ws.panes, ...emptyCells(ws)]).h, [{ i: 0, at: 0.5, start: 0.5, end: 1, k: 1 }]);
 });
 
 test('normalizeLayout: unknown modes drop, Automatic is fitted, a broken 1+2 is laid out again, a plain grid is left alone', () => {
@@ -241,4 +241,18 @@ test('a pane dropped on a spanning pane takes that pane\'s whole place, also whe
   assert.equal(displaced?.id, 'a');
   assert.deepEqual(place(ws, byId(ws, 'z')), { col: 0, row: 0, colSpan: 1, rowSpan: 2, parked: false });
   assert.equal(emptyCells(ws).length, 0);
+});
+
+test('a re-layout that sends the focused pane to the background moves the focus to a visible one', () => {
+  const ws = newWorkspace('t', 2, 2);
+  for (const id of ['a', 'b', 'c', 'd']) placePane(ws, mk(id));
+  ws.focusId = 'd';
+  applyLayout(ws, '1+2'); // d is the 4th: parked
+  assert.equal(byId(ws, 'd').parked, true);
+  assert.equal(ws.focusId, 'a');
+  const g = newWorkspace('t', 2, 1);
+  for (const id of ['a', 'b']) placePane(g, mk(id));
+  g.focusId = 'b';
+  applyLayout(g, '1x1');
+  assert.equal(g.focusId, 'a');
 });

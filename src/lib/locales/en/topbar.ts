@@ -43,7 +43,7 @@ export default {
   'topbar.layout.auto': 'Automatic',
   'topbar.layout.autoTitle': 'Follows the number of panes (1, 1|1, 1+2, 2×2, 3×2, 4×2…) and grows instead of sending a pane to the background',
   'topbar.layout.oneTwoTitle': 'One big pane on the left, two stacked on the right',
-  'topbar.layout.button': 'Automatic · {cols} × {rows}',
+  'topbar.layout.button': 'Automatic · {shape}',
   'topbar.close.title': 'Close «{name}»?',
   'topbar.close.titleOthers': 'Close every other workspace?',
   'topbar.close.body': 'Their terminals are closed, and this work is cut:',

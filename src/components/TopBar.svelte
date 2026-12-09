@@ -2,7 +2,7 @@
   import { app } from '../lib/store.svelte.ts';
   import { PRESETS, displayName } from '../lib/model.ts';
   import type { Workspace } from '../lib/model.ts';
-  import { layoutIdOf } from '../lib/gridlayout.ts';
+  import { currentShape, layoutIdOf } from '../lib/gridlayout.ts';
   import { TAB_DRAG_THRESHOLD, closeNeedsAsk, moveItem, tabDropIndex } from '../lib/tabs.ts';
   import type { CloseImpact } from '../lib/tabs.ts';
   import { waitingPerWs } from '../lib/attention.ts';
@@ -91,13 +91,15 @@
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', cancel);
       window.removeEventListener('keydown', esc, true);
-      if (started) {
-        swallowClick = true; // the click that follows the drop must not switch tab
-        window.setTimeout(() => (swallowClick = false), 0);
-      }
       const d = drag;
       drag = null;
-      if (commit && d) app.moveWorkspace(d.id, d.to);
+      const from = app.workspaces.findIndex((w) => w.id === id);
+      if (started) {
+        swallowClick = true; // the click that follows the drop must not switch tab...
+        window.setTimeout(() => (swallowClick = false), 0);
+        if (commit && d && d.to === from) app.switchWorkspace(id); // ...but a drag that lands in place was a sloppy click
+      }
+      if (commit && d && d.to !== from) app.moveWorkspace(d.id, d.to);
     };
     const up = () => end(true);
     const cancel = () => end(false);
@@ -193,7 +195,7 @@
   <div class="picker-wrap">
     <button class="btn" onclick={() => (pickerOpen = !pickerOpen)} title={t('topbar.gridLayoutTitle')}>
       <Icon name="grid" />
-      {#if layoutId === 'auto'}{t('topbar.layout.button', { cols: ws.cols.length, rows: ws.rows.length })}
+      {#if layoutId === 'auto'}{t('topbar.layout.button', { shape: currentShape(ws) === '1+2' ? '1 + 2' : `${ws.cols.length} × ${ws.rows.length}` })}
       {:else if layoutId === '1+2'}1 + 2 <!-- i18n-ignore: layout symbol -->
       {:else}{ws.cols.length} × {ws.rows.length}{/if}
     </button>

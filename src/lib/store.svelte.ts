@@ -1908,7 +1908,8 @@ class AppState {
     if (ws.layout === 'auto') {
       const shape = currentShape(ws);
       fitAuto(ws, ws.panes.length + 1);
-      if (target && (currentShape(ws) !== shape || occupancy(ws).has(`${target.col},${target.row}`))) target = undefined;
+      // A full grid (past 16 panes) keeps the target: the pane dropped on is the one that goes to the background.
+      if (target && freeCell(ws) && (currentShape(ws) !== shape || occupancy(ws).has(`${target.col},${target.row}`))) target = undefined;
     }
     const displaced = placePane(ws, pane, target);
     if (displaced) this.toast(t('store.toast.movedToBackground', { title: displaced.title }));

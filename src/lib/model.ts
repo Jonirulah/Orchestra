@@ -271,6 +271,13 @@ export function reflow(ws: Workspace, cols: number, rows: number): void {
     }
   });
   if (ws.maximizedId && ws.panes.find((p) => p.id === ws.maximizedId)?.parked) ws.maximizedId = undefined;
+  keepFocusVisible(ws);
+}
+
+/** After a re-layout: the focus never stays on a pane that went to the background (no ring, arrows dead), it moves to the
+ *  first visible one. */
+export function keepFocusVisible(ws: Workspace): void {
+  if (ws.focusId && ws.panes.find((p) => p.id === ws.focusId)?.parked) ws.focusId = ws.panes.find((p) => !p.parked)?.id;
 }
 
 export function swapPanes(ws: Workspace, aId: string, bId: string): void {
@@ -351,7 +358,7 @@ const rangeGap = (a0: number, a1: number, b0: number, b1: number): number => Mat
  * Neighbor pane in a direction, by what is on screen: spans count, so in "1+2" left of either small pane is the big one, right
  * of the big one is the top small one, and below the big one is nothing. Candidates lie wholly beyond the edge in that
  * direction. One that lines up (shares a row for left/right, a column for up/down) wins over one that doesn't, then the
- * nearest, then the top / left-most. `aligned` (swapping with Ctrl+Shift+arrows) only takes one that lines up; moving the focus
+ * nearest, then the top / left-most. `aligned` (swapping with Alt+Shift+arrows) only takes one that lines up; moving the focus
  * (Alt+arrows) may fall back to a diagonal one.
  */
 export function neighbor(ws: Workspace, fromId: string, dir: Dir, opts: { aligned?: boolean } = {}): string | null {

@@ -2,7 +2,7 @@
 // and 4×4; it grows instead of sending a pane to the background) and "1+2" (one big pane on the left, two stacked on the
 // right). Also the layout a new tab starts with, and where the splitters are drawn when a pane spans tracks.
 // Pure module (no Svelte or Tauri): tested with node --test.
-import { GRID_MODES, ONE_TWO_SLOTS, PRESETS, equalTracks, freeCell, isOneTwo, reflow } from './model.ts';
+import { GRID_MODES, ONE_TWO_SLOTS, PRESETS, equalTracks, freeCell, isOneTwo, keepFocusVisible, reflow } from './model.ts';
 import type { GridMode, Pane, Slot, Workspace } from './model.ts';
 
 /** Every layout a tab can be given from the picker, the background menu or the "new tab" setting. */
@@ -74,6 +74,7 @@ export function arrange(ws: Workspace, shape: Shape): void {
     else Object.assign(p, { col: -1, row: -1, colSpan: 1, rowSpan: 1, parked: true });
   });
   if (ws.maximizedId && ws.panes.find((p) => p.id === ws.maximizedId)?.parked) ws.maximizedId = undefined;
+  keepFocusVisible(ws);
 }
 
 /**
@@ -165,7 +166,7 @@ export function layoutIdOf(ws: Workspace): LayoutId {
 }
 
 /** One piece of a splitter: between track `i` and `i + 1`, drawn from `start` to `end` (fractions of the other axis). */
-export interface SplitSeg { i: number; at: number; start: number; end: number }
+export interface SplitSeg { i: number; at: number; start: number; end: number; /** First track of the run (a stable key). */ k: number }
 
 /**
  * Splitters to draw. A splitter is cut where a block (pane or empty slot) spans across it, so in "1+2" the horizontal one only
@@ -181,7 +182,7 @@ export function splitSegments(cols: readonly number[], rows: readonly number[], 
         const cut = k === across.length || blocks.some((b) => crosses(b, i, k));
         if (!cut && runStart < 0) runStart = k;
         if (cut && runStart >= 0) {
-          out.push({ i, at: cum(along, i + 1), start: cum(across, runStart), end: cum(across, k) });
+          out.push({ i, at: cum(along, i + 1), start: cum(across, runStart), end: cum(across, k), k: runStart });
           runStart = -1;
         }
       }
