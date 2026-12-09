@@ -126,40 +126,63 @@ pub fn prompt_matches(prompt: &str, key: &str) -> bool {
     if key.ends_with(":password") {
         p.is_empty() || p.contains("password")
     } else if key.ends_with(":passphrase") {
-        p.is_empty() || p.contains("passphrase")
+        // A keyboard-interactive prompt (`(user@host) …`, OpenSSH 8.5+) is the SERVER's text: a server that imitates ssh's
+        // "Enter passphrase for key" must not receive the key's passphrase.
+        !is_server_prompt(prompt) && (p.is_empty() || p.contains("passphrase"))
     } else {
         false
     }
 }
 
-/// Is this an ssh invocation using our exe as SSH_ASKPASS?
+/// `(user@host) …`: how OpenSSH 8.5+ marks a keyboard-interactive prompt, whose text comes from the server.
+pub fn is_server_prompt(prompt: &str) -> bool {
+    prompt.starts_with('(') && prompt.find(") ").is_some_and(|i| prompt[1..i].contains('@') && !prompt[1..i].contains(' '))
+}
+
+/// Is this an ssh invocation using our exe as SSH_ASKPASS? With the marker variable set, ANY argument list is one: a prompt
+/// the spawn layer split in two (server text with quotes) must never fall through and start the app.
 pub fn is_askpass_invocation(args: &[String]) -> bool {
-    args.get(1).map(String::as_str) == Some("--askpass")
-        || (args.len() == 2 && std::env::var_os(ENV_MODE).is_some_and(|v| v == "1"))
+    is_askpass_args(args, std::env::var_os(ENV_MODE).is_some_and(|v| v == "1"))
+}
+
+/// `is_askpass_invocation` with the marker variable given (testable without touching the process environment).
+pub fn is_askpass_args(args: &[String], marker: bool) -> bool {
+    args.get(1).map(String::as_str) == Some("--askpass") || (args.len() >= 2 && marker)
 }
 
 /// Askpass body: prints the secret on stdout and returns the exit code.
 /// No window, no logging. Code 1 if there's no key, no secret, or the prompt doesn't match.
 pub fn run_askpass(args: &[String]) -> i32 {
+    let from = if args.get(1).map(String::as_str) == Some("--askpass") { 2 } else { 1 };
+    let prompt = args.get(from..).map(|a| a.join(" ")).unwrap_or_default();
+    let prompt = prompt.as_str();
+    // A user-started background call (sshprompt.rs): the broker decides, over this call's own loopback channel.
+    let channel = std::env::var(crate::sshprompt::ENV_CHANNEL).ok().zip(std::env::var(crate::sshprompt::ENV_TICKET).ok());
+    if let Some((ch, t)) = &channel {
+        let mode = std::env::var("SSH_ASKPASS_PROMPT").unwrap_or_default();
+        match crate::sshprompt::ask_broker(ch, t, prompt, &mode) {
+            crate::sshprompt::HelperReply::Vault => {} // below, exactly as without a channel
+            crate::sshprompt::HelperReply::Text(v) => return print_answer(&v),
+            // The broker already stopped this ssh: nothing reaches the server.
+            crate::sshprompt::HelperReply::No => return 1,
+            // No decision (Orchestra gone, channel full, garbled reply): exiting now would make ssh send an EMPTY password.
+            crate::sshprompt::HelperReply::Lost => return crate::sshprompt::stall(),
+        }
+    }
+    let answer = std::env::var(ENV_KEY).ok().filter(|k| prompt_matches(prompt, k)).and_then(|k| get(&k));
+    match answer {
+        Some(secret) => print_answer(&zeroize::Zeroizing::new(secret)),
+        // With a channel, the broker said the vault has it: a credential deleted in between must not become an empty password.
+        None if channel.is_some() => crate::sshprompt::stall(),
+        None => 1,
+    }
+}
+
+/// Prints an answer for ssh (one line) and returns the exit code.
+fn print_answer(v: &str) -> i32 {
     use std::io::Write;
-    let prompt = if args.get(1).map(String::as_str) == Some("--askpass") {
-        args.get(2)
-    } else {
-        args.get(1)
-    }
-    .map(String::as_str)
-    .unwrap_or("");
-    let Ok(key) = std::env::var(ENV_KEY) else {
-        return 1;
-    };
-    if !prompt_matches(prompt, &key) {
-        return 1;
-    }
-    let Some(secret) = get(&key) else {
-        return 1;
-    };
     let mut out = std::io::stdout().lock();
-    if out.write_all(secret.as_bytes()).and_then(|_| out.write_all(b"\n")).and_then(|_| out.flush()).is_err() {
+    if out.write_all(v.as_bytes()).and_then(|_| out.write_all(b"\n")).and_then(|_| out.flush()).is_err() {
         return 1;
     }
     0

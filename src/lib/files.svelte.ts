@@ -38,10 +38,17 @@ class Files {
   host(id: string): Host | undefined { return app.hostById(id); }
 
   /** Opens the drawer with the host's browser. Goes through the fingerprint first, as when opening a pane. */
+  /** A fresh user action on this host: a recent Cancel of its login no longer refuses the prompts (sshprompt.rs). Not called
+   *  by the queue itself, so transfers that were already queued behind a Cancel do not each ask again. */
+  private gesture(h: Host | undefined): void {
+    if (h) void be.sshLoginRetry(sftpDest(h)).catch(() => {});
+  }
+
   async open(hostId: string, paneId?: string): Promise<void> {
     this.wire();
     const h = this.host(hostId);
     if (!h) return;
+    this.gesture(h);
     if (!(await app.ensureHostKey(h))) return;
     const cwd = paneId ? app.live[paneId]?.cwd : undefined;
     const start = cwd && (cwd.startsWith('/') || cwd.startsWith('~')) ? cwd : undefined;
@@ -52,6 +59,7 @@ class Files {
 
   upload(h: Host, local: string, dir: string, name: string, overwrite: boolean): void {
     this.wire();
+    this.gesture(h);
     this.q.add({ id: newId(), dir: 'up', hostId: h.id, hostName: h.name, name, local, remoteDir: dir, overwrite });
     this.pump();
   }
@@ -64,6 +72,7 @@ class Files {
       if (!p[0]) return;
       dir = p[0];
     }
+    this.gesture(h);
     this.q.add({ id: newId(), dir: 'down', hostId: h.id, hostName: h.name, name, remote, local: dir });
     this.pump();
   }
@@ -75,6 +84,8 @@ class Files {
   }
 
   retry(id: string): void {
+    const x = this.q.get(id);
+    if (x) this.gesture(this.host(x.hostId));
     this.q.retry(id);
     this.pump();
   }

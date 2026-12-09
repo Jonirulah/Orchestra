@@ -1,0 +1,28 @@
+export default {
+  // In-app login dialog for background ssh calls the user started: Files drawer, transfers, editor, drops, pasted images
+  // (SshPrompt.svelte, sshprompt.rs).
+  'ssh.prompt.title.password': 'Log in to {host}',
+  'ssh.prompt.title.passphrase': 'Unlock the key for {host}',
+  'ssh.prompt.title.code': 'Verification code for {host}',
+  'ssh.prompt.intro.ssh': 'ssh asks for this to reach {target}:',
+  'ssh.prompt.intro.key': 'ssh needs the passphrase of a key on this computer to reach {target}:',
+  'ssh.prompt.intro.server': 'The server {target} asks (its own words, shown as plain text):',
+  'ssh.prompt.answerLabel': 'Answer',
+  'ssh.prompt.show': 'Show',
+  'ssh.prompt.hide': 'Hide',
+  'ssh.prompt.retry': 'That was not accepted. Try again.',
+  'ssh.prompt.vaultRejected': 'The password saved for this host was rejected. Type the current one (change the saved one in the host settings).',
+  'ssh.prompt.vaultRejectedKey': 'The passphrase saved for this key was rejected. Type the current one (change the saved one in the host settings).',
+  'ssh.prompt.save': 'Save password in the vault (Windows Credential Manager), once the login works',
+  'ssh.prompt.note': 'The answer goes only to this connection, once. It is not stored unless you tick the box above; codes never are.',
+  'ssh.prompt.noteNoSave': 'The answer goes only to this connection, once, and is not stored.',
+  'ssh.prompt.expires': 'Closes in {secs} s if not answered.',
+  'ssh.prompt.queue': '{n} more waiting',
+  'ssh.prompt.cancel': 'Cancel',
+  'ssh.prompt.submit': 'Log in',
+  'ssh.prompt.err.oneLine': 'The answer must be a single line.',
+  'ssh.prompt.err.tooLong': 'The answer is too long (1000 characters at most).',
+  'ssh.prompt.err.send': 'Could not send the answer: {error}',
+  'ssh.prompt.err.save': 'Logged in, but the password could not be saved: {error}',
+  'ssh.prompt.saved': 'Password saved for {name}.',
+};

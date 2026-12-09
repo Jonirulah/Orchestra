@@ -20,7 +20,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::mcp_exec::run_process_input;
-use crate::remote_metrics::{base_args, build_env, classify, Dest, Kind};
+use crate::remote_metrics::{build_env, classify, Dest, Kind};
 
 /// Largest settings.json Orchestra will read or write.
 pub const MAX_SETTINGS: usize = 256 * 1024;
@@ -38,27 +38,45 @@ elif [ -e "$f" ]; then echo 'orchestra:other'
 else echo 'orchestra:none'; fi
 "#;
 
-fn ssh_command(dest: &Dest) -> Command {
-    let mut a = base_args(dest);
+fn ssh_command(dest: &Dest, ticket: Option<&crate::sshprompt::Ticket>) -> Command {
+    let mut a = crate::remote_metrics::base_args_with(dest, ticket.is_some());
     a.push("sh".into());
     a.push("-s".into());
     let mut c = Command::new("ssh");
     c.args(a);
-    for (k, v) in build_env(dest) {
+    let env = match ticket {
+        Some(t) => t.env(),
+        None => build_env(dest),
+    };
+    for (k, v) in env {
         c.env(k, v);
     }
     c
 }
 
-/// Runs `script` on the host. `Err` carries a short reason: `hostkey`, `auth`, `network: …`, `timeout`, `ssh: …`.
-fn run(dest: &Dest, script: &str, cap: usize) -> Result<(Vec<u8>, bool), String> {
+/// Runs `script` on the host. `Err` carries a short reason: `hostkey`, `auth`, `network: …`, `timeout`, `cancelled`,
+/// `ssh: …`. `login` = the user started it (the settings read/write): a password or 2FA prompt is answered in the app
+/// (sshprompt.rs). The agent card refreshes on its own and never asks.
+fn run(dest: &Dest, script: &str, cap: usize, login: bool) -> Result<(Vec<u8>, bool), String> {
     dest.validate()?;
-    let out = run_process_input(ssh_command(dest), script.as_bytes().to_vec(), TIMEOUT, cap);
+    let ticket = if login { crate::sshprompt::ticket_for(dest) } else { None };
+    let out = match &ticket {
+        Some(t) => crate::mcp_exec::run_process_login(ssh_command(dest, Some(t)), std::process::Stdio::piped(), Some(script.as_bytes().to_vec()), TIMEOUT, cap, t),
+        None => run_process_input(ssh_command(dest, None), script.as_bytes().to_vec(), TIMEOUT, cap),
+    };
     if let Some(e) = out.spawn_error {
         return Err(e);
     }
+    match ticket.as_ref().and_then(|t| t.stop_reason()) {
+        Some("refused") => return Err("auth".into()),
+        Some("closed") | None => {}
+        Some(_) => return Err("cancelled".into()),
+    }
     if out.timed_out {
         return Err("timeout".into());
+    }
+    if let (Some(t), Some(0)) = (&ticket, out.exit_code) {
+        t.succeeded();
     }
     if out.exit_code == Some(255) || out.exit_code.is_none() {
         let (kind, msg) = classify(&String::from_utf8_lossy(&out.stderr), out.exit_code, false);
@@ -161,7 +179,7 @@ pub fn parse_write(out: &[u8]) -> Result<String, String> {
 /// Reads the host's `~/.claude/settings.json` (nothing is created).
 #[tauri::command(async)]
 pub fn remote_claude_settings_read(dest: Dest) -> Result<SettingsFile, String> {
-    let (out, truncated) = run(&dest, READ_SCRIPT, MAX_SETTINGS + 4096)?;
+    let (out, truncated) = run(&dest, READ_SCRIPT, MAX_SETTINGS + 4096, true)?;
     parse_read(&out, truncated)
 }
 
@@ -170,7 +188,7 @@ pub fn remote_claude_settings_read(dest: Dest) -> Result<SettingsFile, String> {
 #[tauri::command(async)]
 pub fn remote_claude_settings_write(dest: Dest, expected: Option<String>, next: String) -> Result<String, String> {
     let script = write_script(expected.as_deref(), &next)?;
-    let (out, _) = run(&dest, &script, 4096)?;
+    let (out, _) = run(&dest, &script, 4096, true)?;
     parse_write(&out)
 }
 
@@ -228,7 +246,7 @@ pub fn card_from_tail(out: &[u8]) -> RemoteCard {
 pub fn remote_agent_card(dest: Dest, session_id: String) -> Result<Option<RemoteCard>, String> {
     let script = tail_script(&session_id).ok_or("invalid session id")?;
     dest.validate()?;
-    let out = run_process_input(ssh_command(&dest), script.into_bytes(), TIMEOUT, MAX_TAIL_OUT);
+    let out = run_process_input(ssh_command(&dest, None), script.into_bytes(), TIMEOUT, MAX_TAIL_OUT);
     if let Some(e) = out.spawn_error {
         return Err(e);
     }

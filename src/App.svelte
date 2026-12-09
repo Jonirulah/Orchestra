@@ -15,6 +15,7 @@
   import SettingsDialog from './components/SettingsDialog.svelte';
   import ConfirmHostKey from './components/ConfirmHostKey.svelte';
   import McpApproval from './components/McpApproval.svelte';
+  import SshPrompt from './components/SshPrompt.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
   import McpView from './components/McpView.svelte';
   import SubagentDrawer from './components/SubagentDrawer.svelte';
@@ -99,6 +100,7 @@
   {#if app.paletteOpen}<Palette />{/if}
   {#if app.hostKeyPrompt}<ConfirmHostKey />{/if}
   {#if app.mcpApprovals.length}<McpApproval />{/if}
+  {#if app.sshPrompts.length}<SshPrompt />{/if}
   <ContextMenu />
   <SubagentDrawer />
   <ConsultDrawer />

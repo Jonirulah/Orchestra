@@ -33,6 +33,7 @@ import settingsMcpServers from './settingsMcpServers.ts';
 import settingsMcpEdit from './settingsMcpEdit.ts';
 import mcpView from './mcpView.ts';
 import mcpApproval from './mcpApproval.ts';
+import sshPrompt from './sshPrompt.ts';
 import settingsUsage from './settingsUsage.ts';
 import providers from './providers.ts';
 import ctx from './ctx.ts';
@@ -85,6 +86,7 @@ export const es: Record<Key, string> = {
   ...settingsMcpEdit,
   ...mcpView,
   ...mcpApproval,
+  ...sshPrompt,
   ...settingsUsage,
   ...providers,
   ...ctx,

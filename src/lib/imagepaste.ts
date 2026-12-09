@@ -9,7 +9,7 @@
 // Files dropped on a pane: local panes get the quoted local paths; an SSH pane of a stored host (saved or an unsaved quick
 // connection) uploads any file into a private folder per drop and gets the remote paths (dropupload.ts, sftp_drop.rs).
 // With text in the clipboard everything stays the same (xterm pastes it, with bracketed paste).
-import { activeSecretKey, providerOf } from './model.ts';
+import { activeSecretKey, providerOf, identitiesOnly, loginHostId } from './model.ts';
 import { kindOf } from './agentkinds.ts';
 import type { Account, Host, Pane } from './model.ts';
 
@@ -160,18 +160,22 @@ export function pasteTarget(p: Pick<Pane, 'kind' | 'ref' | 'spec'>, accounts: re
 /** Target `ssh_upload_image` expects (same Rust `Dest` as the server metrics): only the secret's NAME. */
 export interface UploadDest {
   user?: string; host: string; port: number; identity?: string; identitiesOnly: boolean; jump?: string; secretKey?: string;
+  /** Only to label an in-app login dialog and offer to save the password there (never part of the target). */
+  hostId?: string;
 }
 
 export function uploadDest(h: Host): UploadDest {
   const jump = h.proxyJump?.trim();
   const sk = activeSecretKey(h);
+  const hid = loginHostId(h);
   return {
     host: h.host, port: h.port ?? 22,
     ...(h.user ? { user: h.user } : {}),
     ...(h.identityFile ? { identity: h.identityFile } : {}),
-    identitiesOnly: h.authMethod === 'key' && !!h.identityFile,
+    identitiesOnly: identitiesOnly(h),
     ...(jump ? { jump } : {}),
     ...(sk ? { secretKey: sk } : {}),
+    ...(hid ? { hostId: hid } : {}),
   };
 }
 

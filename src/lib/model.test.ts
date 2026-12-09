@@ -4,8 +4,11 @@ import {
   newWorkspace, placePane, reflow, emptyCells, swapPanes, movePaneToCell, removePane,
   resizeTracks, neighbor, sshArgs, emptyHost, parseQuickConnect, equalTracks,
   normalizeHost, sshSpec, sshInstallKeySpec, activeSecretKey, hostSecretKey, exportHosts,
-  effectiveHostKeyPolicy, hostKeyAction, hostKeyViaJump, HOSTKEY_JUMP_MSG, slug, accountDir,
+  effectiveHostKeyPolicy, hostKeyAction, hostKeyViaJump, HOSTKEY_JUMP_MSG, slug, accountDir, identitiesOnly,
 } from './model.ts';
+import { sftpDest } from './sftp.ts';
+import { rmReq } from './remotemetrics.ts';
+import { mcpHost } from './mcpsync.ts';
 import type { Pane, Workspace } from './model.ts';
 
 const mk = (id: string): Pane => ({
@@ -118,6 +121,25 @@ test('sshArgs: key with a file adds -i and IdentitiesOnly', () => {
   assert.deepEqual(a.slice(a.indexOf('IdentitiesOnly=yes') - 1, a.indexOf('IdentitiesOnly=yes') + 1), ['-o', 'IdentitiesOnly=yes']);
   // Without a file there is no IdentitiesOnly.
   assert.ok(!sshArgs({ ...base, authMethod: 'key' }).includes('IdentitiesOnly=yes'));
+});
+
+test('a .pub key file means IdentitiesOnly for any method (1Password / agent keys), and every background call agrees', () => {
+  const agentPub = { ...base, identityFile: 'C:/Users/me/.ssh/op_key.pub' };
+  assert.ok(identitiesOnly(agentPub));
+  assert.ok(identitiesOnly({ ...agentPub, identityFile: ' C:/k/ID.PUB ' }), 'case and spaces');
+  const a = sshArgs(agentPub);
+  assert.equal(a[a.indexOf('-i') + 1], 'C:/Users/me/.ssh/op_key.pub');
+  assert.ok(a.includes('IdentitiesOnly=yes'));
+  // The background calls send the same decision to Rust.
+  assert.equal(sftpDest(agentPub).identitiesOnly, true);
+  assert.equal(rmReq({ ...agentPub, remoteMetrics: true }, 3)?.identitiesOnly, true);
+  assert.equal(mcpHost({ ...agentPub, agentAccess: 'full' }).identitiesOnly, true);
+  // A private key file with the "agent" method stays as before: ssh may still try the agent's other keys.
+  assert.ok(!identitiesOnly({ ...base, identityFile: 'C:/k/id_ed25519' }));
+  assert.ok(!identitiesOnly({ ...base, identityFile: 'C:/k/id.pub.bak' }));
+  assert.equal(sftpDest({ ...base, identityFile: 'C:/k/id_ed25519' }).identitiesOnly, false);
+  assert.ok(!identitiesOnly({ ...base, identityFile: '  ' }));
+  assert.ok(identitiesOnly({ ...base, authMethod: 'key', identityFile: 'C:/k/id_ed25519' }));
 });
 
 test('saved password: env carries only the key NAME and ssh a single attempt', () => {

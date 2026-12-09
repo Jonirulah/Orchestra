@@ -44,6 +44,9 @@ const nameKey = (s: string): string => cleanName(s).toLocaleLowerCase();
 /** Environment that isn't saved: the vault entry name (regenerated from the host) and any secret-looking key. */
 const SECRETISH = /pass(word|phrase)?|secret|token|credential|api_?key|auth/i;
 const ASKPASS_ENV = 'ORCHESTRA_ASKPASS_KEY';
+/** The askpass variables Orchestra sets itself (the entry name, and the in-app login channel of background calls, which a
+ *  pane never has): never saved, never taken from a file. */
+const isAskpassEnv = (k: string): boolean => k === ASKPASS_ENV || k.startsWith('ORCHESTRA_ASKPASS_');
 
 /** An agent's command without resuming anything: `--resume <id>` and `--continue` removed. */
 export function freshAgentSpec(spec: PaneSpec): PaneSpec {
@@ -61,7 +64,7 @@ function savedSpec(kind: PaneKind, spec: PaneSpec, cwd: string | undefined): Pan
   const dir = cwd || s.cwd;
   if (dir) out.cwd = dir;
   if (s.env && kind !== 'ssh') { // SSH: the environment is only the vault one, rebuilt from the host on open
-    const env = Object.fromEntries(Object.entries(s.env).filter(([k]) => k !== ASKPASS_ENV && !SECRETISH.test(k)));
+    const env = Object.fromEntries(Object.entries(s.env).filter(([k]) => !isAskpassEnv(k) && !SECRETISH.test(k)));
     if (Object.keys(env).length) out.env = env;
   }
   return out;
@@ -195,7 +198,7 @@ function specOf(raw: unknown): PaneSpec | null {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(raw.env).slice(0, 64)) {
       if (typeof v !== 'string' || v.length > 4000 || v.includes('\u0000') || !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(k)) continue;
-      if (k === ASKPASS_ENV || SECRETISH.test(k)) continue;
+      if (isAskpassEnv(k) || SECRETISH.test(k)) continue;
       env[k] = v;
     }
     if (Object.keys(env).length) spec.env = env;

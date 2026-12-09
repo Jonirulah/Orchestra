@@ -49,6 +49,9 @@ pub struct Dest {
     pub jump: Option<String>,
     /// NAME of the vault entry (never the secret).
     pub secret_key: Option<String>,
+    /// Orchestra's id of the saved host, only to label a login dialog and let the UI offer to save the password there
+    /// (sshprompt.rs). Not part of the target: `key()` ignores it.
+    pub host_id: Option<String>,
 }
 
 fn word_ok(s: &str, max: usize, extra: &[char]) -> bool {
@@ -79,6 +82,11 @@ impl Dest {
                 return Err("invalid jump host".into());
             }
         }
+        if let Some(h) = &self.host_id {
+            if h.is_empty() || h.len() > 64 || !h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')) {
+                return Err("invalid host id".into());
+            }
+        }
         if let Some(k) = &self.secret_key {
             if k.len() > 200 || !k.starts_with("host:") || !k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-')) {
                 return Err("invalid credential name".into());
@@ -105,12 +113,18 @@ pub fn build_args(d: &Dest) -> Vec<String> {
 
 /// Everything from `build_args` except the remote command (the caller adds it: `sh -s` here, the agent's command in `mcp`).
 pub fn base_args(d: &Dest) -> Vec<String> {
+    base_args_with(d, false)
+}
+
+/// `login` = the call has an in-app login channel (sshprompt.rs): ssh may ask, so no BatchMode, and a typo can be retried
+/// (2 tries with a saved secret: the vault's answer, then the user's; 3 without).
+pub fn base_args_with(d: &Dest, login: bool) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let mut o = |k: &str| {
         a.push("-o".into());
         a.push(k.into());
     };
-    o(if d.secret_key.is_some() { "BatchMode=no" } else { "BatchMode=yes" });
+    o(if d.secret_key.is_some() || login { "BatchMode=no" } else { "BatchMode=yes" });
     o("ConnectTimeout=8");
     o("ServerAliveInterval=5");
     o("ServerAliveCountMax=2");
@@ -121,8 +135,11 @@ pub fn base_args(d: &Dest) -> Vec<String> {
     o("ClearAllForwardings=yes");
     o("ForwardAgent=no");
     o("ForwardX11=no");
-    if d.secret_key.is_some() {
-        o("NumberOfPasswordPrompts=1");
+    match (login, d.secret_key.is_some()) {
+        (false, true) => o("NumberOfPasswordPrompts=1"),
+        (true, true) => o("NumberOfPasswordPrompts=2"),
+        (true, false) => o("NumberOfPasswordPrompts=3"),
+        (false, false) => {}
     }
     if d.identities_only && d.identity.is_some() {
         o("IdentitiesOnly=yes");

@@ -123,9 +123,9 @@ test('pasteTarget: Claude by the pane\'s account; Codex/opencode as an agent; sh
 
 test('uploadDest: same data as the metrics; only the secret\'s name', () => {
   const h = host('h1', 'srv.example.com', { user: 'root', port: 2222, authMethod: 'password', hasPassword: true, proxyJump: ' j@b ' });
-  assert.deepEqual(uploadDest(h), { host: 'srv.example.com', port: 2222, user: 'root', identitiesOnly: false, jump: 'j@b', secretKey: 'host:h1:password' });
+  assert.deepEqual(uploadDest(h), { host: 'srv.example.com', port: 2222, user: 'root', identitiesOnly: false, jump: 'j@b', secretKey: 'host:h1:password', hostId: 'h1' });
   const k = host('h2', 'b.example.com', { authMethod: 'key', identityFile: 'C:\\k\\id_ed25519' });
-  assert.deepEqual(uploadDest(k), { host: 'b.example.com', port: 22, identity: 'C:\\k\\id_ed25519', identitiesOnly: true });
+  assert.deepEqual(uploadDest(k), { host: 'b.example.com', port: 22, identity: 'C:\\k\\id_ed25519', identitiesOnly: true, hostId: 'h2' });
 });
 
 test('tooLargeMb: translates Rust\'s size error', () => {

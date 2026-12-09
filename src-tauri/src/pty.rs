@@ -306,6 +306,10 @@ pub fn spawn_with(
     }
     // A separate instance puts its WebView2 profile there (main.rs): a WebView2 app started in a pane must not use it.
     cmd.env_remove("WEBVIEW2_USER_DATA_FOLDER");
+    // The in-app login channel (sshprompt.rs) is only for background calls the user started: a terminal's ssh asks in the
+    // terminal itself, so a pane never gets it, whatever its spec or an imported row says.
+    cmd.env_remove(crate::sshprompt::ENV_CHANNEL);
+    cmd.env_remove(crate::sshprompt::ENV_TICKET);
     // If the pane carries the NAME of a vault secret, this exe acts as SSH_ASKPASS.
     // (The UI only sends the name; the value never goes through the environment.)
     // (If the request already brings its own SSH_ASKPASS, e.g. tests, it is respected.)

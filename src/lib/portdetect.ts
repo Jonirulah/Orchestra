@@ -1,7 +1,7 @@
 // SSH port forwarding: detect in an SSH pane's output that something is listening on a remote port
 // (Vite's "Local: http://localhost:5173/", "Listening on port 4000", "Uvicorn running on http://127.0.0.1:8000"…)
 // and the state of each tunnel. PURE module (no Svelte or Tauri): tested with node --test.
-import { activeSecretKey } from './model.ts';
+import { activeSecretKey, identitiesOnly } from './model.ts';
 import type { Host } from './model.ts';
 
 // ---------- cleaning the output ----------
@@ -95,7 +95,7 @@ export function fwdDest(h: Host): FwdDest {
     host: h.host, port: h.port ?? 22,
     ...(h.user ? { user: h.user } : {}),
     ...(h.identityFile ? { identity: h.identityFile } : {}),
-    identitiesOnly: h.authMethod === 'key' && !!h.identityFile,
+    identitiesOnly: identitiesOnly(h),
     ...(jump ? { jump } : {}),
     ...(sk ? { secretKey: sk } : {}),
   };

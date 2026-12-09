@@ -6,7 +6,7 @@
   import { app } from '../lib/store.svelte.ts';
   import { files, DROP_ID } from '../lib/files.svelte.ts';
   import * as sb from '../lib/sftpbackend.ts';
-  import { inTauri } from '../lib/backend.ts';
+  import { inTauri, sshLoginRetry } from '../lib/backend.ts';
   import { t } from '../lib/i18n.ts';
   import {
     crumbs, errorKey, filterEntries, fmtDate, fmtPerm, fmtSize, joinPath, localBase, parentPath, pct, resolveClash, sftpDest, shellQuote,
@@ -56,6 +56,12 @@
   const pane = $derived(view?.paneId ? app.paneById(view.paneId) : undefined);
   const active = $derived(files.items.filter((x) => x.state === 'run' || x.state === 'queued').length);
   const finished = $derived(files.items.length - active);
+
+  /** Retry after a refused or cancelled login: a recent Cancel stops refusing this server's prompts, then the list loads. */
+  async function retryLogin(): Promise<void> {
+    if (host) await sshLoginRetry(sftpDest(host)).catch(() => {});
+    await load(pathInput || path || '');
+  }
 
   async function load(p: string, keepSel = false): Promise<void> {
     const h = host;
@@ -328,9 +334,18 @@
       {#if error}
         <div class="err">
           <b>{t(error.key, { detail: error.detail })}</b>
-          {#if error.key === 'files.err.hostkey' || error.key === 'files.err.auth'}
+          {#if error.key === 'files.err.hostkey'}
+            <!-- An unknown server key is never accepted here: the terminal asks (or Orchestra's own fingerprint check). -->
             <small>{t('files.hostkeyHint')}</small>
             <button class="btn" onclick={() => { app.open({ kind: 'host', id: host.id }); close(); }}>{t('files.openTerminal')}</button>
+          {:else if error.key === 'files.err.hostchanged'}
+            <!-- A CHANGED key: no button that leads to accepting it. -->
+          {:else if error.key === 'files.err.auth'}
+            <small>{t('files.authHint')}</small>
+            <button class="btn" onclick={() => void retryLogin()}>{t('files.retry')}</button>
+            <button class="btn" onclick={() => { app.open({ kind: 'host', id: host.id }); close(); }}>{t('files.openTerminal')}</button>
+          {:else if error.key === 'files.err.cancel'}
+            <button class="btn" onclick={() => void retryLogin()}>{t('files.retry')}</button>
           {:else}
             <button class="btn" onclick={() => void load(pathInput || path || '')}>{t('files.retry')}</button>
           {/if}
