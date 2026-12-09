@@ -89,6 +89,9 @@ fn the_vault_only_fits_the_matching_prompt() {
     assert!(!vault_fits("host:h1:passphrase", &fake_pp));
     assert!(!vault_fits("host:h1:passphrase", &pw));
     assert!(!vault_fits("claude-token:acc1", &pw), "an account token is never an ssh answer");
+    // Defense in depth: even a passphrase-kind shape that came from server text never gets the passphrase entry.
+    let forged = Shape { kind: PromptKind::Passphrase, server_text: true, who: None, text: String::new(), plain_password: false };
+    assert!(!vault_fits("host:h1:passphrase", &forged));
 }
 
 #[test]
@@ -300,6 +303,20 @@ fn a_typed_answer_reaches_only_its_helper() {
     drop(t);
     assert_eq!(r.sink.logins.lock().as_slice(), &[(login, true)]);
     assert!(r.broker.prompted(&dest().key()));
+}
+
+#[test]
+fn a_wrong_ticket_gets_nothing_while_another_is_live() {
+    let r = rig(&[], Duration::from_millis(300));
+    let (t, kills) = ticket(&r, &dest());
+    let e = envmap(&t);
+    let mut wrong = e[ENV_TICKET].clone();
+    wrong.replace_range(0..1, if wrong.starts_with('0') { "1" } else { "0" });
+    assert_eq!(ask_broker(&e[ENV_CHANNEL], &wrong, "(ana@srv) Password: ", ""), HelperReply::No);
+    assert_eq!(ask_broker(&e[ENV_CHANNEL], &"f".repeat(64), "(ana@srv) Password: ", ""), HelperReply::No);
+    assert!(r.sink.shown.lock().is_empty(), "nothing shown for a wrong ticket");
+    assert_eq!(kills.load(Ordering::SeqCst), 0, "and the real call is untouched");
+    assert!(!t.cancelled());
 }
 
 #[test]
