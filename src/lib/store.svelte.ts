@@ -44,7 +44,7 @@ import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import * as TG from './acctags.ts';
 import type { AccountTag, TagError, TagPolicy } from './acctags.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
-import { SERVER_LOGIN, cleanPaneName, cleanRemote, isServerLogin, launchableAccount, newSessionId, nextRemoteSession, remoteAccountById, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validRemoteDir, validToken } from './remotelaunch.ts';
+import { SERVER_LOGIN, cleanPaneName, cleanRemote, isRemoteSessionId, isServerLogin, launchableAccount, newSessionId, nextRemoteSession, remoteAccountById, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validRemoteDir, validToken } from './remotelaunch.ts';
 import type { RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
 import { cleanClaudeArgs } from './claudeargs.ts';
 import { asksBeforeNew, followBar } from './remotefollow.ts';
@@ -53,9 +53,11 @@ import { pruneSameAs, quotaGroup, quotaGroups, relinkWithout, sameSubscription, 
 import { barPeak, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWaitMore, keptWatchFresh, moveStep, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount, titleGlyphState } from './remoterotate.ts';
 import type { KeptWatch } from './remoterotate.ts';
 import type { RemoteAccount, SshOnlyAccount } from './sshonly.ts';
-import { liveAccountFor, newTmuxName } from './tmuxaccount.ts';
+import { isTmuxName, liveAccountFor, newTmuxName } from './tmuxaccount.ts';
 import { HIBERNATE_TICK_MS, LIVE_TRIAL_MS, canMakeLive, cleanSleep, shouldHibernate } from './lifecycle.ts';
 import type { Sleep } from './lifecycle.ts';
+import { claudeName, cleanUserName, folderName, titleToName } from './panename.ts';
+import { cleanConversations, cleanKeptSessions, keptOwnerOf } from './conversations.ts';
 import { liveKeys } from './solive.ts';
 import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, agyAccountsToAdd, checkable, shouldRefresh, toProviderEntry } from './providers.ts';
 import type { ProviderEntry } from './providers.ts';
@@ -137,7 +139,7 @@ export type OpenReq =
   | { kind: 'host'; id: string }
   | { kind: 'sshconfig'; alias: string }
   /** `tagId`: opened through that account tag (the pane remembers it for rotation). */
-  | { kind: 'claude'; accountId: string; resume?: boolean; cwd?: string; tagId?: string }
+  | { kind: 'claude'; accountId: string; resume?: boolean; cwd?: string; tagId?: string; resumeId?: string }
   | { kind: 'codex' }
   /** Codex or opencode account (or any): `login` = its sign-in instead of the agent. */
   | { kind: 'account'; accountId: string; login?: boolean; cwd?: string }
@@ -149,7 +151,7 @@ export type OpenReq =
   | { kind: 'mcplogin'; provider: Provider; accountId: string | null; name: string; cwd?: string; hint?: string };
 
 /** "Open Claude here…": this pane's folder, name and `claude` arguments (absent = the host's defaults). */
-export interface RemoteOpts { cwd?: string; name?: string; args?: string[] }
+export interface RemoteOpts { cwd?: string; name?: string; args?: string[]; sessionId?: string; tmux?: string }
 /** What a remote pane can switch to: an account holding a token, or the server's own login. */
 type SwitchTarget = { id: string; name: string };
 
@@ -336,6 +338,12 @@ class AppState {
   private scanOkAt = 0;
   /** Last output or input of each pane (ms), for the automatic hibernation (lifecycle.ts). Not reactive, in memory only. */
   private lastActivity = new Map<string, number>();
+  /** The conversation picker is open for this pane (conversations.ts, ConversationPicker.svelte). */
+  conversationPicker = $state<{ paneId: string } | null>(null);
+  /** "Kept-alive sessions…" is open for this host (KeptSessionsDialog.svelte). */
+  keptDialog = $state<{ hostId: string } | null>(null);
+  /** Panes opened from the picker: their first launch resumes the chosen conversation even with "Resume conversations" off. */
+  private forcedResume = new Set<string>();
   /** "Open Claude here…" is open for this host. */
   openClaudeDialog = $state<{ hostId: string; keepAlive: boolean; canKeep: boolean } | null>(null);
   /** A remote account switch that would cut a running turn or unsent text: the pane shows a strip that asks first. */
@@ -413,6 +421,7 @@ class AppState {
     // A sleeping pane keeps its conversation whatever "Resume conversations" says (it was put to sleep to be resumed).
     for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p, !!p.sleep);
     for (const w of this.workspaces) for (const p of w.panes) this.normalizeSleep(p);
+    for (const w of this.workspaces) for (const p of w.panes) this.normalizeNames(p);
     this.syncAccounts();
     // Remote Claude: Rust refuses it until it knows the setting (before any pane mounts), and a token flag only stays if
     // its vault entry still exists (deleted by hand in Credential Manager, or another computer's state).
@@ -460,7 +469,7 @@ class AppState {
     // Processes from a previous session no longer exist: panes are relaunched when mounted.
     T.initTerminals(
       {
-        onTitle: (id, t) => { this.setLive(id, { title: t }); this.keptTitleSeen(id, t); },
+        onTitle: (id, t) => { this.setLive(id, { title: t }); this.keptTitleSeen(id, t); this.titleSeen(id, t); },
         onState: (id, state, code) => {
           const was = this.live[id]?.state;
           if (state === 'exited') this.remote.forget(id); // no `state=clear` comes from a dropped connection
@@ -583,9 +592,10 @@ class AppState {
   /** Before the first launch of a mounted pane (see PaneView): same check as "Restart". */
   async prepareLaunch(id: string): Promise<boolean> {
     const p = this.paneById(id);
+    const forced = this.forcedResume.delete(id); // opened from the conversation picker: resume the chosen one
     if (!p || p.held) return false;
     if (this.holdIfElsewhere(p)) return false; // its conversation is open in another pane: held, not launched
-    try { await this.refreshClaudeResume(p); } catch { /* launch with whatever command it has */ }
+    try { await this.refreshClaudeResume(p, forced); } catch { /* launch with whatever command it has */ }
     return !this.paneById(id)?.held;
   }
 
@@ -2078,7 +2088,7 @@ class AppState {
   private async relaunchOn(pane: Pane, acc: Account, resumeId: string | undefined, banner?: string): Promise<void> {
     pane.spec = claudeSpec(acc, { cwd: pane.spec.cwd, resumeId, settingsPath: this.usageSettings || undefined, mcpConfig: this.mcpConfigPath });
     pane.ref = acc.id;
-    pane.title = `Claude · ${acc.name}`;
+    this.retitle(pane);
     // The resumed conversation now lives under the new account: a Restart (or reopening Orchestra) before the next scan
     // must still resume it (`resumeCandidate` compares the folder). And the old claude going away is not "the user quit".
     if (resumeId) pane.lastSession = { id: resumeId, dir: acc.dir, since: Date.now() };
@@ -2675,8 +2685,10 @@ class AppState {
         // Folder, name and `claude` arguments: what "Open Claude here…" asked for, otherwise the host's defaults.
         const o = req.opts ?? {};
         const cwd = o.cwd !== undefined && validRemoteDir(o.cwd) ? o.cwd.trim() : remoteDirOf(h);
-        const remote: RemoteClaudePane = { accountId: acc ? acc.id : SERVER_LOGIN, cwd, sessionId: newSessionId() };
-        if (req.keepAlive) remote.tmux = newTmuxName();
+        // A conversation picked in the picker, or a kept-alive session reattached from "Kept-alive sessions…" (by its name).
+        const sid = isRemoteSessionId(o.sessionId) ? o.sessionId : newSessionId();
+        const remote: RemoteClaudePane = { accountId: acc ? acc.id : SERVER_LOGIN, cwd, sessionId: sid };
+        if (req.keepAlive) remote.tmux = isTmuxName(o.tmux) ? o.tmux : newTmuxName();
         const args = o.args !== undefined ? cleanClaudeArgs(o.args) : cleanClaudeArgs(h.claudeArgs);
         if (args) remote.args = args;
         const name = cleanPaneName(o.name);
@@ -2694,6 +2706,13 @@ class AppState {
         const pane = this.basePane('agent', 'bot', `Claude · ${acc.name}`, acc.id,
           claudeSpec(acc, { cwd: req.cwd ?? (this.settings.agentCwd || this.home || undefined), resume: req.resume, settingsPath: this.usageSettings || undefined, mcpConfig: this.mcpConfigPath }));
         if (req.tagId && this.accountTags.some((x) => x.id === req.tagId)) pane.tagId = req.tagId;
+        // From the conversation picker: that conversation, resumed at the first launch whatever "Resume conversations" says.
+        if (req.resumeId && isRemoteSessionId(req.resumeId)) {
+          pane.lastSession = { id: req.resumeId, dir: acc.dir, since: Date.now() };
+          pane.spec = withResume(pane.spec, req.resumeId);
+          this.forcedResume.add(pane.id);
+        }
+        this.retitle(pane);
         return pane;
       }
       case 'codex':
@@ -3019,15 +3038,17 @@ class AppState {
   /** Title of a remote pane: the account its session really runs with when the server said so (display only). */
   private remoteTitle(p: Pane): void {
     const h = this.hosts.find((x) => x.id === p.ref);
-    const title = p.remote && h ? this.remoteTitleText(p.remote, h) : undefined;
+    const title = p.remote && h ? this.remoteTitleText(p.remote, h, p.autoName) : undefined;
     if (title) p.title = title;
   }
 
   /** "<name> @ <host>" when the pane has a name (always with its host: the name may come from the server), otherwise
    *  "Claude · <account> @ <host>" with the account its session really runs with. */
-  private remoteTitleText(r: RemoteClaudePane, h: Host): string | undefined {
+  private remoteTitleText(r: RemoteClaudePane, h: Host, auto?: string): string | undefined {
     const host = h.name || h.host;
-    if (r.name) return t('remote.session.paneTitle', { name: r.name, host });
+    // The pane's own name (dialog, double-click or `/rename`), the one Claude gave the conversation, or its folder.
+    const name = r.name || auto || folderName(r.cwd);
+    if (name) return t('remote.session.paneTitle', { name, host });
     const id = r.liveAccountId ?? r.accountId;
     if (isServerLogin(id)) return t('store.pane.remoteClaude', { name: t('remote.session.serverLogin'), host });
     const acc = this.remoteAccountById(id);
@@ -3283,6 +3304,168 @@ class AppState {
     }
   }
 
+  // ---------- pane names (panename.ts, plan F3.6) ----------
+
+  /** Saved names cleaned once at start, and every Claude pane titled by the rules below. */
+  private normalizeNames(p: Pane): void {
+    const n = cleanUserName(p.name), a = cleanUserName(p.autoName);
+    if (n) p.name = n; else delete p.name;
+    if (a && this.isClaudePane(p)) p.autoName = a; else delete p.autoName;
+    if (typeof p.baseTitle === 'string' && p.name) p.baseTitle = p.baseTitle.slice(0, 200); else delete p.baseTitle;
+    this.retitle(p);
+  }
+
+  /** The one place a pane's title is computed. Claude panes: the user's name, Claude's name for the conversation, the folder,
+   *  then the old default ("Claude · <account>", with "@ <host>" on a server). Other panes: the user's name or their own title. */
+  retitle(p: Pane): void {
+    if (p.remote) { this.remoteTitle(p); return; }
+    const acc = p.kind === 'agent' ? this.accountById(p.ref) : undefined;
+    if (acc && isClaudeLaunch(p)) {
+      p.title = claudeName({ user: p.name, auto: p.autoName, folder: folderName(p.spec.cwd, this.home || undefined), fallback: `Claude · ${acc.name}` });
+      return;
+    }
+    if (p.name) p.title = p.name;
+  }
+
+  /** A terminal title: in a Claude pane, a title that names the conversation names the pane (unless the user named it). */
+  private titleSeen(id: string, title: string): void {
+    const p = this.paneById(id);
+    if (!p || !this.isClaudePane(p)) return;
+    const name = titleToName(title);
+    if (!name || name === p.autoName) return;
+    p.autoName = name;
+    this.retitle(p);
+    this.persist();
+  }
+
+  /** Double-click on a pane's title: its own name (empty = back to the automatic one). */
+  renamePane(id: string, raw: string): void {
+    const p = this.paneById(id);
+    if (!p) return;
+    const v = cleanUserName(raw);
+    if (p.remote) {
+      if (v) p.remote.name = v; else delete p.remote.name;
+      this.barNames.delete(id); // a later `/rename` still renames it
+    } else if (this.isClaudePane(p)) {
+      if (v) p.name = v; else delete p.name;
+    } else if (v) {
+      if (p.baseTitle === undefined) p.baseTitle = p.title;
+      p.name = v;
+    } else {
+      if (p.baseTitle !== undefined) p.title = p.baseTitle;
+      delete p.name; delete p.baseTitle;
+    }
+    this.retitle(p);
+    this.persist();
+  }
+
+  // ---------- conversation picker (conversations.ts, plan F3.5) ----------
+
+  /** A Claude pane whose folder's conversations can be listed: local Claude (its account folder), or Claude on a host. */
+  canPickConversation(p: Pane): boolean {
+    if (p.remote) return this.settings.remoteClaude && !!this.hosts.find((x) => x.id === p.ref);
+    const acc = p.kind === 'agent' ? this.accountById(p.ref) : undefined;
+    return !!acc && isClaudeLaunch(p) && !!p.spec.cwd;
+  }
+
+  /** The folder the picker lists for this pane. */
+  pickerFolder(p: Pane): string {
+    return p.remote ? p.remote.cwd : p.spec.cwd ?? '';
+  }
+
+  /** Conversations other panes have open: on the same host (remote), or in the same account folder (local). */
+  conversationsOpenElsewhere(p: Pane): Set<string> {
+    const out = new Set<string>();
+    for (const o of this.allPanes) {
+      if (o.id === p.id) continue;
+      if (p.remote) { if (o.remote && o.ref === p.ref) out.add(o.remote.sessionId); continue; }
+      if (!o.remote && o.ref === p.ref && o.lastSession && !o.lastSession.ended) out.add(o.lastSession.id);
+    }
+    return out;
+  }
+
+  /** The pane's own conversation now. */
+  conversationOf(p: Pane): string | undefined {
+    return p.remote ? p.remote.sessionId : p.lastSession && !p.lastSession.ended ? p.lastSession.id : undefined;
+  }
+
+  /** The saved conversations of the pane's folder (here, or on its host over one `ssh` with no terminal). */
+  async listConversations(paneId: string): Promise<be.ConversationListing> {
+    const p = this.paneById(paneId);
+    if (!p || !this.canPickConversation(p)) return { conversations: [], missingFolder: false };
+    let raw: be.ConversationListing;
+    if (p.remote) {
+      const h = this.hosts.find((x) => x.id === p.ref);
+      if (!h) return { conversations: [], missingFolder: false };
+      if (hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn' && !(await this.hostKeyGate(h))) throw new Error('hostkey');
+      raw = await be.remoteConversations(uploadDest(h), p.remote.cwd);
+    } else {
+      const acc = this.accountById(p.ref);
+      if (!acc) return { conversations: [], missingFolder: false };
+      raw = await be.claudeConversations(acc.dir, this.pickerFolder(p));
+    }
+    return { conversations: cleanConversations(raw?.conversations), missingFolder: raw?.missingFolder === true };
+  }
+
+  /** Open conversation `convId` of the pane's folder: `here` (this pane continues it; asks first when Claude is working, like
+   *  a new conversation) or in a new pane next to it (same account, folder and arguments). Never one another pane has open. */
+  async openConversation(paneId: string, convId: string, where: 'here' | 'new', force = false): Promise<'busy' | 'open' | void> {
+    const p = this.paneById(paneId);
+    if (!p || !isRemoteSessionId(convId) || !this.canPickConversation(p)) return;
+    if (this.conversationsOpenElsewhere(p).has(convId)) return 'open';
+    if (where === 'here') {
+      if (convId === this.conversationOf(p)) return;
+      return this.newConversation(paneId, force, convId);
+    }
+    const cell = { col: p.col, row: p.row };
+    if (p.remote) {
+      const target: ClaudeTarget = isServerLogin(p.remote.accountId) ? { kind: 'server' } : { kind: 'account', id: p.remote.accountId };
+      this.openRemoteClaude(p.ref!, target, !!p.remote.tmux, cell, { cwd: p.remote.cwd, sessionId: convId, ...(p.remote.args ? { args: [...p.remote.args] } : {}) });
+      return;
+    }
+    this.open({ kind: 'claude', accountId: p.ref!, cwd: p.spec.cwd, resumeId: convId, ...(p.tagId ? { tagId: p.tagId } : {}) }, cell);
+  }
+
+  // ---------- kept-alive sessions of a host (conversations.ts, plan F3.4) ----------
+
+  /** Orchestra's kept-alive sessions on the host (one `ssh` with no terminal). */
+  async listKept(hostId: string): Promise<be.TmuxListing> {
+    const h = this.hosts.find((x) => x.id === hostId);
+    if (!h) return { tmux: false, versionOk: false, sessions: [] };
+    if (hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn' && !(await this.hostKeyGate(h))) throw new Error('hostkey');
+    const raw = await be.remoteTmuxSessions(uploadDest(h));
+    return { tmux: raw.tmux === true, versionOk: raw.versionOk !== false, sessions: cleanKeptSessions(raw.sessions) };
+  }
+
+  /** The pane that owns a kept-alive session of this host, if one is open. */
+  keptOwner(hostId: string, name: string): Pane | undefined {
+    return keptOwnerOf(name, this.allPanes, hostId);
+  }
+
+  /** Reattach a session no pane owns: a new kept-alive pane with that session's name, folder and conversation. The account
+   *  is the host's default as for any new pane (the server's report is display only); a ready session is reattached without
+   *  sending anything, and only a session that ended meanwhile gets a new one with that account. */
+  reattachKept(hostId: string, s: be.KeptSession): 'manual' | void {
+    if (this.keptOwner(hostId, s.name)) return;
+    const cwd = s.cwd && validRemoteDir(s.cwd) ? s.cwd : undefined;
+    return this.openRemoteClaude(hostId, null, true, undefined, { ...(cwd ? { cwd } : {}), ...(s.sessionId ? { sessionId: s.sessionId } : {}), tmux: s.name });
+  }
+
+  /** End a session no pane owns (`tmux kill-session` over one `ssh`, no token read). */
+  async endKept(hostId: string, name: string): Promise<boolean> {
+    const h = this.hosts.find((x) => x.id === hostId);
+    if (!h || !isTmuxName(name) || this.keptOwner(hostId, name)) return false;
+    const r: RemoteClaudePane = { accountId: SERVER_LOGIN, cwd: '~', sessionId: newSessionId(), tmux: name };
+    const s = remoteClaudeSpec(h, r, this.settings.sshHostKeyPolicy);
+    if (!s.remoteClaude) return false;
+    try {
+      return await be.remoteClaudeEnd({ id: `kept-${name}`, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude });
+    } catch (e) {
+      this.toast(t('store.toast.keptAliveEndFailed', { name, error: String(e) }));
+      return false;
+    }
+  }
+
   /** Is a Claude pane we could start over (local Claude kinds that resume, or Claude on a host)? */
   canNewConversation(p: Pane): boolean {
     if (p.remote) return this.settings.remoteClaude;
@@ -3295,11 +3478,14 @@ class AppState {
    * conversation starts in the same place, with the same account, folder and arguments. Returns 'busy' without `force` when
    * Claude is working, or when it can't tell (a remote pane without Claude status): the button then asks for a second click.
    */
-  async newConversation(id: string, force = false): Promise<'busy' | void> {
+  async newConversation(id: string, force = false, chosen?: string): Promise<'busy' | void> {
     const p = this.paneById(id);
     if (!p || !this.canNewConversation(p)) return;
     // Just put to sleep: only once its killed process is gone (that exit, after `sleep` is cleared, would look like a drop).
     if (p.sleep && this.live[id] && this.live[id].state !== 'exited') return;
+    // The conversation picker (F3.5): continue `chosen` instead of a new one. Never one another pane has open.
+    if (chosen !== undefined && (!isRemoteSessionId(chosen) || this.conversationsOpenElsewhere(p).has(chosen))) return;
+    const banner = chosen ? t('lifecycle.picker.banner') : t('remote.session.newBanner');
     // A detached pane's Claude keeps running unseen (maybe mid-turn) and a new conversation ends its session: it asks too.
     const running = (!!this.live[id] && this.live[id].state !== 'exited') || p.sleep === 'detached';
     const status = p.sleep ? undefined : p.remote ? this.remote.program(id)?.status : this.agents.find((a) => a.paneId === id)?.status;
@@ -3307,12 +3493,16 @@ class AppState {
     if (!p.remote) {
       delete p.sleep; // a new conversation wakes a hibernated pane
       // Local: forget the conversation; the dying process's last scan can't hand it back (`retiredLocal`).
-      if (p.lastSession) this.retiredLocal.set(id, p.lastSession.id);
-      delete p.lastSession;
+      if (p.lastSession && p.lastSession.id !== chosen) this.retiredLocal.set(id, p.lastSession.id);
+      const acc = this.accountById(p.ref);
+      if (chosen && acc) p.lastSession = { id: chosen, dir: acc.dir, since: Date.now() }; else delete p.lastSession;
+      delete p.autoName; // Claude's name was the old conversation's
       this.claudeSeen.delete(id);
+      this.retitle(p);
       this.persist();
       this.conn.userRestarted(id);
-      this.restartNow(id, t('remote.session.newBanner'));
+      // A chosen conversation is resumed even with "Resume conversations" off.
+      this.restartNow(id, banner, false, !!chosen);
       return;
     }
     if (!this.lockAll([p])) return;
@@ -3328,7 +3518,9 @@ class AppState {
       const retired = this.retiredIds.get(id) ?? new Set<string>();
       retired.add(old.sessionId);
       this.retiredIds.set(id, retired);
-      p.remote.sessionId = newSessionId();
+      p.remote.sessionId = chosen ?? newSessionId();
+      if (chosen) retired.delete(chosen); // picked on purpose: it may be followed again
+      delete p.autoName;
       // Kept alive: a new tmux session (the old one, with the old conversation, is ended on the server), so a failed launch
       // can never reattach to the old conversation.
       if (old.tmux) { p.remote.tmux = newTmuxName(); delete p.remote.liveAccountId; this.endOnServer(p, old); }
@@ -3344,7 +3536,7 @@ class AppState {
       this.persist();
       if (!p.remote || !T.has(id)) return; // demoted by the rebuild, or not mounted: its next launch starts the new one
       try {
-        await T.restart($state.snapshot(p) as Pane, t('remote.session.newBanner'));
+        await T.restart($state.snapshot(p) as Pane, banner);
       } catch (e) {
         // Refused or not spawned: a plain pane goes back to its conversation (Restart resumes it). A kept-alive one can't (its
         // old session was ended): it keeps the new id and name for its next launch.

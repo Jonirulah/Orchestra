@@ -13,6 +13,7 @@ mod clipimg;
 mod commands;
 mod conpty_bundle;
 mod consumption;
+mod conversations; // the saved Claude conversations of a folder, here or on a host (conversation picker)
 mod encbackup; // encrypted full backup: the plain one plus Orchestra's vault secrets
 mod fonts;
 mod git;
@@ -310,6 +311,8 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             remote_claude::remote_agent_card,
             remote_claude::remote_tmux_sessions,
             remote_claude::remote_tmux_capture,
+            conversations::claude_conversations,
+            conversations::remote_conversations,
             remote_metrics::rmetrics_start,
             remote_metrics::rmetrics_stop,
             remote_metrics::rmetrics_sample,

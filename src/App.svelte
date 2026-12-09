@@ -10,6 +10,8 @@
   import HostDialog from './components/HostDialog.svelte';
   import HostImport from './components/HostImport.svelte';
   import OpenClaudeDialog from './components/OpenClaudeDialog.svelte';
+  import ConversationPicker from './components/ConversationPicker.svelte';
+  import KeptSessionsDialog from './components/KeptSessionsDialog.svelte';
   import AccountDialog from './components/AccountDialog.svelte';
   import Palette from './components/Palette.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
@@ -95,6 +97,8 @@
   {#if app.hostDialog}<HostDialog />{/if}
   {#if app.hostImport}<HostImport />{/if}
   {#if app.openClaudeDialog && app.hosts.some((h) => h.id === app.openClaudeDialog?.hostId)}<OpenClaudeDialog />{/if}
+  {#if app.conversationPicker && app.paneById(app.conversationPicker.paneId)}<ConversationPicker />{/if}
+  {#if app.keptDialog && app.hosts.some((h) => h.id === app.keptDialog?.hostId)}<KeptSessionsDialog />{/if}
   {#if app.settingsOpen}<SettingsDialog />{/if}
   {#if app.accountDialog}<AccountDialog />{/if}
   {#if app.paletteOpen}<Palette />{/if}

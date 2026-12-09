@@ -58,6 +58,12 @@ export interface Pane {
   /** No process on purpose (lifecycle.ts): `hibernated` = Claude was closed, a click resumes the same conversation;
    *  `detached` = a kept-alive pane let go of its tmux session, which keeps running on the server. Never relaunched by itself. */
   sleep?: Sleep;
+  /** The name the user gave this pane (double-click on its title; panename.ts). A remote Claude pane keeps it in `remote.name`. */
+  name?: string;
+  /** The name Claude Code gave the conversation (its terminal title, without the status glyph). Claude panes only. */
+  autoName?: string;
+  /** A pane that is not Claude: its title before the user renamed it, given back when the name is cleared. */
+  baseTitle?: string;
 }
 
 /** Why a pane is held: `host` its saved host is gone; `account` its account is gone; `elsewhere` its conversation (or kept-alive

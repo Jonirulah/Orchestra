@@ -177,6 +177,22 @@
     if (!endArmed) { endArmed = true; clearTimeout(endTimer); endTimer = window.setTimeout(() => (endArmed = false), 2600); return; }
     app.closePane(pane.id);
   }
+  // Rename (plan F3.6): double-click on the title. Empty = back to the automatic name.
+  let renaming = $state(false);
+  let renameText = $state('');
+  let renameInput = $state<HTMLInputElement>();
+  async function startRename() {
+    renameText = pane.remote ? pane.remote.name ?? '' : pane.name ?? '';
+    renaming = true;
+    await tick();
+    renameInput?.focus();
+    renameInput?.select();
+  }
+  function commitRename() {
+    if (!renaming) return;
+    renaming = false;
+    app.renamePane(pane.id, renameText);
+  }
   function close() {
     if (!kept && (exited || armed || !app.settings.confirmClose)) { app.closePane(pane.id); return; }
     if (kept && armed) { app.closePane(pane.id); return; }
@@ -235,7 +251,14 @@
   <div class="head" draggable="true" ondragstart={onDragStart} ondblclick={() => app.toggleMaximize(pane.id)} oncontextmenu={headMenu}>
     <span class="state" class:run={live?.state === 'running' && !dot} class:dead={exited && !dot && !pane.sleep} class:amber={dot === 'amber' && !pane.sleep} class:red={dot === 'red' && !pane.sleep}></span>
     <span class="kind"><Icon name={pane.icon} size={13} /></span>
-    <span class="title">{pane.title}</span>
+    {#if renaming}
+      <input class="rename" bind:this={renameInput} bind:value={renameText} aria-label={t('lifecycle.rename.label')} placeholder={t('lifecycle.rename.label')}
+        onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') renaming = false; }}
+        onblur={commitRename} ondblclick={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()} />
+    {:else}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <span class="title" title={t('lifecycle.rename.title')} ondblclick={(e) => { e.stopPropagation(); void startRename(); }}>{pane.title}</span>
+    {/if}
     {#if mark === 'done'}<span class="donemark" title={t('attention.pane.doneTitle')} aria-label={t('attention.pane.doneTitle')}>{t('attention.pane.done')}</span>{/if}
     {#if dot}<span class="sshdown {dot}" title={dot === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={11} /></span>{/if}
     {#if live?.title && live.title !== pane.title && pane.kind !== 'agent'}<span class="otitle">{live.title}</span>{/if}
@@ -316,6 +339,7 @@
     {#if moon}<button class="iconbtn" class:armed={moonArmed} title={moon === 'detach' ? t('lifecycle.detachTitle') : t('lifecycle.hibernateTitle')} aria-label={moon === 'detach' ? t('lifecycle.detachTitle') : t('lifecycle.hibernateTitle')} onclick={moonClick}>
       {#if moonArmed}{t('lifecycle.hibernateConfirm')}{:else}<Icon name="moon" size={13} />{/if}
     </button>{/if}
+    {#if app.canPickConversation(pane)}<button class="iconbtn" title={t('lifecycle.picker.buttonTitle')} aria-label={t('lifecycle.picker.buttonTitle')} onclick={() => (app.conversationPicker = { paneId: pane.id })}><Icon name="history" size={13} /></button>{/if}
     {#if app.canNewConversation(pane)}<button class="iconbtn" class:armed={newArmed} title={t('remote.session.newTitle')} aria-label={t('remote.session.newTitle')} onclick={() => void newConversation()}>
       {#if newArmed}{t('remote.session.newConfirm')}{:else}<Icon name="plus" size={13} />{/if}
     </button>{/if}
@@ -444,6 +468,7 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
   .state.run { background: var(--ok); }
   .state.dead { background: var(--bad); }
   .kind { color: var(--muted); display: grid; }
+  .rename { font: inherit; font-size: 12px; font-weight: 600; min-width: 80px; max-width: 260px; flex: 0 1 220px; padding: 1px 5px; border-radius: 4px; }
   .title { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .otitle { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .grow { flex: 1; }

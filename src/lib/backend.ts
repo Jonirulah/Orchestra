@@ -954,7 +954,7 @@ export async function remoteClaudeSettingsWrite(dest: import('./imagepaste.ts').
   return 'ok';
 }
 /** One of Orchestra's kept-alive tmux sessions on a host (remote_claude.rs `KeptSession`). Server data: display only. */
-export interface KeptSession { name: string; activity: number | null; cwd: string | null; title: string | null; account: string | null; sessionId: string | null; ready: boolean }
+export interface KeptSession { name: string; activity: number | null; cwd: string | null; title: string | null; account: string | null; sessionId: string | null; ready: boolean; attached: number }
 export interface TmuxListing { tmux: boolean; versionOk: boolean; sessions: KeptSession[] }
 /** Whether the host has tmux and the sessions on Orchestra's own tmux server there. Throws `hostkey`, `auth`, `network: …`, `timeout`… */
 export async function remoteTmuxSessions(dest: import('./imagepaste.ts').UploadDest): Promise<TmuxListing> {
@@ -964,10 +964,31 @@ export async function remoteTmuxSessions(dest: import('./imagepaste.ts').UploadD
   return {
     tmux: true, versionOk: true,
     sessions: [
-      { name: 'orch-demo0001', activity: now - 300, cwd: '/home/dev/api', title: '✳ Fix the login flow', account: null, sessionId: '1b4e28ba-2fa1-41d2-883f-0016d3cca427', ready: true }, // i18n-ignore: demo server data
-      { name: 'orch-demo0002', activity: now - 7200, cwd: '/home/dev', title: null, account: '@server', sessionId: null, ready: true },
+      { name: 'orch-demo0001', activity: now - 300, cwd: '/home/dev/api', title: '✳ Fix the login flow', account: null, sessionId: '1b4e28ba-2fa1-41d2-883f-0016d3cca427', ready: true, attached: 0 }, // i18n-ignore: demo server data
+      { name: 'orch-demo0002', activity: now - 7200, cwd: '/home/dev', title: null, account: '@server', sessionId: null, ready: true, attached: 1 },
     ],
   };
+}
+/** A saved Claude conversation of a folder (conversations.rs). Texts come from transcripts: data, already cleaned and cut. */
+export interface ConversationRow { id: string; modified: number | null; customTitle: string | null; summary: string | null; firstPrompt: string | null }
+export interface ConversationListing { conversations: ConversationRow[]; missingFolder: boolean }
+function demoConversations(): ConversationListing {
+  const now = Date.now();
+  return { missingFolder: false, conversations: [
+    { id: '1b4e28ba-2fa1-41d2-883f-0016d3cca427', modified: now - 120_000, customTitle: 'Login work', summary: null, firstPrompt: 'fix the login flow' }, // i18n-ignore: demo data
+    { id: '2c5f39cb-3ab2-42e3-994a-1127e4ddb538', modified: now - 3 * 3600_000, customTitle: null, summary: 'Refactor the API client', firstPrompt: 'split the client' }, // i18n-ignore: demo data
+    { id: '3d6a4adc-4bc3-43f4-aa5c-2238e5ecc649', modified: now - 2 * 86400_000, customTitle: null, summary: null, firstPrompt: 'why does the build fail on Windows?' }, // i18n-ignore: demo data
+  ] };
+}
+/** Saved conversations of a folder of this computer, in a saved account's folder `dir`. */
+export async function claudeConversations(dir: string, cwd: string): Promise<ConversationListing> {
+  if (inTauri) return invoke<ConversationListing>('claude_conversations', { dir, cwd });
+  return demoConversations();
+}
+/** Saved conversations of a folder on a host. Throws `hostkey`, `auth`, `network: …`, `timeout`… */
+export async function remoteConversations(dest: import('./imagepaste.ts').UploadDest, cwd: string): Promise<ConversationListing> {
+  if (inTauri) return invoke<ConversationListing>('remote_conversations', { dest, cwd });
+  return demoConversations();
 }
 /** The visible screen of a kept-alive session (`orch-xxxxxxxx`) on the host, as text: server output, data only. */
 export async function remoteTmuxCapture(dest: import('./imagepaste.ts').UploadDest, name: string): Promise<string> {
