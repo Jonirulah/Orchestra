@@ -921,6 +921,8 @@ export interface AgentInfo {
   paneId: string; /** Id of the agent kind (agentkinds.json). */ agent: string; pid: number;
   sessionId?: string; name?: string; title?: string; cwd?: string;
   status: 'busy' | 'idle' | 'waiting' | 'running' | 'shell' | 'new';
+  /** Claude itself wrote the status (local scan); otherwise it is the "idle" default. */
+  statusKnown?: boolean;
   configDir?: string; current?: string; ctxTokens: number;
   lastRequestAt?: number; cacheTtl: number;
   tokens: Tokens; subTokens: Tokens;

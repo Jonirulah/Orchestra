@@ -327,9 +327,10 @@ pub struct TmuxListing {
     pub sessions: Vec<KeptSession>,
 }
 
-/// A field from the server: control characters out, trimmed, capped; empty = none.
+/// A field from the server: control, bidi and zero-width characters out, trimmed, capped; empty = none.
 fn field(s: &str) -> Option<String> {
-    let t: String = s.chars().filter(|c| !c.is_control()).take(MAX_FIELD).collect();
+    let invisible = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let t: String = s.chars().filter(|c| !c.is_control() && !invisible(*c)).take(MAX_FIELD).collect();
     let t = t.trim().to_string();
     (!t.is_empty()).then_some(t)
 }
@@ -348,22 +349,23 @@ pub fn parse_tmux_list(out: &[u8]) -> Result<TmuxListing, String> {
         }
     };
     let mut sessions: Vec<KeptSession> = Vec::new();
+    // After a session line that is not taken (not ours, a duplicate, past the cap), its fields are skipped: they must not land
+    // on the previous session.
+    let mut skip = true;
     for line in lines {
         let (tag, rest) = line.split_once(' ').unwrap_or((line, ""));
         if tag == "S" {
             let name = rest.trim();
-            if crate::remote_launch::is_tmux_name(name) && !sessions.iter().any(|s| s.name == name) && sessions.len() < MAX_SESSIONS {
+            skip = !(crate::remote_launch::is_tmux_name(name) && !sessions.iter().any(|s| s.name == name) && sessions.len() < MAX_SESSIONS);
+            if !skip {
                 sessions.push(KeptSession { name: name.to_string(), ..Default::default() });
-            } else {
-                // Not ours, a duplicate or past the cap: its fields must not land on the previous session.
-                sessions.push(KeptSession::default());
             }
             continue;
         }
-        let Some(cur) = sessions.last_mut() else { continue };
-        if cur.name.is_empty() {
+        if skip {
             continue;
         }
+        let Some(cur) = sessions.last_mut() else { continue };
         match tag {
             "A" => cur.activity = rest.trim().parse::<u64>().ok().filter(|a| *a > 0),
             "P" => cur.cwd = field(rest),
@@ -383,7 +385,6 @@ pub fn parse_tmux_list(out: &[u8]) -> Result<TmuxListing, String> {
             _ => {}
         }
     }
-    sessions.retain(|s| !s.name.is_empty());
     sessions.sort_by(|a, b| b.activity.cmp(&a.activity).then_with(|| a.name.cmp(&b.name)));
     Ok(TmuxListing { tmux: true, version_ok, sessions })
 }
@@ -568,8 +569,8 @@ mod tests {
         assert!(parse_tmux_list(b"bash: tmux: not found\n").is_err(), "no marker = no answer");
         assert!(parse_tmux_list(b"").is_err());
         // A pane title can't inject a session: the script flattens newlines; even if a line looked like one, it must be ours.
-        let l = parse_tmux_list(b"orchestra:tmux\nS orch-abcd1234\nT a\x1b]0;x\x07b\n").unwrap();
-        assert_eq!(l.sessions[0].title.as_deref(), Some("a]0;xb"), "control characters out");
+        let l = parse_tmux_list("orchestra:tmux\nS orch-abcd1234\nT a\x1b]0;x\x07b\u{202e}c\u{200b}d\n".as_bytes()).unwrap();
+        assert_eq!(l.sessions[0].title.as_deref(), Some("a]0;xbcd"), "control, bidi and zero-width characters out");
         let many: String = (0..150).map(|i| format!("S orch-{i:08}\n")).collect();
         let l = parse_tmux_list(format!("orchestra:tmux\n{many}").as_bytes()).unwrap();
         assert_eq!(l.sessions.len(), MAX_SESSIONS);

@@ -4,7 +4,7 @@
 import type { SshLook } from './sshdrop.ts';
 
 /** State of a host's pane, worst news first when several apply: an agent waiting beats anything about the connection. */
-export type HostSessionState = 'waiting' | 'working' | 'done' | 'idle' | 'connecting' | 'down' | 'gaveup' | 'exited' | 'open';
+export type HostSessionState = 'waiting' | 'working' | 'done' | 'idle' | 'connecting' | 'down' | 'gaveup' | 'exited' | 'open' | 'hibernated' | 'detached';
 
 export interface HostSessionRow {
   paneId: string;
@@ -23,6 +23,8 @@ export interface HostPaneLike {
   title: string;
   parked?: boolean;
   remote?: { tmux?: string };
+  /** Put to sleep on purpose (lifecycle.ts): shown as such, never as exited. */
+  sleep?: 'hibernated' | 'detached';
 }
 
 export interface HostSessionDeps {
@@ -68,7 +70,7 @@ export function sessionsByHost(
     for (const p of w.panes) {
       if (p.kind !== 'ssh' || !p.ref || !known.has(p.ref)) continue;
       (out[p.ref] ??= []).push({
-        paneId: p.id, title: p.title, tab: w.name, state: hostSessionState(p.id, d),
+        paneId: p.id, title: p.title, tab: w.name, state: p.sleep ?? hostSessionState(p.id, d),
         kept: !!p.remote?.tmux,
       });
     }

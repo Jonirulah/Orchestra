@@ -2,6 +2,7 @@ export default {
   // Claude panes that sleep and wake: hibernation, detaching a kept-alive session, "Make it live" (lifecycle.ts, PaneView.svelte)
   'lifecycle.hibernateTitle': 'Hibernate: close Claude now, resume this conversation later',
   'lifecycle.detachTitle': 'Detach: Claude keeps running on the server; reattach later',
+  'lifecycle.hibernateConfirm': 'Claude may be working · hibernate?',
   'lifecycle.hibernated': 'Hibernated',
   'lifecycle.hibernatedHint': 'Claude was closed to save resources. The conversation is kept.',
   'lifecycle.resume': 'Resume',

@@ -39,7 +39,7 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   the usage-limit notice. See SECURITY.md (rule change).
 - **Machine load in each pane.** Settings → General → **Show machine load in each pane** (off by default) adds a thin line under every
   visible pane with the CPU, RAM and GPU/VRAM of the machine it runs on: this computer for local panes, the server for SSH hosts with
-  *Show server metrics in the status bar* on (the same connection the status bar uses, read once per server and only while one of its
+  *Show server metrics in the status bar and pane footers* on (the same connection the status bar uses, read once per server and only while one of its
   panes is on screen). Other SSH panes show a hint, never local numbers. The status bar and the footers now share one local sampler,
   which also keeps the bar's disk and network rates right while the Settings preview is open; it is released (with its history) when
   neither uses it any more.

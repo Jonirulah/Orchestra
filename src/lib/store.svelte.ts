@@ -50,7 +50,7 @@ import { cleanClaudeArgs } from './claudeargs.ts';
 import { asksBeforeNew, followBar } from './remotefollow.ts';
 import { cleanName, freeId, isSshOnly, normalizeSshOnly, SSH_ONLY_LIMITS } from './sshonly.ts';
 import { pruneSameAs, quotaGroup, quotaGroups, relinkWithout, sameSubscription, shareMarks, shareQuota } from './subgroups.ts';
-import { barPeak, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWatchFresh, moveStep, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount, titleGlyphState } from './remoterotate.ts';
+import { barPeak, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWaitMore, keptWatchFresh, moveStep, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount, titleGlyphState } from './remoterotate.ts';
 import type { KeptWatch } from './remoterotate.ts';
 import type { RemoteAccount, SshOnlyAccount } from './sshonly.ts';
 import { liveAccountFor, newTmuxName } from './tmuxaccount.ts';
@@ -327,6 +327,13 @@ class AppState {
   private keptWatch = new Map<string, KeptWatch>();
   private keptBar = new Map<string, { at: number; peak: number | null; timer: number }>();
   private keptChecking = new Set<string>();
+  /** The usage-limit line a kept-alive pane last rotated on: the same line redrawn by `--resume` on the next session never
+   *  counts again. Kept across relaunches (cleared when the pane closes). */
+  private keptActed = new Map<string, { line: string; n: number }>();
+  /** Panes whose wake is under way (host-key dialog, resume check): a second click on Resume does nothing. */
+  private waking = new Set<string>();
+  /** When the agent scan last succeeded (ms): the automatic hibernation never acts on a stale scan. */
+  private scanOkAt = 0;
   /** Last output or input of each pane (ms), for the automatic hibernation (lifecycle.ts). Not reactive, in memory only. */
   private lastActivity = new Map<string, number>();
   /** "Open Claude here…" is open for this host. */
@@ -470,7 +477,7 @@ class AppState {
           if (!seen) this.remote.forget(id); // (re)launch: a new process says everything again
           if (!seen) { this.lastOut.delete(id); this.limitFrom.delete(id); this.forgetKept(id); }
           // Any launch wakes a sleeping pane (an account switch or a new conversation relaunches it too).
-          if (!seen) { const sp = this.paneById(id); if (sp?.sleep) { delete sp.sleep; this.persist(); } }
+          if (!seen) { this.waking.delete(id); const sp = this.paneById(id); if (sp?.sleep) { delete sp.sleep; this.persist(); } }
           this.setLive(id, seen ? { output: true, firstOutputAt: Date.now() } : { output: false, state: 'starting', code: undefined, startedAt: Date.now(), firstOutputAt: undefined });
           if (seen) this.conn.outputSeen(id);
           // The new process is talking: from now on its reports are its own. A program status (OSC 7501) the old process sent
@@ -524,7 +531,7 @@ class AppState {
     this.armQuota();
     this.armUsageQuery();
     this.armAgyQuota();
-    window.setInterval(() => this.hibernateTick(), HIBERNATE_TICK_MS);
+    window.setInterval(() => void this.hibernateTick(), HIBERNATE_TICK_MS);
     this.syncMcp();
     this.ready = true;
   }
@@ -1197,6 +1204,7 @@ class AppState {
       if (this.subagentView && !found.some((a) => a.paneId === this.subagentView!.paneId)) this.subagentView = null;
       if (this.consultView && !found.some((a) => a.paneId === this.consultView!.paneId)) this.consultView = null;
       this.trackSessions(found, ids);
+      this.scanOkAt = Date.now();
       await this.autoCompactCheck(found);
       this.limitCheck(found);
       for (const id of ids) if (this.paneById(id)?.remote) this.remoteLimitCheck(id);
@@ -2329,7 +2337,7 @@ class AppState {
       // Already on that account (a host-mate): only its tag follows, nothing is relaunched.
       if (prev.accountId === acc.id && !prev.liveAccountId) { if (tagId) p.tagId = tagId; else delete p.tagId; continue; }
       // "Running" includes a launch in progress (`starting`): T.restart supersedes it, so it never comes up with the old token.
-      const alive = () => !!this.live[p.id] && this.live[p.id].state !== 'exited';
+      const alive = () => !p.sleep && !!this.live[p.id] && this.live[p.id].state !== 'exited';
       let step = moveStep({ mounted: T.has(p.id), running: alive(), kept: !!p.remote.tmux });
       if (step === 'relaunch') {
         await T.drain(p.id); // reports already on their way belong to the old account
@@ -2337,7 +2345,7 @@ class AppState {
         if (this.paneById(p.id) !== p || !p.remote || !T.has(p.id)) continue;
         if (!alive()) step = p.remote.tmux ? 'end' : 'account';
       }
-      if (step === 'end') this.endOnServer(p); // built from the OLD account (its session); never reads the token
+      if (step === 'end') { this.endOnServer(p); delete p.sleep; } // built from the OLD account (its session); never reads the token
       this.barMuted.add(p.id);
       p.remote.accountId = acc.id;
       // Kept alive and relaunched: until the new session reports it was created, the one on the server may still be the old
@@ -2412,7 +2420,18 @@ class AppState {
 
   /** A kept-alive pane a rotation may relaunch now: attached, running, its title says idle and the output settled. */
   private keptReady(p: Pane, now: number): boolean {
+    // Its current process has spoken (a pane just relaunched has no output yet, and its title is still the old one's).
+    if (!this.lastOut.has(p.id) || !this.live[p.id]?.output) return false;
     return keptMateIdle({ sleeping: !!p.sleep, running: this.live[p.id]?.state === 'running', glyph: titleGlyphState(this.live[p.id]?.title), quietMs: now - (this.lastOut.get(p.id) ?? 0) });
+  }
+
+  /** A host-mate a rotation may relaunch now: kept alive = `keptReady`; otherwise Claude says idle (OSC 7501) with the output
+   *  settled. One that is not running only changes account (a kept-alive one that is not running blocks, see
+   *  `onRemoteLimitNotice`). */
+  private mateIdle(p: Pane, now: number): boolean {
+    if (p.remote?.tmux) return this.keptReady(p, now);
+    if (this.live[p.id]?.state !== 'running') return true;
+    return remoteIdle(this.remote.program(p.id)?.status, now - (this.lastOut.get(p.id) ?? 0));
   }
 
   private forgetKept(id: string): void {
@@ -2422,22 +2441,36 @@ class AppState {
     this.keptBar.delete(id);
   }
 
-  /** A kept-alive pane's title changed: the glyph moves its prompt → working → idle sequence. */
+  /** A kept-alive pane's title changed: the glyph moves its prompt → working → idle sequence. A status line of this turn
+   *  that arrived before the title went idle is looked at now. */
   private keptTitleSeen(id: string, title: string): void {
     const w = this.keptWatch.get(id);
-    if (w) this.keptWatch.set(id, keptTitle(w, titleGlyphState(title), Date.now()));
+    if (!w) return;
+    const next = keptTitle(w, titleGlyphState(title), Date.now());
+    this.keptWatch.set(id, next);
+    if (next.endedAt !== null && w.endedAt === null) this.keptSchedule(id, 0);
+  }
+
+  /** Look at the newest status line of a kept-alive pane once the output settles (a few more tries while it is only the
+   *  output that keeps it from acting). */
+  private keptSchedule(id: string, tries: number): void {
+    const b = this.keptBar.get(id);
+    if (!b) return;
+    clearTimeout(b.timer);
+    b.timer = window.setTimeout(() => void this.keptLimitCheck(id, tries), SETTLE_MS + 200);
   }
 
   /** A status line from a kept-alive pane: the newest one is looked at once the output settles. */
   private keptBarSeen(id: string, data: string): void {
     const pane = this.paneById(id);
-    if (!this.keptRotatable(pane) || !this.keptWatch.get(id)?.endedAt) return;
+    const w = this.keptWatch.get(id);
+    if (!this.keptRotatable(pane) || !w?.working) return; // only status lines of a turn that started after a prompt
     const bar = parseClaudeBar(data);
     if (!bar) return;
     const old = this.keptBar.get(id);
     if (old) clearTimeout(old.timer);
-    const at = Date.now();
-    this.keptBar.set(id, { at, peak: barPeak(bar), timer: window.setTimeout(() => void this.keptLimitCheck(id), SETTLE_MS + 200) });
+    this.keptBar.set(id, { at: Date.now(), peak: barPeak(bar), timer: 0 });
+    if (w.endedAt !== null) this.keptSchedule(id, 0);
   }
 
   /**
@@ -2445,29 +2478,49 @@ class AppState {
    * the turn with a window at 99 % or more makes Orchestra read the pane's screen on the server (tmux `capture-pane`, no
    * terminal); only a usage-limit notice there acts, through the same path as other remote panes. Once per prompt.
    */
-  private async keptLimitCheck(id: string): Promise<void> {
+  private async keptLimitCheck(id: string, tries = 0): Promise<void> {
     const bar = this.keptBar.get(id);
-    this.keptBar.delete(id);
     const pane = this.paneById(id);
     const w = this.keptWatch.get(id);
     if (!bar || !w || !this.keptRotatable(pane) || this.rotating.has(id) || this.keptChecking.has(id)) return;
     const now = Date.now();
     const draft = this.remoteMates(pane).some((p) => !!this.drafts.get(p.id)?.draft);
-    if (!keptShouldCheck(w, { barAt: bar.at, peak: bar.peak, glyph: titleGlyphState(this.live[id]?.title), quietMs: now - (this.lastOut.get(id) ?? 0), draft })) return;
+    const facts = { barAt: bar.at, peak: bar.peak, glyph: titleGlyphState(this.live[id]?.title), quietMs: now - (this.lastOut.get(id) ?? 0), draft };
+    if (!keptShouldCheck(w, facts)) {
+      // Only the output keeps it from acting: look again in a moment (a few times).
+      if (keptWaitMore(w, facts) && tries < 6) this.keptSchedule(id, tries + 1);
+      return;
+    }
+    this.keptBar.delete(id);
+    // A rotation (or any switch) just relaunched it: the 30 s cooldown of every remote pane.
+    if ((this.limitWatch.get(id)?.cooldownUntil ?? 0) > now) return;
     const h = pane.ref ? this.hosts.find((x) => x.id === pane.ref) : undefined;
     const r = pane.remote!;
     const name = r.tmux!;
     const from = r.liveAccountId ?? r.accountId;
+    const started = this.live[id]?.startedAt;
     if (!h) return;
     this.keptWatch.set(id, keptWatchFresh()); // one look per prompt
     this.keptChecking.add(id);
     let text = '';
     try { text = await be.remoteTmuxCapture(uploadDest(h), name); } catch { return; } finally { this.keptChecking.delete(id); }
-    const line = limitLines(text.split(/\r?\n/)).at(-1);
-    // Still the same session, on the same account, idle, with nothing typed: then the notice counts.
+    const lines = limitLines(text.split(/\r?\n/));
+    const line = lines.at(-1);
+    // The notice it rotated on, redrawn by `--resume`, shows the same line as many times as then (or fewer, as it scrolls
+    // away); a NEW notice with the same text adds one. Gone from the screen: forgotten.
+    const n = line ? lines.filter((l) => l === line).length : 0;
+    const acted = this.keptActed.get(id);
+    if (!line) this.keptActed.delete(id);
+    else if (acted?.line === line && n <= acted.n) { this.keptActed.set(id, { line, n }); return; }
+    // Still the same process (not relaunched meanwhile), on the same account, idle, with nothing typed, and every running
+    // host-mate idle too: then the notice counts. The very line it already rotated on (redrawn by `--resume`) never does.
     if (!line || this.paneById(id) !== pane || pane.remote?.tmux !== name || (pane.remote.liveAccountId ?? pane.remote.accountId) !== from) return;
-    if (!this.keptReady(pane, Date.now()) || this.remoteMates(pane).some((p) => !!this.drafts.get(p.id)?.draft)) return;
-    await this.onRemoteLimitNotice(pane, line, Date.now(), from);
+    if (this.live[id]?.startedAt !== started) return;
+    const t1 = Date.now();
+    const mates = this.remoteMates(pane);
+    if (!mates.every((p) => this.mateIdle(p, t1)) || mates.some((p) => !!this.drafts.get(p.id)?.draft)) return;
+    // Remembered only once it really switched: a refusal (a busy mate, a lock) must not disarm the pane for that notice.
+    if (await this.onRemoteLimitNotice(pane, line, t1, from)) this.keptActed.set(id, { line, n });
   }
 
   /** A remote pane that rotates on its own: remote Claude and remote rotation on, Claude status on its host (Claude's own
@@ -2520,17 +2573,18 @@ class AppState {
   }
 
   /** A remote pane showed a new usage-limit notice: its account (and subscription) is marked limited and the pane (with its
-   *  host-mates when the host shares one account) continues on the next free account of its scope, or stays saying why. */
-  private async onRemoteLimitNotice(pane: Pane, line: string, seenAt: number, fromId: string): Promise<void> {
+   *  host-mates when the host shares one account) continues on the next free account of its scope, or stays saying why.
+   *  Returns whether the panes moved. */
+  private async onRemoteLimitNotice(pane: Pane, line: string, seenAt: number, fromId: string): Promise<boolean> {
     // Closed meanwhile, or already moved (a host-mate's rotation, or by hand). A kept-alive pane runs the account its session
     // was born with (`liveAccountId`) until it is relaunched.
-    if (this.paneById(pane.id) !== pane || !pane.remote || (pane.remote.tmux ? pane.remote.liveAccountId ?? pane.remote.accountId : pane.remote.accountId) !== fromId) return;
+    if (this.paneById(pane.id) !== pane || !pane.remote || (pane.remote.tmux ? pane.remote.liveAccountId ?? pane.remote.accountId : pane.remote.accountId) !== fromId) return false;
     const accs = this.remoteTokenAccounts;
     const from = accs.find((a) => a.id === fromId);
     const h = pane.ref ? this.hosts.find((x) => x.id === pane.ref) : undefined;
-    if (!from || !h) return;
+    if (!from || !h) return false;
     const mates = this.remoteMates(pane);
-    if (!this.lockAll(mates, true)) return; // another switch of these panes is under way: it moves this one too
+    if (!this.lockAll(mates, true)) return false; // another switch of these panes is under way: it moves this one too
     const name = displayName(from.name);
     try {
       const nowSec = Date.now() / 1000;
@@ -2540,14 +2594,14 @@ class AppState {
       const time = fmtWhen(until);
       // A kept-alive pane (or host-mate) is relaunched by a rotation only while attached and idle (its session holds the old
       // token and is ended): a detached one, or one that is not running, may be working unseen. Then nothing rotates.
-      if (mates.some((p) => p.remote?.tmux && !this.keptReady(p, Date.now()))) { this.rotateNotice(t('store.autoRotate.remoteKeptMates', { name, time })); return; }
+      if (mates.some((p) => p.remote?.tmux && !this.keptReady(p, Date.now()))) { this.rotateNotice(t('store.autoRotate.remoteKeptMates', { name, time })); return false; }
       const scope = rotateScope(pane.tagId, h.claudeAccount);
-      if (scope.kind === 'pinned') { this.rotateNotice(t('store.autoRotate.remotePinned', { name, host: h.name || h.host, time })); return; }
+      if (scope.kind === 'pinned') { this.rotateNotice(t('store.autoRotate.remotePinned', { name, host: h.name || h.host, time })); return false; }
       const tag = scope.kind === 'tag' ? this.accountTags.find((x) => x.id === scope.tagId) : undefined;
-      if (scope.kind === 'tag' && !tag) { this.rotateNotice(t('store.autoRotate.noOther', { name, time })); return; }
+      if (scope.kind === 'tag' && !tag) { this.rotateNotice(t('store.autoRotate.noOther', { name, time })); return false; }
       // Every moved pane's own tag must rotate too.
       const off = [tag, ...mates.map((p) => this.tagOf(p))].find((x) => x && !TG.tagRotates(x, this.settings.autoRotateOnLimit));
-      if (off) { this.rotateNotice(t('store.autoRotate.tagOff', { name, tag: off.name, time })); return; }
+      if (off) { this.rotateNotice(t('store.autoRotate.tagOff', { name, tag: off.name, time })); return false; }
       const marks = this.marks;
       const sameSub = this.sameSub(from.id);
       const cands = accs.map((acc) => ({ acc, loggedIn: true, quota: this.quota[acc.id] }));
@@ -2560,23 +2614,25 @@ class AppState {
           ? (tag ? t('store.autoRotate.allExhaustedInTag', { name, tag: tag.name, soonest: displayName(s.acc.name), wait: fmtDuration(s.at - nowSec) })
             : t('store.autoRotate.allExhausted', { name, soonest: displayName(s.acc.name), wait: fmtDuration(s.at - nowSec) }))
           : tag ? t('store.autoRotate.noOtherInTag', { name, tag: tag.name, time }) : t('store.autoRotate.noOtherRemote', { name, time }));
-        return;
+        return false;
       }
       // Nobody typing (the trigger checked it; this runs in the same task, before any wait).
       if (mates.some((p) => this.drafts.get(p.id)?.draft)) {
         const w = this.limitWatch.get(pane.id);
         if (w) { this.limitWatch.set(pane.id, { ...w, pending: { line, at: seenAt }, cooldownUntil: 0 }); this.limitFrom.set(pane.id, from.id); }
-        return;
+        return false;
       }
       const to = choice.acc;
       const vars = { from: name, to: displayName(to.name), time };
       const newTag = tag ? tag.id : TG.tagAfterSwitch(this.accountTags, pane.tagId, to.id);
       const moved = await this.moveRemote(mates, to, (p) => (p === pane ? newTag : TG.tagAfterSwitch(this.accountTags, p.tagId, to.id)), t('store.autoRotate.banner', vars), true);
-      if (!moved) return;
+      if (!moved) return false;
       if (tag) this.setTags(TG.markUsed(this.tagsCopy(), tag.id, to.id));
       this.rotateNotice(t('store.autoRotate.switched', vars));
+      return true;
     } catch (e) {
       this.rotateNotice(t('store.autoRotate.failed', { name, error: e instanceof Error ? e.message : String(e) }));
+      return false;
     } finally {
       this.unlockAll(mates);
     }
@@ -2774,7 +2830,7 @@ class AppState {
     this.limitWatch.delete(id);
     this.limitReady.delete(id);
     this.forgetRemoteWatch(id);
-    this.barNames.delete(id); this.retiredIds.delete(id); this.retiredLocal.delete(id); this.lastActivity.delete(id); this.liveTrial.delete(id); this.forgetKept(id);
+    this.barNames.delete(id); this.retiredIds.delete(id); this.retiredLocal.delete(id); this.lastActivity.delete(id); this.liveTrial.delete(id); this.forgetKept(id); this.keptActed.delete(id); this.waking.delete(id);
     if (this.switchAsk?.paneId === id) this.switchAsk = null;
     T.dispose(id);
     const ws = this.workspaces.find((w) => w.panes.some((p) => p.id === id)) ?? this.active;
@@ -2796,15 +2852,17 @@ class AppState {
   /** The "Restart" path (host fingerprint, vault, refreshSshSpec); automatic reconnection comes in through here. */
   private restartNow(id: string, banner?: string, fresh = false, keep = false): void {
     const p = this.paneById(id);
-    // A sleeping pane is only woken by the user (`wake`, Restart, a new conversation), which clears `sleep` first.
-    if (!p || p.held || p.sleep) return;
+    // A sleeping pane is only relaunched by `wake` (`keep`); the launch itself clears `sleep` (`onOutput(id, false)`), so a
+    // cancelled host-key dialog leaves it asleep.
+    if (!p || p.held || (p.sleep && !keep)) return;
     // An account switch is moving this pane: a launch now would race it. Once it is done, a pane still exited (the switch
     // only changed its account) gets this restart or reconnection then; one the switch relaunched does not need it.
     if (p.remote && this.rotating.has(id)) {
       const again = () => {
         if (!this.paneById(id)) return;
         if (this.rotating.has(id)) { window.setTimeout(again, 500); return; }
-        if (this.live[id]?.state === 'exited') this.restartNow(id, banner, fresh, keep);
+        const q = this.paneById(id);
+        if (this.live[id]?.state === 'exited' || (keep && q?.sleep)) this.restartNow(id, banner, fresh, keep);
       };
       window.setTimeout(again, 500);
       return;
@@ -3002,7 +3060,7 @@ class AppState {
    *  account's token (resuming the conversation when its transcript is there). */
   relaunchWithChosen(id: string): void {
     const p = this.paneById(id);
-    if (!p?.remote?.tmux) return;
+    if (!p?.remote?.tmux || p.sleep) return; // detached: Reattach first (it would only lose track of the real account)
     delete p.remote.liveAccountId;
     this.remoteTitle(p);
     this.persist();
@@ -3070,13 +3128,23 @@ class AppState {
     this.limitReady.delete(id);
     this.forgetRemoteWatch(id);
     this.drafts.delete(id);
+    this.liveTrial.delete(id);
     this.persist();
     be.ptyKill(id);
     return true;
   }
 
-  /** The moon of a plain Claude pane. */
-  hibernate(id: string): void { this.sleepPane(id, 'hibernated'); }
+  /** The moon of a plain Claude pane. Returns 'busy' without `force` when Claude is working or waiting for an answer (or, on
+   *  a host without Claude status, can't say): the button asks for a second click. */
+  hibernate(id: string, force = false): 'busy' | void {
+    const p = this.paneById(id);
+    if (!p) return;
+    const row = p.remote ? undefined : this.agents.find((a) => a.paneId === id);
+    const status = p.remote ? this.remote.program(id)?.status : row?.statusKnown ? row.status : undefined;
+    // Asks when Claude works or waits, or when it can't say (no status of its own, here or on the host).
+    if (!force && (status === 'waiting' || asksBeforeNew({ running: this.live[id]?.state === 'running', status, remote: true }))) return 'busy';
+    this.sleepPane(id, 'hibernated');
+  }
 
   /** The moon of a kept-alive pane. */
   detach(id: string): void { this.sleepPane(id, 'detached'); }
@@ -3085,27 +3153,33 @@ class AppState {
   wake(id: string): void {
     const p = this.paneById(id);
     // Only once the killed process is gone: its exit, arriving after `sleep` is cleared, would look like a drop.
-    if (!p?.sleep || (this.live[id] && this.live[id].state !== 'exited')) return;
+    if (!p?.sleep || (this.live[id] && this.live[id].state !== 'exited') || this.waking.has(id)) return;
+    this.waking.add(id);
+    window.setTimeout(() => this.waking.delete(id), 30_000); // a cancelled host-key dialog never launches: allow a new try
     const was = p.sleep;
-    delete p.sleep;
     this.lastActivity.delete(id);
     this.claudeSeen.delete(id);
-    this.persist();
     this.conn.userRestarted(id);
     this.restartNow(id, t(was === 'detached' ? 'lifecycle.reattachBanner' : 'lifecycle.wakeBanner'), false, true);
   }
 
   /** Every 30 s: idle Claude panes in every tab hibernate after `hibernateMinutes` without output or input (lifecycle.ts). */
-  private hibernateTick(): void {
+  private async hibernateTick(): Promise<void> {
     const minutes = this.settings.hibernateMinutes;
     if (!(minutes > 0)) return;
+    // A minimized window's timers may run once a minute: a stale scan is refreshed first rather than skipped.
+    if (Date.now() - this.scanOkAt > 60_000) { try { await this.pollAgents(); } catch { /* evaluated with what there is */ } }
     const now = Date.now();
     let left = 3; // a few per tick: each kill runs `taskkill` (Windows) or drops a connection
     for (const w of this.workspaces) for (const p of w.panes) {
       if (!this.isClaudePane(p) || left <= 0) continue;
       const live = this.live[p.id];
       const local = !p.remote;
-      const status = local ? this.agents.find((a) => a.paneId === p.id)?.status : this.remote.program(p.id)?.status;
+      // Local: only a status Claude wrote itself, from a scan that is not stale.
+      const row = local ? this.agents.find((a) => a.paneId === p.id) : undefined;
+      // Generous: a minimized window's timers may run only once a minute.
+      const scanFresh = now - this.scanOkAt < Math.max(90_000, this.settings.scanIntervalSec * 3000);
+      const status = local ? (row?.statusKnown && scanFresh ? row.status : undefined) : this.remote.program(p.id)?.status;
       const go = shouldHibernate({
         minutes, claude: true, kept: !!p.remote?.tmux, running: live?.state === 'running' && !p.sleep && T.has(p.id),
         locked: this.rotating.has(p.id), status: status ?? undefined,
@@ -3128,7 +3202,8 @@ class AppState {
     const trial = this.liveTrial.get(id);
     this.liveTrial.delete(id);
     const p = this.paneById(id);
-    if (!trial || !p?.remote || p.remote.tmux !== trial.name || Date.now() > trial.until || code === 0 || code === 3) return;
+    // 255 is a lost connection (the reconnection reattaches), not a failed launch.
+    if (!trial || !p?.remote || p.remote.tmux !== trial.name || Date.now() > trial.until || code === 0 || code === 3 || code === 255) return;
     const was = $state.snapshot(p.remote) as RemoteClaudePane;
     delete p.remote.tmux;
     delete p.remote.liveAccountId;
@@ -3153,6 +3228,8 @@ class AppState {
   async makeLive(id: string, force = false): Promise<'busy' | void> {
     const p = this.paneById(id);
     if (!p?.remote || !this.canMakeLive(p)) return;
+    // From the hibernated panel: only once its killed process is gone (its late exit would end the trial below).
+    if (p.sleep && this.live[id] && this.live[id].state !== 'exited') return;
     const running = this.live[id]?.state === 'running';
     if (!force && asksBeforeNew({ running, status: this.remote.program(id)?.status, remote: true })) return 'busy';
     const h = p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined;
@@ -3198,7 +3275,7 @@ class AppState {
           this.persist();
         }
         this.barMuted.delete(id);
-        if (!p.sleep) this.setLive(id, { state: 'exited', code: -1 });
+        this.setLive(id, { state: 'exited', code: -1 }); // `T.restart` already said "starting": Resume/Restart need it exited
         this.toast(t('lifecycle.toast.makeLiveFailed', { error: e instanceof Error ? e.message : String(e) }));
       }
     } finally {
@@ -3221,11 +3298,14 @@ class AppState {
   async newConversation(id: string, force = false): Promise<'busy' | void> {
     const p = this.paneById(id);
     if (!p || !this.canNewConversation(p)) return;
-    const running = !!this.live[id] && this.live[id].state !== 'exited';
-    const status = p.remote ? this.remote.program(id)?.status : this.agents.find((a) => a.paneId === id)?.status;
-    if (!force && asksBeforeNew({ running, status, remote: !!p.remote })) return 'busy';
-    delete p.sleep; // a new conversation wakes a sleeping pane (a detached one's session is ended below)
+    // Just put to sleep: only once its killed process is gone (that exit, after `sleep` is cleared, would look like a drop).
+    if (p.sleep && this.live[id] && this.live[id].state !== 'exited') return;
+    // A detached pane's Claude keeps running unseen (maybe mid-turn) and a new conversation ends its session: it asks too.
+    const running = (!!this.live[id] && this.live[id].state !== 'exited') || p.sleep === 'detached';
+    const status = p.sleep ? undefined : p.remote ? this.remote.program(id)?.status : this.agents.find((a) => a.paneId === id)?.status;
+    if (!force && asksBeforeNew({ running, status, remote: !!p.remote || p.sleep === 'detached' })) return 'busy';
     if (!p.remote) {
+      delete p.sleep; // a new conversation wakes a hibernated pane
       // Local: forget the conversation; the dying process's last scan can't hand it back (`retiredLocal`).
       if (p.lastSession) this.retiredLocal.set(id, p.lastSession.id);
       delete p.lastSession;
@@ -3243,6 +3323,7 @@ class AppState {
       if (hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn' && !(await this.hostKeyGate(h))) return;
       await T.drain(id); // a status line still on its way belongs to the old conversation
       if (this.paneById(id) !== p || !p.remote) return;
+      delete p.sleep; // going ahead: it wakes (a detached one's session is ended below)
       const old = $state.snapshot(p.remote) as RemoteClaudePane;
       const retired = this.retiredIds.get(id) ?? new Set<string>();
       retired.add(old.sessionId);
@@ -3302,7 +3383,7 @@ class AppState {
       const r = p.remote;
       if (!r || (r.accountId !== id && r.liveAccountId !== id)) continue;
       // A held pane never ran here: a session named by one held `elsewhere` is another pane's, by one held `imported` the file's.
-      if (r.tmux && p.held !== 'elsewhere' && p.held !== 'imported') this.endOnServer(p);
+      if (r.tmux && p.held !== 'elsewhere' && p.held !== 'imported') { this.endOnServer(p); if (p.sleep === 'detached') delete p.sleep; }
       if (!isServerLogin(r.accountId) && !launchableAccount(this.accounts, this.sshOnlyAccounts, r.accountId)) {
         this.demote(p, p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined);
       } else if (r.liveAccountId) {
@@ -4368,7 +4449,8 @@ class AppState {
       const a = b ? this.hosts.find((x) => x.id === b.id) : undefined;
       if (b && a && !sameDestination(b, a)) this.demote(p, a);
     }
-    for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p); // as at startup: host panes take their access method
+    for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p, !!p.sleep); // as at startup: host panes take their access method
+    for (const w of this.workspaces) for (const p of w.panes) this.normalizeSleep(p);
     this.pruneAccountRefs();
     this.seedLimits({ limitedUntil: $state.snapshot(this.limitedUntil), remoteQuota: this.remote.quotaSnapshot() }); // accounts the restore dropped lose theirs
     this.replaceSettings(next.settings);

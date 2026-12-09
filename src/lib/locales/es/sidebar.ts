@@ -70,4 +70,6 @@ export default {
   'sidebar.ssh.session.state.gaveup': 'desconectada',
   'sidebar.ssh.session.state.exited': 'cerrada',
   'sidebar.ssh.session.state.open': 'abierta',
+  'sidebar.ssh.session.state.hibernated': 'hibernado',
+  'sidebar.ssh.session.state.detached': 'soltado · en marcha en el servidor',
 } as const;

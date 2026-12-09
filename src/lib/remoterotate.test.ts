@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { barPeak, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWatchFresh, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount, titleGlyphState } from './remoterotate.ts';
+import { barPeak, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWaitMore, keptWatchFresh, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount, titleGlyphState } from './remoterotate.ts';
 import type { Pane } from './model.ts';
 
 const SID = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
@@ -142,7 +142,14 @@ test('a kept-alive pane looks for the notice only after prompt → working → i
   w = keptTitle(w, 'idle', 110);
   assert.equal(w.endedAt, 110);
   assert.equal(keptShouldCheck(w, { ...ok, barAt: 110 }), true);
-  assert.equal(keptShouldCheck(w, { ...ok, barAt: 109 }), false, 'a status line from before the turn ended (the previous turn\'s numbers)');
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 105 }), true, 'a status line of this turn, before the title went idle');
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 101 }), false, 'a status line from before Claude worked (the previous turn\'s numbers)');
+  assert.equal(w.workingAt, 102, 'the first spin after the prompt');
+  // Waiting only helps when the title is idle and nothing is typed but the output is still flowing.
+  assert.equal(keptWaitMore(w, { glyph: 'idle', quietMs: 0, draft: false }), true);
+  assert.equal(keptWaitMore(w, { glyph: 'idle', quietMs: SETTLE_MS, draft: false }), false);
+  assert.equal(keptWaitMore(w, { glyph: 'working', quietMs: 0, draft: false }), false);
+  assert.equal(keptWaitMore(w, { glyph: 'idle', quietMs: 0, draft: true }), false);
   assert.equal(keptShouldCheck(w, { ...ok, barAt: 120, peak: 98.9 }), false, 'below the threshold');
   assert.equal(keptShouldCheck(w, { ...ok, barAt: 120, peak: null }), false, 'no rate limits in the status line');
   assert.equal(keptShouldCheck(w, { ...ok, barAt: 120, glyph: 'working' }), false, 'working again');

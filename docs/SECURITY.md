@@ -727,9 +727,10 @@ Plan F3. Two rule changes, stated and justified below; the rest only closes proc
 - **Hibernate** (the moon on a Claude pane, or *Hibernate idle Claude panes* in Settings → Agents, off by default) closes the
   pane's process: locally the process tree (`taskkill /T`; so a build or dev server Claude started in that pane ends too, and the
   automatic one skips a pane whose processes still use CPU), on a host the local `ssh` (the server hangs up on the shell and the
-  `claude` it ran). Nothing is sent anywhere. The automatic one acts only when Claude itself reports idle (locally the agent scan,
-  on a host OSC 7501, so never on a host without *Claude status*), never while it works or waits for an answer, never with unsent
-  text, never on a kept-alive pane. *Resume* is a click: the normal launch, which on a host sends the token again exactly like
+  `claude` it ran). Nothing is sent anywhere. The automatic one acts only when Claude itself reports idle (locally a status
+  Claude wrote in its session file, from an agent scan that is not stale; on a host OSC 7501, so never on a host without *Claude
+  status*), never while it works or waits for an answer, never with unsent text, never on a kept-alive pane. The moon asks for a
+  second click when Claude is working or waiting, or can't say (no status of its own locally, or a host without *Claude status*). *Resume* is a click: the normal launch, which on a host sends the token again exactly like
   *Restart*. A sleeping pane is never relaunched by anything else: an automatic reconnection is cancelled when it falls asleep and
   refused while it sleeps.
 - **Detach** (the moon on a kept-alive pane) closes the local `ssh` only; *Reattach* is the normal kept-alive launch, which sends
@@ -739,7 +740,8 @@ Plan F3. Two rule changes, stated and justified below; the rest only closes proc
   check as *Restart with a new conversation*. First one `ssh` with no terminal asks whether the server has tmux 3.2 or later
   (`remote_tmux_sessions`, a constant `sh -s` script on Orchestra's own tmux server, below); a typed-password host can't answer it
   and goes ahead unchecked. The relaunch is the normal launch (one token send). If that first launch fails within a minute (no tmux,
-  the handshake), the pane goes back to a plain remote pane and the half-made session is ended (`remote_claude_end`).
+  the handshake; a lost connection, exit 255, is not a failure), the pane goes back to a plain remote pane and the half-made
+  session is ended (`remote_claude_end`).
 - **New no-terminal reads on a host** (same transport as the card's transcript read: system `ssh`, vault/askpass, known host key,
   the constant remote command `sh -s` with the script on stdin):
   - `remote_tmux_sessions`: a constant script. It lists only the sessions of `tmux -L orchestra -f /dev/null` (never your own tmux
@@ -755,20 +757,25 @@ Plan F3. Two rule changes, stated and justified below; the rest only closes proc
 inside tmux). With the same opt-ins as other remote panes (*Also switch account on usage limit for Claude on SSH hosts*, the global
 switch, remote Claude, and *Claude status* on the host) and the same scope (`rotateScope`), a kept-alive pane rotates after this
 sequence, each step newer than the one before: you send a prompt (Enter) in that pane; Claude's terminal title (forwarded by tmux
-`set-titles`) spins (◐◑◒◓, working); it goes back to ✳ (idle; an unknown title is never idle); a status line from Orchestra's
-status line on the server (OSC 7502, wrapped in DCS passthrough) arrives after that with a usage window at 99 % or more; the output
-settles. Only then does Orchestra read the pane's screen on the server (`remote_tmux_capture`) and act only if a usage-limit notice
+`set-titles`) spins (◐◑◒◓, working); a status line from Orchestra's status line on the server (OSC 7502, wrapped in DCS
+passthrough) arrives once Claude is working (so it carries this turn's numbers, never an earlier turn's) with a usage window at
+99 % or more; the title goes back to ✳ (idle; an unknown title is never idle); the output settles. Only then does Orchestra read the pane's screen on the server (`remote_tmux_capture`) and act only if a usage-limit notice
 (the same anchored patterns, at most 240 characters) is there; its reset time comes from the notice as for other panes. At most
 one look per prompt. Acting relaunches the pane with the one-off `fresh` flag: its session (which holds the old token) is ended and
-a new one gets the next account's token, with the same conversation. It acts only while the pane is attached, its title says idle,
-the output is settled and nothing is typed; on a shared host every kept-alive mate must be the same, and a detached one blocks it.
+a new one gets the next account's token, with the same conversation. It acts only while the pane is attached, its process has
+spoken since its launch (a pane relaunched meanwhile never counts), its title says idle, the output is settled and nothing is
+typed; on a shared host every running host-mate must be idle too (a plain one by OSC 7501, a kept-alive one by the same title
+rule), and a kept-alive mate that is detached or not running blocks it. Not within 30 s of the pane's last switch, and never twice
+on the same notice: the notice a rotation acted on, which `--resume` draws again on the next session's screen, never counts again
+(a later notice with the same text does: the screen then shows that line once more). A refused rotation (a busy mate, a lock) does
+not use up the notice.
 
 Why: kept-alive panes are the ones left working on long tasks, and they were the only Claude panes a usage limit stopped for good.
 What a host can do with it: the title, the status line and the screen are all printed by the host (or anything running in that
 pane), so a host can still make Orchestra send the token of another account you allowed there, once per prompt you send, exactly
 as with plain remote panes; and, new, make Orchestra end that kept-alive session on its own server. Bounded by the same opt-in,
 scope, cooldown, unsent-text rule and limit marks as before, plus the order of the sequence (a replayed conversation or an old
-status line never starts it: both come before your Enter or before the turn ends).
+status line never starts it: both come before your Enter or before Claude works), and the notice already acted on is ignored.
 
 **Rule change 2: hibernation closes Claude without you clicking** (*Hibernate idle Claude panes*, off by default). Why: idle
 Claude panes hold memory and, on a host, a connection, for nothing. What it can lose: nothing of the conversation (it is resumed

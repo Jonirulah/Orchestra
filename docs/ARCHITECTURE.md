@@ -310,7 +310,7 @@ rule for kept-alive host-mates (detached = never).
 Sleeping panes (`lifecycle.ts`, plan F3): `Pane.sleep` is `hibernated` (Claude closed) or `detached` (a kept-alive pane let go of
 its tmux session). `sleepPane` sets it before `be.ptyKill`, so `onState` skips the reconnection and `/exit` handling for that exit;
 `restartNow` and the reconnection refuse a sleeping pane, PaneView doesn't launch it on mount, and any launch (`onOutput(id, false)`)
-clears it. `wake` clears it and runs `restartNow(id, banner, false, keep = true)`: `refreshSshSpec(p, true)` and
+clears it. `wake` runs `restartNow(id, banner, false, keep = true)` (the only call `restartNow` accepts for a sleeping pane): `refreshSshSpec(p, true)` and
 `refreshClaudeResume(p, true)` keep the conversation whatever *Resume conversations* says (startup does the same for sleeping
 panes). `hibernateTick` (every 30 s, every tab) asks `shouldHibernate` with Claude's own status (agent scan or OSC 7501),
 `lastActivity` (`TermHooks.onActivity` per output chunk, non-noise input) and `paneRes` CPU. `makeLive` checks the server with

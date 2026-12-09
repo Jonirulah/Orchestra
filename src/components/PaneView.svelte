@@ -148,6 +148,18 @@
   // Sleep (lifecycle.ts): the moon hibernates a plain Claude pane and detaches a kept-alive one; "Make it live" asks twice when
   // Claude may be working.
   const moon = $derived(moonAction({ claude: app.isClaudePane(pane), kept, sleeping: !!pane.sleep, running: live?.state === 'running' }));
+  let moonArmed = $state(false);
+  let moonTimer: number | undefined;
+  function moonClick() {
+    if (moon === 'detach') { app.detach(pane.id); return; }
+    if (app.hibernate(pane.id, moonArmed) === 'busy') {
+      moonArmed = true;
+      clearTimeout(moonTimer);
+      moonTimer = window.setTimeout(() => (moonArmed = false), 2600);
+      return;
+    }
+    moonArmed = false;
+  }
   let liveArmed = $state(false);
   let liveTimer: number | undefined;
   async function makeLive() {
@@ -221,7 +233,7 @@
   onpointerdown={() => app.focus(pane.id)} ondragover={onDragOver} ondragleave={() => (dropOver = false)} ondrop={onDrop}>
 
   <div class="head" draggable="true" ondragstart={onDragStart} ondblclick={() => app.toggleMaximize(pane.id)} oncontextmenu={headMenu}>
-    <span class="state" class:run={live?.state === 'running' && !dot} class:dead={exited && !dot} class:amber={dot === 'amber'} class:red={dot === 'red'}></span>
+    <span class="state" class:run={live?.state === 'running' && !dot} class:dead={exited && !dot && !pane.sleep} class:amber={dot === 'amber' && !pane.sleep} class:red={dot === 'red' && !pane.sleep}></span>
     <span class="kind"><Icon name={pane.icon} size={13} /></span>
     <span class="title">{pane.title}</span>
     {#if mark === 'done'}<span class="donemark" title={t('attention.pane.doneTitle')} aria-label={t('attention.pane.doneTitle')}>{t('attention.pane.done')}</span>{/if}
@@ -301,7 +313,9 @@
     {#if app.canMakeLive(pane) && !pane.sleep}<button class="iconbtn" class:armed={liveArmed} title={t('lifecycle.makeLiveTitle')} aria-label={t('lifecycle.makeLiveTitle')} onclick={() => void makeLive()}>
       {#if liveArmed}{t('lifecycle.makeLiveConfirm')}{:else}<Icon name="anchor" size={13} />{/if}
     </button>{/if}
-    {#if moon}<button class="iconbtn" title={moon === 'detach' ? t('lifecycle.detachTitle') : t('lifecycle.hibernateTitle')} aria-label={moon === 'detach' ? t('lifecycle.detachTitle') : t('lifecycle.hibernateTitle')} onclick={() => (moon === 'detach' ? app.detach(pane.id) : app.hibernate(pane.id))}><Icon name="moon" size={13} /></button>{/if}
+    {#if moon}<button class="iconbtn" class:armed={moonArmed} title={moon === 'detach' ? t('lifecycle.detachTitle') : t('lifecycle.hibernateTitle')} aria-label={moon === 'detach' ? t('lifecycle.detachTitle') : t('lifecycle.hibernateTitle')} onclick={moonClick}>
+      {#if moonArmed}{t('lifecycle.hibernateConfirm')}{:else}<Icon name="moon" size={13} />{/if}
+    </button>{/if}
     {#if app.canNewConversation(pane)}<button class="iconbtn" class:armed={newArmed} title={t('remote.session.newTitle')} aria-label={t('remote.session.newTitle')} onclick={() => void newConversation()}>
       {#if newArmed}{t('remote.session.newConfirm')}{:else}<Icon name="plus" size={13} />{/if}
     </button>{/if}
@@ -311,7 +325,7 @@
     </button>
   </div>
 
-  {#if kept && liveAcc && chosenAcc}
+  {#if kept && liveAcc && chosenAcc && !pane.sleep}
     <div class="keptbar" role="status">
       <span>{t('pane.keptOtherAccount', { real: liveAcc.name, chosen: chosenAcc.name })}</span>
       <button class="btn small" onclick={() => app.relaunchWithChosen(pane.id)}>{t('pane.keptRelaunch', { name: chosenAcc.name })}</button>

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { canMakeLive, cleanSleep, moonAction, shouldHibernate } from './lifecycle.ts';
 import type { IdleFacts } from './lifecycle.ts';
 import { DEFAULTS, clampSettings } from './settings.ts';
+import { sessionsByHost } from './hostsessions.ts';
 
 const MIN = 60_000;
 const facts = (over: Partial<IdleFacts> = {}): IdleFacts => ({
@@ -66,4 +67,14 @@ test('hibernateMinutes: off by default, only one of the offered choices', () => 
   assert.equal(DEFAULTS.hibernateMinutes, 0);
   assert.equal(clampSettings({ hibernateMinutes: 15 }).hibernateMinutes, 15);
   for (const v of [7, -5, 1e9, '15', null, Number.NaN]) assert.equal(clampSettings({ hibernateMinutes: v }).hibernateMinutes, 0, String(v));
+});
+
+test('the host session list shows a sleeping pane as hibernated or detached, never as exited', () => {
+  const deps = { agentStatus: () => undefined, look: () => 'exited' as const, silent: () => false, unseen: () => false };
+  const ws = [{ name: 'Main', panes: [
+    { id: 'a', kind: 'ssh', ref: 'h', title: 'A', remote: {}, sleep: 'hibernated' as const },
+    { id: 'b', kind: 'ssh', ref: 'h', title: 'B', remote: { tmux: 'orch-aaaaaaaa' }, sleep: 'detached' as const },
+    { id: 'c', kind: 'ssh', ref: 'h', title: 'C' },
+  ] }];
+  assert.deepEqual(sessionsByHost(ws, ['h'], deps).h.map((r) => r.state), ['hibernated', 'detached', 'exited']);
 });

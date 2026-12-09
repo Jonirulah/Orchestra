@@ -107,21 +107,23 @@ export interface KeptWatch {
   armedAt: number | null;
   /** The title spun (Claude worked) after that prompt. */
   working: boolean;
+  /** When it first spun after that prompt (ms): status lines from then on carry this turn's numbers. */
+  workingAt: number | null;
   /** When the title went back to ✳ after working (ms): the turn ended. */
   endedAt: number | null;
 }
 
-export const keptWatchFresh = (): KeptWatch => ({ armedAt: null, working: false, endedAt: null });
+export const keptWatchFresh = (): KeptWatch => ({ armedAt: null, working: false, workingAt: null, endedAt: null });
 
 /** The user sent a prompt: armed again, from scratch. */
 export function keptSubmit(now: number): KeptWatch {
-  return { armedAt: now, working: false, endedAt: null };
+  return { armedAt: now, working: false, workingAt: null, endedAt: null };
 }
 
 /** A title arrived. Unknown titles change nothing (never taken as idle). */
 export function keptTitle(w: KeptWatch, glyph: 'working' | 'idle' | null, now: number): KeptWatch {
   if (w.armedAt === null || glyph === null) return w;
-  if (glyph === 'working') return { ...w, working: true, endedAt: null };
+  if (glyph === 'working') return { ...w, working: true, workingAt: w.workingAt ?? now, endedAt: null };
   return w.working && w.endedAt === null ? { ...w, endedAt: now } : w;
 }
 
@@ -132,14 +134,19 @@ export function barPeak(bar: { fiveHour: { used: number } | null; sevenDay: { us
 }
 
 /**
- * Look for the limit notice now? Only after the whole sequence (armed, worked, stopped), for a status line that arrived after
- * the turn ended (`barAt`) and reports a window at `KEPT_LIMIT_PCT` or more, with the title still idle, the output settled
- * and nothing typed.
+ * Look for the limit notice now? Only after the whole sequence (armed, worked, stopped), for a status line of this turn (it
+ * arrived once Claude was working after the prompt, `barAt`: never the numbers of an earlier turn) that reports a window at
+ * `KEPT_LIMIT_PCT` or more, with the title still idle, the output settled and nothing typed.
  */
 export function keptShouldCheck(w: KeptWatch, f: { barAt: number; peak: number | null; glyph: 'working' | 'idle' | null; quietMs: number; draft: boolean }): boolean {
-  if (w.armedAt === null || !w.working || w.endedAt === null) return false;
-  if (f.barAt < w.endedAt || f.peak === null || f.peak < KEPT_LIMIT_PCT) return false;
+  if (w.armedAt === null || !w.working || w.workingAt === null || w.endedAt === null) return false;
+  if (f.barAt < w.workingAt || f.peak === null || f.peak < KEPT_LIMIT_PCT) return false;
   return f.glyph === 'idle' && f.quietMs >= SETTLE_MS && !f.draft;
+}
+
+/** What only waiting can fix: the title is idle again and nothing is typed, but the output hasn't settled yet. */
+export function keptWaitMore(w: KeptWatch, f: { glyph: 'working' | 'idle' | null; quietMs: number; draft: boolean }): boolean {
+  return w.endedAt !== null && f.glyph === 'idle' && !f.draft && f.quietMs < SETTLE_MS;
 }
 
 /** A kept-alive host-mate lets a rotation relaunch it only when it is attached, running and its title says idle with the
