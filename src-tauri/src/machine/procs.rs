@@ -36,6 +36,7 @@ fn resolve(pid: u32, nodes: &HashMap<u32, Node>, roots: &HashMap<u32, usize>, me
     let mut seen: HashSet<u32> = HashSet::from([pid]);
     let mut cur = pid;
     let mut found: Option<usize> = None;
+    let mut capped = false;
     loop {
         if let Some(&r) = roots.get(&cur) {
             found = Some(r);
@@ -46,6 +47,7 @@ fn resolve(pid: u32, nodes: &HashMap<u32, Node>, roots: &HashMap<u32, usize>, me
             break;
         }
         if chain.len() > MAX_DEPTH {
+            capped = true;
             break;
         }
         let Some(n) = nodes.get(&cur) else { break };
@@ -57,6 +59,13 @@ fn resolve(pid: u32, nodes: &HashMap<u32, Node>, roots: &HashMap<u32, usize>, me
         }
         chain.push(par);
         cur = par;
+    }
+    // A walk cut by the cap knows nothing about the processes it went through: one of them may be a step away from its
+    // root (the last one here can be the direct child of a pane's shell). Only the start is "no owner"; the others get
+    // their own walk. Memoising the whole chain made the result depend on the order the map was walked in.
+    if capped {
+        memo.insert(pid, None);
+        return None;
     }
     for p in chain {
         memo.insert(p, found);
@@ -160,6 +169,32 @@ mod tests {
         // Memoised walks reach the root in steps, but no single walk goes further than MAX_DEPTH without memo help.
         assert_eq!(o.get(&2), Some(&0));
         assert!(o.len() <= nodes.len());
+    }
+
+    /// The walk that hits the cap must not mark the processes it went through as ownerless. `owners` walks a HashMap, so
+    /// the order (and this failure, about 1 run in 150) was random; here the order is fixed: the deepest walk goes first.
+    /// Processes more than MAX_DEPTH steps below a root still depend on the order (a walk may end on a memoised answer
+    /// before the cap): only the ones within reach of the root are checked here.
+    #[test]
+    fn a_capped_walk_does_not_disown_the_chain() {
+        let mut nodes = HashMap::new();
+        nodes.insert(1, n(None, 0));
+        for p in 2..200u32 {
+            nodes.insert(p, n(Some(p - 1), 0));
+        }
+        let roots = HashMap::from([(1, 0)]);
+        let mut memo = HashMap::new();
+        // From 66 the walk passes 65 processes (66 down to 2) and stops at the cap one step short of the root.
+        assert_eq!(resolve(66, &nodes, &roots, &mut memo), None);
+        assert_eq!(resolve(2, &nodes, &roots, &mut memo), Some(0), "2 is the direct child of the root");
+        assert_eq!(resolve(65, &nodes, &roots, &mut memo), Some(0), "65 is exactly MAX_DEPTH steps away");
+        // Whatever order the map is walked in, every process within MAX_DEPTH steps of the root is owned.
+        for _ in 0..50 {
+            let o = owners(&nodes, &[1]);
+            for p in 1..=65u32 {
+                assert_eq!(o.get(&p), Some(&0), "pid {p}");
+            }
+        }
     }
 
     #[test]

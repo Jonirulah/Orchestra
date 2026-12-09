@@ -85,8 +85,12 @@ impl Spawner for Fake {
     fn spawn(&self, args: &[String], _env: &[(String, String)]) -> std::io::Result<Child> {
         let l = &args[args.iter().position(|x| x == "-L").unwrap() + 1];
         let local: u16 = l.split(':').nth(1).unwrap().parse().unwrap();
+        // When the port is taken (by another program, or by the watcher's own check that it is listening, which binds it
+        // for an instant), real ssh with ExitOnForwardFailure says so in these words and exits with 255. The fake said
+        // "fake: Only one usage of each socket address..." instead, which the watcher rightly took for an unknown error
+        // and gave up on (state Error), so the test failed now and then on a clash that ssh itself would have survived.
         let ps = match self.mode {
-            "up" => format!("try {{ $l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,{local});$l.Start();Start-Sleep 60 }} catch {{ [Console]::Error.WriteLine(\"fake: $_\"); exit 3 }}"),
+            "up" => format!("try {{ $l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,{local});$l.Start();Start-Sleep 60 }} catch {{ [Console]::Error.WriteLine('bind [127.0.0.1]:{local}: Address already in use'); [Console]::Error.WriteLine('channel_setup_fwd_listener_tcpip: cannot listen to port: {local}'); [Console]::Error.WriteLine('Could not request local forwarding.'); exit 255 }}"),
             "auth" => "[Console]::Error.WriteLine('demo@example.org: Permission denied (publickey).');exit 255".into(),
             _ => "[Console]::Error.WriteLine('ssh: connect to host example.org port 2222: Connection refused');exit 255".into(),
         };
@@ -101,8 +105,10 @@ impl Spawner for Fake {
     }
 }
 
+/// Short retry delays. The up timeout stays generous: it is how long a cold PowerShell may take to start on a busy runner,
+/// and none of these tests is about it.
 fn fast() -> Cfg {
-    Cfg { first_delay: Duration::from_millis(300), max_delay: Duration::from_secs(1), up_timeout: Duration::from_secs(15) }
+    Cfg { first_delay: Duration::from_millis(300), max_delay: Duration::from_secs(1), up_timeout: Duration::from_secs(30) }
 }
 
 fn wait_for(m: &Manager, id: &str, secs: u64, f: impl Fn(&Snap) -> bool) -> Snap {
@@ -118,8 +124,39 @@ fn wait_for(m: &Manager, id: &str, secs: u64, f: impl Fn(&Snap) -> bool) -> Snap
 }
 
 fn pid_alive(pid: u32) -> bool {
-    let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+    let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+}
+
+/// Polls `f` until it holds or `secs` pass (killing a process and freeing its port are not instant).
+fn eventually(secs: u64, f: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        if f() {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A port held by "another program", with the next one free, outside the range Windows hands out to bind(0) and to
+/// outgoing connections (49152-65535). The other tests of this binary run in parallel and take ports there all the
+/// time: one of them took the tunnel's port while it was down, and it came back on another one (which is right, but
+/// not what this test checks). The start is spread by pid and time so that two runs at once don't meet either.
+fn held_port() -> TcpListener {
+    let seed = std::process::id() as u64 ^ std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos() as u64;
+    for i in 0..4000u64 {
+        let p = 20_000 + ((seed.wrapping_mul(7919) + i * 211) % 25_000) as u16;
+        if let Ok(l) = TcpListener::bind(("127.0.0.1", p)) {
+            if local_free(p + 1) {
+                return l;
+            }
+        }
+    }
+    panic!("no free pair of ports between 20000 and 45000");
 }
 
 fn kill_pid(pid: u32) {
@@ -130,10 +167,10 @@ fn kill_pid(pid: u32) {
 fn supervise_up_down_up_and_shutdown() {
     let m = Manager::new(Arc::new(Fake { mode: "up" }), fast());
     // Preferred port taken by another program: the tunnel picks the next free one.
-    let hold = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let hold = held_port();
     let busy = hold.local_addr().unwrap().port();
     let s0 = m.start(FwdReq { dest: dest(), remote_port: 3000, local_port: Some(busy) }).unwrap();
-    let up = wait_for(&m, &s0.id, 20, |s| s.state == State::Up);
+    let up = wait_for(&m, &s0.id, 45, |s| s.state == State::Up);
     assert_ne!(up.local_port, busy);
     let pid = up.pid.unwrap();
     // Asking for the same tunnel again doesn't create another one.
@@ -141,15 +178,15 @@ fn supervise_up_down_up_and_shutdown() {
     assert_eq!(m.list().len(), 1);
     // The «ssh» dies: it is marked down and comes back on its own, on the SAME local port (the URL doesn't change).
     kill_pid(pid);
-    wait_for(&m, &s0.id, 10, |s| s.state != State::Up);
-    let back = wait_for(&m, &s0.id, 20, |s| s.state == State::Up && s.pid != Some(pid));
+    // Down, or already replaced by the next one (if this thread was not scheduled during the whole gap).
+    wait_for(&m, &s0.id, 10, |s| s.state != State::Up || s.pid != Some(pid));
+    let back = wait_for(&m, &s0.id, 45, |s| s.state == State::Up && s.pid != Some(pid));
     assert_eq!(back.local_port, up.local_port);
     let pid2 = back.pid.unwrap();
     m.shutdown();
     assert!(m.list().is_empty());
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(!pid_alive(pid2), "orphan ssh after shutdown");
-    assert!(local_free(up.local_port));
+    assert!(eventually(10, || !pid_alive(pid2)), "orphan ssh after shutdown");
+    assert!(eventually(10, || local_free(up.local_port)), "port {} still taken after shutdown", up.local_port);
 }
 
 #[test]

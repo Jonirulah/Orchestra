@@ -147,6 +147,19 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - Tests: the Windows argv quoting test of remote Claude waits for node's output file and answers ConPTY's cursor query whenever it
   comes, instead of fixed timeouts (it timed out once on CI).
 
+### Fixed
+- **Server metrics come back after a hidden window.** When the window came back just as Orchestra was releasing the metrics link
+  (hidden for over a minute), the server's metrics could stay at *unavailable: ssh failed* until the pane was reopened
+  (Windows: a killed ssh exits with code 1 and was taken for a failure).
+- Processes are no longer left out of their pane, now and then, when another process sits more than 64 levels deep below that
+  pane (a walk cut at that depth marked every process it went through as having no pane).
+- Tests that failed at random on CI or depended on the machine: the remote status line command gets a 120 s deadline (one run took
+  over 15 s on a busy CI runner) and says when it ran out of time; the MCP probe timeout test repeats with twice the time when
+  PowerShell did not even start in time, and waits for the grandchild to die instead of sleeping 300 ms; the port forward test
+  holds a port outside Windows' dynamic range and its fake ssh fails a taken port in ssh's own words; the single-instance test
+  accepts the reset of an over-long line; the Second Opinion tests no longer find the codex installed next to node (nvm for
+  Windows) or expect a live-file folder under the home folder not to be written as `~`.
+
 ## [0.6.2] - 2026-12-08
 
 Second Opinion tells the agent when to consult by itself, and the Super Intelligence level that enforces nothing is now

@@ -228,6 +228,8 @@ fn fake_def(mode: &str, pid_file: Option<&Path>) -> RawDef {
     }
 }
 
+/// Is `pid` still the fake's grandchild (PING.EXE)? The image is checked too, so a pid reused by another program
+/// while the test polls is not taken for a survivor.
 fn alive(pid: u32) -> bool {
     use std::os::windows::process::CommandExt;
     let out = Command::new("tasklist")
@@ -235,11 +237,27 @@ fn alive(pid: u32) -> bool {
         .creation_flags(0x0800_0000)
         .output()
         .unwrap();
-    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+    String::from_utf8_lossy(&out.stdout).to_ascii_uppercase().contains(&format!("\"PING.EXE\",\"{pid}\""))
 }
 
-fn read_pid(p: &Path) -> u32 {
-    std::fs::read_to_string(p).unwrap().trim().parse().unwrap()
+/// The grandchild's pid, once the fake wrote it. None: the fake never got that far.
+fn read_pid(p: &Path) -> Option<u32> {
+    std::fs::read_to_string(p).ok()?.trim().parse().ok()
+}
+
+/// Waits for `pid` to be gone: the job kill does not wait for the grandchild to finish dying, and a fixed 300 ms sleep
+/// was not always enough on a busy runner.
+fn gone_within(pid: u32, limit: Duration) -> bool {
+    let end = Instant::now() + limit;
+    loop {
+        if !alive(pid) {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[test]
@@ -249,9 +267,8 @@ fn probe_stdio_ok_and_tree_killed() {
     let r = probe_def(&fake_def("ok", Some(&pid_file)), &[], Duration::from_secs(20));
     // Cost: compact JSON of the 3 tools, `[{"name":"a"},{"name":"b"},{"name":"c"}]` = 40 bytes → ≈10 tokens.
     assert_eq!(r, ProbeResult::Ok { tools: 3, server_name: Some("fake-mcp".into()), version: Some("1.2.3".into()), tools_bytes: 40, tokens_est: 10 });
-    let pid = read_pid(&pid_file);
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(!alive(pid), "grandchild {pid} survived");
+    let pid = read_pid(&pid_file).expect("the fake answered, so it wrote its grandchild's pid first");
+    assert!(gone_within(pid, Duration::from_secs(10)), "grandchild {pid} survived");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -259,13 +276,25 @@ fn probe_stdio_ok_and_tree_killed() {
 fn probe_stdio_timeout_kills_tree() {
     let d = tmp("hang");
     let pid_file = d.join("pid.txt");
-    let t0 = Instant::now();
-    let r = probe_def(&fake_def("hang", Some(&pid_file)), &[], Duration::from_secs(4));
-    assert_eq!(r, ProbeResult::Timeout);
-    assert!(t0.elapsed() < Duration::from_secs(7), "{:?}", t0.elapsed());
-    let pid = read_pid(&pid_file);
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(!alive(pid), "grandchild {pid} survived");
+    // The fake starts its grandchild before anything else, but PowerShell 5.1 alone can take longer than the 4 s timeout
+    // to start on a busy CI runner. The probe then kills it before there is a tree, and there is no pid to check (this
+    // failed on CI as NotFound from reading the pid file). Such a run checks nothing, so it is repeated with twice the
+    // time; every run still has to time out, and on time.
+    let mut timeout = Duration::from_secs(4);
+    let pid = loop {
+        let _ = std::fs::remove_file(&pid_file);
+        let t0 = Instant::now();
+        let r = probe_def(&fake_def("hang", Some(&pid_file)), &[], timeout);
+        let took = t0.elapsed();
+        assert_eq!(r, ProbeResult::Timeout);
+        assert!(took < timeout + Duration::from_secs(3), "{took:?} for a timeout of {timeout:?}");
+        if let Some(pid) = read_pid(&pid_file) {
+            break pid;
+        }
+        assert!(timeout < Duration::from_secs(32), "the fake MCP server never started in {timeout:?}");
+        timeout *= 2;
+    };
+    assert!(gone_within(pid, Duration::from_secs(10)), "grandchild {pid} survived");
     let _ = std::fs::remove_dir_all(&d);
 }
 

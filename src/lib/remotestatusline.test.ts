@@ -114,12 +114,19 @@ const SAMPLE = JSON.stringify({
   effort: { level: 'medium' }, exceeds_200k_tokens: false,
 });
 
+// The command forks a dozen small programs (cat, base64, git, awk...). Under Git Bash each fork costs far more than on
+// Linux, and on a busy Windows CI runner (every test file runs in parallel) one run has taken more than 15 s. The deadline
+// only stops a sh that really hangs, so it is generous; running out of it fails with its own message, never as an empty
+// line that looks like a wrong answer.
+const SH_DEADLINE_MS = 120_000;
 function runSh(cmd: string, input: string): string | null {
   try {
-    return execFileSync('sh', ['-c', cmd], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 15000, cwd: process.platform === 'win32' ? process.env.TEMP : '/tmp' });
+    return execFileSync('sh', ['-c', cmd], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: SH_DEADLINE_MS, cwd: process.platform === 'win32' ? process.env.TEMP : '/tmp' });
   } catch (e) {
     const err = e as { code?: string; stdout?: string };
-    return err.code === 'ENOENT' ? null : (err.stdout ?? '');
+    if (err.code === 'ENOENT') return null;
+    if (err.code === 'ETIMEDOUT') throw new Error(`sh did not finish in ${SH_DEADLINE_MS / 1000} s (output so far: ${JSON.stringify(err.stdout ?? '')})`);
+    return err.stdout ?? '';
   }
 }
 const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
