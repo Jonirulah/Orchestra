@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BUNDLED_FONTS, bundledToLoad, groupFonts, firstFamily, isBundledFont, type InstalledFont } from './fontlist.ts';
+import { BUNDLED_FONTS, bundledInStack, bundledToLoad, groupFonts, firstFamily, isBundledFont, type InstalledFont } from './fontlist.ts';
 
 const f = (name: string, newSinceStart = false): InstalledFont => ({ name, newSinceStart });
 const among = (...names: string[]) => (n: string) => names.map((x) => x.toLowerCase()).includes(n.toLowerCase());
@@ -76,4 +76,10 @@ test('isBundledFont and bundledToLoad', () => {
   assert.equal(bundledToLoad("'jetbrains mono', monospace"), 'JetBrains Mono');
   // The first family decides: a system font first means nothing to load (the bundled fallback behind it loads by itself).
   assert.equal(bundledToLoad("'Consolas', 'Cascadia Code', monospace"), null);
+});
+
+test('bundledInStack: every bundled family of the list, fallbacks included, in order', () => {
+  assert.deepEqual(bundledInStack("'Consolas', 'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', monospace"), ['Cascadia Code', 'JetBrains Mono']);
+  assert.deepEqual(bundledInStack("'Fira Code', 'Cascadia Code', monospace"), ['Fira Code', 'Cascadia Code']);
+  assert.deepEqual(bundledInStack("'Hack', monospace"), []);
 });

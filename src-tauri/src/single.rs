@@ -10,7 +10,8 @@
 //!   A second launch that cannot take the lock connects there, says `orchestra-show`, waits for `orchestra-ok` and exits. The
 //!   worst any local program can do with that port is bring Orchestra's window to the front.
 //! - A copy that is still shutting down (an update relaunch) is waited for: the new one keeps trying the lock for a while.
-//!   If the running copy never answers, a message says so and this one exits: never two processes on one data folder.
+//!   If the running copy never answers, a message says so and this one exits: never two processes on one data folder
+//!   (unless the lock file cannot be opened at all, an unwritable folder: then Orchestra starts without the check).
 //!   The same pattern as Whip's single-instance check, with a lock file instead of a pid check.
 
 use std::fs::File;

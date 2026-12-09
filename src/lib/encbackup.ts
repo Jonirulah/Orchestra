@@ -210,7 +210,8 @@ export type EncErrorKey =
   | 'settings.data.enc.errDecrypt' | 'settings.data.enc.errContent' | 'settings.data.enc.errWrite'
   | 'settings.data.enc.errExpired' | 'settings.data.enc.errPlan' | 'settings.data.enc.errDesktopOnly'
   | 'settings.data.enc.errOther'
-  | 'settings.data.fixed.errPath' | 'settings.data.fixed.errFolder' | 'settings.data.fixed.errWrite' | 'settings.data.fixed.errNone';
+  | 'settings.data.fixed.errPath' | 'settings.data.fixed.errFolder' | 'settings.data.fixed.errWrite' | 'settings.data.fixed.errNone'
+  | 'settings.data.fixed.errContent';
 
 const CODES: Record<string, EncErrorKey> = {
   'encbackup:passphrase-weak': 'settings.data.enc.errWeak',
@@ -231,6 +232,7 @@ const CODES: Record<string, EncErrorKey> = {
   'backupfile:folder': 'settings.data.fixed.errFolder',
   'backupfile:write': 'settings.data.fixed.errWrite',
   'backupfile:none': 'settings.data.fixed.errNone',
+  'backupfile:content': 'settings.data.fixed.errContent',
 };
 
 /** Translation key for an error of the encrypted-backup commands. Unknown errors get a generic message: their text is not shown. */

@@ -18,7 +18,8 @@
 //! The helper processes this exe also runs as (ssh's askpass, agent hooks) have no Tauri handle: they inherit this process's
 //! `ORCHESTRA_INSTANCE` / `ORCHESTRA_DATA_DIR` and resolve the same instance (the folder's name was saved by `init` before any
 //! child existed). Nothing else is exported, so an Orchestra started from a pane with its own `ORCHESTRA_DATA_DIR` is resolved
-//! from that folder. `pty.rs` puts this process's own values back over whatever a pane's environment rows say.
+//! from that folder (unless the parent itself was named by `ORCHESTRA_INSTANCE`, which the child inherits and which wins over
+//! a folder). `pty.rs` puts this process's own values back over whatever a pane's environment rows say.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -173,7 +174,13 @@ fn random_hex6() -> String {
 
 fn folder_facts(dir: Option<&Path>) -> FolderFacts {
     let Some(dir) = dir else { return FolderFacts::default() };
-    let marker = std::fs::read_to_string(dir.join(MARKER)).ok().map(|s| s.chars().take(64).collect());
+    // Only a missing file means "no name yet". A file that cannot be read (locked, no permission, not UTF-8) is a damaged
+    // marker: refusing to start beats silently joining the normal vault.
+    let marker = match std::fs::read_to_string(dir.join(MARKER)) {
+        Ok(s) => Some(s.chars().take(64).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(String::from("\u{0}unreadable")),
+    };
     FolderFacts { marker, has_state: dir.join("state.json").is_file() }
 }
 
@@ -185,7 +192,14 @@ fn resolve_env(write_marker: bool) -> Result<Instance, Invalid> {
     let (i, write) = resolve(inst.as_deref(), data.as_deref(), default_data_dir().as_deref(), &facts, &random_hex6())?;
     if let (true, Some(text), Some(dir)) = (write_marker, write, dir) {
         // The helpers re-read this file: without it each would draw another random name (another vault service).
-        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(MARKER), text)).map_err(|_| Invalid::Unwritable)?;
+        // `create_new`: two first launches at once must agree on one name; the one that loses reads the winner's.
+        use std::io::Write;
+        std::fs::create_dir_all(&dir).map_err(|_| Invalid::Unwritable)?;
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(MARKER)) {
+            Ok(mut f) => f.write_all(text.as_bytes()).map_err(|_| Invalid::Unwritable)?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return resolve_env(false),
+            Err(_) => return Err(Invalid::Unwritable),
+        }
     }
     Ok(i)
 }
@@ -199,9 +213,10 @@ pub fn init() -> Result<&'static Instance, Invalid> {
     Ok(CURRENT.get_or_init(|| i))
 }
 
-/// This process's instance (helpers resolve it from the environment main left them; nothing is written).
+/// This process's instance (helpers resolve it from the environment they inherit; nothing is written).
 pub fn current() -> &'static Instance {
-    CURRENT.get_or_init(|| resolve_env(false).unwrap_or(Instance { name: Some("invalid".into()), data_override: None }))
+    // A helper with an environment main would have refused: a service name no valid instance can have, so it reads nothing.
+    CURRENT.get_or_init(|| resolve_env(false).unwrap_or(Instance { name: Some("!invalid".into()), data_override: None }))
 }
 
 /// This instance's data folder without a Tauri handle (helpers and the single-instance lock).
@@ -209,7 +224,7 @@ pub fn data_dir() -> Option<PathBuf> {
     default_data_dir().map(|d| current().data_dir(&d))
 }
 
-/// What the page shows: the instance name (None for the normal one) and its data folder.
+/// What the page shows: the instance name (None for the normal one).
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceInfo {
@@ -327,5 +342,18 @@ mod tests {
             let n = format!("{}-a1b2c3", name_base(raw));
             assert!(valid_name(&n).is_some(), "{n}");
         }
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_read_is_damaged_not_absent() {
+        let d = std::env::temp_dir().join(format!("orch-inst-marker-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(MARKER)).unwrap(); // a folder where the file should be: reading fails, not NotFound
+        std::fs::write(d.join("state.json"), "{}").unwrap();
+        let f = folder_facts(Some(&d));
+        assert!(f.marker.is_some(), "an unreadable marker must not count as missing");
+        assert_eq!(resolve(None, Some(d.to_str().unwrap()), Some(&def()), &f, "x").unwrap_err(), Invalid::Marker);
+        std::fs::remove_dir_all(&d).ok();
+        let gone = std::env::temp_dir().join(format!("orch-inst-none-{}", std::process::id()));
+        assert!(folder_facts(Some(&gone)).marker.is_none());
     }
 }

@@ -858,9 +858,11 @@ single-instance lock. The normal instance keeps exactly the names it always had 
 - The helper processes (ssh's askpass, agent hooks) have no Tauri handle: they inherit Orchestra's `ORCHESTRA_INSTANCE` /
   `ORCHESTRA_DATA_DIR` and resolve the same instance (a new folder's name is saved before any child starts; if it cannot be
   saved, Orchestra refuses to start). A pane's environment rows (or an imported backup's) cannot change it:
-  `pty.rs` puts Orchestra's own `ORCHESTRA_INSTANCE` / `ORCHESTRA_DATA_DIR` back over them, so a pane's askpass never reads another
-  instance's vault, and removes `WEBVIEW2_USER_DATA_FOLDER` (set for a separate instance's window) so a WebView2 app started in a pane
-  does not use Orchestra's profile.
+  `pty.rs` puts Orchestra's own `ORCHESTRA_INSTANCE` / `ORCHESTRA_DATA_DIR` back over them, so a row cannot point a pane's askpass
+  at another instance's vault (a command typed in the pane's shell can still change its own environment, as any program you run
+  can), and removes `WEBVIEW2_USER_DATA_FOLDER` from every pane (set for a separate instance's window, or by you) so a WebView2
+  app started in a pane does not use Orchestra's profile. A file that cannot be read where `instance-name` should be refuses
+  to start like a damaged one. An Orchestra started from a pane of an instance named by `ORCHESTRA_INSTANCE` inherits that name.
 - Not separated: what Orchestra writes into agent accounts of your Windows user (Claude themes and settings in account folders, the
   Antigravity plugin), and on SSH hosts the shared `~/.orchestra-jobs` and the `tmux -L orchestra` socket. Use another Windows user
   (or another `USERPROFILE`) to separate those. Credentials of an instance whose folder you delete stay in Credential Manager under
@@ -890,8 +892,8 @@ alternate data stream (`:`), wildcard or trailing dot/space, no device name (`NU
 the path (`.ssh`, `.claude*`, `.aws`… the list of the MCP file-transfer gate), a `.json` (plain) or `.orchbak` (encrypted) extension,
 an existing folder, and a target that is not a folder. A remembered entry that no longer passes reads as "none". Only a plain
 Orchestra backup (`app: "orchestra-backup"`) or an encrypted file made by the backend is written: to a new temporary file in the same
-folder (`create_new`, flushed), then renamed over the target; the file it replaces is kept once as `<name>.previous.<ext>`, so an
-export made by mistake does not destroy the only good copy. Errors are fixed codes, never the OS text (which can quote the path).
+folder (`create_new`, flushed), then renamed over the target; the file it replaces is first copied to `<name>.previous.<ext>`
+(one generation), so an export made by mistake does not destroy the only good copy and the target never stops existing. Errors are fixed codes, never the OS text (which can quote the path).
 
 The backup file is plain JSON in a place you choose, so it is built from allow-lists and contains **no secrets**: no SSH passwords or
 passphrases (they stay in Windows Credential Manager; the `hasPassword` / `hasPassphrase` flags and the vault entry name

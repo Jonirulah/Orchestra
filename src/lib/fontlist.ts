@@ -22,6 +22,13 @@ export function bundledToLoad(css: string): string | null {
   return BUNDLED_FONTS.find((b) => low(b) === low(first)) ?? null;
 }
 
+/** Every bundled family anywhere in a CSS list (in order): the fallbacks count too, since they are web fonts that shadow an
+ *  installed copy and must be loaded before xterm measures (a missing first font, or characters the first font lacks). */
+export function bundledInStack(css: string): string[] {
+  const names = css.split(',').map((p) => low(p.replace(/['"]/g, '').trim()));
+  return BUNDLED_FONTS.filter((b) => names.includes(low(b))).sort((a, b) => names.indexOf(low(a)) - names.indexOf(low(b)));
+}
+
 /** An installed family, as `list_fonts` returns it. */
 export interface InstalledFont {
   name: string;

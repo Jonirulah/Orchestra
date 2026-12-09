@@ -11,7 +11,7 @@ import '@xterm/xterm/css/xterm.css';
 import * as be from './backend.ts';
 import type { Pane } from './model.ts';
 import { DEFAULTS, fontStack } from './settings.ts';
-import { bundledToLoad } from './fontlist.ts';
+import { bundledInStack, bundledToLoad } from './fontlist.ts';
 import { themeOf } from './themes.ts';
 import { clearBackground } from './glass.ts';
 import type { TermTheme } from './themes.ts';
@@ -179,21 +179,21 @@ function withoutFirst(css: string): string {
   return rest || 'monospace';
 }
 
-/** Loads the bundled family a font list starts with (regular and bold), at most `timeoutMs`. Nothing to do for other fonts. */
+/** Loads every bundled family in a font list (the chosen one and the fallbacks), at most `timeoutMs`. */
 export async function loadTermFont(css: string, timeoutMs = 3000): Promise<void> {
-  const fam = fontPending(css);
-  if (!fam) return;
+  const fams = bundledInStack(css).filter((f) => !loadedFonts.has(f));
+  if (!fams.length) return;
   if (typeof document !== 'undefined' && document.fonts) {
     // Every face of the family, not only the one for Latin text: box drawing, braille (spinners), Greek… are separate files
     // (unicode-range) and would otherwise load lazily, after xterm cached the fallback's glyphs.
-    const faces = [...document.fonts].filter((f) => f.family.replace(/['"]/g, '') === fam);
+    const faces = [...document.fonts].filter((f) => fams.includes(f.family.replace(/['"]/g, '')));
     // allSettled: one face that fails to load must not stop the wait for the others.
     const all = Promise.allSettled(faces.map((f) => f.load()));
     let timer: number | undefined;
     await Promise.race([all.then(() => {}), new Promise<void>((r) => { timer = window.setTimeout(r, timeoutMs); })]);
     clearTimeout(timer);
   }
-  loadedFonts.add(fam);
+  for (const f of fams) loadedFonts.add(f);
 }
 
 export function initTerminals(h: TermHooks, o: TermOptions): void {

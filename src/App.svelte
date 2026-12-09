@@ -34,6 +34,7 @@
   }
   function onGuardDrag(e: DragEvent) {
     if (e.defaultPrevented) return; // a pane, the files drawer or a list took it
+    if (isEditableTarget(e.target as HTMLElement | null)) return; // text dragged into a field: the browser handles it
     e.preventDefault(); // otherwise WebView2 opens the dropped file in place of the app
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
   }

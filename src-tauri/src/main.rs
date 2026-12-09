@@ -146,7 +146,7 @@ fn main() {
 
 Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i18n-ignore: before the UI exists
                 ),
-                instance::Invalid::Marker => "The data folder's instance-name file is damaged. Fix or delete it and start Orchestra again.".into(), // i18n-ignore: before the UI exists
+                instance::Invalid::Marker => "The data folder's instance-name file cannot be read or is damaged. Restore it (it holds this instance's name; its saved secrets are under that name) and start Orchestra again.".into(), // i18n-ignore: before the UI exists
                 instance::Invalid::Unwritable => "Orchestra cannot write to its data folder (ORCHESTRA_DATA_DIR). Check the folder and its permissions.".into(), // i18n-ignore: before the UI exists
             });
             std::process::exit(2);

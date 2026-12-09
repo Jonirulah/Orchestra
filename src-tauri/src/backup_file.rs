@@ -40,6 +40,8 @@ pub mod err {
     pub const WRITE: &str = "backupfile:write";
     /// No fixed file chosen (or the remembered one is no longer a valid path).
     pub const NONE: &str = "backupfile:none";
+    /// The plain backup the page built is not one (or is over the size cap).
+    pub const CONTENT: &str = "backupfile:content";
 }
 
 /// Longest path accepted (Windows' classic limit; a backup folder never needs more).
@@ -133,8 +135,8 @@ pub fn previous_of(target: &Path) -> Option<PathBuf> {
     Some(target.with_file_name(format!("{stem}.previous.{ext}")))
 }
 
-/// `write_atomic`, keeping what it replaces as `previous_of(target)` (one generation). If the new file cannot be put in place
-/// the old one is put back.
+/// `write_atomic`, keeping what it replaces as `previous_of(target)` (one generation, copied before the new file is renamed
+/// over the target, so the target always exists).
 pub fn write_keeping_previous(target: &Path, text: &str) -> Result<(), &'static str> {
     let Some(prev) = previous_of(target) else { return write_atomic(target, text) };
     let had = std::fs::symlink_metadata(target).map(|m| m.is_file()).unwrap_or(false);
@@ -145,12 +147,12 @@ pub fn write_keeping_previous(target: &Path, text: &str) -> Result<(), &'static 
     let name = target.file_name().and_then(|n| n.to_str()).ok_or(err::PATH)?;
     let tmp = dir.join(format!(".{name}.{}.tmp", rand_hex()));
     write_new(&tmp, text)?;
-    if std::fs::rename(target, &prev).is_err() {
+    // A copy, not a rename: the target never stops existing, and if the copy fails nothing has changed yet.
+    if std::fs::copy(target, &prev).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return Err(err::WRITE);
     }
     std::fs::rename(&tmp, target).map_err(|_| {
-        let _ = std::fs::rename(&prev, target);
         let _ = std::fs::remove_file(&tmp);
         err::WRITE
     })
@@ -304,7 +306,8 @@ pub fn backup_forget_path(app: tauri::AppHandle, kind: Kind) -> Result<(), Strin
 pub async fn backup_write_plain(app: tauri::AppHandle, json: String) -> Result<String, String> {
     let data = data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        crate::encbackup::check_backup_json(&json).map_err(str::to_string)?;
+        // Not an Orchestra backup, or over the 5 MB cap: this row's own message, not the encrypted backup's.
+        crate::encbackup::check_backup_json(&json).map_err(|_| err::CONTENT.to_string())?;
         let target = target_for(&data, Kind::Plain).map_err(str::to_string)?;
         write_keeping_previous(&target, &json).map_err(str::to_string)?;
         Ok(target.to_string_lossy().into_owned())
