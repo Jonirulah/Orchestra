@@ -295,7 +295,7 @@ $T list-sessions -F '#{session_name}' 2>/dev/null | head -n 200 | while IFS= rea
   one P "$($T display-message -p -t "=$n:" '#{pane_current_path}' 2>/dev/null)"
   one T "$($T display-message -p -t "=$n:" '#{pane_title}' 2>/dev/null)"
   one X "$($T display-message -p -t "=$n:" '#{session_attached}' 2>/dev/null)"
-  for v in ORCHESTRA_ACCOUNT ORCHESTRA_SESSION ORCHESTRA_READY; do one E "$($T show-environment -t "=$n" "$v" 2>/dev/null)"; done
+  for v in ORCHESTRA_ACCOUNT ORCHESTRA_SESSION ORCHESTRA_READY ORCHESTRA_AGENT; do one E "$($T show-environment -t "=$n" "$v" 2>/dev/null)"; done
 done
 "#;
 
@@ -319,6 +319,8 @@ pub struct KeptSession {
     pub ready: bool,
     /// tmux clients attached to it right now (another Orchestra, another computer, a terminal): ending it cuts them off.
     pub attached: u32,
+    /// The agent it runs (`ORCHESTRA_AGENT`): `codex` or `opencode`; absent = Claude (also sessions made before plan F6.2).
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -386,6 +388,8 @@ pub fn parse_tmux_list(out: &[u8]) -> Result<TmuxListing, String> {
                     cur.session_id = crate::remote_launch::is_session_id(id).then(|| id.to_string());
                 } else if v == "ORCHESTRA_READY=1" {
                     cur.ready = true;
+                } else if let Some(a) = v.strip_prefix("ORCHESTRA_AGENT=") {
+                    cur.agent = matches!(a, "codex" | "opencode").then(|| a.to_string());
                 }
             }
             _ => {}

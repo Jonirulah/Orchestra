@@ -69,6 +69,8 @@ export function cleanKeptSessions(raw: unknown): KeptSession[] {
       name: o.name, activity, cwd: cleanShort(o.cwd, 1024), title: cleanShort(o.title),
       account: typeof o.account === 'string' && /^(@server|[A-Za-z0-9][A-Za-z0-9_.-]{0,79})$/.test(o.account) ? o.account : null,
       sessionId: isRemoteSessionId(o.sessionId) ? o.sessionId : null, ready: o.ready === true, attached,
+      // Codex or opencode (plan F6.2); anything else is a Claude session.
+      ...(o.agent === 'codex' || o.agent === 'opencode' ? { agent: o.agent } : {}),
     });
   }
   return out;

@@ -49,6 +49,13 @@ pub struct RemoteClaude {
     /// id, where Claude keeps the login the user made there. No token is sent and the vault is never read.
     #[serde(default)]
     pub login_account: Option<String>,
+    /// Codex or opencode instead of Claude (plan F6.2, remote_agents.rs): only with `server_login` (each CLI's own login on
+    /// the server). `session_id` then only names the kept-alive session's conversation mark.
+    #[serde(default)]
+    pub agent: Option<crate::remote_agents::RemoteAgent>,
+    /// The agent's own conversation id when the pane knows it (resumed if it exists), checked per agent.
+    #[serde(default)]
+    pub agent_session: Option<String>,
     /// Folder on the server (`~`, `~/rel` or `/abs`).
     pub cwd: String,
     /// Conversation id (lowercase UUID) chosen by Orchestra: resumed if its transcript exists on the server, created otherwise.
@@ -161,6 +168,10 @@ impl Cred<'_> {
 
 /// The spec's sign-in: exactly one of a token entry, the server's own login and an account's own login, each well formed.
 pub fn credential(rc: &RemoteClaude) -> Result<Cred<'_>, String> {
+    // Codex and opencode run with their own login on the server: never an Orchestra account's token or Claude login.
+    if rc.agent.is_some() && (!rc.server_login || rc.token_key.is_some() || rc.login_account.is_some()) {
+        return Err("Codex and opencode on a server use their own login there, never an account's.".into());
+    }
     match (rc.token_key.as_deref(), rc.server_login, rc.login_account.as_deref()) {
         (Some(k), false, None) if is_token_key(k) => Ok(Cred::Token(k)),
         (None, true, None) => Ok(Cred::Server),
@@ -420,8 +431,9 @@ fn dq(s: &str) -> String {
 /// Everything that can fail without the token (PATH, `claude` missing, the folder, the transcript lookup) runs BEFORE the
 /// marker, so a failed launch never receives it; the token is exported only on the line that `exec`s `claude`, so no other
 /// program on the server inherits it.
-fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>, args: &[String], cred: Cred<'_>) -> String {
+fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>, args: &[String], cred: Cred<'_>, agent: Option<(crate::remote_agents::RemoteAgent, Option<&str>)>) -> String {
     let n = nonce;
+    let bin = agent.map_or("claude", |(a, _)| a.bin());
     let token = matches!(cred, Cred::Token(_));
     // Inside a kept-alive session a failure ends the session (and the attached pane): leave the message on screen first.
     let x = if tmux.is_some() { "sleep 8; exit" } else { "exit" };
@@ -435,26 +447,32 @@ fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>, ar
     }
     // `claude` from the native installer lives in ~/.local/bin, which a non-login shell may lack; npm under nvm needs nvm.sh.
     s.push_str("PATH=\"$PATH:$HOME/.local/bin:$HOME/.claude/local:$HOME/.npm-global/bin\"; ");
+    if agent.is_some() {
+        // opencode's installer and bun put it here.
+        s.push_str("PATH=\"$PATH:$HOME/.opencode/bin:$HOME/.bun/bin\"; ");
+    }
     // The real program, not an alias or function (`exec` ignores those): `type -P` (bash), `whence -p` (zsh), `command -v` (sh).
-    let find_claude = "CL=$(type -P claude 2>/dev/null || whence -p claude 2>/dev/null || command -v claude 2>/dev/null); ";
-    s.push_str(find_claude);
+    let find_claude = format!("CL=$(type -P {bin} 2>/dev/null || whence -p {bin} 2>/dev/null || command -v {bin} 2>/dev/null); ");
+    s.push_str(&find_claude);
     s.push_str("case \"$CL\" in /*) ;; *) [ -s \"$HOME/.nvm/nvm.sh\" ] && . \"$HOME/.nvm/nvm.sh\" >/dev/null 2>&1; ");
-    s.push_str(find_claude);
+    s.push_str(&find_claude);
     s.push_str(";; esac; ");
-    s.push_str(&format!("case \"$CL\" in /*) ;; *) echo \"orchestra: claude is not installed on this server (or it is not on its PATH).\"; {x} 127;; esac; "));
+    s.push_str(&format!("case \"$CL\" in /*) ;; *) echo \"orchestra: {bin} is not installed on this server (or it is not on its PATH).\"; {x} 127;; esac; "));
     s.push_str(&format!("cd {} || {{ {x} 1; }}; ", cd_arg(cwd)));
     // One id for both cases: resumed when its transcript exists, otherwise a new conversation with that id. No glob (zsh aborts
     // on a glob with no match) and `command` so an alias can't stand in.
-    s.push_str(&format!(
-        "R=; command find \"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/projects\" -mindepth 2 -maxdepth 2 -name \"{session_id}.jsonl\" 2>/dev/null | command grep -q . && R=1; "
-    ));
+    if agent.is_none() {
+        s.push_str(&format!(
+            "R=; command find \"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/projects\" -mindepth 2 -maxdepth 2 -name \"{session_id}.jsonl\" 2>/dev/null | command grep -q . && R=1; "
+        ));
+    }
     // The account's own login: its folder is ready before the marker (the lookup above already used the shared `projects`).
     if let Cred::Login(id) = cred {
         s.push_str(&login_prep(id, x));
     }
     // Handshake. Echo off (again: `.bashrc` may have turned it on), and no marker (so no token) if it cannot be turned off.
-    s.push_str(&format!("stty -echo 2>/dev/null || {{ echo \"orchestra: cannot turn the terminal echo off; the account token was not sent.\"; {x} 1; }}; "));
-    let what = if token { "the account token" } else { "the agent settings" };
+    s.push_str(&format!("stty -echo 2>/dev/null || {{ echo \"orchestra: cannot turn the terminal echo off; nothing was sent.\"; {x} 1; }}; "));
+    let what = if token { "the account token" } else if agent.is_some() { "the launch" } else { "the agent settings" };
     s.push_str(&format!("printf \"orchestra: delivering {what}...\\r\\n%s%s\" \"ORCH-\" \"{n}\"; T=; D=; set --; "));
     // `<nonce>:E:` lines (agent variables) are only collected here, as positional parameters (`set -- "$@" …` appends one word
     // whatever it holds); they are exported right before `exec`, so nothing else on the server inherits them.
@@ -480,6 +498,10 @@ fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>, ar
         s.push_str("unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN; ");
     }
     s.push_str("for W in \"$@\"; do K=\"${W%%=*}\"; [ -n \"$K\" ] && export \"$K=${W#*=}\"; done; unset W K D; set --; ");
+    if let Some((a, session)) = agent {
+        s.push_str(&crate::remote_agents::exec_line(a, session, args));
+        return s;
+    }
     let extra: String = args.iter().map(|a| format!(" \"{a}\"")).collect();
     let tok = match cred {
         Cred::Token(_) => format!("{TOKEN_ENV}=\"$T\" "),
@@ -508,9 +530,19 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
         Some(t) if !is_tmux_name(t) => return Err("Invalid tmux session name.".into()),
         t => t,
     };
-    validate_claude_args(&rc.args)?;
+    match rc.agent {
+        Some(a) => crate::remote_agents::validate_agent_args(a, &rc.args)?,
+        None => validate_claude_args(&rc.args)?,
+    }
     let cred = credential(rc)?;
-    let inner = inner_script(&cwd, &rc.session_id, nonce, tmux, &rc.args, cred);
+    let agent = match (rc.agent, rc.agent_session.as_deref()) {
+        (Some(a), Some(id)) if crate::remote_agents::is_agent_session(a, id) => Some((a, Some(id))),
+        (Some(_), Some(_)) => return Err("Invalid conversation id.".into()),
+        (Some(a), None) => Some((a, None)),
+        (None, Some(_)) => return Err("Invalid conversation id.".into()),
+        (None, None) => None,
+    };
+    let inner = inner_script(&cwd, &rc.session_id, nonce, tmux, &rc.args, cred, agent);
     let outer = match tmux {
         None => format!(
             "stty -echo 2>/dev/null; mesg n 2>/dev/null; S={}; if command -v bash >/dev/null 2>&1; then exec bash -ic \"$S\"; elif command -v zsh >/dev/null 2>&1; then exec zsh -ic \"$S\"; fi; eval \"$S\"",
@@ -524,7 +556,7 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
                 Cred::Server => "server",
                 Cred::Login(_) => "login",
             };
-            keep_alive_script(name, account, signin, &rc.session_id, nonce, &inner, rc.fresh)
+            keep_alive_script(name, account, signin, rc.agent.map(|a| a.bin()), &rc.session_id, nonce, &inner, rc.fresh)
         }
     };
     if outer.contains('\'') {
@@ -544,7 +576,8 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
 ///   window's `read`, and only that window's `claude` gets it in its environment (no tmux environment ever holds it). The
 ///   session records the account id (never the token) as `ORCHESTRA_ACCOUNT`.
 /// - When claude exits the session is gone and the script exits 0; detached with the session still alive, it exits 3.
-fn keep_alive_script(name: &str, account: &str, signin: &str, session_id: &str, nonce: &str, inner: &str, fresh: bool) -> String {
+#[allow(clippy::too_many_arguments)]
+fn keep_alive_script(name: &str, account: &str, signin: &str, agent: Option<&str>, session_id: &str, nonce: &str, inner: &str, fresh: bool) -> String {
     let n = nonce;
     let t = format!("-t \"={name}\"");
     let mut s = String::from("stty -echo 2>/dev/null; mesg n 2>/dev/null; ");
@@ -552,6 +585,11 @@ fn keep_alive_script(name: &str, account: &str, signin: &str, session_id: &str, 
     if fresh {
         s.push_str(&format!("{TMUX} kill-session {t} >/dev/null 2>&1; "));
     }
+    // A session of another agent (Claude, Codex, opencode: `ORCHESTRA_AGENT`, absent = Claude) is never attached to this pane.
+    let want = agent.map_or(String::from("-ORCHESTRA_AGENT|ORCHESTRA_AGENT=claude|\"\""), |a| format!("ORCHESTRA_AGENT={a}"));
+    s.push_str(&format!(
+        "G=$({TMUX} show-environment {t} ORCHESTRA_AGENT 2>/dev/null); if {TMUX} has-session {t} 2>/dev/null; then case \"$G\" in {want}) ;; *) echo \"orchestra: this kept-alive session runs another agent; it was left as it is.\"; exit 1;; esac; fi; "
+    ));
     s.push_str(&format!("if [ \"$({TMUX} show-environment {t} ORCHESTRA_READY 2>/dev/null)\" = ORCHESTRA_READY=1 ]; then "));
     s.push_str(&format!("A=$({TMUX} show-environment {t} ORCHESTRA_ACCOUNT 2>/dev/null); "));
     // Also how it signs in (`ORCHESTRA_SIGNIN`, sessions made by this version): a pane only takes the "own login" mark from a
@@ -570,6 +608,7 @@ fn keep_alive_script(name: &str, account: &str, signin: &str, session_id: &str, 
     s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_ACCOUNT {account} >/dev/null 2>&1; "));
     // How it signs in (`token`, `server` or `login`): "Sign out on this server" ends exactly that account's login sessions.
     s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_SIGNIN {signin} >/dev/null 2>&1; "));
+    s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_AGENT {} >/dev/null 2>&1; ", agent.unwrap_or("claude")));
     // The conversation it was started with (a checked UUID), so "Kept-alive sessions…" can offer it back once no pane owns it.
     s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_SESSION {session_id} >/dev/null 2>&1; unset S R; "));
     s.push_str("fi; ");
@@ -687,6 +726,10 @@ pub fn launch(
     }
     // Another credential in the variables would replace the account's (its token or its own login).
     validate_remote_env(&r.env, !matches!(cred, Cred::Server))?;
+    // The agent variables were written for Claude (Settings -> Agents' remote opt-in says so): never to Codex or opencode.
+    if r.agent.is_some() && !r.env.is_empty() {
+        return Err("Agent variables are only sent to Claude on SSH hosts.".into());
+    }
     let born = cred.mark().ok_or("Invalid account token name.")?.to_string();
     let born_login = matches!(cred, Cred::Login(_));
     let nonce = new_nonce()?;

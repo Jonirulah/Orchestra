@@ -316,6 +316,8 @@ export interface RemoteClaudeMenu {
   keepAlive: boolean;
   /** `null` = the host's default. */
   open(target: ClaudeTarget | null, keepAlive: boolean): void;
+  /** "Open Codex here" / "Open opencode here" (plan F6.2). */
+  openAgent?(agent: 'codex' | 'opencode', keepAlive: boolean): void;
   /** "Folder, name and arguments…": the dialog that asks for them (and the account) before opening. */
   dialog?(keepAlive: boolean): void;
 }
@@ -339,6 +341,9 @@ export function remoteClaudeChoices(c: RemoteClaudeMenu, keep: boolean): MenuIte
     sep(`${id}s2`),
     // The `claude` already signed in on the server: no token is sent (still kept alive, resumed and restored).
     { id: `${id}:server`, label: t('remote.session.serverLogin'), hint: t('remote.session.serverLoginHint'), run: () => c.open({ kind: 'server' }, keep) },
+    ...(c.openAgent ? [sep(`${id}sa`),
+      { id: `${id}:codex`, label: t('remote.agent.openCodex'), hint: t('remote.agent.ownLoginHint'), run: () => c.openAgent?.('codex', keep) },
+      { id: `${id}:opencode`, label: t('remote.agent.openOpencode'), hint: t('remote.agent.ownLoginHint'), run: () => c.openAgent?.('opencode', keep) }] : []),
   ]);
 }
 

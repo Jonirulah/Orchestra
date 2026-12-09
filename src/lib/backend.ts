@@ -954,7 +954,7 @@ export async function remoteClaudeSettingsWrite(dest: import('./imagepaste.ts').
   return 'ok';
 }
 /** One of Orchestra's kept-alive tmux sessions on a host (remote_claude.rs `KeptSession`). Server data: display only. */
-export interface KeptSession { name: string; activity: number | null; cwd: string | null; title: string | null; account: string | null; sessionId: string | null; ready: boolean; attached: number }
+export interface KeptSession { name: string; activity: number | null; cwd: string | null; title: string | null; account: string | null; sessionId: string | null; ready: boolean; attached: number; agent?: string | null }
 export interface TmuxListing { tmux: boolean; versionOk: boolean; sessions: KeptSession[] }
 /** Whether the host has tmux and the sessions on Orchestra's own tmux server there. Throws `hostkey`, `auth`, `network: …`, `timeout`… */
 export async function remoteTmuxSessions(dest: import('./imagepaste.ts').UploadDest): Promise<TmuxListing> {
@@ -968,6 +968,11 @@ export async function remoteTmuxSessions(dest: import('./imagepaste.ts').UploadD
       { name: 'orch-demo0002', activity: now - 7200, cwd: '/home/dev', title: null, account: '@server', sessionId: null, ready: true, attached: 1 },
     ],
   };
+}
+/** The conversations of a Codex / opencode pane's folder on a host (plan F6.2, remote_agents.rs). Server data. */
+export async function remoteAgentSessions(dest: import('./imagepaste.ts').UploadDest, agent: 'codex' | 'opencode', cwd: string, login = false): Promise<import('./remoteagents.ts').AgentListing> {
+  if (inTauri) return invoke('remote_agent_sessions', { dest, agent, cwd, login });
+  return { missingFolder: false, missingAgent: false, now: Date.now(), sessions: [] };
 }
 /** What "Sign out on this server" did (remote_launch.rs `Logout`). */
 export type ServerLogout = 'removed' | 'removedNoLogout' | 'missing' | 'notOurs';

@@ -11,6 +11,7 @@
 // - a remote pane of an imported tab is HELD (`imported`): it starts only on a click, which names the server and the account.
 // - host trust and host keys only for hosts this import ADDED, with the file's destination unchanged.
 import { BYPASS_FLAG } from './claudelaunch.ts';
+import { AGENT_BYPASS_FLAG } from './agentargs.ts';
 import { sameDestination } from './hostgrants.ts';
 import { isServerLogin } from './remotelaunch.ts';
 import { displayName, providerOf } from './model.ts';
@@ -135,7 +136,11 @@ export function trustPlan(r: BackupResult, sections: BackupSections, picks: Back
     g.n++;
     if (p.remote.tmux) g.kept++;
     groups.set(key, g);
-    if (p.remote.args?.length) { withArgs++; if (p.remote.args.includes(BYPASS_FLAG)) bypass = true; }
+    if (p.remote.args?.length) {
+      withArgs++;
+      const flag = p.remote.agent ? AGENT_BYPASS_FLAG[p.remote.agent] : BYPASS_FLAG; // Codex has its own (plan F6.2)
+      if (flag && p.remote.args.includes(flag)) bypass = true;
+    }
   }
   for (const g of groups.values()) plan.items.push({ kind: 'remotePanes', ...g });
   if (withArgs) plan.items.push({ kind: 'paneArgs', n: withArgs, bypass });

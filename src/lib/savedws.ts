@@ -423,13 +423,14 @@ export function autosaveInto(list: SavedWorkspace[], id: string, snap: SavedWork
 
 /** What identifies a pane's conversation: a local one (`l|account|id`), a remote one (`r|destination|id`) and a kept-alive
  *  session (`t|destination|tmux`). Remote ones go by the host's destination, not its id (a restore may re-id hosts). */
-export interface ConvLike { kind: PaneKind; ref?: string; session?: string; remoteSession?: string; tmux?: string; dest?: string }
+export interface ConvLike { kind: PaneKind; ref?: string; session?: string; remoteSession?: string; agentSession?: string; tmux?: string; dest?: string }
 
 export function convKeys(c: ConvLike): string[] {
   const out: string[] = [];
   if (c.kind === 'agent' && c.ref && isSessionId(c.session)) out.push(`l|${c.ref}|${c.session}`);
   if (c.kind === 'ssh' && c.dest) {
     if (c.remoteSession) out.push(`r|${c.dest}|${c.remoteSession}`);
+    if (c.agentSession) out.push(`a|${c.dest}|${c.agentSession}`); // a Codex / opencode conversation (plan F6.2)
     if (c.tmux) out.push(`t|${c.dest}|${c.tmux}`);
   }
   return out;

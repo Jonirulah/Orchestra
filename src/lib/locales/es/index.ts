@@ -53,6 +53,7 @@ import codexhooks from './codexhooks.ts'; // codex-x
 import remoteSession from './remoteSession.ts';
 import lifecycle from './lifecycle.ts';
 import remoteLogin from './remoteLogin.ts';
+import remoteAgent from './remoteAgent.ts';
 
 export const es: Record<Key, string> = {
   ...app,
@@ -108,4 +109,5 @@ export const es: Record<Key, string> = {
   ...remoteSession,
   ...lifecycle,
   ...remoteLogin,
+  ...remoteAgent,
 };

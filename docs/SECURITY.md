@@ -786,6 +786,44 @@ pane (folder, resume, keep alive, rotation, restore). What bounds it:
   account and keep its login after you remove the account here (revoke it from your Claude account). A server you share or don't
   trust should use a token, or nothing. Conversations of all accounts on a server are one folder, as before.
 
+### Codex and opencode on a server (unreleased)
+
+*Open Codex here* / *Open opencode here* (host menu, also kept alive) and the *Agent* choice of *Open Claude here…* run that CLI on
+the server through the same remote launch (`remote_agents.rs`): the same `ssh` argument check, known host key, `sh -c` wrapper and
+kept-alive tmux script. **No rule change:** nothing secret is sent or written. Each CLI uses **its own login on the server**
+(`codex login` keeps `~/.codex/auth.json` there, `opencode auth login` its own file), exactly as if you ran it there by hand;
+Orchestra never reads or moves it. Bounds:
+
+- **Never an account.** The spec carries `serverLogin` and `agent` (a serde enum: `codex` or `opencode`); Rust refuses an agent with a
+  token entry or an account's own login, and refuses any agent variables for it (they were written for Claude, and the remote
+  opt-in says "to Claude"). The handshake still runs (it only ends the read), the vault is never read.
+- **Arguments** have the same allowlist as Claude's (flags with `=` values, safe characters, checked again in Rust at every launch),
+  with each agent's reserved flags: for Codex `resume`, `--last`, `--all`, `--no-daemon`, `--cd`/`-C`, `--remote`, and `--config`/`-c`,
+  `--profile`/`-p`, `--oss`, `--local-provider`, `--add-dir`, `--image`/`-i` (a config or profile can name commands); for opencode
+  `--continue`/`-c`, `--session`/`-s`, `--fork`, `--prompt`, `--port`, `--hostname`, `--mdns`, `--mdns-domain`, `--cors`,
+  `--print-logs`, `--log-level` (and `--help`/`--version` for both). Codex's
+  `--dangerously-bypass-approvals-and-sandbox` is allowed (a checkbox), and the encrypted restore lists it like Claude's
+  skip-permissions flag. The host's default `claude` arguments never apply to them.
+- **Their conversations.** Neither CLI can be given the id of a new conversation, so Orchestra learns it from the server: after an
+  Enter in the pane (5 s and 30 s later), before a relaunch or "Make it live", before hibernating and when restoring a pane that
+  hadn't learned it, one no-terminal `ssh` (`remote_agent_sessions`, the constant `sh -s` transport) lists the folder's
+  conversations: for Codex the start of the first line of the 100 newest rollouts, for opencode `opencode session list --format
+  json --max-count 500`. These automatic looks never ask for a login (a host whose login is typed can't be looked at: its panes
+  start new conversations); hibernating by hand may. The script runs without the server's `.bashrc`, so a `CODEX_HOME` or
+  `XDG_DATA_HOME` exported only there is not seen. The folder goes as base64, every
+  server line comes back as base64 and is parsed as data (ids checked per agent, only the resolved folder's). The pane takes the
+  newest one created since it started its conversation (the server's clock corrected with its own time) that no other pane of
+  that server holds, and resumes it next time (`codex resume <id>` only if that rollout exists; `opencode --session <id>`). This
+  is host-controlled data like the Claude status line: at worst a pane resumes another conversation of the same server user in
+  the same folder. A conversation a pane left (`/exit`, *+*) is never taken back. Known limit: two panes in the same folder that
+  start conversations close together can swap them, since the newest one not held by another pane wins.
+- **No residual processes.** `codex` gets `--no-daemon` when its own `--help` lists it (codex-cli 0.175; older versions have no
+  background server). Closing or hibernating the pane ends the TUI with the ssh; ending a kept-alive session kills it.
+- **Kept alive.** The session records `ORCHESTRA_AGENT` (`claude`, `codex`, `opencode`). A pane never attaches to a session of another
+  agent (the script stops with a message and leaves it running); *Kept-alive sessions…* reattaches each with its own agent.
+- **What they don't get:** no account, tag, quota, rotation, status line, conversation picker or agent variables; *Automatic*,
+  tags and the shared-host account ignore them.
+
 ### Sleeping panes (hibernate, detach, "Make it live") and kept-alive rotation
 
 Plan F3. Two rule changes, stated and justified below; the rest only closes processes or reuses the launch above.

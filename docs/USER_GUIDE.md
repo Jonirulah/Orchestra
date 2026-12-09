@@ -205,6 +205,16 @@ one account. *Open Claude here* lists that choice first (*Host default (…)*). 
 choice, a click shows the list of accounts instead. A host whose key is not known yet fails in `ssh` with nothing sent: Shift+click
 to connect once and accept the key.
 
+**Codex and opencode on a server.** Right-click a saved host → *Open Claude here* (or *…, kept alive*) → **Open Codex here** or
+**Open opencode here**, or choose the **Agent** in *Folder, name and arguments…* (folder, name, keep alive and the agent's own
+flags, such as `--model=gpt-5`). They run with **their own login on the server**: sign in there once (`codex login`, or
+`opencode auth login` / `/connect`), in the pane or a shell; Orchestra sends no account or token. Orchestra learns which
+conversation a pane started from the server a few seconds after you send a message, and resumes it on reconnect, restart,
+hibernation and when a saved or closed tab reopens. `/exit` or **+** (new conversation) starts a new one. Two panes in the same
+folder that start conversations close together may swap them. On a host whose login is typed (no saved password or key) Orchestra
+can't look at the server by itself, so those panes start new conversations. They have no account chip, tags, quota, rotation,
+automatic hibernation or conversation picker, and never get Claude's agent variables.
+
 **An account signed in on the server itself.** Instead of a token, an account can use **its own Claude login on a server**. In
 the host dialog, under **Accounts signed in on this server**, tick it (any Claude account: one with a folder here, or one added
 with **Add account → Claude → SSH hosts only** and no token). Then open Claude there with that account: the first pane shows

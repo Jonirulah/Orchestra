@@ -6,6 +6,10 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ## [Unreleased]
 
 ### Added
+- **Codex and opencode on SSH hosts.** *Open Codex here* / *Open opencode here* (and the *Agent* choice in *Open Claude here…*)
+  run them on the server with their own login there: folder, name, flags, kept alive, hibernation by hand and restore like Claude. Orchestra
+  learns each pane's conversation from the server and resumes it (`codex resume <id>`, `opencode --session <id>`). Nothing is
+  installed and no account or token is sent. See [SECURITY.md](docs/SECURITY.md#codex-and-opencode-on-a-server-unreleased).
 - **An account's own Claude login on a server.** In the host dialog, *Accounts signed in on this server* lets a Claude account run
   on that server with its own Claude login instead of its token: sign in once inside its first pane; Claude keeps the login in
   `~/.orchestra/claude-accounts/<id>` on that server (so, unlike a token, its credentials stay on that server's disk: a stated

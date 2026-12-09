@@ -44,6 +44,9 @@ import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import * as TG from './acctags.ts';
 import type { AccountTag, TagError, TagPolicy } from './acctags.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
+import { agentName, cleanListing, pickAgentSession } from './remoteagents.ts';
+import { cleanAgentArgs } from './agentargs.ts';
+import type { RemoteAgentKind } from './remotelaunch.ts';
 import { SERVER_LOGIN, autoRemoteAccounts, cleanPaneName, cleanRemote, hostLogin, isRemoteSessionId, isServerLogin, launchableAccount, loginLost, markAtLaunch, markFromReport, newSessionId, nextRemoteSession, remoteAccountById, remoteAccounts, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validRemoteDir, validToken } from './remotelaunch.ts';
 import type { RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
 import { cleanClaudeArgs } from './claudeargs.ts';
@@ -151,7 +154,14 @@ export type OpenReq =
   | { kind: 'mcplogin'; provider: Provider; accountId: string | null; name: string; cwd?: string; hint?: string };
 
 /** "Open Claude here…": this pane's folder, name and `claude` arguments (absent = the host's defaults). */
-export interface RemoteOpts { cwd?: string; name?: string; args?: string[]; sessionId?: string; tmux?: string }
+/** A remote pane's part for a NEW conversation (a copy, a held pane's "new conversation"): a new id and tmux name, and a Codex /
+ *  opencode pane forgets its learned conversation (it starts again from now). */
+function freshRemote(r: RemoteClaudePane): RemoteClaudePane {
+  const { agentSession: _a, ...rest } = r;
+  return { ...rest, sessionId: newSessionId(), ...(r.tmux ? { tmux: newTmuxName() } : {}), ...(r.agent ? { agentSince: Date.now() } : {}) };
+}
+
+export interface RemoteOpts { cwd?: string; name?: string; args?: string[]; sessionId?: string; tmux?: string; agent?: RemoteAgentKind }
 /** What a remote pane can switch to: an account holding a token, or the server's own login. */
 type SwitchTarget = { id: string; name: string };
 
@@ -518,6 +528,7 @@ class AppState {
         onInput: (id, data) => {
           if (classifyInput(data) !== 'noise') this.lastActivity.set(id, Date.now()); // focus and mouse reports are not activity
           this.drafts.set(id, nextDraft(this.drafts.get(id), data, Date.now()));
+          if (classifyInput(data) === 'submit' && this.paneById(id)?.remote?.agent) this.learnSoon(id);
           if (classifyInput(data) === 'submit') { this.limitArm(id); if (this.paneById(id)?.remote?.tmux) this.keptWatch.set(id, keptSubmit(Date.now())); }
         },
       },
@@ -598,6 +609,8 @@ class AppState {
     // A remote pane launches with its host as it is NOW (a login unticked or signed out since its spec was built).
     if (p.remote) this.refreshSshSpec(p, true);
     try { await this.refreshClaudeResume(p, forced); } catch { /* launch with whatever command it has */ }
+    // A Codex / opencode pane restored before it learned its conversation (Orchestra closed meanwhile): look for it now.
+    if (p.remote?.agent && !p.remote.agentSession && p.remote.agentSince) await this.learnAgentSession(id);
     return !this.paneById(id)?.held;
   }
 
@@ -2276,7 +2289,7 @@ class AppState {
    */
   async switchRemote(paneId: string, accountId: string, force = false): Promise<'busy' | void> {
     const pane = this.paneById(paneId);
-    if (!pane?.remote) return;
+    if (!pane?.remote || pane.remote.agent) return; // Codex / opencode panes have no Orchestra account
     if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
     // The server's own login is a choice too (no token): it has no quota, is in no tag and is never picked by a rotation.
     const acc: SwitchTarget | undefined = isServerLogin(accountId)
@@ -2315,7 +2328,7 @@ class AppState {
   private async nextInTagRemote(pane: Pane, force: boolean, to?: string): Promise<'busy' | void> {
     const tag = this.tagOf(pane);
     const accs = this.autoAccountsOn(this.hostOfPane(pane));
-    const from = pane.remote?.accountId;
+    const from = pane.remote?.agent ? undefined : pane.remote?.accountId;
     if (!tag || !from || !this.settings.remoteClaude) return;
     const nowSec = Date.now() / 1000;
     const marks = this.marks;
@@ -2708,6 +2721,24 @@ class AppState {
         return this.basePane('ssh', 'server', req.alias, `cfg:${req.alias}`, { program: 'ssh', args: sshAliasArgs(req.alias) });
       case 'remoteclaude': {
         const h = this.hosts.find((x) => x.id === req.hostId);
+        const agent = req.opts?.agent;
+        if (agent) {
+          // Codex or opencode (plan F6.2): each CLI's own login on the server, its own arguments (never the host's Claude
+          // ones), no account, tag or rotation. Its conversation is learned from the server (`learnAgentSession`).
+          if (!h || !isServerLogin(req.accountId)) return null;
+          const o = req.opts ?? {};
+          const cwd = o.cwd !== undefined && validRemoteDir(o.cwd) ? o.cwd.trim() : remoteDirOf(h);
+          const remote: RemoteClaudePane = { accountId: SERVER_LOGIN, cwd, sessionId: newSessionId(), agent, agentSince: Date.now() };
+          if (req.keepAlive) remote.tmux = isTmuxName(o.tmux) ? o.tmux : newTmuxName();
+          const args = cleanAgentArgs(agent, o.args);
+          if (args) remote.args = args;
+          const name = cleanPaneName(o.name);
+          if (name) remote.name = name;
+          const pane = this.basePane('ssh', 'bot', this.remoteTitleText(remote, h) ?? (h.name || h.host), h.id, remoteClaudeSpec(h, remote, this.settings.sshHostKeyPolicy));
+          this.paneDests.set(pane.id, dropDest(h));
+          pane.remote = remote;
+          return pane;
+        }
         // The server's own login (no token) or an account that holds a token or signs in there with its own login.
         const acc = isServerLogin(req.accountId) ? undefined : this.remoteAccountsOn(h).find((a) => a.id === req.accountId);
         if (!h || (!acc && !isServerLogin(req.accountId))) return null;
@@ -2872,6 +2903,8 @@ class AppState {
     // Orchestra, not an explicit close: nothing could reattach it afterwards).
     // A held pane never ran here: its kept-alive session may be another pane's (held `elsewhere`), so it is left alone.
     const kept = this.paneById(id);
+    for (const t0 of this.learnTimers.get(id) ?? []) clearTimeout(t0);
+    this.learnTimers.delete(id);
     if (kept?.remote?.tmux && !kept.held) this.endOnServer(kept);
     this.dropsOnClose([id]);
     this.conn.closed(id);
@@ -2920,7 +2953,12 @@ class AppState {
       // `keep`: waking a hibernated pane resumes its conversation even with "Resume conversations" off.
       this.refreshSshSpec(p, keep);
       if (h) this.paneDests.set(p.id, dropDest(h)); // relaunched now, with the host's current destination
-      void this.refreshClaudeResume(p, keep).then(() => {
+      const learning = !!p.remote?.agent;
+      const seq = (this.restartSeq.get(id) ?? 0) + 1;
+      this.restartSeq.set(id, seq);
+      void this.refreshClaudeResume(p, keep).then(() => (learning ? this.learnAgentSession(p.id) : undefined)).then(() => {
+        // The learning may take seconds: a pane closed, put to sleep or restarted again meanwhile is left as it is.
+        if (learning && (this.paneById(id) !== p || (p.sleep && !keep) || this.restartSeq.get(id) !== seq)) return;
         const snap = $state.snapshot(p) as Pane;
         // `fresh` only goes into this one launch (never saved): restarts, reconnections and reopening always reattach.
         if (fresh && snap.spec.remoteClaude?.tmux) snap.spec.remoteClaude.fresh = true;
@@ -2966,6 +3004,8 @@ class AppState {
       }
       // An account switch keeps the conversation whatever "Resume conversations" says: it is the point of the switch.
       p.remote = keepSession ? r : nextRemoteSession(r, { setting: this.settings.restoreClaudeSessions, ended: false });
+      // "Resume conversations" off: a Codex / opencode pane starts a new one too.
+      if (p.remote.agent && p.remote.sessionId !== r.sessionId) { const { agentSession: _a, ...rest } = p.remote; p.remote = { ...rest, agentSince: Date.now() }; }
       // The account's own login on this host (plan F6.1): when the host no longer lists a login the pane last ran with
       // (`loginOf`, set only by a launch or a session report: `noteLaunch`, `onRemoteAccount`), the spec carries no sign-in and
       // Rust refuses the launch: a lost choice never becomes "type the token".
@@ -2982,6 +3022,7 @@ class AppState {
     // server resumes it only if its transcript exists.
     if (!p?.remote || p.remote.tmux) return;
     p.remote = nextRemoteSession(p.remote, { setting: true, ended: true });
+    this.leaveAgentSession(p); // Codex / opencode after /exit: the next one is new
     delete p.autoName;
     this.remoteTitle(p);
     this.persist();
@@ -3027,6 +3068,63 @@ class AppState {
     this.open({ kind: 'remoteclaude', hostId, accountId: r.accountId, keepAlive, ...(r.tagId ? { tagId: r.tagId } : {}), ...(opts ? { opts } : {}) }, cell);
   }
 
+  /** "Open Codex here" / "Open opencode here" (plan F6.2): the agent with its own login on the server. Behind the same *Run
+   *  Claude on SSH hosts* opt-in as the remote launch it uses. */
+  openRemoteAgent(hostId: string, agent: RemoteAgentKind, keepAlive = false, cell?: { col: number; row: number }, opts?: RemoteOpts): void {
+    if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
+    if (!this.hosts.some((x) => x.id === hostId)) return;
+    this.open({ kind: 'remoteclaude', hostId, accountId: SERVER_LOGIN, keepAlive, opts: { ...(opts ?? {}), agent } }, cell);
+  }
+
+  /** The panes of host `hostId`'s server (same destination) other than `except` that hold an agent conversation id. */
+  private agentIdsElsewhere(p: Pane): string[] {
+    const dest = p.ref ? this.destOf(p.ref) : undefined;
+    return this.allPanes.filter((o) => o !== p && o.remote?.agent && o.ref && this.destOf(o.ref) === dest && o.remote.agentSession).map((o) => o.remote!.agentSession!);
+  }
+
+  /** Learns which of the server's conversations is this Codex / opencode pane's (remoteagents.ts), and keeps it in the pane
+   *  so the next launch resumes it. `quiet`: on its own (after an Enter): a failure says nothing. */
+  async learnAgentSession(id: string, quiet = true): Promise<void> {
+    const p = this.paneById(id);
+    const r = p?.remote;
+    const h = p ? this.hostOfPane(p) : undefined;
+    if (!p || !r?.agent || !h) return;
+    const askedAt = Date.now();
+    try {
+      const listing = cleanListing(r.agent, await be.remoteAgentSessions(uploadDest(h), r.agent, r.cwd, !quiet));
+      const q = this.paneById(id);
+      if (q !== p || !p.remote || p.remote.agent !== r.agent) return;
+      const pick = pickAgentSession(listing, { since: p.remote.agentSince, current: p.remote.agentSession, askedAt, claimed: [...this.agentIdsElsewhere(p), ...(this.agentRetired.get(id) ?? [])] });
+      if (pick && pick !== p.remote.agentSession) {
+        p.remote.agentSession = pick;
+        this.refreshSshSpec(p, true);
+        this.persist();
+      }
+    } catch (e) {
+      if (!quiet) this.toast(t('remote.agent.toast.learnFailed', { error: e instanceof Error ? e.message : String(e) }));
+    }
+  }
+  private learnTimers = new Map<string, number[]>();
+  /** The latest restart of each pane (a Codex / opencode restart waits for the learning: an older one then gives way). */
+  private restartSeq = new Map<string, number>();
+  /** Codex / opencode conversations a pane left (`/exit`, "+"): never taken back by its learning. */
+  private agentRetired = new Map<string, Set<string>>();
+  /** A Codex / opencode pane leaves its conversation: it is never learned back, and pending looks are dropped. */
+  private leaveAgentSession(p: Pane): void {
+    if (!p.remote?.agent) return;
+    for (const t0 of this.learnTimers.get(p.id) ?? []) clearTimeout(t0);
+    this.learnTimers.delete(p.id);
+    if (p.remote.agentSession) { const r = this.agentRetired.get(p.id) ?? new Set<string>(); r.add(p.remote.agentSession); this.agentRetired.set(p.id, r); }
+    delete p.remote.agentSession;
+    p.remote.agentSince = Date.now();
+  }
+  /** After an Enter in a Codex / opencode pane: look at the server a little later (its conversation exists from the first
+   *  message), and once more for a slow first answer or a `/new`. */
+  private learnSoon(id: string): void {
+    for (const t0 of this.learnTimers.get(id) ?? []) clearTimeout(t0);
+    this.learnTimers.set(id, [5_000, 30_000].map((ms) => window.setTimeout(() => void this.learnAgentSession(id), ms)));
+  }
+
   /** The name of a host's default (its tag's or account's), or undefined when it has none (automatic). */
   hostDefaultLabel(h: Pick<Host, 'claudeAccount'>): string | undefined {
     const d = h.claudeAccount;
@@ -3048,6 +3146,7 @@ class AppState {
       hostDefault: this.hostDefaultLabel(h),
       keepAlive,
       open: (target, keep) => { this.openRemoteClaude(h.id, target, keep); },
+      openAgent: (agent, keep) => { this.openRemoteAgent(h.id, agent, keep); },
       dialog: (keep) => { this.openClaudeDialog = { hostId: h.id, keepAlive: keep, canKeep: keepAlive }; },
     };
   }
@@ -3084,6 +3183,7 @@ class AppState {
     // The pane's own name (dialog, double-click or `/rename`), the one Claude gave the conversation, or its folder.
     const name = r.name || auto || folderName(r.cwd);
     if (name) return t('remote.session.paneTitle', { name, host });
+    if (r.agent) return t('remote.session.paneTitle', { name: agentName(r.agent), host }); // Codex / opencode in `~`
     const id = r.liveAccountId ?? r.accountId;
     if (isServerLogin(id)) return t('store.pane.remoteClaude', { name: t('remote.session.serverLogin'), host });
     const acc = this.remoteAccountById(id);
@@ -3151,7 +3251,7 @@ class AppState {
   private remoteSpawnOf(pane: Pane): RemoteClaudeSpawn | undefined {
     const rc = pane.spec.remoteClaude;
     this.noteLaunch(pane.id, rc);
-    if (!rc || !pane.remote || !this.settings.remoteAgentEnv) return rc;
+    if (!rc || !pane.remote || !this.settings.remoteAgentEnv || rc.agent) return rc; // never to Codex or opencode
     const acc = isServerLogin(pane.remote.accountId) ? undefined : this.accountById(pane.remote.accountId);
     // Next to a token or the account's own login, another credential in the variables would win over the account's.
     const env = remoteEnv($state.snapshot(this.settings.agentEnv) as EnvRow[], acc?.env, !!rc.tokenKey || !!rc.loginAccount);
@@ -3163,7 +3263,7 @@ class AppState {
   private followRemote(id: string): void {
     const bar = this.remote.takeBar(id);
     const p = this.paneById(id);
-    if (!bar || !p?.remote) return;
+    if (!bar || !p?.remote || p.remote.agent) return;
     if (bar.fiveHour || bar.sevenDay) this.noteLoginWorks(p);
     const elsewhere = new Set(this.allPanes.filter((o) => o !== p && o.ref === p.ref && o.remote).map((o) => o.remote!.sessionId));
     // The new process reports the pane's own conversation: the ids it left may be resumed again on purpose from now on.
@@ -3224,6 +3324,8 @@ class AppState {
     const status = p.remote ? this.remote.program(id)?.status : row?.statusKnown ? row.status : undefined;
     // Asks when Claude works or waits, or when it can't say (no status of its own, here or on the host).
     if (!force && (status === 'waiting' || asksBeforeNew({ running: this.live[id]?.state === 'running', status, remote: true }))) return 'busy';
+    // Codex / opencode: learn its conversation first, so waking resumes it.
+    if (p.remote?.agent) { void this.learnAgentSession(id, false).then(() => { if (this.paneById(id) === p && !p.sleep && !this.drafts.get(id)?.draft) this.sleepPane(id, 'hibernated'); }); return; }
     this.sleepPane(id, 'hibernated');
   }
 
@@ -3264,7 +3366,7 @@ class AppState {
       const go = shouldHibernate({
         minutes, claude: true, kept: !!p.remote?.tmux, running: live?.state === 'running' && !p.sleep && T.has(p.id),
         locked: this.rotating.has(p.id), status: status ?? undefined,
-        knowsConversation: local ? !!p.lastSession && !p.lastSession.ended : true,
+        knowsConversation: local ? !!p.lastSession && !p.lastSession.ended : p.remote?.agent ? !!p.remote.agentSession : true,
         draft: !!this.drafts.get(p.id)?.draft, lastActivity: this.lastActivity.get(p.id), startedAt: live?.startedAt, now,
         // Local: a process Claude started in the pane (a build, a dev server) still using CPU would be closed with it.
         childrenBusy: local && (paneRes.by[p.id]?.cpu ?? 0) >= SHOW_CPU_PCT,
@@ -3330,6 +3432,8 @@ class AppState {
       if (this.paneById(id) !== p || !p.remote || p.remote.tmux || !this.canMakeLive(p)) return;
       if (running) await T.drain(id);
       if (this.paneById(id) !== p || !p.remote) return;
+      // Codex / opencode: learn its conversation first, so the session resumes it.
+      if (p.remote.agent) { await this.learnAgentSession(id); if (this.paneById(id) !== p || !p.remote || p.remote.tmux) return; }
       const wasAsleep = p.sleep;
       delete p.sleep;
       const name = newTmuxName();
@@ -3423,6 +3527,7 @@ class AppState {
 
   /** A Claude pane whose folder's conversations can be listed: local Claude (its account folder), or Claude on a host. */
   canPickConversation(p: Pane): boolean {
+    if (p.remote?.agent) return false; // Codex / opencode: their own conversations, learned from the server
     if (p.remote) return this.settings.remoteClaude && !!this.hosts.find((x) => x.id === p.ref);
     const acc = p.kind === 'agent' ? this.accountById(p.ref) : undefined;
     return !!acc && isClaudeLaunch(p) && !!p.spec.cwd;
@@ -3524,6 +3629,7 @@ class AppState {
     const dest = h ? this.destOf(h.id) : undefined;
     const taken = !!s.sessionId && this.openConversations().flatMap(SW.convKeys).includes(`r|${dest ?? ''}|${s.sessionId}`);
     const sid = s.sessionId && !taken ? s.sessionId : undefined;
+    if (s.agent === 'codex' || s.agent === 'opencode') { this.openRemoteAgent(hostId, s.agent, true, undefined, { ...(cwd ? { cwd } : {}), tmux: s.name }); return; }
     return this.openRemoteClaude(hostId, null, true, undefined, { ...(cwd ? { cwd } : {}), ...(sid ? { sessionId: sid } : {}), tmux: s.name });
   }
 
@@ -3596,6 +3702,8 @@ class AppState {
       retired.add(old.sessionId);
       this.retiredIds.set(id, retired);
       p.remote.sessionId = chosen ?? newSessionId();
+      const leftAgent = p.remote.agentSession;
+      this.leaveAgentSession(p); // Codex / opencode: a new one
       if (chosen) retired.delete(chosen); // picked on purpose: it may be followed again
       delete p.autoName;
       // Kept alive: a new tmux session (the old one, with the old conversation, is ended on the server), so a failed launch
@@ -3619,6 +3727,7 @@ class AppState {
         // old session was ended): it keeps the new id and name for its next launch.
         if (this.paneById(id) === p && p.remote && !old.tmux) {
           p.remote.sessionId = old.sessionId;
+          if (leftAgent) { p.remote.agentSession = leftAgent; this.agentRetired.get(id)?.delete(leftAgent); } // Codex / opencode too
           if (old.name) p.remote.name = old.name;
           retired.delete(old.sessionId);
           this.remoteTitle(p);
@@ -4137,7 +4246,7 @@ class AppState {
       delete p.sleep; // a copy starts a new conversation (or session): nothing to wake
       delete p.autoName; // Claude's name was the source conversation's
       // Never two panes on one remote conversation or one kept-alive session.
-      if (p.remote) p.remote = { ...p.remote, sessionId: newSessionId(), ...(p.remote.tmux ? { tmux: newTmuxName() } : {}) };
+      if (p.remote) p.remote = freshRemote(p.remote);
       delete p.lastSession;
       if (p.held === 'elsewhere') delete p.held; // a new conversation is open nowhere else
       if (p.held) continue;
@@ -4161,13 +4270,14 @@ class AppState {
     return this.workspaces.flatMap((w) => w.panes.filter((p) => p.id !== except && !p.held).map((p) => ({
       paneId: p.id, wsId: w.id, kind: p.kind, ref: p.ref,
       session: p.lastSession && !p.lastSession.ended ? p.lastSession.id : undefined,
-      remoteSession: p.remote?.sessionId, tmux: p.remote?.tmux, dest: p.remote && p.ref ? this.destOf(p.ref) : undefined,
+      remoteSession: p.remote?.sessionId, agentSession: p.remote?.agentSession, tmux: p.remote?.tmux, dest: p.remote && p.ref ? this.destOf(p.ref) : undefined,
     })));
   }
   private convOf(p: Pane): SW.ConvLike {
     return {
       kind: p.kind, ref: p.ref, session: p.lastSession && !p.lastSession.ended ? p.lastSession.id : undefined,
-      remoteSession: p.remote?.sessionId, tmux: p.remote?.tmux, dest: p.remote && p.ref ? this.destOf(p.ref) : undefined,
+      // A Codex / opencode pane is also its own conversation's (never two TUIs on one).
+      remoteSession: p.remote?.sessionId, agentSession: p.remote?.agentSession, tmux: p.remote?.tmux, dest: p.remote && p.ref ? this.destOf(p.ref) : undefined,
     };
   }
 
@@ -4355,7 +4465,7 @@ class AppState {
   heldNewConversation(id: string): void {
     const p = this.paneById(id);
     if (p?.held !== 'elsewhere') return;
-    if (p.remote) p.remote = { ...p.remote, sessionId: newSessionId(), ...(p.remote.tmux ? { tmux: newTmuxName() } : {}) };
+    if (p.remote) p.remote = freshRemote(p.remote);
     delete p.lastSession;
     this.startHeld(id);
   }
