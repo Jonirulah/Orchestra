@@ -182,6 +182,12 @@ export async function saveState(json: string): Promise<void> {
   if (!inTauri) { localStorage.setItem('orchestra-state', json); return; }
   await invoke('save_state', { json });
 }
+/** Safety copy of the state before a backup import (Rust writes `<data dir>/backups/state-….json`, keeps the newest 5).
+ *  Returns the file's path. The browser demo keeps one in localStorage. */
+export async function stateSafetyCopy(json: string): Promise<string> {
+  if (!inTauri) { localStorage.setItem('orchestra-state-safety-copy', json); return '(browser demo: localStorage)'; } // i18n-ignore: demo path
+  return invoke<string>('state_safety_copy', { json });
+}
 /** State folder (the test browser has none: localStorage is used). */
 export async function dataDir(): Promise<string> {
   return inTauri ? invoke<string>('data_dir') : '(browser demo: localStorage)';
@@ -264,9 +270,10 @@ export interface EncDecrypted { token: string; backup: string; secrets: SecretNa
 export interface EncApplyReport { written: string[]; kept: string[]; mismatched: string[]; failed: string[] }
 
 /** Encrypts the backup plus its vault secrets and saves it where the user picks (native dialog). null = cancelled. */
-export async function backupEncrypt(json: string, passphrase: string, fileName: string): Promise<EncExported | null> {
+/** `hostSecrets`: the host vault entries in use now (hostgrants.ts `secretsInUse`); no other host entry is exported. */
+export async function backupEncrypt(json: string, passphrase: string, fileName: string, hostSecrets: string[]): Promise<EncExported | null> {
   if (!inTauri) throw new Error('encbackup:desktop-only');
-  return invoke<EncExported | null>('backup_encrypt', { json, passphrase, fileName });
+  return invoke<EncExported | null>('backup_encrypt', { json, passphrase, fileName, hostSecrets });
 }
 /** Decrypts: the non-secret backup JSON and the NAMES of the secrets (the values stay in Rust until applied). */
 export async function backupDecrypt(armored: string, passphrase: string): Promise<EncDecrypted> {

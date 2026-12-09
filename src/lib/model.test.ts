@@ -176,6 +176,11 @@ test('exportHosts: no secrets, no vault flags or ids', () => {
   assert.equal(o.hosts[0].authMethod, 'password');
 });
 
+test('exportHosts: no MCP agent access (only the user grants it, on this machine)', () => {
+  const txt = exportHosts([{ ...base, agentAccess: 'full' }]);
+  assert.ok(!txt.includes('agentAccess') && !txt.includes('full'), txt);
+});
+
 test('importing ~/.ssh/config: resolved data and existing aliases are skipped', () => {
   const cfg = [
     { alias: 'prod', hostname: '10.0.0.5', user: 'deploy', port: 2222, identityFile: '~/.ssh/id_prod', proxyJump: 'bastion' },

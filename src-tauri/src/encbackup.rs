@@ -431,8 +431,10 @@ struct PayloadIn {
 }
 
 /// Names of the vault entries to look for when exporting. Derived only from the backup's own host ids, the key files in
-/// `~/.ssh` and the fixed addon names, then filtered by the allowlist.
-fn candidates(backup: &serde_json::Value, key_names: &[String]) -> Vec<String> {
+/// `~/.ssh` and the fixed addon names, then filtered by the allowlist. A host entry also has to be in `in_use`: the entries
+/// the frontend says the host uses now (its "has a saved password / passphrase" flag). An entry left behind under a host id
+/// (saved for an address the host no longer has) never travels: on import it would be paired with the host's new address.
+fn candidates(backup: &serde_json::Value, key_names: &[String], in_use: &[String]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut push = |k: String| {
         if classify(&k).is_some() && !out.contains(&k) {
@@ -442,8 +444,11 @@ fn candidates(backup: &serde_json::Value, key_names: &[String]) -> Vec<String> {
     if let Some(hosts) = backup.get("hosts").and_then(|h| h.as_array()) {
         for h in hosts.iter().take(MAX_HOSTS) {
             if let Some(id) = h.get("id").and_then(|v| v.as_str()) {
-                push(format!("host:{id}:password"));
-                push(format!("host:{id}:passphrase"));
+                for k in [format!("host:{id}:password"), format!("host:{id}:passphrase")] {
+                    if in_use.contains(&k) {
+                        push(k);
+                    }
+                }
             }
         }
     }
@@ -479,6 +484,7 @@ pub fn export_with(
     store: &dyn SecretStore,
     keys: &dyn KeyDir,
     backup_json: &str,
+    in_use: &[String],
     pass: &str,
     kdf: KdfParams,
 ) -> Result<Sealed, &'static str> {
@@ -489,7 +495,7 @@ pub fn export_with(
     let raw = RawValue::from_string(backup_json.to_string()).map_err(|_| err::BACKUP_JSON)?;
     let mut secrets: Vec<SecretEntry> = vec![];
     let mut room = 0usize;
-    for key in candidates(&backup, &keys.names()) {
+    for key in candidates(&backup, &keys.names(), in_use) {
         let fp = match classify(&key) {
             Some(SecretClass::KeyPassphrase { name }) => match keys.fingerprint(&name) {
                 Some(f) => Some(f),
@@ -723,6 +729,7 @@ pub async fn backup_encrypt(
     json: String,
     passphrase: String,
     file_name: String,
+    host_secrets: Vec<String>,
 ) -> Result<Option<Exported>, String> {
     use tauri_plugin_dialog::DialogExt;
     let pass = Zeroizing::new(passphrase);
@@ -747,7 +754,7 @@ pub async fn backup_encrypt(
         else {
             return Ok(None);
         };
-        let sealed = export_with(&Vault, &ssh_dir(), &json, &pass, DEFAULT_KDF).map_err(str::to_string)?;
+        let sealed = export_with(&Vault, &ssh_dir(), &json, &host_secrets, &pass, DEFAULT_KDF).map_err(str::to_string)?;
         write_file(&target, &sealed.armored).map_err(str::to_string)?;
         Ok(Some(Exported { path: target.to_string_lossy().into_owned(), secrets: sealed.secrets }))
     })

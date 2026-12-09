@@ -43,6 +43,69 @@ pub fn save_state(app: AppHandle, json: String) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
+/// How many safety copies `state_safety_copy` keeps in `<data dir>\backups`.
+pub(crate) const SAFETY_COPIES_KEPT: usize = 5;
+/// A state bigger than this is not a state Orchestra wrote: refused (`state.json` is a few hundred KB; this is far above any real one).
+const SAFETY_COPY_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// Is `name` one of the files `write_safety_copy` creates (`state-<13 digits>-<2 digits>.json`)? Pruning only ever
+/// touches these, never anything else the user puts in the folder.
+fn is_safety_copy_name(name: &str) -> bool {
+    let Some(mid) = name.strip_prefix("state-").and_then(|r| r.strip_suffix(".json")) else { return false };
+    let b = mid.as_bytes();
+    b.len() == 16 && b[13] == b'-' && b[..13].iter().chain(&b[14..]).all(u8::is_ascii_digit)
+}
+
+/// Writes `json` (the current state, already scrubbed by the frontend) as a new file in `dir`, atomically, and deletes the
+/// oldest copies so `keep` remain. The name is chosen here, never by the caller. Returns the new file's path.
+pub(crate) fn write_safety_copy(dir: &std::path::Path, json: &str, now_ms: u128, keep: usize) -> Result<PathBuf, String> {
+    if json.len() > SAFETY_COPY_MAX_BYTES {
+        return Err("The state is too big to copy".into());
+    }
+    match serde_json::from_str::<serde_json::Value>(json) {
+        Ok(serde_json::Value::Object(_)) => {}
+        _ => return Err("The state to copy is not a JSON object".into()),
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    // Same millisecond (or a clock that went back): the next free sequence number, so a copy is never overwritten.
+    let ms = now_ms % 10_000_000_000_000;
+    let path = (0..100)
+        .map(|n| dir.join(format!("state-{ms:013}-{n:02}.json")))
+        .find(|p| !p.exists())
+        .ok_or_else(|| "Too many safety copies in the same millisecond".to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    // Names sort by time (fixed width), so the oldest come first. Best effort: a copy that can't be deleted stays.
+    let mut copies: Vec<String> = std::fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| is_safety_copy_name(n))
+        .collect();
+    copies.sort();
+    if copies.len() > keep {
+        for old in &copies[..copies.len() - keep] {
+            let _ = std::fs::remove_file(dir.join(old));
+        }
+    }
+    Ok(path)
+}
+
+/// Safety copy of the state before a backup import changes it: `<data dir>\backups\state-….json`, the newest
+/// `SAFETY_COPIES_KEPT` kept. The frontend sends the state it has in memory (what `state.json` is about to hold), without the
+/// custom environment rows whose names look like secrets; vault secrets are never in the state.
+#[tauri::command]
+pub fn state_safety_copy(app: AppHandle, json: String) -> Result<String, String> {
+    let dir = base_dir(&app)?.join("backups");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    write_safety_copy(&dir, &json, now, SAFETY_COPIES_KEPT).map(|p| p.to_string_lossy().into_owned())
+}
+
 /// Folder where the state is stored (`state.json`).
 #[tauri::command]
 pub fn data_dir(app: AppHandle) -> Result<String, String> {
@@ -100,7 +163,7 @@ pub fn open_account_dir(app: AppHandle, dir: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_account_dir, norm_dir, override_dir};
+    use super::{is_account_dir, is_safety_copy_name, norm_dir, override_dir, write_safety_copy};
     use std::ffi::OsString;
     use std::path::PathBuf;
 
@@ -129,6 +192,69 @@ mod tests {
         assert!(!is_account_dir(STATE, ""));
         assert!(!is_account_dir("no es json", r"C:\Users\me\.claude"));
         assert!(!is_account_dir("{}", r"C:\Users\me\.claude"));
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("orch-safety-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn names(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_safety_copy_holds_the_state_and_only_the_newest_ones_stay() {
+        let dir = scratch("keep");
+        let first = write_safety_copy(&dir, r#"{"n":0}"#, 1_000, 5).unwrap();
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), r#"{"n":0}"#);
+        // Something of the user's in the same folder is never pruned.
+        std::fs::write(dir.join("mine.json"), "{}").unwrap();
+        std::fs::write(dir.join("state-notes.json"), "{}").unwrap();
+        for i in 1..8u128 {
+            write_safety_copy(&dir, &format!(r#"{{"n":{i}}}"#), 1_000 + i, 5).unwrap();
+        }
+        let copies: Vec<String> = names(&dir).into_iter().filter(|n| is_safety_copy_name(n)).collect();
+        assert_eq!(copies.len(), 5);
+        assert_eq!(copies[0], "state-0000000001003-00.json"); // the 3 oldest were deleted
+        assert_eq!(copies[4], "state-0000000001007-00.json");
+        assert!(dir.join("mine.json").exists() && dir.join("state-notes.json").exists());
+        assert!(!names(&dir).iter().any(|n| n.ends_with(".tmp")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_in_the_same_millisecond_never_overwrite_each_other() {
+        let dir = scratch("same");
+        let a = write_safety_copy(&dir, r#"{"a":1}"#, 42, 5).unwrap();
+        let b = write_safety_copy(&dir, r#"{"b":2}"#, 42, 5).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), r#"{"a":1}"#);
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), r#"{"b":2}"#);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_safety_copy_refuses_what_is_not_a_state() {
+        let dir = scratch("bad");
+        assert!(write_safety_copy(&dir, "not json", 1, 5).is_err());
+        assert!(write_safety_copy(&dir, "[1,2]", 1, 5).is_err());
+        assert!(write_safety_copy(&dir, "\"x\"", 1, 5).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_copies_own_names_are_recognized() {
+        assert!(is_safety_copy_name("state-0000000001000-00.json"));
+        assert!(!is_safety_copy_name("state.json"));
+        assert!(!is_safety_copy_name("state-0000000001000-00.json.tmp"));
+        assert!(!is_safety_copy_name("state-000000000100a-00.json"));
+        assert!(!is_safety_copy_name("state-0000000001000_00.json"));
+        assert!(!is_safety_copy_name("state-0000000001000-000.json"));
+        assert!(!is_safety_copy_name("orchestra-backup-2026-01-01.json"));
     }
 
     #[test]
