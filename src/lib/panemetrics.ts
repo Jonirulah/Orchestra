@@ -1,5 +1,5 @@
 // Machine load in each pane's footer (setting `paneMetrics`): which machine each pane runs on, which machines must be read now
-// and what the footer shows. Pure (tested with node --test); the polling lives in panemetrics.svelte.ts.
+// and what the footer shows. Pure (tested with node --test); the polling lives in PaneMetricsHost.svelte.
 //
 // Rules:
 // - Local panes (shell, agent) show THIS computer; SSH panes of a saved host with `remoteMetrics` on show that server (the same
@@ -7,7 +7,8 @@
 // - Each distinct machine is read ONCE however many panes show it, and only while at least one of its panes is visible (active
 //   tab, not parked, the maximized one alone, no MCP/Usage view over the grid). Exited panes don't count. With the window hidden
 //   nothing is polled, and the server links follow the status bar's rule (released after 60 s hidden: remote_metrics.rs).
-// - A server stops being read LINGER_MS after its last pane leaves the screen, so flipping tabs doesn't reconnect each time.
+// - A server stops being read LINGER_MS after its last pane leaves the screen, so flipping tabs doesn't reconnect each time; at
+//   once when it has no live pane left (closed, host deleted or its metrics turned off).
 // - A server whose monitor FAILED is never released while any live pane of that host exists (in any tab): releasing it and
 //   asking again later would be a new SSH attempt per tab switch (a wrong password repeated = a lockout). It is retried only
 //   when the host's panes all close and a new one opens, as in the status bar.
@@ -20,8 +21,8 @@ import type { Level, Metrics, RemoteSnap } from './statusbar.ts';
 export type PaneLike = Pick<Pane, 'id' | 'kind' | 'ref' | 'parked'>;
 export interface WsLike { panes: readonly PaneLike[]; maximizedId?: string }
 
-/** Why an SSH pane has no server reading: the host has it off, it's a ~/.ssh/config alias, or its saved host is gone. */
-export type OffWhy = 'hostOff' | 'sshConfig' | 'noHost';
+/** Why an SSH pane has no server reading: the host has it off, a ~/.ssh/config alias, a quick connection (no saved host), or its saved host is gone. */
+export type OffWhy = 'hostOff' | 'sshConfig' | 'quick' | 'noHost';
 
 export type PaneMachine =
   | { kind: 'local' }
@@ -31,7 +32,8 @@ export type PaneMachine =
 /** The machine a pane runs on. `interval` = `remoteMetricsInterval` (s). */
 export function paneMachine(p: Pick<Pane, 'kind' | 'ref'>, hosts: readonly Host[], interval: number): PaneMachine {
   if (p.kind !== 'ssh') return { kind: 'local' };
-  if (p.ref?.startsWith('cfg:')) return { kind: 'off', why: 'sshConfig' };
+  if (!p.ref) return { kind: 'off', why: 'quick' };
+  if (p.ref.startsWith('cfg:')) return { kind: 'off', why: 'sshConfig' };
   const h = hostOfPane(p, hosts);
   if (!h) return { kind: 'off', why: 'noHost' };
   const req = rmReq(h, interval);
@@ -150,6 +152,8 @@ export class FooterMonitors {
   private held = new Map<string, Held>();
   private chain = new Map<string, Promise<unknown>>();
   private errs = new Map<string, string>();
+  /** References this class really holds in Rust per key (successful starts minus stops): a stop is only sent against one. */
+  private refs = new Map<string, number>();
   private be: RmBackend;
   private linger: number;
   constructor(be: RmBackend, linger = LINGER_MS) { this.be = be; this.linger = linger; }
@@ -165,9 +169,20 @@ export class FooterMonitors {
     void next.then(() => { if (this.chain.get(key) === next) this.chain.delete(key); });
   }
   private start(key: string, r: RmReq): void {
-    this.run(key, () => this.be.start(r).then(() => { this.errs.delete(key); }, (e: unknown) => { this.errs.set(key, e instanceof Error ? e.message : String(e)); }));
+    this.run(key, () => this.be.start(r).then(
+      () => { this.errs.delete(key); this.refs.set(key, (this.refs.get(key) ?? 0) + 1); },
+      (e: unknown) => { this.errs.set(key, e instanceof Error ? e.message : String(e)); },
+    ));
   }
-  private stop(key: string): void { this.run(key, () => this.be.stop(key)); }
+  /** Never sent for a start Rust refused: it would take away a reference that belongs to the status bar. */
+  private stop(key: string): void {
+    this.run(key, () => {
+      const n = this.refs.get(key) ?? 0;
+      if (n <= 0) return;
+      if (n === 1) this.refs.delete(key); else this.refs.set(key, n - 1);
+      return this.be.stop(key);
+    });
+  }
 
   /**
    * `want` = servers with a visible pane now; `live` = servers with a live pane in any tab; `failed(key)` = its last snapshot
@@ -185,7 +200,9 @@ export class FooterMonitors {
     for (const [k, h] of [...this.held]) {
       if (want.has(k)) continue;
       if (failed(k) && live.has(k)) { h.until = null; continue; }
-      if (h.until === null) h.until = now + this.linger;
+      // No live pane of that host left: released at once (so a reopened pane gets Rust's fresh attempt, and an opt-out is immediate).
+      if (!live.has(k)) h.until = now;
+      else if (h.until === null) h.until = now + this.linger;
       if (now >= h.until) { this.held.delete(k); this.errs.delete(k); this.stop(k); stopped.push(k); }
     }
     return { started, stopped };

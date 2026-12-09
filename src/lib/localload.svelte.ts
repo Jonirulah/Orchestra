@@ -11,7 +11,7 @@ export const localLoad = $state<{ m: Metrics | null }>({ m: null });
 /** Grace after the last user leaves before releasing the Rust sampler. */
 const RELEASE_MS = 1500;
 
-const users = new Map<number, number>(); // user id -> interval (s)
+const users = new Map<number, { sec: number; sample: boolean }>(); // user id -> interval (s), and whether it wants readings now
 let nextId = 1;
 let iv: ReturnType<typeof setInterval> | undefined;
 let curSec = 0;
@@ -25,32 +25,45 @@ async function tick() {
   try { localLoad.m = await metricsSample(); } catch { /* no data: users show dashes or "…" */ } finally { busy = false; }
 }
 
-function onVis() {
-  // Hidden: ticks are skipped. Shown again: a reading right away (as the status bar always did).
-  if (!document.hidden && users.size) void tick();
+/** The shortest interval among users that want readings now; 0 = nobody does (timer paused, sampler kept). */
+function wanted(): number {
+  const secs = [...users.values()].filter((u) => u.sample).map((u) => u.sec);
+  return secs.length ? Math.min(...secs) : 0;
 }
 
-function restart() {
-  const sec = Math.min(...users.values());
-  if (iv !== undefined && sec === curSec) return;
-  if (iv !== undefined) clearInterval(iv);
+function stopTimer() { if (iv !== undefined) { clearInterval(iv); iv = undefined; } curSec = 0; }
+
+/** (Re)starts the timer with a reading now. `force` re-phases it even with the same interval (window shown again). */
+function restart(force = false) {
+  const sec = wanted();
+  if (!sec || document.hidden) { stopTimer(); return; }
+  if (!force && iv !== undefined && sec === curSec) return;
+  stopTimer();
   curSec = sec;
   void tick();
   iv = setInterval(() => void tick(), sec * 1000);
 }
 
-/** Starts using the local readings every `sec` seconds (the shortest interval among users wins). Returns the release function. */
-export function useLocalLoad(sec: number): () => void {
+function onVis() {
+  // Hidden: no timer. Shown again: a reading right away and the timer re-phased from it (as the status bar always did), so no tick
+  // lands a few ms after it.
+  if (document.hidden) stopTimer(); else restart(true);
+}
+
+/**
+ * Starts using the local readings every `sec` seconds (the shortest interval among users that sample wins). `sample: false` keeps the
+ * Rust sampler and its history alive without reading (the status bar with no metric item, as before). Returns the release function.
+ */
+export function useLocalLoad(sec: number, sample = true): () => void {
   const id = nextId++;
-  users.set(id, sec);
+  users.set(id, { sec, sample });
   if (releaseTimer !== undefined) { clearTimeout(releaseTimer); releaseTimer = undefined; }
   if (!listening) { document.addEventListener('visibilitychange', onVis); listening = true; }
   restart();
   return () => {
     if (!users.delete(id)) return;
     if (users.size) { restart(); return; }
-    if (iv !== undefined) { clearInterval(iv); iv = undefined; }
-    curSec = 0;
+    stopTimer();
     document.removeEventListener('visibilitychange', onVis);
     listening = false;
     releaseTimer = setTimeout(() => {

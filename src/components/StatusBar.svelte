@@ -58,10 +58,9 @@
   // ---- sampling: only with the window visible and only if some item needs it ----
   // One timer shared with the pane footers (localload.svelte.ts): two would skew each other's rates and CPU. It releases the
   // Rust sampler (`metrics_reset`) when its last user leaves, as this bar did on unmount.
-  $effect(() => {
-    if (!needsMetrics) return;
-    return useLocalLoad(s.statusBarInterval);
-  });
+  // Held for the bar's whole life (sampling paused without metric items), so the sampler and its history are only released when
+  // the bar goes away, as before.
+  $effect(() => useLocalLoad(s.statusBarInterval, needsMetrics));
   const m = $derived(needsMetrics ? localLoad.m : null);
   onMount(() => () => { if (!preview) rmc.stopAll(); });
 

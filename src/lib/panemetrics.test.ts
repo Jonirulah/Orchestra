@@ -27,7 +27,7 @@ test('paneMachine: local kinds are this computer, SSH panes the server only with
   assert.deepEqual(paneMachine(p('a', 'ssh', 'h3'), HOSTS, 3), { kind: 'off', why: 'hostOff' });
   assert.deepEqual(paneMachine(p('a', 'ssh', 'cfg:myalias'), HOSTS, 3), { kind: 'off', why: 'sshConfig' });
   assert.deepEqual(paneMachine(p('a', 'ssh', 'gone'), HOSTS, 3), { kind: 'off', why: 'noHost' });
-  assert.deepEqual(paneMachine(p('a', 'ssh'), HOSTS, 3), { kind: 'off', why: 'noHost' });
+  assert.deepEqual(paneMachine(p('a', 'ssh'), HOSTS, 3), { kind: 'off', why: 'quick' });
 });
 
 // ---------- visibility ----------
@@ -157,8 +157,10 @@ test('FooterMonitors: one start per server; it lingers before the stop', async (
   c.sync(600, none, new Set([K1]), never);
   assert.deepEqual(c.sync(1599, none, new Set([K1]), never).stopped, []);
   assert.deepEqual(c.sync(1600, none, new Set([K1]), never).stopped, [K1]);
+  c.sync(1700, want(3, 'x1'), new Set([K1]), never);
+  assert.deepEqual(c.sync(1701, none, new Set(), never).stopped, [K1], 'no live pane left (closed, host off): no linger');
   await flush();
-  assert.deepEqual(be.log, [`start ${K1} 3`, `stop ${K1}`]);
+  assert.deepEqual(be.log, [`start ${K1} 3`, `stop ${K1}`, `start ${K1} 3`, `stop ${K1}`]);
   assert.equal(be.refs.get(K1), 0);
   assert.equal(LINGER_MS, 60_000);
 });
@@ -177,9 +179,8 @@ test('FooterMonitors: a failed server is never released while its host has a liv
   }
   await flush();
   assert.deepEqual(be.log, [`start ${K1} 3`], 'one attempt, no stop');
-  // Its last pane closed: released after the linger.
-  c.sync(t, none, new Set(), failed);
-  assert.deepEqual(c.sync(t + 1000, none, new Set(), failed).stopped, [K1]);
+  // Its last pane closed: released at once, so a pane opened again gets a fresh attempt (Rust retries on its first reference).
+  assert.deepEqual(c.sync(t, none, new Set(), failed).stopped, [K1]);
 });
 
 test('FooterMonitors: a stop never overtakes its start, and an interval change restarts then releases', async () => {
@@ -198,9 +199,14 @@ test('FooterMonitors: a stop never overtakes its start, and an interval change r
   assert.deepEqual(c.keys(), []);
 });
 
-test('FooterMonitors: a refused start is reported for the footer', async () => {
-  const c = new FooterMonitors(new Fake(0, true), 0);
+test('FooterMonitors: a refused start is reported, and no stop is sent for it (it would take the status bar\'s reference)', async () => {
+  const be = new Fake(0, true);
+  const c = new FooterMonitors(be, 0);
   c.sync(0, want(3, 'x1'), new Set([K1]), never);
   await flush();
   assert.equal(c.startError(K1), 'invalid host');
+  c.sync(1, want(5, 'x1'), new Set([K1]), never); // interval change: start (refused again) + stop
+  c.stopAll();
+  await flush();
+  assert.deepEqual(be.log, [`start ${K1} 3`, `start ${K1} 5`]);
 });

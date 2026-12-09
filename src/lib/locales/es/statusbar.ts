@@ -118,10 +118,12 @@ export default {
   'statusbar.pane.unavailable': 'Carga del servidor no disponible',
   'statusbar.pane.off.hostOff': 'Carga del servidor desactivada en este host',
   'statusbar.pane.off.sshConfig': 'Sin carga del servidor para hosts de ~/.ssh/config',
+  'statusbar.pane.off.quick': 'Sin carga del servidor en conexiones rápidas',
   'statusbar.pane.off.noHost': 'Sin host guardado',
   'statusbar.pane.offTip.hostOff': 'Para ver aquí la carga de este servidor, abre el diálogo del host y activa «Mostrar métricas del servidor en la barra de estado».',
   'statusbar.pane.offTip.sshConfig': 'Los hosts de ~/.ssh/config no tienen ajustes en Orchestra. Guarda el host para activar sus métricas del servidor.',
+  'statusbar.pane.offTip.quick': 'Las conexiones rápidas no tienen ajustes en Orchestra. Guarda el host para activar sus métricas del servidor.',
   'statusbar.pane.offTip.noHost': 'El host guardado de este panel ya no existe.',
   'statusbar.settings.paneLabel': 'Mostrar la carga de la máquina en cada panel',
-  'statusbar.settings.paneHint': 'Una línea fina bajo cada panel visible con la CPU, la RAM y la GPU de la máquina donde corre: este equipo para los paneles locales, el servidor para los hosts SSH con «Mostrar métricas del servidor en la barra de estado» activado. Cada máquina se lee una sola vez, y solo mientras alguno de sus paneles está a la vista.',
+  'statusbar.settings.paneHint': 'Una línea fina bajo cada panel visible con la CPU, la RAM y la GPU de la máquina donde corre: este equipo para los paneles locales, el servidor para los hosts SSH con «Mostrar métricas del servidor en la barra de estado» activado. Cada máquina se lee una sola vez; un servidor, solo mientras alguno de sus paneles está a la vista (y un minuto más).',
 } as const;

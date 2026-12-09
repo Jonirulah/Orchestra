@@ -325,10 +325,11 @@ there is a GPU, GPU and VRAM of the machine the pane runs on, so you can watch s
 
 - **Local panes** (terminals, agents) show this computer.
 - **SSH panes** show the server when its host has **Show server metrics in the status bar** on, through the same small connection
-  as the status bar (never a second one). Other SSH panes show a hint instead: *Server load off for this host*, or *No server load for
-  ~/.ssh/config hosts* (save the host to turn it on). They never show your computer's numbers.
-- Each machine is read once however many panes show it, and only while one of its panes is on screen (plus a minute after, so switching
-  tabs does not reconnect). Nothing is read while the window is hidden.
+  as the status bar (never a second one). Other SSH panes show a hint instead: *Server load off for this host*, or, for
+  `~/.ssh/config` hosts and quick connections, a note to save the host first. They never show your computer's numbers.
+- Each machine is read once however many panes show it. For the footers, a server is read only while one of its panes is on screen
+  (plus a minute after, so switching tabs does not reconnect); with the status bar on, its own rule also applies (any open pane of
+  the host). While the window is hidden the footers stop reading; the server connection is released after a minute hidden.
 - If the server cannot be read, the line says *Server load unavailable*; hover it for the reason (the same as in the status bar).
   A host that failed is not tried again on every tab switch: close all its panes and open one to retry.
 - The intervals are the status bar's (*Interval* and *Server metrics interval*); with the bar off they appear under this setting.

@@ -118,10 +118,12 @@ export default {
   'statusbar.pane.unavailable': 'Server load unavailable',
   'statusbar.pane.off.hostOff': 'Server load off for this host',
   'statusbar.pane.off.sshConfig': 'No server load for ~/.ssh/config hosts',
+  'statusbar.pane.off.quick': 'No server load for quick connections',
   'statusbar.pane.off.noHost': 'No saved host',
   'statusbar.pane.offTip.hostOff': 'To see this server\'s load here, open the host\'s dialog and turn on "Show server metrics in the status bar".',
   'statusbar.pane.offTip.sshConfig': 'Hosts from ~/.ssh/config have no settings in Orchestra. Save the host to turn on its server metrics.',
+  'statusbar.pane.offTip.quick': 'Quick connections have no settings in Orchestra. Save the host to turn on its server metrics.',
   'statusbar.pane.offTip.noHost': 'The saved host of this pane no longer exists.',
   'statusbar.settings.paneLabel': 'Show machine load in each pane',
-  'statusbar.settings.paneHint': 'A thin line under each visible pane with the CPU, RAM and GPU of the machine it runs on: this computer for local panes, the server for SSH hosts with "Show server metrics in the status bar" on. Each machine is read once, and only while one of its panes is visible.',
+  'statusbar.settings.paneHint': 'A thin line under each visible pane with the CPU, RAM and GPU of the machine it runs on: this computer for local panes, the server for SSH hosts with "Show server metrics in the status bar" on. Each machine is read once; a server only while one of its panes is visible (plus a minute).',
 } as const;

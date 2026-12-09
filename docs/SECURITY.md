@@ -680,9 +680,9 @@ written first; if it cannot be, nothing is applied. The import never takes the t
 
 The status bar reads only local, aggregate numbers through `sysinfo`: global CPU %, memory and swap totals, summed disk read/write and
 network byte counters, uptime and the computer name. No process list, file name, address or packet content is read; nothing is stored,
-logged or sent anywhere (no network code is involved). Sampling runs only while the bar (or *Show machine load in each pane*, with a
-local pane on screen) is on and the window is visible; one shared timer serves both, and the sampler is released when the last one
-stops. The usage item reuses the quota data Orchestra already holds. There is no remote sampling unless you enable it per host (next
+logged or sent anywhere (no network code is involved). Sampling runs only while the window is visible and the bar is on (with a metric item), or *Show
+machine load in each pane* is on with a local pane on screen (or within a minute of one); one shared timer serves both, and the sampler
+is released when the last of them stops. The usage item reuses the quota data Orchestra already holds. There is no remote sampling unless you enable it per host (next
 section).
 
 ## Remote (server) metrics
@@ -693,10 +693,12 @@ counts toward `fail2ban` / `MaxSessions` limits, and it reuses the same saved cr
 
 The pane footers (*Show machine load in each pane*, off by default) use the SAME monitor, never a connection of their own: one per
 destination, whatever reads it. With the status bar off, a footer holds the monitor while a pane of the host is visible, plus 60 s
-after the last one leaves the screen, so switching tabs does not reconnect. A monitor that failed (host key, login, unsupported,
+after the last one leaves the screen while the host still has a live pane (so switching tabs does not reconnect); it is dropped at once
+when the host has no live pane left, or its metrics are turned off. A monitor that failed (host key, login, unsupported,
 network) is NOT released while any live pane of that host exists, in any tab: releasing it and asking again on the next tab switch
 would be a fresh login attempt each time, the lockout loop the rule below avoids. It is tried again only once every pane of that host
-has closed and a new one opens (as with the status bar). The footers add no new argument, command, credential path or retry edge.
+has closed and a new one opens (as with the status bar). The footers add no new argument, command or credential path; the only new
+retry edge is user-initiated: turning *Show machine load in each pane* off and on again releases and asks again.
 
 - **Host key never auto-accepted.** The monitor always runs with `StrictHostKeyChecking=yes` (never `no`, never `accept-new`, whatever the
   host's policy). A host whose key is not already in `known_hosts` fails with "host key not trusted yet: connect with a normal pane
