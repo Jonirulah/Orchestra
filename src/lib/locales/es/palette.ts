@@ -13,4 +13,7 @@ export default {
   'palette.signIn': 'Iniciar sesión · {name}',
   'palette.openSaved': 'Abrir espacio «{name}»',
   'palette.savedHint': 'guardado',
+  'palette.layoutAuto': 'Distribución automática',
+  'palette.layoutOneTwo': 'Distribución 1 + 2 (uno grande, dos apilados)',
+  'palette.movePaneNew': 'Mover el panel con foco a un espacio de trabajo nuevo',
 } as const;

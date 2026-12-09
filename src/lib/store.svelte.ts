@@ -23,6 +23,10 @@ import {
   isSessionId, resumeCandidate, restoreSpecFor, sessionForSave, stripResume, trackSession, mcpLoginSpec, duplicateResumeLosers, withResume } from './model.ts';
 import type { Account, Dir, Host, Pane, PaneSpec, Provider, Workspace } from './model.ts';
 import { claudeAccountName, displayName, hostKeyBlockedMsg } from './model.ts';
+import { freeCell, occupancy } from './model.ts';
+import { applyLayout, currentShape, fitAuto, newTabLayout, normalizeLayout } from './gridlayout.ts';
+import { closeImpact, moveItem, tabShortcut } from './tabs.ts';
+import type { CloseImpact } from './tabs.ts';
 import { agentKind, defaultDirOf, kindOf } from './agentkinds.ts'; // kinds: per-agent facts come from the descriptors
 import { fmtDuration, fmtWhen, nextAlert, pickAccount } from './policy.ts';
 import type { AccountPolicy, AlertState, Quota } from './policy.ts';
@@ -316,6 +320,8 @@ class AppState {
     for (const w of this.workspaces) if (w.name === 'Principal') w.name = 'Main';
     // Limit marks and remote usage first: a save scheduled by anything below must not write them empty.
     this.seedLimits(savedLimits);
+    // Layout mode (gridlayout.ts): unknown values drop to the plain grid, Automatic tabs fit their panes, a broken "1+2" is redone.
+    for (const w of this.workspaces) normalizeLayout(w);
     // Per-tab status bar list: cleaned like the global one (unknown and duplicates out); no list = the global one.
     for (const w of this.workspaces) { const own = cleanOverride(w.statusBarItems); if (own) w.statusBarItems = own; else delete w.statusBarItems; }
     // SSH panes of a vault host are relaunched with the host's current access method.
@@ -345,7 +351,7 @@ class AppState {
     // one is refused with the reason at the first consult instead of failing in the middle of it.
     if (be.inTauri) setTimeout(() => void import('./secondopinionbe.ts').then(async (so) => { if ((await so.soStatus()).agents.some((a) => a.state === 'ours')) await so.soDoctor(false); }).catch(() => {}), 15_000);
     if (!this.workspaces.length) {
-      const ws = newWorkspace('Main', 2, 2);
+      const ws = this.freshWorkspace('Main');
       this.workspaces = [ws];
       this.activeId = ws.id;
       const sh = shells[0];
@@ -1897,6 +1903,13 @@ class AppState {
   }
 
   private placeNew(ws: Workspace, pane: Pane, target?: { col: number; row: number }): void {
+    // Automatic tab: the grid grows first, so nothing is sent to the background. A target cell only counts if the grid kept
+    // its shape and the cell is still free (the "+" of an empty cell); a drop on a pane, or a reshaped grid, takes the next slot.
+    if (ws.layout === 'auto') {
+      const shape = currentShape(ws);
+      fitAuto(ws, ws.panes.length + 1);
+      if (target && (currentShape(ws) !== shape || occupancy(ws).has(`${target.col},${target.row}`))) target = undefined;
+    }
     const displaced = placePane(ws, pane, target);
     if (displaced) this.toast(t('store.toast.movedToBackground', { title: displaced.title }));
   }
@@ -1994,7 +2007,9 @@ class AppState {
     this.limitWatch.delete(id);
     this.limitReady.delete(id);
     T.dispose(id);
-    removePane(this.active, id);
+    const ws = this.workspaces.find((w) => w.panes.some((p) => p.id === id)) ?? this.active;
+    removePane(ws, id);
+    fitAuto(ws);
     delete this.live[id];
     this.persist();
   }
@@ -2297,17 +2312,10 @@ class AppState {
     const p = ws.panes.find((x) => x.id === id);
     if (!p) return;
     const focus = ws.panes.find((x) => x.id === ws.focusId && !x.parked);
-    const free = this.freeFor(ws);
-    if (free) { p.col = free.col; p.row = free.row; p.parked = false; ws.focusId = id; }
+    const free = freeCell(ws); // a whole slot: the big one of "1+2" stays big
+    if (free) { Object.assign(p, { col: free.col, row: free.row, colSpan: free.colSpan, rowSpan: free.rowSpan, parked: false }); ws.focusId = id; }
     else if (focus) { swapPanes(ws, id, focus.id); ws.focusId = id; }
     this.persist();
-  }
-
-  private freeFor(ws: Workspace): { col: number; row: number } | null {
-    const taken = new Set(ws.panes.filter((p) => !p.parked).map((p) => `${p.col},${p.row}`));
-    for (let r = 0; r < ws.rows.length; r++)
-      for (let c = 0; c < ws.cols.length; c++) if (!taken.has(`${c},${r}`)) return { col: c, row: r };
-    return null;
   }
 
   moveFocus(dir: Dir): void {
@@ -2317,10 +2325,28 @@ class AppState {
     if (n) this.focus(n);
   }
 
+  /** Alt+Shift+arrows: the focused pane swaps places with the one that lines up with it in that direction (it keeps the focus). */
+  swapWithNeighbor(dir: Dir): void {
+    const ws = this.active;
+    const id = ws.focusId;
+    if (!id || ws.maximizedId) return;
+    const n = neighbor(ws, id, dir, { aligned: true });
+    if (!n) return;
+    swapPanes(ws, id, n);
+    this.focus(id);
+    this.persist();
+  }
+
   // ---------- grid ----------
 
   setLayout(cols: number, rows: number): void {
+    delete this.active.layout; // a plain cols × rows grid: no Automatic, no "1+2"
     reflow(this.active, Math.max(1, Math.min(8, cols)), Math.max(1, Math.min(8, rows)));
+    this.persist();
+  }
+  /** Picker / background menu: 'auto', '1+2' or a uniform preset id (gridlayout.ts). */
+  setLayoutId(id: string): void {
+    applyLayout(this.active, id);
     this.persist();
   }
   equalize(): void {
@@ -2338,10 +2364,64 @@ class AppState {
 
   // ---------- workspaces ----------
 
-  addWorkspace(): void {
-    const ws = newWorkspace(`Workspace ${this.workspaces.length + 1}`, 2, 2);
+  /** An empty tab with the layout of the «New tabs start with» setting. */
+  private freshWorkspace(name: string): Workspace {
+    const l = newTabLayout(this.settings.defaultLayout);
+    const ws = newWorkspace(name, l.cols, l.rows);
+    if (l.layout) ws.layout = l.layout;
+    return ws;
+  }
+  addWorkspace(): Workspace {
+    const ws = this.freshWorkspace(`Workspace ${this.workspaces.length + 1}`);
     this.workspaces.push(ws);
     this.activeId = ws.id;
+    this.persist();
+    return ws;
+  }
+  /** Drag in the tab bar: tab `id` goes to position `to`. The order is the array's, which is persisted. */
+  moveWorkspace(id: string, to: number): void {
+    const next = moveItem(this.workspaces, this.workspaces.findIndex((w) => w.id === id), to);
+    if (next === this.workspaces) return;
+    this.workspaces = next;
+    this.persist();
+  }
+  /** Ctrl+Shift+PageUp / PageDown: the active tab one place left / right (no wrap-around). */
+  shiftActiveWorkspace(delta: number): void {
+    const i = this.workspaces.findIndex((w) => w.id === this.activeId);
+    if (i >= 0) this.moveWorkspace(this.activeId, i + delta);
+  }
+  /** Ctrl+Alt+N: tab number N (from 1), if there are that many. */
+  switchWorkspaceAt(n: number): void {
+    const ws = this.workspaces[n - 1];
+    if (ws) this.switchWorkspace(ws.id);
+  }
+  /** What closing these tabs cuts (agents working or waiting, kept-alive sessions that disconnect). */
+  closeImpactOf(ids: readonly string[]): CloseImpact {
+    const panes = this.workspaces.filter((w) => ids.includes(w.id)).flatMap((w) => w.panes);
+    return closeImpact(panes, this.agents);
+  }
+  /**
+   * Moves a pane to another tab (or to a new one, `'new'`) without restarting it: its terminal and process stay, only its place
+   * changes. The target gets it in a free slot; an Automatic tab grows; a full fixed grid gets it in the background (nothing
+   * there is displaced), with a notice. A new tab becomes the active one.
+   */
+  movePaneToWorkspace(paneId: string, targetId: string | 'new'): void {
+    const src = this.workspaces.find((w) => w.panes.some((p) => p.id === paneId));
+    const pane = src?.panes.find((p) => p.id === paneId);
+    if (!src || !pane || src.id === targetId) return;
+    const dst = targetId === 'new' ? this.freshWorkspace(`Workspace ${this.workspaces.length + 1}`) : this.workspaces.find((w) => w.id === targetId);
+    if (!dst) return;
+    removePane(src, paneId);
+    fitAuto(src);
+    if (dst.layout === 'auto') fitAuto(dst, dst.panes.length + 1);
+    const slot = freeCell(dst);
+    if (slot) Object.assign(pane, { col: slot.col, row: slot.row, colSpan: slot.colSpan, rowSpan: slot.rowSpan, parked: false });
+    else Object.assign(pane, { col: -1, row: -1, colSpan: 1, rowSpan: 1, parked: true });
+    dst.panes.push(pane);
+    if (!pane.parked && (!dst.focusId || targetId === 'new')) dst.focusId = paneId; // the target's own focus stays
+    if (targetId === 'new') { this.workspaces.push(dst); this.activeId = dst.id; }
+    if (pane.parked) this.toast(t('store.toast.movedToTabBackground', { title: pane.title, tab: displayName(dst.name) }));
+    else if (targetId !== 'new') this.toast(t('store.toast.movedToTab', { title: pane.title, tab: displayName(dst.name) }));
     this.persist();
   }
   switchWorkspace(id: string): void { this.activeId = id; this.persist(); }
@@ -2430,6 +2510,7 @@ class AppState {
     const sw = this.savedWorkspaces.find((s) => s.id === savedId);
     if (!sw) return;
     const ws = SW.fromSaved($state.snapshot(sw) as SavedWorkspace);
+    normalizeLayout(ws);
     this.freshPanes(ws);
     this.workspaces.push(ws);
     this.activeId = ws.id;
@@ -2442,6 +2523,7 @@ class AppState {
     const ws = this.workspaces[i];
     const name = SW.uniqueName(t('topbar.copyName', { name: displayName(ws.name) }), this.workspaces.map((w) => displayName(w.name)));
     const copy = SW.duplicateWorkspace($state.snapshot(ws) as Workspace, name, this.liveCwds(ws));
+    normalizeLayout(copy);
     this.freshPanes(copy);
     this.workspaces.splice(i + 1, 0, copy);
     this.activeId = copy.id;
@@ -2450,7 +2532,10 @@ class AppState {
   closeWorkspace(id: string): void {
     if (this.workspaces.length <= 1) return;
     const ws = this.workspaces.find((w) => w.id === id);
-    ws?.panes.forEach((p) => { this.conn.closed(p.id); T.dispose(p.id); delete this.live[p.id]; });
+    ws?.panes.forEach((p) => {
+      this.conn.closed(p.id); this.limitWatch.delete(p.id); this.limitReady.delete(p.id); T.dispose(p.id); delete this.live[p.id];
+      if (this.consumptionPane === p.id) this.consumptionPane = null;
+    });
     this.workspaces = this.workspaces.filter((w) => w.id !== id);
     if (this.activeId === id) this.activeId = this.workspaces[0].id;
     this.persist();
@@ -2715,6 +2800,21 @@ class AppState {
     }
     if (ctrl && ev.shiftKey && ev.code === 'KeyF' && id) { window.dispatchEvent(new CustomEvent('orchestra-search', { detail: id })); return true; }
     if (ctrl && !ev.shiftKey && (ev.code === 'PageDown' || ev.code === 'PageUp')) { this.cycleWorkspace(ev.code === 'PageDown' ? 1 : -1); return true; }
+    // Tab and pane moves: not while typing in a field (renaming a tab, searching a pane), where these keys edit text. A terminal's
+    // own input is a textarea inside .xterm and does get them.
+    const el = ev.target as HTMLElement | null;
+    const typing = !!el?.closest?.('input, textarea, select, [contenteditable="true"]') && !el.closest('.xterm');
+    if (!typing) {
+      // Ctrl+Shift+PageUp / PageDown: move the active tab. Ctrl+Alt+1…9: tab N (only when the key yields its digit: AltGr text passes).
+      const tk = tabShortcut(ev);
+      if (tk?.type === 'move') { this.shiftActiveWorkspace(tk.delta); return true; }
+      if (tk?.type === 'index') { this.switchWorkspaceAt(tk.n); return true; }
+      // Alt+Shift+arrows: swap the focused pane with its neighbour (Ctrl+Shift+arrows stays with the shell: it selects words).
+      if (ev.altKey && ev.shiftKey && !ev.ctrlKey && !ev.metaKey) {
+        const d: Record<string, Dir> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+        if (d[ev.code]) { this.swapWithNeighbor(d[ev.code]); return true; }
+      }
+    }
     if (ev.altKey && !ctrl && !ev.shiftKey) {
       const d: Record<string, Dir> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
       if (d[ev.code]) { this.moveFocus(d[ev.code]); return true; }
@@ -2797,6 +2897,7 @@ class AppState {
     this.ignoredDirs = next.ignoredDirs;
     this.accountTags = TG.pruneTags(TG.normalizeTags(next.accountTags ?? this.tagsCopy()), next.accounts, this.sshOnlyAccounts);
     this.workspaces = next.workspaces;
+    for (const w of this.workspaces) normalizeLayout(w);
     if (next.savedWorkspaces) this.savedWorkspaces = SW.normalizeSaved(next.savedWorkspaces);
     this.activeId = next.workspaces.some((w) => w.id === next.activeId) ? next.activeId : next.workspaces[0].id;
     // A remote Claude pane whose host now points somewhere else becomes a plain SSH pane (as when the host is edited by hand):

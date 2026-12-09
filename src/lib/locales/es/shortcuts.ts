@@ -22,4 +22,7 @@ export default {
   'shortcuts.copy': 'Copiar la selección',
   'shortcuts.paste': 'Pegar',
   'shortcuts.pasteImage': 'Pegar una imagen: Claude la recibe adjunta ([Image #1]); el resto de paneles, la ruta de un PNG (Ajustes → Terminal)',
+  'shortcuts.swapPane': 'Intercambiar el panel con foco con su vecino',
+  'shortcuts.moveWorkspace': 'Mover el espacio de trabajo a la izquierda / derecha',
+  'shortcuts.gotoWorkspace': 'Ir al espacio de trabajo número N',
 } as const;

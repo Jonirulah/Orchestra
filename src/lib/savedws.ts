@@ -5,7 +5,8 @@
 // (`lastSession`) nor anything that looks like a secret in the environment. Opening it creates a tab with new ids; Claude panes
 // start a NEW conversation (see `freshAgentSpec`): resuming the same session in two tabs at once would make them fight.
 import { restorableSpec, stripResume, uid } from './model.ts';
-import type { Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
+import type { GridMode, Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
+import { cleanMode } from './gridlayout.ts';
 import { cleanOverride } from './statusbar.ts';
 import type { ItemId } from './statusbar.ts';
 
@@ -22,6 +23,8 @@ export interface SavedWorkspace {
   rows: number[];
   panes: SavedPane[];
   statusBarItems?: ItemId[];
+  /** Automatic or "1+2" (gridlayout.ts); absent = the plain grid. */
+  layout?: GridMode;
 }
 
 export const SAVED_LIMITS = { count: 100, name: 60, panes: 64, tracks: 8 } as const;
@@ -84,6 +87,8 @@ export function toSaved(ws: Workspace, opts: { name: string; id?: string; now?: 
   };
   const sbi = cleanOverride(ws.statusBarItems);
   if (sbi) sw.statusBarItems = sbi;
+  const mode = cleanMode(ws.layout);
+  if (mode) sw.layout = mode;
   return sw;
 }
 
@@ -94,6 +99,8 @@ export function fromSaved(sw: SavedWorkspace, name?: string): Workspace {
     panes: sw.panes.map((p) => ({ ...JSON.parse(JSON.stringify(p)) as SavedPane, id: uid('t') })),
   };
   if (sw.statusBarItems) ws.statusBarItems = [...sw.statusBarItems];
+  const mode = cleanMode(sw.layout);
+  if (mode) ws.layout = mode;
   return ws;
 }
 
@@ -240,6 +247,8 @@ export function normalizeSaved(raw: unknown): SavedWorkspace[] {
     };
     const sbi = cleanOverride(r.statusBarItems);
     if (sbi) sw.statusBarItems = sbi;
+    const mode = cleanMode(r.layout);
+    if (mode) sw.layout = mode;
     out.push(sw);
   }
   return out;
@@ -253,7 +262,7 @@ export function mergeSaved(cur: readonly SavedWorkspace[], incoming: readonly Sa
   const list = [...cur];
   let added = 0;
   let skipped = 0;
-  const sig = (s: SavedWorkspace) => JSON.stringify([s.cols, s.rows, s.panes]);
+  const sig = (s: SavedWorkspace) => JSON.stringify([s.cols, s.rows, s.panes, s.layout ?? null]);
   for (const s of incoming) {
     const same = list.find((x) => x.id === s.id) ?? findByName(list, s.name);
     if (same && (same.id === s.id || sig(same) === sig(s))) { skipped++; continue; }

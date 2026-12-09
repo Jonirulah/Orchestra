@@ -34,10 +34,14 @@
     }
     for (const h of app.sshConfig) c.push({ label: `SSH · ${h.alias}`, hint: 'ssh config', icon: 'server', run: open({ kind: 'sshconfig', alias: h.alias }) });
     for (const s of app.shells) c.push({ label: s.name, icon: 'terminal', run: open({ kind: 'shell', id: s.id }) });
+    c.push({ label: t('palette.layoutAuto'), icon: 'grid', run: () => app.setLayoutId('auto') });
+    c.push({ label: t('palette.layoutOneTwo'), icon: 'grid', run: () => app.setLayoutId('1+2') });
     for (const p of PRESETS) c.push({ label: t('palette.layout', { cols: p.cols, rows: p.rows }), icon: 'grid', run: () => app.setLayout(p.cols, p.rows) });
     c.push({ label: t('palette.newHost'), icon: 'plus', run: () => app.newHost() });
     c.push({ label: t('palette.addAccount'), icon: 'user', run: () => (app.accountDialog = true) });
     c.push({ label: t('palette.newWorkspace'), icon: 'plus', run: () => app.addWorkspace() });
+    const focused = app.active.focusId;
+    if (focused) c.push({ label: t('palette.movePaneNew'), icon: 'layers', run: () => app.movePaneToWorkspace(focused, 'new') });
     for (const sw of app.savedWorkspaces) c.push({ label: t('palette.openSaved', { name: sw.name }), hint: t('palette.savedHint'), icon: 'layers', run: () => app.openSavedWorkspace(sw.id) });
     c.push({ label: t('palette.equalize'), icon: 'grid', run: () => app.equalize() });
     c.push({ label: t('palette.settings'), hint: 'Ctrl+,', icon: 'gear', run: () => (app.settingsOpen = true) });

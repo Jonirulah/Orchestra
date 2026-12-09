@@ -227,8 +227,9 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
 ## Funciones
 
 **Terminales y diseños**
-- Cuadrícula ajustable (1×1, 2×1, 1×2, 2×2, 3×3, 4×4 …) con divisores alineados que se arrastran, varios espacios de trabajo
-  (pestañas), maximizar, búsqueda en el panel y arrastrar y soltar.
+- Cuadrícula ajustable (1×1, 2×1, 1×2, 2×2, 3×3, 4×4 …, *1 + 2* y *Automática*, que crece con el número de paneles) con divisores
+  alineados que se arrastran, varios espacios de trabajo (pestañas) que se reordenan y entre los que se mueven paneles, maximizar,
+  búsqueda en el panel y arrastrar y soltar.
 - PTY reales (ConPTY). La salida se guarda en un búfer (2 MiB por terminal) y se reproduce al volver la ventana desde la bandeja.
 - PowerShell, cmd, Git Bash y las distribuciones de WSL se detectan automáticamente.
 - Menús contextuales (barra lateral, cuentas, fondo de la cuadrícula, barra de estado) y paleta de comandos (`Ctrl+Shift+P`).
@@ -414,8 +415,11 @@ Funcionan aunque un terminal tenga el foco. Todavía no se pueden reasignar. La 
 | `Ctrl+Shift+Enter` | Maximizar / restaurar el panel enfocado |
 | `Ctrl+Shift+F` | Buscar en el panel enfocado |
 | `Alt+←` `Alt+→` `Alt+↑` `Alt+↓` | Mover el foco entre paneles |
+| `Alt+Shift+←` `→` `↑` `↓` | Intercambiar el panel con foco con su vecino |
 | `Alt+1` … `Alt+9` | Ir al panel número N |
 | `Ctrl+PageUp` / `Ctrl+PageDown` | Espacio de trabajo anterior / siguiente |
+| `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` | Mover el espacio de trabajo a la izquierda / derecha |
+| `Ctrl+Alt+1` … `Ctrl+Alt+9` | Ir al espacio de trabajo número N |
 | `Ctrl++` / `Ctrl+-` | Fuente del terminal más grande / más pequeña |
 | `Ctrl+0` | Restablecer el tamaño de fuente del terminal |
 | `Ctrl+C` | Copiar si hay selección (si no, se envía al programa) |

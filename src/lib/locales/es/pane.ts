@@ -39,4 +39,6 @@ export default {
   'pane.closeKeptConfirm': "¿Terminar en el servidor?",
   'pane.keptOtherAccount': "Esta sesión mantenida viva se inició con {real}, no con {chosen}: Claude sigue usando {real}.",
   'pane.keptRelaunch': "Relanzar con {name}",
+  'pane.menu.moveToTab': 'Mover a espacio de trabajo',
+  'pane.menu.newTab': 'Nuevo espacio de trabajo',
 } as const;

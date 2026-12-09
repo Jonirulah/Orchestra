@@ -22,4 +22,7 @@ export default {
   'shortcuts.copy': 'Copy the selection',
   'shortcuts.paste': 'Paste',
   'shortcuts.pasteImage': 'Paste an image: Claude gets it attached ([Image #1]), other panes get the path of a PNG (Settings → Terminal)',
+  'shortcuts.swapPane': 'Swap the focused pane with its neighbour',
+  'shortcuts.moveWorkspace': 'Move the workspace left / right',
+  'shortcuts.gotoWorkspace': 'Go to workspace number N',
 } as const;

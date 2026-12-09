@@ -71,4 +71,8 @@ export default {
   'ctx.account.clearLimit': 'Clear limit mark',
   'ctx.limit.until': 'limited until {time}',
   'ctx.limit.limited': 'limited',
+  'ctx.bg.layoutAuto': 'Layout (Automatic)',
+  'ctx.bg.layoutOneTwo': 'Layout (1 + 2)',
+  'ctx.bg.auto': 'Automatic',
+  'ctx.bg.oneTwo': '1 + 2 (one big, two stacked)',
 } as const;

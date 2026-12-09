@@ -5,7 +5,7 @@ Task-oriented recipes for Orchestra 0.1.0. Menu and button names are written as 
 [README](../README.md); for how things work inside, [ARCHITECTURE.md](ARCHITECTURE.md); for what is stored where,
 [SECURITY.md](SECURITY.md).
 
-Contents: [Accounts](#accounts) · [SSH](#ssh) · [Status bar](#status-bar) · [Git chip](#git-branch-chip-and-folder-tracking) ·
+Contents: [Accounts](#accounts) · [Workspaces and the grid](#workspaces-and-the-grid) · [SSH](#ssh) · [Status bar](#status-bar) · [Git chip](#git-branch-chip-and-folder-tracking) ·
 [Agents](#agents-subagents-and-usage) · [MCP view](#mcp-view) · [Consumption](#consumption) · [Themes](#themes) · [Backup and restore](#backup-and-restore) ·
 [Troubleshooting](#troubleshooting)
 
@@ -82,6 +82,45 @@ Two agents are there as data only, from their documentation and **not verified l
 with `copilot login`; only its usual folder is offered) and **Qwen Code** (`qwen`, it signs in from inside; own folders through
 `QWEN_HOME`). They get an account and panes, nothing else: no entry in the agents tree (their process names are not documented, so
 none is listed), no usage, hooks, MCP column or session check.
+
+## Workspaces and the grid
+
+Each tab at the top is a workspace: a grid of panes with its own layout.
+
+### Layouts
+
+The grid button at the top right (also the grid's right-click menu and the command palette) picks the layout:
+
+- **Uniform grids** (1 × 1 … 4 × 4, or any *Columns × rows*): when a new pane doesn't fit, the focused one moves to the
+  **background** (still running, listed in the sidebar) and the new one takes its place.
+- **1 + 2**: one big pane on the left, two stacked on the right. Closing the big one leaves one big empty slot; whatever you
+  open or drop there fills it.
+- **Automatic**: the grid follows the number of panes (1, 1|1, 1 + 2, 2 × 2, 3 × 2, 4 × 2, then 4 × 3 and 4 × 4) and grows
+  instead of sending a pane to the background; closing a pane shrinks it again. Your splitter sizes are kept while the shape
+  stays the same. Past 16 panes it behaves like a full grid. Every reshape resizes the panes, so full-screen programs redraw.
+
+**Settings → General → New workspaces start with** sets the layout of new workspaces (2 × 2 unless you change it). Saved
+workspaces, duplicates and backups keep a workspace's layout.
+
+### Moving panes
+
+- Drag a pane's header onto another pane to swap them, or onto an empty tile to move it there. `Alt+Shift+arrows` swaps the
+  focused pane with the one next to it in that direction (in line with it; nothing happens at the edge or while a pane is
+  maximized). `Alt+arrows` only moves the focus.
+- **To another workspace**: right-click the pane's header → **Move to workspace** → a workspace, or **New workspace** (the palette
+  has *Move the focused pane to a new workspace*). The terminal keeps running and its output stays. If that workspace's grid is
+  full (and not *Automatic*), the pane arrives in its background, and nothing there is displaced.
+
+### Tabs
+
+- **Reorder** by dragging a tab sideways (Esc cancels), or move the active one with `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`.
+- **Switch** with `Ctrl+PageUp` / `Ctrl+PageDown`, or go straight to tab N with `Ctrl+Alt+1` … `Ctrl+Alt+9`. On Windows *AltGr* is
+  *Ctrl+Alt*, so this only acts when the key types its own digit: AltGr characters such as `@` or `#` still reach the terminal.
+  On layouts where AltGr turns most digit keys into symbols (Spanish: 1–6), use the numeric keypad.
+- **Closing** a workspace (its × or the tab's right-click *Close* / *Close the others*) asks first when an agent there is working
+  (Codex and Antigravity agents count as working while they run) or waiting for an answer, with *Ask before closing a running
+  pane* on, and always when it holds a kept-alive session: closing the workspace only disconnects that session, and its Claude
+  keeps running on the server (see [Keep it alive](#keep-it-alive-tmux)). The dialog lists what would be cut.
 
 ## SSH
 

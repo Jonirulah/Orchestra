@@ -77,4 +77,6 @@ export default {
   'store.toast.sshOnlyFull': "Ya hay {n} cuentas solo con token; quita una primero",
   'store.toast.remoteDemoted': "Un panel de Claude en {host} se abre ahora como panel SSH normal: su cuenta ya no existe",
   'store.toast.remoteDemotedKept': "Un panel de Claude mantenido vivo en {host} se abre ahora como panel SSH normal: su cuenta ya no existe. Su sesión puede seguir allí: tmux -L orchestra kill-session -t {name}",
+  'store.toast.movedToTab': '«{title}» movido a «{tab}» (sigue en ejecución)',
+  'store.toast.movedToTabBackground': '«{title}» movido a «{tab}», en su segundo plano: esa cuadrícula está llena (sigue en ejecución)',
 } as const;

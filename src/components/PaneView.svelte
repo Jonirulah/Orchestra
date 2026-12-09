@@ -19,6 +19,7 @@
   import { siAvailable } from '../lib/simode.ts';
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
   import { limitText } from '../lib/acclimits.ts';
+  import { paneMenu } from '../lib/ctxitems.ts';
 
   let { pane, maximized = false }: { pane: Pane; maximized?: boolean } = $props();
 
@@ -155,6 +156,16 @@
     if (other) { e.preventDefault(); if (other !== pane.id) app.swap(other, pane.id); }
     else if (open) { e.preventDefault(); app.open(JSON.parse(open), { col: pane.col, row: pane.row }); }
   }
+  /** Right click on the header: move the pane to another tab (its terminal keeps running). */
+  function headMenu(e: MouseEvent) {
+    if ((e.target as HTMLElement).closest('input, .acct-wrap')) return;
+    ctxmenu.openFromEvent(e, paneMenu({
+      tabs: app.workspaces.map((w) => ({ id: w.id, name: displayName(w.name) })),
+      currentId: app.workspaces.find((w) => w.panes.some((p) => p.id === pane.id))?.id ?? app.activeId,
+      moveTo: (id) => app.movePaneToWorkspace(pane.id, id),
+      moveToNew: () => app.movePaneToWorkspace(pane.id, 'new'),
+    }), e.currentTarget as HTMLElement);
+  }
   function onDragStart(e: DragEvent) {
     e.dataTransfer?.setData('application/x-orchestra-pane', pane.id);
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
@@ -169,7 +180,7 @@
   style:grid-row={maximized ? '1 / -1' : `${pane.row + 1} / span ${pane.rowSpan}`}
   onpointerdown={() => app.focus(pane.id)} ondragover={onDragOver} ondragleave={() => (dropOver = false)} ondrop={onDrop}>
 
-  <div class="head" draggable="true" ondragstart={onDragStart} ondblclick={() => app.toggleMaximize(pane.id)}>
+  <div class="head" draggable="true" ondragstart={onDragStart} ondblclick={() => app.toggleMaximize(pane.id)} oncontextmenu={headMenu}>
     <span class="state" class:run={live?.state === 'running' && !dot} class:dead={exited && !dot} class:amber={dot === 'amber'} class:red={dot === 'red'}></span>
     <span class="kind"><Icon name={pane.icon} size={13} /></span>
     <span class="title">{pane.title}</span>

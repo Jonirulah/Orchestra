@@ -2,6 +2,9 @@
   import { app } from '../lib/store.svelte.ts';
   import { PRESETS, displayName } from '../lib/model.ts';
   import type { Workspace } from '../lib/model.ts';
+  import { layoutIdOf } from '../lib/gridlayout.ts';
+  import { TAB_DRAG_THRESHOLD, closeNeedsAsk, moveItem, tabDropIndex } from '../lib/tabs.ts';
+  import type { CloseImpact } from '../lib/tabs.ts';
   import { waitingPerWs } from '../lib/attention.ts';
   import { worstDot } from '../lib/sshdrop.ts';
   import { t } from '../lib/i18n.ts';
@@ -22,15 +25,94 @@
   const waitPerWs = $derived(waitingPerWs(app.workspaces, app.waitingIds));
   const sshDotWs = (w: Workspace) => (w.id === app.activeId ? null : worstDot(w.panes.map((p) => app.sshDotOf(p))));
 
+  const layoutId = $derived(layoutIdOf(ws));
   function pick(c: number, r: number) {
     app.setLayout(c, r);
     pickerOpen = false;
+  }
+  function pickId(id: 'auto' | '1+2') {
+    app.setLayoutId(id);
+    pickerOpen = false;
+  }
+
+  // ---------- closing a tab: asks first when an agent there is working or waiting (tabs.ts) ----------
+  // The dialog keeps tab ids only: what would be cut is read live (an agent may finish or start waiting while it is open).
+  let closing = $state<{ ids: string[]; keep?: string } | null>(null);
+  const closingImpact = $derived<CloseImpact | null>(closing ? app.closeImpactOf(closing.ids) : null);
+  const closingName = $derived.by(() => {
+    const w = closing && !closing.keep ? app.workspaces.find((x) => x.id === closing!.ids[0]) : undefined;
+    return w ? displayName(w.name) : '';
+  });
+  function askClose(id: string) {
+    if (app.workspaces.length <= 1) return;
+    if (closeNeedsAsk(app.closeImpactOf([id]), app.settings.confirmClose)) closing = { ids: [id] };
+    else app.closeWorkspace(id);
+  }
+  function askCloseOthers(id: string) {
+    const ids = app.workspaces.filter((w) => w.id !== id).map((w) => w.id);
+    if (!ids.length) return;
+    if (closeNeedsAsk(app.closeImpactOf(ids), app.settings.confirmClose)) closing = { ids, keep: id };
+    else app.closeOtherWorkspaces(id);
+  }
+  function confirmClose() {
+    const c = closing;
+    closing = null;
+    if (!c) return;
+    // Only tabs that still exist (one may have been closed meanwhile); "the others" closes whatever else is open now.
+    if (c.keep) { if (app.workspaces.some((w) => w.id === c.keep)) app.closeOtherWorkspaces(c.keep); }
+    else for (const id of c.ids) if (app.workspaces.some((w) => w.id === id)) app.closeWorkspace(id);
+  }
+
+  // ---------- reordering tabs by dragging (pointer events: HTML5 drag is kept for files dropped on Windows) ----------
+  let drag = $state<{ id: string; to: number } | null>(null);
+  let swallowClick = false;
+  const shown = $derived.by(() => {
+    if (!drag) return app.workspaces;
+    const d = drag;
+    return moveItem(app.workspaces, app.workspaces.findIndex((w) => w.id === d.id), d.to);
+  });
+  function tabPointerDown(id: string, e: PointerEvent) {
+    if (e.button !== 0 || editing) return;
+    const el = e.currentTarget as HTMLElement;
+    const bar = el.closest('.tabs');
+    const startX = e.clientX;
+    // The other tabs where they are now (the preview moves them; the drop index is measured against the original places).
+    const others = [...(bar?.querySelectorAll<HTMLElement>('.tab[data-id]') ?? [])]
+      .filter((t) => t.dataset.id !== id)
+      .map((t) => { const r = t.getBoundingClientRect(); return { left: r.left, width: r.width }; });
+    let started = false;
+    const move = (ev: PointerEvent) => {
+      if (!started && Math.abs(ev.clientX - startX) < TAB_DRAG_THRESHOLD) return;
+      started = true; // listened on window: the preview reorders the tabs under the pointer
+      drag = { id, to: tabDropIndex(ev.clientX, others) };
+    };
+    const end = (commit: boolean) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('keydown', esc, true);
+      if (started) {
+        swallowClick = true; // the click that follows the drop must not switch tab
+        window.setTimeout(() => (swallowClick = false), 0);
+      }
+      const d = drag;
+      drag = null;
+      if (commit && d) app.moveWorkspace(d.id, d.to);
+    };
+    const up = () => end(true);
+    const cancel = () => end(false);
+    const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(false); } };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('keydown', esc, true);
   }
   function finishRename(id: string, ev: Event) {
     app.renameWorkspace(id, (ev.target as HTMLInputElement).value);
     editing = null;
   }
   function focusOnMount(el: HTMLInputElement) { el.focus(); el.select(); }
+  function focusOnMountBtn(el: HTMLButtonElement) { el.focus(); }
 
   // ---------- tab menu ----------
   function tabMenu(id: string): MenuItem[] {
@@ -40,8 +122,8 @@
       { id: 'duplicate', label: t('topbar.menu.duplicate'), run: () => app.duplicateWorkspace(id) },
       { id: 'save', label: t('topbar.menu.save'), run: () => openSave(id) },
       sep(),
-      { id: 'close', label: t('topbar.menu.close'), danger: true, disabled: !many, run: () => app.closeWorkspace(id) },
-      { id: 'closeOthers', label: t('topbar.menu.closeOthers'), danger: true, disabled: !many, run: () => app.closeOtherWorkspaces(id) },
+      { id: 'close', label: t('topbar.menu.close'), danger: true, disabled: !many, run: () => askClose(id) },
+      { id: 'closeOthers', label: t('topbar.menu.closeOthers'), danger: true, disabled: !many, run: () => askCloseOthers(id) },
     ];
   }
   function onTabKey(id: string, e: KeyboardEvent) {
@@ -74,21 +156,21 @@
   <button class="iconbtn" title={t('topbar.sidebarTitle')} onclick={() => app.toggleSidebar()}><Icon name="sidebar" /></button>
 
   <div class="tabs">
-    {#each app.workspaces as w (w.id)}
-      <div class="tab" class:on={w.id === app.activeId}>
+    {#each shown as w (w.id)}
+      <div class="tab" class:on={w.id === app.activeId} class:dragging={drag?.id === w.id} data-id={w.id}>
         {#if editing === w.id}
           <input class="rename" value={w.name} use:focusOnMount onblur={(e) => finishRename(w.id, e)}
             onkeydown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') editing = null; }} />
         {:else}
           {@const sd = sshDotWs(w)}
-          <button class="tname" onclick={() => app.switchWorkspace(w.id)} ondblclick={() => (editing = w.id)} title={t('topbar.renameTitle')}
+          <button class="tname" onclick={() => { if (!swallowClick) app.switchWorkspace(w.id); }} onpointerdown={(e) => tabPointerDown(w.id, e)} ondblclick={() => (editing = w.id)} title={t('topbar.renameTitle')}
             onkeydown={(e) => onTabKey(w.id, e)} oncontextmenu={(e) => ctxmenu.openFromEvent(e, tabMenu(w.id), e.currentTarget as HTMLElement)}>
             {#if sd}<span class="tdot {sd}" title={sd === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}
             {displayName(w.name)}<span class="cnt">{w.panes.length}</span>
             {#if waitPerWs[w.id]}<span class="wcnt" title={t('attention.tab.waiting', { n: waitPerWs[w.id] })}><Icon name="bell" size={10} />{waitPerWs[w.id]}</span>{/if}
           </button>
           {#if app.workspaces.length > 1}
-            <button class="iconbtn x" title={t('topbar.closeWorkspaceTitle')} onclick={() => app.closeWorkspace(w.id)}><Icon name="x" size={12} /></button>
+            <button class="iconbtn x" title={t('topbar.closeWorkspaceTitle')} onclick={() => askClose(w.id)}><Icon name="x" size={12} /></button>
           {/if}
         {/if}
       </div>
@@ -110,13 +192,28 @@
 
   <div class="picker-wrap">
     <button class="btn" onclick={() => (pickerOpen = !pickerOpen)} title={t('topbar.gridLayoutTitle')}>
-      <Icon name="grid" /> {ws.cols.length} × {ws.rows.length}
+      <Icon name="grid" />
+      {#if layoutId === 'auto'}{t('topbar.layout.button', { cols: ws.cols.length, rows: ws.rows.length })}
+      {:else if layoutId === '1+2'}1 + 2 <!-- i18n-ignore: layout symbol -->
+      {:else}{ws.cols.length} × {ws.rows.length}{/if}
     </button>
     {#if pickerOpen}
       <div class="picker">
         <div class="presets">
+          <button class="preset" class:on={layoutId === 'auto'} onclick={() => pickId('auto')} title={t('topbar.layout.autoTitle')}>
+            <span class="mini auto" style:grid-template-columns="repeat(2, 1fr)" style:grid-template-rows="repeat(2, 1fr)">
+              {#each Array(4) as _, i (i)}<i></i>{/each}
+            </span>
+            <span class="lbl">{t('topbar.layout.auto')}</span>
+          </button>
+          <button class="preset" class:on={layoutId === '1+2'} onclick={() => pickId('1+2')} title={t('topbar.layout.oneTwoTitle')}>
+            <span class="mini" style:grid-template-columns="repeat(2, 1fr)" style:grid-template-rows="repeat(2, 1fr)">
+              <i style:grid-row="1 / span 2"></i><i></i><i></i>
+            </span>
+            <span class="lbl">1 + 2</span> <!-- i18n-ignore: layout symbol -->
+          </button>
           {#each PRESETS as p (p.id)}
-            <button class="preset" class:on={p.cols === ws.cols.length && p.rows === ws.rows.length} onclick={() => pick(p.cols, p.rows)} title={p.label}>
+            <button class="preset" class:on={layoutId === p.id} onclick={() => pick(p.cols, p.rows)} title={p.label}>
               <span class="mini" style:grid-template-columns="repeat({p.cols}, 1fr)" style:grid-template-rows="repeat({p.rows}, 1fr)">
                 {#each Array(p.cols * p.rows) as _, i (i)}<i></i>{/each}
               </span>
@@ -137,6 +234,31 @@
     {/if}
   </div>
 </header>
+
+{#if closing && closingImpact}
+  {@const c = closing}
+  {@const im = closingImpact}
+  <div class="modal-back" role="presentation" onpointerdown={(e) => { if (e.target === e.currentTarget) closing = null; }}
+    onkeydown={(e) => { if (e.key === 'Escape') closing = null; }}>
+    <div class="modal close-ws" role="alertdialog" aria-modal="true" aria-labelledby="close-ws-title">
+      <h2 id="close-ws-title">{c.keep ? t('topbar.close.titleOthers') : t('topbar.close.title', { name: closingName })}</h2>
+      <div class="body">
+        <p>{t('topbar.close.body')}</p>
+        <ul>
+          {#if im.working}<li>{t('topbar.close.working', { n: im.working })}</li>{/if}
+          {#if im.waiting}<li>{t('topbar.close.waiting', { n: im.waiting })}</li>{/if}
+          {#if im.kept}<li>{t('topbar.close.kept', { n: im.kept })}</li>{/if}
+          {#if !im.working && !im.waiting && !im.kept}<li>{t('topbar.close.nothingNow')}</li>{/if}
+        </ul>
+        <p class="hint">{t('topbar.close.hint')}</p>
+      </div>
+      <div class="foot">
+        <button class="btn ghost" use:focusOnMountBtn onclick={() => (closing = null)}>{t('topbar.close.cancel')}</button>
+        <button class="btn danger" onclick={confirmClose}>{t('topbar.close.confirm')}</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if savingFor}
   <div class="modal-back" role="presentation" onpointerdown={(e) => { if (e.target === e.currentTarget) savingFor = null; }}
@@ -167,6 +289,11 @@
 
 <style>
   .save-ws { width: min(440px, 92vw); }
+  .close-ws { width: min(440px, 92vw); }
+  .close-ws ul { margin: 6px 0 10px; padding-left: 20px; }
+  .tabs .tab.dragging { opacity: 0.7; border-style: dashed; border-color: var(--accent); }
+  .mini.auto i { background: transparent; border: 1px dashed var(--faint); }
+  .preset.on .mini.auto i { background: transparent; border-color: var(--accent); }
   :global(html.glass) .top { background: var(--panel-g); }
   .top { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--border); }
   .grow { flex: 1; }

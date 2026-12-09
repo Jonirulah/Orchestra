@@ -4,7 +4,7 @@ export default {
   'settings.general.closeHide': 'Hide to tray',
   'settings.general.closeQuit': 'Quit',
   'settings.general.confirmLabel': 'Ask before closing a running pane',
-  'settings.general.confirmHint': 'On: the close button needs a second click. Off: the pane closes immediately and its process is killed.',
+  'settings.general.confirmHint': 'On: the close button needs a second click, and closing a workspace where an agent is working or waiting asks first. Off: the pane closes immediately and its process is killed.',
   'settings.general.accentLabel': 'Accent color',
   'settings.general.accentHint': 'Highlights, focus rings and the active pane border.',
   'settings.general.accentAria': 'Accent {color}',
@@ -22,4 +22,8 @@ export default {
   'settings.general.languageEn': 'English',
   'settings.general.languageEs': 'Español',
   'settings.general.languageSystem': 'System default',
+  'settings.general.layoutLabel': 'New workspaces start with',
+  'settings.general.layoutHint': 'Automatic follows the number of panes (1, 1|1, 1+2, 2×2, 3×2, 4×2…) and grows instead of sending a pane to the background. Open workspaces keep their layout.',
+  'settings.general.layoutAuto': 'Automatic',
+  'settings.general.layoutOneTwo': '1 + 2 (one big, two stacked)',
 } as const;

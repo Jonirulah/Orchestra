@@ -71,4 +71,8 @@ export default {
   'ctx.account.clearLimit': 'Quitar la marca de límite',
   'ctx.limit.until': 'al límite hasta {time}',
   'ctx.limit.limited': 'al límite',
+  'ctx.bg.layoutAuto': 'Disposición (Automática)',
+  'ctx.bg.layoutOneTwo': 'Disposición (1 + 2)',
+  'ctx.bg.auto': 'Automática',
+  'ctx.bg.oneTwo': '1 + 2 (uno grande, dos apilados)',
 } as const;

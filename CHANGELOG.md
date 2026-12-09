@@ -6,6 +6,19 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ## [Unreleased]
 
 ### Added
+- **Automatic and 1 + 2 layouts.** *Automatic* follows the number of panes (1, 1|1, 1+2, 2×2, 3×2, 4×2, then 4×3 and 4×4) and
+  grows instead of sending a pane to the background; *1 + 2* is one big pane on the left and two stacked on the right. Both are
+  in the grid picker, the grid's right-click menu and the command palette. Settings → General → **New workspaces start with**
+  chooses the layout of new workspaces (2 × 2 by default, as before). Saved workspaces and backups keep the layout.
+- **Move a pane to another workspace**: right-click its header → *Move to workspace* → another workspace or *New workspace*
+  (also *Move the focused pane to a new workspace* in the palette). The terminal keeps running. A full grid gets it in its
+  background without displacing anything.
+- **Reorder workspaces** by dragging their tabs (Esc cancels) or with `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`. `Ctrl+Alt+1`…`9`
+  goes to workspace N (only when the key types its own digit, so AltGr characters such as `@` or `#` still reach the terminal).
+- **Swap panes with the keyboard**: `Alt+Shift+arrows` swaps the focused pane with its neighbour.
+- **Closing a busy workspace asks first**: its × and *Close* / *Close the others* ask when an agent there is working or waiting
+  for an answer (with *Ask before closing a running pane* on), and always when it holds a kept-alive session, saying what would be
+  cut.
 - **Token-only Claude accounts for SSH hosts** (with *Run Claude on SSH hosts with an account token* on). *Add account* →
   Claude → **Token only (SSH hosts)** asks for a name and a `claude setup-token` token and nothing else: no folder is created, no
   login terminal opens and nothing runs on this computer. The account is offered only in a saved host's *Open Claude here*
@@ -28,6 +41,9 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   and when they free up. *Clear limit mark* (an account's menu; token-only accounts in Settings → Accounts) removes a wrong one.
 
 ### Changed
+- Moving the focus with `Alt+arrows` follows what is on screen when a pane spans two rows, and prefers a pane in line with the
+  focused one over a nearer diagonal one.
+- Closing a pane from the active-agents list now removes it from its own workspace even when that is not the active one.
 - **Changing a host's address drops what was granted to the old one.** Saving a host with another address, user, port, jump host
   or authentication method forgets its saved password or passphrase (deleted from Credential Manager), sets its agent access to
   *None*, turns *Claude status* off and turns its remote Claude panes into plain SSH panes; the dialog warns before saving and a

@@ -6,6 +6,7 @@
   import Icon from './Icon.svelte';
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
   import { backgroundMenu } from '../lib/ctxitems.ts';
+  import { layoutIdOf, splitSegments } from '../lib/gridlayout.ts';
 
   let gridEl: HTMLDivElement;
   let dragging = $state(false);
@@ -14,9 +15,8 @@
   const maxId = $derived(ws.maximizedId);
   const visible = $derived(ws.panes.filter((p) => !p.parked && (!maxId || p.id === maxId)));
   const empties = $derived(maxId ? [] : emptyCells(ws));
-  const cum = (arr: number[]) => arr.slice(0, -1).map((_, i) => arr.slice(0, i + 1).reduce((a, b) => a + b, 0));
-  const vLines = $derived(maxId ? [] : cum(ws.cols));
-  const hLines = $derived(maxId ? [] : cum(ws.rows));
+  // Splitters, cut where a pane or an empty slot spans across them (the big pane of "1+2"): gridlayout.ts.
+  const splits = $derived(maxId ? { v: [], h: [] } : splitSegments(ws.cols, ws.rows, [...visible, ...empties]));
 
   function startDrag(axis: 'col' | 'row', i: number, ev: PointerEvent) {
     ev.preventDefault();
@@ -77,11 +77,13 @@
       hasClaude: app.claudeAccounts.length > 0,
       cols: ws.cols.length,
       rows: ws.rows.length,
+      layoutId: layoutIdOf(ws),
       newTerminal: () => app.shells[0] && app.open({ kind: 'shell', id: app.shells[0].id }, cell),
       newSsh: () => app.newHost(),
       newClaudeAuto: () => app.openAuto(cell),
       openAccount: (a) => app.open(providerOf(a) === 'claude' ? { kind: 'claude', accountId: a.id } : { kind: 'account', accountId: a.id }, cell),
       setLayout: (c, r) => app.setLayout(c, r),
+      setLayoutId: (id) => app.setLayoutId(id),
       equalize: () => app.equalize(),
     }));
   }
@@ -98,7 +100,7 @@
 
   {#each empties as c (`${c.col},${c.row}`)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="empty" data-col={c.col} data-row={c.row} style:grid-column={c.col + 1} style:grid-row={c.row + 1}
+    <div class="empty" data-col={c.col} data-row={c.row} style:grid-column="{c.col + 1} / span {c.colSpan}" style:grid-row="{c.row + 1} / span {c.rowSpan}"
       ondragover={overEmpty} ondrop={(e) => dropOnEmpty(e, c.col, c.row)}>
       <button class="add" title={t('grid.empty.addTitle')}
         onclick={() => app.shells[0] && app.open({ kind: 'shell', id: app.shells[0].id }, c)}>
@@ -126,13 +128,13 @@
     </div>
   {/each}
 
-  {#each vLines as f, i (i)}
+  {#each splits.v as g (`${g.i}:${g.start}`)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="split v" style:left="calc({f * 100}% - 4px)" onpointerdown={(e) => startDrag('col', i, e)} ondblclick={() => resetPair('col', i)} title={t('grid.splitTitle')}></div>
+    <div class="split v" style:left="calc({g.at * 100}% - 4px)" style:top="{g.start * 100}%" style:height="{(g.end - g.start) * 100}%" onpointerdown={(e) => startDrag('col', g.i, e)} ondblclick={() => resetPair('col', g.i)} title={t('grid.splitTitle')}></div>
   {/each}
-  {#each hLines as f, i (i)}
+  {#each splits.h as g (`${g.i}:${g.start}`)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="split h" style:top="calc({f * 100}% - 4px)" onpointerdown={(e) => startDrag('row', i, e)} ondblclick={() => resetPair('row', i)} title={t('grid.splitTitle')}></div>
+    <div class="split h" style:top="calc({g.at * 100}% - 4px)" style:left="{g.start * 100}%" style:width="{(g.end - g.start) * 100}%" onpointerdown={(e) => startDrag('row', g.i, e)} ondblclick={() => resetPair('row', g.i)} title={t('grid.splitTitle')}></div>
   {/each}
 </div>
 
@@ -155,7 +157,7 @@
   .qchip.auto { border-style: dashed; }
   .qd { width: 8px; height: 8px; border-radius: 50%; }
   .split { position: absolute; z-index: 10; background: transparent; }
-  .split.v { top: 0; bottom: 0; width: 8px; cursor: col-resize; }
-  .split.h { left: 0; right: 0; height: 8px; cursor: row-resize; }
+  .split.v { width: 8px; cursor: col-resize; }
+  .split.h { height: 8px; cursor: row-resize; }
   .split:hover, .dragging .split:active { background: color-mix(in srgb, var(--accent) 45%, transparent); }
 </style>

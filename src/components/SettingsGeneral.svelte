@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from '../lib/store.svelte.ts';
-  import { ACCOUNT_COLORS } from '../lib/model.ts';
+  import { ACCOUNT_COLORS, PRESETS } from '../lib/model.ts';
   import { t } from '../lib/i18n.ts';
   import type { LanguageSetting } from '../lib/i18n.ts';
   import Seg from './Seg.svelte';
@@ -13,6 +13,12 @@
   import SettingsUpdates from './SettingsUpdates.svelte';
 
   const s = $derived(app.settings);
+  // Layouts a new tab can start with (gridlayout.ts LAYOUT_IDS): Automatic, 1+2 and the uniform presets.
+  const LAYOUT_OPTIONS: { id: string; label: string }[] = [
+    { id: 'auto', label: t('settings.general.layoutAuto') },
+    { id: '1+2', label: t('settings.general.layoutOneTwo') },
+    ...PRESETS.map((p) => ({ id: p.id, label: p.label })),
+  ];
   // Language names are written in their own language (so they are recognized even if the UI is in another one).
   const LANG_OPTIONS: { id: LanguageSetting; label: string }[] = [
     { id: 'en', label: t('settings.general.languageEn') },
@@ -60,6 +66,18 @@
     <small>{t('settings.general.confirmHint')}</small>
   </div>
   <div class="ctl"><Toggle value={s.confirmClose} label={t('settings.general.confirmLabel')} onchange={(v) => app.setting('confirmClose', v)} /></div>
+</div>
+
+<div class="s-row">
+  <div class="lbl">
+    <b>{t('settings.general.layoutLabel')}</b>
+    <small>{t('settings.general.layoutHint')}</small>
+  </div>
+  <div class="ctl">
+    <select value={s.defaultLayout} aria-label={t('settings.general.layoutLabel')} onchange={(e) => app.setting('defaultLayout', e.currentTarget.value)}>
+      {#each LAYOUT_OPTIONS as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
+    </select>
+  </div>
 </div>
 
 <div class="s-row">

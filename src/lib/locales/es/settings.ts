@@ -4,7 +4,7 @@ export default {
   'settings.general.closeHide': 'Ocultar en la bandeja',
   'settings.general.closeQuit': 'Salir',
   'settings.general.confirmLabel': 'Preguntar antes de cerrar un panel en marcha',
-  'settings.general.confirmHint': 'Activado: el botón de cerrar necesita un segundo clic. Desactivado: el panel se cierra al instante y se mata su proceso.',
+  'settings.general.confirmHint': 'Activado: el botón de cerrar necesita un segundo clic, y cerrar un espacio de trabajo con un agente trabajando o esperando pregunta antes. Desactivado: el panel se cierra al instante y se mata su proceso.',
   'settings.general.accentLabel': 'Color de acento',
   'settings.general.accentHint': 'Resaltados, anillos de foco y el borde del panel activo.',
   'settings.general.accentAria': 'Acento {color}',
@@ -22,4 +22,8 @@ export default {
   'settings.general.languageEn': 'English',
   'settings.general.languageEs': 'Español',
   'settings.general.languageSystem': 'Predeterminado del sistema',
+  'settings.general.layoutLabel': 'Los espacios de trabajo nuevos empiezan con',
+  'settings.general.layoutHint': 'Automática se ajusta al número de paneles (1, 1|1, 1+2, 2×2, 3×2, 4×2…) y crece en vez de mandar un panel a segundo plano. Los espacios abiertos conservan su disposición.',
+  'settings.general.layoutAuto': 'Automática',
+  'settings.general.layoutOneTwo': '1 + 2 (uno grande, dos apilados)',
 } as const;
