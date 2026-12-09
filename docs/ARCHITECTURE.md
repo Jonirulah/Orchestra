@@ -39,7 +39,8 @@ atomically.
   up to 1 s for the answer: xterm answers, a Rust test that only answers `ESC[6n` pays that second.
 - Character widths: `@xterm/addon-unicode-graphemes` (Unicode 15 by grapheme cluster), so an emoji with a variation selector
   (`🖥️`) is two columns as ConPTY and Claude Code count it. Terminal fonts: `src/fonts.css` bundles Cascadia Code, JetBrains Mono
-  and Fira Code (woff2 subsets from `@fontsource`, OFL) under their own family names (so they take the place of an installed copy;
+  and Fira Code (OFL; Cascadia is Microsoft's unmodified variable woff2 from its v2407.24 release, the other two woff2 subsets
+  from `@fontsource`) under their own family names (so they take the place of an installed copy;
   other characters fall to the rest of `fontStack`). xterm measures its cell when it is created or its font changes, so
   `terminals.loadTermFont` loads every face of a bundled family first (at startup before the first xterm, and before a font change
   is applied); `fontlist.ts` lists the bundled ones as always available.

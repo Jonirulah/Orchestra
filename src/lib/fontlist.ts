@@ -6,7 +6,7 @@
 
 const low = (s: string) => s.toLowerCase();
 
-/** Terminal fonts that ship with Orchestra (src/fonts.css, woff2 from @fontsource): always available, whatever is installed.
+/** Terminal fonts that ship with Orchestra (src/fonts.css: Microsoft's Cascadia Code file, @fontsource subsets for the others): always available, whatever is installed.
  *  The names are the fonts' own family names, so a saved `fontFamily` of 'Cascadia Code' uses the bundled copy. */
 export const BUNDLED_FONTS = ['Cascadia Code', 'JetBrains Mono', 'Fira Code'] as const;
 
