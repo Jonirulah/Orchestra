@@ -9,6 +9,7 @@ import { isTmuxName } from './tmuxaccount.ts';
 import { cleanName, idKey, isAccountId } from './sshonly.ts';
 import type { RemoteAccount, SshOnlyAccount } from './sshonly.ts';
 import { cleanClaudeArgs } from './claudeargs.ts';
+import { cleanAgentArgs } from './agentargs.ts';
 
 /** Prefix of the vault entries holding an account token. Rust refuses any other name for a remote Claude launch. */
 export const TOKEN_KEY_PREFIX = 'claude-token:';
@@ -43,6 +44,24 @@ export interface RemoteClaudePane {
   /** Set to `accountId` when the pane's last launch ran with that account's own login on its host (plan F6.1). If the host
    *  no longer lists that login, the next launch stops instead of sending the account's token (`remoteClaudeSpec`). */
   loginOf?: string;
+  /** Codex or opencode instead of Claude (plan F6.2, remoteagents.ts), with their own login on the server: `accountId` is then
+   *  always `SERVER_LOGIN`, and `sessionId` only names the kept-alive session's conversation mark. */
+  agent?: RemoteAgentKind;
+  /** The agent's own conversation id, once learned from the server (resumed on the next launch). */
+  agentSession?: string;
+  /** When the pane started its current conversation (epoch ms, this computer's clock): what the learning looks after. */
+  agentSince?: number;
+}
+
+/** The agents a remote pane can run besides Claude. */
+export type RemoteAgentKind = 'codex' | 'opencode';
+export const REMOTE_AGENTS: readonly RemoteAgentKind[] = ['codex', 'opencode'];
+export const isRemoteAgentKind = (v: unknown): v is RemoteAgentKind => v === 'codex' || v === 'opencode';
+
+/** Same rule as Rust (`remote_agents::is_agent_session`): Codex uses lowercase UUIDs, opencode `ses_` and letters/digits. */
+export function isAgentSession(agent: RemoteAgentKind, v: unknown): v is string {
+  if (typeof v !== 'string') return false;
+  return agent === 'codex' ? isRemoteSessionId(v) : /^ses_[A-Za-z0-9]{10,60}$/.test(v);
 }
 
 /** What goes to Rust inside the spawn spec. Built at launch time from the saved host and account, never saved. Exactly one of
@@ -61,6 +80,9 @@ export interface RemoteClaudeSpawn {
   args?: string[];
   /** Agent variables, added to a copy of the spec at launch time only (terminals.ts `remoteSpawn`), never saved. */
   env?: [string, string][];
+  /** Codex or opencode (only with `serverLogin`), and its conversation when known. */
+  agent?: RemoteAgentKind;
+  agentSession?: string;
 }
 
 /** A host's default for "Open Claude here" and a click on the host: one tag, one account, or the server's own login (absent =
@@ -219,6 +241,18 @@ export function remoteClaudeSpec(h: Host, r: RemoteClaudePane, policy: HostKeyPo
     : { cwd: '~', sessionId: r.sessionId };
   rc.cwd = validRemoteDir(r.cwd) ? r.cwd.trim() : '~';
   if (isTmuxName(r.tmux)) rc.tmux = r.tmux;
+  if (r.agent) {
+    // Codex or opencode: their own login on the server, their own arguments and conversation (plan F6.2).
+    const a: RemoteClaudeSpawn = { serverLogin: true, cwd: rc.cwd, sessionId: r.sessionId, agent: r.agent };
+    if (rc.tmux) a.tmux = rc.tmux;
+    if (isAgentSession(r.agent, r.agentSession)) a.agentSession = r.agentSession;
+    const ax = cleanAgentArgs(r.agent, r.args);
+    if (ax) a.args = ax;
+    const s: PaneSpec = { program: 'ssh', args, remoteClaude: a };
+    const e = sshEnv(h);
+    if (e) s.env = e;
+    return s;
+  }
   const extra = cleanClaudeArgs(r.args);
   if (extra) rc.args = extra;
   const spec: PaneSpec = { program: 'ssh', args, remoteClaude: rc };
@@ -245,6 +279,19 @@ export function cleanRemote(raw: unknown): RemoteClaudePane | undefined {
   if (!isRemoteSessionId(r.sessionId)) return undefined;
   const out: RemoteClaudePane = { accountId: r.accountId, cwd: r.cwd.trim(), sessionId: r.sessionId };
   if (isTmuxName(r.tmux)) out.tmux = r.tmux;
+  if (r.agent !== undefined) {
+    // Codex or opencode: a known agent, with the server's own login, or nothing (the pane becomes a plain SSH pane; never a
+    // Claude pane by accident).
+    if (!isRemoteAgentKind(r.agent) || !isServerLogin(r.accountId)) return undefined;
+    out.agent = r.agent;
+    if (isAgentSession(r.agent, r.agentSession)) out.agentSession = r.agentSession;
+    if (typeof r.agentSince === 'number' && Number.isFinite(r.agentSince) && r.agentSince > 0) out.agentSince = Math.floor(r.agentSince);
+    const ax = cleanAgentArgs(r.agent, r.args);
+    if (ax) out.args = ax;
+    const nm = cleanPaneName(r.name);
+    if (nm) out.name = nm;
+    return out;
+  }
   if (out.tmux && typeof r.liveAccountId === 'string' && (isServerLogin(r.liveAccountId) || /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(r.liveAccountId)) && r.liveAccountId !== r.accountId) {
     out.liveAccountId = r.liveAccountId;
   }

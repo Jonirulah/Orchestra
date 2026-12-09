@@ -52,6 +52,7 @@ import codexhooks from './codexhooks.ts'; // codex-x
 import remoteSession from './remoteSession.ts';
 import lifecycle from './lifecycle.ts';
 import remoteLogin from './remoteLogin.ts';
+import remoteAgent from './remoteAgent.ts';
 
 export const en = {
   ...app,
@@ -107,4 +108,5 @@ export const en = {
   ...remoteSession,
   ...lifecycle,
   ...remoteLogin,
+  ...remoteAgent,
 };

@@ -10,6 +10,8 @@ fn rc(cwd: &str) -> RemoteClaude {
         token_key: Some("claude-token:a-1".into()),
         server_login: false,
         login_account: None,
+        agent: None,
+        agent_session: None,
         cwd: cwd.into(),
         session_id: SID.into(),
         tmux: None,

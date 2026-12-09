@@ -39,6 +39,7 @@ mod providers;
 mod pty;
 mod quota;
 mod receipt;
+mod remote_agents; // Codex and opencode on an SSH host (plan F6.2)
 mod remote_claude;
 mod remote_launch; // Claude Code on an SSH host with an account token (opt-in; docs/SECURITY.md)
 mod remote_metrics;
@@ -311,6 +312,7 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             remote_claude::remote_agent_card,
             remote_claude::remote_tmux_sessions,
             remote_claude::remote_claude_logout,
+            remote_agents::remote_agent_sessions,
             remote_claude::remote_tmux_capture,
             conversations::claude_conversations,
             conversations::remote_conversations,

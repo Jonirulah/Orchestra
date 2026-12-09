@@ -15,8 +15,8 @@ type AgentStatus = AgentInfo['status'];
 /** Output quiet this long (ms) after a chunk = time to look at the pane again (its spinner redraws while it works). */
 export const SETTLE_MS = 1500;
 
-/** A remote Claude pane (it has `remote`). */
-export const isRemoteClaude = (p: Pick<Pane, 'kind' | 'remote'>): boolean => p.kind === 'ssh' && !!p.remote;
+/** A remote Claude pane (it has `remote`, and is not a Codex or opencode one: those have no account to share or switch). */
+export const isRemoteClaude = (p: Pick<Pane, 'kind' | 'remote'>): boolean => p.kind === 'ssh' && !!p.remote && !p.remote.agent;
 
 /**
  * The panes an account change of `pane` moves: the pane itself and, when its host shares one account (`claudeShared`), every

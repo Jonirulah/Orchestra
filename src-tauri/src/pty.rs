@@ -770,6 +770,8 @@ mod tests {
             token_key: Some("claude-token:acc-1".into()),
             server_login: false,
             login_account: None,
+            agent: None,
+            agent_session: None,
             cwd: "~/my app".into(),
             session_id: "1b4e28ba-2fa1-41d2-883f-0016d3cca427".into(),
             tmux: None,

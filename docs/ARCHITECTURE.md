@@ -303,6 +303,15 @@ closed tabs: `clearLoginMarks`) only for an untick made in the host dialog, and 
 removed. Backups: `claudeLogins` only in the full backup's trust block (`HostTrust`), mapped through `origin.accMap` by `trustPlan`
 (`hostLogins` item) and honoured by `finishImport`'s `remoteAllowed`; Replace keeps them for the same host and destination.
 
+Codex and opencode on a server (plan F6.2, `remote_agents.rs`, `remoteagents.ts`, `agentargs.ts`): a remote pane with
+`remote.agent` (`codex` | `opencode`, `accountId` always `SERVER_LOGIN`) and, once learned, `remote.agentSession`; `agentSince`
+is when its conversation started. `remoteClaudeSpec` emits `{ serverLogin, agent, agentSession? }`; Rust's `RemoteClaude.agent`
+(serde enum) picks the program and `remote_agents::exec_line` (no Claude transcript lookup, no token, no variables).
+`isRemoteClaude` excludes them, so `panesToMove`/`sharedAccount` never touch them; `switchRemote`, `followRemote` and the picker
+refuse them. `learnAgentSession` asks `remote_agent_sessions` and `pickAgentSession` chooses; it runs after an Enter
+(`learnSoon`), in `restartNow` before the launch, in `prepareLaunch` for a restored pane and before hibernating. Kept-alive sessions
+carry `ORCHESTRA_AGENT` (also in `remote_tmux_sessions`, so `reattachKept` uses `openRemoteAgent`).
+
 Which account a remote pane uses (`hostclaude.ts`): `openRemoteClaude(hostId, target)` resolves a `ClaudeTarget` (automatic, a tag or
 an account; `null` = the host's `claudeAccount`) with `resolveRemote`, whose candidates are `autoRemoteAccounts` of that host (an account asked for by name: `remoteAccounts`). `clickHost` is the
 sidebar / palette click, gated by `clickOpensClaude` (remote Claude on, `hostClickClaude` on, a token account). `pruneAccountRefs`

@@ -23,6 +23,7 @@
   import { paneMenu } from '../lib/ctxitems.ts';
   import { paneMark } from '../lib/attention.ts';
   import { SERVER_LOGIN, hostLogin } from '../lib/remotelaunch.ts';
+  import { agentName } from '../lib/remoteagents.ts';
   import { moonAction } from '../lib/lifecycle.ts';
   import { titleToName } from '../lib/panename.ts';
 
@@ -295,7 +296,9 @@
       </span>
     {/if}
 
-    {#if pane.remote && app.settings.remoteClaude}
+    {#if pane.remote?.agent}
+      <span class="chip" title={t('remote.agent.chipTitle')}>{agentName(pane.remote.agent)}</span>
+    {:else if pane.remote && app.settings.remoteClaude}
       <span class="acct-wrap">
         <button class="chip" onclick={() => (acctOpen = !acctOpen)} title={t('pane.account.remoteSwitchTitle')}>
           <span class="cdot" style:background={chosenAcc?.color ?? 'var(--faint)'}></span>{chosenAcc ? displayName(chosenAcc.name) : serverLogin ? t('remote.session.serverLogin') : t('pane.account.fallback')}<Icon name="down" size={11} />
