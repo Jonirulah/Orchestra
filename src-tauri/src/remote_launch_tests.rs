@@ -441,7 +441,12 @@ fn the_server_login_is_explicit_and_carries_no_token() {
     let mut sp = spec("ssh", &["dev@h"]);
     let r = sp.remote_claude.as_mut().unwrap();
     r.token_key = None;
-    assert!(launch(sp.clone(), true, &yes).is_err(), "a spec that merely lacks a token entry is refused");
+    // Refused twice over: by `launch` itself (before anything else is built) and by `remote_command`.
+    let err = launch(sp.clone(), true, &yes).err().expect("a spec that merely lacks a token entry is refused");
+    assert!(err.contains("either an account token or the server's own login"), "{err}");
+    let mut neither = rc("~");
+    neither.token_key = None;
+    assert!(remote_command(&neither, NONCE).is_err(), "remote_command refuses neither too");
     sp.remote_claude.as_mut().unwrap().server_login = true;
     let asked = std::cell::Cell::new(false);
     let ask = |_: &str| {
