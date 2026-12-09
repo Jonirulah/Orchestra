@@ -59,6 +59,8 @@ export interface Settings {
   statusBarAdapt: boolean;
   /** Seconds between lines of the server's remote metrics (2..10). */
   remoteMetricsInterval: number;
+  /** Compact footer under each visible pane with the load of its machine (see panemetrics.ts). */
+  paneMetrics: boolean;
   /** Look for new versions on GitHub at startup and every 6 h (see updatecheck.ts). */
   autoUpdate: boolean;
   // --- Terminal ---
@@ -256,6 +258,7 @@ export const DEFAULTS: Settings = {
   statusBarInterval: DEFAULT_INTERVAL,
   statusBarAdapt: false,
   remoteMetricsInterval: DEFAULT_RM_INTERVAL,
+  paneMetrics: false,
   autoUpdate: true,
   fontFamily: 'Cascadia Code',
   fontSize: 13,
@@ -393,7 +396,7 @@ export const LIMITS = {
 
 /** Keys that "Reset section" resets in each section with settings. */
 export const SECTION_KEYS = {
-  general: ['closeToTray', 'confirmClose', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'autoUpdate'],
+  general: ['closeToTray', 'confirmClose', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'paneMetrics', 'autoUpdate'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
   agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'flashTaskbar', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
@@ -461,6 +464,7 @@ export function clampSettings(raw: unknown): Settings {
     statusBarInterval: cleanInterval(r.statusBarInterval),
     statusBarAdapt: bool(r.statusBarAdapt, D.statusBarAdapt),
     remoteMetricsInterval: cleanRmInterval(r.remoteMetricsInterval),
+    paneMetrics: bool(r.paneMetrics, D.paneMetrics),
     autoUpdate: bool(r.autoUpdate, D.autoUpdate),
     fontFamily: cleanFont(r.fontFamily, D.fontFamily),
     fontSize: num(r.fontSize, LIMITS.fontSize, D.fontSize),

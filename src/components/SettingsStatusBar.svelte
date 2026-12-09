@@ -92,6 +92,33 @@
   </div>
 {/if}
 
+<div class="s-row">
+  <div class="lbl">
+    <b>{t('statusbar.settings.paneLabel')}</b>
+    <small>{t('statusbar.settings.paneHint')}</small>
+  </div>
+  <div class="ctl"><Toggle value={s.paneMetrics} label={t('statusbar.settings.paneLabel')} onchange={(v) => app.setting('paneMetrics', v)} /></div>
+</div>
+
+<!-- The pane footers use the same two intervals: with the bar off they are shown here. -->
+{#if s.paneMetrics && !s.statusBar}
+  <div class="s-row">
+    <div class="lbl">
+      <b>{t('statusbar.settings.intervalLabel')}</b>
+      <small>{t('statusbar.settings.intervalHint')}</small>
+    </div>
+    <div class="ctl"><Slider value={s.statusBarInterval} min={INTERVAL_LIMITS[0]} max={INTERVAL_LIMITS[1]} unit=" s" onchange={(v) => app.setting('statusBarInterval', v)} /></div>
+  </div>
+
+  <div class="s-row">
+    <div class="lbl">
+      <b>{t('statusbar.settings.rmIntervalLabel')}</b>
+      <small>{t('statusbar.settings.rmIntervalHint')}</small>
+    </div>
+    <div class="ctl"><Slider value={s.remoteMetricsInterval} min={RM_INTERVAL_LIMITS[0]} max={RM_INTERVAL_LIMITS[1]} unit=" s" onchange={(v) => app.setting('remoteMetricsInterval', v)} /></div>
+  </div>
+{/if}
+
 <style>
   .tabnote { margin: 0 0 6px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .tabnote.own { color: var(--text); }

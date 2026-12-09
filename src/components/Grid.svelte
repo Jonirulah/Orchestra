@@ -7,13 +7,15 @@
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
   import { backgroundMenu } from '../lib/ctxitems.ts';
   import { layoutIdOf, splitSegments } from '../lib/gridlayout.ts';
+  import { visiblePanes } from '../lib/panemetrics.ts';
 
   let gridEl: HTMLDivElement;
   let dragging = $state(false);
 
   const ws = $derived(app.active);
   const maxId = $derived(ws.maximizedId);
-  const visible = $derived(ws.panes.filter((p) => !p.parked && (!maxId || p.id === maxId)));
+  /** Shared with the pane footers' poller (panemetrics.ts), so "visible" means the same in both. */
+  const visible = $derived(visiblePanes(ws));
   const empties = $derived(maxId ? [] : emptyCells(ws));
   // Splitters, cut where a pane or an empty slot spans across them (the big pane of "1+2"): gridlayout.ts.
   const splits = $derived(maxId ? { v: [], h: [] } : splitSegments(ws.cols, ws.rows, [...visible, ...empties]));

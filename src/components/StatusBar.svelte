@@ -5,7 +5,8 @@
   import { app } from '../lib/store.svelte.ts';
   import { t, tk } from '../lib/i18n.ts';
   import { agentStatusText } from '../lib/agentstatus.ts';
-  import { metricsSample, metricsReset, rmetricsStart, rmetricsStop, rmetricsSample, rmetricsHidden } from '../lib/backend.ts';
+  import { rmetricsStart, rmetricsStop, rmetricsSample, rmetricsHidden } from '../lib/backend.ts';
+  import { localLoad, useLocalLoad } from '../lib/localload.svelte.ts';
   import { RmController, desiredMonitors, hostOfPane, rmKey, rmReq } from '../lib/remotemetrics.ts';
   import { usageViews } from '../lib/policy.ts';
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
@@ -13,7 +14,7 @@
   import type { MenuItem } from '../lib/ctxmenu.ts';
   import { fade } from 'svelte/transition';
   import { GPU_IDS, ITEM_IDS, LOCAL_METRIC_IDS, REMOTE_CAPABLE, SLOT_PX, SRV_PX, metricSource, countAgents, customizeList, fitItems, fmtBytes, fmtPct, fmtRate, fmtUptime, isContextItem, itemsFor, levelFor, pctOf, sshTarget, toggleFor, topUsage } from '../lib/statusbar.ts';
-  import type { ItemId, Level, Metrics, RemoteSnap } from '../lib/statusbar.ts';
+  import type { ItemId, Level, RemoteSnap } from '../lib/statusbar.ts';
   import { gitState, refreshGit } from '../lib/gitstate.svelte.ts';
   import { chipText, cwdForPane, gitLevel } from '../lib/gitinfo.ts';
   import { fmtMs } from '../lib/latency.ts';
@@ -25,7 +26,6 @@
   /** In the Settings preview: no grid width cap and no restart of the shared sampler. */
   let { preview = false }: { preview?: boolean } = $props();
 
-  let m = $state<Metrics | null>(null);
   let width = $state(0);
 
   const s = $derived(app.settings);
@@ -56,29 +56,13 @@
   });
 
   // ---- sampling: only with the window visible and only if some item needs it ----
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let busy = false;
-  async function sample() {
-    if (busy) return;
-    busy = true;
-    try { m = await metricsSample(); } catch { /* no data: the bar shows dashes */ } finally { busy = false; }
-  }
-  function stop() { if (timer !== undefined) { clearInterval(timer); timer = undefined; } }
-  function start(sec: number) {
-    stop();
-    if (document.hidden) return;
-    void sample();
-    timer = setInterval(() => void sample(), sec * 1000);
-  }
-  $effect(() => {
-    const sec = s.statusBarInterval;
-    if (!needsMetrics) { stop(); return; }
-    start(sec);
-    const vis = () => { if (document.hidden) stop(); else start(sec); };
-    document.addEventListener('visibilitychange', vis);
-    return () => { document.removeEventListener('visibilitychange', vis); stop(); };
-  });
-  onMount(() => () => { stop(); if (!preview) { metricsReset(); rmc.stopAll(); } });
+  // One timer shared with the pane footers (localload.svelte.ts): two would skew each other's rates and CPU. It releases the
+  // Rust sampler (`metrics_reset`) when its last user leaves, as this bar did on unmount.
+  // Held for the bar's whole life (sampling paused without metric items), so the sampler and its history are only released when
+  // the bar goes away, as before.
+  $effect(() => useLocalLoad(s.statusBarInterval, needsMetrics));
+  const m = $derived(needsMetrics ? localLoad.m : null);
+  onMount(() => () => { if (!preview) rmc.stopAll(); });
 
   // ---- server metrics (SSH): one monitor per host while there is any live SSH pane of it, whatever the tab ----
   const rmc = new RmController({ start: rmetricsStart, stop: rmetricsStop });
