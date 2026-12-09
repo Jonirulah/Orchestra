@@ -1158,6 +1158,47 @@ export async function onMcpApproval(onReq: (r: McpApprovalReq) => void, onEnd: (
   const b = await listen<string>('mcp-approval-end', (e) => onEnd(e.payload));
   return () => { a(); b(); };
 }
+// ---------- in-app login for background ssh calls (sshprompt.rs) ----------
+
+/** Login prompts of user-started background calls (`ssh-prompt`), their end without an answer (`ssh-prompt-end`) and the end
+ *  of a call whose login was typed (`ssh-login-end`). Without Tauri there are none. */
+export async function onSshPrompt(
+  onReq: (r: unknown) => void,
+  onEnd: (id: string, reason: string) => void,
+  onLoginEnd: (loginId: string, ok: boolean) => void,
+): Promise<UnlistenFn> {
+  if (!inTauri) {
+    // Browser demo: `?sshprompt=password|code|server` shows that dialog (then a 2FA code after a password).
+    const k = demoParam('sshprompt');
+    if (!k) return () => {};
+    const sh = demoParam('sshhost'); // a seeded password host: the dialog then offers to save
+    const base = { loginId: 'demo-login', target: 'deploy@web-01.example.com:22', hostId: sh, retry: false, vaultRejected: false, canSave: !!sh, expiresInSecs: 90 };
+    const first = k === 'code'
+      ? { ...base, id: 'demo-1', kind: 'code', serverText: true, text: 'Verification code:' }
+      : k === 'server'
+        ? { ...base, id: 'demo-1', kind: 'other', serverText: true, text: 'Duo two-factor login for deploy. Enter a passcode or select one of the following options: 1. Duo Push 2. Phone call Passcode or option (1-2):' }
+        : { ...base, id: 'demo-1', kind: 'password', serverText: false, text: "deploy@web-01.example.com's password:", vaultRejected: k === 'rejected' };
+    const t1 = setTimeout(() => onReq(first), 600);
+    demoAfterAnswer = (id) => { if (id === 'demo-1' && k === 'password') setTimeout(() => onReq({ ...base, id: 'demo-2', kind: 'code', serverText: true, text: 'Verification code:' }), 400); };
+    void onEnd; void onLoginEnd;
+    return () => clearTimeout(t1);
+  }
+  const a = await listen<unknown>('ssh-prompt', (e) => onReq(e.payload));
+  const b = await listen<{ id: string; reason: string }>('ssh-prompt-end', (e) => onEnd(e.payload.id, e.payload.reason));
+  const c = await listen<{ loginId: string; ok: boolean }>('ssh-login-end', (e) => onLoginEnd(e.payload.loginId, e.payload.ok));
+  return () => { a(); b(); c(); };
+}
+/** The answer to an `ssh-prompt` (`null` = Cancel: that ssh is stopped before it sends anything). */
+let demoAfterAnswer: ((id: string) => void) | null = null;
+export async function sshPromptAnswer(id: string, answer: string | null): Promise<boolean> {
+  if (inTauri) return invoke<boolean>('ssh_prompt_answer', { id, answer });
+  if (answer !== null) demoAfterAnswer?.(id);
+  return true;
+}
+/** The user retries a server from the Files drawer: a recent Cancel no longer refuses its login prompts. */
+export async function sshLoginRetry(dest: import('./sftp.ts').SftpDest): Promise<void> {
+  if (inTauri) await invoke('ssh_login_retry', { dest });
+}
 export async function mcpAudit(limit: number): Promise<McpAuditEntry[]> {
   return inTauri ? invoke<McpAuditEntry[]>('mcp_audit', { limit }) : [];
 }

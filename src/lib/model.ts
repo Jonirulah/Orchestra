@@ -413,6 +413,13 @@ export function identitiesOnly(h: Pick<Host, 'authMethod' | 'identityFile'>): bo
   return h.authMethod === 'key' || /\.pub$/i.test(f);
 }
 
+/** The host id a background call carries so a login dialog can name the host and offer to save its password (Rust's
+ *  `Dest.host_id`, sshprompt.rs). Only an id Rust accepts: any other (an imported oddity) is left out rather than failing
+ *  the call. */
+export function loginHostId(h: Pick<Host, 'id'>): string | undefined {
+  return typeof h.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(h.id) ? h.id : undefined;
+}
+
 /** Saved secret that ssh must receive without typing (or null: classic behavior). */
 export function activeSecretKey(h: Host): string | null {
   if (h.authMethod === 'password' && h.hasPassword) return hostSecretKey(h.id, 'password');

@@ -1,16 +1,19 @@
 // SFTP file browser: pure logic (remote paths, sorting, filter, formats, name clashes and the transfer
 // queue). No Svelte or Tauri: tested with node --test (sftp.test.ts). The protocol lives in Rust (sftp.rs).
-import { activeSecretKey, identitiesOnly } from './model.ts';
+import { activeSecretKey, identitiesOnly, loginHostId } from './model.ts';
 import type { Host } from './model.ts';
 
 /** What Rust receives as `Dest` (same fields as the server metrics). Only the secret's NAME. */
 export interface SftpDest {
   user?: string; host: string; port: number; identity?: string; identitiesOnly: boolean; jump?: string; secretKey?: string;
+  /** Only to label an in-app login dialog and offer to save the password there (never part of the target). */
+  hostId?: string;
 }
 
 export function sftpDest(h: Host): SftpDest {
   const jump = h.proxyJump?.trim();
   const sk = activeSecretKey(h);
+  const hid = loginHostId(h);
   return {
     host: h.host, port: h.port ?? 22,
     ...(h.user ? { user: h.user } : {}),
@@ -18,6 +21,7 @@ export function sftpDest(h: Host): SftpDest {
     identitiesOnly: identitiesOnly(h),
     ...(jump ? { jump } : {}),
     ...(sk ? { secretKey: sk } : {}),
+    ...(hid ? { hostId: hid } : {}),
   };
 }
 
@@ -140,7 +144,7 @@ export function fmtDate(secs: number): string {
 
 /** Stable prefixes of Rust errors (sftp.rs, sftp_text.rs) → translation key. */
 const ERR_KEYS = {
-  E_NOFILE: 'files.err.nofile', E_DENIED: 'files.err.denied', E_HOSTKEY: 'files.err.hostkey', E_AUTH: 'files.err.auth', E_NET: 'files.err.net',
+  E_NOFILE: 'files.err.nofile', E_DENIED: 'files.err.denied', E_HOSTKEY: 'files.err.hostkey', E_HOSTCHANGED: 'files.err.hostchanged', E_AUTH: 'files.err.auth', E_NET: 'files.err.net',
   E_EXISTS: 'files.err.exists', E_CANCEL: 'files.err.cancel',
   // Text editor (sftp_text.rs).
   E_TOOBIG: 'files.err.toobig', E_BINARY: 'files.err.binary', E_NOTUTF8: 'files.err.notutf8', E_NOTFILE: 'files.err.notfile',

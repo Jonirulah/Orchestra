@@ -10,6 +10,8 @@ import { cleanFolderPath } from './folderpath.ts';
 import { changesHost, updatedHost } from './hostimport.ts';
 import type { ImportRow } from './hostimport.ts';
 import { errorKey } from './sftp.ts';
+import { dropPrompt, enqueue, parsePromptReq, saveOffer, destKeyOf, stillSaveable, SAVE_WAIT_MS } from './sshprompt.ts';
+import type { PendingSave, SshPromptReq } from './sshprompt.ts';
 import { sftpCancel } from './sftpbackend.ts';
 import { classifyInput, compactKey, decideCompact, nextDraft, parseDevOverride, pushLog } from './autocompact.ts';
 import { freshWatch, LIMIT_COOLDOWN_MS, limitLines, limitUntilSec, nextAccountInTag, withLimitNotice, nextAccountOnLimit, pruneLimited, watchLaunch, watchScan, watchSubmit } from './autorotate.ts';
@@ -223,6 +225,10 @@ class AppState {
   mcp = $state<be.McpInfo | null>(null);
   /** Commands an agent wants to run on `ask` hosts, waiting for your answer (the first one is shown). */
   mcpApprovals = $state<be.McpApprovalReq[]>([]);
+  /** Login prompts of user-started background ssh calls (sshprompt.rs), oldest first. The dialog shows the first one. */
+  sshPrompts = $state<SshPromptReq[]>([]);
+  /** Passwords typed with "Save in the vault" on, waiting for their call to log in (memory only, never persisted). */
+  private pendingSaves = new Map<string, PendingSave>();
   private mcpTimer: number | undefined;
   private mcpLast = '';
   private quotaTimer: number | undefined;
@@ -374,6 +380,11 @@ class AppState {
     await this.prepareCodexHooks(); // codex-x
     await this.applyMcp();
     void be.onRemoteAccount((id, account) => this.onRemoteAccount(id, account));
+    void be.onSshPrompt(
+      (v) => { const r = parsePromptReq(v); if (r) this.sshPrompts = enqueue(this.sshPrompts, r); },
+      (id) => { this.sshPrompts = dropPrompt(this.sshPrompts, id); },
+      (loginId, ok) => void this.sshLoginEnded(loginId, ok),
+    );
     void be.onMcpApproval(
       (r) => { if (!this.mcpApprovals.some((x) => x.id === r.id)) this.mcpApprovals = [...this.mcpApprovals, r]; },
       (id) => { this.mcpApprovals = this.mcpApprovals.filter((x) => x.id !== id); },
@@ -1457,6 +1468,51 @@ class AppState {
   /** `--mcp-config` file for new Claudes (undefined = MCP off or no server). */
   get mcpConfigPath(): string | undefined {
     return this.settings.mcpEnabled && this.mcp?.running && this.mcp.configPath ? this.mcp.configPath : undefined;
+  }
+
+  /** Answer to an in-app ssh login prompt (`null` = Cancel). With `save`, the password is kept in memory until that call
+   *  logs in, then written to the vault if the host is still the same (`sshLoginEnded`). */
+  async answerSshPrompt(r: SshPromptReq, answer: string | null, save = false): Promise<void> {
+    this.sshPrompts = dropPrompt(this.sshPrompts, r.id);
+    if (answer !== null && save && r.hostId) {
+      const h = this.hosts.find((x) => x.id === r.hostId);
+      if (h && saveOffer(r, $state.snapshot(h) as Host)) {
+        this.pendingSaves.set(r.loginId, { loginId: r.loginId, hostId: h.id, destKey: destKeyOf(h), value: answer, at: Date.now() });
+      }
+    } else if (answer !== null && r.kind === 'password') {
+      // A later password on the same call without the box ticked: the earlier one (now wrong) must not be saved.
+      this.pendingSaves.delete(r.loginId);
+    }
+    try {
+      await be.sshPromptAnswer(r.id, answer);
+    } catch (e) {
+      this.toast(t('ssh.prompt.err.send', { error: String(e) }));
+    }
+  }
+
+  private async sshLoginEnded(loginId: string, ok: boolean): Promise<void> {
+    const p = this.pendingSaves.get(loginId);
+    this.pendingSaves.delete(loginId);
+    const now = Date.now();
+    for (const [k, v] of this.pendingSaves) if (now - v.at > SAVE_WAIT_MS) this.pendingSaves.delete(k);
+    if (!p || !ok) return;
+    const cur = this.hosts.find((x) => x.id === p.hostId);
+    const snap = cur ? ($state.snapshot(cur) as Host) : undefined;
+    if (!stillSaveable(p, snap, now) || !snap) return;
+    try {
+      await be.secretSet(hostSecretKey(p.hostId, 'password'), p.value);
+      // Checked again after the await: an edit made meanwhile (another destination) must not get this password's flag.
+      const again = this.hosts.find((x) => x.id === p.hostId);
+      if (!again || !stillSaveable(p, $state.snapshot(again) as Host, Date.now())) {
+        // Not if a password was saved in the host dialog meanwhile: that one is the user's latest choice.
+        if (!again?.hasPassword) void be.secretDelete(hostSecretKey(p.hostId, 'password')).catch(() => {});
+        return;
+      }
+      this.saveHost({ ...($state.snapshot(again) as Host), hasPassword: true }, { quiet: true });
+      this.toast(t('ssh.prompt.saved', { name: again.name || again.host }));
+    } catch (e) {
+      this.toast(t('ssh.prompt.err.save', { error: String(e) }));
+    }
   }
 
   /** Answer to a `run_command` approval request. Closing the dialog without answering doesn't exist: only Deny or Run. */
