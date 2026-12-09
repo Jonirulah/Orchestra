@@ -29,7 +29,7 @@ regex = "1"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 # Windows notification when an agent starts waiting for you and the window is not in front.
-tauri-plugin-notification = "2"
+tauri-plugin-notification = "2.6" # 2.6+: desktop notification clicks (`on_action`, notify_tap.rs)
 # Native "Upload…" dialog of the SFTP explorer (called from Rust: no permissions in the page).
 tauri-plugin-dialog = "2"
 # Local index of agent transcripts (history_search.rs): SQLite with FTS5, compiled in (no system SQLite needed).

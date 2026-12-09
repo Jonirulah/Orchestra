@@ -314,6 +314,7 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
   .pane.markdone, .pane.markdone.focused { border-color: color-mix(in srgb, var(--ok) 75%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 35%, transparent); }
   :global(html.glass) .pane.markwait { box-shadow: 0 0 0 1px color-mix(in srgb, var(--bad) 60%, transparent), 0 0 0 3px var(--bg-g); }
   :global(html.glass) .pane.markdone { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 60%, transparent), 0 0 0 3px var(--bg-g); }
+  .pane.markwait.focused, .pane.markdone.focused { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
   .donemark { flex: none; font-size: 10.5px; padding: 0 6px; border-radius: 9px; color: #0d1a0b; background: var(--ok); font-weight: 600; white-space: nowrap; }
   /* Glass: the pane does not paint (its header and body do, once each) and its margin is covered by a shadow
      without blur in the background color; square corners so those shadows fit without gaps between panes. */

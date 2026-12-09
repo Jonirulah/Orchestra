@@ -29,9 +29,9 @@ test('sessionsByHost: only the SSH panes of each saved host, tab by tab, with ta
   assert.deepEqual(Object.keys(by).sort(), ['h1', 'h2']); // h3 has nothing open; cfg:h1 is an alias, not h1
   assert.deepEqual(by.h2.map((r) => r.paneId), ['p2']);
   assert.deepEqual(by.h1, [
-    { paneId: 'p1', title: 'prod', tab: 'Main', state: 'open', kept: false, claude: false, parked: false },
-    { paneId: 'p4', title: 'Claude · prod', tab: 'Remote', state: 'waiting', kept: true, claude: true, parked: true },
-    { paneId: 'p6', title: 'Claude · prod 2', tab: 'Remote', state: 'working', kept: false, claude: true, parked: false },
+    { paneId: 'p1', title: 'prod', tab: 'Main', state: 'open', kept: false },
+    { paneId: 'p4', title: 'Claude · prod', tab: 'Remote', state: 'waiting', kept: true },
+    { paneId: 'p6', title: 'Claude · prod 2', tab: 'Remote', state: 'working', kept: false },
   ]);
   assert.deepEqual(sessionsByHost(ws, ['h2'], deps({})), { h2: by.h2 }); // an unknown (deleted) host id gets no rows
   assert.deepEqual(sessionsByHost(ws, [], deps({})), {});

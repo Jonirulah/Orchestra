@@ -5,7 +5,7 @@
   import { currentShape, layoutIdOf } from '../lib/gridlayout.ts';
   import { TAB_DRAG_THRESHOLD, closeNeedsAsk, moveItem, tabDropIndex } from '../lib/tabs.ts';
   import type { CloseImpact } from '../lib/tabs.ts';
-  import { tabMarks } from '../lib/attention.ts';
+  import { hiddenDone, tabMarks } from '../lib/attention.ts';
   import { worstDot } from '../lib/sshdrop.ts';
   import { t } from '../lib/i18n.ts';
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
@@ -26,7 +26,8 @@
   // (the active tab shows "finished" on the pane frame instead).
   const marks = $derived(tabMarks(app.workspaces, app.waitingIds, app.unseen));
   const waitPerWs = $derived(Object.fromEntries(Object.entries(marks).map(([id, m]) => [id, m.waiting])) as Record<string, number>);
-  const donePerWs = (w: Workspace) => (w.id === app.activeId ? 0 : (marks[w.id]?.done ?? 0));
+  // The active tab only counts what no pane frame shows (parked, or behind a maximized pane).
+  const donePerWs = (w: Workspace) => (w.id === app.activeId ? hiddenDone(w, app.unseen) : (marks[w.id]?.done ?? 0));
   const sshDotWs = (w: Workspace) => (w.id === app.activeId ? null : worstDot(w.panes.map((p) => app.sshDotOf(p))));
 
   const layoutId = $derived(layoutIdOf(ws));

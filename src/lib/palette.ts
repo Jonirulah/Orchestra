@@ -10,7 +10,7 @@ export const PAL_LIMIT = 40;
 
 /** Lower case and no accents: "Señal Ópera" → "senal opera" (NFD, then the combining marks are dropped). */
 export function fold(s: string): string {
-  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
 /** Every word of the query appears in the label or the hint (case and accents ignored). An empty query matches all. */

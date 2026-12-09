@@ -14,10 +14,6 @@ export interface HostSessionRow {
   state: HostSessionState;
   /** Remote Claude kept alive in tmux on the server: closing it ends that session there. */
   kept: boolean;
-  /** Remote Claude pane (with an account token), not a plain shell. */
-  claude: boolean;
-  /** In the background (not in the grid). */
-  parked: boolean;
 }
 
 export interface HostPaneLike {
@@ -73,7 +69,7 @@ export function sessionsByHost(
       if (p.kind !== 'ssh' || !p.ref || !known.has(p.ref)) continue;
       (out[p.ref] ??= []).push({
         paneId: p.id, title: p.title, tab: w.name, state: hostSessionState(p.id, d),
-        kept: !!p.remote?.tmux, claude: !!p.remote, parked: !!p.parked,
+        kept: !!p.remote?.tmux,
       });
     }
   }

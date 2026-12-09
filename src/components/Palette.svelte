@@ -70,6 +70,9 @@
 
   $effect(() => { void tick().then(() => input?.focus()); });
   $effect(() => { void q; sel = 0; });
+  // The list is rebuilt on every agent scan (states in the hints): keep the selection in range and on screen.
+  $effect(() => { if (sel > list.length - 1) sel = Math.max(0, list.length - 1); });
+  $effect(() => { void sel; void tick().then(() => document.querySelector('.pal .opt.sel')?.scrollIntoView({ block: 'nearest' })); });
 
   function run(c?: Cmd, shift = false) { app.paletteOpen = false; if (shift && c?.alt) c.alt(); else c?.run(); }
   function key(e: KeyboardEvent) {

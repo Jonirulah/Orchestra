@@ -1146,22 +1146,25 @@ class AppState {
    * anti-spam in sounds.ts limits it to one every 1.5 s).
    */
   private attend(rows: be.AgentInfo[], running: string[]): void {
+    if (typeof document !== 'undefined') this.windowFocused = document.hasFocus(); // a missed focus/blur event can't leave it stale
     const s = scanAttention(this.attnPrev, this.unseen, rows, running, { now: Date.now(), lookingId: this.lookingId, exists: (id) => !!this.paneById(id) });
     this.attnPrev = s.prev;
     if (!sameMarks(s.unseen, this.unseen)) this.unseen = s.unseen;
-    let firstWaiting: be.AgentInfo | undefined;
+    const started: be.AgentInfo[] = [];
     for (const f of s.fired) {
       const name = this.paneById(f.paneId)?.title ?? t('store.agentFallback');
       if (f.tr === 'waiting') {
-        firstWaiting ??= rows.find((r) => r.paneId === f.paneId);
+        const row = rows.find((r) => r.paneId === f.paneId);
+        if (row) started.push(row);
         if (this.settings.notifyPermission) this.toast(t('store.toast.needsPermission', { name }));
       } else if (this.settings.notifyDone) this.toast(t('store.toast.finished', { name }));
     }
     const loud = loudest(s.fired.map((f) => f.tr));
     const snd = loud === 'waiting' ? this.settings.soundAttention : loud === 'done' ? this.settings.soundDone : 'none';
     if (snd !== 'none' && playSound(snd, this.settings.soundVolume / 100)) be.demoLog('sound', snd);
-    this.flash(rows.some((r) => r.status === 'waiting'), !!firstWaiting, false);
-    if (firstWaiting) this.alertOutside(firstWaiting);
+    this.flash(rows.some((r) => r.status === 'waiting'), started.length > 0, false);
+    // Each pane that started waiting may notify (alertOutside keeps one per pane every 30 s).
+    for (const a of started) this.alertOutside(a);
   }
 
   /** Taskbar flash (attention.ts `flashAction`): starts while the window is behind and an agent waits, stops when none does. */
@@ -1188,6 +1191,7 @@ class AppState {
   /** Window focus (webview focus/blur). Leaving with an agent waiting flashes the taskbar; a blur that is not really leaving
    *  (focus still in this window a moment later) is ignored. */
   private watchWindowFocus(): void {
+    this.windowFocused = document.hasFocus(); // events during the awaits of init() were not heard
     window.addEventListener('focus', () => { this.windowFocused = true; this.flashing = false; });
     window.addEventListener('blur', () => {
       window.setTimeout(() => {

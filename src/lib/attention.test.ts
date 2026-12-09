@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MIN_WORK_MS, NOTIFY_GAP_MS, alertPlan, flashAction, fmtSince, lookedAt, loudest, nextSeen, nextWaiting, notifyDue, paneMark, paneOrder, sameMarks,
+  MIN_WORK_MS, NOTIFY_GAP_MS, alertPlan, flashAction, hiddenDone, fmtSince, lookedAt, loudest, nextSeen, nextWaiting, notifyDue, paneMark, paneOrder, sameMarks,
   scanAttention, tabMarks, trackWaiting, transition, waitRows, waitingPerWs,
 } from './attention.ts';
 import type { AttentionCtx } from './attention.ts';
@@ -98,7 +98,9 @@ test('transition: waiting fires once; done only after at least 3 s of work; the 
   assert.equal(transition({ status: 'waiting', since: 0 }, 'waiting', 100), null);
   assert.equal(transition({ status: 'busy', since: 0 }, 'idle', MIN_WORK_MS), 'done');
   assert.equal(transition({ status: 'busy', since: 0 }, 'idle', MIN_WORK_MS - 1), null); // a blip
-  assert.equal(transition({ status: 'waiting', since: 0 }, 'idle', 60_000), null); // answered/cancelled: not "finished"
+  assert.equal(transition({ status: 'waiting', since: 0 }, 'idle', 60_000), null); // no turn known: not "finished"
+  assert.equal(transition({ status: 'waiting', since: 50_000, work: 0 }, 'idle', 60_000), 'done'); // answered, finished within a scan
+  assert.equal(transition({ status: 'waiting', since: 1000, work: 0 }, 'idle', 2000), null); // under 3 s of work
   assert.equal(transition({ status: 'idle', since: 0 }, 'busy', 60_000), null);
 });
 
@@ -257,6 +259,13 @@ test('paneMark: waiting beats unseen', () => {
 test('tabMarks: counts waiting and unseen per tab; a waiting pane is not also counted as done', () => {
   assert.deepEqual(tabMarks(ws, new Set(['a2']), { a2: true, a3: true, b1: true }), { A: { waiting: 1, done: 1 }, B: { waiting: 0, done: 1 } });
   assert.deepEqual(tabMarks(ws, new Set(), {}), {});
+});
+
+test('hiddenDone: only unseen panes that are not on screen', () => {
+  const w = { panes: [{ id: 'a' }, { id: 'b', parked: true }, { id: 'c' }] };
+  assert.equal(hiddenDone(w, { a: true, b: true }), 1);
+  assert.equal(hiddenDone({ ...w, maximizedId: 'a' }, { a: true, b: true, c: true }), 2);
+  assert.equal(hiddenDone(w, {}), 0);
 });
 
 test('flashAction: starts with something waiting behind the window, stops when nothing waits or the setting is off', () => {

@@ -108,7 +108,9 @@ export type Transition = 'waiting' | 'done' | null;
 export function transition(prev: SeenStatus | undefined, next: string, now: number, minWorkMs = MIN_WORK_MS): Transition {
   if (!prev || prev.status === next) return null;
   if (next === 'waiting') return 'waiting';
-  if (prev.status === 'busy' && next === 'idle') return now - (prev.work ?? prev.since) >= minWorkMs ? 'done' : null;
+  // busy → idle, or waiting → idle inside a turn (a prompt answered and the turn finished within one scan).
+  const work = prev.status === 'busy' ? (prev.work ?? prev.since) : prev.status === 'waiting' ? prev.work : undefined;
+  if (next === 'idle' && work !== undefined) return now - work >= minWorkMs ? 'done' : null;
   return null;
 }
 
@@ -219,6 +221,12 @@ export function tabMarks(workspaces: WsLike[], waiting: ReadonlySet<string>, uns
     if (nw || nd) out[w.id] = { waiting: nw, done: nd };
   }
   return out;
+}
+
+/** Panes of a tab that finished unseen and are not on screen (parked, or behind a maximized pane): the active tab's mark,
+ *  since no pane frame shows them. */
+export function hiddenDone(ws: { maximizedId?: string; panes: { id: string; parked?: boolean }[] }, unseen: Readonly<Record<string, true>>): number {
+  return ws.panes.filter((p) => unseen[p.id] && (p.parked || (!!ws.maximizedId && ws.maximizedId !== p.id))).length;
 }
 
 /**

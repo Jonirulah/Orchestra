@@ -552,7 +552,7 @@
         <div class="item-wrap" in:fly={{ x: -10, duration: dur(150) }}>
           <button class="item" onclick={() => app.unpark(p.id)} title={t('sidebar.background.bringTitle')}>
             <span class="ico"><Icon name={p.icon} /></span>
-            <span class="txt"><span class="name">{p.title}</span><span class="sub">{app.live[p.id]?.state === 'exited' ? t('sidebar.background.exited') : t('sidebar.background.running')}</span></span>
+            <span class="txt"><span class="name">{p.title}</span><span class="sub" class:donesub={!!app.unseen[p.id]}>{app.unseen[p.id] ? t('attention.pane.done') : app.live[p.id]?.state === 'exited' ? t('sidebar.background.exited') : t('sidebar.background.running')}</span></span>
           </button>
           <button class="iconbtn edit closebtn" class:armed={armedClose === p.id} title={t('sidebar.background.closeTitle')} aria-label={t('sidebar.background.closeTitle')} onclick={() => closeParked(p.id)}>
             {#if armedClose === p.id}{t('agents.closeConfirm')}{:else}<Icon name="x" size={13} />{/if}
@@ -586,6 +586,7 @@
   .grp { padding: 7px 14px 2px; color: var(--faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; }
   .item-wrap { position: relative; }
   .hrow { position: relative; }
+  .sub.donesub { color: var(--ok); }
   .hrow.hassess .item { padding-right: 62px; }
   .sesstog { position: absolute; right: 34px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; min-width: 0; }
   .sesstog .scount { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
