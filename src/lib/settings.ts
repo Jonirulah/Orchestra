@@ -132,7 +132,7 @@ export interface Settings {
   /** If an account's token expired, the automatic query asks Claude Code to renew it (`claude auth status`). */
   usageRenew: boolean;
   /** Run Claude Code on SSH hosts with an account's `claude setup-token` token (delivered by a handshake; see docs/SECURITY.md).
-   *  Off by default; never imported from a pasted JSON or a backup. */
+   *  Off by default; never imported from a pasted JSON or a backup (except the encrypted backup's trust restore, trustrestore.ts). */
   remoteClaude: boolean;
   /** With `remoteClaude` on and an account holding a token, a click on a saved host opens Claude there (the host's default
    *  account or tag); Shift+click, Shift+Enter in the palette and "Connect (shell)" open the shell. No effect otherwise.
@@ -140,7 +140,8 @@ export interface Settings {
   hostClickClaude: boolean;
   /** Rotation on usage limit also for Claude on SSH hosts (remoterotate.ts): a limit notice in a remote pane relaunches it with
    *  ANOTHER account's token, sent to that host without a click. Needs `autoRotateOnLimit` and `remoteClaude` too. Off by
-   *  default, turned on through a confirmation; never imported from a pasted JSON or a backup, never exported. */
+   *  default, turned on through a confirmation; never imported from a pasted JSON or a backup, never exported (except the encrypted
+   *  backup's trust restore, trustrestore.ts). */
   autoRotateRemote: boolean;
   /** Send the agent variables (`agentEnv` and the account's own) to Claude on SSH hosts, inside the token handshake (never on
    *  a command line or in a file). Off by default: they were written for this computer's agents and may hold keys; never

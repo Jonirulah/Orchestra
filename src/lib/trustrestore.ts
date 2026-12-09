@@ -162,6 +162,15 @@ export function finishImport(r: BackupResult, opts: { plan: TrustPlan | null; to
       pinned.set(p.ref!, p.remote.accountId);
     }
   }
+  // Every host the import added: its default may name only the server's own login or an account whose token this import wrote
+  // (a tag or another of your accounts, with its host key now known, would send your token there on a click).
+  st.hosts = st.hosts.map((h) => {
+    const d = h.claudeAccount;
+    if (!d || !r.origin.addedHosts.includes(h.id) || 'server' in d || ('account' in d && opts.tokens.includes(d.account))) return h;
+    const o = { ...h };
+    delete o.claudeAccount;
+    return o;
+  });
   if (pinned.size) st.hosts = st.hosts.map((h) => (pinned.has(h.id) ? { ...h, claudeAccount: isServerLogin(pinned.get(h.id)) ? { server: true as const } : { account: pinned.get(h.id)! } } : h));
   if (opts.plan) {
     for (const k of opts.plan.settings) st.settings = { ...st.settings, [k]: true };

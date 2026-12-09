@@ -477,7 +477,8 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
   settings.agentEnv = exportableEnv(state.settings.agentEnv); // own variables: without the ones with secret-looking names
   const hosts = state.hosts.map((h) => {
     const o: Record<string, unknown> = {};
-    // Not `claudeStatus`, `claudeShared` or `agentAccess` either: they are never imported (see sanitizeHost / importedAccess),
+    // Not `claudeStatus`, `claudeShared` or `agentAccess` either: a host never brings them (see sanitizeHost / importedAccess); a
+    // full backup carries them apart, in `trust`, for the encrypted import's explicit opt-in (trustrestore.ts).
     // so they aren't exported. (`claudeShared` makes a new pane take another pane's account over the one picked: set here only.)
     // Nor `claudeArgs` (the host's default `claude` arguments, "skip permissions" included): a file must never make a click
     // on a host run Claude with permissions bypassed. Set on this computer only (and never imported: sanitizeHost has no

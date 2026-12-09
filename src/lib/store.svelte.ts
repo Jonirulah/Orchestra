@@ -517,7 +517,8 @@ class AppState {
     const panes: { p: Pane; acc: Account }[] = [];
     for (const w of this.workspaces) {
       for (const p of w.panes) {
-        const acc = p.kind === 'agent' ? this.accountById(p.ref) : undefined;
+        // A held pane runs nothing: it never takes a conversation from the pane that really has it.
+        const acc = p.kind === 'agent' && !p.held ? this.accountById(p.ref) : undefined;
         // kinds: every agent whose conversation Orchestra learns (`launch.sessions` of its descriptor), not only Claude.
         if (acc && kindOf(providerOf(acc)).launch.sessions !== 'none') panes.push({ p, acc });
       }
@@ -3483,7 +3484,11 @@ class AppState {
     const conflicts = SW.openConflicts(ws.panes.map((p) => (p.held ? { kind: p.kind } : this.convOf(p))), this.openConversations());
     const whole = SW.wholeTabOpenIn(ws.panes.length, conflicts);
     if (whole) return { openIn: whole };
-    for (const [i] of conflicts) ws.panes[i].held = 'elsewhere';
+    for (const [i] of conflicts) {
+      const q = ws.panes[i];
+      q.held = 'elsewhere';
+      if (q.lastSession) q.lastSession = { ...q.lastSession, since: 0 }; // never newer than the pane that really has it
+    }
     for (const p of ws.panes) {
       if (p.held) continue;
       this.refreshSshSpec(p, true); // the saved conversation, whatever «Resume conversations» says: reopening it is the point

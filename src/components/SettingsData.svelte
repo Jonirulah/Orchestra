@@ -569,7 +569,7 @@
         {#if encCounts.hostPasswords + encCounts.hostPassphrases > 0 && !picks.hosts}<p class="bk-note">{t('settings.data.enc.needHosts')}</p>{/if}
         {#if encCounts.keysElsewhere > 0}<p class="bk-note">{t('settings.data.enc.keysElsewhere', { n: encCounts.keysElsewhere })}</p>{/if}
       {/if}
-      {#if enc && mode === 'replace' && (secretsPick || addonsPick)}<p class="s-msg err" role="alert">{t('settings.data.enc.warnReplace')}</p>{/if}
+      {#if enc && mode === 'replace' && (secretsPick || addonsPick || tokensPick)}<p class="s-msg err" role="alert">{t('settings.data.enc.warnReplace')}</p>{/if}
 
       <b>{t('settings.data.backup.modeLabel')}</b>
       <div class="s-radios" role="radiogroup" aria-label={t('settings.data.backup.modeLabel')}>

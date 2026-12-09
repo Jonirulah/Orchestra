@@ -138,7 +138,8 @@ export interface Host {
    *  and switching or rotating one moves all of them (store `switchRemote`). Off (absent) by default. */
   claudeShared?: boolean;
   /** Default extra `claude` arguments of Claude panes opened on this host ("skip permissions" is its flag in the list; see
-   *  claudeargs.ts). Set on this computer only: never exported, never imported. */
+   *  claudeargs.ts). Set on this computer only: never in a plain backup or *Export hosts*; the encrypted backup carries them for its
+   *  explicit trust restore (trustrestore.ts). */
   claudeArgs?: string[];
   notes?: string;
   agentAccess: AgentAccess;

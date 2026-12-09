@@ -135,6 +135,12 @@ test('attack chain: the file brings its own host and a pane on its default accou
   assert.ok(!plan.items.some((i) => i.kind === 'remotePanes'), 'not even listed');
   const st = finishImport(r, { plan, tokens: [] });
   assert.equal(allRemote(st).length, 0);
+  // The file's host default naming my account (the click path, now that its key could be known) is dropped too.
+  const withDefault = fullSections(Object.assign(source(), { accounts: file.accounts, workspaces: file.workspaces, savedWorkspaces: [], closedTabs: [], accountTags: [],
+    hosts: [host('h-srv', 'srv.example.com', { claudeAccount: { account: 'acc-file' } })] }));
+  const r2 = mergeBackup(here, withDefault, ALL_PICKS);
+  assert.deepEqual(r2.state.hosts[0].claudeAccount, { account: 'acc-mine' }, 'merge mapped it onto mine');
+  assert.equal(finishImport(r2, { plan: trustPlan(r2, withDefault, ALL_PICKS, []), tokens: [] }).hosts[0].claudeAccount, undefined);
   // And the file's token is never planned onto an account matched only as "the default one".
   const items = planSecrets({ mode: 'merge', picks: ALL_PICKS, secrets: false, addons: false, tokens: true, before: here, after: r.state, hostMap: r.hostMap,
     fileHosts: sections.hosts, uniqueIds: new Set(), names: [{ key: 'claude-token:acc-file', applicable: true }], origin: r.origin, fileAccounts: sections.accounts });

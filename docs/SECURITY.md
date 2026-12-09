@@ -404,7 +404,7 @@ Turn it off: the same switch (or *Reset section*). The polling stops immediately
 ## Remote Claude (opt-in): an account token on an SSH host
 
 **Off by default.** Settings → Agents → *Run Claude on SSH hosts with an account token*, turned on only through an explicit
-confirmation; never turned on by a pasted settings JSON or a backup (`NEVER_IMPORTED_KEYS`). Rust refuses a remote Claude launch
+confirmation; never turned on by a pasted settings JSON or a backup (`NEVER_IMPORTED_KEYS`) (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). Rust refuses a remote Claude launch
 until the frontend has sent the setting (`set_remote_claude`).
 
 What it does: a saved host's menu gets *Open Claude here*. The pane runs the system `ssh` with one remote command that starts
@@ -533,7 +533,7 @@ too, and one more action sends it:
   Claude is on and some account holds a token; turned on when remote Claude is turned on through its confirmation, which says
   so, and off after updating a state that already had remote Claude on, so an update never makes a click send a token) opens Claude there with the host's default, so it **sends a token without a
   menu**. Shift+click, Shift+Enter in the command palette (Ctrl+Shift+P) and *Connect (shell)* open the shell. Like `remoteClaude`, this setting is never
-  imported from a pasted JSON or a backup (`NEVER_IMPORTED_KEYS`) and is not exported. Dragging a host onto the grid stays a shell.
+  imported from a pasted JSON or a backup (`NEVER_IMPORTED_KEYS`) and is not exported (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). Dragging a host onto the grid stays a shell.
 
 Why this is acceptable: every one of these paths ends in the same launch as before (`open({ kind: 'remoteclaude' })`), with the
 same Rust checks: the setting, a `claude-token:` entry, the exact `ssh` argument shape, and `StrictHostKeyChecking=yes`, so a
@@ -616,14 +616,14 @@ send a token to a host **again, without you typing it** (each one the token of t
   yet only changes account for its next launch, and if it is kept alive its session is ended at once (`remote_claude_end`), since
   it holds the old token. If the launch fails, the pane goes back to its old account and shows as exited. If Claude
   is working, waiting for an answer, still writing or there is unsent text, a strip asks first and names the panes.
-- **A host shared by its panes** (*All Claude panes on this host share one account*, host dialog, off by default, never imported
+- **A host shared by its panes** (*All Claude panes on this host share one account*, host dialog, off by default (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)), never imported
   or exported). A new pane there takes the account of one already open (its chosen account, never the host-reported one), and a
   switch or a rotation moves every remote Claude pane of that host, each resuming its own conversation: one token send per pane,
   same host, same account. The host key is checked once, before anything changes. An automatic rotation never opens that
   check's dialog (it would cancel one you are answering): on a host with a saved secret it does not switch by itself and says so.
 - **Rotation on a usage limit for remote panes**: its own setting, *Also switch account on usage limit for Claude on SSH hosts*
   (`autoRotateRemote`), off by default, turned on only through a confirmation that says what follows, never imported from a pasted
-  JSON or a backup and never exported. It also needs the global *Switch account on usage limit* and remote Claude.
+  JSON or a backup and never exported (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). It also needs the global *Switch account on usage limit* and remote Claude.
 
 Why the rotation has its own opt-in: its trigger is a line the **host** prints. A host (or anything printing in that pane) decides
 when it fires, so it can make Orchestra send the token of another account to that host once per prompt you send there. Automatic
@@ -659,7 +659,7 @@ account's own) already reach every local agent; Claude on a server needs the sam
 handshake is the only channel that keeps them off command lines and disks. What bounds it:
 
 - **Off by default, its own switch.** *Send the agent variables to Claude on SSH hosts* (`remoteAgentEnv`), never imported from a
-  pasted JSON or a backup and never exported (`NEVER_IMPORTED_KEYS`). The variables were written for this computer's agents and may
+  pasted JSON or a backup and never exported (`NEVER_IMPORTED_KEYS`) (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). The variables were written for this computer's agents and may
   hold keys; a file never decides they go to servers.
 - **Same channel as the token.** After the ready marker, Orchestra types `<nonce>:E:NAME=value` lines before the token line, in the
   same single write, with the echo off. The script only collects them while reading (as words: `set -- "$@" …`), checks each name
@@ -1069,9 +1069,9 @@ Account tags are capped (30 tags, 100 members, 40-character names without contro
 only members that are Claude accounts of the same file, and on merge every member is mapped through the imported accounts (an id that
 is not one of the file's accounts is dropped, so a file cannot point a tag at an unrelated local account). The local "last used" mark
 of a tag is neither exported nor imported. A tag's members may be token-only accounts of the same file (mapped by id); its
-*Rotate on usage limit* switch travels. A host's `claudeStatus` is neither exported nor imported; its *Claude accounts*
+*Rotate on usage limit* switch travels. A host's `claudeStatus` is neither exported nor imported in a plain backup (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)); its *Claude accounts*
 default is, mapped like tag members (see [Which account a host uses](#which-account-a-host-uses-tags-host-default-click)).
-*Clicking a host opens Claude* is never exported or imported. Neither is *Also switch account on usage limit for Claude on SSH hosts*
+*Clicking a host opens Claude* is never exported or imported in a plain backup (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). Neither is *Also switch account on usage limit for Claude on SSH hosts*
 (`autoRotateRemote`) nor a host's *All Claude panes on this host share one account* (`claudeShared`): both only take effect when set on
 this computer. An account's *Same subscription as* link (`sameAs`) travels with the accounts and is mapped like tag members; on *Merge*
 it is kept only between two accounts that the merge adds, so a file can never tie one of its accounts to one of yours (see
@@ -1216,9 +1216,12 @@ mode or a section tick changes. It lists every item it will turn on, computed af
   connected to would pin whatever the file says). Keys of jump hosts are not included.
 - remote Claude panes (and their own `claude` arguments). Without the opt-in they come back as plain SSH panes, as before.
 
-This changes two earlier rules, and only through that opt-in: **MCP agent access may now be imported raised** (rule from
-[Full backup](#full-backup-export--import-everything): *never imported*), and **a host's default `claude` arguments and a pane's own
-may now be imported** ([Session options](#session-options-folder-name-claude-arguments-the-servers-own-login-agent-variables)). Why:
+This changes every earlier "never imported" rule about trust, and only through that opt-in (the plain backup, a pasted settings
+JSON and an encrypted import without the tick keep them all): **MCP agent access** may be imported raised (rule from
+[Full backup](#full-backup-export--import-everything)); **a host's Claude status and *share one account***; **a host's default
+`claude` arguments and a pane's own** ([Session options](#session-options-folder-name-claude-arguments-the-servers-own-login-agent-variables));
+and the settings in `NEVER_IMPORTED_KEYS` except `usageQuery`: **`remoteClaude`, `hostClickClaude`, `autoRotateRemote`,
+`remoteAgentEnv`, `claudeTrustFolder`, `claudeBypass`**, plus **`mcpExposeLocal`** (kept as it is by any other import). Why:
 a 1:1 restore on a new PC is otherwise a long list of manual toggles, and getting one wrong (an agent without the access it had, a
 pane without its arguments) is a real cost; the plain backup and an encrypted import without the tick keep the old rules.
 
@@ -1234,7 +1237,11 @@ pane on a host the import added never switches account by itself: it loses its t
 that pane's account (pinned), so rotation on a usage limit, timed by output that server prints, can't type another local token
 there. The list names each host by where it really goes (`name (user@host:port)`; the file chooses the name) and counts the
 kept-alive panes (their token is sent again, unattended, if the server's session is gone). A host key is not written for a server
-that a host already here also reaches (another user, the same host and port). Account ids are compared as Credential Manager
+that a host already here also reaches (another user, the same host and port). On every host the import added, the file's
+*Claude accounts* default is kept only when it is the server's own login or an account whose token this import wrote (tags are
+dropped): with the host key now known, a click on that host would otherwise send one of your tokens there. A host left on
+*Automatic* (no default) can still pick one of your token accounts on a click, as an imported host could before; that is why the
+list names every host key it adds. Account ids are compared as Credential Manager
 compares names (case-insensitively), so a file account `ACC-x` never shares the vault entry of `acc-x` here.
 
 ## Saved tabs and closed tabs

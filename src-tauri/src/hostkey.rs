@@ -610,6 +610,8 @@ mod tests {
     fn only_the_usual_known_hosts_files_count() {
         assert!(usual_known_files("~/.ssh/known_hosts ~/.ssh/known_hosts2"));
         assert!(usual_known_files("C:\\Users\\me\\.ssh\\known_hosts C:\\Users\\me\\.ssh\\known_hosts2"));
+        // What Windows OpenSSH (System32) prints, mixed separators included.
+        assert!(usual_known_files(r"C:\Users\me/.ssh/known_hosts C:\Users\me/.ssh/known_hosts2"));
         assert!(!usual_known_files("~/.ssh/known_hosts /tmp/other_known_hosts"));
         assert!(!usual_known_files("/dev/null"));
     }
