@@ -1340,7 +1340,7 @@ class AppState {
     const keeps = (pid: string): boolean => {
       const p = this.paneById(pid);
       if (!p) return false;
-      if (p.remote?.tmux) return true;
+      // A kept-alive remote Claude is ended on the server by closePane itself: only a tmux host keeps its session.
       const h = p.ref ? this.hostById(p.ref) : undefined;
       return !!h?.tmux;
     };
@@ -2470,7 +2470,7 @@ class AppState {
 
   private openNow(req: OpenReq, target?: { col: number; row: number }): void {
     const pane = this.build(req);
-    if (!pane) { this.toast(t('store.toast.openFailed')); return; }
+    if (!pane) { this.pruneQuickHosts(); this.toast(t('store.toast.openFailed')); return; }
     this.placeNew(this.active, pane, target);
     this.persist();
   }
@@ -2585,6 +2585,7 @@ class AppState {
     const h = p.kind === 'ssh' && p.ref && !p.ref.startsWith('cfg:') ? this.hostById(p.ref) : undefined;
     const go = () => {
       this.refreshSshSpec(p);
+      if (h) this.paneDests.set(p.id, dropDest(h)); // relaunched now, with the host's current destination
       void this.refreshClaudeResume(p).then(() => {
         const snap = $state.snapshot(p) as Pane;
         // `fresh` only goes into this one launch (never saved): restarts, reconnections and reopening always reattach.
@@ -2608,7 +2609,9 @@ class AppState {
     if (p.kind !== 'ssh' || !p.ref || p.ref.startsWith('cfg:')) { if (p.remote) { delete p.remote; delete p.spec.remoteClaude; } return; }
     // Remote Claude only ever runs on a SAVED host (`this.hosts`); a quick connection's pane is a plain SSH pane.
     const h = p.remote !== undefined ? this.hosts.find((x) => x.id === p.ref) : this.hostById(p.ref);
-    if (h) this.paneDests.set(p.id, dropDest(h));
+    // Only for a pane whose next launch takes this spec: a live one is still on whatever it was launched for (a restore that
+    // changed the host's address must not make a drop go to the new server and type the paths into the old one).
+    if (h && !T.has(p.id)) this.paneDests.set(p.id, dropDest(h));
     if (p.remote !== undefined) {
       // Remote Claude: rebuilt from the saved host and account every time (state.json is not trusted for where the token
       // goes). An account that no longer exists in either list (dropped by a restore, or a token-only account an older

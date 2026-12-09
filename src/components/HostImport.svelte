@@ -3,7 +3,7 @@
   // (hostimport.ts); this only shows the rows and applies the ticked ones.
   import { app } from '../lib/store.svelte.ts';
   import { t, tk } from '../lib/i18n.ts';
-  import { IMPORT_FOLDER, configRows, importConfig, parseHostsFile } from '../lib/hostimport.ts';
+  import { configRows, importConfig, parseHostsFile } from '../lib/hostimport.ts';
   import type { HostsFilePlan } from '../lib/hostimport.ts';
   import { folderOrder } from '../lib/hostview.ts';
   import { MAX_BACKUP_BYTES } from '../lib/backup.ts';
@@ -14,14 +14,14 @@
   const plainHosts = () => $state.snapshot(app.hosts) as Host[];
 
   // ---------- ~/.ssh/config ----------
-  let folder = $state(IMPORT_FOLDER);
+  let folder = $state(t('hostimport.defaultFolder'));
   const rows = $derived(configRows(app.sshConfig, app.hosts, folder));
   // Already-saved ones start unticked; the user can still tick them (a copy is added).
   let picked = $state<Set<string>>(new Set(configRows(app.sshConfig, app.hosts).filter((r) => !r.saved && r.host).map((r) => r.alias)));
   const togglePick = (alias: string) => { const s = new Set(picked); if (s.has(alias)) s.delete(alias); else s.add(alias); picked = s; };
   const importable = $derived(rows.filter((r) => r.host));
   function doConfig() {
-    app.addImportedHosts(importConfig(app.sshConfig, picked, folder));
+    app.addImportedHosts(importConfig(app.sshConfig, new Set(importable.filter((r) => picked.has(r.alias)).map((r) => r.alias)), folder));
     close();
   }
 
@@ -47,6 +47,11 @@
   }
   const toggleTick = (i: number) => { const s = new Set(ticks); if (s.has(i)) s.delete(i); else s.add(i); ticks = s; };
   const nameOf = (id: string | undefined) => { const h = id ? app.hosts.find((x) => x.id === id) : undefined; return h ? h.name || h.host : ''; };
+  const targetOf = (h: Pick<Host, 'user' | 'host' | 'port'>) => `${h.user ? `${h.user}@` : ''}${h.host}${h.port ? `:${h.port}` : ''}`;
+  /** An update row shows where the host goes now and where it would go, so a file that retargets it is seen before ticking. */
+  const currentTarget = (id: string | undefined) => { const h = id ? app.hosts.find((x) => x.id === id) : undefined; return h ? targetOf(h) : ''; };
+  /** Only rows that can still be imported count (the list can change while the dialog is open). */
+  const pickedCount = $derived(importable.filter((r) => picked.has(r.alias)).length);
   const FORMAT_NAMES = { orchestra: 'Orchestra', whip: 'Whip', agentrium: 'Agentrium' } as const; // i18n-ignore: product names
   async function doFile() {
     if (!plan || busy) return;
@@ -113,7 +118,7 @@
               <label class="row">
                 <input type="checkbox" checked={ticks.has(i)} onchange={() => toggleTick(i)} />
                 <span class="name">{r.label}</span>
-                <span class="target">{r.host.user ? `${r.host.user}@` : ''}{r.host.host}{r.host.port ? `:${r.host.port}` : ''}</span><!-- i18n-ignore -->
+                <span class="target">{r.matchId && currentTarget(r.matchId) !== targetOf(r.host) ? `${currentTarget(r.matchId)} → ${targetOf(r.host)}` : targetOf(r.host)}</span><!-- i18n-ignore -->
                 {#if r.matchId}<span class="tag warnt" title={nameOf(r.matchId)}>{t('hostimport.update')}</span>{:else}<span class="tag">{t('hostimport.new')}</span>{/if}
                 {#if r.runs}<span class="tag warnt" title={t('hostimport.runsTitle')}>{t('hostimport.runs')}</span>{/if}
               </label>
@@ -130,7 +135,7 @@
     <div class="foot">
       <button class="btn ghost" onclick={close}>{t('hostimport.cancel')}</button>
       {#if mode === 'config'}
-        <button class="btn primary" disabled={!picked.size} onclick={doConfig}>{t('hostimport.importBtn', { n: picked.size })}</button>
+        <button class="btn primary" disabled={!pickedCount} onclick={doConfig}>{t('hostimport.importBtn', { n: pickedCount })}</button>
       {:else}
         <button class="btn primary" disabled={!plan || !ticks.size || busy} onclick={doFile}>{t('hostimport.importBtn', { n: ticks.size })}</button>
       {/if}

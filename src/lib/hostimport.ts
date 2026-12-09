@@ -82,7 +82,8 @@ export interface ImportRow {
   host: Host;
   /** The existing host it would update (same folder and name), if exactly one matches. */
   matchId?: string;
-  /** Brings a remote command, tmux or a ProxyJump: something runs (or is reached) on connect. */
+  /** Brings something that runs or connects on its own: a remote command, tmux, a ProxyJump, port forwards, server metrics, or
+   *  trust-on-first-use for the host key. */
   runs: boolean;
 }
 
@@ -155,7 +156,8 @@ export function parseHostsFile(input: string, existing: readonly Host[]): ParseH
       if (room <= 0) { plan.errors.push({ label, key: 'tooMany' }); continue; }
       room--;
     }
-    plan.rows.push({ label, host, ...(matches.length ? { matchId: matches[0].id } : {}), runs: !!(host.command || host.tmux || host.proxyJump) });
+    const runs = !!(host.command || host.tmux || host.proxyJump || host.forwards?.length || host.remoteMetrics || host.hostKeyPolicy === 'accept-new');
+    plan.rows.push({ label, host, ...(matches.length ? { matchId: matches[0].id } : {}), runs });
   }
   return { ok: true, plan };
 }
@@ -163,8 +165,12 @@ export function parseHostsFile(input: string, existing: readonly Host[]): ParseH
 /** What an update takes from the file: address, login and notes. Everything else stays as it is here (its id, color, tags,
  *  forwards, remote command, tmux, host-key policy, metrics, Claude settings; secrets and access are `saveHost`'s business). */
 export function updatedHost(cur: Host, file: Host): Host {
-  const next: Host = { ...cur, host: file.host, authMethod: file.authMethod };
-  for (const k of ['user', 'port', 'identityFile', 'proxyJump'] as const) {
+  // The access method only follows the file when the address changes too: a format without one (Whip's `default`) must not
+  // turn a password host into an agent one (which would drop its saved password) at the same address.
+  const moved = cur.host !== file.host || (cur.user ?? '') !== (file.user ?? '') || (cur.port ?? 0) !== (file.port ?? 0) || (cur.proxyJump ?? '') !== (file.proxyJump ?? '');
+  const next: Host = { ...cur, host: file.host, authMethod: moved ? file.authMethod : cur.authMethod };
+  // Same address: the key file stays with the access method it belongs to.
+  for (const k of moved ? ['user', 'port', 'identityFile', 'proxyJump'] as const : ['user', 'port', 'proxyJump'] as const) {
     if (file[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = file[k]; else delete next[k];
   }
   if (file.notes !== undefined) next.notes = file.notes;

@@ -154,7 +154,8 @@ fn read_capped(p: &Path) -> Option<String> {
     if !md.is_file() || md.len() > MAX_FILE_BYTES {
         return None;
     }
-    std::fs::read_to_string(p).ok()
+    // A UTF-8 BOM (Notepad) would hide the first line.
+    std::fs::read_to_string(p).ok().map(|t| t.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(t))
 }
 
 struct Reader<'a> {
@@ -404,6 +405,10 @@ Match host something
         assert_eq!(web.port, Some(2200));
         assert_eq!(other.user.as_deref(), Some("o"));
         assert_eq!(other.port, None, "web's lines never leak into the included block");
+        // At the top: global options after an Include are global again.
+        let hosts = parse_with("Include more\nUser g\nHost a\n", &ssh, &home, &|_| false);
+        assert_eq!(hosts.iter().find(|h| h.alias == "a").unwrap().user.as_deref(), Some("g"));
+        assert_eq!(hosts.iter().find(|h| h.alias == "other").unwrap().user.as_deref(), Some("o"));
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -418,8 +423,16 @@ Match host something
         assert_eq!(hosts.len(), 1);
         assert_eq!(hosts[0].alias, "self");
         // An oversized include is ignored.
-        std::fs::write(ssh.join("big"), "#".repeat((MAX_FILE_BYTES + 1) as usize)).unwrap();
+        std::fs::write(ssh.join("big"), format!("Host huge\n{}", "#".repeat(MAX_FILE_BYTES as usize))).unwrap();
         assert_eq!(parse_with("Include big\nHost x\n", &ssh, &home, &|_| false).len(), 1);
+        // At most MAX_FILES included files.
+        for i in 0..MAX_FILES + 5 {
+            std::fs::write(ssh.join(format!("f{i:03}.conf")), format!("Host f{i}\n")).unwrap();
+        }
+        assert_eq!(parse_with("Include f*.conf\n", &ssh, &home, &|_| false).len(), MAX_FILES);
+        // A BOM does not hide the first line.
+        std::fs::write(ssh.join("config"), "\u{feff}Host bom\n").unwrap();
+        assert_eq!(read_default(&home)[0].alias, "bom");
         let _ = std::fs::remove_dir_all(&home);
     }
 

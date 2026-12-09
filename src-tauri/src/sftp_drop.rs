@@ -231,7 +231,8 @@ impl<R: Read, W: Write> Client<R, W> {
         let Ok(entries) = self.readdir(parent) else { return 0 };
         let mut n = 0;
         for e in entries {
-            if !is_drop_dir_name(&e.name) || !e.is_dir || e.is_link || now.saturating_sub(e.mtime) <= max_age {
+            // No date (mtime 0: the server didn't say) is never "old".
+            if !is_drop_dir_name(&e.name) || !e.is_dir || e.is_link || e.mtime == 0 || now.saturating_sub(e.mtime) <= max_age {
                 continue;
             }
             let mut count = 0;
@@ -261,13 +262,26 @@ impl<R: Read, W: Write> Client<R, W> {
         self.ensure_dir(&parent)?;
         let dir = join(&parent, name);
         self.mkdir_mode(&dir, 0o700)?;
+        // Until the parent is known to be private, nothing that follows links runs in it (SETSTAT, remove_tree): its owner
+        // could swap the new folder for a link. A failure there only removes the (empty) folder with RMDIR.
+        let mine = match self.lstat(&dir).and_then(|a| a.ok_or_else(|| format!("{E_NOFILE}: {dir}"))) {
+            Ok(a) if a.is_dir() && !a.is_link() => a,
+            Ok(_) => return Err(format!("{E_DENIED}: {dir}")),
+            Err(e) => {
+                let _ = self.rmdir(&dir);
+                return Err(e);
+            }
+        };
+        if let Err(e) = self.check_parent(&parent, mine.uid) {
+            let _ = self.rmdir(&dir);
+            return Err(e);
+        }
         let res = (|| -> Result<Vec<String>, String> {
             self.setstat_mode(&dir, 0o700)?;
-            let mine = self.lstat(&dir)?.ok_or_else(|| format!("{E_NOFILE}: {dir}"))?;
-            if !mine.is_dir() || mine.is_link() || mine.perm.unwrap_or(0o777) & 0o077 != 0 {
+            let a = self.lstat(&dir)?.ok_or_else(|| format!("{E_NOFILE}: {dir}"))?;
+            if !a.is_dir() || a.is_link() || a.perm.unwrap_or(0o777) & 0o077 != 0 {
                 return Err(format!("{E_DENIED}: {dir}"));
             }
-            self.check_parent(&parent, mine.uid)?;
             // The server's own clock: the folder was just created.
             if let Some(now) = mine.mtime {
                 self.sweep_drops(&parent, now as u64, SWEEP_AGE);
@@ -295,8 +309,10 @@ impl<R: Read, W: Write> Client<R, W> {
     /// old ones are swept. Names are validated again; a folder that is not a real one is left alone. Returns the folders removed.
     pub fn cleanup_drops(&mut self, home: &str, dirs: &[DropDir]) -> usize {
         let parent = join(home, REMOTE_DIR);
+        // The user's own uid: the owner of their home folder (the parent must be theirs, not just anyone's).
+        let Ok(Some(ha)) = self.stat(home) else { return 0 };
         let Ok(Some(pa)) = self.lstat(&parent) else { return 0 };
-        if self.check_parent(&parent, pa.uid).is_err() {
+        if self.check_parent(&parent, ha.uid).is_err() {
             return 0;
         }
         let mut n = 0;
@@ -370,10 +386,14 @@ pub fn ssh_drop_upload(m: tauri::State<'_, Arc<Manager>>, id: String, dest: Dest
         readers.push((Box::new(f.take(*size)), name.clone()));
     }
     let x = m.register(&id);
-    let name = drop_dir_name(now_secs(), rand16());
+    let mut name = drop_dir_name(now_secs(), rand16());
     let res = Conn::open(&dest).and_then(|mut conn| {
         *x.child.lock() = Some(conn.killer());
         let home = conn.home.clone();
+        // Two drops in the same second with the same 16-bit suffix: one more try with another name.
+        if conn.cli.lstat(&join(&join(&home, REMOTE_DIR), &name)).ok().flatten().is_some() {
+            name = drop_dir_name(now_secs(), rand16());
+        }
         let r = conn.cli.upload_drop(&home, &name, &mut readers, &x.cancel, &mut |_| {});
         r.map_err(|e| conn.explain(e))
     });

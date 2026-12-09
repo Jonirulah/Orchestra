@@ -640,9 +640,10 @@ remote paths (`sftp_drop.rs`, `dropupload.ts`). Before, only images were uploade
 `user@host:port` in the sidebar used to open a bare `ssh` pane. It now creates an **unsaved host record** (`quickhost.ts`) so the
 pane gets Files, port forwards, latency and file drops. No security rule changes; what it is and is not:
 
-- It lives in its own list (`quickHosts`), never in `hosts`: it is never written to `state.json`, a backup (plain or encrypted),
-  *Export hosts*, a saved tab or the MCP snapshot (agents never see it, and its panes carry no host id for them). It goes away when
-  its last pane closes and at the next start; a restored pane that pointed at it becomes the plain SSH pane it always was.
+- It lives in its own list (`quickHosts`), never in `hosts`: the record is never written to `state.json`, a backup (plain or
+  encrypted), *Export hosts*, a saved tab or the MCP snapshot (agents never see it, and its panes carry no host id for them). Its
+  panes keep their `q-…` reference in `state.json` (not in backup files or saved tabs); it goes away when its last pane closes and
+  at the next start, and a restored pane whose reference names no host becomes the plain SSH pane it always was.
 - It never has a vault secret, agent access, Claude status or a host default. **Remote Claude** (*Open Claude here*, a click that
   opens Claude, account switching) only ever uses saved hosts: no token is typed into a typed address.
 - The target is validated like an imported host: nothing that starts with `-` (an ssh option), no spaces or control characters.

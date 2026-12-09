@@ -2,6 +2,7 @@ export default {
   'hostimport.configTitle': 'Importar desde ~/.ssh/config',
   'hostimport.fileTitle': 'Importar hosts desde un archivo',
   'hostimport.folderLabel': 'En la carpeta',
+  'hostimport.defaultFolder': 'Importados',
   'hostimport.folderHint': 'Vacío = sin carpeta. Usa / para subcarpetas (Trabajo/Prod).',
   'hostimport.configEmpty': 'No hay hosts en ~/.ssh/config (los patrones como Host * no son hosts).',
   'hostimport.configHint': 'Los valores se resuelven como lo hace ssh (Include, Host * y gana el primer valor). Los bloques Match no se aplican.',

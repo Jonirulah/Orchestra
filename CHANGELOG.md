@@ -84,7 +84,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ### Changed
 - *Delete folder* on a host folder now moves its hosts and subfolders up one level (a top-level folder's hosts still go to
-  *No folder*). An existing group name with `/` in it is now read as nested folders.
+  *No folder*). An existing group name with `/` in it is now read as nested folders, and folder names are cut to 60 characters
+  per level (8 levels, 200 characters in all).
 - The sidebar's SSH menu has *Import from ~/.ssh/config…* (the dialog) instead of *Import all*.
 - **Quieter sounds and notices**: nothing sounds or toasts for the pane you are looking at (focused, active tab, Orchestra in
   front), and *finished* only counts after at least 3 s of work, so quick blips are silent. A turn interrupted by a permission

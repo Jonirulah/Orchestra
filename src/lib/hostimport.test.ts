@@ -136,5 +136,11 @@ test('an update only changes address, login and notes: never what runs on connec
   // access and the secret flag are left for saveHost to drop (the destination changed): updatedHost never raises them
   assert.equal(u.agentAccess, 'full');
   assert.equal(changesHost(cur, file), true);
+  // same address: a file without an access method (Whip `default`) keeps the password host as it is
+  const same = mk('y', { name: 'web', group: 'Prod', host: cur.host, user: 'old', authMethod: 'agent', notes: 'n2' });
+  const kept = updatedHost(cur, same);
+  assert.deepEqual([kept.authMethod, kept.host, kept.notes], ['password', cur.host, 'n2']);
+  const keyed = mk('k', { authMethod: 'key', identityFile: 'C:/k' });
+  assert.equal(updatedHost(keyed, { ...keyed, id: 'z', authMethod: 'agent', identityFile: undefined }).identityFile, 'C:/k');
   assert.equal(changesHost(cur, cur), false);
 });
