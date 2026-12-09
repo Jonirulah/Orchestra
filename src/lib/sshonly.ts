@@ -10,6 +10,7 @@
 // `tokenOnlyAccounts` would silently vanish from backups.
 import { ACCOUNT_COLORS } from './model.ts';
 import type { Account } from './model.ts';
+import { cleanSameAs } from './subgroups.ts';
 
 /** An account that exists only as a token for SSH hosts. Always Claude. */
 export interface SshOnlyAccount {
@@ -21,6 +22,8 @@ export interface SshOnlyAccount {
   sshOnly: true;
   /** A token is saved in the vault (`claude-token:<id>`) on this computer. A flag only. */
   hasToken?: boolean;
+  /** "Same subscription as" another Claude account, by id (subgroups.ts). */
+  sameAs?: string;
 }
 
 /** Any account a remote Claude pane can name: a local Claude account (with a token) or an SSH-only one. */
@@ -77,6 +80,8 @@ export function normalizeSshOnly(raw: unknown, localIds: Iterable<string>, opts:
       color: isHex(r.color) ? r.color : ACCOUNT_COLORS[out.length % ACCOUNT_COLORS.length],
     };
     if (opts.keepToken && r.hasToken === true) acc.hasToken = true;
+    const same = cleanSameAs(r.sameAs, r.id);
+    if (same) acc.sameAs = same;
     out.push(acc);
   }
   return out;
@@ -96,7 +101,7 @@ export function reIdAgainst(list: readonly SshOnlyAccount[], localIds: Iterable<
   for (const a of list) {
     if (taken.has(idKey(a.id))) {
       const id = freeId([...taken, ...list.map((x) => x.id)], make);
-      out.push({ id, name: a.name, color: a.color, provider: 'claude', sshOnly: true });
+      out.push({ id, name: a.name, color: a.color, provider: 'claude', sshOnly: true, ...(a.sameAs ? { sameAs: a.sameAs } : {}) });
       taken.add(idKey(id));
       continue;
     }
@@ -106,7 +111,7 @@ export function reIdAgainst(list: readonly SshOnlyAccount[], localIds: Iterable<
   return out;
 }
 
-/** What a backup carries of an SSH-only account: id, name, color and the marker. Never `hasToken`. */
+/** What a backup carries of an SSH-only account: id, name, color, the marker and its subscription link. Never `hasToken`. */
 export function exportSshOnly(list: readonly SshOnlyAccount[]): SshOnlyAccount[] {
-  return list.map((a) => ({ id: a.id, name: a.name, color: a.color, provider: 'claude', sshOnly: true }));
+  return list.map((a) => ({ id: a.id, name: a.name, color: a.color, provider: 'claude', sshOnly: true, ...(a.sameAs ? { sameAs: a.sameAs } : {}) }));
 }

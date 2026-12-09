@@ -1,5 +1,6 @@
 // Pure model (no Svelte or Tauri) so it can be tested with `node --test`.
 // Erasable TS syntax only: no enums or namespaces.
+import { cleanSameAs } from './subgroups.ts';
 import { t } from './i18n.ts';
 import type { ItemId } from './statusbar.ts';
 import { cleanEnvRows } from './agentenv.ts';
@@ -117,6 +118,9 @@ export interface Host {
   claudeDir?: string;
   /** Which account "Open Claude here" and a click on the host use: a tag or an account, by id (absent = automatic). */
   claudeAccount?: HostClaude;
+  /** "All Claude panes on this host share one account": a new remote Claude pane takes the account of one already open there,
+   *  and switching or rotating one moves all of them (store `switchRemote`). Off (absent) by default. */
+  claudeShared?: boolean;
   notes?: string;
   agentAccess: AgentAccess;
 }
@@ -547,6 +551,7 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
   // Only `true` counts; anything else = off (field absent).
   if ((raw as { remoteMetrics?: unknown }).remoteMetrics === true) h.remoteMetrics = true; else delete h.remoteMetrics;
   if ((raw as { claudeStatus?: unknown }).claudeStatus === true) h.claudeStatus = true; else delete h.claudeStatus;
+  if ((raw as { claudeShared?: unknown }).claudeShared === true) h.claudeShared = true; else delete h.claudeShared;
   const fw = cleanForwards((raw as { forwards?: unknown }).forwards);
   if (fw) h.forwards = fw; else delete h.forwards;
   // Same rule as the remote script (remotelaunch.ts `validRemoteDir`): anything else is dropped (= `~`).
@@ -562,7 +567,7 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
  *  Nor `claudeAccount`: it names this computer's account and tag ids, which mean nothing (or something else) elsewhere. */
 export function exportHosts(hosts: Host[]): string {
   const out = hosts.map((h) => {
-    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, agentAccess: _a, claudeAccount: _ca, ...rest } = h;
+    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, agentAccess: _a, claudeAccount: _ca, claudeShared: _cs, ...rest } = h;
     return rest;
   });
   return JSON.stringify({ orchestraHosts: 1, hosts: out }, null, 2);
@@ -633,6 +638,9 @@ export interface Account {
   /** Claude only: a `claude setup-token` token is saved in the vault (`claude-token:<id>`) for running Claude on SSH hosts.
    *  A flag only: the token never leaves the vault towards the frontend. */
   hasToken?: boolean;
+  /** Claude only: "Same subscription as" another Claude account (folder or token-only), by id. Linked accounts share their quota
+   *  and limit mark, and rotation never moves between them (subgroups.ts). */
+  sameAs?: string;
 }
 
 /** Product name (not translated). */
@@ -659,6 +667,9 @@ export function normalizeAccounts(raw: unknown): Account[] {
     if (env.length) acc.env = env; else delete acc.env;
     // Only `true`, and only for Claude: the flag says a token is in the vault (the token itself is never here).
     if (r.hasToken === true && kindOf(acc.provider).launch.adapter === 'claude') acc.hasToken = true; else delete acc.hasToken;
+    // A simple id, Claude only; whether it names an account that exists is checked once both lists are loaded (pruneSameAs).
+    const same = acc.provider === 'claude' ? cleanSameAs(r.sameAs, acc.id) : undefined;
+    if (same) acc.sameAs = same; else delete acc.sameAs;
     out.push(acc);
   }
   return out;

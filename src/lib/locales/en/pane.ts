@@ -41,4 +41,9 @@ export default {
   'pane.keptRelaunch': "Relaunch with {name}",
   'pane.menu.moveToTab': 'Move to workspace',
   'pane.menu.newTab': 'New workspace',
+  'pane.account.remoteSwitchTitle': "Switch the account of this Claude on the host (the same conversation continues)",
+  'pane.account.remoteMenuHead': "Switch account · relaunches on the host, same conversation",
+  'pane.switchAsk.text': "Claude is working, still writing or has unsent text in {panes}. Switching to «{name}» relaunches it and cuts that.",
+  'pane.switchAsk.go': "Switch to {name}",
+  'pane.switchAsk.cancel': "Cancel",
 } as const;

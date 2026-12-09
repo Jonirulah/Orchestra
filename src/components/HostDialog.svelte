@@ -113,6 +113,7 @@
       command: h.command?.trim() || undefined,
       claudeDir: h.claudeDir?.trim() && h.claudeDir.trim() !== '~' ? h.claudeDir.trim() : undefined,
       claudeAccount: claudeAccountOf(claudePick),
+      claudeShared: h.claudeShared ? true : undefined,
       port: h.port ? Number(h.port) : undefined,
       hostKeyPolicy: h.hostKeyPolicy === 'confirm' || h.hostKeyPolicy === 'accept-new' ? h.hostKeyPolicy : undefined,
     };
@@ -272,6 +273,8 @@
           </select>
           <span class="hint">{t('host.dialog.claudeAccountHint')}</span>
         </label>
+        <label class="chk"><input type="checkbox" bind:checked={h.claudeShared} /> {t('host.dialog.claudeSharedLabel')}</label>
+        <span class="hint">{t('host.dialog.claudeSharedHint')}</span>
       {/if}
       <div class="field"><span>{t('host.dialog.colorLabel')}</span>
         <div class="colors">

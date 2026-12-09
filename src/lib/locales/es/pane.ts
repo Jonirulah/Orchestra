@@ -41,4 +41,9 @@ export default {
   'pane.keptRelaunch': "Relanzar con {name}",
   'pane.menu.moveToTab': 'Mover a espacio de trabajo',
   'pane.menu.newTab': 'Nuevo espacio de trabajo',
+  'pane.account.remoteSwitchTitle': "Cambiar la cuenta de este Claude en el host (sigue la misma conversación)",
+  'pane.account.remoteMenuHead': "Cambiar de cuenta · se relanza en el host, misma conversación",
+  'pane.switchAsk.text': "Claude está trabajando, aún escribe o hay texto sin enviar en {panes}. Cambiar a «{name}» lo relanza y lo corta.",
+  'pane.switchAsk.go': "Cambiar a {name}",
+  'pane.switchAsk.cancel': "Cancelar",
 } as const;

@@ -406,8 +406,9 @@ It changes nothing in how the token travels; it only removes the local side:
 - **Its own list.** These accounts are saved under `sshOnlyAccounts` in `state.json` (id, name, color, `provider: 'claude'`,
   the `sshOnly` marker and `hasToken`), never in `accounts`, and their type has no folder field. Everything that works with
   local accounts (launching Claude, the folder scans, quota files, the usage query and its token reader, hooks and the status
-  line wrapper, Super Intelligence, automatic choice and switching on a usage limit, and the Rust code that reads
-  `accounts` from `state.json`) never sees them. Account tags may list them, but a local launch with a tag only takes the
+  line wrapper, Super Intelligence, automatic choice and switching on a usage limit for local panes, and the Rust code
+  that reads `accounts` from `state.json`) never sees them. Remote panes can switch to them (by hand, or by remote rotation when it
+  is on; see [Switching a remote pane's account](#switching-a-remote-panes-account-and-rotating-it)). Account tags may list them, but a local launch with a tag only takes the
   tag's folder members (see [Which account a host uses](#which-account-a-host-uses-tags-host-default-click)). An `accounts` entry marked `sshOnly`/`tokenOnly` is dropped when the state
   loads, so it can't turn into a folder account.
 - **The token first.** Creating one writes the token to the vault first (same `claude-token:` validation in Rust) and saves the
@@ -523,6 +524,52 @@ What it never does: put the token in `ssh` arguments, in `SendEnv`/`SetEnv` (the
 server, in `state.json` (only the vault entry name and `hasToken`), backups, saved workspaces, logs or error texts (none of them
 contains it). Backups and saved workspaces bring a remote Claude pane back as a plain SSH pane of its host; `hasToken` and the setting
 don't travel. The tests plant each of these bugs.
+
+### Switching a remote pane's account and rotating it
+
+**Rule change (stated and justified here).** Until now a remote pane kept the account it was opened with. Now three more things
+send a token to a host **again, without you typing it** (each one the token of the account the pane moves to, to the same host):
+
+- **The pane's account menu** (*Switch account*) and *Next account in tag* in its header. The pane is relaunched with the same
+  conversation id: the transcript is on the server (`~/.claude/projects` of the server user), so `--resume` works whatever the
+  token, and Orchestra does not check for a copy as it does locally (it can't read the server's disk; the remote script already
+  resumes only if the transcript exists). The new token goes through the same launch as before (`remoteClaudeSpec` rebuilt from the
+  saved host, Rust's checks, `StrictHostKeyChecking=yes`, the nonce handshake). A kept-alive pane is relaunched with the one-off
+  `fresh` flag, so its tmux session (which holds the old token) is ended on the server before a new one gets the new token; one
+  in a tab not opened yet has its session ended at once (`remote_claude_end`) and gets the new account when it launches. If Claude
+  is working, waiting for an answer, still writing or there is unsent text, a strip asks first and names the panes.
+- **A host shared by its panes** (*All Claude panes on this host share one account*, host dialog, off by default, never imported
+  or exported). A new pane there takes the account of one already open (its chosen account, never the host-reported one), and a
+  switch or a rotation moves every remote Claude pane of that host, each resuming its own conversation: one token send per pane,
+  same host, same account. The host key is checked once, before anything changes.
+- **Rotation on a usage limit for remote panes**: its own setting, *Also switch account on usage limit for Claude on SSH hosts*
+  (`autoRotateRemote`), off by default, turned on only through a confirmation that says what follows, never imported from a pasted
+  JSON or a backup and never exported. It also needs the global *Switch account on usage limit* and remote Claude.
+
+Why the rotation has its own opt-in: its trigger is a line the **host** prints. A host (or anything printing in that pane) decides
+when it fires, so it can make Orchestra send the token of another account to that host once per prompt you send there. Automatic
+in *Open Claude here* sends one token per deliberate click; this one is timed by the host. What bounds it:
+
+- **Only accounts you pointed at that host.** A pane opened with a tag rotates inside that tag; an untagged pane follows the host's
+  *Claude accounts* default: a tag rotates inside it, one account **never rotates**, *Automatic* uses the account policy among the
+  accounts that hold a token (`rotateScope`). Each tag's own *Rotate on usage limit* applies, for every pane the switch would move.
+- **The same safeguards as local rotation**, on the pane's own terminal buffer: an anchored notice at most 240 characters long,
+  below the row where you pressed Enter in that pane, at most one switch per prompt and none within 30 s of the previous one, never
+  while there is unsent text, and accounts marked limited (with their subscription group) are never picked again until their
+  mark ends, so it stops once every allowed account is marked.
+- **Claude must say it is idle.** The host needs *Claude status* on: Claude Code's own status (OSC 7501, answered live and never
+  part of the replayed conversation) is what makes the pane ready after a launch and what lets it act. Silence alone never counts
+  (a stalled network, a password prompt or the handshake are silent too), so a notice in the conversation `--resume` draws again
+  can't look new and a busy turn isn't cut because the connection hung.
+- **Kept-alive panes never rotate by themselves.** tmux draws on the alternate screen, where the row of a prompt can't be told from
+  a redraw; switch them by hand. On a shared host with a kept-alive pane, nothing rotates (it would end that session).
+- A notice is acted on only while the pane still runs the account it was seen on; a stale notice of a host-mate that already moved
+  is dropped. While a pane switches, usage reports (OSC 7502) still queued from the old process are ignored, so they never count
+  for the new account.
+
+What did not change: the token still only goes through Rust's launch (never in arguments, environment values, files or logs),
+only to a saved host whose key is already known, and only from an account that holds one. The account menus only offer accounts
+with a token.
 
 ## SSH latency probe
 
@@ -696,8 +743,20 @@ readable time counts 5 h) can be cleared from the account's menu (*Clear limit m
 reports (OSC 7502, untrusted terminal output) is saved too, clamped to 0..100 %, with a reset at most 8 days after the report;
 a newer quota file wins over it, as in memory. A host could already mark its account as exhausted for the session; now that
 lasts until the window it gave resets, the report is 8 days old or a newer one arrives, and *Clear limit mark* (on token-only
-accounts too, in Settings → Accounts) drops both the notice mark and the remote report. Remote panes keep their tag but do not
-rotate yet (that needs switching a remote pane's account, a later change).
+accounts too, in Settings → Accounts) drops both the notice mark and the remote report. Remote panes rotate only with their own
+opt-in: see [Switching a remote pane's account](#switching-a-remote-panes-account-and-rotating-it).
+
+### Subscription groups
+
+An account card's *Same subscription as…* links Claude accounts that are one plan (a folder account and a token-only one made from
+it, say). The links are read as groups (`subgroups.ts`). Members share their quota (each reads the freshest quota of any member) and
+their limit mark (an account's own mark, or the latest of its group), both computed when read, so unlinking or *Clear limit mark*
+(which clears the whole group) undoes it at once. Rotation on a usage limit never moves a pane to another member of the group of the
+account that hit it (it would hit the same limit), and *Next account in tag* skips them too; a manual pick is not restricted. What
+this changes: one limit notice or remote usage report (untrusted terminal output, as above) now marks every linked account. Only
+accounts the user linked: a backup brings links only between the accounts it adds (Merge) or that it replaces (Replace), mapped like
+tag members; a link to an unknown account is dropped at load. Removing an account re-points the links that named it, so the rest of
+its group stays together.
 
 ## Resuming Claude sessions
 
@@ -730,7 +789,11 @@ is not one of the file's accounts is dropped, so a file cannot point a tag at an
 of a tag is neither exported nor imported. A tag's members may be token-only accounts of the same file (mapped by id); its
 *Rotate on usage limit* switch travels. A host's `claudeStatus` is neither exported nor imported; its *Claude accounts*
 default is, mapped like tag members (see [Which account a host uses](#which-account-a-host-uses-tags-host-default-click)).
-*Clicking a host opens Claude* is never exported or imported.
+*Clicking a host opens Claude* is never exported or imported. Neither is *Also switch account on usage limit for Claude on SSH hosts*
+(`autoRotateRemote`) nor a host's *All Claude panes on this host share one account* (`claudeShared`): both only take effect when set on
+this computer. An account's *Same subscription as* link (`sameAs`) travels with the accounts and is mapped like tag members; on *Merge*
+it is kept only between two accounts that the merge adds, so a file can never tie one of its accounts to one of yours (see
+[Subscription groups](#subscription-groups)).
 
 **MCP agent access is never imported.** A host's `agentAccess` is not exported any more (nor by *Copy hosts as JSON*), and the
 level in a file, plain or encrypted, older or newer, is ignored: on *Merge* an added host gets `none` and an existing one is not

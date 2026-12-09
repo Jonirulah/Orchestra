@@ -115,11 +115,11 @@
   const chosenAcc = $derived(pane.remote ? app.remoteAccountById(pane.remote.accountId) : undefined);
   /** The account tag this pane was opened with (rotation and "Next account in tag" stay inside it). */
   const tag = $derived(app.tagOf(pane));
-  // "Next account in tag": local Claude panes only for now (remote ones get their account switch with remote rotation).
+  // "Next account in tag": local and remote Claude panes. A remote one that is busy asks in the strip below the header.
   let nextArmed = $state(false);
   let nextTimer: number | undefined;
   async function nextInTag() {
-    if ((await app.nextInTag(pane.id, nextArmed)) === 'busy') {
+    if ((await app.nextInTag(pane.id, nextArmed)) === 'busy' && !pane.remote) {
       // A turn is running or there is text in the prompt: relaunching would cut it. A second click goes ahead.
       nextArmed = true;
       clearTimeout(nextTimer);
@@ -220,7 +220,28 @@
       </span>
     {/if}
 
-    {#if tag && pane.kind === 'agent' && !pane.remote}
+    {#if pane.remote && app.settings.remoteClaude && app.remoteTokenAccounts.length > 0}
+      <span class="acct-wrap">
+        <button class="chip" onclick={() => (acctOpen = !acctOpen)} title={t('pane.account.remoteSwitchTitle')}>
+          <span class="cdot" style:background={chosenAcc?.color ?? 'var(--faint)'}></span>{chosenAcc ? displayName(chosenAcc.name) : t('pane.account.fallback')}<Icon name="down" size={11} />
+        </button>
+        {#if acctOpen}
+          <div class="menu">
+            <div class="mh">{t('pane.account.remoteMenuHead')}</div>
+            {#each app.remoteTokenAccounts as a (a.id)}
+              {@const lim = limitText(app.limitOf(a.id))}
+              <button class="mi" class:cur={a.id === pane.remote.accountId} onclick={() => { acctOpen = false; if (a.id !== pane.remote?.accountId) void app.switchRemote(pane.id, a.id); }}>
+                <span class="cdot" style:background={a.color}></span>
+                <span class="mt"><b>{displayName(a.name)}{#if tag?.accounts.includes(a.id)}<i class="intag">{tag.name}</i>{/if}</b>{#if 'sshOnly' in a}<small>{t('ctx.host.sshOnlyHint')}</small>{/if}{#if lim}<small class="lim">{lim}</small>{/if}</span>
+                {#if a.id === pane.remote.accountId}<span class="ck">●</span>{/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </span>
+    {/if}
+
+    {#if tag && (pane.kind === 'agent' || (pane.remote && app.settings.remoteClaude))}
       <button class="iconbtn tagbtn" class:armed={nextArmed} title={t('pane.nextInTagTitle', { tag: tag.name })} aria-label={t('pane.nextInTagTitle', { tag: tag.name })} onclick={() => void nextInTag()}>
         {#if nextArmed}{t('pane.nextInTagConfirm')}{:else}<Icon name="swap" size={12} /><span class="tagname">{tag.name}</span>{/if}
       </button>
@@ -244,6 +265,14 @@
     <div class="keptbar" role="status">
       <span>{t('pane.keptOtherAccount', { real: liveAcc.name, chosen: chosenAcc.name })}</span>
       <button class="btn small" onclick={() => app.relaunchWithChosen(pane.id)}>{t('pane.keptRelaunch', { name: chosenAcc.name })}</button>
+    </div>
+  {/if}
+  {#if app.switchAsk?.paneId === pane.id}
+    {@const ask = app.switchAsk}
+    <div class="keptbar" role="alert">
+      <span>{t('pane.switchAsk.text', { panes: ask.busy.join(', '), name: ask.name })}</span>
+      <button class="btn small" onclick={() => app.confirmSwitch()}>{t('pane.switchAsk.go', { name: ask.name })}</button>
+      <button class="btn small ghost" onclick={() => (app.switchAsk = null)}>{t('pane.switchAsk.cancel')}</button>
     </div>
   {/if}
   <div class="body">

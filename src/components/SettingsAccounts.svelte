@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SameAsField from './SameAsField.svelte';
   import { limitText } from '../lib/acclimits.ts';
   import { app } from '../lib/store.svelte.ts';
   import { statusText, statusTone } from '../lib/usageQuery.ts';
@@ -188,6 +189,7 @@
       {/each}
     </div>
     <div class="path"><span>{t('settings.accounts.folderLabel')}</span><input readonly value={a.dir} aria-label={t('settings.accounts.folderAria')} /></div>
+    {#if claude}<SameAsField id={a.id} value={a.sameAs} />{/if}
     {#if claude && app.settings.remoteClaude}
       <div class="tok">
         <span class="tok-lbl">{t('settings.accounts.tokenLabel')}</span>
@@ -252,6 +254,7 @@
         </button>
       {/each}
     </div>
+    <SameAsField id={a.id} value={a.sameAs} />
     {#if app.settings.remoteClaude}
       <div class="tok">
         <span class="tok-lbl">{t('settings.accounts.tokenLabel')}</span>

@@ -94,6 +94,12 @@ through the account id map. A pane opened with a tag keeps `pane.tagId`; `onLimi
 button and rotation share one per-pane lock (`lockPane`). `acclimits.ts` validates the saved `accountLimits` (limit marks and the
 remote quota of `RemoteClaudeHub`, seeded with `seedQuota`) and gives the menus `limitState` / `limitText`.
 
+Subscription groups (`subgroups.ts`): `Account.sameAs` / `SshOnlyAccount.sameAs` link accounts of one plan; `quotaGroups` reads
+them as undirected groups. The store keeps `limitedUntil` per account and reads it through `marks` (`shareMarks`), and `pollQuota`
+/ `applyRemoteQuota` run `shareQuota`, so both are shared at read time. `nextAccountOnLimit` / `nextAccountInTag` take the group of
+the account that hit the limit (`sameSub`) and treat it like that account. Backups map links like tag members (`remapSameAs`);
+`relinkWithout` keeps a group together when one of its accounts is removed.
+
 ## Accounts by provider
 
 `Account.provider` is `'claude' | 'codex' | 'opencode'` (`model.ts`). A state saved before this field existed has accounts without it;
@@ -267,6 +273,14 @@ an account; `null` = the host's `claudeAccount`) with `resolveRemote`, whose can
 sidebar / palette click, gated by `clickOpensClaude` (remote Claude on, `hostClickClaude` on, a token account). `pruneAccountRefs`
 clears pane tags and host defaults that name a removed tag or account (also after a backup restore); `backup.ts` maps host
 defaults through the same account / tag maps as tag members (`pruneHostDefaults` at the end).
+
+Switching and rotating a remote pane (`remoterotate.ts`): `switchRemote` (account chip), `nextInTagRemote` and
+`onRemoteLimitNotice` all end in `moveRemote(panes, account, tag)`: host key checked once, then per pane `T.drain`, the new
+`remote.accountId`, `refreshSshSpec(p, keepSession)` and `T.restart` (kept alive: one-off `fresh`); a failed launch rolls the
+account back. `panesToMove` adds the host's other remote Claude panes when `Host.claudeShared` is on, and `sharedAccount` gives a
+new pane there the open one's account. The limit trigger of remote panes is the same `LimitWatch` machine, run by
+`remoteLimitCheck` on output settling (`TermHooks.onChunk`, `SETTLE_MS`) and on each agent scan; readiness and "idle" come from
+`RemoteClaudeHub.program` (OSC 7501), and `rotateScope` limits the candidates to the pane's tag or the host's default.
 
 ## SSH vault (`vault.rs`)
 

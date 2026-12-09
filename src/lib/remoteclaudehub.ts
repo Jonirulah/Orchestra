@@ -9,7 +9,7 @@ import type { AgentInfo } from './backend.ts';
 import type { Host, Pane } from './model.ts';
 import type { Quota } from './policy.ts';
 import {
-  PROBE_REPLY, PROBE_REPLY_KEYS, isStatusProbe, parseClaudeBar, parseProgramStatus, remoteAgentInfo, shouldAnswerProbe, withBar, withStatus,
+  PROBE_REPLY, PROBE_REPLY_KEYS, agentStatusOf, isStatusProbe, parseClaudeBar, parseProgramStatus, remoteAgentInfo, shouldAnswerProbe, withBar, withStatus,
 } from './remoteclaude.ts';
 import type { QuotaWindow, RemoteAgent, RemoteCard } from './remoteclaude.ts';
 
@@ -117,6 +117,13 @@ export class RemoteClaudeHub {
   }
 
   remoteQuota(accountId: string): RemoteQuota | undefined { return this.quota.get(accountId); }
+
+  /** What Claude last said about itself in this pane (OSC 7501), for the limit trigger and the busy check of an account switch.
+   *  undefined = it has said nothing since the pane's process started (the host has no *Claude status*, or Claude isn't up). */
+  program(paneId: string): { status: ReturnType<typeof agentStatusOf>; sessionId: string | null } | undefined {
+    const r = this.agents.get(paneId);
+    return r && r.state !== null ? { status: agentStatusOf(r.state), sessionId: r.sessionId } : undefined;
+  }
 
   /** What was saved from a previous run (already validated, acclimits.ts). A report that arrived meanwhile is newer: kept. */
   seedQuota(saved: Readonly<Record<string, RemoteQuota>>): void {
