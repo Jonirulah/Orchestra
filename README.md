@@ -212,8 +212,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
 ## Features
 
 **Terminals and layouts**
-- Adjustable grid (1×1, 2×1, 1×2, 2×2, 3×3, 4×4 …) with draggable aligned splitters, several workspaces (tabs), maximize, search in a
-  pane, drag and drop.
+- Adjustable grid (1×1, 2×1, 1×2, 2×2, 3×3, 4×4 …, *1 + 2* and *Automatic*, which grows with the number of panes) with draggable
+  aligned splitters, several workspaces (tabs) you can reorder and move panes between, maximize, search in a pane, drag and drop.
 - Real PTYs (ConPTY). Output is buffered (2 MiB per terminal) and replayed when the window comes back from the tray.
 - PowerShell, cmd, Git Bash and WSL distributions are detected automatically.
 - Context menus (sidebar, accounts, grid background, status bar) and a command palette (`Ctrl+Shift+P`).
@@ -390,8 +390,11 @@ These work even while a terminal has the focus. They cannot be rebound yet. The 
 | `Ctrl+Shift+Enter` | Maximize / restore the focused pane |
 | `Ctrl+Shift+F` | Search in the focused pane |
 | `Alt+←` `Alt+→` `Alt+↑` `Alt+↓` | Move focus between panes |
+| `Alt+Shift+←` `→` `↑` `↓` | Swap the focused pane with its neighbour |
 | `Alt+1` … `Alt+9` | Go to pane number N |
 | `Ctrl+PageUp` / `Ctrl+PageDown` | Previous / next workspace |
+| `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` | Move the workspace left / right |
+| `Ctrl+Alt+1` … `Ctrl+Alt+9` | Go to workspace number N |
 | `Ctrl++` / `Ctrl+-` | Bigger / smaller terminal font |
 | `Ctrl+0` | Reset the terminal font size |
 | `Ctrl+C` | Copy when there is a selection (otherwise sent to the program) |

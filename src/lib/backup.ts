@@ -17,6 +17,7 @@ import type { ThemeDef } from './themes.ts';
 import { sanitizeCustomThemes, withUniqueIds } from './themeimport.ts';
 import { t } from './i18n.ts';
 import { mergeSaved, normalizeSaved, SAVED_LIMITS } from './savedws.ts';
+import { cleanMode } from './gridlayout.ts';
 import type { SavedWorkspace } from './savedws.ts';
 import { normalizeTags, pruneTags, tagNameKey, TAG_LIMITS } from './acctags.ts';
 import type { AccountTag } from './acctags.ts';
@@ -289,6 +290,8 @@ function sanitizeWorkspaces(raw: unknown): WsResult {
     if (typeof w.focusId === 'string' && panes.some((p) => p.id === w.focusId)) ws.focusId = w.focusId;
     const sbi = cleanOverride(w.statusBarItems);
     if (sbi) ws.statusBarItems = sbi;
+    const mode = cleanMode(w.layout);
+    if (mode) ws.layout = mode;
     out.push(ws);
   }
   return { workspaces: out, dropped };
@@ -423,6 +426,8 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     if (w.focusId) ws.focusId = w.focusId;
     const sbi = cleanOverride(w.statusBarItems);
     if (sbi) ws.statusBarItems = sbi;
+    const mode = cleanMode(w.layout);
+    if (mode) ws.layout = mode;
     return ws;
   });
   return scrub({

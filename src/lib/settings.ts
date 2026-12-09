@@ -2,6 +2,8 @@
 import type { AccountPolicy } from './policy.ts';
 import { HOST_KEY_POLICIES } from './model.ts';
 import type { HostKeyPolicy } from './model.ts';
+import { cleanLayoutId } from './gridlayout.ts';
+import type { LayoutId } from './gridlayout.ts';
 import { THEME_IDS, isCustomThemeId } from './themes.ts';
 import { LANGUAGE_SETTINGS, t } from './i18n.ts';
 import type { LanguageSetting } from './i18n.ts';
@@ -35,8 +37,10 @@ export const MD_COLOR_KEYS = ['h1', 'bold', 'italic'] as const;
 export interface Settings {
   // --- General ---
   closeToTray: boolean;
-  /** Ask for a second click when closing a pane whose process is alive. */
+  /** Ask for a second click when closing a pane whose process is alive (and ask before closing a tab with busy agents). */
   confirmClose: boolean;
+  /** Layout a new tab starts with: 'auto', '1+2' or a uniform preset id (gridlayout.ts LAYOUT_IDS). */
+  defaultLayout: LayoutId;
   /** Accent color (#rrggbb). */
   accent: string;
   /** Opacity of the window background in % (30..100); 100 = opaque (as always). Text is never transparent. */
@@ -233,6 +237,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   closeToTray: true,
   confirmClose: true,
+  defaultLayout: '2x2',
   accent: '#f5b942',
   windowOpacity: 100,
   windowEffect: 'none',
@@ -376,7 +381,7 @@ export const LIMITS = {
 
 /** Keys that "Reset section" resets in each section with settings. */
 export const SECTION_KEYS = {
-  general: ['closeToTray', 'confirmClose', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'autoUpdate'],
+  general: ['closeToTray', 'confirmClose', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'autoUpdate'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
   agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
@@ -434,6 +439,7 @@ export function clampSettings(raw: unknown): Settings {
   const s: Settings = {
     closeToTray: bool(r.closeToTray, D.closeToTray),
     confirmClose: bool(r.confirmClose, D.confirmClose),
+    defaultLayout: cleanLayoutId(r.defaultLayout, D.defaultLayout),
     accent: isHexColor(r.accent) ? r.accent.toLowerCase() : D.accent,
     windowOpacity: num(r.windowOpacity, LIMITS.windowOpacity, D.windowOpacity),
     windowEffect: oneOf(r.windowEffect, WINDOW_EFFECTS, D.windowEffect),

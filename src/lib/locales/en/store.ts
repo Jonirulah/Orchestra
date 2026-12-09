@@ -77,4 +77,6 @@ export default {
   'store.toast.sshOnlyFull': "There are already {n} token-only accounts; remove one first",
   'store.toast.remoteDemoted': "A Claude pane on {host} now opens as a plain SSH pane: its account is gone",
   'store.toast.remoteDemotedKept': "A kept-alive Claude pane on {host} now opens as a plain SSH pane: its account is gone. Its session may still run there: tmux -L orchestra kill-session -t {name}",
+  'store.toast.movedToTab': '«{title}» moved to «{tab}» (still running)',
+  'store.toast.movedToTabBackground': '«{title}» moved to «{tab}», in its background: that grid is full (still running)',
 } as const;

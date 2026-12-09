@@ -16,10 +16,17 @@ atomically.
 
 ## Terminals and the grid
 
-- `Workspace { cols[], rows[], panes[] }` — track sizes are fractions; each pane has `col,row,colSpan,rowSpan,parked`.
+- `Workspace { cols[], rows[], panes[], layout? }` — track sizes are fractions; each pane has `col,row,colSpan,rowSpan,parked`.
 - Layout presets resize the grid. Panes that no longer fit become **parked**: still alive, listed under "Background".
-- Splitters are aligned across the whole grid (minimum 140 px). Reflow, placement, swapping and neighbor navigation are pure
-  functions in `src/lib/model.ts`.
+- `layout` is a mode on top of the grid (`src/lib/gridlayout.ts`): `'1+2'` is a 2 × 2 grid with three *slots* (the left one spans
+  both rows; `slotsOf` in `model.ts`, so an empty big slot stays one slot and a pane placed there takes it whole); `'auto'` re-fits
+  the grid to the pane count (`fitAuto`, called before a pane is added and after one leaves) instead of parking. Absent = the
+  plain grid. `normalizeLayout` heals a mode read from disk, a backup, a saved workspace or a duplicate.
+- Splitters are aligned across the whole grid (minimum 140 px) and cut where a pane or empty slot spans across them
+  (`splitSegments`). Reflow, placement, swapping and span-aware neighbor navigation are pure functions in `src/lib/model.ts`;
+  the tab helpers (close impact, reorder, `Ctrl+Alt+N`) are in `src/lib/tabs.ts`.
+- Moving a pane to another workspace moves the same `Pane` object: its id, and with it the PTY, the xterm (detached by
+  `T.unmount`, reattached by `T.mount`) and everything keyed by pane id, stay as they are.
 - Each PTY keeps a 2 MiB ring buffer. `pty_attach` replays the buffer and then streams live output under the same lock, so a
   reconnecting view sees no gaps or duplicates. Output travels as raw bytes over a Tauri `Channel`.
 - ConPTY sends a cursor-position query (`ESC[6n`) and blocks until it is answered; in the app xterm answers, in Rust tests the

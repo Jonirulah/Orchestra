@@ -62,7 +62,13 @@ export interface Workspace {
   maximizedId?: string;
   /** This tab's own status bar items (absent = the global list). See statusbar.ts. */
   statusBarItems?: ItemId[];
+  /** Layout mode (gridlayout.ts). Absent = the plain `cols` × `rows` grid. 'auto' follows the pane count and grows instead of
+   *  sending a pane to the background; '1+2' is one big pane on the left and two stacked on the right. */
+  layout?: GridMode;
 }
+
+export type GridMode = 'auto' | '1+2';
+export const GRID_MODES: readonly GridMode[] = ['auto', '1+2'];
 
 /** Permission given to agents (Claude, Codex...) to use this host via MCP. */
 export type AgentAccess = 'none' | 'read' | 'ask' | 'full';
@@ -182,17 +188,62 @@ export function occupancy(ws: Workspace): Map<string, string> {
   return m;
 }
 
-export function emptyCells(ws: Workspace): { col: number; row: number }[] {
-  const occ = occupancy(ws);
-  const out: { col: number; row: number }[] = [];
-  for (let r = 0; r < ws.rows.length; r++)
-    for (let c = 0; c < ws.cols.length; c++) if (!occ.has(`${c},${r}`)) out.push({ col: c, row: r });
+/** A place for one pane: its top-left cell and how many tracks it takes. */
+export interface Slot { col: number; row: number; colSpan: number; rowSpan: number }
+
+/** The "1+2" slots: the big one on the left (two rows), then top right and bottom right. */
+export const ONE_TWO_SLOTS: readonly Slot[] = [
+  { col: 0, row: 0, colSpan: 1, rowSpan: 2 },
+  { col: 1, row: 0, colSpan: 1, rowSpan: 1 },
+  { col: 1, row: 1, colSpan: 1, rowSpan: 1 },
+];
+
+/** This tab is in the "1+2" layout (and its grid still has that shape). */
+export function isOneTwo(ws: Workspace): boolean {
+  return ws.layout === '1+2' && ws.cols.length === 2 && ws.rows.length === 2;
+}
+
+/** The places a pane can take, in order: the three "1+2" slots, or every cell of the grid row by row. */
+export function slotsOf(ws: Workspace): Slot[] {
+  if (isOneTwo(ws)) return ONE_TWO_SLOTS.map((s) => ({ ...s }));
+  const out: Slot[] = [];
+  for (let r = 0; r < ws.rows.length; r++) for (let c = 0; c < ws.cols.length; c++) out.push({ col: c, row: r, colSpan: 1, rowSpan: 1 });
   return out;
 }
 
-export function freeCell(ws: Workspace): { col: number; row: number } | null {
+/** The slot that holds cell (col, row), or a 1×1 slot there when no slot does. */
+export function slotAt(ws: Workspace, col: number, row: number): Slot {
+  return slotsOf(ws).find((s) => col >= s.col && col < s.col + s.colSpan && row >= s.row && row < s.row + s.rowSpan)
+    ?? { col, row, colSpan: 1, rowSpan: 1 };
+}
+
+/** Free slots (none of their cells taken by a visible pane). In "1+2" the big one stays one slot, not two cells. */
+export function emptyCells(ws: Workspace): Slot[] {
+  const occ = occupancy(ws);
+  return slotsOf(ws).filter((s) => {
+    for (let r = s.row; r < s.row + s.rowSpan; r++) for (let c = s.col; c < s.col + s.colSpan; c++) if (occ.has(`${c},${r}`)) return false;
+    return true;
+  });
+}
+
+export function freeCell(ws: Workspace): Slot | null {
   return emptyCells(ws)[0] ?? null;
 }
+
+const setPlace = (p: Pane, s: Slot): void => {
+  p.col = s.col;
+  p.row = s.row;
+  p.colSpan = s.colSpan;
+  p.rowSpan = s.rowSpan;
+  p.parked = false;
+};
+const park = (p: Pane): void => {
+  p.parked = true;
+  p.col = -1;
+  p.row = -1;
+  p.colSpan = 1;
+  p.rowSpan = 1;
+};
 
 /** Changes the grid size keeping the panes: they are re-placed in order
  *  (row, column); those that don't fit go to the background WITHOUT being killed. Those
@@ -220,6 +271,13 @@ export function reflow(ws: Workspace, cols: number, rows: number): void {
     }
   });
   if (ws.maximizedId && ws.panes.find((p) => p.id === ws.maximizedId)?.parked) ws.maximizedId = undefined;
+  keepFocusVisible(ws);
+}
+
+/** After a re-layout: the focus never stays on a pane that went to the background (no ring, arrows dead), it moves to the
+ *  first visible one. */
+export function keepFocusVisible(ws: Workspace): void {
+  if (ws.focusId && ws.panes.find((p) => p.id === ws.focusId)?.parked) ws.focusId = ws.panes.find((p) => !p.parked)?.id;
 }
 
 export function swapPanes(ws: Workspace, aId: string, bId: string): void {
@@ -241,43 +299,33 @@ export function movePaneToCell(ws: Workspace, paneId: string, col: number, row: 
     swapPanes(ws, paneId, other);
     return;
   }
-  p.col = col;
-  p.row = row;
-  p.colSpan = 1;
-  p.rowSpan = 1;
-  p.parked = false;
+  setPlace(p, slotAt(ws, col, row));
 }
 
 /** Inserts a new pane. Order of preference: requested cell, first free slot, or (if
- *  full) it replaces the focused one, which goes to the background. Returns the displaced pane. */
+ *  full) it replaces the focused one, which goes to the background. Returns the displaced pane.
+ *  The new pane takes the whole slot (the big one of "1+2" stays big). */
 export function placePane(
   ws: Workspace,
   pane: Pane,
   target?: { col: number; row: number },
 ): Pane | null {
   let displaced: Pane | null = null;
-  let cell = target ?? freeCell(ws);
+  let slot: Slot | null = target ? slotAt(ws, target.col, target.row) : freeCell(ws);
   if (target) {
     const occ = occupancy(ws).get(`${target.col},${target.row}`);
     if (occ) displaced = ws.panes.find((p) => p.id === occ) ?? null;
-  } else if (!cell) {
+  } else if (!slot) {
     displaced =
       ws.panes.find((p) => p.id === ws.focusId && !p.parked) ?? ws.panes.find((p) => !p.parked) ?? null;
-    if (displaced) cell = { col: displaced.col, row: displaced.row };
+    if (displaced) slot = { col: displaced.col, row: displaced.row, colSpan: displaced.colSpan, rowSpan: displaced.rowSpan };
   }
   if (displaced) {
-    displaced.parked = true;
-    displaced.col = -1;
-    displaced.row = -1;
-    displaced.colSpan = 1;
-    displaced.rowSpan = 1;
+    // The displaced pane's own place wins over the target slot (a 1×1 pane in a grid that had no slot there).
+    if (target) slot = { col: displaced.col, row: displaced.row, colSpan: displaced.colSpan, rowSpan: displaced.rowSpan };
+    park(displaced);
   }
-  if (!cell) cell = { col: 0, row: 0 };
-  pane.col = cell.col;
-  pane.row = cell.row;
-  pane.colSpan = 1;
-  pane.rowSpan = 1;
-  pane.parked = false;
+  setPlace(pane, slot ?? { col: 0, row: 0, colSpan: 1, rowSpan: 1 });
   ws.panes.push(pane);
   ws.focusId = pane.id;
   return displaced;
@@ -303,22 +351,36 @@ export function resizeTracks(tracks: number[], i: number, delta: number, minFrac
 
 export type Dir = 'left' | 'right' | 'up' | 'down';
 
-/** Neighbor pane in a direction (for Alt+arrows). */
-export function neighbor(ws: Workspace, fromId: string, dir: Dir): string | null {
+/** Gap between the inclusive track ranges [a0, a1] and [b0, b1]: 0 when they overlap. */
+const rangeGap = (a0: number, a1: number, b0: number, b1: number): number => Math.max(0, b0 - a1, a0 - b1);
+
+/**
+ * Neighbor pane in a direction, by what is on screen: spans count, so in "1+2" left of either small pane is the big one, right
+ * of the big one is the top small one, and below the big one is nothing. Candidates lie wholly beyond the edge in that
+ * direction. One that lines up (shares a row for left/right, a column for up/down) wins over one that doesn't, then the
+ * nearest, then the top / left-most. `aligned` (swapping with Alt+Shift+arrows) only takes one that lines up; moving the focus
+ * (Alt+arrows) may fall back to a diagonal one.
+ */
+export function neighbor(ws: Workspace, fromId: string, dir: Dir, opts: { aligned?: boolean } = {}): string | null {
   const from = ws.panes.find((p) => p.id === fromId && !p.parked);
   if (!from) return null;
-  const cands = ws.panes.filter((p) => !p.parked && p.id !== fromId);
-  let best: { id: string; score: number } | null = null;
-  for (const p of cands) {
-    const dc = p.col - from.col;
-    const dr = p.row - from.row;
-    const ok =
-      (dir === 'left' && dc < 0) || (dir === 'right' && dc > 0) || (dir === 'up' && dr < 0) || (dir === 'down' && dr > 0);
-    if (!ok) continue;
-    const along = dir === 'left' || dir === 'right' ? Math.abs(dc) : Math.abs(dr);
-    const across = dir === 'left' || dir === 'right' ? Math.abs(dr) : Math.abs(dc);
-    const score = along * 10 + across;
-    if (!best || score < best.score) best = { id: p.id, score };
+  const horiz = dir === 'left' || dir === 'right';
+  let best: { id: string; score: number; at: number } | null = null;
+  for (const p of ws.panes) {
+    if (p.parked || p.id === fromId) continue;
+    const along =
+      dir === 'right' ? p.col - (from.col + from.colSpan)
+      : dir === 'left' ? from.col - (p.col + p.colSpan)
+      : dir === 'down' ? p.row - (from.row + from.rowSpan)
+      : from.row - (p.row + p.rowSpan);
+    if (along < 0) continue;
+    const across = horiz
+      ? rangeGap(from.row, from.row + from.rowSpan - 1, p.row, p.row + p.rowSpan - 1)
+      : rangeGap(from.col, from.col + from.colSpan - 1, p.col, p.col + p.colSpan - 1);
+    if (opts.aligned && across > 0) continue;
+    const score = across * 1000 + along;
+    const at = horiz ? p.row * 100 + p.col : p.col * 100 + p.row;
+    if (!best || score < best.score || (score === best.score && at < best.at)) best = { id: p.id, score, at };
   }
   return best?.id ?? null;
 }

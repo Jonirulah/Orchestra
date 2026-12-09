@@ -39,4 +39,6 @@ export default {
   'pane.closeKeptConfirm': "End on server?",
   'pane.keptOtherAccount': "This kept-alive session was started with {real}, not {chosen}: Claude keeps using {real}.",
   'pane.keptRelaunch': "Relaunch with {name}",
+  'pane.menu.moveToTab': 'Move to workspace',
+  'pane.menu.newTab': 'New workspace',
 } as const;

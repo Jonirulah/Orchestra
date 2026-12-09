@@ -853,3 +853,16 @@ test('replace hosts: same destination but another key file does not keep the key
   const same = replaceFromBackup(cur, { ...bk, hosts: [bk.hosts[1]] }, only('hosts')).state.hosts[0];
   assert.equal(same.hasPassphrase, true);
 });
+
+test('layout mode: an Automatic or 1+2 tab travels in the backup and an unknown mode is dropped', () => {
+  const s = stateA();
+  s.workspaces[0] = { ...s.workspaces[0], layout: 'auto' };
+  const r = parseBackup(serializeBackup(buildBackup(s, { appVersion: 'x' })));
+  assert.ok(r.ok);
+  assert.equal(r.sections.workspaces[0].layout, 'auto');
+  assert.equal('layout' in r.sections.workspaces[1], false);
+  const dirty = parseBackup(fileWith({ workspaces: [{ ...ws('w', 'W'), layout: '1+2' }, { ...ws('v', 'V'), layout: { evil: 1 } }] }));
+  assert.ok(dirty.ok);
+  assert.equal(dirty.sections.workspaces[0].layout, '1+2');
+  assert.equal('layout' in dirty.sections.workspaces[1], false);
+});

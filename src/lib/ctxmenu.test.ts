@@ -5,7 +5,7 @@ import {
   CONFIRM_MS, activate, clampPosition, entryCount, firstEnabled, isMenuKey, keepsNativeMenu, moveActive, placeSubmenu, sep, shownLabel, tidy,
 } from './ctxmenu.ts';
 import type { MenuItem } from './ctxmenu.ts';
-import { accountMenu, backgroundMenu, sidebarMenu, COLOR_KEYS } from './ctxitems.ts';
+import { accountMenu, backgroundMenu, paneMenu, sidebarMenu, COLOR_KEYS, PANE_MENU_TABS } from './ctxitems.ts';
 import type { AccountMenuCtx, BgMenuCtx } from './ctxitems.ts';
 import { ACCOUNT_COLORS, PRESETS } from './model.ts';
 import type { Account } from './model.ts';
@@ -233,9 +233,9 @@ test('account menu in Spanish: no untranslated keys', () => {
 function bgCtx(over: Partial<BgMenuCtx> = {}) {
   const calls: string[] = [];
   const ctx: BgMenuCtx = {
-    accounts: [acc(), acc({ id: 'a2', provider: 'codex', name: 'Dev' })], hasShell: true, hasClaude: true, cols: 2, rows: 2,
+    accounts: [acc(), acc({ id: 'a2', provider: 'codex', name: 'Dev' })], hasShell: true, hasClaude: true, cols: 2, rows: 2, layoutId: '2x2',
     newTerminal: () => calls.push('term'), newSsh: () => calls.push('ssh'), newClaudeAuto: () => calls.push('auto'),
-    openAccount: (a) => calls.push(`acc:${a.id}`), setLayout: (c, r) => calls.push(`layout:${c}x${r}`), equalize: () => calls.push('eq'), ...over,
+    openAccount: (a) => calls.push(`acc:${a.id}`), setLayout: (c, r) => calls.push(`layout:${c}x${r}`), setLayoutId: (id) => calls.push(`layoutId:${id}`), equalize: () => calls.push('eq'), ...over,
   };
   return { ctx, calls };
 }
@@ -255,10 +255,20 @@ test('background menu: accounts submenu = one entry per account; layouts = the P
   assert.deepEqual(accs.map((a) => a.id), ['acc:a1', 'acc:a2']);
   accs[1].run?.();
   const lay = m.find((i) => i.id === 'layout')!.children!;
-  assert.equal(lay.length, PRESETS.length);
+  assert.equal(lay.length, PRESETS.length + 2); // + Automatic and 1+2
   assert.deepEqual(lay.filter((l) => l.checked).map((l) => l.id), ['layout:2x2']);
   lay.find((l) => l.id === 'layout:3x2')!.run?.();
-  assert.deepEqual(calls, ['acc:a2', 'layout:3x2']);
+  lay.find((l) => l.id === 'layout:auto')!.run?.();
+  assert.deepEqual(calls, ['acc:a2', 'layout:3x2', 'layoutId:auto']);
+});
+
+test('background menu: an Automatic or 1+2 tab marks that entry, not the uniform preset of the same size', () => {
+  setLocale('en');
+  const auto = backgroundMenu(bgCtx({ layoutId: 'auto' }).ctx);
+  assert.deepEqual(auto.find((i) => i.id === 'layout')!.children!.filter((l) => l.checked).map((l) => l.id), ['layout:auto']);
+  assert.equal(auto.find((i) => i.id === 'layout')!.label, 'Layout (Automatic)');
+  const one = backgroundMenu(bgCtx({ layoutId: '1+2' }).ctx);
+  assert.deepEqual(one.find((i) => i.id === 'layout')!.children!.filter((l) => l.checked).map((l) => l.id), ['layout:1+2']);
 });
 
 test('background menu: without a local terminal / accounts / Claude, those rows are disabled', () => {
@@ -276,4 +286,30 @@ test('sidebar menu: "import" disabled if there is nothing to import', () => {
   const some = sidebarMenu({ ...base, importable: 3 });
   assert.equal(some.find((i) => i.id === 'import')?.disabled, false);
   assert.ok(some.find((i) => i.id === 'import')!.label.includes('3'));
+});
+
+// ---------- pane header menu ----------
+
+test('pane menu: "Move to workspace" lists the other tabs (not its own), then a new one; each runs its move', () => {
+  setLocale('en');
+  const calls: string[] = [];
+  const m = paneMenu({
+    tabs: [{ id: 'w1', name: 'Main' }, { id: 'w2', name: 'Build' }, { id: 'w3', name: 'Logs' }],
+    currentId: 'w2', moveTo: (id) => calls.push(id), moveToNew: () => calls.push('new'),
+  });
+  const kids = m.find((i) => i.id === 'moveToTab')!.children!;
+  assert.deepEqual(kids.map((k) => k.id), ['tab:w1', 'tab:w3', 's1', 'tab:new']);
+  assert.deepEqual(kids.filter((k) => !k.separator).map((k) => k.label), ['Main', 'Logs', 'New workspace']);
+  kids[1].run?.();
+  kids[3].run?.();
+  assert.deepEqual(calls, ['w3', 'new']);
+});
+
+test('pane menu: a single tab offers only "New workspace"; the list is capped', () => {
+  setLocale('en');
+  const one = paneMenu({ tabs: [{ id: 'w1', name: 'Main' }], currentId: 'w1', moveTo() {}, moveToNew() {} });
+  assert.deepEqual(one[0].children!.map((k) => k.id), ['tab:new']);
+  const many = Array.from({ length: 30 }, (_, i) => ({ id: `w${i}`, name: `W${i}` }));
+  const capped = paneMenu({ tabs: many, currentId: 'w0', moveTo() {}, moveToNew() {} });
+  assert.equal(capped[0].children!.filter((k) => k.id.startsWith('tab:w')).length, PANE_MENU_TABS);
 });

@@ -13,4 +13,7 @@ export default {
   'palette.signIn': 'Sign in · {name}',
   'palette.openSaved': 'Open workspace «{name}»',
   'palette.savedHint': 'saved',
+  'palette.layoutAuto': 'Layout Automatic',
+  'palette.layoutOneTwo': 'Layout 1 + 2 (one big, two stacked)',
+  'palette.movePaneNew': 'Move the focused pane to a new workspace',
 } as const;

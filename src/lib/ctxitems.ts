@@ -82,12 +82,16 @@ export interface BgMenuCtx {
   hasShell: boolean;
   cols: number;
   rows: number;
+  /** Current layout as gridlayout.ts `layoutIdOf` gives it ('auto', '1+2' or 'CxR'). */
+  layoutId: string;
   newTerminal(): void;
   newSsh(): void;
   newClaudeAuto(): void;
   hasClaude: boolean;
   openAccount(a: Account): void;
   setLayout(cols: number, rows: number): void;
+  /** Automatic or "1+2" (gridlayout.ts). */
+  setLayoutId(id: 'auto' | '1+2'): void;
   equalize(): void;
 }
 
@@ -111,12 +115,14 @@ export function backgroundMenu(c: BgMenuCtx): MenuItem[] {
     sep('s1'),
     {
       id: 'layout',
-      label: t('ctx.bg.layout', { cols: c.cols, rows: c.rows }),
+      label: c.layoutId === 'auto' ? t('ctx.bg.layoutAuto') : c.layoutId === '1+2' ? t('ctx.bg.layoutOneTwo') : t('ctx.bg.layout', { cols: c.cols, rows: c.rows }),
       children: [
+        { id: 'layout:auto', label: t('ctx.bg.auto'), checked: c.layoutId === 'auto', run: () => c.setLayoutId('auto') },
+        { id: 'layout:1+2', label: t('ctx.bg.oneTwo'), checked: c.layoutId === '1+2', run: () => c.setLayoutId('1+2') },
         ...PRESETS.map((p) => ({
           id: `layout:${p.id}`,
           label: p.label,
-          checked: p.cols === c.cols && p.rows === c.rows,
+          checked: c.layoutId === p.id,
           run: () => c.setLayout(p.cols, p.rows),
         })),
       ],
@@ -124,6 +130,34 @@ export function backgroundMenu(c: BgMenuCtx): MenuItem[] {
     { id: 'equalize', label: t('ctx.bg.equalize'), run: c.equalize },
   ];
   return tidy(items);
+}
+
+export interface PaneMenuCtx {
+  /** Every open tab, in order (the pane's own one included: it is left out of the list). */
+  tabs: readonly { id: string; name: string }[];
+  /** The tab the pane is in. */
+  currentId: string;
+  moveTo(tabId: string): void;
+  moveToNew(): void;
+}
+
+/** Most tabs listed under "Move to workspace" (the rest are reached by moving to a new one or with the tab bar). */
+export const PANE_MENU_TABS = 12;
+
+/** Menu of a pane's header (right click): "Move to workspace ▸" with the other tabs and a new one. The terminal keeps running. */
+export function paneMenu(c: PaneMenuCtx): MenuItem[] {
+  const others = c.tabs.filter((tb) => tb.id !== c.currentId).slice(0, PANE_MENU_TABS);
+  return tidy([
+    {
+      id: 'moveToTab',
+      label: t('pane.menu.moveToTab'),
+      children: [
+        ...others.map((tb): MenuItem => ({ id: `tab:${tb.id}`, label: tb.name, run: () => c.moveTo(tb.id) })),
+        ...(others.length ? [sep('s1')] : []),
+        { id: 'tab:new', label: t('pane.menu.newTab'), run: c.moveToNew },
+      ],
+    },
+  ]);
 }
 
 export interface SidebarMenuCtx {
