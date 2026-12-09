@@ -41,4 +41,10 @@ export default {
   'settings.accounts.tokenSave': "Save",
   'settings.accounts.tokenRemove': "Remove token",
   'settings.accounts.tokenHint': "Run `claude setup-token` in a terminal of this account, copy the token it prints (sk-ant-oat…) and paste it here, then close that terminal. It goes to Windows Credential Manager and is never shown again.",
+  'settings.accounts.sshOnlyHead': "Token only · SSH hosts ({n})",
+  'settings.accounts.sshOnlyTag': "token only · SSH hosts",
+  'settings.accounts.sshOnlyNoToken': "no token on this computer: paste one",
+  'settings.accounts.sshOnlyOff': "Run Claude on SSH hosts with an account token is off (Settings → Agents): these accounts are kept, but nothing can use them until you turn it back on.",
+  'settings.accounts.sshOnlyRemoveTitle': "Removes the account and deletes its token from Windows Credential Manager",
+  'settings.accounts.sshOnlyHint': "These accounts are only a claude setup-token token: no folder, no local terminals, no usage bars, no automatic choice for local Claude and no tags. Only Open Claude here offers them. The token is all they are, so removing one deletes its token too, turns its Claude panes into plain SSH panes and ends their kept-alive sessions; only your Claude account can revoke the token. Backups carry the name and color, never the token.",
 } as const;

@@ -3,6 +3,27 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- **Token-only Claude accounts for SSH hosts** (with *Run Claude on SSH hosts with an account token* on). *Add account* →
+  Claude → **Token only (SSH hosts)** asks for a name and a `claude setup-token` token and nothing else: no folder is created, no
+  login terminal opens and nothing runs on this computer. The account is offered only in a saved host's *Open Claude here*
+  (marked *token only*; also for *Automatic*, which picks by your account policy among the accounts with a token) and is listed
+  in Settings → Accounts in its own section, *Token only · SSH hosts*. It never appears in local terminals, *Claude · auto*,
+  switching account on a usage limit, the sidebar's usage bars, the usage query or account tags. Its usage, when a remote pane
+  reports it, is kept in memory only. Removing it deletes its token. With the setting off the accounts stay saved but can't be
+  used. Backups carry the name and color, never the token.
+
+### Changed
+- *Open Claude here → Automatic* keeps its own round-robin pointer, so a remote pick no longer moves the rotation of local
+  *Claude · auto*.
+- Removing an account or its token ends the kept-alive sessions that run with it on the server and turns its Claude panes into
+  plain SSH panes. A remote Claude pane whose account no longer exists opens as a plain SSH pane of its host instead of trying
+  to send a token.
+- *Replace* in a backup restore: a file with only token-only accounts keeps your folder accounts, and one without token-only
+  accounts keeps yours. A restore never deletes a token.
+
 ## [0.6.2] - 2026-12-08
 
 Second Opinion tells the agent when to consult by itself, and the Super Intelligence level that enforces nothing is now

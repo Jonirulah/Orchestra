@@ -19,7 +19,7 @@ own services, as they do outside Orchestra.
 | MCP jobs index and transfer settings | `…\mcp\jobs.json`, `…\mcp\host-ops.json` | Job id → host (no output); optional limits for file transfers and jobs (see below). |
 | Last Claude session per pane | in `state.json` (`lastSession`: session UUID + account folder) | Not secret. Only used to build `claude --resume <id>` on restart (see below). |
 | Claude credentials | untouched | Orchestra never writes Claude's files on this computer (on an SSH host it writes one `statusLine` entry only when you confirm it, see *Claude status from SSH hosts*). By default it never reads OAuth tokens either (only the identity block of `.claude.json`). The one exception is the opt-in usage query below. |
-| Remote Claude account tokens (opt-in) | Windows Credential Manager, service `dev.orchestra.app`, entry `claude-token:<account id>` | A `claude setup-token` token you paste. Write-only from the UI; `state.json` keeps only the flag `hasToken`; never in backups. Leaves the vault only to be typed into a remote Claude pane's SSH session (see [Remote Claude](#remote-claude-opt-in-an-account-token-on-an-ssh-host)). |
+| Remote Claude account tokens (opt-in) | Windows Credential Manager, service `dev.orchestra.app`, entry `claude-token:<account id>` | A `claude setup-token` token you paste. Write-only from the UI; `state.json` keeps only the flag `hasToken`; never in backups. Leaves the vault only to be typed into a remote Claude pane's SSH session (see [Remote Claude](#remote-claude-opt-in-an-account-token-on-an-ssh-host)). Also the only thing a *token-only* account is ([below](#token-only-accounts)). |
 
 ## The MCP server
 
@@ -361,6 +361,47 @@ Residual risks (also stated in the confirmation):
 - **Not verified with a real `claude` and a real `setup-token` token**: the tests and the manual check use a stand-in `claude` that
   reports its arguments, folder and whether the variable is set.
 
+### Token-only accounts
+
+An account can exist only as its token (*Add account → Claude → Token only (SSH hosts)*, offered only while the setting is on).
+It changes nothing in how the token travels; it only removes the local side:
+
+- **Its own list.** These accounts are saved under `sshOnlyAccounts` in `state.json` (id, name, color, `provider: 'claude'`,
+  the `sshOnly` marker and `hasToken`), never in `accounts`, and their type has no folder field. Everything that works with
+  local accounts (launching Claude, the folder scans, quota files, the usage query and its token reader, hooks and the status
+  line wrapper, Super Intelligence, tags, automatic choice and switching on a usage limit, and the Rust code that reads
+  `accounts` from `state.json`) never sees them. An `accounts` entry marked `sshOnly`/`tokenOnly` is dropped when the state
+  loads, so it can't turn into a folder account.
+- **The token first.** Creating one writes the token to the vault first (same `claude-token:` validation in Rust) and saves the
+  state at once; the account is added only if that worked (at most 100). No folder is created and no process starts. Removing
+  it deletes the vault entry first; if that fails, the account stays, so no token is left behind without a card to remove it
+  from. Removing it does not revoke the token (only your Claude account can), and a Claude running in an open pane keeps it in
+  its environment until it exits.
+- **No token without a card.** Removing an account or its token (by hand) ends, on the server, every kept-alive session that
+  runs with it or belongs to one of its panes (one `ssh` running `tmux kill-session`, as when such a pane is closed; it never
+  reads the token; if it fails, the toast gives the session name to end by hand), and turns the panes whose account can no
+  longer launch into plain SSH panes of their host. A remote pane whose account is in neither list any more (a restore dropped
+  it, or an older Orchestra forgot the list) becomes a plain SSH pane at its next launch, without running anything on the
+  server: if it was kept alive, the toast gives the session name. A pane whose account exists but lost its token flag without
+  you removing it (the vault entry is gone or unreadable) keeps the old behaviour: Rust refuses and the pane says why.
+- **Ids.** An id must be a simple id (as for any token entry) and unique across both lists, compared case-insensitively like
+  Credential Manager compares names (`ACC-x` and `acc-x` are one entry). A token-only account whose id a folder account uses is
+  dropped when the state loads and when a backup file gives that id to one of its own folder accounts; on Merge or Replace it
+  gets a new id (without the token flag) if a folder account here uses it, and a folder account from the file never takes a
+  token-only account's id. So two accounts never share one vault entry, and a folder account's token never ends up behind a
+  token-only card (Replace keeps the flag only for an id that was token-only here).
+- **Off switch.** With the setting off they stay saved, Settings → Accounts shows them dimmed with only rename, color and
+  Remove, and nothing can launch them (the store and Rust refuse as for any remote Claude pane).
+- **Backups** (plain and encrypted) carry `sshOnlyAccounts` with id, name, color, `provider` and the marker only: never
+  `hasToken`, never the token (`claude-token:` entries stay outside the encrypted backup's allowlist). On import they are
+  matched by id only, never by folder, and never become folder accounts. A restore never deletes a token: Replace keeps the
+  token-only accounts here when the file has none, and keeps those that hold a token here when the file brings others. Their
+  usage, when a remote pane reports it, stays in memory.
+- **Downgrade.** An older Orchestra doesn't know the list and drops it on its next save, but keeps launching the remote panes
+  that name those accounts (it doesn't check that the account exists; Rust only checks that the vault entry does), with no card
+  to remove their tokens. Back on this version those panes become plain SSH panes. To remove the tokens without going back,
+  delete the `claude-token:<id>` entries in Credential Manager.
+
 ### Kept alive (tmux)
 
 *Open Claude here, kept alive* runs the same thing inside a named tmux session on the server (`orch-` + 8 random characters,
@@ -390,8 +431,9 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
 - **Lifetime.** A kept-alive `claude` keeps its token in its environment on the server until it exits (`/exit`) or the session is
   ended. Closing the pane ends it (the pane's close button asks twice; every other way of closing that one pane, such as
   Ctrl+Shift+W, ends it too): Orchestra runs one `ssh` with no terminal (`-T`, `BatchMode=yes` without a saved
-  secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. Closing
-  Orchestra, a lost connection or a restart do not end it. Panes dropped by *Replace* in a backup restore or by closing a whole
+  secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. The same
+  happens when you remove the pane's account or its token, or the account the session was born with (see
+  [Token-only accounts](#token-only-accounts)). Closing Orchestra, a lost connection or a restart do not end it. Panes dropped by *Replace* in a backup restore or by closing a whole
   tab are not ended, nor is a session whose end failed (no network, or a typed-password host): list leftovers on the server with
   `tmux -L orchestra ls` and end them with `tmux -L orchestra kill-session -t <name>`.
 - **Unattended token delivery.** If the server rebooted, an automatic reconnection (exit 255) finds no session and creates a new

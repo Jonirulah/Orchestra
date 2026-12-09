@@ -233,7 +233,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   Claude accounts, through a `claude setup-token` token kept in the Credential Manager. The token is typed by Orchestra into the
   SSH session after a handshake (echo off), never in arguments, files or the state; nothing is installed on the server. Read the
   [risks](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) before turning it on. Optionally *kept alive* in a
-  tmux session on the server, so it survives a dropped connection or closing Orchestra.
+  tmux session on the server, so it survives a dropped connection or closing Orchestra. An account can also be **only a token**
+  (no folder or sign-in on this computer), used only for this.
 - **Auto-reconnect** with backoff when an established session drops (countdown bar, *Reconnect now*, *Cancel*) and a **latency
   badge** in every SSH pane header (green / amber / red; tooltip with last, min, avg, max and loss). Both are on by default and every
   number is adjustable. A dropped SSH pane is veiled with its state (reconnecting, attempt N, or gave up and why) and, when it comes

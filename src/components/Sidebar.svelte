@@ -27,6 +27,7 @@
   import type { Host } from '../lib/model.ts';
   import { accountMenuFor } from '../lib/ctxaccount.ts';
   import { tokenAccounts } from '../lib/remotelaunch.ts';
+  import { isSshOnly } from '../lib/sshonly.ts';
   import * as be from '../lib/backend.ts';
 
   let quick = $state('');
@@ -190,7 +191,7 @@
       files: () => void files.open(h.id),
       forward: () => forwards.openDialog(h.id),
       claude: app.settings.remoteClaude ? {
-        accounts: tokenAccounts(app.accounts).map((a) => ({ id: a.id, name: displayName(a.name) })),
+        accounts: tokenAccounts(app.accounts, app.sshOnlyAccounts).map((a) => ({ id: a.id, name: displayName(a.name), sshOnly: isSshOnly(a) })),
         auto: app.settings.accountPolicy !== 'manual',
         keepAlive: be.inTauri, // the browser demo has no server to keep anything alive on
         open: (id, keep) => app.openRemoteClaude(h.id, id, keep),

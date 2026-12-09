@@ -47,4 +47,10 @@ export default {
   'dialogs.account.doneHint': 'It is not signed in yet. Sign in now (a terminal opens), or do it later from Settings → Accounts.',
   'dialogs.account.signIn': 'Sign in',
   'dialogs.account.later': 'Later',
+  'dialogs.account.claudeModeLabel': "Kind",
+  'dialogs.account.claudeModeLocal': "Claude (sign in on this computer)",
+  'dialogs.account.claudeModeSshOnly': "Token only (SSH hosts)",
+  'dialogs.account.sshOnlyTokenLabel': "Token from claude setup-token",
+  'dialogs.account.sshOnlyHint': "No folder is created and nothing runs on this computer: the account is only this token, kept in Windows Credential Manager, and only Open Claude here on a saved SSH host can use it.",
+  'dialogs.account.sshOnlyHowTo': "Make the token with `claude setup-token` wherever that Claude account is signed in, and paste it whole (sk-ant-oat…).",
 } as const;

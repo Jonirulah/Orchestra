@@ -41,4 +41,10 @@ export default {
   'settings.accounts.tokenSave': "Guardar",
   'settings.accounts.tokenRemove': "Quitar token",
   'settings.accounts.tokenHint': "Ejecuta `claude setup-token` en un terminal de esta cuenta, copia el token que imprime (sk-ant-oat…) y pégalo aquí; después cierra ese terminal. Va al Administrador de credenciales de Windows y no se vuelve a mostrar.",
+  'settings.accounts.sshOnlyHead': "Solo token · servidores SSH ({n})",
+  'settings.accounts.sshOnlyTag': "solo token · servidores SSH",
+  'settings.accounts.sshOnlyNoToken': "sin token en este equipo: pega uno",
+  'settings.accounts.sshOnlyOff': "Ejecutar Claude en servidores SSH con el token de una cuenta está desactivado (Ajustes → Agentes): estas cuentas se conservan, pero nada puede usarlas hasta que lo vuelvas a activar.",
+  'settings.accounts.sshOnlyRemoveTitle': "Quita la cuenta y borra su token del Administrador de credenciales de Windows",
+  'settings.accounts.sshOnlyHint': "Estas cuentas son solo un token de claude setup-token: sin carpeta, sin terminales locales, sin barras de uso, sin elección automática para Claude local y sin etiquetas. Solo las ofrece Abrir Claude aquí. El token es todo lo que son, así que al quitar una se borra también su token, sus paneles de Claude pasan a ser paneles SSH normales y se terminan sus sesiones mantenidas vivas; solo tu cuenta de Claude puede revocar el token. Las copias de seguridad llevan el nombre y el color, nunca el token.",
 } as const;
