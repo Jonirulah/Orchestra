@@ -101,6 +101,8 @@ export interface Settings {
   scanIntervalSec: number;
   notifyPermission: boolean;
   notifyDone: boolean;
+  /** Flash the taskbar button while an agent waits for you and the window is behind (until you come back or nothing waits). */
+  flashTaskbar: boolean;
   /** Sound when an agent needs the user (goes to 'waiting'). Independent of the on-screen notice; 'none' turns it off. */
   soundAttention: SoundId;
   /** Sound when an agent finishes (busy → idle). Independent of the on-screen notice. */
@@ -273,6 +275,7 @@ export const DEFAULTS: Settings = {
   scanIntervalSec: 2,
   notifyPermission: true,
   notifyDone: true,
+  flashTaskbar: true,
   soundAttention: 'chime',
   soundDone: 'bell',
   soundVolume: 60,
@@ -383,7 +386,7 @@ export const LIMITS = {
 export const SECTION_KEYS = {
   general: ['closeToTray', 'confirmClose', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'autoUpdate'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
-  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
+  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'flashTaskbar', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
   sshkeys: [
     'sshHostKeyPolicy', 'sftpDownloadDir', 'sftpAskDownload', 'portsDetect', 'portsAutoOpen',
@@ -476,6 +479,7 @@ export function clampSettings(raw: unknown): Settings {
     scanIntervalSec: num(r.scanIntervalSec, LIMITS.scanIntervalSec, D.scanIntervalSec),
     notifyPermission: bool(r.notifyPermission, D.notifyPermission),
     notifyDone: bool(r.notifyDone, D.notifyDone),
+    flashTaskbar: bool(r.flashTaskbar, D.flashTaskbar),
     soundAttention: cleanSoundId(r.soundAttention, D.soundAttention),
     soundDone: cleanSoundId(r.soundDone, D.soundDone),
     soundVolume: num(r.soundVolume, LIMITS.soundVolume, D.soundVolume),

@@ -5,7 +5,7 @@
   import { currentShape, layoutIdOf } from '../lib/gridlayout.ts';
   import { TAB_DRAG_THRESHOLD, closeNeedsAsk, moveItem, tabDropIndex } from '../lib/tabs.ts';
   import type { CloseImpact } from '../lib/tabs.ts';
-  import { waitingPerWs } from '../lib/attention.ts';
+  import { tabMarks } from '../lib/attention.ts';
   import { worstDot } from '../lib/sshdrop.ts';
   import { t } from '../lib/i18n.ts';
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
@@ -22,7 +22,11 @@
 
   const ws = $derived(app.active);
   // Agents waiting per tab and SSH drop dot of the panes in OTHER tabs (attention.ts / sshdrop.ts).
-  const waitPerWs = $derived(waitingPerWs(app.workspaces, app.waitingIds));
+  // A background tab with something to look at is tinted: red if an agent waits there, green if one finished unseen
+  // (the active tab shows "finished" on the pane frame instead).
+  const marks = $derived(tabMarks(app.workspaces, app.waitingIds, app.unseen));
+  const waitPerWs = $derived(Object.fromEntries(Object.entries(marks).map(([id, m]) => [id, m.waiting])) as Record<string, number>);
+  const donePerWs = (w: Workspace) => (w.id === app.activeId ? 0 : (marks[w.id]?.done ?? 0));
   const sshDotWs = (w: Workspace) => (w.id === app.activeId ? null : worstDot(w.panes.map((p) => app.sshDotOf(p))));
 
   const layoutId = $derived(layoutIdOf(ws));
@@ -159,7 +163,8 @@
 
   <div class="tabs">
     {#each shown as w (w.id)}
-      <div class="tab" class:on={w.id === app.activeId} class:dragging={drag?.id === w.id} data-id={w.id}>
+      <div class="tab" class:on={w.id === app.activeId} class:dragging={drag?.id === w.id} class:tintwait={w.id !== app.activeId && !!waitPerWs[w.id]}
+        class:tintdone={w.id !== app.activeId && !waitPerWs[w.id] && donePerWs(w) > 0} data-id={w.id}>
         {#if editing === w.id}
           <input class="rename" value={w.name} use:focusOnMount onblur={(e) => finishRename(w.id, e)}
             onkeydown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') editing = null; }} />
@@ -169,7 +174,8 @@
             onkeydown={(e) => onTabKey(w.id, e)} oncontextmenu={(e) => ctxmenu.openFromEvent(e, tabMenu(w.id), e.currentTarget as HTMLElement)}>
             {#if sd}<span class="tdot {sd}" title={sd === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}
             {displayName(w.name)}<span class="cnt">{w.panes.length}</span>
-            {#if waitPerWs[w.id]}<span class="wcnt" title={t('attention.tab.waiting', { n: waitPerWs[w.id] })}><Icon name="bell" size={10} />{waitPerWs[w.id]}</span>{/if}
+            {#if waitPerWs[w.id]}<span class="wcnt" title={t('attention.tab.waiting', { n: waitPerWs[w.id] })}><Icon name="bell" size={10} />{waitPerWs[w.id]}</span>
+            {:else if donePerWs(w)}<span class="dcnt" role="img" title={t('attention.tab.done', { n: donePerWs(w) })} aria-label={t('attention.tab.done', { n: donePerWs(w) })}></span>{/if}
           </button>
           {#if app.workspaces.length > 1}
             <button class="iconbtn x" title={t('topbar.closeWorkspaceTitle')} onclick={() => askClose(w.id)}><Icon name="x" size={12} /></button>
@@ -302,6 +308,9 @@
   .tabs { display: flex; align-items: center; gap: 3px; min-width: 0; overflow-x: auto; }
   .tab { display: flex; align-items: center; border-radius: 6px; border: 1px solid transparent; }
   .tab.on { background: var(--raise); border-color: var(--border-strong); }
+  .tab.tintwait { border-color: color-mix(in srgb, var(--bad) 55%, transparent); background: color-mix(in srgb, var(--bad) 9%, transparent); }
+  .tab.tintdone { border-color: color-mix(in srgb, var(--ok) 55%, transparent); background: color-mix(in srgb, var(--ok) 9%, transparent); }
+  .dcnt { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
   .wcnt { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; padding: 0 5px 0 4px; border-radius: 8px; font-size: 10px; font-weight: 700; line-height: 15px; color: #1a0a0b; background: var(--bad); font-variant-numeric: tabular-nums; }
   .tdot { display: inline-grid; place-items: center; width: 15px; height: 15px; margin-right: 4px; border-radius: 50%; vertical-align: -3px; }
   .tdot.amber { color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent); }

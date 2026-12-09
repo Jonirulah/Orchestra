@@ -473,19 +473,43 @@ if (!inTauri && typeof window !== 'undefined') {
   (window as unknown as Record<string, unknown>).__orchestraDemoPingCalls = () => demoPingCalls.n;
 }
 
-/** Flashes the taskbar button until the window comes to the front. Never throws; does nothing in the demo. */
-export async function requestAttention(): Promise<void> {
-  if (!inTauri) return;
+/** Browser demo only: records what would have flashed or sounded (`window.__orchestraDemoLog`), to check it without Tauri. */
+export function demoLog(kind: string, data?: unknown): void {
+  if (inTauri) return;
+  const g = globalThis as Record<string, unknown>;
+  const log = (g.__orchestraDemoLog ??= []) as unknown[];
+  log.push({ kind, data, at: Date.now() });
+}
+
+/** Flashes the taskbar button until the window comes to the front (`on`), or stops the flash. Never throws; the demo logs it. */
+export async function requestAttention(on = true): Promise<void> {
+  if (!inTauri) { demoLog(on ? 'flash' : 'flashStop'); return; }
   try {
     const { getCurrentWindow, UserAttentionType } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
+    // Critical on Windows: flashes until the window comes to the front (Informational flashes a few times and stops).
+    await getCurrentWindow().requestUserAttention(on ? UserAttentionType.Critical : null);
   } catch { /* no permission or no window: nothing happens */ }
 }
 
-/** System notification (Windows: action center notification, notification plugin). Never throws. */
-export async function notify(title: string, body: string): Promise<void> {
-  if (!inTauri) { (globalThis as Record<string, unknown>).__orchestraLastNotify = { title, body }; return; }
-  try { await invoke('plugin:notification|notify', { options: { title, body } }); } catch { /* no plugin or no permission */ }
+/** System notification (Windows: action center notification, notification plugin). `pane`: the pane it is about; a click
+ *  on the toast brings the window up and focuses that pane (`onNotificationTap`). Never throws. */
+export async function notify(title: string, body: string, pane?: string): Promise<void> {
+  const options = pane ? { title, body, extra: { pane } } : { title, body };
+  if (!inTauri) { (globalThis as Record<string, unknown>).__orchestraLastNotify = options; return; }
+  try { await invoke('plugin:notification|notify', { options }); } catch { /* no plugin or no permission */ }
+}
+
+/** A click on one of Orchestra's notifications (Rust `notify_tap.rs` already brought the window up): the pane it was about. */
+export async function onNotificationTap(cb: (pane: string) => void): Promise<UnlistenFn> {
+  if (!inTauri) {
+    // Demo only: simulates a click on the last notification.
+    (globalThis as Record<string, unknown>).__orchestraDemoTap = () => {
+      const n = (globalThis as Record<string, unknown>).__orchestraLastNotify as { extra?: { pane?: string } } | undefined;
+      if (n?.extra?.pane) cb(n.extra.pane);
+    };
+    return () => {};
+  }
+  return listen<string>('orchestra-notification-tap', (e) => { if (typeof e.payload === 'string') cb(e.payload); });
 }
 
 export async function prepareClaudeDir(dir: string): Promise<void> {
@@ -902,8 +926,14 @@ export async function agentScan(ids: string[], dirs: string[]): Promise<AgentInf
   const now = Math.floor(Date.now() / 1000);
   const nAgents = Math.max(1, Math.min(8, Number(demoParam('agents')) || 2));
   const waitIdx = new Set((demoParam('waiting') ?? '1').split(',').filter((x) => x.trim() !== '').map(Number));
+  // `window.__orchestraDemoStatus = { <pane id or index>: 'busy' | 'waiting' | 'idle' }` changes statuses live (attention checks).
+  const over = (globalThis as Record<string, unknown>).__orchestraDemoStatus as Record<string, string> | undefined;
+  const pick = (id: string, i: number): AgentInfo['status'] | undefined => {
+    const v = over?.[id] ?? over?.[String(i)];
+    return v === 'busy' || v === 'waiting' || v === 'idle' ? v : undefined;
+  };
   return ids.slice(0, nAgents).map((id, i): AgentInfo => ({
-    paneId: id, agent: 'claude', pid: 1000 + i, status: waitIdx.has(i) ? 'waiting' : 'busy',
+    paneId: id, agent: 'claude', pid: 1000 + i, status: pick(id, i) ?? (waitIdx.has(i) ? 'waiting' : 'busy'),
     title: i === 0 ? 'Map editor' : i === 1 ? 'SSH terminal manager' : `Demo agent ${i + 1}`, cwd: i === 0 ? 'C:/Users/demo/code/maps' : 'C:/Users/demo', ctxTokens: i === 0 ? 289000 : 121000,
     current: i === 0 ? 'Bash: cargo test --release' : undefined, lastRequestAt: now - (i === 0 ? 120 : 3300), cacheTtl: 3600,
     configDir: i === 0 ? 'C:/Users/demo/.claude' : 'C:/Users/demo/.claude-b',

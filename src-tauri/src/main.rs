@@ -30,6 +30,7 @@ mod mcp_exec;
 mod mcp_manager;
 mod metrics;
 mod net;
+mod notify_tap; // a click on a notification brings the window up and focuses its pane
 mod portfwd;
 mod providers;
 mod pty;
@@ -281,6 +282,7 @@ fn main() {
                 history_search::start(dir);
             }
             machine::init(app.handle());
+            notify_tap::install(app.handle());
             app.manage(mcp::McpManager::new(app.handle()));
             let rm = remote_metrics::Manager::new(std::sync::Arc::new(remote_metrics::SshLauncher), Default::default());
             remote_metrics::spawn_reaper(&rm);

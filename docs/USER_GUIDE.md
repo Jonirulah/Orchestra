@@ -111,6 +111,13 @@ workspaces, duplicates and backups keep a workspace's layout.
   has *Move the focused pane to a new workspace*). The terminal keeps running and its output stays. If that workspace's grid is
   full (and not *Automatic*), the pane arrives in its background, and nothing there is displaced.
 
+### Jump to a pane from the command palette
+
+`Ctrl+Shift+P` also lists the open panes of every tab under **Open panes**, each with its tab and its agent's state. Type part of
+the name (or of the tab) and press Enter to go there: Orchestra switches tab and brings it out of the background if needed. The
+search ignores case and accents (`senal` finds *Señal*), and the list is grouped: *Open* (accounts, hosts, shells), *Open panes*,
+*Saved workspaces* and *Commands*.
+
 ### Tabs
 
 - **Reorder** by dragging a tab sideways (Esc cancels), or move the active one with `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`
@@ -133,6 +140,11 @@ workspaces, duplicates and backups keep a workspace's layout.
 - Orchestra runs the system `ssh.exe` inside the pane, so ssh-agent, `ProxyJump` and your `~/.ssh/config` apply as usual. The host
   dialog has a *Jump host (ProxyJump)* field and an optional persistent **tmux** session (after a dropped connection you pick up
   where you left off).
+- **Open sessions under each host**: a saved host with panes open lists them under its row, with their state (*waiting for you*,
+  *working*, *finished*, *idle*, *connecting…*, *reconnecting*, *disconnected*, *exited*, and *kept alive* for a remote Claude kept
+  alive in tmux). Click one to go to it (switching tab and bringing it out of the background). Its × closes it; for a kept-alive
+  session it ends it on the server, and always asks for a second click. The count with the arrow next to the host folds the list.
+  `~/.ssh/config` aliases and quick connects are not listed.
 
 ### Run Claude on a server (opt-in)
 
@@ -1145,8 +1157,20 @@ Codex and Antigravity, every account Orchestra detects. Click a result to read t
 ## Agents that need you
 
 `Ctrl+Shift+A` jumps to the next agent that is waiting for you, switching tab if needed; press it again for the next one. The
-*Need attention* block in the sidebar lists them. When an agent starts waiting and the window is not in front, Orchestra flashes
-the taskbar and, with *Notify when an agent needs permission* on (Settings → Agents), shows a Windows notification.
+*Need attention* block in the sidebar lists them.
+
+- **Marks.** A pane whose agent waits for you has a red frame. A pane whose agent **finished while you were not looking** keeps a
+  green frame and a *finished* badge until you focus it (or it starts working again); its tab, if it is not the active one, gets a
+  green dot and a green tint. A tab with an agent waiting is tinted red and shows how many wait.
+- **Sounds and notices** (Settings → Agents) are quieter: nothing sounds or pops up for the pane you are looking at (the focused
+  pane of the active tab, with Orchestra in front), and *finished* only counts after at least 3 s of work (with the default 2 s
+  scan, two scans in a row seeing it work), so a quick blip is silent.
+- **Taskbar.** With Orchestra behind other windows, its taskbar button flashes while an agent waits, also when you leave
+  Orchestra with one already waiting, until you come back or nothing waits any more. Settings → Agents → *Flash the taskbar while
+  an agent waits* turns it off. When Orchestra is hidden in the tray there is no button to flash: only the notification shows.
+- **Windows notification.** With *Notify when an agent needs permission* on and Orchestra not in front, a notification says which
+  agent waits (at most one per pane every 30 s). **Clicking it** brings Orchestra to the front on that pane, switching tab if
+  needed. Windows only reports the click while the notification is on screen, not from the notification center.
 
 ## Updates
 

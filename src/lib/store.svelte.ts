@@ -70,7 +70,8 @@ import { SshConn } from './sshconn.ts';
 import type { ConnState } from './sshconn.ts';
 import { dotOf, separatorText, sshLook, veiled, worstDot } from './sshdrop.ts';
 import type { SshLook } from './sshdrop.ts';
-import { alertPlan, nextWaiting, paneOrder, trackWaiting } from './attention.ts';
+import { alertPlan, flashAction, lookedAt, loudest, nextWaiting, notifyDue, paneOrder, sameMarks, scanAttention, trackWaiting } from './attention.ts';
+import type { SeenStatus } from './attention.ts';
 import type { BackupState } from './backup.ts';
 import * as SW from './savedws.ts';
 import type { SavedWorkspace } from './savedws.ts';
@@ -407,6 +408,7 @@ class AppState {
     be.setCloseToTray(this.settings.closeToTray);
     window.addEventListener('beforeunload', () => { this.conn.shutdown(); this.persistNow(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void this.conn.tick(); });
+    this.watchWindowFocus();
     this.conn.arm();
     void this.detectProviders();
     void this.pollAgents();
@@ -1018,12 +1020,24 @@ class AppState {
     this.subagentView = { paneId, subId };
   }
 
-  private prevStatus = new Map<string, string>();
   /** Panes where `agy` was running in the last scan -> its account (when agy exits or the pane closes, its session is refreshed). */
   private agyPanes = new Map<string, string>();
   private agyTimer: number | undefined;
   /** Since when each agent has been waiting (pane id → ms), for the "Need attention" block. */
   waitSince = $state<Record<string, number>>({});
+  /** Last status seen per agent pane and since when (attention.ts `scanAttention`). */
+  private attnPrev: Record<string, SeenStatus> = {};
+  /** Panes whose agent finished while you were not looking at them (green border, dot on their tab), until you look. */
+  unseen = $state<Record<string, true>>({});
+  /** The window is in front (webview focus/blur). */
+  windowFocused = $state(typeof document === 'undefined' || document.hasFocus());
+  /** The taskbar flash this app started and has not stopped (attention.ts `flashAction`). */
+  private flashing = false;
+  /** Last Windows notification per pane (ms): one every 30 s at most (attention.ts `notifyDue`). */
+  private notifiedAt = new Map<string, number>();
+
+  /** The pane you are looking at: focused, in the active tab, on screen, with the window in front. */
+  get lookingId(): string | undefined { return lookedAt(this.active, this.windowFocused); }
 
   private polling = false;
 
@@ -1041,29 +1055,19 @@ class AppState {
 
   private async pollOnce(): Promise<void> {
     const ids = this.workspaces.flatMap((w) => w.panes.map((p) => p.id)).filter((id) => this.live[id]?.state === 'running');
-    if (!ids.length) { this.agents = []; this.subagentView = null; this.consultView = null; this.waitSince = {}; this.agyEnded([]); return; }
+    if (!ids.length) {
+      this.agents = []; this.subagentView = null; this.consultView = null; this.waitSince = {}; this.agyEnded([]);
+      this.attnPrev = {}; if (Object.keys(this.unseen).length) this.unseen = {};
+      this.flash(false, false, false);
+      return;
+    }
     try {
       // kinds: the folders of the accounts whose agent says its conversation (Claude: sessions/<pid>.json; Antigravity: its log).
       const found = await be.agentScan(ids, this.accounts.filter((a) => kindOf(providerOf(a)).launch.sessions !== 'none').map((a) => a.dir));
       // Claude on SSH hosts (remote: no process, no files here). They notify like local ones, but nothing below that
       // acts on a pane (auto-compact, resume, Super Intelligence, Antigravity) sees them: those use `found`.
       const remote = this.remote.rows(ids).filter((r) => !found.some((a) => a.paneId === r.paneId));
-      let needsYou = false, finished = false;
-      let firstWaiting: be.AgentInfo | undefined;
-      for (const a of [...found, ...remote]) {
-        const was = this.prevStatus.get(a.paneId);
-        const pane = this.paneById(a.paneId);
-        const name = pane?.title ?? t('store.agentFallback');
-        if (was && was !== a.status) {
-          if (a.status === 'waiting') { needsYou = true; firstWaiting ??= a; if (this.settings.notifyPermission) this.toast(t('store.toast.needsPermission', { name })); }
-          else if (was === 'busy' && a.status === 'idle') { finished = true; if (this.settings.notifyDone) this.toast(t('store.toast.finished', { name })); }
-        }
-        this.prevStatus.set(a.paneId, a.status);
-      }
-      // A single sound per scan (asking for permission beats finishing); the anti-spam in sounds.ts limits it to one every 1.5 s.
-      const snd = needsYou ? this.settings.soundAttention : finished ? this.settings.soundDone : 'none';
-      if (snd !== 'none') playSound(snd, this.settings.soundVolume / 100);
-      if (firstWaiting) this.alertOutside(firstWaiting);
+      this.attend([...found, ...remote], ids);
       this.agents = [...found, ...remote];
       void this.refreshSiQuota();
       this.agyEnded(found);
@@ -1136,17 +1140,70 @@ class AppState {
     finish();
   }
 
-  /** An agent just started waiting: if the window isn't in front, it flashes in the taskbar and (if the permission
-   *  alerts setting is on) shows a Windows notification. Never throws. */
-  private alertOutside(a: be.AgentInfo): void {
-    const focused = typeof document === 'undefined' || document.hasFocus();
-    const plan = alertPlan(focused, this.settings.notifyPermission);
-    if (plan.flash) void be.requestAttention();
-    if (plan.notify) {
-      const name = this.paneById(a.paneId)?.title ?? t('store.agentFallback');
-      const what = (a.waitingFor ?? '').trim();
-      void be.notify(t('attention.notify.title', { name }), what ? t('attention.notify.body', { what }) : t('attention.notify.bodyGeneric'));
+  /**
+   * Notices of one agent scan (attention.ts `scanAttention`): the pane you are looking at never sounds or toasts; "finished"
+   * needs 3 s of work and leaves the pane marked until you look at it; one sound per scan (waiting beats finished; the
+   * anti-spam in sounds.ts limits it to one every 1.5 s).
+   */
+  private attend(rows: be.AgentInfo[], running: string[]): void {
+    const s = scanAttention(this.attnPrev, this.unseen, rows, running, { now: Date.now(), lookingId: this.lookingId, exists: (id) => !!this.paneById(id) });
+    this.attnPrev = s.prev;
+    if (!sameMarks(s.unseen, this.unseen)) this.unseen = s.unseen;
+    let firstWaiting: be.AgentInfo | undefined;
+    for (const f of s.fired) {
+      const name = this.paneById(f.paneId)?.title ?? t('store.agentFallback');
+      if (f.tr === 'waiting') {
+        firstWaiting ??= rows.find((r) => r.paneId === f.paneId);
+        if (this.settings.notifyPermission) this.toast(t('store.toast.needsPermission', { name }));
+      } else if (this.settings.notifyDone) this.toast(t('store.toast.finished', { name }));
     }
+    const loud = loudest(s.fired.map((f) => f.tr));
+    const snd = loud === 'waiting' ? this.settings.soundAttention : loud === 'done' ? this.settings.soundDone : 'none';
+    if (snd !== 'none' && playSound(snd, this.settings.soundVolume / 100)) be.demoLog('sound', snd);
+    this.flash(rows.some((r) => r.status === 'waiting'), !!firstWaiting, false);
+    if (firstWaiting) this.alertOutside(firstWaiting);
+  }
+
+  /** Taskbar flash (attention.ts `flashAction`): starts while the window is behind and an agent waits, stops when none does. */
+  private flash(anyWaiting: boolean, newWaiting: boolean, leaving: boolean): void {
+    const act = flashAction({ setting: this.settings.flashTaskbar, focused: this.windowFocused, anyWaiting, newWaiting, leaving, flashing: this.flashing });
+    if (act === 'start') { this.flashing = true; void be.requestAttention(true); }
+    else if (act === 'stop') { this.flashing = false; void be.requestAttention(false); }
+  }
+
+  /** An agent just started waiting: if the window isn't in front and the permission alerts setting is on, a Windows
+   *  notification (a click on it brings the window up on that pane; one per pane every 30 s at most). Never throws. */
+  private alertOutside(a: be.AgentInfo): void {
+    const plan = alertPlan(this.windowFocused, this.settings.notifyPermission);
+    if (!plan.notify) return;
+    const now = Date.now();
+    if (!notifyDue(this.notifiedAt.get(a.paneId), now)) return;
+    this.notifiedAt.set(a.paneId, now);
+    for (const id of this.notifiedAt.keys()) if (!this.paneById(id)) this.notifiedAt.delete(id);
+    const name = this.paneById(a.paneId)?.title ?? t('store.agentFallback');
+    const what = (a.waitingFor ?? '').trim();
+    void be.notify(t('attention.notify.title', { name }), what ? t('attention.notify.body', { what }) : t('attention.notify.bodyGeneric'), a.paneId);
+  }
+
+  /** Window focus (webview focus/blur). Leaving with an agent waiting flashes the taskbar; a blur that is not really leaving
+   *  (focus still in this window a moment later) is ignored. */
+  private watchWindowFocus(): void {
+    window.addEventListener('focus', () => { this.windowFocused = true; this.flashing = false; });
+    window.addEventListener('blur', () => {
+      window.setTimeout(() => {
+        if (document.hasFocus()) return;
+        this.windowFocused = false;
+        this.flash(this.waitingIds.size > 0, false, true);
+      }, 150);
+    });
+    // Looking at a pane (focus, tab switch, coming back to the window, unparking…) clears its "finished, not seen" mark.
+    $effect.root(() => {
+      $effect(() => {
+        const id = this.lookingId;
+        if (id && this.unseen[id]) { const u = { ...this.unseen }; delete u[id]; this.unseen = u; }
+      });
+    });
+    void be.onNotificationTap((id) => { if (this.paneById(id)) this.focusPane(id); });
   }
 
   /** Look of a pane's SSH drop (sshdrop.ts). */

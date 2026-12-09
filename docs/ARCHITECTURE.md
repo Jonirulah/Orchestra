@@ -150,6 +150,21 @@ Every poll (default 2 s):
 4. Token totals are summed **incrementally** (remembering the byte offset), de-duplicated by `message.id` taking the maximum
    per field. Subagent totals are computed on a background thread and cached.
 
+### Attention: sounds, marks, taskbar and notifications (`attention.ts`, `notify_tap.rs`)
+
+After each scan the store hands the rows (local and remote) to `scanAttention`, which keeps the last status of each agent pane
+and since when it has been working (`work`, kept through a permission prompt in the middle of a turn). It returns the
+transitions worth a notice (`waiting`; `done` = busy → idle after at least 3 s of work) and the panes that finished unseen. The
+pane being looked at (`lookedAt`: focused, in the active tab, on screen, window in front) never fires and never stays unseen;
+an effect clears a pane's mark as soon as it is looked at, between scans too. One sound per scan (`loudest`). The taskbar flash
+(`flashAction`, setting `flashTaskbar`) uses `UserAttentionType.Critical` (flashes until the window comes to the front), starts
+when an agent starts waiting or the window is left with one waiting, and is stopped when nothing waits any more. A Windows
+notification carries the pane id in `extra.pane` (at most one per pane every 30 s); `notify_tap.rs` registers
+`Notification::on_action`: a click on the toast (`tap`, reported by Windows only while the toast is on screen) shows the
+window and emits `orchestra-notification-tap` with the id, checked again (`[A-Za-z0-9_-]{1,64}`); the store focuses that pane
+only if it still exists. With a handler registered, the plugin waits for each toast's answer on a thread of its own while it is
+on screen.
+
 ## Usage capture (`quota.rs`)
 
 Claude Code pipes a JSON payload to the status line command; it includes `rate_limits.five_hour` and `seven_day`

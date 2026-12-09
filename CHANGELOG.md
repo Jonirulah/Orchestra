@@ -40,7 +40,24 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - **Limit marks in the account menus**: the pane's account switcher and *Open Claude here* mark limited or exhausted accounts
   and when they free up. *Clear limit mark* (an account's menu; token-only accounts in Settings → Accounts) removes a wrong one.
 
+- **"Finished and not seen" mark**: a pane whose agent finished while you were not looking keeps a green frame and a *finished*
+  badge until you focus it, and its tab gets a green dot and tint. A pane whose agent waits for you has a red frame, and a
+  background tab with one waiting is tinted red. Works for local and remote Claude panes.
+- **The taskbar keeps flashing** while an agent waits and Orchestra is behind (also when you leave it with one already waiting),
+  until you come back or nothing waits. Settings → Agents → *Flash the taskbar while an agent waits* turns it off.
+- **Clicking the Windows notification** of a waiting agent brings Orchestra to the front on that pane (while the notification is
+  on screen; Windows does not report clicks from the notification center).
+- **The command palette lists the open panes** of every tab (with the tab and the agent's state); Enter jumps there. Its search
+  ignores case and accents, and the results are grouped.
+- **Open sessions under each host** in the sidebar: a saved host lists its open SSH and remote Claude panes with their state
+  (waiting, working, finished, kept alive…); click to go there, × to close or, for a kept-alive session, end it on the server
+  (always with a second click). The list folds with the count next to the host.
+
 ### Changed
+- **Quieter sounds and notices**: nothing sounds or toasts for the pane you are looking at (focused, active tab, Orchestra in
+  front), and *finished* only counts after at least 3 s of work, so quick blips are silent. A turn interrupted by a permission
+  prompt still counts as one. At most one Windows notification per pane every 30 s.
+- The taskbar flash is now the persistent kind (until the window comes to the front) instead of a few flashes.
 - Moving the focus with `Alt+arrows` follows what is on screen when a pane spans two rows, and prefers a pane in line with the
   focused one over a nearer diagonal one.
 - Closing a pane from the active-agents list now removes it from its own workspace even when that is not the active one.

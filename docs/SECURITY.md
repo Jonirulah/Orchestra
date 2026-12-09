@@ -595,7 +595,8 @@ imported switched on: it makes Orchestra answer terminal output of that host.
   status line JSON and must be a UUID), unknown states are ignored, numbers are clamped and texts lose control and
   bidi characters and are cut before they reach the sidebar, toasts or Windows notifications. A sequence only updates the pane it
   arrived on. Rows are rebuilt on the agent scan (~2 s), so a flood changes the sidebar at most once per scan. Worst case of a spoof:
-  a fake agent row and its notifications for that pane, and, on a pane with an Orchestra account, wrong usage data for that account
+  a fake agent row and its notices for that pane (sound, toast, its "finished" or "waiting" mark, and at most one Windows
+  notification per pane every 30 s, whose click only brings the window up on that same pane), and, on a pane with an Orchestra account, wrong usage data for that account
   until newer real data arrives: bars, the 80/95 % alerts and the automatic account choice for NEW panes read it (kept in memory only,
   never written to the quota files, gone on restart).
 - **What it writes to the terminal.** Only the answer to Claude Code's probe (the constant `ESC ] 7501 ; ? ESC \`), only on these

@@ -160,6 +160,11 @@
   <div class="ctl"><Toggle value={s.notifyDone} label={t('settings.agents.notifyDoneLabel')} onchange={(v) => app.setting('notifyDone', v)} /></div>
 </div>
 
+<div class="s-row">
+  <div class="lbl"><b>{t('settings.agents.flashTaskbarLabel')}</b><small>{t('settings.agents.flashTaskbarHint')}</small></div>
+  <div class="ctl"><Toggle value={s.flashTaskbar} label={t('settings.agents.flashTaskbarLabel')} onchange={(v) => app.setting('flashTaskbar', v)} /></div>
+</div>
+
 {#each soundRows as { key, label, hint } (key)}
   <div class="s-row">
     <div class="lbl"><b>{label}</b><small>{hint}</small></div>

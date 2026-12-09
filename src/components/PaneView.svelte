@@ -20,6 +20,7 @@
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
   import { limitText } from '../lib/acclimits.ts';
   import { paneMenu } from '../lib/ctxitems.ts';
+  import { paneMark } from '../lib/attention.ts';
 
   let { pane, maximized = false }: { pane: Pane; maximized?: boolean } = $props();
 
@@ -37,6 +38,8 @@
   const acc = $derived(pane.kind === 'agent' ? app.accountById(pane.ref) : undefined);
   const exited = $derived(live?.state === 'exited');
   const ag = $derived(app.agentOf(pane.id));
+  /** Waiting for you (red frame, Orchestra's waiting colour) beats "finished while you were not looking" (green frame). */
+  const mark = $derived(paneMark(ag?.status === 'waiting', !!app.unseen[pane.id]));
   /** Super Intelligence level in force in this pane ('off' in anything that is not a Claude terminal). */
   const si = $derived(app.siLevelOf(pane).level);
   const siTitle = $derived(siAvailable(pane) ? t('simode.buttonTitle', { level: tk(`simode.level.${si}`) }) : t('simode.buttonUnavailable'));
@@ -175,7 +178,7 @@
 <svelte:window onpointerdown={(e) => { if (acctOpen && !(e.target as HTMLElement).closest('.acct-wrap')) acctOpen = false; }} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<section class="pane" class:focused class:bell class:drop={dropOver} class:flash={flashing}
+<section class="pane" class:focused class:bell class:drop={dropOver} class:flash={flashing} class:markwait={mark === 'waiting'} class:markdone={mark === 'done'}
   style:grid-column={maximized ? '1 / -1' : `${pane.col + 1} / span ${pane.colSpan}`}
   style:grid-row={maximized ? '1 / -1' : `${pane.row + 1} / span ${pane.rowSpan}`}
   onpointerdown={() => app.focus(pane.id)} ondragover={onDragOver} ondragleave={() => (dropOver = false)} ondrop={onDrop}>
@@ -184,6 +187,7 @@
     <span class="state" class:run={live?.state === 'running' && !dot} class:dead={exited && !dot} class:amber={dot === 'amber'} class:red={dot === 'red'}></span>
     <span class="kind"><Icon name={pane.icon} size={13} /></span>
     <span class="title">{pane.title}</span>
+    {#if mark === 'done'}<span class="donemark" title={t('attention.pane.doneTitle')} aria-label={t('attention.pane.doneTitle')}>{t('attention.pane.done')}</span>{/if}
     {#if dot}<span class="sshdown {dot}" title={dot === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={11} /></span>{/if}
     {#if live?.title && live.title !== pane.title && pane.kind !== 'agent'}<span class="otitle">{live.title}</span>{/if}
     {#if pane.kind !== 'ssh'}<GitChip {pane} />{/if}
@@ -305,6 +309,12 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
   .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 3px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; position: relative; }
   .pane.focused { border-color: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent); }
   .pane.bell .head { background: var(--accent-soft); }
+  /* Attention marks win over the focus frame: they are what the user has to see. */
+  .pane.markwait, .pane.markwait.focused { border-color: color-mix(in srgb, var(--bad) 75%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bad) 35%, transparent); }
+  .pane.markdone, .pane.markdone.focused { border-color: color-mix(in srgb, var(--ok) 75%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 35%, transparent); }
+  :global(html.glass) .pane.markwait { box-shadow: 0 0 0 1px color-mix(in srgb, var(--bad) 60%, transparent), 0 0 0 3px var(--bg-g); }
+  :global(html.glass) .pane.markdone { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 60%, transparent), 0 0 0 3px var(--bg-g); }
+  .donemark { flex: none; font-size: 10.5px; padding: 0 6px; border-radius: 9px; color: #0d1a0b; background: var(--ok); font-weight: 600; white-space: nowrap; }
   /* Glass: the pane does not paint (its header and body do, once each) and its margin is covered by a shadow
      without blur in the background color; square corners so those shadows fit without gaps between panes. */
   :global(html.glass) .pane { background: transparent; border-radius: 0; box-shadow: 0 0 0 3px var(--bg-g); }
