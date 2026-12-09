@@ -3,7 +3,8 @@
 //
 // A remote pane has no local process to scan. Its limit trigger (autorotate.ts) runs when the pane's output settles and on
 // each agent scan, and it reads Claude's own status from the host (OSC 7501, the host's *Claude status* option), the remote
-// counterpart of the local session file: "idle with a conversation" is what makes a pane ready and what lets it act.
+// counterpart of the local session file: Claude saying it is idle (with the output settled) is what makes a pane ready
+// and what lets it act. (Not its session id: that only comes with the server status line, a separate opt-in.)
 // Which conversation it resumes does not depend on the account: the transcript lives on the server, in the server user's
 // `~/.claude/projects`, whatever token Claude runs with.
 import type { Host, Pane } from './model.ts';
@@ -66,4 +67,14 @@ export function rotateScope(tagId: string | undefined, hostDefault: Host['claude
   if (hostDefault && 'tag' in hostDefault) return { kind: 'tag', tagId: hostDefault.tag };
   if (hostDefault && 'account' in hostDefault) return { kind: 'pinned' };
   return { kind: 'policy' };
+}
+
+/** What an account change does to one pane: `relaunch` it now (mounted and running; kept alive: a fresh tmux session), `end`
+ *  its kept-alive session on the server (not running or not mounted: that session holds the old token) and change the account,
+ *  or only change the `account` (the next launch uses it). Never relaunches a pane that is not running: an exited or dropped
+ *  pane (the user's `/exit`, a lost connection) is not brought back by someone else's switch. */
+export type MoveStep = 'relaunch' | 'end' | 'account';
+export function moveStep(p: { mounted: boolean; running: boolean; kept: boolean }): MoveStep {
+  if (p.mounted && p.running) return 'relaunch';
+  return p.kept ? 'end' : 'account';
 }

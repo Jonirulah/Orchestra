@@ -276,8 +276,9 @@ defaults through the same account / tag maps as tag members (`pruneHostDefaults`
 
 Switching and rotating a remote pane (`remoterotate.ts`): `switchRemote` (account chip), `nextInTagRemote` and
 `onRemoteLimitNotice` all end in `moveRemote(panes, account, tag)`: host key checked once, then per pane `T.drain`, the new
-`remote.accountId`, `refreshSshSpec(p, keepSession)` and `T.restart` (kept alive: one-off `fresh`); a failed launch rolls the
-account back. `panesToMove` adds the host's other remote Claude panes when `Host.claudeShared` is on, and `sharedAccount` gives a
+`remote.accountId`, `refreshSshSpec(p, keepSession)` and `T.restart` (kept alive: one-off `fresh`); `moveStep` decides per pane
+(only a mounted, running pane is relaunched; an exited kept-alive one has its session ended); a failed launch rolls the account
+back and marks the pane exited. `panesToMove` adds the host's other remote Claude panes when `Host.claudeShared` is on, and `sharedAccount` gives a
 new pane there the open one's account. The limit trigger of remote panes is the same `LimitWatch` machine, run by
 `remoteLimitCheck` on output settling (`TermHooks.onChunk`, `SETTLE_MS`) and on each agent scan; readiness and "idle" come from
 `RemoteClaudeHub.program` (OSC 7501), and `rotateScope` limits the candidates to the pane's tag or the host's default.

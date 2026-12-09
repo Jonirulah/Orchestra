@@ -722,7 +722,7 @@ mod tests {
         let mut answered = false;
         let got: Vec<String> = loop {
             if !answered && String::from_utf8_lossy(&sink.0.lock()).contains("[6n") {
-                s.write(b"[1;1R").unwrap();
+                let _ = s.write(b"[1;1R"); // node may already have exited
                 answered = true;
             }
             // Parsed only once complete: a half-written file is not JSON yet.

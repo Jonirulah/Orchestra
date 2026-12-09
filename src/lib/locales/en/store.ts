@@ -86,4 +86,5 @@ export default {
   'store.autoRotate.remoteKeptMates': "«{name}» hit its usage limit (until {time}). Its host shares one account and has kept-alive panes, which never rotate by themselves: switch the account by hand",
   'store.autoRotate.remotePinned': "«{name}» hit its usage limit (until {time}). {host} is set to that one account, so the pane stays",
   'store.autoRotate.noOtherRemote': "«{name}» hit its usage limit (until {time}) and no other Claude account with a token is free",
+  'store.autoRotate.needsHostKey': "{host} checks its host key before each connection: the account is not switched by itself there. Switch it by hand",
 } as const;

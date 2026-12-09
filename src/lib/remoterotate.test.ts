@@ -103,3 +103,14 @@ test('claudeShared: only `true` is kept, and it never travels (backup or Export 
   if (!parsed.ok) return;
   assert.equal(parsed.sections.hosts[0].claudeShared, undefined, 'a hand-edited file cannot turn it on');
 });
+
+import { moveStep } from './remoterotate.ts';
+
+test('moveStep: only a mounted, running pane is relaunched; a kept-alive one otherwise has its session ended', () => {
+  assert.equal(moveStep({ mounted: true, running: true, kept: false }), 'relaunch');
+  assert.equal(moveStep({ mounted: true, running: true, kept: true }), 'relaunch');
+  assert.equal(moveStep({ mounted: true, running: false, kept: false }), 'account', 'an exited pane is not brought back');
+  assert.equal(moveStep({ mounted: false, running: false, kept: false }), 'account');
+  assert.equal(moveStep({ mounted: true, running: false, kept: true }), 'end', 'a dropped kept-alive pane: its session holds the old token');
+  assert.equal(moveStep({ mounted: false, running: true, kept: true }), 'end');
+});

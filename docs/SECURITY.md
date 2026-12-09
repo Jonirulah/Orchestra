@@ -535,13 +535,16 @@ send a token to a host **again, without you typing it** (each one the token of t
   token, and Orchestra does not check for a copy as it does locally (it can't read the server's disk; the remote script already
   resumes only if the transcript exists). The new token goes through the same launch as before (`remoteClaudeSpec` rebuilt from the
   saved host, Rust's checks, `StrictHostKeyChecking=yes`, the nonce handshake). A kept-alive pane is relaunched with the one-off
-  `fresh` flag, so its tmux session (which holds the old token) is ended on the server before a new one gets the new token; one
-  in a tab not opened yet has its session ended at once (`remote_claude_end`) and gets the new account when it launches. If Claude
+  `fresh` flag, so its tmux session (which holds the old token) is ended on the server before a new one gets the new token. Only
+  a pane that is shown and running is relaunched: one that exited (your `/exit`, a lost connection) or sits in a tab not opened
+  yet only changes account for its next launch, and if it is kept alive its session is ended at once (`remote_claude_end`), since
+  it holds the old token. If the launch fails, the pane goes back to its old account and shows as exited. If Claude
   is working, waiting for an answer, still writing or there is unsent text, a strip asks first and names the panes.
 - **A host shared by its panes** (*All Claude panes on this host share one account*, host dialog, off by default, never imported
   or exported). A new pane there takes the account of one already open (its chosen account, never the host-reported one), and a
   switch or a rotation moves every remote Claude pane of that host, each resuming its own conversation: one token send per pane,
-  same host, same account. The host key is checked once, before anything changes.
+  same host, same account. The host key is checked once, before anything changes. An automatic rotation never opens that
+  check's dialog (it would cancel one you are answering): on a host with a saved secret it does not switch by itself and says so.
 - **Rotation on a usage limit for remote panes**: its own setting, *Also switch account on usage limit for Claude on SSH hosts*
   (`autoRotateRemote`), off by default, turned on only through a confirmation that says what follows, never imported from a pasted
   JSON or a backup and never exported. It also needs the global *Switch account on usage limit* and remote Claude.
