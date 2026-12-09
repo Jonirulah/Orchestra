@@ -109,7 +109,12 @@ test('classifySecret mirrors the Rust allowlist', () => {
     assert.equal(classifySecret(bad), null, bad);
   }
   const c = secretCounts([...ALL_NAMES, { key: 'key:other:passphrase', applicable: false }, { key: 'tmp:x:password', applicable: true }]);
-  assert.deepEqual(c, { total: 5, hostPasswords: 1, hostPassphrases: 1, keyPassphrases: 2, addons: 1, keysElsewhere: 1 });
+  assert.deepEqual(c, { total: 5, hostPasswords: 1, hostPassphrases: 1, keyPassphrases: 2, addons: 1, tokens: 0, keysElsewhere: 1 });
+  // Account tokens (format 3, opt-in): the exact prefix and a simple id; any other spelling of the prefix is nothing else.
+  assert.deepEqual(classifySecret('claude-token:acc-1'), { kind: 'token', id: 'acc-1' });
+  for (const bad of ['CLAUDE-TOKEN:acc-1', 'Claude-Token:acc-1', 'claude-token:', 'claude-token:a b', 'claude-token:../x']) {
+    assert.equal(classifySecret(bad), null, bad);
+  }
 });
 
 // ---------- planning ----------

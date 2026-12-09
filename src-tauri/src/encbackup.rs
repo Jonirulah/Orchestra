@@ -9,17 +9,22 @@
 //!   returns only the path and the secret names. Decrypting returns the non-secret backup JSON and the secret names; the
 //!   values stay in this process (`Pending`) until the user applies the import, and are written to the vault from here.
 //! - Only vault entries in the allowlist (`classify`) are exported or written: `host:<id>:password|passphrase`,
-//!   `key:<name>:passphrase` and the addon keys in `ADDON_KEYS`. Never `tmp:`, `test:` or anything else, and never another
-//!   app's credentials (the vault only reads Orchestra's own service).
-//! - Agent logins (Claude `.credentials.json`, OAuth tokens) are not vault entries and are never read here.
+//!   `key:<name>:passphrase`, the addon keys in `ADDON_KEYS` and, only when the export asks for them (an opt-in, off by
+//!   default), the Claude account tokens `claude-token:<id>` of the backup's accounts. Never `tmp:`, `test:` or anything else,
+//!   and never another app's credentials (the vault only reads Orchestra's own service). A token is checked like
+//!   `secret_set` checks it (`validate_token`) when it is exported, decrypted and written.
+//! - Agent logins (Claude `.credentials.json`, local OAuth sign-ins) are not vault entries and are never read here.
+//! - Format 3 also carries the known_hosts keys of the backup's hosts (public data). They are only appended, on import, for a
+//!   host the page names, whose name and port this PC's ssh resolves to the same place, and that has no key here yet.
 //!
-//! File format, version 2 (integers little-endian). The whole header, public part included, is the AEAD associated data, so
-//! changing any byte of it (parameters, salt, nonce, version, ids, the public part) makes decryption fail:
+//! File format, version 3 (integers little-endian; same layout as version 2, which is still read, as is version 1). The whole
+//! header, public part included, is the AEAD associated data, so changing any byte of it (parameters, salt, nonce, version,
+//! ids, the public part) makes decryption fail:
 //!
 //! ```text
 //! offset size field
 //!      0    6 magic "ORCHBK"
-//!      6    1 format version (2; version 1 files have no public part and are still read)
+//!      6    1 format version (3; 2 has the same layout; version 1 files have no public part and are still read)
 //!      7    1 KDF id (1 = Argon2id, version 0x13)
 //!      8    4 Argon2 memory cost, KiB
 //!     12    4 Argon2 time cost (passes)
@@ -27,18 +32,23 @@
 //!     20   16 salt (random)
 //!     36    1 AEAD id (1 = XChaCha20-Poly1305)
 //!     37   24 nonce (random)
-//!     61    2 length N of the public part (version 2 only; 1..=512)
+//!     61    2 length N of the public part (versions 2 and 3; 1..=512)
 //!     63    N public part: UTF-8 JSON {"exportedAt":"2026-12-09T10:00:00Z","device":"PC-NAME"} ("device" optional)
 //!  63+N     - ciphertext || 16-byte Poly1305 tag (version 1: from offset 61)
 //! ```
+//!
+//! The header version and the payload version go together: header 1 and 2 hold payload 1 (no tokens, no known hosts; the
+//! backup inside is a plain one), header 3 holds payload 2 (the backup inside is the full one: remote panes, conversations,
+//! closed tabs and trust settings, which the page only applies through its own opt-ins). Any other pair is refused.
 //!
 //! The public part is readable without the passphrase (`peek`), so the import screen can say when and where the file was made
 //! before asking for it. It never holds anything secret: the export time and, unless turned off in Settings, the PC's name.
 //!
 //! The bytes are stored base64-armoured (64 characters per line) between `BEGIN`/`END` lines, so the file is plain ASCII.
-//! The plaintext is JSON: `{"v":1,"backup":<plain backup object>,"secrets":[{"key":"host:h1:password","value":"…"},
-//! {"key":"key:id_ed25519:passphrase","value":"…","fp":"SHA256:…"}]}`. A key passphrase carries the fingerprint of its
-//! public key and is only restored onto a key with the same fingerprint.
+//! The plaintext is JSON: `{"v":2,"backup":<backup object>,"secrets":[{"key":"host:h1:password","value":"…"},
+//! {"key":"key:id_ed25519:passphrase","value":"…","fp":"SHA256:…"}],"knownHosts":[{"hostId":"h1","host":"srv","port":22,
+//! "keys":["ssh-ed25519 AAAA…"]}]}`. A key passphrase carries the fingerprint of its public key and is only restored onto a
+//! key with the same fingerprint.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -54,9 +64,13 @@ use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
 pub const MAGIC: &[u8; 6] = b"ORCHBK";
-/// The version this code writes. Version 1 (no public part) is still read.
-pub const FORMAT_VERSION: u8 = 2;
+/// The version this code writes. Versions 1 (no public part) and 2 (payload 1) are still read.
+pub const FORMAT_VERSION: u8 = 3;
 const FORMAT_V1: u8 = 1;
+const FORMAT_V2: u8 = 2;
+/// Payload of header versions 1 and 2, and of version 3.
+const PAYLOAD_V1: u32 = 1;
+const PAYLOAD_V2: u32 = 2;
 const KDF_ARGON2ID: u8 = 1;
 const AEAD_XCHACHA20POLY1305: u8 = 1;
 const SALT_LEN: usize = 16;
@@ -95,7 +109,9 @@ const MAX_BACKUP_JSON_BYTES: usize = 5 * 1024 * 1024;
 /// Same caps as the plain backup (`BACKUP_LIMITS.hosts`) and the key manager.
 const MAX_HOSTS: usize = 500;
 const MAX_KEYS: usize = 500;
-const MAX_SECRETS: usize = 2 * MAX_HOSTS + MAX_KEYS + 16;
+/// Claude accounts of a backup (`BACKUP_LIMITS.accounts` plus the SSH-only ones): one token each at most.
+const MAX_TOKENS: usize = 200;
+const MAX_SECRETS: usize = 2 * MAX_HOSTS + MAX_KEYS + MAX_TOKENS + 16;
 /// The vault's own limit for one secret (vault.rs `MAX_SECRET_CHARS`).
 const MAX_SECRET_CHARS: usize = 1000;
 
@@ -248,10 +264,10 @@ fn clean_device(raw: &str) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-fn header(kdf: KdfParams, salt: &[u8; SALT_LEN], nonce: &[u8; NONCE_LEN], info: &[u8]) -> Vec<u8> {
+fn header(version: u8, kdf: KdfParams, salt: &[u8; SALT_LEN], nonce: &[u8; NONCE_LEN], info: &[u8]) -> Vec<u8> {
     let mut h = Vec::with_capacity(HEADER_LEN + 2 + info.len());
     h.extend_from_slice(MAGIC);
-    h.push(FORMAT_VERSION);
+    h.push(version);
     h.push(KDF_ARGON2ID);
     h.extend_from_slice(&kdf.m_kib.to_le_bytes());
     h.extend_from_slice(&kdf.t.to_le_bytes());
@@ -267,6 +283,11 @@ fn header(kdf: KdfParams, salt: &[u8; SALT_LEN], nonce: &[u8; NONCE_LEN], info: 
 
 /// Encrypts `plaintext` with a key derived from `pass`, with `info` as the public part. Fresh random salt and nonce every time.
 pub fn seal(plaintext: &[u8], pass: &str, kdf: KdfParams, info: &PublicInfo) -> Result<Vec<u8>, &'static str> {
+    seal_as(FORMAT_VERSION, plaintext, pass, kdf, info)
+}
+
+/// `seal` with another header version of the same layout (2 or 3): the tests make version 2 files with it.
+fn seal_as(version: u8, plaintext: &[u8], pass: &str, kdf: KdfParams, info: &PublicInfo) -> Result<Vec<u8>, &'static str> {
     if !passphrase_ok(pass) {
         return Err(err::PASSPHRASE_WEAK);
     }
@@ -283,7 +304,7 @@ pub fn seal(plaintext: &[u8], pass: &str, kdf: KdfParams, info: &PublicInfo) -> 
     let salt = random::<SALT_LEN>()?;
     let nonce = random::<NONCE_LEN>()?;
     let key = derive_key(pass, &salt, kdf)?;
-    let head = header(kdf, &salt, &nonce, &info);
+    let head = header(version, kdf, &salt, &nonce, &info);
     let cipher = XChaCha20Poly1305::new_from_slice(key.as_ref()).map_err(|_| err::INTERNAL)?;
     let body = cipher
         .encrypt(XNonce::from_slice(&nonce), Payload { msg: plaintext, aad: &head })
@@ -322,7 +343,7 @@ fn parse_header(file: &[u8]) -> Result<Header, &'static str> {
     }
     let version = file[6];
     match version {
-        FORMAT_V1 | FORMAT_VERSION => {}
+        FORMAT_V1 | FORMAT_V2 | FORMAT_VERSION => {}
         0 => return Err(err::FORMAT),
         _ => return Err(err::FUTURE),
     }
@@ -429,6 +450,8 @@ pub enum SecretClass {
     KeyPassphrase { name: String },
     /// An addon's own entry (exact name in `ADDON_KEYS`).
     Addon { key: &'static str },
+    /// `claude-token:<id>`: a Claude account's `claude setup-token` token (only exported with its opt-in).
+    Token { id: String },
 }
 
 /// Same rule as `goodId` in backup.ts (host ids end up in a vault entry name).
@@ -439,6 +462,11 @@ fn good_host_id(id: &str) -> bool {
 
 /// The allowlist. Anything that is not one of these shapes is never exported, read or written by the encrypted backup.
 pub fn classify(key: &str) -> Option<SecretClass> {
+    // Credential Manager compares names case-insensitively: any spelling of the prefix is a token entry, and only the exact
+    // one with a simple id is accepted (so `CLAUDE-TOKEN:x` can never pass as something else).
+    if crate::remote_launch::names_token_entry(key) {
+        return crate::remote_launch::account_of(key).map(|id| SecretClass::Token { id: id.to_string() });
+    }
     if let Some(k) = ADDON_KEYS.iter().find(|k| **k == key) {
         return Some(SecretClass::Addon { key: k });
     }
@@ -461,6 +489,9 @@ pub fn classify(key: &str) -> Option<SecretClass> {
 pub fn compatible(from: &str, to: &str) -> bool {
     match (classify(from), classify(to)) {
         (Some(SecretClass::Host { kind: a, .. }), Some(SecretClass::Host { kind: b, .. })) => a == b,
+        // A token may land on another account id (a merge re-ids accounts), never in anything else (the askpass would hand a
+        // token copied into `host:<id>:password` to a server).
+        (Some(SecretClass::Token { .. }), Some(SecretClass::Token { .. })) => true,
         (Some(SecretClass::KeyPassphrase { .. }), Some(SecretClass::KeyPassphrase { .. }))
         | (Some(SecretClass::Addon { .. }), Some(SecretClass::Addon { .. })) => from == to,
         _ => false,
@@ -529,6 +560,74 @@ pub fn pub_fingerprint(path: &Path) -> Option<String> {
     Some(format!("SHA256:{}", base64::engine::general_purpose::STANDARD_NO_PAD.encode(Sha256::digest(&raw))))
 }
 
+/// known_hosts, behind a trait so the tests use a fake (never the real `~/.ssh/known_hosts`).
+pub trait KnownHosts {
+    /// Where this PC's ssh looks a host's key up (`hostkey::key_place`): real name and port; None when it can't tell or the key
+    /// would not be where Orchestra reads and writes (a `HostKeyAlias`, another known_hosts file).
+    fn place(&self, host: &str, port: Option<u16>, user: Option<&str>, jump: Option<&str>) -> Option<(String, u16)>;
+    /// The keys (`algo base64`) known for that place.
+    fn keys(&self, host: &str, port: u16) -> Vec<String>;
+    /// Appends keys for that place (never rewrites anything).
+    fn append(&self, host: &str, port: u16, lines: &[String]) -> Result<(), String>;
+}
+
+/// The real `~/.ssh/known_hosts` through `hostkey.rs` (`ssh -G`, `ssh-keygen -F`, append-only `trust`).
+pub struct SshKnownHosts;
+
+impl KnownHosts for SshKnownHosts {
+    fn place(&self, host: &str, port: Option<u16>, user: Option<&str>, jump: Option<&str>) -> Option<(String, u16)> {
+        crate::hostkey::key_place(host, port, user, jump)
+    }
+    fn keys(&self, host: &str, port: u16) -> Vec<String> {
+        crate::hostkey::known_keys(host, port, None)
+    }
+    fn append(&self, host: &str, port: u16, lines: &[String]) -> Result<(), String> {
+        crate::hostkey::trust(host, port, lines, None)
+    }
+}
+
+/// The known_hosts keys of one of the backup's hosts. `host_id` is the host's id in the backup JSON; `host` and `port` are
+/// where the exporting PC's ssh looked them up.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KnownHostEntry {
+    pub host_id: String,
+    pub host: String,
+    pub port: u16,
+    pub keys: Vec<String>,
+}
+
+impl KnownHostEntry {
+    fn valid(&self) -> bool {
+        good_host_id(&self.host_id)
+            && crate::hostkey::normalize_host(&self.host).is_ok_and(|h| h == self.host)
+            && self.port != 0
+            && (1..=crate::hostkey::MAX_KEYS_PER_HOST).contains(&self.keys.len())
+            && self.keys.iter().all(|k| crate::hostkey::line_fingerprint(k).is_some())
+    }
+}
+
+/// The known_hosts keys of the backup's hosts (export): every host of the backup JSON, looked up where this PC's ssh would.
+fn collect_known_hosts(backup: &serde_json::Value, kh: &dyn KnownHosts) -> Vec<KnownHostEntry> {
+    let mut out: Vec<KnownHostEntry> = vec![];
+    let Some(hosts) = backup.get("hosts").and_then(|h| h.as_array()) else { return out };
+    for h in hosts.iter().take(MAX_HOSTS) {
+        let s = |k: &str| h.get(k).and_then(|v| v.as_str()).filter(|v| !v.trim().is_empty());
+        let (Some(id), Some(name)) = (s("id"), s("host")) else { continue };
+        if !good_host_id(id) || out.iter().any(|e| e.host_id == id) {
+            continue;
+        }
+        let port = h.get("port").and_then(|p| p.as_u64()).and_then(|p| u16::try_from(p).ok());
+        let Some((host, port)) = kh.place(name, port, s("user"), s("proxyJump")) else { continue };
+        let keys: Vec<String> = kh.keys(&host, port).into_iter().filter(|k| crate::hostkey::line_fingerprint(k).is_some()).collect();
+        let e = KnownHostEntry { host_id: id.to_string(), host, port, keys };
+        if e.valid() {
+            out.push(e);
+        }
+    }
+    out
+}
+
 // ---------- payload ----------
 
 #[derive(Serialize, Deserialize)]
@@ -546,6 +645,8 @@ struct PayloadOut<'a> {
     v: u32,
     backup: &'a RawValue,
     secrets: &'a [SecretEntry],
+    #[serde(rename = "knownHosts")]
+    known_hosts: &'a [KnownHostEntry],
 }
 
 #[derive(Deserialize)]
@@ -555,13 +656,17 @@ struct PayloadIn {
     backup: Box<RawValue>,
     #[serde(default)]
     secrets: Vec<SecretEntry>,
+    #[serde(default, rename = "knownHosts")]
+    known_hosts: Vec<KnownHostEntry>,
 }
 
 /// Names of the vault entries to look for when exporting. Derived only from the backup's own host ids, the key files in
 /// `~/.ssh` and the fixed addon names, then filtered by the allowlist. A host entry also has to be in `in_use`: the entries
 /// the frontend says the host uses now (its "has a saved password / passphrase" flag). An entry left behind under a host id
 /// (saved for an address the host no longer has) never travels: on import it would be paired with the host's new address.
-fn candidates(backup: &serde_json::Value, key_names: &[String], in_use: &[String]) -> Vec<String> {
+/// `tokens`: the `claude-token:` entries the page asks for (only with the export opt-in); one only counts for an account of the
+/// backup (folder or SSH-only).
+fn candidates(backup: &serde_json::Value, key_names: &[String], in_use: &[String], tokens: &[String]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut push = |k: String| {
         if classify(&k).is_some() && !out.contains(&k) {
@@ -585,6 +690,18 @@ fn candidates(backup: &serde_json::Value, key_names: &[String], in_use: &[String
     for k in ADDON_KEYS {
         push((*k).to_string());
     }
+    let ids: Vec<&str> = ["accounts", "sshOnlyAccounts"]
+        .iter()
+        .filter_map(|l| backup.get(*l).and_then(|a| a.as_array()))
+        .flat_map(|a| a.iter().filter_map(|x| x.get("id").and_then(|v| v.as_str())))
+        .collect();
+    for k in tokens.iter().take(MAX_TOKENS) {
+        if let Some(SecretClass::Token { id }) = classify(k) {
+            if ids.contains(&id.as_str()) {
+                push(k.clone());
+            }
+        }
+    }
     out
 }
 
@@ -607,11 +724,14 @@ pub struct Sealed {
 }
 
 /// Builds the encrypted file. Validation runs first and fails fast (before the save dialog, in the command).
+#[allow(clippy::too_many_arguments)]
 pub fn export_with(
     store: &dyn SecretStore,
     keys: &dyn KeyDir,
+    kh: &dyn KnownHosts,
     backup_json: &str,
     in_use: &[String],
+    tokens: &[String],
     pass: &str,
     kdf: KdfParams,
     info: &PublicInfo,
@@ -623,7 +743,7 @@ pub fn export_with(
     let raw = RawValue::from_string(backup_json.to_string()).map_err(|_| err::BACKUP_JSON)?;
     let mut secrets: Vec<SecretEntry> = vec![];
     let mut room = 0usize;
-    for key in candidates(&backup, &keys.names(), in_use) {
+    for key in candidates(&backup, &keys.names(), in_use, tokens) {
         let fp = match classify(&key) {
             Some(SecretClass::KeyPassphrase { name }) => match keys.fingerprint(&name) {
                 Some(f) => Some(f),
@@ -632,16 +752,21 @@ pub fn export_with(
             _ => None,
         };
         if let Some(value) = store.get(&key) {
-            if !value.is_empty() && value.chars().count() <= MAX_SECRET_CHARS {
+            let token_ok = !matches!(classify(&key), Some(SecretClass::Token { .. }))
+                || crate::remote_launch::validate_token(&value).is_ok();
+            if token_ok && !value.is_empty() && value.chars().count() <= MAX_SECRET_CHARS {
                 room += key.len() + value.len() * 6 + 96; // worst case JSON escaping (\uXXXX)
                 secrets.push(SecretEntry { key, value, fp });
             }
         }
     }
     let names = secrets.iter().map(|s| s.key.clone()).collect();
+    let known = collect_known_hosts(&backup, kh);
+    let known_room: usize = known.iter().map(|e| 64 + e.host.len() + e.keys.iter().map(|k| k.len() + 4).sum::<usize>()).sum();
     // Sized up front so serialization never reallocates (a reallocation would leave unwiped copies of the secrets).
-    let mut plain = Zeroizing::new(Vec::with_capacity(backup_json.len() + room + 64));
-    serde_json::to_writer(&mut *plain, &PayloadOut { v: 1, backup: &raw, secrets: &secrets }).map_err(|_| err::INTERNAL)?;
+    let mut plain = Zeroizing::new(Vec::with_capacity(backup_json.len() + room + known_room + 64));
+    serde_json::to_writer(&mut *plain, &PayloadOut { v: PAYLOAD_V2, backup: &raw, secrets: &secrets, known_hosts: &known })
+        .map_err(|_| err::INTERNAL)?;
     let sealed = seal(&plain, pass, kdf, info)?;
     Ok(Sealed { armored: armor(&sealed), secrets: names })
 }
@@ -651,6 +776,7 @@ pub fn export_with(
 struct Pending {
     token: [u8; 16],
     secrets: Vec<SecretEntry>,
+    known_hosts: Vec<KnownHostEntry>,
     at: Instant,
 }
 
@@ -672,13 +798,40 @@ pub struct SecretName {
     pub applicable: bool,
 }
 
-/// What the frontend gets after decrypting: the non-secret backup (validated again by `parseBackup`) and secret names.
+/// One host's known_hosts keys in the decrypted file, as the import screen lists them: fingerprints, never applied from here.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownHostName {
+    pub host_id: String,
+    pub host: String,
+    pub port: u16,
+    pub fingerprints: Vec<String>,
+}
+
+/// What the frontend gets after decrypting: the non-secret backup (validated again by `parseBackup`), secret names and the
+/// known hosts. `full`: a format 3 file, whose backup is the full one (the page parses its extra parts; older files' are plain).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Decrypted {
     pub token: String,
     pub backup: String,
     pub secrets: Vec<SecretName>,
+    pub known_hosts: Vec<KnownHostName>,
+    pub full: bool,
+}
+
+/// A known host to write: the file's entry `host_id` goes to the host here whose ssh fields are these (the page's plan).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostKeyItem {
+    pub host_id: String,
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default)]
+    pub proxy_jump: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -699,6 +852,12 @@ pub struct ApplyReport {
     pub mismatched: Vec<String>,
     /// The vault refused it. Only the name is reported, never the vault's message.
     pub failed: Vec<String>,
+    /// Known hosts (by the file's host id): appended; already known here (nothing added); not applied (ssh here resolves the
+    /// host elsewhere, through an alias or another known_hosts file, or the file has no such entry); append failed.
+    pub hosts_written: Vec<String>,
+    pub hosts_kept: Vec<String>,
+    pub hosts_skipped: Vec<String>,
+    pub hosts_failed: Vec<String>,
 }
 
 fn hex(b: &[u8]) -> String {
@@ -738,30 +897,53 @@ impl Importer {
 
     pub fn decrypt(&self, keys: &dyn KeyDir, armored: &str, pass: &str) -> Result<Decrypted, &'static str> {
         let file = dearmor(armored)?;
+        let version = parse_header(&file)?.version;
         let plain = open(&file, pass)?;
         let payload: PayloadIn = serde_json::from_slice(&plain).map_err(|_| err::CONTENT)?;
-        if payload.v != 1 || payload.secrets.len() > MAX_SECRETS {
+        // Header and payload versions go together: an older file never yields tokens, known hosts or a full backup.
+        let full = version == FORMAT_VERSION;
+        let pair_ok = if full { payload.v == PAYLOAD_V2 } else { payload.v == PAYLOAD_V1 && payload.known_hosts.is_empty() };
+        if !pair_ok || payload.secrets.len() > MAX_SECRETS || payload.known_hosts.len() > MAX_HOSTS {
             return Err(err::CONTENT);
+        }
+        let mut ids: Vec<&str> = vec![];
+        for e in &payload.known_hosts {
+            if !e.valid() || ids.contains(&e.host_id.as_str()) {
+                return Err(err::CONTENT);
+            }
+            ids.push(&e.host_id);
         }
         // Our exporter never writes an entry outside the allowlist, a repeated one, an empty or oversized value, or a key
         // passphrase without its fingerprint: a file that has one was not made by Orchestra and is refused whole.
         for (i, s) in payload.secrets.iter().enumerate() {
             let class = classify(&s.key);
+            let token = matches!(class, Some(SecretClass::Token { .. }));
             let ok = class.is_some()
                 && !s.value.is_empty()
                 && s.value.chars().count() <= MAX_SECRET_CHARS
-                && !payload.secrets[..i].iter().any(|x| x.key == s.key)
-                && (matches!(class, Some(SecretClass::KeyPassphrase { .. })) == s.fp.is_some());
+                && !payload.secrets[..i].iter().any(|x| x.key.eq_ignore_ascii_case(&s.key))
+                && (matches!(class, Some(SecretClass::KeyPassphrase { .. })) == s.fp.is_some())
+                && (!token || (full && crate::remote_launch::validate_token(&s.value).is_ok()));
             if !ok {
                 return Err(err::CONTENT);
             }
         }
         let token = random::<16>()?;
         let names = payload.secrets.iter().map(|s| SecretName { key: s.key.clone(), applicable: key_matches(keys, s) }).collect();
+        let known_hosts = payload
+            .known_hosts
+            .iter()
+            .map(|e| KnownHostName {
+                host_id: e.host_id.clone(),
+                host: e.host.clone(),
+                port: e.port,
+                fingerprints: e.keys.iter().filter_map(|k| crate::hostkey::line_fingerprint(k)).collect(),
+            })
+            .collect();
         let backup = payload.backup.get().to_string();
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Pending { token, secrets: payload.secrets, at: Instant::now() });
-        Ok(Decrypted { token: hex(&token), backup, secrets: names })
+            Some(Pending { token, secrets: payload.secrets, known_hosts: payload.known_hosts, at: Instant::now() });
+        Ok(Decrypted { token: hex(&token), backup, secrets: names, known_hosts, full })
     }
 
     pub fn discard(&self) {
@@ -780,12 +962,17 @@ impl Importer {
     /// Writes the picked secrets. Every item is checked against the decrypted file (`from`), the allowlist and the kind
     /// (`compatible`), with no repeated source or target; one bad item refuses the whole plan before anything is written.
     /// The token is single-use: the pending secrets are dropped whatever happens.
+    /// `hosts`: known hosts to append (see `HostKeyItem`): each only if the file has that host id, this PC's ssh resolves the
+    /// target to the same name and port the file recorded (no alias, no other known_hosts file), and there is no key for it here
+    /// yet (a second key next to an existing one would widen what ssh accepts).
     pub fn apply(
         &self,
         store: &dyn SecretStore,
         keys: &dyn KeyDir,
+        kh: &dyn KnownHosts,
         token: &str,
         items: &[ApplyItem],
+        hosts: &[HostKeyItem],
     ) -> Result<ApplyReport, &'static str> {
         let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some(p) = pending else { return Err(err::EXPIRED) };
@@ -797,11 +984,20 @@ impl Importer {
         let mut seen_to: Vec<&str> = vec![];
         for it in items {
             let known = p.secrets.iter().any(|s| s.key == it.from);
-            if !known || !compatible(&it.from, &it.to) || seen_from.contains(&it.from.as_str()) || seen_to.contains(&it.to.as_str()) {
+            // Targets compared as Credential Manager compares names (case-insensitively): two spellings are one entry.
+            let repeated = seen_from.contains(&it.from.as_str()) || seen_to.iter().any(|t| t.eq_ignore_ascii_case(&it.to));
+            if !known || !compatible(&it.from, &it.to) || repeated {
                 return Err(err::PLAN);
             }
             seen_from.push(&it.from);
             seen_to.push(&it.to);
+        }
+        let mut seen_hosts: Vec<&str> = vec![];
+        for h in hosts {
+            if !p.known_hosts.iter().any(|e| e.host_id == h.host_id) || seen_hosts.contains(&h.host_id.as_str()) || hosts.len() > MAX_HOSTS {
+                return Err(err::PLAN);
+            }
+            seen_hosts.push(&h.host_id);
         }
         let mut report = ApplyReport::default();
         for it in items {
@@ -814,9 +1010,30 @@ impl Importer {
                 report.kept.push(it.to.clone());
                 continue;
             }
+            // A token is typed into a remote shell later: the same check as `secret_set`, right before the write.
+            if matches!(classify(&it.to), Some(SecretClass::Token { .. })) && crate::remote_launch::validate_token(&s.value).is_err() {
+                report.failed.push(it.to.clone());
+                continue;
+            }
             match store.set(&it.to, &s.value) {
                 Ok(()) => report.written.push(it.to.clone()),
                 Err(_) => report.failed.push(it.to.clone()),
+            }
+        }
+        for h in hosts {
+            let Some(e) = p.known_hosts.iter().find(|e| e.host_id == h.host_id) else { continue };
+            let place = kh.place(&h.host, h.port, h.user.as_deref(), h.proxy_jump.as_deref());
+            if place.as_ref() != Some(&(e.host.clone(), e.port)) {
+                report.hosts_skipped.push(h.host_id.clone());
+                continue;
+            }
+            if !kh.keys(&e.host, e.port).is_empty() {
+                report.hosts_kept.push(h.host_id.clone());
+                continue;
+            }
+            match kh.append(&e.host, e.port, &e.keys) {
+                Ok(()) => report.hosts_written.push(h.host_id.clone()),
+                Err(_) => report.hosts_failed.push(h.host_id.clone()),
             }
         }
         Ok(report)
@@ -860,6 +1077,8 @@ pub async fn backup_encrypt(
     host_secrets: Vec<String>,
     fixed: bool,
     include_device: bool,
+    include_tokens: bool,
+    tokens: Vec<String>,
 ) -> Result<Option<Exported>, String> {
     use crate::backup_file::{target_for, Kind};
     use tauri_plugin_dialog::DialogExt;
@@ -875,6 +1094,8 @@ pub async fn backup_encrypt(
         None
     };
     let keep_previous = fixed.is_some();
+    // The opt-in decides here, not only in the page: without it no token entry is even looked up.
+    let tokens = if include_tokens { tokens } else { vec![] };
     let name = if file_name.ends_with(&format!(".{FILE_EXTENSION}")) && crate::vault::valid_key_name(&file_name).is_ok() {
         file_name
     } else {
@@ -899,7 +1120,8 @@ pub async fn backup_encrypt(
         };
         let info = PublicInfo::now(if include_device { device_name() } else { None });
         let sealed =
-            export_with(&Vault, &ssh_dir(), &json, &host_secrets, &pass, DEFAULT_KDF, &info).map_err(str::to_string)?;
+            export_with(&Vault, &ssh_dir(), &SshKnownHosts, &json, &host_secrets, &tokens, &pass, DEFAULT_KDF, &info)
+                .map_err(str::to_string)?;
         if keep_previous {
             crate::backup_file::write_keeping_previous(&target, &sealed.armored).map_err(|_| err::WRITE.to_string())?;
         } else {
@@ -934,8 +1156,10 @@ pub async fn backup_decrypt(armored: String, passphrase: String) -> Result<Decry
 
 /// Writes the picked secrets of the last decrypted file to the vault (see `Importer::apply`).
 #[tauri::command]
-pub async fn backup_apply_secrets(token: String, items: Vec<ApplyItem>) -> Result<ApplyReport, String> {
-    tauri::async_runtime::spawn_blocking(move || IMPORTER.apply(&Vault, &ssh_dir(), &token, &items).map_err(str::to_string))
+pub async fn backup_apply_secrets(token: String, items: Vec<ApplyItem>, hosts: Vec<HostKeyItem>) -> Result<ApplyReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        IMPORTER.apply(&Vault, &ssh_dir(), &SshKnownHosts, &token, &items, &hosts).map_err(str::to_string)
+    })
         .await
         .map_err(|_| err::INTERNAL.to_string())?
 }

@@ -97,7 +97,7 @@
     const isNew = T.ensure(pane);
     T.mount(pane.id, host);
     // A Claude pane mounted late (tab not opened since startup) re-checks its --resume first: another pane may have taken that session.
-    if (isNew) requestAnimationFrame(() => requestAnimationFrame(() => void app.prepareLaunch(pane.id).then(() => T.launch($state.snapshot(pane) as Pane))));
+    if (isNew) requestAnimationFrame(() => requestAnimationFrame(() => void app.prepareLaunch(pane.id).then((go) => { if (go) void T.launch($state.snapshot(pane) as Pane); })));
     const ro = new ResizeObserver(() => T.fitNow(pane.id));
     ro.observe(host);
     const onSearch = (e: Event) => { if ((e as CustomEvent).detail === pane.id) void openSearch(); };

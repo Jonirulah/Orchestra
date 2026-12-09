@@ -13,6 +13,19 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   metrics, port forwards and agents keep the previous behaviour. See [SECURITY.md](docs/SECURITY.md#in-app-login-for-background-calls-unreleased).
 - **1Password / agent keys by `.pub`.** A host whose key file is a `.pub` now gets `IdentitiesOnly=yes` with any login method, in
   the terminal and in background calls, so ssh offers only that agent key.
+- **Saved tabs keep their conversations and remote panes.** Saving a tab keeps each Claude pane's conversation and remote Claude
+  panes whole (account, tag, folder, name, arguments, kept alive); opening it resumes them, or goes to its tab if it is already open.
+  *Duplicate* keeps remote panes too, with new conversations. **Open a copy** makes an unlinked tab from a saved one.
+- **Saved tabs keep themselves up to date** (Settings → General, on by default; off after updating a state that already has saved
+  tabs, which may be templates) and **recently closed tabs** (the last 20) reopen
+  exactly as they were, from the saved-tabs list.
+- **Panes that can't open as they were stay in the tab** (host or account gone, conversation already open elsewhere) with Retry,
+  Go to it, New conversation here, Open as a plain SSH pane or Remove, instead of being dropped or turned into plain SSH panes.
+- **Encrypted backup 1:1** (format 3): remote Claude panes with their conversations, closed tabs, trust settings and the known
+  host keys of your hosts; Claude account tokens only with their own export checkbox (off by default). On import, tokens and
+  **«Also restore trust settings»** have their own checkboxes, off by default; the trust one lists exactly what it turns on. Files
+  of format 1 and 2 still import. See SECURITY.md (rule changes: tokens in the encrypted backup, MCP access and `claude` arguments
+  restorable through that opt-in).
 - **Machine load in each pane.** Settings → General → **Show machine load in each pane** (off by default) adds a thin line under every
   visible pane with the CPU, RAM and GPU/VRAM of the machine it runs on: this computer for local panes, the server for SSH hosts with
   *Show server metrics in the status bar* on (the same connection the status bar uses, read once per server and only while one of its

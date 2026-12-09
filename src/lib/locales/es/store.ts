@@ -88,4 +88,9 @@ export default {
   'store.autoRotate.remotePinned': "«{name}» llegó a su límite de uso (hasta {time}). {host} está fijado a esa cuenta, así que el panel se queda",
   'store.autoRotate.noOtherRemote': "«{name}» llegó a su límite de uso (hasta {time}) y no hay otra cuenta de Claude con token libre",
   'store.autoRotate.needsHostKey': "{host} comprueba su clave de host antes de cada conexión: la cuenta no se cambia sola allí. Cámbiala a mano",
+  'store.toast.restoreElsewhere': '{n} de sus paneles ya están abiertos en otra pestaña: esperan aquí (Ir a él, o una conversación nueva)',
+  'store.toast.restoreHeld': '{n} de sus paneles no se pudieron abrir como estaban: siguen en la pestaña hasta que los reintentes o los quites',
+  'store.toast.savedAlreadyOpen': '«{name}» ya está abierta: aquí la tienes',
+  'store.toast.closedAlreadyOpen': '«{name}» ya está abierta: aquí la tienes',
+  'store.toast.closedEvicted': 'Sesiones mantenidas vivas que ya no están en ninguna pestaña (siguen en su servidor; termínalas con tmux -L orchestra kill-session -t <nombre>): {names}',
 } as const;

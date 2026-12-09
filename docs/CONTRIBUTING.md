@@ -71,8 +71,8 @@ area, and say so in the PR. If `cargo test` fails because `orchestra.exe` is run
   - Secrets (SSH passwords, passphrases, tokens) never go to `state.json`, logs, command-line arguments, environment values,
     backups, error messages or any command's return value. Only the vault entry *name* travels. The one exception is the opt-in
     **encrypted backup** (`encbackup.rs`): it may carry the values of the allowlisted vault entries, only inside the encrypted file
-    (Argon2id + XChaCha20-Poly1305), written and read by the backend, never returned to the frontend; the plain backup still never
-    carries a secret. Adding a vault entry to its allowlist is a security change: document it in
+    (Argon2id + XChaCha20-Poly1305), written and read by the backend, never returned to the frontend; account tokens
+    (`claude-token:`) only with that export's own opt-in; the plain backup still never carries a secret. Adding a vault entry to its allowlist is a security change: document it in
     [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets). The one exception to
     "environment values" is opt-in remote Claude: an account's `claude setup-token` token is typed by Rust into the pane's SSH
     session after a nonce handshake and ends up in the environment of that one remote `claude` process (never a local one); with

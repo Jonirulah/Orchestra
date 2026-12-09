@@ -135,6 +135,26 @@ search ignores case and accents (`senal` finds *Señal*), and the list is groupe
   pane* on, and always when it holds a kept-alive session: closing the workspace only disconnects that session, and its Claude
   keeps running on the server (see [Keep it alive](#keep-it-alive-tmux)). The dialog lists what would be cut.
 
+### Saved tabs and recently closed tabs
+
+The **layers** button next to the tabs lists your saved tabs and, below them, the **recently closed** ones.
+
+- **Save** a tab (right-click → *Save workspace…*): it keeps its layout and panes, each Claude pane's **conversation**, and remote
+  Claude panes **whole** (account, tag, folder on the server, name, `claude` arguments, kept alive). The tab stays **linked** to it.
+- **Open** a saved tab: its panes come back and each Claude resumes its conversation (a local one if its transcript is still on
+  this computer). If its tab is already open, Orchestra goes there instead. **Open a copy** (the **+** in the list) makes an unlinked
+  tab with new conversations: use it for a tab you keep as a template.
+- **Keep saved tabs up to date** (Settings → General, on by default; off if you already had saved tabs when you updated): a linked tab updates its saved copy by itself when you open,
+  close or move panes, change the layout or the conversation; renaming the tab renames it too when that name is free. Off: it only
+  changes when you overwrite it.
+- **Duplicate** keeps remote panes too, with new conversations (and new kept-alive sessions).
+- **Recently closed**: closing a tab keeps it here (the last 20) with its conversations and kept-alive sessions; click it to
+  reopen it exactly as it was. Kept-alive sessions of a closed tab keep running on the server until you reopen it; when a tab
+  drops off the list or you forget it, Orchestra names those sessions so you can end them (`tmux -L orchestra kill-session -t <name>`).
+- **A pane that can't open as it was stays in the tab**, with what to do: its saved host or account is gone (**Retry** once it is
+  back, **Open as a plain SSH pane**, or **Remove**), or its conversation is already open in another pane (**Go to it** or **New
+  conversation here**). A remote pane whose host now points to another server comes back as a plain SSH pane.
+
 ## SSH
 
 ### Open an SSH host
@@ -689,7 +709,7 @@ and "Night jobs" (a spare account first, the paid ones as reserve, *In order*). 
   default (*Claude accounts* in the host dialog). There the tag picks only among its members that hold a token, token-only
   accounts included (they are listed in the tag editor marked *token only*). A local terminal opened with a tag only uses its
   members that have a folder here; a tag without any is not shown under *Claude · auto*.
-- **The pane remembers its tag** (local and remote; duplicated tabs and saved workspaces don't keep it). For a local Claude
+- **The pane remembers its tag** (local and remote, also in duplicated and saved tabs). For a local Claude
   pane, rotation on a usage limit then stays inside the tag, with its queue and policy (for a Claude on an SSH host too, when
   remote rotation is on; see *Run Claude on a server*). Each tag has its own **Rotate on usage limit** switch (on by default); the global *Switch account on usage limit*
   must be on too. A Claude pane opened with a tag has a button with the tag's name in its header: **Next account in tag**
@@ -1346,8 +1366,9 @@ Settings → Data → **Full backup**.
   ticked sections become the file's; running terminals in replaced workspaces are closed; needs a second click).
 - Only import backups you made yourself: workspace panes **launch the commands stored in the file**. Orchestra warns while
   *Workspaces* is ticked.
-- A backup never brings **Agent access** (MCP): imported hosts keep the level they already have here (same host, same address) or
-  get *None*. Turn it on again by hand in the host dialog.
+- A plain backup never brings **Agent access** (MCP): imported hosts keep the level they already have here (same host, same address)
+  or get *None*. Turn it on again by hand in the host dialog. Remote Claude panes come back as plain SSH panes of their host, in tabs
+  and saved tabs, without their conversations. The encrypted backup can bring all of that back (below).
 - **Safety copy before an import.** Before *Import selected* or *Replace selected* changes anything, Orchestra saves a copy of your
   current state in `%APPDATA%\dev.orchestra.app\backups\state-<time>.json` (the `backups` folder next to `state.json`; with
   `ORCHESTRA_DATA_DIR`, inside that folder) and keeps the **last 5**. The result line shows the file's path. If the copy cannot be
@@ -1362,9 +1383,15 @@ Settings → Data → **Full backup**.
 
 Opt-in, next to the plain export: **Encrypted backup, with saved secrets**.
 
-- **What it adds**: the same content as *Export everything* plus your saved **SSH host passwords and passphrases**, the
-  **passphrases of keys in `~/.ssh`** saved by the key manager, and the **Second Opinion OpenRouter key**. Your Claude / Codex /
-  opencode / Antigravity sign-ins and tokens are **never** included: sign in again on the new computer.
+- **What it adds**, for a 1:1 copy of your setup on another computer: the same content as *Export everything* plus your saved **SSH
+  host passwords and passphrases**, the **passphrases of keys in `~/.ssh`** saved by the key manager, the **Second Opinion
+  OpenRouter key**, **remote Claude panes whole** with their **conversations** (tabs and saved tabs), the **recently closed tabs**,
+  your **trust settings** (MCP access, skip permissions, remote Claude switches, each host's Claude settings) and the **known host
+  keys** of your hosts.
+- **Claude account tokens** only if you tick **Also include Claude account tokens** when exporting (off by default): anyone with the
+  file and its passphrase can use those accounts until you revoke the tokens.
+- **Never included**: SSH private keys, local Claude / Codex / opencode / Antigravity sign-ins and local conversations. On the new
+  computer, copy your keys and sign in again.
 - **Export**: type a passphrase twice (at least 12 characters with 6 different ones; avoid runs like `abcd`, the word "orchestra" and
   your host names) or press **Generate** for a random one, then **Save encrypted…** and pick where. The file is
   `orchestra-backup-YYYY-MM-DD.orchbak`. Orchestra never stores the passphrase: write it down somewhere safe, because without it the
@@ -1384,6 +1411,13 @@ Opt-in, next to the plain export: **Encrypted backup, with saved secrets**.
   - **Merge** adds secrets that are missing and never overwrites one an existing host already uses; **Replace** overwrites the saved
     secrets that the file also has (Orchestra warns).
   - The **Second Opinion OpenRouter key** has its own checkbox, off by default: tick it only for a backup you made yourself.
+  - **Claude account tokens** have their own checkbox, off by default. A token goes only to an account the import adds (or, when
+    merging, the same account here if it has no token yet).
+  - **Also restore trust settings (only for backups you made yourself)**, off by default, lists everything it would turn on:
+    settings, each host's MCP access, Claude status, shared account and default arguments, remote Claude panes (with the server and
+    account whose token they send) and their arguments, and the host keys it would trust (with their fingerprints). It applies only
+    to hosts this import adds. Without it, remote panes come back as plain SSH panes and nothing of that is turned on. With it,
+    remote panes come back as they were but wait for a click on **Start**. Jump hosts' keys are not included: connect to them once.
   - A key passphrase is restored only if the same key (same fingerprint) is in `~/.ssh` on this computer; copy your key files first.
   - The decrypted secrets wait at most 10 minutes for **Import selected**; **Discard** drops them.
 - Treat the file and its passphrase like the passwords themselves: anyone with both can read them. See

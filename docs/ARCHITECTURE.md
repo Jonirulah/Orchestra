@@ -21,7 +21,7 @@ atomically.
 - `layout` is a mode on top of the grid (`src/lib/gridlayout.ts`): `'1+2'` is a 2 × 2 grid with three *slots* (the left one spans
   both rows; `slotsOf` in `model.ts`, so an empty big slot stays one slot and a pane placed there takes it whole); `'auto'` re-fits
   the grid to the pane count (`fitAuto`, called before a pane is added and after one leaves) instead of parking. Absent = the
-  plain grid. `normalizeLayout` heals a mode read from disk, a backup, a saved workspace or a duplicate.
+  plain grid. `normalizeLayout` heals a mode read from disk, a backup, a saved or closed tab or a duplicate.
 - Splitters are aligned across the whole grid (minimum 140 px) and cut where a pane or empty slot spans across them
   (`splitSegments`). Reflow, placement, swapping and span-aware neighbor navigation are pure functions in `src/lib/model.ts`;
   the tab helpers (close impact, reorder, `Ctrl+Alt+N`) are in `src/lib/tabs.ts`.
@@ -382,6 +382,29 @@ Format 2 puts a small public part (export time, optional PC name) after the fixe
 After `mergeBackup` / `replaceFromBackup` (which also return the host id map), `planSecrets` maps each secret to the host it belongs to,
 `backup_apply_secrets` checks and writes the plan, and `withSecretFlags` sets `hasPassword` / `hasPassphrase` for what was written
 before the store applies the state. Rules and threat model: [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets).
+
+Format 3 (header 3 with payload `v: 2`; header 1 and 2 only with payload 1) seals the **full** backup (`buildBackup(…, { full: true })`:
+remote panes, conversations, saved and closed tabs, a `trust` block) and `knownHosts` (Rust `collect_known_hosts`, through the
+`KnownHosts` trait: `hostkey::key_place` + `known_keys`). `claude-token:<id>` entries join the allowlist only when `backup_encrypt`
+gets `include_tokens`. `backup_decrypt` says `full` and lists the host keys as fingerprints; the page parses a full file with
+`parseBackup(json, { full: true })`. `mergeBackup` / `replaceFromBackup` map the full fields (`mapFull`) and return `origin` (the
+file's tabs, saved and closed tabs, the hosts it added, the account map and the accounts it added). `trustrestore.ts` `trustPlan`
+lists what *Also restore trust settings* would turn on; `backup_apply_secrets(token, items, hosts)` writes the secrets and appends the
+planned host keys; `finishImport` then resolves the file's remote panes (plain SSH without the opt-in or when the invariant fails,
+held `imported` otherwise) and applies the plan, before `applyBackupState`.
+
+### Saved tabs, closed tabs and held panes (`savedws.ts`)
+
+`toSaved` / `normalizeSaved` keep, per pane, `remote` (with `dest`, the host's `destinationKey`), `tagId`, `si` and `session` (a
+local conversation id) when read `full` (this computer's state.json; a trusted restore); a file is read without it. The store links a
+tab to its saved entry (`Workspace.savedId`), rewrites the entry in `persistNow` when it changed (`autosaveTabs` -> `autosaveInto`),
+keeps closed tabs in `closedTabs` (`pushClosed`, 20), and rebuilds a saved or closed tab with `restoreTab`: conversations become
+`lastSession` (with this PC's account folder) or stay in `remote`, a remote pane whose host changed destination is demoted, and
+panes that can't open are **held** (`Pane.held`: `host`, `account`, `elsewhere`, `imported`). `openConflicts` / `convKeys` find a
+conversation (local by account and id, remote by destination and id or tmux name) already open; `prepareLaunch` holds a remote pane
+whose conversation is open in another live pane. A held pane is rendered by `HeldPane.svelte` instead of `PaneView`, never launched
+(`refreshSshSpec`, `restartNow` and `prepareLaunch` skip it) and keeps its data for autosave; `startHeld` checks it again and launches
+it (through the host-key gate). `demoteFor` also sweeps saved and closed tabs.
 
 ### Fixed backup files (`backup_file.rs`)
 

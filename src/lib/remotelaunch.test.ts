@@ -87,16 +87,17 @@ test('a saved remote field is validated', () => {
   assert.deepEqual(Object.keys(cleanRemote({ ...remote(), token: CANARY })!).sort(), ['accountId', 'cwd', 'sessionId']);
 });
 
-test('a saved or duplicated workspace never carries a remote Claude pane (it reopens as a plain SSH pane)', async () => {
+test('a saved or duplicated workspace keeps a remote Claude pane, never its token entry name or spawn part', async () => {
   const { toSaved, fromSaved } = await import('./savedws.ts');
   const pane = {
     id: 't-1', col: 0, row: 0, colSpan: 1, rowSpan: 1, parked: false, kind: 'ssh' as const, icon: 'bot', title: 'Claude · a @ srv', ref: 'h-1',
     remote: remote(),
     spec: { program: 'ssh', args: ['dev@srv'], remoteClaude: { tokenKey: tokenKey('acc-1'), cwd: '~', sessionId: SID } },
   };
-  const saved = toSaved({ id: 'ws', name: 'W', cols: [1], rows: [1], panes: [pane] }, { name: 'W' });
+  const saved = toSaved({ id: 'ws', name: 'W', cols: [1], rows: [1], panes: [pane] }, { name: 'W', sessions: true });
   const json = JSON.stringify(saved);
-  assert.ok(!json.includes('claude-token:') && !json.includes('remoteClaude') && !json.includes(SID), json);
+  assert.ok(!json.includes('claude-token:') && !json.includes('remoteClaude'), json);
   const back = fromSaved(saved, 'W');
-  assert.equal(back.panes[0].remote, undefined);
+  assert.equal(back.panes[0].remote?.accountId, remote().accountId, 'the remote pane survives (rebuilt from its saved host at launch)');
+  assert.equal(back.panes[0].spec.remoteClaude, undefined, 'no token entry name until the store rebuilds the spec');
 });

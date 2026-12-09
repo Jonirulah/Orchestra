@@ -3,6 +3,8 @@ export default {
   'settings.general.closeHint': 'Ocultar mantiene los terminales y agentes funcionando en la bandeja del sistema. Salir cierra todos los terminales.',
   'settings.general.closeHide': 'Ocultar en la bandeja',
   'settings.general.closeQuit': 'Salir',
+  'settings.general.autosaveLabel': 'Mantener al día las pestañas guardadas',
+  'settings.general.autosaveHint': 'Una pestaña que guardaste, o que abriste desde una guardada, actualiza su copia guardada sola al abrir, cerrar o mover paneles, cambiar la disposición o la conversación. Desactivado: la copia guardada solo cambia cuando la sobrescribes. Para usar una pestaña guardada como plantilla, abre una copia.',
   'settings.general.confirmLabel': 'Preguntar antes de cerrar un panel en marcha',
   'settings.general.confirmHint': 'Activado: el botón de cerrar necesita un segundo clic, y cerrar un espacio de trabajo con un agente trabajando o esperando pregunta antes. Desactivado: el panel se cierra al instante y se mata su proceso (un espacio con una sesión mantenida viva sigue preguntando).',
   'settings.general.accentLabel': 'Color de acento',

@@ -1,5 +1,6 @@
 <script lang="ts">
-  // List of saved workspaces (button next to the «+» of the tab bar): open, rename, overwrite and delete.
+  // List of saved workspaces (button next to the «+» of the tab bar): open (its tab if it is open), open a copy, rename,
+  // overwrite and delete; below, the recently closed tabs (reopened exactly as they were).
   // Delete and overwrite ask for confirmation in the row itself (never the browser's confirm()).
   import { app } from '../lib/store.svelte.ts';
   import { filterSaved } from '../lib/savedws.ts';
@@ -27,7 +28,12 @@
     query = ''; renaming = null; asking = null; renameErr = '';
   }
   function close() { open = false; renaming = null; asking = null; }
-  function openOne(id: string) { app.openSavedWorkspace(id); close(); }
+  function openOne(id: string, copy = false) { app.openSavedWorkspace(id, copy); close(); }
+  function reopen(id: string) { app.reopenClosed(id); close(); }
+  const ago = (ms: number): string => {
+    const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    return m < 60 ? t('topbar.closed.minutes', { n: m }) : m < 2880 ? t('topbar.closed.hours', { n: Math.round(m / 60) }) : t('topbar.closed.days', { n: Math.round(m / 1440) });
+  };
   function finishRename(id: string, value: string) {
     const r = app.renameSavedWorkspace(id, value);
     if (r.ok || r.reason === 'empty' || r.reason === 'missing') { renaming = null; renameErr = ''; return; } // empty = the previous one stays
@@ -89,10 +95,28 @@
                   <span class="nm">{s.name}</span>
                   <span class="meta">{t(s.panes.length === 1 ? 'topbar.saved.panesOne' : 'topbar.saved.panes', { n: s.panes.length, cols: s.cols.length, rows: s.rows.length })}</span>
                 </button>
+                <button class="iconbtn" title={t('topbar.saved.openCopy')} aria-label={t('topbar.saved.openCopy')} onclick={() => openOne(s.id, true)}><Icon name="plus" size={13} /></button>
                 <button class="iconbtn" title={t('topbar.saved.rename')} aria-label={t('topbar.saved.rename')} onclick={() => { renaming = s.id; renameErr = ''; }}><Icon name="edit" size={13} /></button>
                 <button class="iconbtn" title={t('topbar.saved.overwrite') + ' (' + displayName(app.active.name) + ')'} aria-label={t('topbar.saved.overwrite')} onclick={() => (asking = { id: s.id, what: 'overwrite' })}><Icon name="refresh" size={13} /></button>
                 <button class="iconbtn danger" title={t('topbar.saved.delete')} aria-label={t('topbar.saved.delete')} onclick={() => (asking = { id: s.id, what: 'delete' })}><Icon name="trash" size={13} /></button>
               {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if app.closedTabs.length}
+        <div class="head closed-head">
+          <b>{t('topbar.closed.title')}</b>
+          <button class="btn ghost" onclick={() => app.forgetClosed()}>{t('topbar.closed.clear')}</button>
+        </div>
+        <ul class="closed">
+          {#each app.closedTabs as c (c.id)}
+            <li>
+              <button class="main" title={t('topbar.closed.reopenTitle')} onclick={() => reopen(c.id)}>
+                <span class="nm">{displayName(c.name)}</span>
+                <span class="meta">{t(c.panes.length === 1 ? 'topbar.closed.metaOne' : 'topbar.closed.meta', { n: c.panes.length, when: ago(c.closedAt) })}</span>
+              </button>
+              <button class="iconbtn danger" title={t('topbar.closed.forget')} aria-label={t('topbar.closed.forget')} onclick={() => app.forgetClosed(c.id)}><Icon name="x" size={13} /></button>
             </li>
           {/each}
         </ul>
@@ -122,5 +146,7 @@
   .ren { flex: 1; display: grid; gap: 3px; padding: 4px 6px; }
   .ren input { padding: 4px 7px; }
   .err { color: var(--bad); font-size: 11px; }
+  .closed-head { padding-top: 6px; border-top: 1px solid var(--border); }
+  ul.closed { max-height: 180px; }
   .btn.danger { color: #1a0a0b; background: var(--bad); border-color: var(--bad); }
 </style>

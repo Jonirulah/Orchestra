@@ -88,4 +88,9 @@ export default {
   'store.autoRotate.remotePinned': "«{name}» hit its usage limit (until {time}). {host} is set to that one account, so the pane stays",
   'store.autoRotate.noOtherRemote': "«{name}» hit its usage limit (until {time}) and no other Claude account with a token is free",
   'store.autoRotate.needsHostKey': "{host} checks its host key before each connection: the account is not switched by itself there. Switch it by hand",
+  'store.toast.restoreElsewhere': '{n} of its panes are already open in another tab: they wait here (Go to it, or a new conversation)',
+  'store.toast.restoreHeld': '{n} of its panes could not open as they were: they stay in the tab until you retry or remove them',
+  'store.toast.savedAlreadyOpen': '«{name}» is already open: here it is',
+  'store.toast.closedAlreadyOpen': '«{name}» is already open: here it is',
+  'store.toast.closedEvicted': 'Kept-alive sessions no longer in any tab (still running on their server; end them with tmux -L orchestra kill-session -t <name>): {names}',
 } as const;

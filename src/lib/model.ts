@@ -20,7 +20,7 @@ export interface PaneSpec {
   cwd?: string;
   env?: Record<string, string>;
   /** Remote Claude pane: Rust appends the remote command and delivers the account token (only its vault entry NAME is here).
-   *  Rebuilt from the saved host and account at every launch (see remotelaunch.ts); never saved in a backup or saved workspace. */
+   *  Rebuilt from the saved host and account at every launch (see remotelaunch.ts); never saved in a backup, a saved or a closed tab. */
   remoteClaude?: RemoteClaudeSpawn;
 }
 
@@ -49,7 +49,17 @@ export interface Pane {
   /** The account tag this pane was opened with (acctags.ts), local or remote: rotation on a usage limit and "Next account in
    *  tag" stay inside it. Dropped when the tag is deleted or the user switches to an account outside it. */
   tagId?: string;
+  /** A pane kept in its tab but not launched (see `HeldReason`): restored from a saved tab, the closed-tabs list or a
+   *  backup, it could not open as it was (its host or account is gone, its conversation is open in another pane) or it came
+   *  from an imported file and waits for a click. It keeps its data, so a saved tab never loses it; the grid shows a
+   *  placeholder with what to do. Never launched while set. */
+  held?: HeldReason;
 }
+
+/** Why a pane is held: `host` its saved host is gone; `account` its account is gone; `elsewhere` its conversation (or kept-alive
+ *  session) is open in another pane; `imported` it came from an imported backup and starts only on a click. */
+export type HeldReason = 'host' | 'account' | 'elsewhere' | 'imported';
+export const HELD_REASONS: readonly HeldReason[] = ['host', 'account', 'elsewhere', 'imported'];
 
 /** `id` = session UUID; `dir` = folder of the account where its transcript lives; `ended` = the user closed it (/exit);
  *  `since` = when (ms) Orchestra first saw that session in this pane (breaks ties between two panes with the same one). */
@@ -68,6 +78,9 @@ export interface Workspace {
   /** Layout mode (gridlayout.ts). Absent = the plain `cols` × `rows` grid. 'auto' follows the pane count and grows instead of
    *  sending a pane to the background; '1+2' is one big pane on the left and two stacked on the right. */
   layout?: GridMode;
+  /** The saved tab this tab is linked to (savedws.ts): opened from it or saved as it. With «Keep saved tabs up to date» on,
+   *  the saved tab follows this one; opening it again goes back to this tab. */
+  savedId?: string;
 }
 
 export type GridMode = 'auto' | '1+2';
@@ -125,7 +138,8 @@ export interface Host {
    *  and switching or rotating one moves all of them (store `switchRemote`). Off (absent) by default. */
   claudeShared?: boolean;
   /** Default extra `claude` arguments of Claude panes opened on this host ("skip permissions" is its flag in the list; see
-   *  claudeargs.ts). Set on this computer only: never exported, never imported. */
+   *  claudeargs.ts). Set on this computer only: never in a plain backup or *Export hosts*; the encrypted backup carries them for its
+   *  explicit trust restore (trustrestore.ts). */
   claudeArgs?: string[];
   notes?: string;
   agentAccess: AgentAccess;

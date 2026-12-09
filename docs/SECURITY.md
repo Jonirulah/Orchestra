@@ -404,7 +404,7 @@ Turn it off: the same switch (or *Reset section*). The polling stops immediately
 ## Remote Claude (opt-in): an account token on an SSH host
 
 **Off by default.** Settings → Agents → *Run Claude on SSH hosts with an account token*, turned on only through an explicit
-confirmation; never turned on by a pasted settings JSON or a backup (`NEVER_IMPORTED_KEYS`). Rust refuses a remote Claude launch
+confirmation; never turned on by a pasted settings JSON or a backup (`NEVER_IMPORTED_KEYS`) (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). Rust refuses a remote Claude launch
 until the frontend has sent the setting (`set_remote_claude`).
 
 What it does: a saved host's menu gets *Open Claude here*. The pane runs the system `ssh` with one remote command that starts
@@ -506,7 +506,7 @@ It changes nothing in how the token travels; it only removes the local side:
 - **Off switch.** With the setting off they stay saved, Settings → Accounts shows them dimmed with only rename, color and
   Remove, and nothing can launch them (the store and Rust refuse as for any remote Claude pane).
 - **Backups** (plain and encrypted) carry `sshOnlyAccounts` with id, name, color, `provider` and the marker only: never
-  `hasToken`, never the token (`claude-token:` entries stay outside the encrypted backup's allowlist). On import they are
+  `hasToken`, never the token (except the encrypted backup with its own token opt-in: see [Encrypted backup](#encrypted-backup-with-saved-secrets)). On import they are
   matched by id only, never by folder, and never become folder accounts. A restore never deletes a token: Replace keeps the
   token-only accounts here when the file has none, and keeps those that hold a token here when the file brings others. Their
   usage, when a remote pane reports it, is kept in `state.json` (`accountLimits`, percentages and times only), never in a backup.
@@ -533,7 +533,7 @@ too, and one more action sends it:
   Claude is on and some account holds a token; turned on when remote Claude is turned on through its confirmation, which says
   so, and off after updating a state that already had remote Claude on, so an update never makes a click send a token) opens Claude there with the host's default, so it **sends a token without a
   menu**. Shift+click, Shift+Enter in the command palette (Ctrl+Shift+P) and *Connect (shell)* open the shell. Like `remoteClaude`, this setting is never
-  imported from a pasted JSON or a backup (`NEVER_IMPORTED_KEYS`) and is not exported. Dragging a host onto the grid stays a shell.
+  imported from a pasted JSON or a backup (`NEVER_IMPORTED_KEYS`) and is not exported (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). Dragging a host onto the grid stays a shell.
 
 Why this is acceptable: every one of these paths ends in the same launch as before (`open({ kind: 'remoteclaude' })`), with the
 same Rust checks: the setting, a `claude-token:` entry, the exact `ssh` argument shape, and `StrictHostKeyChecking=yes`, so a
@@ -586,7 +586,8 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
   secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. The same
   happens when you remove the pane's account or its token, or the account the session was born with (see
   [Token-only accounts](#token-only-accounts)). Closing Orchestra, a lost connection or a restart do not end it. Panes dropped by *Replace* in a backup restore or by closing a whole
-  tab are not ended, nor is a session whose end failed (no network, or a typed-password host): list leftovers on the server with
+  tab are not ended (a closed tab waits in *Recently closed* to reattach them; see [Saved tabs](#saved-tabs-and-closed-tabs)), nor is a
+  session whose end failed (no network, or a typed-password host), nor that of a held pane you remove: list leftovers on the server with
   `tmux -L orchestra ls` and end them with `tmux -L orchestra kill-session -t <name>`.
 - **Unattended token delivery.** If the server rebooted, an automatic reconnection (exit 255) finds no session and creates a new
   one, so it sends the token again without you clicking, to the same host with the same checks.
@@ -595,9 +596,10 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
   nothing is sent. Targets are always exact (`-t =name`), never a prefix match on another session.
 
 What it never does: put the token in `ssh` arguments, in `SendEnv`/`SetEnv` (the local `ssh` has no such variable), in a file on the
-server, in `state.json` (only the vault entry name and `hasToken`), backups, saved workspaces, logs or error texts (none of them
-contains it). Backups and saved workspaces bring a remote Claude pane back as a plain SSH pane of its host; `hasToken` and the setting
-don't travel. The tests plant each of these bugs.
+server, in `state.json` (only the vault entry name and `hasToken`), saved or closed tabs, plain backups, logs or error texts (none of
+them contains it; the encrypted backup carries it only with its own opt-in, encrypted). A plain backup brings a remote Claude pane back
+as a plain SSH pane of its host, and so does an encrypted one without its trust opt-in; saved tabs keep it (rebuilt from the saved
+host and account at launch, see [Saved tabs](#saved-tabs-and-closed-tabs)); `hasToken` and the setting don't travel. The tests plant each of these bugs.
 
 ### Switching a remote pane's account and rotating it
 
@@ -614,14 +616,14 @@ send a token to a host **again, without you typing it** (each one the token of t
   yet only changes account for its next launch, and if it is kept alive its session is ended at once (`remote_claude_end`), since
   it holds the old token. If the launch fails, the pane goes back to its old account and shows as exited. If Claude
   is working, waiting for an answer, still writing or there is unsent text, a strip asks first and names the panes.
-- **A host shared by its panes** (*All Claude panes on this host share one account*, host dialog, off by default, never imported
+- **A host shared by its panes** (*All Claude panes on this host share one account*, host dialog, off by default (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)), never imported
   or exported). A new pane there takes the account of one already open (its chosen account, never the host-reported one), and a
   switch or a rotation moves every remote Claude pane of that host, each resuming its own conversation: one token send per pane,
   same host, same account. The host key is checked once, before anything changes. An automatic rotation never opens that
   check's dialog (it would cancel one you are answering): on a host with a saved secret it does not switch by itself and says so.
 - **Rotation on a usage limit for remote panes**: its own setting, *Also switch account on usage limit for Claude on SSH hosts*
   (`autoRotateRemote`), off by default, turned on only through a confirmation that says what follows, never imported from a pasted
-  JSON or a backup and never exported. It also needs the global *Switch account on usage limit* and remote Claude.
+  JSON or a backup and never exported (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). It also needs the global *Switch account on usage limit* and remote Claude.
 
 Why the rotation has its own opt-in: its trigger is a line the **host** prints. A host (or anything printing in that pane) decides
 when it fires, so it can make Orchestra send the token of another account to that host once per prompt you send there. Automatic
@@ -657,7 +659,7 @@ account's own) already reach every local agent; Claude on a server needs the sam
 handshake is the only channel that keeps them off command lines and disks. What bounds it:
 
 - **Off by default, its own switch.** *Send the agent variables to Claude on SSH hosts* (`remoteAgentEnv`), never imported from a
-  pasted JSON or a backup and never exported (`NEVER_IMPORTED_KEYS`). The variables were written for this computer's agents and may
+  pasted JSON or a backup and never exported (`NEVER_IMPORTED_KEYS`) (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). The variables were written for this computer's agents and may
   hold keys; a file never decides they go to servers.
 - **Same channel as the token.** After the ready marker, Orchestra types `<nonce>:E:NAME=value` lines before the token line, in the
   same single write, with the echo off. The script only collects them while reading (as words: `set -- "$@" …`), checks each name
@@ -695,7 +697,8 @@ inside double quotes, no space, glob or `~`); a single-dash flag on its own (`-d
 manages or that take the pane out of an interactive Claude (`--resume`, `--continue`, `--session-id`, `--fork-session`, `-p`,
 `--print`, `--settings`, `--worktree`, `--tmux`, `--bare`, `--no-session-persistence`, `--cloud`, `--remote-control`, …). Each
 goes in double quotes after the conversation arguments. A host's default arguments are set on this computer only: never exported
-(backup or *Export hosts*) and never imported, so a file can't make a click run Claude with permissions bypassed.
+(plain backup or *Export hosts*) and never imported, so a file can't make a click run Claude with permissions bypassed (the encrypted
+backup carries them for its explicit, default-off trust restore, which lists them).
 
 **Following the conversation (OSC 7502).** With *Claude status* on, a remote pane adopts the conversation id its Claude reports
 (after `/clear` or `/resume`) with that conversation's folder, and the name from `/rename`, so reconnecting, restarting and
@@ -1051,7 +1054,8 @@ The backup file is plain JSON in a place you choose, so it is built from allow-l
 passphrases (they stay in Windows Credential Manager; the `hasPassword` / `hasPassphrase` flags and the vault entry name
 `ORCHESTRA_ASKPASS_KEY` are dropped too), nothing from the Claude/Codex account folders (tokens, `.credentials.json`, `.claude.json`),
 no remote Claude token, `hasToken` flag, `claude-token:` entry name, remote Claude setting or remote Claude pane (it comes back as a
-plain SSH pane of its host), no usage-query flag or token, and no live pane state (`lastSession`). Keys whose name looks like a secret are scrubbed as a second layer.
+plain SSH pane of its host, in tabs and in saved tabs), no usage-query flag or token, no conversation (`lastSession`, a saved tab's
+`session`) and no closed tabs. Keys whose name looks like a secret are scrubbed as a second layer.
 On the new computer you enter the passwords again and sign in to each agent again, or use the encrypted backup below (it never carries a `claude-token:` entry
 either: they are outside its allowlist).
 
@@ -1065,15 +1069,16 @@ Account tags are capped (30 tags, 100 members, 40-character names without contro
 only members that are Claude accounts of the same file, and on merge every member is mapped through the imported accounts (an id that
 is not one of the file's accounts is dropped, so a file cannot point a tag at an unrelated local account). The local "last used" mark
 of a tag is neither exported nor imported. A tag's members may be token-only accounts of the same file (mapped by id); its
-*Rotate on usage limit* switch travels. A host's `claudeStatus` is neither exported nor imported; its *Claude accounts*
+*Rotate on usage limit* switch travels. A host's `claudeStatus` is neither exported nor imported in a plain backup (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)); its *Claude accounts*
 default is, mapped like tag members (see [Which account a host uses](#which-account-a-host-uses-tags-host-default-click)).
-*Clicking a host opens Claude* is never exported or imported. Neither is *Also switch account on usage limit for Claude on SSH hosts*
+*Clicking a host opens Claude* is never exported or imported in a plain backup (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). Neither is *Also switch account on usage limit for Claude on SSH hosts*
 (`autoRotateRemote`) nor a host's *All Claude panes on this host share one account* (`claudeShared`): both only take effect when set on
 this computer. An account's *Same subscription as* link (`sameAs`) travels with the accounts and is mapped like tag members; on *Merge*
 it is kept only between two accounts that the merge adds, so a file can never tie one of its accounts to one of yours (see
 [Subscription groups](#subscription-groups)).
 
-**MCP agent access is never imported.** A host's `agentAccess` is not exported any more (nor by *Copy hosts as JSON*), and the
+**MCP agent access is never imported** (one exception: the explicit, default-off trust restore of an encrypted backup, for hosts
+that import adds; see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). A host's `agentAccess` is not exported any more (nor by *Copy hosts as JSON*), and the
 level in a file, plain or encrypted, older or newer, is ignored: on *Merge* an added host gets `none` and an existing one is not
 touched; on *Replace* a host keeps the level it has **here** only if it has the same id and the same destination
 (`importedAccess` in `backup.ts`), otherwise `none`. So a file can never raise what agents may do on a host. Hosts whose level an
@@ -1097,21 +1102,39 @@ made yourself. *Replace* needs the usual second click.
 **Rule:** secrets never go into a backup, **except** the opt-in *encrypted backup*, and only encrypted as described here. The plain
 JSON backup above never contains them, whatever you tick (a test plants secret values in the state and checks they are not in it).
 
-What it contains: the plain backup (same allow-lists, same scrubbing) plus the values of Orchestra's own vault entries that belong to
-it, chosen by an allowlist of entry names in `src-tauri/src/encbackup.rs` (`classify`):
+What it contains: the **full** backup (format 3; see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)
+below: the plain one plus remote Claude panes, conversations, recently closed tabs, trust settings and host keys, all applied only
+through the import's opt-ins) plus the values of Orchestra's own vault entries that belong to it, chosen by an allowlist of entry
+names in `src-tauri/src/encbackup.rs` (`classify`):
 
 | Vault entry | Exported when |
 |---|---|
 | `host:<id>:password`, `host:<id>:passphrase` | `<id>` is a host in this backup and uses that entry now (its "has a saved password / passphrase" flag; the page sends the names in use). An entry left under a host id for an address the host no longer has never travels. |
 | `key:<name>:passphrase` | `~/.ssh/<name>.pub` exists; the file stores that public key's SHA-256 fingerprint |
 | `addon.second-opinion.openrouter` | the Second Opinion OpenRouter key is saved |
+| `claude-token:<id>` | **only with *Also include Claude account tokens* ticked at export** (off by default, never remembered; Rust ignores the names unless the command's own `include_tokens` is set), `<id>` is a Claude account of this backup (folder or token-only) and the value is token-shaped (`validate_token`, as `secret_set` checks it) |
 
 Never exported: temporary (`tmp:`) and test (`test:`) entries, any other name, any other application's credentials (the vault only
-reads this instance's service, `dev.orchestra.app` for the normal one), and agent sign-ins: Claude / Codex / opencode / Antigravity tokens and `.credentials.json`
-are not vault entries and are not read. If a future feature stores an agent token in the vault, it must be added to the allowlist on
-purpose (and documented here) to travel.
+reads this instance's service, `dev.orchestra.app` for the normal one), and local agent sign-ins: Claude / Codex / opencode /
+Antigravity `.credentials.json` and keyring logins are not vault entries and are not read, nor are SSH private keys or local
+conversations. Re-entering SSH keys and signing in locally on the new computer is expected.
 
-**Format and crypto** (version 2; version 1 files are still read). The file is ASCII: `-----BEGIN ORCHESTRA ENCRYPTED BACKUP-----`,
+**Rule change (stated and justified here): account tokens may travel, encrypted, behind their own opt-in.** Until now the encrypted
+backup never carried a `claude-token:` entry. The user asked for a 1:1 copy of their setup on another PC, and the tokens are the one
+part of a remote Claude setup that can't be rebuilt there without visiting every account. What bounds it: the export checkbox is off
+by default and says that anyone with the file and the passphrase can use those accounts until the tokens are revoked; the
+allowlist only takes token entries of the backup's own accounts; a value that is not token-shaped is skipped at export and refuses the
+file at decryption; on import tokens have their **own checkbox, off by default** (like addon keys: a token decides whose account runs
+on your servers), and go only to an account this import **added** (Replace: the file's accounts), or on Merge to the same account here
+(same id and folder; a token-only one by id) that has no token yet (never overwritten, checked again in Rust with `exists`). A token
+is never written onto an account matched only as "the default one" of another computer. Rust allows a token entry to be written
+only into another `claude-token:` entry (`compatible`), validates the value right before writing, and compares targets
+case-insensitively as Credential Manager does. "Has a token" is set only for entries actually written.
+
+**Format and crypto** (version 3; versions 1 and 2 are still read, and older Orchestras refuse version 3 with "made by a newer
+version"). Header versions and payload versions go together: header 1 and 2 hold payload 1 (a plain backup, no tokens, no host
+keys); header 3 holds payload 2 (the full backup and `knownHosts`); any other pair is refused, so an older file never yields a
+token, a host key or a full backup. The file is ASCII: `-----BEGIN ORCHESTRA ENCRYPTED BACKUP-----`,
 base64, `-----END …-----`. Inside, a 61-byte fixed header (`ORCHBK`, format version, KDF id, Argon2 memory / passes / lanes, a random
 16-byte salt, AEAD id, a random 24-byte nonce), then (version 2) a 2-byte length and a small **public part**, then the ciphertext with
 its 16-byte tag. The public part is JSON with exactly `exportedAt` (UTC, `YYYY-MM-DDTHH:MM:SSZ`) and, unless *Show this PC's name in
@@ -1164,6 +1187,87 @@ PC that made it (the readable header above). It does **not** protect against mal
 Windows user (which can read the Credential Manager directly) or a compromised Orchestra window, and a lost passphrase cannot be
 recovered. Someone who has both the file and the passphrase has your saved passwords: treat the pair like the passwords themselves.
 An encrypted file is still imported as untrusted data (its panes run commands), so only import backups you made yourself.
+
+### Full backup inside the encrypted file (format 3)
+
+The encrypted export carries the **full** backup (`buildBackup(…, { full: true })`): the plain one plus, per pane, its remote Claude
+part (account, folder, conversation, kept-alive tmux name, name, `claude` arguments; never the host-reported account), tag, Super
+Intelligence level and local conversation id; saved tabs whole; the recently closed tabs; a `trust` block (below); and, in the
+encrypted payload, the `known_hosts` keys of the backup's hosts (`knownHosts`: looked up where this PC's ssh would, `ssh -G` then
+`ssh-keygen -F`; `@revoked` and `@cert-authority` lines never count; at most 8 keys a host; a host behind a `HostKeyAlias` or another
+known_hosts file is skipped). The plain backup never carries any of this, and a plain file is never read `full`, whatever it holds
+(`parseBackup` only reads those parts for a decrypted format 3 file).
+
+**Restoring trust settings (rule change, stated and justified here).** A passphrase proves who knows it, not who made the file (and
+the PC name in the readable header is written by whoever made it; the import screen says so). So everything that widens what an
+agent, or Orchestra for one, may do comes back only through **«Also restore trust settings (only for backups you made yourself)»**,
+off by default, shown only for a format 3 file and only when something would go up, and switched off again whenever the file, the
+mode or a section tick changes. It lists every item it will turn on, computed after the merge or replace (`trustrestore.ts`
+`trustPlan`), and the import applies exactly that plan (`finishImport`; a planned token the vault refused can only narrow it):
+
+- settings (only with *Settings* ticked): `claudeTrustFolder`, `claudeBypass`, `remoteClaude`, `hostClickClaude`, `autoRotateRemote`,
+  `remoteAgentEnv`, `mcpExposeLocal`; only those off here. `usageQuery` is never imported (it reads this PC's own logins).
+- host trust (only with *Hosts* ticked, and only for hosts this import **added** with the file's destination unchanged; a host that
+  was already here keeps its own): MCP agent access, Claude status, *share one account*, default `claude` arguments (the list says when
+  they skip permissions).
+- host keys: same rule (hosts this import added). Rust appends them (`hostkey::trust`, append-only) only if this PC's ssh resolves the
+  target host to the same name and port the file recorded, with no `HostKeyAlias` or other known_hosts file, and only if there is **no
+  key for it here yet** (a key next to an existing one would widen what ssh accepts, and a key for a host you saved but never
+  connected to would pin whatever the file says). Keys of jump hosts are not included.
+- remote Claude panes (and their own `claude` arguments). Without the opt-in they come back as plain SSH panes, as before.
+
+This changes every earlier "never imported" rule about trust, and only through that opt-in (the plain backup, a pasted settings
+JSON and an encrypted import without the tick keep them all): **MCP agent access** may be imported raised (rule from
+[Full backup](#full-backup-export--import-everything)); **a host's Claude status and *share one account***; **a host's default
+`claude` arguments and a pane's own** ([Session options](#session-options-folder-name-claude-arguments-the-servers-own-login-agent-variables));
+and the settings in `NEVER_IMPORTED_KEYS` except `usageQuery`: **`remoteClaude`, `hostClickClaude`, `autoRotateRemote`,
+`remoteAgentEnv`, `claudeTrustFolder`, `claudeBypass`**, plus **`mcpExposeLocal`** (kept as it is by any other import). Why:
+a 1:1 restore on a new PC is otherwise a long list of manual toggles, and getting one wrong (an agent without the access it had, a
+pane without its arguments) is a real cost; the plain backup and an encrypted import without the tick keep the old rules.
+
+**Invariant, ticked or not: a restored remote pane never pairs a token that was already here with a server the file brought.** A
+remote pane from the file stays a remote pane only if the opt-in is on and its host was already here (same id and destination), or its
+account's token was written by this same import, or it runs the server's own login (no token); otherwise it is a plain SSH pane of its
+host. A remote pane's account and tag go through the import's account and tag maps (an unmapped id is dropped, never kept: a file id
+could be an unrelated one here), and its host must be one the hosts section mapped. And a remote pane of an imported tab comes back
+**held** (`imported`): it starts only when you click *Start*, which names the server and the account whose token it sends. This closes
+the chain *file host + its host key + a remote pane on the file's default account, mapped by Merge onto your token-holding default,
+launched on mount*: the pane is plain SSH (the token is yours, the host is theirs) and nothing launches on mount. A restored remote
+pane on a host the import added never switches account by itself: it loses its tag and the host's *Claude accounts* default is set to
+that pane's account (pinned), so rotation on a usage limit, timed by output that server prints, can't type another local token
+there. The list names each host by where it really goes (`name (user@host:port)`; the file chooses the name) and counts the
+kept-alive panes (their token is sent again, unattended, if the server's session is gone). A host key is not written for a server
+that a host already here also reaches (another user, the same host and port). On every host the import added, the file's
+*Claude accounts* default is kept only when it is the server's own login or an account whose token this import wrote (tags are
+dropped): with the host key now known, a click on that host would otherwise send one of your tokens there. A host left on
+*Automatic* (no default) can still pick one of your token accounts on a click, as an imported host could before; that is why the
+list names every host key it adds. Account ids are compared as Credential Manager
+compares names (case-insensitively), so a file account `ACC-x` never shares the vault entry of `acc-x` here.
+
+## Saved tabs and closed tabs
+
+A saved tab (and Duplicate) keeps a remote Claude pane whole: account, tag, folder, name, `claude` arguments, keep-alive. It stores
+only the token entry's account id, never the spawn part (`remoteClaude`, which names the vault entry) and never the token: the pane is
+rebuilt from its saved host and account at launch, as at startup. A saved remote pane also stores its host's destination
+(`destinationKey`) when it was saved; reopened against a host that now points elsewhere, it comes back as a plain SSH pane (its token
+must not go to another server); one saved without a destination (its host was gone) comes back as a plain SSH pane too, as does a
+pane held because its host was gone once you retry it (fail closed; *Open a copy* runs the same check). Saving keeps each Claude
+pane's conversation (a local one by id: the account folder is this PC's); a
+conversation or kept-alive session already open in another pane is never opened twice: the pane is **held** (`elsewhere`) with *Go to
+it* / *New conversation here*, and a remote pane about to launch is checked the same way whatever brought it (a saved tab, the closed
+tabs, a backup, a restart). A pane whose host or account is gone is held too (never demoted or dropped), so a saved tab never loses
+it; a held pane never launches and has no `spec.remoteClaude`. Removing a held pane does not end a kept-alive session (it may be
+another pane's). Removing an account (or its token) also turns its remote panes in saved and closed tabs into plain SSH panes and ends
+their kept-alive sessions on the server.
+
+Closing a tab keeps it in **Recently closed** (20, newest first) with its conversations and kept-alive tmux names, to reopen it as it
+was. Closing a tab still does not end its kept-alive sessions (it never did): they wait on the server for a reopen. A tab pushed out of
+the list, or forgotten, names its kept-alive sessions in a notice (they keep running, holding their token, until ended with
+`tmux -L orchestra kill-session -t <name>`). The list lives in `state.json` (no secret) and only the encrypted backup carries it.
+
+**Downgrade.** An older Orchestra ignores `held`, the closed-tabs list and the saved remote panes: a held pane launches as whatever it
+holds (a held remote pane whose account is gone becomes a plain SSH pane there, as before; one held `elsewhere` may attach a second
+client to a kept-alive session).
 
 ## Reporting a vulnerability
 

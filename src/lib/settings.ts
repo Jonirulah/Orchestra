@@ -39,6 +39,8 @@ export interface Settings {
   closeToTray: boolean;
   /** Ask for a second click when closing a pane whose process is alive (and ask before closing a tab with busy agents). */
   confirmClose: boolean;
+  /** A tab saved (or opened from a saved tab) keeps its saved copy up to date by itself (savedws.ts `autosaveInto`). */
+  autosaveTabs: boolean;
   /** Layout a new tab starts with: 'auto', '1+2' or a uniform preset id (gridlayout.ts LAYOUT_IDS). */
   defaultLayout: LayoutId;
   /** Accent color (#rrggbb). */
@@ -130,7 +132,7 @@ export interface Settings {
   /** If an account's token expired, the automatic query asks Claude Code to renew it (`claude auth status`). */
   usageRenew: boolean;
   /** Run Claude Code on SSH hosts with an account's `claude setup-token` token (delivered by a handshake; see docs/SECURITY.md).
-   *  Off by default; never imported from a pasted JSON or a backup. */
+   *  Off by default; never imported from a pasted JSON or a backup (except the encrypted backup's trust restore, trustrestore.ts). */
   remoteClaude: boolean;
   /** With `remoteClaude` on and an account holding a token, a click on a saved host opens Claude there (the host's default
    *  account or tag); Shift+click, Shift+Enter in the palette and "Connect (shell)" open the shell. No effect otherwise.
@@ -138,7 +140,8 @@ export interface Settings {
   hostClickClaude: boolean;
   /** Rotation on usage limit also for Claude on SSH hosts (remoterotate.ts): a limit notice in a remote pane relaunches it with
    *  ANOTHER account's token, sent to that host without a click. Needs `autoRotateOnLimit` and `remoteClaude` too. Off by
-   *  default, turned on through a confirmation; never imported from a pasted JSON or a backup, never exported. */
+   *  default, turned on through a confirmation; never imported from a pasted JSON or a backup, never exported (except the encrypted
+   *  backup's trust restore, trustrestore.ts). */
   autoRotateRemote: boolean;
   /** Send the agent variables (`agentEnv` and the account's own) to Claude on SSH hosts, inside the token handshake (never on
    *  a command line or in a file). Off by default: they were written for this computer's agents and may hold keys; never
@@ -252,6 +255,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   closeToTray: true,
   confirmClose: true,
+  autosaveTabs: true,
   defaultLayout: '2x2',
   accent: '#f5b942',
   windowOpacity: 100,
@@ -401,7 +405,7 @@ export const LIMITS = {
 
 /** Keys that "Reset section" resets in each section with settings. */
 export const SECTION_KEYS = {
-  general: ['closeToTray', 'confirmClose', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'paneMetrics', 'autoUpdate'],
+  general: ['closeToTray', 'confirmClose', 'autosaveTabs', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'paneMetrics', 'autoUpdate'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
   agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'flashTaskbar', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
@@ -459,6 +463,7 @@ export function clampSettings(raw: unknown): Settings {
   const s: Settings = {
     closeToTray: bool(r.closeToTray, D.closeToTray),
     confirmClose: bool(r.confirmClose, D.confirmClose),
+    autosaveTabs: bool(r.autosaveTabs, D.autosaveTabs),
     defaultLayout: cleanLayoutId(r.defaultLayout, D.defaultLayout),
     accent: isHexColor(r.accent) ? r.accent.toLowerCase() : D.accent,
     windowOpacity: num(r.windowOpacity, LIMITS.windowOpacity, D.windowOpacity),

@@ -16,7 +16,13 @@ import { DEFAULT_THEME, MAX_CUSTOM_THEMES, hasTheme } from './themes.ts';
 import type { ThemeDef } from './themes.ts';
 import { sanitizeCustomThemes, withUniqueIds } from './themeimport.ts';
 import { t } from './i18n.ts';
-import { mergeSaved, normalizeSaved, SAVED_LIMITS } from './savedws.ts';
+import { mergeSaved, normalizeClosed, normalizeSaved, pushClosed, SAVED_LIMITS } from './savedws.ts';
+import type { ClosedTab, SavedPane } from './savedws.ts';
+import { cleanRemote, isServerLogin } from './remotelaunch.ts';
+import type { RemoteClaudePane } from './remotelaunch.ts';
+import { cleanClaudeArgs } from './claudeargs.ts';
+import { destinationKey } from './hostgrants.ts';
+import { isSessionId } from './model.ts';
 import { cleanMode } from './gridlayout.ts';
 import { cleanFolderPath } from './folderpath.ts';
 import type { SavedWorkspace } from './savedws.ts';
@@ -58,7 +64,24 @@ export interface BackupState {
   accountTags?: AccountTag[];
   /** Accounts that exist only as a token for SSH hosts (sshonly.ts). Optional: older states don't have it. */
   sshOnlyAccounts?: SshOnlyAccount[];
+  /** Recently closed tabs (savedws.ts). Only the full (encrypted) backup carries them. */
+  closedTabs?: ClosedTab[];
 }
+
+// ---------- the full backup (inside an encrypted file, format 3) ----------
+
+/** Settings that widen what agents (or Orchestra for them) may do. A plain backup never carries them and an import never turns
+ *  them on, except the explicit, default-off «Also restore trust settings» of a full (encrypted) restore (`trustPlan`).
+ *  `usageQuery` is not one of them: it reads this computer's own Claude logins, so it is never imported at all. */
+export const TRUST_SETTINGS = ['claudeTrustFolder', 'claudeBypass', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv', 'mcpExposeLocal'] as const;
+export type TrustSettingKey = (typeof TRUST_SETTINGS)[number];
+/** A host's own trust: MCP agent access, Claude status, one shared account, default `claude` arguments (skip permissions…). */
+export interface HostTrust { agentAccess?: AgentAccess; claudeStatus?: true; claudeShared?: true; claudeArgs?: string[] }
+/** What a full backup brings to turn on (only through the opt-in). Hosts by the file's ids. */
+export interface TrustBlock { settings: TrustSettingKey[]; hosts: Record<string, HostTrust> }
+
+/** A pane in a full backup: its conversation as `session` (the local account folder is this computer's). */
+export type FilePane = Pane & { session?: string };
 
 export interface BackupFile {
   app: typeof BACKUP_APP;
@@ -77,6 +100,9 @@ export interface BackupFile {
   accountTags: AccountTag[];
   /** SSH-only accounts (id, name, color, marker; never the token or `hasToken`). Travels with the accounts section. */
   sshOnlyAccounts: SshOnlyAccount[];
+  /** Full backup only: the closed-tabs list and the trust settings (applied only through the opt-in). */
+  closedTabs?: ClosedTab[];
+  trust?: TrustBlock;
 }
 
 /** Already validated and clean: what the import dialog offers. */
@@ -94,6 +120,10 @@ export interface BackupSections {
   accountTags?: AccountTag[];
   /** Absent = the file predates SSH-only accounts (when replacing accounts, the current ones stay). Never with `hasToken`. */
   sshOnlyAccounts?: SshOnlyAccount[];
+  /** Read as a full backup (a decrypted format 3 file): panes may carry `remote`, `session`, `tagId` and `si`. */
+  full?: boolean;
+  closedTabs?: ClosedTab[];
+  trust?: TrustBlock;
 }
 
 export interface BackupSummary {
@@ -243,7 +273,24 @@ function tracksOf(v: unknown): number[] | null {
   return (v as number[]).map((n) => n / sum);
 }
 
-function sanitizePane(raw: unknown, cols: number, rows: number, taken: Set<string>): Pane | null {
+/** A remote pane as a full backup carries it: what the pane remembers, without the host-reported `liveAccountId`. */
+function fileRemote(r: unknown): RemoteClaudePane | undefined {
+  const c = cleanRemote(r);
+  if (!c) return undefined;
+  delete c.liveAccountId;
+  return c;
+}
+
+/** The full fields of a pane read from a full backup (validated; the ids are mapped when applied). */
+function fullFields(raw: Record<string, unknown>, pane: FilePane): void {
+  if (goodId(raw.tagId)) pane.tagId = raw.tagId;
+  const si = cleanLevel(raw.si);
+  if (si) pane.si = si;
+  if (pane.kind === 'ssh' && pane.ref) { const r = fileRemote(raw.remote); if (r) pane.remote = r; }
+  if (pane.kind === 'agent' && isSessionId(raw.session)) pane.session = raw.session;
+}
+
+function sanitizePane(raw: unknown, cols: number, rows: number, taken: Set<string>, full = false): Pane | null {
   if (!isObj(raw)) return null;
   const spec = sanitizeSpec(raw.spec);
   if (!spec) return null;
@@ -266,12 +313,13 @@ function sanitizePane(raw: unknown, cols: number, rows: number, taken: Set<strin
   };
   const ref = text(raw.ref, 200);
   if (ref) pane.ref = ref;
+  if (full) fullFields(raw, pane);
   return pane;
 }
 
 interface WsResult { workspaces: Workspace[]; dropped: number }
 
-function sanitizeWorkspaces(raw: unknown): WsResult {
+function sanitizeWorkspaces(raw: unknown, full = false): WsResult {
   const out: Workspace[] = [];
   let dropped = 0;
   if (!Array.isArray(raw)) return { workspaces: out, dropped };
@@ -288,7 +336,7 @@ function sanitizeWorkspaces(raw: unknown): WsResult {
     wsIds.add(id);
     const panes: Pane[] = [];
     for (const p of w.panes) {
-      const pane = sanitizePane(p, cols.length, rows.length, paneIds);
+      const pane = sanitizePane(p, cols.length, rows.length, paneIds, full);
       if (pane) panes.push(pane); else dropped++;
     }
     const ws: Workspace = { id, name: text(w.name, 60) ?? 'Workspace', cols, rows, panes };
@@ -394,8 +442,29 @@ export function backupFileName(now: Date = new Date()): string {
   return `orchestra-backup-${now.toISOString().slice(0, 10)}.json`;
 }
 
-/** Builds the file. Doesn't mutate `state`. No secrets, no `usageQuery`, no live pane state. */
-export function buildBackup(state: BackupState, meta: { appVersion: string; now?: Date }): BackupFile {
+/** The trust settings and host trust of `state` (what a full backup carries for the opt-in). */
+function trustOf(state: BackupState): TrustBlock {
+  const settings = TRUST_SETTINGS.filter((k) => state.settings[k] === true);
+  const hosts: Record<string, HostTrust> = {};
+  for (const h of state.hosts) {
+    const t: HostTrust = {};
+    if (h.agentAccess && h.agentAccess !== 'none') t.agentAccess = h.agentAccess;
+    if (h.claudeStatus) t.claudeStatus = true;
+    if (h.claudeShared) t.claudeShared = true;
+    const args = cleanClaudeArgs(h.claudeArgs);
+    if (args) t.claudeArgs = args;
+    if (Object.keys(t).length) hosts[h.id] = t;
+  }
+  return { settings, hosts };
+}
+
+/**
+ * Builds the file. Doesn't mutate `state`. No secrets, no `usageQuery`, no live pane state. `full` (the encrypted backup only):
+ * also each pane's remote Claude part, tag, level and conversation, the saved tabs and closed tabs whole, and the trust block;
+ * an import applies the remote panes and trust only through its own opt-in.
+ */
+export function buildBackup(state: BackupState, meta: { appVersion: string; now?: Date; full?: boolean }): BackupFile {
+  const full = meta.full === true;
   const settings = { ...clone(state.settings) } as Partial<Settings>;
   delete settings.usageQuery; // reads a token: only turned on from its dialog
   delete settings.remoteClaude; // sends a token to servers: only turned on by hand
@@ -408,7 +477,8 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
   settings.agentEnv = exportableEnv(state.settings.agentEnv); // own variables: without the ones with secret-looking names
   const hosts = state.hosts.map((h) => {
     const o: Record<string, unknown> = {};
-    // Not `claudeStatus`, `claudeShared` or `agentAccess` either: they are never imported (see sanitizeHost / importedAccess),
+    // Not `claudeStatus`, `claudeShared` or `agentAccess` either: a host never brings them (see sanitizeHost / importedAccess); a
+    // full backup carries them apart, in `trust`, for the encrypted import's explicit opt-in (trustrestore.ts).
     // so they aren't exported. (`claudeShared` makes a new pane take another pane's account over the one picked: set here only.)
     // Nor `claudeArgs` (the host's default `claude` arguments, "skip permissions" included): a file must never make a click
     // on a host run Claude with permissions bypassed. Set on this computer only (and never imported: sanitizeHost has no
@@ -428,11 +498,19 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     const ws: Workspace = {
       id: w.id, name: w.name, cols: [...w.cols], rows: [...w.rows],
       panes: w.panes.map((p) => {
-        const pane: Pane = {
+        const pane: FilePane = {
           id: p.id, col: p.col, row: p.row, colSpan: p.colSpan, rowSpan: p.rowSpan, parked: p.parked,
           kind: p.kind, icon: p.icon, title: p.title, spec: exportSpec(p.spec),
         };
         if (p.ref) pane.ref = p.ref;
+        if (full) {
+          if (p.tagId) pane.tagId = p.tagId;
+          const si = cleanLevel(p.si);
+          if (si) pane.si = si;
+          const r = p.kind === 'ssh' && p.ref ? fileRemote(clone(p.remote)) : undefined;
+          if (r) pane.remote = r;
+          if (p.kind === 'agent' && p.lastSession && !p.lastSession.ended && isSessionId(p.lastSession.id)) pane.session = p.lastSession.id;
+        }
         return pane;
       }),
     };
@@ -443,12 +521,17 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     if (mode) ws.layout = mode;
     return ws;
   });
+  const extra: Pick<BackupFile, 'closedTabs' | 'trust'> = full
+    ? { closedTabs: normalizeClosed(clone(state.closedTabs ?? []), { full: true }), trust: trustOf(state) }
+    : {};
   return scrub({
     app: BACKUP_APP, format: BACKUP_FORMAT, appVersion: meta.appVersion, exportedAt: (meta.now ?? new Date()).toISOString(),
     settings, hosts, accounts, customThemes: clone(state.customThemes), workspaces,
     activeId: state.activeId, ignoredDirs: state.ignoredDirs.filter((d) => typeof d === 'string'),
-    // They already come without live ids, Claude session or secret environment (savedws.ts); normalizeSaved guarantees it again.
-    savedWorkspaces: normalizeSaved(clone(state.savedWorkspaces ?? [])),
+    // Without live ids or secret environment (savedws.ts); a plain backup also without remote panes and conversations (read
+    // without `full`, as a plain file is read back).
+    savedWorkspaces: normalizeSaved(clone(state.savedWorkspaces ?? []), { full }),
+    ...extra,
     // `last` is local (which account this PC opened last): it doesn't travel.
     accountTags: normalizeTags(pruneTags(state.accountTags ?? [], state.accounts, state.sshOnlyAccounts ?? []), { keepLast: false }),
     // Name, color and marker only: the token stays in this computer's vault, `hasToken` doesn't travel.
@@ -464,7 +547,11 @@ export function serializeBackup(b: BackupFile): string {
 
 const fail = (error: string): ParseBackupResult => ({ ok: false, error });
 
-export function parseBackup(input: string): ParseBackupResult {
+/** Reads a backup file. `full`: the backup inside a decrypted format 3 file (its remote panes, conversations, closed tabs and
+ *  trust block are read too, still validated; they are applied only through the import's opt-ins). A plain file is never read
+ *  `full`, whatever it contains. */
+export function parseBackup(input: string, opts: { full?: boolean } = {}): ParseBackupResult {
+  const full = opts.full === true;
   if (typeof input !== 'string' || !input.trim()) return fail(t('settings.data.backup.errEmpty'));
   const bytes = new TextEncoder().encode(input).length;
   if (bytes > MAX_BACKUP_BYTES) return fail(t('settings.data.backup.errTooBig', { mb: Math.round(MAX_BACKUP_BYTES / 1048576) }));
@@ -492,7 +579,7 @@ export function parseBackup(input: string): ParseBackupResult {
   if (Array.isArray(raw.sshOnlyAccounts) && raw.sshOnlyAccounts.length > SSH_ONLY_LIMITS.count) return fail(t('settings.data.backup.errTooMany', { what: 'sshOnlyAccounts' }));
 
   let ws: WsResult;
-  try { ws = sanitizeWorkspaces(wsRaw); } catch { return fail(t('settings.data.backup.errTooMany', { what: 'panes' })); }
+  try { ws = sanitizeWorkspaces(wsRaw, full); } catch { return fail(t('settings.data.backup.errTooMany', { what: 'panes' })); }
 
   const hosts: Host[] = [];
   const hostIds = new Set<string>();
@@ -515,7 +602,13 @@ export function parseBackup(input: string): ParseBackupResult {
     ignoredDirs: dirsRaw.filter((d): d is string => typeof d === 'string').map((d) => d.slice(0, 500)),
   };
   if (typeof raw.activeId === 'string' && ws.workspaces.some((w) => w.id === raw.activeId)) sections.activeId = raw.activeId;
-  if (Array.isArray(raw.savedWorkspaces)) sections.savedWorkspaces = normalizeSaved(raw.savedWorkspaces);
+  if (Array.isArray(raw.savedWorkspaces)) sections.savedWorkspaces = normalizeSaved(raw.savedWorkspaces, { full });
+  if (full) {
+    sections.full = true;
+    if (Array.isArray(raw.closedTabs)) sections.closedTabs = normalizeClosed(raw.closedTabs, { full: true });
+    const tr = parseTrust(raw.trust);
+    if (tr) sections.trust = tr;
+  }
   // SSH-only accounts: their own list, never a folder account; never `hasToken` (the token doesn't travel); an id the file
   // also gives a folder account is dropped (one id = one vault entry).
   if (Array.isArray(raw.sshOnlyAccounts)) sections.sshOnlyAccounts = normalizeSshOnly(raw.sshOnlyAccounts, sections.accounts.map((a) => a.id), { keepToken: false });
@@ -534,6 +627,28 @@ export function parseBackup(input: string): ParseBackupResult {
     return fail(t('settings.data.backup.errNothing'));
   }
   return { ok: true, summary, sections };
+}
+
+const ACCESS: readonly AgentAccess[] = ['none', 'read', 'ask', 'full'];
+
+/** The trust block of a full file: only known settings (as a list), hosts by a simple id with known values. */
+function parseTrust(raw: unknown): TrustBlock | undefined {
+  if (!isObj(raw)) return undefined;
+  const settings = Array.isArray(raw.settings) ? TRUST_SETTINGS.filter((k) => (raw.settings as unknown[]).includes(k)) : [];
+  const hosts: Record<string, HostTrust> = {};
+  if (isObj(raw.hosts)) {
+    for (const [id, v] of Object.entries(raw.hosts).slice(0, BACKUP_LIMITS.hosts)) {
+      if (!goodId(id) || FORBIDDEN_KEYS.has(id) || !isObj(v)) continue;
+      const t: HostTrust = {};
+      if (ACCESS.includes(v.agentAccess as AgentAccess) && v.agentAccess !== 'none') t.agentAccess = v.agentAccess as AgentAccess;
+      if (v.claudeStatus === true) t.claudeStatus = true;
+      if (v.claudeShared === true) t.claudeShared = true;
+      const args = cleanClaudeArgs(v.claudeArgs);
+      if (args) t.claudeArgs = args;
+      if (Object.keys(t).length) hosts[id] = t;
+    }
+  }
+  return { settings, hosts };
 }
 
 // ---------- import: apply (pure; the store writes the result) ----------
@@ -598,13 +713,70 @@ function mergeTags(cur: AccountTag[], incoming: AccountTag[], accMap: Map<string
 }
 /** What `mergeBackup` / `replaceFromBackup` return. `hostMap`: file host id -> the id it has now (added, renamed or the existing
  * duplicate), for the hosts section only; the encrypted backup uses it to put each saved secret on the right host. */
-export interface BackupResult { state: BackupState; report: BackupReport; hostMap: Record<string, string> }
+export interface BackupResult {
+  state: BackupState; report: BackupReport; hostMap: Record<string, string>;
+  /** What came from the file (for `finishImport` and the encrypted backup's plan): its tabs, saved and closed tabs (ids in
+   *  `state`), the hosts it ADDED here (not already here with the same id and destination), its accounts (file id -> final id)
+   *  and the ones it added. */
+  origin: ImportOrigin;
+}
+export interface ImportOrigin {
+  workspaces: string[]; saved: string[]; closed: string[];
+  addedHosts: string[];
+  accMap: Record<string, string>;
+  addedAccounts: string[];
+}
+
+interface MapCtx {
+  hostMap: Map<string, string>; accMap: Map<string, string>; tagMap: Map<string, string>;
+  state: BackupState; now: number;
+}
+
+/**
+ * The full fields of a pane that came from a file, onto this computer's ids: its tag through the tags applied, its remote
+ * account through the accounts applied (the server's own login names none), its host only if the hosts section mapped it, its
+ * conversation only with its account mapped. Anything that does not map is dropped (a file id could be an unrelated id here):
+ * a remote pane without a mapped host or account becomes a plain SSH pane. `live`: a tab's pane (its conversation becomes
+ * `lastSession` with the account folder here); otherwise a saved or closed tab's pane (keeps `session`; its remote part gets
+ * the destination of its host here).
+ */
+function mapFull(p: FilePane | SavedPane, c: MapCtx, live: boolean): void {
+  if (p.tagId) { const to = c.tagMap.get(p.tagId); if (to) p.tagId = to; else delete p.tagId; }
+  const hosts = new Set(c.hostMap.values());
+  const accs = new Set(c.accMap.values());
+  if (p.remote) {
+    const acc = isServerLogin(p.remote.accountId) ? p.remote.accountId : c.accMap.get(p.remote.accountId);
+    const host = p.ref && hosts.has(p.ref) ? c.state.hosts.find((h) => h.id === p.ref) : undefined;
+    if (!acc || !host) { stripRemote(p); }
+    else {
+      p.remote.accountId = acc;
+      if (!live) (p as SavedPane).remote!.dest = destinationKey(host);
+    }
+  }
+  const session = (p as { session?: string }).session;
+  if (live && 'session' in p) delete (p as FilePane).session;
+  if (session && p.kind === 'agent' && p.ref && accs.has(p.ref)) {
+    const a = c.state.accounts.find((x) => x.id === p.ref);
+    if (live && a) (p as Pane).lastSession = { id: session, dir: a.dir, since: c.now };
+  } else if (!live) delete (p as SavedPane).session;
+}
+
+/** A remote pane from a file that can't stay one: a plain SSH pane of its host (as a plain backup brings it). */
+function stripRemote(p: FilePane | SavedPane): void {
+  delete p.remote;
+  delete p.tagId;
+  p.icon = 'server';
+}
+
+const savedIds = (list: readonly { id: string }[] | undefined): Set<string> => new Set((list ?? []).map((s) => s.id));
 
 /** Merge: adds what isn't there (dedupe by id, then by destination/folder), with new ids on collisions. Doesn't mutate `current` or `backup`. */
 export function mergeBackup(current: BackupState, backup: BackupSections, picks: BackupPicks): BackupResult {
   const state = clone(current);
   const src = clone(backup);
   const report = emptyReport('merge');
+  const fileWs: string[] = [];
+  const ctx = (): MapCtx => ({ hostMap, accMap, tagMap, state, now: Date.now() });
   const hostMap = new Map<string, string>();
   const accMap = new Map<string, string>();
   const themeMap = new Map<string, string>();
@@ -644,7 +816,9 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
       if (!dupe && a.isDefault) dupe = state.accounts.find((x) => x.isDefault && providerOf(x) === p);
       if (dupe) { accMap.set(a.id, dupe.id); report.accountsSkipped++; continue; }
       const oldId = a.id;
-      if (byId.has(a.id) || sshHere.has(idKey(a.id))) a.id = freeId([...byId.keys(), ...sshHere], () => uid('acc'));
+      // Compared as vault names (Credential Manager ignores case): `ACC-x` from a file is not a new account next to `acc-x`
+      // here, or the two would share one `claude-token:` entry.
+      if ([...byId.keys()].some((k) => idKey(k) === idKey(a.id)) || sshHere.has(idKey(a.id))) a.id = freeId([...byId.keys(), ...sshHere], () => uid('acc'));
       accMap.set(oldId, a.id);
       state.accounts.push(a); byId.set(a.id, a); byDir.set(`${p}|${normDir(a.dir)}`, a);
       addedAccounts.push(a);
@@ -717,18 +891,32 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
         if (paneIds.has(p.id)) { const n = uid('t'); renamed.set(p.id, n); p.id = n; }
         paneIds.add(p.id);
         remapPane(p, hostMap, accMap);
+        if (src.full) mapFull(p, ctx(), true);
       }
       if (w.focusId && renamed.has(w.focusId)) w.focusId = renamed.get(w.focusId);
       state.workspaces.push(w);
+      fileWs.push(w.id);
       report.workspacesAdded++;
       report.panesAdded += w.panes.length;
     }
     if (src.savedWorkspaces?.length) {
-      for (const s of src.savedWorkspaces) for (const p of s.panes) remapPane(p, hostMap, accMap);
+      for (const s of src.savedWorkspaces) for (const p of s.panes) { remapPane(p, hostMap, accMap); if (src.full) mapFull(p, ctx(), false); }
       const m = mergeSaved(state.savedWorkspaces ?? [], src.savedWorkspaces);
       state.savedWorkspaces = m.list;
       report.savedAdded = m.added;
       report.savedSkipped = m.skipped;
+    }
+    if (src.full && src.closedTabs?.length) {
+      let list = state.closedTabs ?? [];
+      const have = savedIds(list);
+      // Oldest first, so the file's newest ends up first; a tab id already here is the same closed tab (skipped).
+      for (const c of [...src.closedTabs].reverse()) {
+        if (have.has(c.id)) continue;
+        for (const p of c.panes) { remapPane(p, hostMap, accMap); mapFull(p, ctx(), false); }
+        const { savedId: _s, ...rest } = c; // its link names the file's saved tabs
+        list = pushClosed(list, rest).list;
+      }
+      state.closedTabs = list;
     }
   }
 
@@ -749,7 +937,17 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
   }
   state.hosts = pruneHostDefaults(state);
   pruneLinks(state);
-  return { state, report, hostMap: Object.fromEntries(hostMap) };
+  const before = { saved: savedIds(current.savedWorkspaces), closed: savedIds(current.closedTabs) };
+  const accHere = new Set([...current.accounts.map((a) => idKey(a.id)), ...(current.sshOnlyAccounts ?? []).map((a) => idKey(a.id))]);
+  const origin: ImportOrigin = {
+    workspaces: fileWs,
+    saved: (state.savedWorkspaces ?? []).filter((s) => !before.saved.has(s.id)).map((s) => s.id),
+    closed: (state.closedTabs ?? []).filter((c) => !before.closed.has(c.id)).map((c) => c.id),
+    addedHosts: addedHosts.map((h) => h.id),
+    accMap: Object.fromEntries(accMap),
+    addedAccounts: [...new Set(accMap.values())].filter((id) => !accHere.has(idKey(id))),
+  };
+  return { state, report, hostMap: Object.fromEntries(hostMap), origin };
 }
 
 /** Replaces the checked sections with the file's (the rest stays the same). Doesn't mutate `current` or `backup`. */
@@ -805,13 +1003,13 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     }
     if (replaceLocal) {
       // Same id as an account that already holds a token here: its vault entry (`claude-token:<id>`) is still valid.
-      const hadToken = new Set(current.accounts.filter((a) => a.hasToken).map((a) => a.id));
+      const hadToken = new Set(current.accounts.filter((a) => a.hasToken).map((a) => idKey(a.id)));
       // A folder account never takes an SSH-only account's id (as a vault name): it gets a new one.
       const sshKeys = new Set(ssh.map((a) => idKey(a.id)));
       const taken = [...src.accounts.map((a) => a.id), ...ssh.map((a) => a.id)];
       state.accounts = src.accounts.map((a) => {
         if (sshKeys.has(idKey(a.id))) { const id = freeId(taken, () => uid('acc')); taken.push(id); return { ...a, id, hasToken: undefined }; }
-        return hadToken.has(a.id) && providerOf(a) === 'claude' ? { ...a, hasToken: true } : a;
+        return hadToken.has(idKey(a.id)) && providerOf(a) === 'claude' ? { ...a, hasToken: true } : a;
       }).map((a) => { if (a.hasToken === undefined) delete a.hasToken; return a; });
       src.accounts.forEach((a, i) => accMap.set(a.id, state.accounts[i].id)); // same order; re-IDed ones map to their new id
       state.ignoredDirs = src.ignoredDirs;
@@ -855,15 +1053,34 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     state.customThemes = src.customThemes;
     report.themesAdded = src.customThemes.length;
   }
+  const hostMap: Record<string, string> = picks.hosts ? Object.fromEntries(state.hosts.map((h) => [h.id, h.id])) : {};
+  const tagMap = new Map(fileTagsApplied ? (src.accountTags ?? []).map((tg) => [tg.id, tg.id] as const) : []);
+  const ctx: MapCtx = { hostMap: new Map(Object.entries(hostMap)), accMap, tagMap, state, now: Date.now() };
+  const origin: ImportOrigin = {
+    workspaces: [], saved: [], closed: [],
+    addedHosts: picks.hosts ? state.hosts.filter((h) => !sameHost.has(h.id)).map((h) => h.id) : [],
+    accMap: Object.fromEntries(accMap),
+    addedAccounts: [...accMap.values()],
+  };
   if (picks.workspaces && src.workspaces.length) {
+    if (src.full) for (const w of src.workspaces) for (const p of w.panes) mapFull(p, ctx, true);
     state.workspaces = src.workspaces;
     state.activeId = src.activeId ?? src.workspaces[0].id;
+    origin.workspaces = src.workspaces.map((w) => w.id);
     report.workspacesAdded = src.workspaces.length;
     report.panesAdded = src.workspaces.reduce((n, w) => n + w.panes.length, 0);
   }
   if (picks.workspaces && src.savedWorkspaces) {
+    if (src.full) for (const s of src.savedWorkspaces) for (const p of s.panes) mapFull(p, ctx, false);
     state.savedWorkspaces = src.savedWorkspaces;
+    origin.saved = src.savedWorkspaces.map((s) => s.id);
     report.savedAdded = src.savedWorkspaces.length;
+  }
+  if (picks.workspaces && src.full && src.closedTabs) {
+    // Their links to saved tabs name the file's ids: dropped (a reopened tab is simply not linked).
+    for (const c of src.closedTabs) { delete c.savedId; for (const p of c.panes) mapFull(p, ctx, false); }
+    state.closedTabs = src.closedTabs;
+    origin.closed = src.closedTabs.map((c) => c.id);
   }
   if (picks.settings && src.settings) {
     state.settings = importedSettings(current.settings, src.settings, state.customThemes, new Map());
@@ -871,8 +1088,7 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
   } else if (!hasTheme(state.settings.theme, state.customThemes)) {
     state.settings = { ...state.settings, theme: DEFAULT_THEME };
   }
-  const hostMap: Record<string, string> = picks.hosts ? Object.fromEntries(state.hosts.map((h) => [h.id, h.id])) : {};
-  return { state, report, hostMap };
+  return { state, report, hostMap, origin };
 }
 
 /** Subscription links that name no Claude account of `st` (or the account itself) are dropped, in both lists. */
