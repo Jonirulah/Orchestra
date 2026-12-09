@@ -287,8 +287,24 @@ is in neither list into a plain SSH pane (nothing run on the server). `demoteFor
 token, ends the kept-alive sessions that run with it (`accountId` or `liveAccountId`; `endOnServer` builds its own spec) and
 demotes the panes that fail `launchableAccount`. *Automatic* on a host rotates with `settings.lastRemoteAccountId`, not `lastAccountId`.
 
+An account's own login on a server (plan F6.1): `Host.claudeLogins` lists the account ids that run there with their own login;
+`signInOf(host, accountId)` (`remotelaunch.ts`) gives `server`, `login` (the host's tick wins over a token) or `token`, and
+`remoteClaudeSpec` emits `loginAccount` instead of `tokenKey`. Rust (`remote_launch::credential`) takes exactly one of the three;
+`login_prep` makes `~/.orchestra/claude-accounts/<id>` (links `projects` and `settings.json` to the default folder) before the
+marker, the handshake carries no token line, and `claude` runs with `CLAUDE_CONFIG_DIR` set to it. Host-aware account lists:
+`remoteAccounts(accounts, sshOnly, host)` (token holders plus the host's logins; the store's `remoteAccountsOn`, `launchableOn`) for
+menus, switches and launch checks, and `autoRemoteAccounts` (a login only once in `Host.claudeLoginsReady`, set by `noteLoginWorks`
+from a status line with usage) for Automatic, tags and rotation. `RemoteClaudePane.loginOf` marks a pane that last ran with its
+account's login: set only by what really ran, `markAtLaunch` (a plain pane, in the `remoteSpawn` hook's `noteLaunch`) or
+`markFromReport` (a kept-alive one, from the 7503 report, which now carries `ORCHESTRA_SIGNIN`); `loginLost` makes the spec carry
+no sign-in when the host dropped it, so Rust refuses instead of typing the token; `saveHost` clears the marks (also in saved and
+closed tabs: `clearLoginMarks`) only for an untick made in the host dialog, and re-picking the account in the pane's menu clears it. `signOutOnHost` runs
+`remote_claude_logout` (`remote_launch::logout_script` over `remote_claude::run`); `signOutEverywhere` does it when an account is
+removed. Backups: `claudeLogins` only in the full backup's trust block (`HostTrust`), mapped through `origin.accMap` by `trustPlan`
+(`hostLogins` item) and honoured by `finishImport`'s `remoteAllowed`; Replace keeps them for the same host and destination.
+
 Which account a remote pane uses (`hostclaude.ts`): `openRemoteClaude(hostId, target)` resolves a `ClaudeTarget` (automatic, a tag or
-an account; `null` = the host's `claudeAccount`) with `resolveRemote`, whose candidates are only `tokenAccounts`. `clickHost` is the
+an account; `null` = the host's `claudeAccount`) with `resolveRemote`, whose candidates are `autoRemoteAccounts` of that host (an account asked for by name: `remoteAccounts`). `clickHost` is the
 sidebar / palette click, gated by `clickOpensClaude` (remote Claude on, `hostClickClaude` on, a token account). `pruneAccountRefs`
 clears pane tags and host defaults that name a removed tag or account (also after a backup restore); `backup.ts` maps host
 defaults through the same account / tag maps as tag members (`pruneHostDefaults` at the end).

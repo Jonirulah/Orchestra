@@ -411,7 +411,8 @@ What it does: a saved host's menu gets *Open Claude here*. The pane runs the sys
 Claude Code on the server, in the host's Claude folder, signed in as the chosen Orchestra account through a long-lived token made
 with `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`). Nothing is installed on the server.
 
-**Rule change.** Elsewhere, secrets never go into environment values. Here the token (and, with their own opt-in, the agent
+**Rule change.** (A second one, per account and host, lets an account's own Claude login live on a server's disk: see
+[An account's own login on a server](#an-accounts-own-login-on-a-server-unreleased).) Elsewhere, secrets never go into environment values. Here the token (and, with their own opt-in, the agent
 variables: see [Session options](#session-options-folder-name-claude-arguments-the-servers-own-login-agent-variables)) goes, by
 design, into the environment of **one remote process**: the `claude` that the remote script `exec`s (it is set only on that `exec` line, so no other program the
 script runs inherits it). It never goes into a local environment value, `ssh`'s arguments, `state.json`, backups, logs, error
@@ -474,8 +475,9 @@ Residual risks (also stated in the confirmation):
 
 ### Token-only accounts
 
-An account can exist only as its token (*Add account → Claude → Token only (SSH hosts)*, offered only while the setting is on).
-It changes nothing in how the token travels; it only removes the local side:
+An account can exist only as its token (*Add account → Claude → SSH hosts only*, offered only while the setting is on), or, since
+plan F6.1, with no token at all, used only through its own login on the servers that tick it (see
+[An account's own login on a server](#an-accounts-own-login-on-a-server-unreleased)). It changes nothing in how the token travels; it only removes the local side:
 
 - **Its own list.** These accounts are saved under `sshOnlyAccounts` in `state.json` (id, name, color, `provider: 'claude'`,
   the `sshOnly` marker and `hasToken`), never in `accounts`, and their type has no folder field. Everything that works with
@@ -719,6 +721,70 @@ host has no *Claude status* (it can't tell).
 arrow keys; selecting with the mouse is then tmux's, and Shift+drag selects in the pane as with any program that uses the mouse)
 and a 50 000-line history, set with `-g` on Orchestra's own tmux server only (`-L orchestra`), before the session's pane is
 created. A Claude pane on the alternate screen with no mouse reporting drops the wheel instead of sending arrow keys.
+
+### An account's own login on a server (unreleased)
+
+**Rule change (stated and justified here).** Until now nothing Orchestra does leaves a credential on a server's disk: an account
+token is typed into the environment of one remote `claude` and never written there. Now, **per account and per host, as an
+explicit choice**, an account can run on a server with **its own Claude login there**, and that login is then a file on the
+server's disk, written by Claude, not by Orchestra. Why: some accounts can't or shouldn't be used through a long-lived
+`setup-token` token (it is not tied to a server, and Orchestra types it at every launch); signing in once on a server you trust
+gives that server Claude's own renewable login, as running `claude` there by hand would, while Orchestra keeps managing the
+pane (folder, resume, keep alive, rotation, restore). What bounds it:
+
+- **Explicit, per account and host, off by default.** Host dialog → *Accounts signed in on this server* lists every Claude account
+  with a checkbox; ticking one says that its login will be saved on that server's disk. It is saved on the host
+  (`claudeLogins`, account ids only) on this computer only: never in a plain backup or *Export hosts*, never imported from them.
+  The encrypted backup carries it for its explicit, default-off trust restore, which lists it (*Full backup inside the encrypted
+  file*). Changing the host's destination drops it (it was chosen for the old server), like agent access and Claude status.
+  It is still behind *Run Claude on SSH hosts*.
+- **Orchestra never sees the credentials.** The pane runs `claude` with `CLAUDE_CONFIG_DIR=~/.orchestra/claude-accounts/<id>` on the
+  server, and the user signs in **inside the pane**, in Claude's own first-run flow (checked with Claude Code 2.1.197: a new folder
+  shows the theme step and then *Select login method*). Claude writes and renews `.credentials.json` there. Orchestra sends no token
+  for that account on that host (the login wins over a token the account may also hold there), never reads the vault for it, and
+  never reads, copies or transfers anything from that folder. On macOS servers Claude keeps the login in the Keychain instead.
+- **The folder.** Made by the launch script before the handshake marker (`remote_launch.rs` `login_prep`): refused if `$HOME` is
+  empty or `~/.orchestra`, `~/.orchestra/claude-accounts` or the account folder is a symlink (`mkdir -p` and `chmod` would follow
+  it); created with umask 077 and `chmod 700` on all three. Inside it, `projects` is a link to the server's default
+  `projects` (so every account and sign-in sees the same conversations; a real folder there stops the launch) and
+  `settings.json` a link to the default `settings.json` when nothing is there (Claude writes through the link, checked on 2.1.197,
+  and a dangling link is fine), so Orchestra's status line and your settings apply. Nothing else is written: no `.claude.json`
+  seeding (a seeded "onboarding done" shows only *Not logged in · Run /login* instead of the login flow). The account id is the
+  only variable part, checked in Rust (`is_account_id`: a letter or digit first, then letters, digits, `_`, `.`, `-`; never `..`).
+- **Exactly one sign-in per launch.** The spec carries one of `tokenKey`, `serverLogin` or `loginAccount`; Rust (`credential`)
+  refuses none or several. In the script, the server's own exported `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and
+  `ANTHROPIC_AUTH_TOKEN` are unset before `exec`, and the agent variables may not name them (as next to a token), so the pane
+  really runs that account's login. `O` and `C` join the reserved variable names.
+- **A lost choice never sends the token.** A pane remembers that it last ran with its account's own login (`remote.loginOf`, in
+  `state.json`, saved tabs and the full backup, remapped with the account id). The mark comes only from what really ran: a plain
+  pane's launch that carried the login, or a kept-alive session's nonce-bound report (`ORCHESTRA_SIGNIN=login`; a session born
+  with the token never marks the pane, even after the host ticks the login). If its host no longer lists that login when the pane
+  launches again (reconnect, restart, restore, a replace, a sign-out), the spec carries no sign-in and Rust refuses the launch; the
+  pane says why. Only an untick in the host dialog, which warns about the open panes (and also clears the marks of saved and
+  closed tabs), or picking that same account again by hand in the pane's menu, lets those panes use the account's token.
+- **Automatic choices.** *Automatic*, a tag, *Next account in tag* and the rotation on a usage limit pick an account's own login on a
+  host only once Orchestra saw it working there: a status line with usage from a pane that ran with it (needs *Claude status*;
+  `claudeLoginsReady`, this computer only, never in a backup). A fresh folder stops at Claude's sign-in, and a rotation would leave
+  the pane there. Choosing the account by hand is always possible.
+- **Sign out.** The host dialog's *Sign out on this server* (two clicks; refused while an open pane here still runs it) runs one
+  no-terminal `ssh` with a constant script (`logout_script`, the account id is its only variable part): it ends Orchestra's
+  kept-alive sessions marked with that account and `ORCHESTRA_SIGNIN=login` (on Orchestra's own tmux server only), runs
+  `claude auth logout` with that folder, removes the `projects` and `settings.json` links as links, and deletes the folder. If the
+  folder or a parent is a link, or `projects` is not a link, nothing at all happens (checked first). Panes that ran with it keep
+  their mark, so they fail closed instead of switching to the token. If `claude` is missing or its logout fails, the
+  folder is still deleted and the toast says the login may still be valid at Anthropic. **Removing an account** from Orchestra
+  tries the same on every host that lists it and names the failures (its plain panes still running there are closed first, so
+  none writes the folder again), so its credentials don't stay on a server with no card to remove them. A Replace restore keeps
+  the SSH-only accounts a host here signs in with. A backup restore that drops an account only unlists it (nothing runs on a server without a click): sign it out
+  there by hand (`rm -rf ~/.orchestra/claude-accounts/<id>` after `claude auth logout` with that folder).
+- **Kept alive.** A session records how it signs in (`ORCHESTRA_SIGNIN=token|server|login`, next to `ORCHESTRA_ACCOUNT`) and reports
+  it on reattach (OSC 7503, nonce-bound). A session keeps the sign-in it was born with until it ends (reattaching sends nothing), so
+  ticking or unticking applies to new sessions; a token session stays a token session (removing the token still ends it).
+- **Residual risks.** The account folder shares the server's `settings.json` (by design: the status line), so an `apiKeyHelper` or
+  an `env` block there, or a variable such as `ANTHROPIC_BASE_URL` exported by the server's shell, still applies, as it would to a
+  `claude` you run there by hand. Anyone who is root on that server, or runs as your user there, can read the credentials file, use the
+  account and keep its login after you remove the account here (revoke it from your Claude account). A server you share or don't
+  trust should use a token, or nothing. Conversations of all accounts on a server are one folder, as before.
 
 ### Sleeping panes (hibernate, detach, "Make it live") and kept-alive rotation
 
@@ -1298,7 +1364,10 @@ mode or a section tick changes. It lists every item it will turn on, computed af
   `remoteAgentEnv`, `mcpExposeLocal`; only those off here. `usageQuery` is never imported (it reads this PC's own logins).
 - host trust (only with *Hosts* ticked, and only for hosts this import **added** with the file's destination unchanged; a host that
   was already here keeps its own): MCP agent access, Claude status, *share one account*, default `claude` arguments (the list says when
-  they skip permissions).
+  they skip permissions), and the accounts that sign in there with their own login (by the file's account ids, mapped to the
+  accounts this import applied; only with *Accounts* ticked; the list says their credentials stay on that server; see
+  [An account's own login on a server](#an-accounts-own-login-on-a-server-unreleased)). A remote pane of such an account on
+  such a host stays a remote pane (it sends no token).
 - host keys: same rule (hosts this import added). Rust appends them (`hostkey::trust`, append-only) only if this PC's ssh resolves the
   target host to the same name and port the file recorded, with no `HostKeyAlias` or other known_hosts file, and only if there is **no
   key for it here yet** (a key next to an existing one would widen what ssh accepts, and a key for a host you saved but never

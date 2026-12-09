@@ -212,9 +212,9 @@ export async function remoteClaudeEnd(spec: SpawnSpec): Promise<boolean> {
   return invoke<boolean>('remote_claude_end', { spec });
 }
 /** A kept-alive pane reattached: the account its session was born with (checked against the launch's nonce in Rust). */
-export async function onRemoteAccount(cb: (id: string, account: string | null) => void): Promise<UnlistenFn> {
+export async function onRemoteAccount(cb: (id: string, account: string | null, login: boolean) => void): Promise<UnlistenFn> {
   if (!inTauri) return () => {};
-  return listen<{ id: string; account: string | null }>('remote-account', (e) => cb(e.payload.id, e.payload.account));
+  return listen<{ id: string; account: string | null; login?: boolean }>('remote-account', (e) => cb(e.payload.id, e.payload.account, e.payload.login === true));
 }
 /** Remote Claude panes allowed (Rust refuses them until this says so). */
 export async function setRemoteClaude(enabled: boolean): Promise<void> {
@@ -968,6 +968,13 @@ export async function remoteTmuxSessions(dest: import('./imagepaste.ts').UploadD
       { name: 'orch-demo0002', activity: now - 7200, cwd: '/home/dev', title: null, account: '@server', sessionId: null, ready: true, attached: 1 },
     ],
   };
+}
+/** What "Sign out on this server" did (remote_launch.rs `Logout`). */
+export type ServerLogout = 'removed' | 'removedNoLogout' | 'missing' | 'notOurs';
+/** Signs an account out of its own login on a host and removes its folder there (plan F6.1). Throws `hostkey`, `auth`, … */
+export async function remoteClaudeLogout(dest: import('./imagepaste.ts').UploadDest, account: string): Promise<ServerLogout> {
+  if (inTauri) return invoke<ServerLogout>('remote_claude_logout', { dest, account });
+  return 'removed';
 }
 /** A saved Claude conversation of a folder (conversations.rs). Texts come from transcripts: data, already cleaned and cut. */
 export interface ConversationRow { id: string; modified: number | null; customTitle: string | null; summary: string | null; firstPrompt: string | null }

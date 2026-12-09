@@ -6,7 +6,7 @@ import { providerOf, sshArgs, sshEnv } from './model.ts';
 import type { Account, Host, HostKeyPolicy, PaneSpec } from './model.ts';
 import { kindOf } from './agentkinds.ts';
 import { isTmuxName } from './tmuxaccount.ts';
-import { cleanName } from './sshonly.ts';
+import { cleanName, idKey, isAccountId } from './sshonly.ts';
 import type { RemoteAccount, SshOnlyAccount } from './sshonly.ts';
 import { cleanClaudeArgs } from './claudeargs.ts';
 
@@ -40,13 +40,19 @@ export interface RemoteClaudePane {
   args?: string[];
   /** Name shown in the pane header ("Open Claude here…", or followed from Claude's `/rename`). */
   name?: string;
+  /** Set to `accountId` when the pane's last launch ran with that account's own login on its host (plan F6.1). If the host
+   *  no longer lists that login, the next launch stops instead of sending the account's token (`remoteClaudeSpec`). */
+  loginOf?: string;
 }
 
 /** What goes to Rust inside the spawn spec. Built at launch time from the saved host and account, never saved. Exactly one of
- *  `tokenKey` and `serverLogin` (Rust refuses a spec with neither). */
+ *  `tokenKey`, `serverLogin` and `loginAccount` (Rust refuses a spec with none or several). */
 export interface RemoteClaudeSpawn {
   tokenKey?: string;
   serverLogin?: true;
+  /** The account's own login on this server (plan F6.1): `claude` runs with that account's folder there
+   *  (`~/.orchestra/claude-accounts/<id>`). No token is sent. */
+  loginAccount?: string;
   cwd: string;
   sessionId: string;
   tmux?: string;
@@ -106,16 +112,87 @@ export function newSessionId(rand: () => string = () => crypto.randomUUID()): st
   return rand().toLowerCase();
 }
 
-/** Claude accounts that hold a token: the only ones a remote Claude pane can use. The local ones first, then the SSH-only
- *  ones (accounts that exist only as a token; see sshonly.ts). */
+/** Claude accounts that hold a token. The local ones first, then the SSH-only ones (see sshonly.ts). */
 export function tokenAccounts(accounts: readonly Account[], sshOnly: readonly SshOnlyAccount[] = []): RemoteAccount[] {
   return [...accounts.filter((a) => a.hasToken === true && kindOf(providerOf(a)).launch.adapter === 'claude'), ...sshOnly.filter((a) => a.hasToken === true)];
 }
 
-/** The account a remote pane can launch with: it exists (a local Claude account or an SSH-only one) and holds a token.
- *  When the user removes an account or its token, the panes that fail this become plain SSH panes (store `demoteFor`). */
-export function launchableAccount(accounts: readonly Account[], sshOnly: readonly SshOnlyAccount[], id: string | undefined): RemoteAccount | undefined {
-  return id ? tokenAccounts(accounts, sshOnly).find((a) => a.id === id) : undefined;
+// ---------- an account's own login on a server (plan F6.1) ----------
+
+/** Most accounts a host can list as signed in there. */
+export const HOST_LOGINS_MAX = 100;
+
+/** Saved value -> the account ids a host lists as "signed in on this server" (valid ids, once each compared as vault names,
+ *  at most `HOST_LOGINS_MAX`), or undefined when there are none. */
+export function cleanClaudeLogins(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of v) {
+    if (!isAccountId(id) || seen.has(idKey(id))) continue;
+    seen.add(idKey(id));
+    out.push(id);
+    if (out.length >= HOST_LOGINS_MAX) break;
+  }
+  return out.length ? out : undefined;
+}
+
+/** Does host `h` run account `id` with the account's own login there (its explicit per-host choice)? */
+export function hostLogin(h: Pick<Host, 'claudeLogins'> | undefined, id: string | undefined): boolean {
+  return !!h && !!id && !isServerLogin(id) && (h.claudeLogins ?? []).some((x) => idKey(x) === idKey(id));
+}
+
+/** How a remote pane of account `id` signs in on host `h`: the server's own login, the account's own login there (the host's
+ *  choice wins over a token), or the account's token. */
+export type SignIn = 'server' | 'login' | 'token';
+export function signInOf(h: Pick<Host, 'claudeLogins'> | undefined, id: string): SignIn {
+  if (isServerLogin(id)) return 'server';
+  return hostLogin(h, id) ? 'login' : 'token';
+}
+
+/** The pane last ran with its account's own login on `h`, and `h` no longer lists that login. */
+export function loginLost(h: Pick<Host, 'claudeLogins'> | undefined, r: Pick<RemoteClaudePane, 'accountId' | 'loginOf'>): boolean {
+  return r.loginOf !== undefined && r.loginOf === r.accountId && !hostLogin(h, r.accountId);
+}
+
+/** The pane's mark after a launch that really starts a process (a plain remote pane; a kept-alive one learns it from its
+ *  session's report: `markFromReport`): it ran with its account's own login exactly when the spec carried it. A spec with no
+ *  sign-in (a lost login: Rust refuses it) leaves the mark as it was, so the pane keeps failing closed. */
+export function markAtLaunch(r: Pick<RemoteClaudePane, 'accountId' | 'loginOf' | 'tmux'>, rc: Pick<RemoteClaudeSpawn, 'tokenKey' | 'serverLogin' | 'loginAccount'> | undefined): string | undefined {
+  if (!rc || r.tmux) return r.loginOf;
+  if (!rc.tokenKey && !rc.serverLogin && !rc.loginAccount) return r.loginOf;
+  return rc.loginAccount && rc.loginAccount === r.accountId ? r.accountId : undefined;
+}
+
+/** The pane's mark after its kept-alive session reported (Rust, nonce-bound): created now with the pane's sign-in, or
+ *  reattached. Only a session of the pane's own account that runs that account's own login marks it. */
+export function markFromReport(r: Pick<RemoteClaudePane, 'accountId'>, account: string | null, login: boolean): string | undefined {
+  return login && account === r.accountId && !isServerLogin(account) ? r.accountId : undefined;
+}
+
+/** Has Orchestra seen account `id` working with its own login on `h` (`Host.claudeLoginsReady`)? */
+export function loginReady(h: Pick<Host, 'claudeLogins' | 'claudeLoginsReady'> | undefined, id: string): boolean {
+  return hostLogin(h, id) && (h?.claudeLoginsReady ?? []).some((x) => idKey(x) === idKey(id));
+}
+
+/** The accounts Orchestra may pick BY ITSELF on `h` (Automatic, a tag, a rotation): `remoteAccounts`, but an own login only
+ *  once seen working there (a fresh folder stops at Claude's sign-in, and a rotation would leave the pane there). */
+export function autoRemoteAccounts(accounts: readonly Account[], sshOnly: readonly SshOnlyAccount[], h?: Pick<Host, 'claudeLogins' | 'claudeLoginsReady'>): RemoteAccount[] {
+  return remoteAccounts(accounts, sshOnly, h).filter((a) => !hostLogin(h, a.id) || loginReady(h, a.id));
+}
+
+/** Claude accounts a remote pane on host `h` can use: the ones that hold a token, and the ones `h` lists as signed in there.
+ *  Without a host: only the token holders. Local accounts first, then SSH-only ones, each in its list's order. */
+export function remoteAccounts(accounts: readonly Account[], sshOnly: readonly SshOnlyAccount[], h?: Pick<Host, 'claudeLogins'>): RemoteAccount[] {
+  const ok = (a: RemoteAccount) => a.hasToken === true || hostLogin(h, a.id);
+  return [...accounts.filter((a) => kindOf(providerOf(a)).launch.adapter === 'claude' && ok(a)), ...sshOnly.filter(ok)];
+}
+
+/** The account a remote pane on host `h` can launch with: it exists (a local Claude account or an SSH-only one) and holds a
+ *  token or is signed in on `h`. When the user removes an account or its token, the panes that fail this become plain SSH
+ *  panes (store `demoteFor`). */
+export function launchableAccount(accounts: readonly Account[], sshOnly: readonly SshOnlyAccount[], id: string | undefined, h?: Pick<Host, 'claudeLogins'>): RemoteAccount | undefined {
+  return id ? remoteAccounts(accounts, sshOnly, h).find((a) => a.id === id) : undefined;
 }
 
 /** The account a remote pane names (`accountId` / `liveAccountId`), with or without a token: a local Claude account or an
@@ -127,14 +204,19 @@ export function remoteAccountById(accounts: readonly Account[], sshOnly: readonl
 
 /**
  * The pane's spawn spec: the host's own `ssh` arguments (no remote command, no tmux: the remote command is Rust's) and the
- * vault entry NAME of the token. Always rebuilt from the saved host and account, so nothing saved or imported can point a
+ * vault entry NAME of the token (or the server's own login, or the account's own login on this host: `signInOf`). Always rebuilt from the saved host and account, so nothing saved or imported can point a
  * pane at another host or another secret.
  */
 export function remoteClaudeSpec(h: Host, r: RemoteClaudePane, policy: HostKeyPolicy = 'confirm'): PaneSpec {
   const args = sshArgs({ ...h, command: undefined, tmux: false }, policy);
-  const rc: RemoteClaudeSpawn = isServerLogin(r.accountId)
-    ? { serverLogin: true, cwd: '~', sessionId: r.sessionId }
-    : { tokenKey: tokenKey(r.accountId), cwd: '~', sessionId: r.sessionId };
+  // The sign-in follows the host's choice at every launch (reconnect, wake, restore, rotation). A pane that ran with the
+  // account's own login, on a host that no longer lists it, gets no sign-in at all: Rust refuses the launch (a lost or stale
+  // choice never turns into "type the token").
+  const how = loginLost(h, r) ? 'none' : signInOf(h, r.accountId);
+  const rc: RemoteClaudeSpawn = how === 'server' ? { serverLogin: true, cwd: '~', sessionId: r.sessionId }
+    : how === 'login' ? { loginAccount: r.accountId, cwd: '~', sessionId: r.sessionId }
+    : how === 'token' ? { tokenKey: tokenKey(r.accountId), cwd: '~', sessionId: r.sessionId }
+    : { cwd: '~', sessionId: r.sessionId };
   rc.cwd = validRemoteDir(r.cwd) ? r.cwd.trim() : '~';
   if (isTmuxName(r.tmux)) rc.tmux = r.tmux;
   const extra = cleanClaudeArgs(r.args);
@@ -170,5 +252,6 @@ export function cleanRemote(raw: unknown): RemoteClaudePane | undefined {
   if (args) out.args = args;
   const name = cleanPaneName(r.name);
   if (name) out.name = name;
+  if (r.loginOf !== undefined && r.loginOf === out.accountId && isAccountId(r.loginOf)) out.loginOf = r.loginOf;
   return out;
 }

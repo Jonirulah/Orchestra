@@ -306,7 +306,7 @@ export interface HostMenuCtx {
 /** What "Open Claude here" offers on a host. */
 export interface RemoteClaudeMenu {
   /** Accounts that hold a token, in the usual order. `limit`: text shown when it is limited or exhausted ("until Mon 14:30"). */
-  accounts: readonly { id: string; name: string; sshOnly?: boolean; limit?: string }[];
+  accounts: readonly { id: string; name: string; sshOnly?: boolean; login?: boolean; limit?: string }[];
   /** Account tags with at least one member that holds a token (the others could not open anything here). */
   tags: readonly { id: string; name: string }[];
   /** The account policy is not manual: "Automatic" is offered. */
@@ -325,7 +325,7 @@ export interface RemoteClaudeMenu {
 export function remoteClaudeChoices(c: RemoteClaudeMenu, keep: boolean): MenuItem[] {
   const id = keep ? 'claudeKeep' : 'claude';
   const limitHint = (a: RemoteClaudeMenu['accounts'][number]): string | undefined =>
-    [a.limit, a.sshOnly ? t('ctx.host.sshOnlyHint') : undefined].filter(Boolean).join(' · ') || undefined;
+    [a.limit, a.login ? t('remote.login.menuHint') : a.sshOnly ? t('ctx.host.sshOnlyHint') : undefined].filter(Boolean).join(' · ') || undefined;
   return tidy([
     ...(c.dialog ? [{ id: `${id}:options`, label: t('remote.session.ctx.options'), run: () => c.dialog?.(keep) }, sep(`${id}so`)] : []),
     ...(c.hostDefault ? [{ id: `${id}:default`, label: t('ctx.host.openClaudeDefault', { name: c.hostDefault }), run: () => c.open(null, keep) }] : []),

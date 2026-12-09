@@ -6,6 +6,13 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ## [Unreleased]
 
 ### Added
+- **An account's own Claude login on a server.** In the host dialog, *Accounts signed in on this server* lets a Claude account run
+  on that server with its own Claude login instead of its token: sign in once inside its first pane; Claude keeps the login in
+  `~/.orchestra/claude-accounts/<id>` on that server (so, unlike a token, its credentials stay on that server's disk: a stated
+  security rule change, see [SECURITY.md](docs/SECURITY.md#an-accounts-own-login-on-a-server-unreleased)). Conversations stay
+  shared with the other accounts there; rotation, tags, kept-alive sessions, hibernation and restore work with it. *Sign out on
+  this server* removes it there; removing the account does too. *Add account → Claude → SSH hosts only* (was *Token only*) no
+  longer needs a token.
 - **Conversation picker.** A new header button on Claude panes (local or on a server) lists the saved conversations of the pane's
   folder (name, summary, first prompt, date; filter as you type) and opens one **here** or in a **new pane**. A conversation another
   pane has open is shown but can't be opened twice.

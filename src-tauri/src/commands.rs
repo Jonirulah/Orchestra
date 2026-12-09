@@ -20,6 +20,8 @@ impl Sink for ChanSink {
 struct AccountEvent {
     id: String,
     account: Option<String>,
+    /// The session runs that account's own login on the server (plan F6.1).
+    login: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -41,8 +43,8 @@ pub fn pty_spawn(
     if let Some(hs) = handshake.as_mut() {
         // Kept-alive pane reattached: tell the window which account its session was born with (display only).
         let (app3, pane) = (app.clone(), spec.id.clone());
-        hs.report = Some(Arc::new(move |account: Option<String>| {
-            let _ = app3.emit("remote-account", AccountEvent { id: pane.clone(), account });
+        hs.report = Some(Arc::new(move |account: Option<String>, login: bool| {
+            let _ = app3.emit("remote-account", AccountEvent { id: pane.clone(), account, login });
         }));
     }
     if let Some(old) = state.remove(&spec.id) {

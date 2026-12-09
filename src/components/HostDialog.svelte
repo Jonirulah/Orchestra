@@ -7,7 +7,7 @@
   import type { Host } from '../lib/model.ts';
   import { folderOrder } from '../lib/hostview.ts';
   import RemoteStatusLine from './RemoteStatusLine.svelte';
-  import { tokenAccounts, validRemoteDir } from '../lib/remotelaunch.ts';
+  import { remoteAccounts, validRemoteDir } from '../lib/remotelaunch.ts';
   import { anyDrop, hostEditDrops, mergeDrops, NO_DROPS } from '../lib/hostgrants.ts';
   import type { HostDrops } from '../lib/hostgrants.ts';
   import type { AgentAccess } from '../lib/model.ts';
@@ -29,7 +29,29 @@
   /** Select value: '' = automatic, `tag:<id>`, `acc:<id>`. */
   const defaultValue = (d: Host['claudeAccount']): string => (!d ? '' : 'server' in d ? 'server' : 'tag' in d ? `tag:${d.tag}` : `acc:${d.account}`);
   let claudePick = $state(defaultValue(h.claudeAccount));
-  const pickTokenAccounts = $derived(tokenAccounts(app.accounts, app.sshOnlyAccounts));
+  // ---- accounts signed in on this server with their own login (plan F6.1; remotelaunch.ts `signInOf`) ----
+  let loginPick = $state<string[]>([...(h.claudeLogins ?? [])]);
+  /** Every Claude account can be ticked: folder accounts and SSH-only ones (with or without a token). */
+  const loginCands = $derived([...app.claudeAccounts, ...app.sshOnlyAccounts]);
+  const savedLogins = $derived(savedHost?.claudeLogins ?? []);
+  function toggleLogin(id: string, on: boolean) { loginPick = on ? [...loginPick.filter((x) => x !== id), id] : loginPick.filter((x) => x !== id); }
+  /** "Sign out on this server": two clicks, on a login the SAVED host lists. */
+  let armedOut = $state<string | null>(null);
+  async function signOut(id: string) {
+    if (busy) return;
+    if (armedOut !== id) { armedOut = id; return; }
+    armedOut = null;
+    busy = true;
+    try {
+      if (await app.signOutOnHost(h.id, id)) {
+        loginPick = loginPick.filter((x) => x !== id);
+        if (snapped) snapped.logins = snapped.logins.filter((x) => x !== id); // reverting the address must not tick it again
+      }
+    } finally { busy = false; }
+  }
+  const readyNow = (): string[] => (app.hosts.find((x) => x.id === h.id)?.claudeLoginsReady ?? []).filter((id) => loginPick.includes(id));
+  /** Accounts a pane here can use: the ones holding a token and the ones ticked above. */
+  const pickTokenAccounts = $derived(remoteAccounts(app.accounts, app.sshOnlyAccounts, { claudeLogins: loginPick }));
   /** Tags with a member that holds a token (the others could not open anything on a host), plus the saved one. */
   const pickTags = $derived(app.accountTags.filter((tg) => tg.accounts.some((id) => pickTokenAccounts.some((a) => a.id === id))
     || (h.claudeAccount && 'tag' in h.claudeAccount && h.claudeAccount.tag === tg.id)));
@@ -64,17 +86,19 @@
 
   // Another destination: agent access and Claude status snap to off on screen (they were granted to the old address), so
   // turning them on again is a choice made with the new address in view. Back to the saved destination: they come back.
-  let snapped: { access: AgentAccess; claudeStatus: boolean } | null = null;
+  let snapped: { access: AgentAccess; claudeStatus: boolean; logins: string[] } | null = null;
   $effect(() => {
     const moved = pending.destination;
     untrack(() => {
       if (moved && !snapped) {
-        snapped = { access: h.agentAccess, claudeStatus: !!h.claudeStatus };
+        snapped = { access: h.agentAccess, claudeStatus: !!h.claudeStatus, logins: [...loginPick] };
         h.agentAccess = 'none';
         h.claudeStatus = false;
+        loginPick = []; // an account's own login was chosen for the old server
       } else if (!moved && snapped) {
         if (h.agentAccess === 'none') h.agentAccess = snapped.access;
         if (!h.claudeStatus) h.claudeStatus = snapped.claudeStatus;
+        if (!loginPick.length) loginPick = snapped.logins;
         snapped = null;
       }
     });
@@ -122,6 +146,9 @@
       claudeAccount: claudeAccountOf(claudePick),
       claudeShared: h.claudeShared ? true : undefined,
       claudeArgs: argsParsed.args.length && !argsParsed.issue ? argsParsed.args : undefined,
+      claudeLogins: loginPick.length ? [...loginPick] : undefined,
+      // What the saved host knows now (a mark noted, or a sign-out done, while the dialog was open), for the logins still ticked.
+      claudeLoginsReady: readyNow().length ? readyNow() : undefined,
       port: h.port ? Number(h.port) : undefined,
       hostKeyPolicy: h.hostKeyPolicy === 'confirm' || h.hostKeyPolicy === 'accept-new' ? h.hostKeyPolicy : undefined,
     };
@@ -282,6 +309,29 @@
           </select>
           <span class="hint">{t('host.dialog.claudeAccountHint')}</span>
         </label>
+        <div class="field logins"><span>{t('remote.login.host.label')}</span>
+          {#each loginCands as a (a.id)}
+            {@const on = loginPick.includes(a.id)}
+            {@const was = savedLogins.includes(a.id)}
+            {@const panes = was && !on ? app.loginPanes(h.id, a.id) : 0}
+            <div class="login-row">
+              <label class="chk"><input type="checkbox" checked={on} onchange={(e) => toggleLogin(a.id, e.currentTarget.checked)} />
+                <i class="cdot" style:background={a.color}></i>{displayName(a.name)}
+                {#if on && was}<small class="hint">· {(savedHost?.claudeLoginsReady ?? []).includes(a.id) ? t('remote.login.host.ready') : t('remote.login.host.notReady')}</small>{/if}
+              </label>
+              {#if was && exists}
+                <button class="btn ghost small danger" class:armed={armedOut === a.id} disabled={busy} title={t('remote.login.host.signOutTitle')} onclick={() => void signOut(a.id)}>
+                  {armedOut === a.id ? t('remote.login.host.signOutConfirm') : t('remote.login.host.signOut')}
+                </button>
+              {/if}
+            </div>
+            {#if on && !was}<p class="hint warn">{t('remote.login.host.newWarn')}</p>{/if}
+            {#if panes}<p class="hint warn">{t('remote.login.host.untickWarn', { n: panes })}</p>{/if}
+          {:else}
+            <p class="hint">{t('remote.login.host.none')}</p>
+          {/each}
+          <p class="hint">{t('remote.login.host.hint')}</p>
+        </div>
         <label class="chk"><input type="checkbox" bind:checked={h.claudeShared} /> {t('host.dialog.claudeSharedLabel')}</label>
         <span class="hint">{t('host.dialog.claudeSharedHint')}</span>
         <label class="chk"><input type="checkbox" checked={skip} onchange={(e) => (argsInput = toggleFlag(argsInput, BYPASS_FLAG, e.currentTarget.checked))} /> {t('remote.session.host.skip')}</label>
@@ -331,4 +381,10 @@
   .warn { color: var(--warn); font-size: 12px; margin: 0; }
   .hint.bad { color: var(--bad); }
   .btn:disabled { opacity: 0.4; pointer-events: none; }
+  .logins { display: grid; gap: 4px; }
+  .login-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .login-row .cdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .logins .hint { margin: 0; }
+  .login-row small { color: var(--muted); }
+  .btn.armed { color: var(--bad); }
 </style>

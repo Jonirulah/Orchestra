@@ -38,13 +38,17 @@ const REMOTE_FORBIDDEN: &[char] = &['\'', '"', '$', '\\', '`', '!', '\0', '\n', 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteClaude {
-    /// Vault entry name, `claude-token:<account id>`. Exactly one of this and `server_login`.
+    /// Vault entry name, `claude-token:<account id>`. Exactly one of this, `server_login` and `login_account`.
     #[serde(default)]
     pub token_key: Option<String>,
     /// The server's own login: the `claude` already signed in on the server runs with no token (the handshake then carries only
     /// the agent variables). Asked for explicitly, so a spec that merely lacks a token entry is refused, never run this way.
     #[serde(default)]
     pub server_login: bool,
+    /// The account's own login on this server (plan F6.1): `claude` runs with `CLAUDE_CONFIG_DIR` = [`login_dir`] of this account
+    /// id, where Claude keeps the login the user made there. No token is sent and the vault is never read.
+    #[serde(default)]
+    pub login_account: Option<String>,
     /// Folder on the server (`~`, `~/rel` or `/abs`).
     pub cwd: String,
     /// Conversation id (lowercase UUID) chosen by Orchestra: resumed if its transcript exists on the server, created otherwise.
@@ -124,6 +128,146 @@ pub fn validate_remote_cwd(cwd: &str) -> Result<String, String> {
 /// The kept-alive mark (and report) of a session that runs the server's own login: not an account id (`@` is never in one).
 pub const SERVER_LOGIN: &str = "@server";
 
+/// Where an account's own login lives on a server, under the user's home: `~/.orchestra/claude-accounts/<account id>`.
+pub const LOGINS_DIR: &str = ".orchestra/claude-accounts";
+
+/// An Orchestra account id (as `isAccountId` in sshonly.ts): a letter or digit, then letters, digits, `_`, `.` and `-`, 1..=80
+/// in all. So never `.`, `..` or an option.
+pub fn is_account_id(id: &str) -> bool {
+    id.starts_with(|c: char| c.is_ascii_alphanumeric()) && is_token_key(&format!("{TOKEN_KEY_PREFIX}{id}"))
+}
+
+/// How a remote Claude signs in. Exactly one per launch ([`credential`]): a pane meant for one never runs as another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cred<'a> {
+    /// An account's `claude setup-token` token (`claude-token:<id>`), typed through the handshake, never on the server's disk.
+    Token(&'a str),
+    /// The `claude` already signed in on the server (its default folder).
+    Server,
+    /// The account's own login on this server (plan F6.1), kept by Claude in that account's folder there ([`LOGINS_DIR`]).
+    Login(&'a str),
+}
+
+impl Cred<'_> {
+    /// What a kept-alive session records as its account (`ORCHESTRA_ACCOUNT`): the account id, or [`SERVER_LOGIN`].
+    pub fn mark(&self) -> Option<&str> {
+        match self {
+            Cred::Token(k) => account_of(k),
+            Cred::Server => Some(SERVER_LOGIN),
+            Cred::Login(id) => Some(id),
+        }
+    }
+}
+
+/// The spec's sign-in: exactly one of a token entry, the server's own login and an account's own login, each well formed.
+pub fn credential(rc: &RemoteClaude) -> Result<Cred<'_>, String> {
+    match (rc.token_key.as_deref(), rc.server_login, rc.login_account.as_deref()) {
+        (Some(k), false, None) if is_token_key(k) => Ok(Cred::Token(k)),
+        (None, true, None) => Ok(Cred::Server),
+        (None, false, Some(id)) if is_account_id(id) => Ok(Cred::Login(id)),
+        (None, false, None) => Err("A remote Claude pane needs an account token, the server's own login or the account's login on the server.".into()),
+        _ => Err("Invalid remote Claude sign-in (exactly one of a token, the server's login or the account's login).".into()),
+    }
+}
+
+/// The part of the inner script that prepares an account's own login folder on the server, before the marker (so a failure
+/// never reaches the handshake). Ported from Whip (`claude_script_for`, the same author's app).
+///
+/// - `O` = `$HOME/.orchestra/claude-accounts/<id>`, made with umask 077 and `chmod 700` (its two parents too). Refused when
+///   `$HOME` is empty or any of the three is a symlink (`mkdir -p` and `chmod` would follow it).
+/// - `projects` is a link to the server's default `projects` (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects`), so every account
+///   and mode (token, server login, own login) sees the same conversations: rotation and `--resume` work across them, and the
+///   transcript lookup (done in the default folder) agrees with Claude. Anything else there stops the launch.
+/// - `settings.json` is a link to the default one when nothing is there yet, so the user's settings on that server and
+///   Orchestra's status line (Claude status, quota, kept-alive rotation) apply to this account too.
+/// - Nothing else is written: Claude's own first run in that folder asks the user to sign in (and its usual first questions).
+///
+/// Only `O` survives (the `exec` line uses it); `C` is unset before the marker. Both are reserved agent variable names.
+fn login_prep(id: &str, x: &str) -> String {
+    let rel = format!("{LOGINS_DIR}/{id}");
+    let mut s = format!("[ -n \"$HOME\" ] || {{ echo \"orchestra: HOME is not set on this server.\"; {x} 1; }}; ");
+    s.push_str(&format!(
+        "for O in \"$HOME/.orchestra\" \"$HOME/.orchestra/claude-accounts\" \"$HOME/{rel}\"; do [ -L \"$O\" ] && {{ echo \"orchestra: $O is a symbolic link; Orchestra does not use it for an account login.\"; {x} 1; }}; done; "
+    ));
+    s.push_str(&format!("O=\"$HOME/{rel}\"; C=\"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}\"; "));
+    s.push_str(&format!(
+        "( umask 077; mkdir -p \"$O\" ) && chmod 700 \"$HOME/.orchestra\" \"$HOME/.orchestra/claude-accounts\" \"$O\" || {{ echo \"orchestra: could not create ~/{rel} on this server.\"; {x} 1; }}; "
+    ));
+    s.push_str("[ -e \"$O/projects\" ] || [ -L \"$O/projects\" ] || { mkdir -p \"$C/projects\" && ln -s \"$C/projects\" \"$O/projects\"; }; ");
+    s.push_str(&format!(
+        "[ -L \"$O/projects\" ] || {{ echo \"orchestra: ~/{rel}/projects is not a link to the Claude conversations of this server; move what it holds to $C/projects and remove it.\"; {x} 1; }}; "
+    ));
+    s.push_str("[ -e \"$O/settings.json\" ] || [ -L \"$O/settings.json\" ] || ln -s \"$C/settings.json\" \"$O/settings.json\"; unset C; ");
+    s
+}
+
+/// The script that signs an account out of a server and removes its folder there (`remote_claude_logout`, run over the
+/// no-terminal `sh -s` transport of remote_claude.rs, so it is not inside single quotes; the account id is the only variable
+/// part). First it ends Orchestra's kept-alive sessions that run with this account's own login (`ORCHESTRA_ACCOUNT=<id>` and
+/// `ORCHESTRA_SIGNIN=login`, on Orchestra's own tmux server only): a Claude still running there would write the folder again.
+/// Then `claude auth logout` runs with that folder, the `projects` and `settings.json` links are removed AS LINKS (`rm -f`,
+/// never followed) and the folder is deleted. If `$HOME` is empty, the folder or a parent is a link, or `projects` there is not
+/// a link, nothing is deleted: the conversations are never touched. Answers `orchestra:nodir`, `orchestra:notours` or
+/// `orchestra:removed` (after `orchestra:nologout` when `claude` was missing or its logout failed: the login may still be
+/// valid at Anthropic), with one `orchestra:ended` per session it ended.
+pub fn logout_script(id: &str) -> Option<String> {
+    if !is_account_id(id) {
+        return None;
+    }
+    let rel = format!("{LOGINS_DIR}/{id}");
+    Some(format!(
+        "[ -n \"$HOME\" ] || {{ echo orchestra:notours; exit 0; }}\n\
+         for O in \"$HOME/.orchestra\" \"$HOME/.orchestra/claude-accounts\" \"$HOME/{rel}\"; do if [ -L \"$O\" ]; then echo orchestra:notours; exit 0; fi; done\n\
+         O=\"$HOME/{rel}\"\n\
+         if [ -d \"$O\" ]; then :; else echo orchestra:nodir; exit 0; fi\n\
+         if [ -L \"$O/projects\" ]; then :; elif [ -e \"$O/projects\" ]; then echo orchestra:notours; exit 0; fi\n\
+         if command -v tmux >/dev/null 2>&1; then\n\
+         for s in $({TMUX} ls -F '#{{session_name}}' 2>/dev/null); do\n\
+         case \"$s\" in orch-[a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9]) ;; *) continue;; esac\n\
+         a=$({TMUX} show-environment -t \"=$s\" ORCHESTRA_ACCOUNT 2>/dev/null); m=$({TMUX} show-environment -t \"=$s\" ORCHESTRA_SIGNIN 2>/dev/null)\n\
+         if [ \"$a\" = \"ORCHESTRA_ACCOUNT={id}\" ] && [ \"$m\" = \"ORCHESTRA_SIGNIN=login\" ]; then {TMUX} kill-session -t \"=$s\" 2>/dev/null; echo orchestra:ended; fi\n\
+         done\n\
+         fi\n\
+         PATH=\"$PATH:$HOME/.local/bin:$HOME/.claude/local:$HOME/.npm-global/bin\"\n\
+         CL=$(command -v claude 2>/dev/null)\n\
+         if [ -z \"$CL\" ] && [ -s \"$HOME/.nvm/nvm.sh\" ]; then . \"$HOME/.nvm/nvm.sh\" >/dev/null 2>&1; CL=$(command -v claude 2>/dev/null); fi\n\
+         if [ -n \"$CL\" ]; then CLAUDE_CONFIG_DIR=\"$O\" \"$CL\" auth logout </dev/null >/dev/null 2>&1 || echo orchestra:nologout; else echo orchestra:nologout; fi\n\
+         if [ -L \"$O/projects\" ]; then rm -f \"$O/projects\"; fi\n\
+         if [ -L \"$O/settings.json\" ]; then rm -f \"$O/settings.json\"; fi\n\
+         rm -rf \"$O\" && echo orchestra:removed\n\
+         exit 0\n"
+    ))
+}
+
+/// What [`logout_script`] answered.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Logout {
+    /// Signed out and the folder removed.
+    Removed,
+    /// The folder was removed, but `claude auth logout` did not run or failed.
+    RemovedNoLogout,
+    /// There was no folder for that account on the server.
+    Missing,
+    /// The folder (or its `projects`) is not what Orchestra makes: nothing was deleted.
+    NotOurs,
+}
+
+/// Reads the answer of [`logout_script`] strictly (whole lines only).
+pub fn parse_logout(out: &[u8]) -> Result<Logout, String> {
+    let text = String::from_utf8_lossy(out);
+    let has = |m: &str| text.lines().any(|l| l.trim() == m);
+    if has("orchestra:notours") {
+        Ok(Logout::NotOurs)
+    } else if has("orchestra:nodir") {
+        Ok(Logout::Missing)
+    } else if has("orchestra:removed") {
+        Ok(if has("orchestra:nologout") { Logout::RemovedNoLogout } else { Logout::Removed })
+    } else {
+        Err("the server did not confirm the sign-out".into())
+    }
+}
+
 /// Flags Orchestra manages (the conversation, the mode, where Claude runs) or that would take the pane out of an interactive
 /// Claude. Compared on the part before `=`. Same list as `RESERVED_CLAUDE_FLAGS` in src/lib/claudeargs.ts.
 pub const RESERVED_CLAUDE_FLAGS: &[&str] = &[
@@ -180,7 +324,7 @@ fn reserved_env(name: &str) -> bool {
         "TMPDIR", "UID", "EUID", "GID", "EGID", "PPID", "STATUS", "ARGV", "RANDOM", "SECONDS", "LINENO", "OPTIND", "OPTARG",
         "HISTFILE", "HISTSIZE", "SAVEHIST", "FPATH", "MODULE_PATH", "MANPATH", "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH",
         "PYTHONSTARTUP", "PERL5LIB", "PERL5OPT", "RUBYOPT", "CODEX_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "USERPROFILE",
-        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "W", "K", "T", "L", "D", "R", "S", "A", "CL",
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "W", "K", "T", "L", "D", "R", "S", "A", "CL", "O", "C",
     ];
     EXACT.contains(&n.as_str())
         || ["LD_", "DYLD_", "SSH_", "TMUX", "ORCHESTRA_", "BASH", "ZSH", "ZDOTDIR", "HIST"].iter().any(|p| n.starts_with(p))
@@ -276,8 +420,9 @@ fn dq(s: &str) -> String {
 /// Everything that can fail without the token (PATH, `claude` missing, the folder, the transcript lookup) runs BEFORE the
 /// marker, so a failed launch never receives it; the token is exported only on the line that `exec`s `claude`, so no other
 /// program on the server inherits it.
-fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>, args: &[String], token: bool) -> String {
+fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>, args: &[String], cred: Cred<'_>) -> String {
     let n = nonce;
+    let token = matches!(cred, Cred::Token(_));
     // Inside a kept-alive session a failure ends the session (and the attached pane): leave the message on screen first.
     let x = if tmux.is_some() { "sleep 8; exit" } else { "exit" };
     let mut s = String::new();
@@ -303,6 +448,10 @@ fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>, ar
     s.push_str(&format!(
         "R=; command find \"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/projects\" -mindepth 2 -maxdepth 2 -name \"{session_id}.jsonl\" 2>/dev/null | command grep -q . && R=1; "
     ));
+    // The account's own login: its folder is ready before the marker (the lookup above already used the shared `projects`).
+    if let Cred::Login(id) = cred {
+        s.push_str(&login_prep(id, x));
+    }
     // Handshake. Echo off (again: `.bashrc` may have turned it on), and no marker (so no token) if it cannot be turned off.
     s.push_str(&format!("stty -echo 2>/dev/null || {{ echo \"orchestra: cannot turn the terminal echo off; the account token was not sent.\"; {x} 1; }}; "));
     let what = if token { "the account token" } else { "the agent settings" };
@@ -326,9 +475,17 @@ fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>, ar
     // The agent variables, never evaluated: `export "K=V"`. Names were checked in Rust (`validate_remote_env`); no `case` check
     // here: its `[!…]` negation is a history event for a csh/tcsh login shell, even inside single quotes, and `[^…]` is not read
     // by dash. Then only `exec` runs.
+    // The account's own login: a credential the server's shell exported (`.bashrc`) would win over the folder's login.
+    if matches!(cred, Cred::Login(_)) {
+        s.push_str("unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN; ");
+    }
     s.push_str("for W in \"$@\"; do K=\"${W%%=*}\"; [ -n \"$K\" ] && export \"$K=${W#*=}\"; done; unset W K D; set --; ");
     let extra: String = args.iter().map(|a| format!(" \"{a}\"")).collect();
-    let tok = if token { format!("{TOKEN_ENV}=\"$T\" ") } else { String::new() };
+    let tok = match cred {
+        Cred::Token(_) => format!("{TOKEN_ENV}=\"$T\" "),
+        Cred::Login(_) => "CLAUDE_CONFIG_DIR=\"$O\" ".to_string(),
+        Cred::Server => String::new(),
+    };
     s.push_str(&format!(
         "if [ -n \"$R\" ]; then {tok}exec \"$CL\" --resume={session_id}{extra}; else {tok}exec \"$CL\" --session-id {session_id}{extra}; fi"
     ));
@@ -352,24 +509,22 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
         t => t,
     };
     validate_claude_args(&rc.args)?;
-    let token = match (rc.token_key.as_deref(), rc.server_login) {
-        (Some(k), false) if is_token_key(k) => Some(k),
-        (None, true) => None,
-        _ => return Err("Invalid account token name.".into()),
-    };
-    let inner = inner_script(&cwd, &rc.session_id, nonce, tmux, &rc.args, token.is_some());
+    let cred = credential(rc)?;
+    let inner = inner_script(&cwd, &rc.session_id, nonce, tmux, &rc.args, cred);
     let outer = match tmux {
         None => format!(
             "stty -echo 2>/dev/null; mesg n 2>/dev/null; S={}; if command -v bash >/dev/null 2>&1; then exec bash -ic \"$S\"; elif command -v zsh >/dev/null 2>&1; then exec zsh -ic \"$S\"; fi; eval \"$S\"",
             dq(&inner)
         ),
         Some(name) => {
-            // The session's mark: the id from the token entry actually sent, or the server's own login.
-            let account = match token {
-                Some(k) => account_of(k).ok_or("Invalid account token name.")?,
-                None => SERVER_LOGIN,
+            // The session's mark: the id from the token entry actually sent, the account whose login runs, or the server's own.
+            let account = cred.mark().ok_or("Invalid account token name.")?;
+            let signin = match cred {
+                Cred::Token(_) => "token",
+                Cred::Server => "server",
+                Cred::Login(_) => "login",
             };
-            keep_alive_script(name, account, &rc.session_id, nonce, &inner, rc.fresh)
+            keep_alive_script(name, account, signin, &rc.session_id, nonce, &inner, rc.fresh)
         }
     };
     if outer.contains('\'') {
@@ -389,7 +544,7 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
 ///   window's `read`, and only that window's `claude` gets it in its environment (no tmux environment ever holds it). The
 ///   session records the account id (never the token) as `ORCHESTRA_ACCOUNT`.
 /// - When claude exits the session is gone and the script exits 0; detached with the session still alive, it exits 3.
-fn keep_alive_script(name: &str, account: &str, session_id: &str, nonce: &str, inner: &str, fresh: bool) -> String {
+fn keep_alive_script(name: &str, account: &str, signin: &str, session_id: &str, nonce: &str, inner: &str, fresh: bool) -> String {
     let n = nonce;
     let t = format!("-t \"={name}\"");
     let mut s = String::from("stty -echo 2>/dev/null; mesg n 2>/dev/null; ");
@@ -399,7 +554,10 @@ fn keep_alive_script(name: &str, account: &str, session_id: &str, nonce: &str, i
     }
     s.push_str(&format!("if [ \"$({TMUX} show-environment {t} ORCHESTRA_READY 2>/dev/null)\" = ORCHESTRA_READY=1 ]; then "));
     s.push_str(&format!("A=$({TMUX} show-environment {t} ORCHESTRA_ACCOUNT 2>/dev/null); "));
-    s.push_str(&format!("printf \"\\033]7503;%s;%s\\007\" \"{n}\" \"$A\"; "));
+    // Also how it signs in (`ORCHESTRA_SIGNIN`, sessions made by this version): a pane only takes the "own login" mark from a
+    // session that really runs with it.
+    s.push_str(&format!("M=$({TMUX} show-environment {t} ORCHESTRA_SIGNIN 2>/dev/null); "));
+    s.push_str(&format!("printf \"\\033]7503;%s;%s;%s\\007\" \"{n}\" \"$A\" \"$M\"; "));
     s.push_str("else ");
     s.push_str(&format!("printf \"\\033]7503;%s;created\\007\" \"{n}\"; "));
     s.push_str(&format!("{TMUX} kill-session {t} >/dev/null 2>&1; S={}; ", dq(inner)));
@@ -410,6 +568,8 @@ fn keep_alive_script(name: &str, account: &str, session_id: &str, nonce: &str, i
         "{TMUX} start-server \";\" set-option -g history-limit {TMUX_HISTORY} \";\" new-session -d -s {name} -e \"S=$S\" \"$R\" || {{ echo \"orchestra: could not start the tmux session (tmux 3.2 or later is needed).\"; exit 1; }}; "
     ));
     s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_ACCOUNT {account} >/dev/null 2>&1; "));
+    // How it signs in (`token`, `server` or `login`): "Sign out on this server" ends exactly that account's login sessions.
+    s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_SIGNIN {signin} >/dev/null 2>&1; "));
     // The conversation it was started with (a checked UUID), so "Kept-alive sessions…" can offer it back once no pane owns it.
     s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_SESSION {session_id} >/dev/null 2>&1; unset S R; "));
     s.push_str("fi; ");
@@ -516,21 +676,19 @@ pub fn launch(
     if spec.program != "ssh" {
         return Err("A remote Claude pane must run ssh.".into());
     }
-    // Exactly one of a token entry and the server's own login (nothing is read from the vault then). A launch meant for an
-    // account never degrades into the server's login: a missing entry name is refused, and so is a missing token.
-    match (r.token_key.as_deref(), r.server_login) {
-        (Some(key), false) => {
-            if !is_token_key(key) {
-                return Err("Invalid account token name.".into());
-            }
-            if !exists(key) {
-                return Err("This account has no saved token: add one in Settings -> Accounts.".into());
-            }
+    // Exactly one of a token entry, the server's own login and the account's own login on this server (nothing is read from
+    // the vault for the last two). A launch meant for an account never degrades into another sign-in: a missing entry name is
+    // refused, and so is a missing token.
+    let cred = credential(&r)?;
+    if let Cred::Token(key) = cred {
+        if !exists(key) {
+            return Err("This account has no saved token: add one in Settings -> Accounts.".into());
         }
-        (None, true) => {}
-        _ => return Err("A remote Claude pane needs either an account token or the server's own login.".into()),
     }
-    validate_remote_env(&r.env, r.token_key.is_some())?;
+    // Another credential in the variables would replace the account's (its token or its own login).
+    validate_remote_env(&r.env, !matches!(cred, Cred::Server))?;
+    let born = cred.mark().ok_or("Invalid account token name.")?.to_string();
+    let born_login = matches!(cred, Cred::Login(_));
     let nonce = new_nonce()?;
     let remote = remote_command(&r, &nonce)?;
     spec.args = ssh_args(&spec.args, remote)?;
@@ -541,6 +699,8 @@ pub fn launch(
         watch: if r.tmux.is_some() { MarkerWatch::new_keep_alive(&nonce) } else { MarkerWatch::new(&nonce) },
         nonce,
         token_key: r.token_key,
+        born,
+        born_login,
         env: r.env,
         deadline: std::time::Instant::now() + WATCH_WINDOW,
         report: None,
@@ -601,8 +761,9 @@ pub enum Hit {
     None,
     /// The ready marker: send the token.
     Ready,
-    /// A kept-alive session was reattached: send nothing, ever. `Some(id)` = the account it was born with (a valid id).
-    Report(Option<String>),
+    /// A kept-alive session was reattached: send nothing, ever. `Some(id)` = the account it was born with (a valid id); `true` =
+    /// it runs that account's own login on the server (`ORCHESTRA_SIGNIN=login`).
+    Report(Option<String>, bool),
 }
 
 /// Watches a PTY's output for the ready marker `ORCH-<nonce>` or the reattach report `OSC 7503 ; <nonce> ; <account> BEL`.
@@ -681,10 +842,13 @@ impl MarkerWatch {
             Some(b"created") => Hit::None,
             Some(rest) => {
                 let v = String::from_utf8_lossy(rest);
-                let id = v
+                // `ORCHESTRA_ACCOUNT=<id>` and, from sessions made by this version, `;ORCHESTRA_SIGNIN=<how>`.
+                let (acc, how) = v.split_once(';').map_or((v.as_ref(), ""), |(a, b)| (a, b));
+                let id = acc
                     .strip_prefix("ORCHESTRA_ACCOUNT=")
                     .filter(|id| *id == SERVER_LOGIN || is_token_key(&format!("{TOKEN_KEY_PREFIX}{id}")));
-                Hit::Report(id.map(str::to_string))
+                let login = id.is_some_and(|id| id != SERVER_LOGIN) && how == "ORCHESTRA_SIGNIN=login";
+                Hit::Report(id.map(str::to_string), login)
             }
             None => Hit::None,
         }
