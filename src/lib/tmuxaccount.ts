@@ -26,7 +26,8 @@ export function newTmuxName(rand: () => number = Math.random): string {
  * nothing to show (unknown, the same as chosen, or not an allowed account: a forged or stale value changes nothing).
  */
 export function liveAccountFor(reported: string | null | undefined, chosen: string, allowed: readonly string[]): string | undefined {
-  if (typeof reported !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(reported)) return undefined;
+  // `@server`: a session running the server's own login (remotelaunch.ts SERVER_LOGIN), allowed when the caller lists it.
+  if (typeof reported !== 'string' || !(reported === '@server' || /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(reported))) return undefined;
   if (reported === chosen) return undefined;
   return allowed.includes(reported) ? reported : undefined;
 }

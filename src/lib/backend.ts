@@ -21,9 +21,9 @@ export interface SpawnSpec {
   env?: Record<string, string>;
   cols: number;
   rows: number;
-  /** Remote Claude pane: vault entry NAME, remote folder, conversation id and, kept alive, the tmux session; Rust does the
-   *  rest (remote_launch.rs). */
-  remoteClaude?: { tokenKey: string; cwd: string; sessionId: string; tmux?: string; fresh?: boolean };
+  /** Remote Claude pane: vault entry NAME (or the server's own login), remote folder, conversation id, kept alive the tmux
+   *  session, the extra `claude` arguments and the agent variables; Rust checks it all and does the rest (remote_launch.rs). */
+  remoteClaude?: import('./remotelaunch.ts').RemoteClaudeSpawn;
 }
 export interface ShellProfile { id: string; name: string; program: string; args: string[] }
 export interface SshConfigHost {

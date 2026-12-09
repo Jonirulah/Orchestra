@@ -22,6 +22,7 @@
   import { limitText } from '../lib/acclimits.ts';
   import { paneMenu } from '../lib/ctxitems.ts';
   import { paneMark } from '../lib/attention.ts';
+  import { SERVER_LOGIN } from '../lib/remotelaunch.ts';
 
   let { pane, maximized = false }: { pane: Pane; maximized?: boolean } = $props();
 
@@ -129,6 +130,19 @@
     }
     nextArmed = false;
   }
+  // "Restart with a new conversation": a second click when Claude is working (or can't say: a remote pane without status).
+  const serverLogin = $derived(pane.remote?.accountId === SERVER_LOGIN);
+  let newArmed = $state(false);
+  let newTimer: number | undefined;
+  async function newConversation() {
+    if ((await app.newConversation(pane.id, newArmed)) === 'busy') {
+      newArmed = true;
+      clearTimeout(newTimer);
+      newTimer = window.setTimeout(() => (newArmed = false), 2600);
+      return;
+    }
+    newArmed = false;
+  }
   function close() {
     if (!kept && (exited || armed || !app.settings.confirmClose)) { app.closePane(pane.id); return; }
     if (kept && armed) { app.closePane(pane.id); return; }
@@ -221,10 +235,10 @@
       </span>
     {/if}
 
-    {#if pane.remote && app.settings.remoteClaude && app.remoteTokenAccounts.length > 0}
+    {#if pane.remote && app.settings.remoteClaude}
       <span class="acct-wrap">
         <button class="chip" onclick={() => (acctOpen = !acctOpen)} title={t('pane.account.remoteSwitchTitle')}>
-          <span class="cdot" style:background={chosenAcc?.color ?? 'var(--faint)'}></span>{chosenAcc ? displayName(chosenAcc.name) : t('pane.account.fallback')}<Icon name="down" size={11} />
+          <span class="cdot" style:background={chosenAcc?.color ?? 'var(--faint)'}></span>{chosenAcc ? displayName(chosenAcc.name) : serverLogin ? t('remote.session.serverLogin') : t('pane.account.fallback')}<Icon name="down" size={11} />
         </button>
         {#if acctOpen}
           <div class="menu">
@@ -237,6 +251,12 @@
                 {#if a.id === pane.remote.accountId}<span class="ck">●</span>{/if}
               </button>
             {/each}
+            <!-- The claude already signed in on the server: no token is sent. -->
+            <button class="mi" class:cur={serverLogin} onclick={() => { acctOpen = false; if (!serverLogin) void app.switchRemote(pane.id, SERVER_LOGIN); }}>
+              <span class="cdot" style:background="var(--faint)"></span>
+              <span class="mt"><b>{t('remote.session.serverLogin')}</b><small>{t('remote.session.serverLoginHint')}</small></span>
+              {#if serverLogin}<span class="ck">●</span>{/if}
+            </button>
           </div>
         {/if}
       </span>
@@ -256,6 +276,9 @@
     {#if ag && !ag.remote && kindOf(ag.agent).consumption}<button class="iconbtn" class:on={app.consumptionPane === pane.id} title={t('consumption.session.openTitle')} aria-label={t('consumption.session.openTitle')} onclick={() => (app.consumptionPane = app.consumptionPane === pane.id ? null : pane.id)}><Icon name="bars" size={13} /></button>{/if}
     <button class="iconbtn" title={t('pane.searchTitle')} onclick={openSearch}><Icon name="search" size={13} /></button>
     {#if exited}<button class="iconbtn" title={t('pane.restartTitle')} onclick={() => app.restartPane(pane.id)}><Icon name="refresh" size={13} /></button>{/if}
+    {#if app.canNewConversation(pane)}<button class="iconbtn" class:armed={newArmed} title={t('remote.session.newTitle')} aria-label={t('remote.session.newTitle')} onclick={() => void newConversation()}>
+      {#if newArmed}{t('remote.session.newConfirm')}{:else}<Icon name="plus" size={13} />{/if}
+    </button>{/if}
     <button class="iconbtn" title={maximized ? t('pane.restoreTitle') : t('pane.maximizeTitle')} onclick={() => app.toggleMaximize(pane.id)}><Icon name={maximized ? 'restore' : 'max'} size={13} /></button>
     <button class="iconbtn danger" class:armed title={kept ? t('pane.closeKeptTitle') : t('pane.closeTitle')} onclick={close}>
       {#if armed}{kept ? t('pane.closeKeptConfirm') : t('pane.closeConfirm')}{:else}<Icon name="x" size={13} />{/if}

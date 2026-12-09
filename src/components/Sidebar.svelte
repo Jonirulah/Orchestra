@@ -234,7 +234,7 @@
       forward: () => forwards.openDialog(h.id),
       // keepAlive: the browser demo has no server to keep anything alive on
       claude: app.settings.remoteClaude ? app.remoteClaudeMenu(h, be.inTauri) : undefined,
-      clickClaude: app.hostClickOpensClaude,
+      clickClaude: app.clickOpensClaudeOn(h),
       edit: () => editHost(h),
       up: () => stepHost(h, -1), down: () => stepHost(h, 1),
       moveTo: (f) => app.moveHostTo(h.id, f, null),
@@ -511,7 +511,7 @@
             <button class="item" data-host={h.id} draggable="true" class:lifted={drag?.kind === 'host' && drag.id === h.id}
               ondragstart={(e) => hostDragStart(e, h)} ondragend={dragEnd}
               oncontextmenu={(e) => hostCtx(e, h)} onkeydown={(e) => hostKey(e, h)}
-              onclick={(e) => hostClick(e, h)} title={app.hostClickOpensClaude ? t('sidebar.ssh.hostTitleClaude', { name: app.hostDefaultLabel(h) ?? t('sidebar.ssh.hostAuto') }) : t('sidebar.ssh.hostTitle')}>
+              onclick={(e) => hostClick(e, h)} title={app.clickOpensClaudeOn(h) ? t('sidebar.ssh.hostTitleClaude', { name: app.hostDefaultLabel(h) ?? t('sidebar.ssh.hostAuto') }) : t('sidebar.ssh.hostTitle')}>
               <span class="dot sq" style:background={h.color || 'var(--info)'}></span>
               <span class="txt">
                 <span class="name">{h.name || h.host}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>

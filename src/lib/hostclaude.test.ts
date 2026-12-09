@@ -124,14 +124,20 @@ test('"Open Claude here": host default first, then automatic, tags and accounts 
     open: (target, keep) => opened.push([target, keep]),
   };
   const items = remoteClaudeChoices(m, false);
-  assert.deepEqual(items.map((i) => i.separator ? '—' : i.id), ['claude:default', 'claude:auto', '—', 'claude:tag:t1', '—', 'claude:s1', 'claude:l1']);
+  assert.deepEqual(items.map((i) => i.separator ? '—' : i.id), ['claude:default', 'claude:auto', '—', 'claude:tag:t1', '—', 'claude:s1', 'claude:l1', '—', 'claude:server']);
   assert.equal(items[0].label, 'Host default (Work)');
   assert.equal(items.find((i) => i.id === 'claude:s1')?.hint, 'limited until Mon 14:30 · token only');
   assert.equal(items.find((i) => i.id === 'claude:l1')?.hint, undefined);
   for (const i of items) i.run?.();
-  assert.deepEqual(opened, [[null, false], [{ kind: 'auto' }, false], [{ kind: 'tag', id: 't1' }, false], [{ kind: 'account', id: 's1' }, false], [{ kind: 'account', id: 'l1' }, false]]);
+  assert.deepEqual(opened, [[null, false], [{ kind: 'auto' }, false], [{ kind: 'tag', id: 't1' }, false], [{ kind: 'account', id: 's1' }, false], [{ kind: 'account', id: 'l1' }, false], [{ kind: 'server' }, false]]);
   const plain = remoteClaudeChoices({ ...m, hostDefault: undefined, auto: false, tags: [] }, true);
-  assert.deepEqual(plain.map((i) => i.id), ['claudeKeep:s1', 'claudeKeep:l1'], 'no stray separators');
+  assert.deepEqual(plain.map((i) => i.separator ? '—' : i.id), ['claudeKeep:s1', 'claudeKeep:l1', '—', 'claudeKeep:server'], 'no stray separators');
+  // With the dialog: "Folder, name and arguments…" first; with no account holding a token, the server's own login is still there.
+  const asked: boolean[] = [];
+  const withDialog = remoteClaudeChoices({ ...m, accounts: [], tags: [], hostDefault: undefined, auto: false, dialog: (k) => asked.push(k) }, true);
+  assert.deepEqual(withDialog.map((i) => i.separator ? '—' : i.id), ['claudeKeep:options', '—', 'claudeKeep:server']);
+  withDialog[0].run?.();
+  assert.deepEqual(asked, [true]);
 });
 
 test('host menu: when a click opens Claude, "Connect" says it is the shell', () => {

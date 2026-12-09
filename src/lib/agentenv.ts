@@ -95,6 +95,48 @@ export function spawnEnv(p: EnvPane, global: readonly EnvRow[], accounts: readon
   return Object.keys(env).length ? env : undefined;
 }
 
+// ---------- Claude on SSH hosts ----------
+
+/** Names a remote agent variable may never have (same list as Rust's `remote_launch::reserved_env`, compared in upper case):
+ *  what the remote script or launch relies on, what changes the shell, the loader or node, the terminal, ssh, tmux, Orchestra's
+ *  own, and the special or read-only variables of bash and zsh. */
+export const REMOTE_RESERVED_ENV: readonly string[] = [
+  'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'PATH', 'HOME', 'SHELL', 'USER', 'LOGNAME', 'USERNAME', 'TERM', 'IFS', 'ENV', 'CDPATH',
+  'PS1', 'PS2', 'PS3', 'PS4', 'PROMPT_COMMAND', 'SHELLOPTS', 'BASHOPTS', 'GLOBIGNORE', 'MAIL', 'MAILPATH', 'PWD', 'OLDPWD',
+  'TMPDIR', 'UID', 'EUID', 'GID', 'EGID', 'PPID', 'STATUS', 'ARGV', 'RANDOM', 'SECONDS', 'LINENO', 'OPTIND', 'OPTARG',
+  'HISTFILE', 'HISTSIZE', 'SAVEHIST', 'FPATH', 'MODULE_PATH', 'MANPATH', 'NODE_OPTIONS', 'NODE_PATH', 'PYTHONPATH',
+  'PYTHONSTARTUP', 'PERL5LIB', 'PERL5OPT', 'RUBYOPT', 'CODEX_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'USERPROFILE',
+  'AGY_CLI_FORCE_FILE_TOKEN_STORAGE', 'W', 'K', 'T', 'L', 'D', 'R', 'S', 'A', 'CL',
+];
+const REMOTE_RESERVED_PREFIX = ['LD_', 'DYLD_', 'SSH_', 'TMUX', 'ORCHESTRA_', 'BASH', 'ZSH', 'ZDOTDIR', 'HIST'];
+/** Next to an account token, these would make Claude use another credential than the account chosen. */
+export const REMOTE_OTHER_CREDENTIALS: readonly string[] = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+/** Same caps as Rust: 64 variables, and each `<nonce>:E:NAME=value` line within 1000 bytes (a BSD tty cuts at 1024). */
+export const REMOTE_ENV_LIMITS = { vars: 64, line: 1000 } as const;
+
+export type RemoteEnvIssue = 'name' | 'reserved' | 'credential' | 'value' | 'tooMany';
+
+/** Why a variable can't go to a Claude on a server (null = it can). `token`: the launch sends an account token. */
+export function remoteEnvIssue(name: string, value: string, token: boolean): RemoteEnvIssue | null {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) return 'name';
+  const n = name.toUpperCase();
+  if (REMOTE_RESERVED_ENV.includes(n) || REMOTE_RESERVED_PREFIX.some((p) => n.startsWith(p))) return 'reserved';
+  if (token && REMOTE_OTHER_CREDENTIALS.includes(n)) return 'credential';
+  // Printable ASCII only: a control byte acts on the server's tty (Ctrl+C, erase, end of file).
+  if (!/^[\x20-\x7e]*$/.test(value) || 32 + 3 + name.length + 1 + value.length + 1 > REMOTE_ENV_LIMITS.line) return 'value';
+  return null;
+}
+
+/**
+ * The agent variables a Claude on a server gets: the global ones under the account's own (a local account's; token-only
+ * accounts and the server's own login have none), only those `remoteEnvIssue` lets through, at most 64. They travel only in
+ * the token handshake (remote_launch.rs), never on a command line or in a file.
+ */
+export function remoteEnv(global: readonly EnvRow[], account: readonly EnvRow[] | undefined, token: boolean): [string, string][] {
+  const all = overlay(envMap(global), envMap(account));
+  return Object.entries(all).filter(([k, v]) => remoteEnvIssue(k, v, token) === null).slice(0, REMOTE_ENV_LIMITS.vars);
+}
+
 // ---------- code mode shortcut ----------
 
 export const codeModeOn = (rows: readonly EnvRow[]): boolean => envMap(rows)[CODE_MODE_ENV] === '1';

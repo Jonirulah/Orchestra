@@ -105,7 +105,7 @@ test('settings: off by default, validated and included in the Agents "Reset"', (
 });
 
 test('import: neither pasted JSON nor a backup turn on trust or the bypass', () => {
-  assert.deepEqual([...NEVER_IMPORTED_KEYS].sort(), ['autoRotateRemote', 'claudeBypass', 'claudeTrustFolder', 'hostClickClaude', 'remoteClaude', 'usageQuery']);
+  assert.deepEqual([...NEVER_IMPORTED_KEYS].sort(), ['autoRotateRemote', 'claudeBypass', 'claudeTrustFolder', 'hostClickClaude', 'remoteAgentEnv', 'remoteClaude', 'usageQuery']);
   const cur = clampSettings({ ...DEFAULTS });
   const r = parseImport(JSON.stringify({ claudeTrustFolder: true, claudeBypass: true, fontSize: 15 }), cur);
   assert.ok(r.ok);

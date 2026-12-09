@@ -11,7 +11,7 @@ import type { Quota } from './policy.ts';
 import {
   PROBE_REPLY, PROBE_REPLY_KEYS, agentStatusOf, isStatusProbe, parseClaudeBar, parseProgramStatus, remoteAgentInfo, shouldAnswerProbe, withBar, withStatus,
 } from './remoteclaude.ts';
-import type { QuotaWindow, RemoteAgent, RemoteCard } from './remoteclaude.ts';
+import type { ClaudeBar, QuotaWindow, RemoteAgent, RemoteCard } from './remoteclaude.ts';
 
 /** A row known only from the status line (no OSC 7501, e.g. inside tmux) disappears after this long without news:
  *  without 7501 there is no `clear` to say Claude exited. */
@@ -99,6 +99,15 @@ export class RemoteClaudeHub {
     this.cleared.set(paneId, now);
   }
 
+  /** The status line a pane reported last, while it is still unread by `takeBar` (the store follows its conversation id and
+   *  name: remotefollow.ts). */
+  private fresh = new Map<string, ClaudeBar>();
+  takeBar(paneId: string): ClaudeBar | undefined {
+    const b = this.fresh.get(paneId);
+    this.fresh.delete(paneId);
+    return b;
+  }
+
   /** An OSC 7502 from a pane. Returns the account whose remote quota changed, if any. */
   bar(paneId: string, data: string): string | null {
     const tg = this.deps.target(paneId);
@@ -110,6 +119,7 @@ export class RemoteClaudeHub {
     if (!this.agents.has(paneId) && left !== undefined && nowMs - left >= 0 && nowMs - left < CLEAR_QUIET_MS) return null;
     const nowSec = Math.floor(nowMs / 1000);
     this.agents.set(paneId, withBar(this.agents.get(paneId) ?? null, bar, nowSec));
+    this.fresh.set(paneId, bar);
     const acc = remotePaneAccount(tg.pane, this.deps.claudeAccountIds());
     if (!acc || (!bar.fiveHour && !bar.sevenDay)) return null;
     this.quota.set(acc, { ...(bar.fiveHour ? { fiveHour: bar.fiveHour } : {}), ...(bar.sevenDay ? { sevenDay: bar.sevenDay } : {}), at: nowSec });
@@ -151,6 +161,7 @@ export class RemoteClaudeHub {
     this.cards.delete(paneId);
     this.probes.delete(paneId);
     this.cleared.delete(paneId);
+    this.fresh.delete(paneId);
   }
 
   /** Agent rows for the running panes (others are forgotten). */

@@ -340,8 +340,9 @@ What it does: a saved host's menu gets *Open Claude here*. The pane runs the sys
 Claude Code on the server, in the host's Claude folder, signed in as the chosen Orchestra account through a long-lived token made
 with `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`). Nothing is installed on the server.
 
-**Rule change.** Elsewhere, secrets never go into environment values. Here the token goes, by design, into the environment of
-**one remote process**: the `claude` that the remote script `exec`s (it is set only on that `exec` line, so no other program the
+**Rule change.** Elsewhere, secrets never go into environment values. Here the token (and, with their own opt-in, the agent
+variables: see [Session options](#session-options-folder-name-claude-arguments-the-servers-own-login-agent-variables)) goes, by
+design, into the environment of **one remote process**: the `claude` that the remote script `exec`s (it is set only on that `exec` line, so no other program the
 script runs inherits it). It never goes into a local environment value, `ssh`'s arguments, `state.json`, backups, logs, error
 messages or a file on the server. The frontend only sees it once, when you paste it: it goes from the field to `secret_set` and is
 never returned.
@@ -352,7 +353,8 @@ How the token travels (`src-tauri/src/remote_launch.rs`, `pty.rs`):
    only accepts a token-shaped value (`sk-ant-oat…`; letters, digits, `-`, `_`). No command returns it to the UI, it can't be
    copied to or from another entry (`secret_copy` refuses both directions) and the SSH askpass never answers with it. These
    guards compare the prefix case-insensitively, as Credential Manager does with names.
-2. The frontend sends Rust only the entry **name**, the remote folder and a conversation id. Rust validates all three, makes a
+2. The frontend sends Rust only the entry **name**, the remote folder and a conversation id (plus the pane's `claude` arguments
+   and, opted in, the agent variables: see [Session options](#session-options-folder-name-claude-arguments-the-servers-own-login-agent-variables)). Rust validates all of them, makes a
    fresh nonce per launch (16 bytes from the OS CSPRNG; the launch fails if there is none) and builds the remote command itself:
    one single-quoted `sh -c '…'` word with nothing interpolated that is not validated (no quotes, `$`, backslashes, backticks, `!`).
 3. The `ssh` arguments must have the exact shape built from a saved host (keep-alive, port, identity, `IdentitiesOnly`, one
@@ -518,7 +520,7 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
 - **Unattended token delivery.** If the server rebooted, an automatic reconnection (exit 255) finds no session and creates a new
   one, so it sends the token again without you clicking, to the same host with the same checks.
 - **tmux options** set on the session: `status off`, `allow-passthrough on` (OSC sequences of Claude's status line reach the pane
-  through DCS passthrough), `set-titles on`. tmux 3.2 or later is needed (`new-session -e`); without tmux the pane says so and
+  through DCS passthrough), `set-titles on`, `mouse on`, and `history-limit 50000` on Orchestra's own tmux server. tmux 3.2 or later is needed (`new-session -e`); without tmux the pane says so and
   nothing is sent. Targets are always exact (`-t =name`), never a prefix match on another session.
 
 What it never does: put the token in `ssh` arguments, in `SendEnv`/`SetEnv` (the local `ssh` has no such variable), in a file on the
@@ -574,6 +576,72 @@ in *Open Claude here* sends one token per deliberate click; this one is timed by
 What did not change: the token still only goes through Rust's launch (never in arguments, environment values, files or logs),
 only to a saved host whose key is already known, and only from an account that holds one. The account menus only offer accounts
 with a token.
+
+### Session options: folder, name, `claude` arguments, the server's own login, agent variables
+
+**Rule change (stated and justified here).** The rule above allowed **exactly one secret** (the account token) into the
+environment of one remote process. It now reads: **the account token and the agent variables** go into the environment of that
+one remote `claude`, through the same handshake, and nowhere else. Why: the agent variables (Settings → Agents and each
+account's own) already reach every local agent; Claude on a server needs the same ones (a model, a proxy, an API base) and the
+handshake is the only channel that keeps them off command lines and disks. What bounds it:
+
+- **Off by default, its own switch.** *Send the agent variables to Claude on SSH hosts* (`remoteAgentEnv`), never imported from a
+  pasted JSON or a backup and never exported (`NEVER_IMPORTED_KEYS`). The variables were written for this computer's agents and may
+  hold keys; a file never decides they go to servers.
+- **Same channel as the token.** After the ready marker, Orchestra types `<nonce>:E:NAME=value` lines before the token line, in the
+  same single write, with the echo off. The script only collects them while reading (as words: `set -- "$@" …`), checks each name
+  again, and exports them **right before `exec claude`**, after the token check and the tmux "ready" mark, so no other program on
+  the server (`stty`, `printf`, the tmux client) inherits them. Values are never evaluated (`export "K=V"`). They are never in
+  `ssh`'s arguments, the remote command, `state.json` (the frontend adds them only to the copy of the spawn spec it sends to
+  Rust), logs or files; they are in the `claude` process environment on the server, with the same residual risks as the token.
+- **Checked twice, refused whole.** The frontend sends only what `agentenv.ts` `remoteEnv` lets through, and Rust
+  (`validate_remote_env`) refuses the launch on anything else: at most 64 variables; names `[A-Za-z_][A-Za-z0-9_]*` that are not
+  reserved (the token variable, `CLAUDE_CONFIG_DIR`, `PATH`, `HOME`, `IFS`, `ENV`, `BASH*`, `ZSH*`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`
+  and other loader or interpreter hooks, `SSH_*`, `TMUX*`, `ORCHESTRA_*`, the special and read-only variables of bash and zsh, and the
+  script's own variable names); next to an account token also `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` (they would make
+  Claude use another credential than the account chosen); values of printable ASCII only (a control byte would act on the server's
+  tty: Ctrl+C, erase, end of file) and each line at most 1000 bytes (a BSD tty cuts a longer line without a word).
+- **Kept-alive sessions** take the variables (and the arguments) when they are created; reattaching sends nothing, so a change
+  applies on the next new session (*Restart with a new conversation*, an account switch, or a session that ended).
+
+**The server's own login (no token).** *Open Claude here → Server's own login* (also a host default and a choice in the pane's
+account menu) runs the `claude` already signed in on the server. It is still a managed pane: resumed, kept alive, restored. It is
+behind the same *Run Claude on SSH hosts* opt-in: it sends no account token, but it runs the same remote launch (and, with the
+switch above, the agent variables), so one switch covers both. The frontend asks for it explicitly (`serverLogin: true`); Rust
+refuses a spec with neither a token entry nor that flag, or with both, so a pane meant for an account never degrades into the
+server's login when its entry name is missing, and a missing token still ends the script ("did not reach the server"). The
+handshake is the same nonce protocol without the token line, and the vault is never read. It has no Orchestra quota and no limit
+marks, is in no tag, and is never chosen by *Automatic*, a tag or a rotation (their candidates are the accounts that hold a token);
+a pane on it never rotates. Its id, `@server`, can't be an account id (`isAccountId` needs a leading letter or digit), so no
+account, backup or vault entry name can stand for it. A kept-alive session born with it is marked `ORCHESTRA_ACCOUNT=@server`
+(display only, as before).
+
+**`claude` arguments.** "Open Claude here…" and the host dialog take extra `claude` arguments ("skip permissions" is
+`--dangerously-skip-permissions` in that list). They end up inside the remote `sh -c`, so Rust (`validate_claude_args`) checks them
+again at every launch: at most 32; each a flag (a bare word would be a `claude` subcommand such as `update` or `setup-token`, or a
+prompt sent again on every restart), its value after `=`; only ASCII letters, digits and `. _ , : / = @ + -` (nothing a shell reads
+inside double quotes, no space, glob or `~`); a single-dash flag on its own (`-d`, not a `-pc` group); none of the flags Orchestra
+manages or that take the pane out of an interactive Claude (`--resume`, `--continue`, `--session-id`, `--fork-session`, `-p`,
+`--print`, `--settings`, `--worktree`, `--tmux`, `--bare`, `--no-session-persistence`, `--cloud`, `--remote-control`, …). Each
+goes in double quotes after the conversation arguments. A host's default arguments are set on this computer only: never exported
+(backup or *Export hosts*) and never imported, so a file can't make a click run Claude with permissions bypassed.
+
+**Following the conversation (OSC 7502).** With *Claude status* on, a remote pane adopts the conversation id its Claude reports
+(after `/clear` or `/resume`) with that conversation's folder, and the name from `/rename`, so reconnecting, restarting and
+reopening resume what you are in. The status line comes from the host, so: only a valid id, not open in another pane of that host
+and not one the pane just left; its folder only if the remote script accepts it; the name is display text (cleaned, capped, and
+the title keeps the host: `<name> @ <host>`). At worst a forged report makes the pane resume another conversation of the same
+server user on the same server.
+
+**Restart with a new conversation.** Closes Claude (and, kept alive, ends its tmux session on the server, `remote_claude_end`) and
+starts a new conversation with the same account, folder and arguments; a kept-alive pane gets a new tmux session name, so a failed
+launch can never reattach to the old conversation. It asks first (a second click) when Claude is busy, or on a remote pane whose
+host has no *Claude status* (it can't tell).
+
+**tmux mouse and history.** Kept-alive sessions get `mouse on` (the wheel scrolls tmux's history instead of reaching Claude as
+arrow keys; selecting with the mouse is then tmux's, and Shift+drag selects in the pane as with any program that uses the mouse)
+and a 50 000-line history, set with `-g` on Orchestra's own tmux server only (`-L orchestra`), before the session's pane is
+created. A Claude pane on the alternate screen with no mouse reporting drops the wheel instead of sending arrow keys.
 
 ## SSH latency probe
 

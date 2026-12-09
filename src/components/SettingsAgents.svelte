@@ -296,6 +296,13 @@
       </div>
     </div>
   {/if}
+  <div class="s-row">
+    <div class="lbl">
+      <b>{t('remote.session.settings.envLabel')}</b>
+      <small>{t('remote.session.settings.envHint')}</small>
+    </div>
+    <div class="ctl"><Toggle value={s.remoteAgentEnv} label={t('remote.session.settings.envLabel')} onchange={(v) => app.setting('remoteAgentEnv', v)} /></div>
+  </div>
 {/if}
 
 <div class="s-row">

@@ -9,6 +9,7 @@ import type { EnvRow } from './agentenv.ts';
 import type { SiLevel } from './simode.ts';
 import type { HostClaude, RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
 import { cleanHostClaude, validRemoteDir } from './remotelaunch.ts';
+import { cleanClaudeArgs } from './claudeargs.ts';
 import { KIND_IDS, commandHead, expandEnv, isLoginCommand, joinWin, kindOf, plainCommand, resumePattern, resumeSuffix } from './agentkinds.ts';
 
 export type PaneKind = 'shell' | 'ssh' | 'agent';
@@ -123,6 +124,9 @@ export interface Host {
   /** "All Claude panes on this host share one account": a new remote Claude pane takes the account of one already open there,
    *  and switching or rotating one moves all of them (store `switchRemote`). Off (absent) by default. */
   claudeShared?: boolean;
+  /** Default extra `claude` arguments of Claude panes opened on this host ("skip permissions" is its flag in the list; see
+   *  claudeargs.ts). Set on this computer only: never exported, never imported. */
+  claudeArgs?: string[];
   notes?: string;
   agentAccess: AgentAccess;
 }
@@ -564,6 +568,8 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
   if (typeof cd === 'string' && validRemoteDir(cd) && cd.trim() !== '~') h.claudeDir = cd.trim(); else delete h.claudeDir;
   const ca = cleanHostClaude((raw as { claudeAccount?: unknown }).claudeAccount);
   if (ca) h.claudeAccount = ca; else delete h.claudeAccount;
+  const cargs = cleanClaudeArgs((raw as { claudeArgs?: unknown }).claudeArgs);
+  if (cargs) h.claudeArgs = cargs; else delete h.claudeArgs;
   return h;
 }
 
@@ -572,7 +578,7 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
  *  Nor `claudeAccount`: it names this computer's account and tag ids, which mean nothing (or something else) elsewhere. */
 export function exportHosts(hosts: Host[]): string {
   const out = hosts.map((h) => {
-    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, agentAccess: _a, claudeAccount: _ca, claudeShared: _cs, ...rest } = h;
+    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, agentAccess: _a, claudeAccount: _ca, claudeShared: _cs, claudeArgs: _cg, ...rest } = h;
     return rest;
   });
   return JSON.stringify({ orchestraHosts: 1, hosts: out }, null, 2);

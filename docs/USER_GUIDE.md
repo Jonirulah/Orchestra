@@ -222,6 +222,41 @@ folder doesn't exist or no token arrives, the pane says so in one line and nothi
   captured from the server; the account's usage bars still come from your local sign-in of that account. Saved and duplicated
   workspaces and backups bring these panes back as plain SSH panes. Closing the pane ends the remote Claude.
 
+#### Folder, name and arguments of one pane
+
+Right-click the host → **Open Claude here** → **Folder, name and arguments…** (also under *kept alive*). The dialog asks for:
+
+- **Account**: the host default, *Automatic*, a tag, an account, or **Server's own login** (below).
+- **Folder on the server** (`~`, `~/app`, `/srv/app`), starting from the host's.
+- **Name** (optional): the pane shows `<name> @ <host>`. Claude's `/rename` changes it later.
+- **Keep alive (tmux)**.
+- **Skip permissions** (adds `--dangerously-skip-permissions`) and **claude arguments**: flags only, each value after `=`
+  (`--model=opus --effort=high`). Orchestra manages `--resume`, `--session-id`, `--continue`, `--print` and similar, so they are
+  refused, and so is a bare word (it would be a `claude` subcommand or a prompt).
+- **Use this folder and these arguments as the host defaults** saves them in the host.
+
+The pane keeps its folder and arguments for every relaunch: restart, reconnection, account switch, rotation and reopening
+Orchestra. A plain click and the other menu entries use the host's defaults with no dialog. The host dialog has those defaults:
+**Claude folder on this host**, **Skip permissions by default** and **Default claude arguments** (set on this computer only:
+backups and *Export hosts* don't carry the arguments).
+
+**Server's own login.** If `claude` is already signed in on the server, choose **Server's own login** (in *Open Claude here*, the
+dialog, the host's *Claude accounts* default or the pane's account chip). No token is sent; the pane is still resumed, kept alive
+and restored like the others. It has no usage bars in Orchestra and switching account on a usage limit never picks it.
+
+**Following the conversation.** With *Claude status* on for the host, the pane follows `/clear`, `/resume` and `/rename`: after a
+reconnection or a restart it resumes the conversation you were in (in its folder) and shows its name.
+
+**Restart with a new conversation.** The **+** button in the header of a Claude pane (local or on a server) closes Claude and
+starts a new conversation in the same place, with the same account, folder and arguments; a kept-alive pane gets a new tmux
+session (the old one is ended). If Claude is working, or a server pane can't say (no *Claude status*), it asks for a second click.
+
+**Agent variables on servers.** Settings → Agents → **Send the agent variables to Claude on SSH hosts** (off by default) sends the
+variables of Settings → Agents and of the pane's account to the remote Claude, in the same hidden exchange as the token (never on a
+command line or in a file). Names that would change the shell or the launch (`PATH`, `LD_*`, the token variable…) are never sent,
+and next to an account token neither are `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`. Values must be printable ASCII and short (a
+line of at most 1000 bytes). A kept-alive session takes them when it is created.
+
 #### Keep it alive (tmux)
 
 *Open Claude here, kept alive (tmux)* runs Claude inside a tmux session on the server (tmux 3.2 or later must be installed there).
@@ -236,6 +271,10 @@ instead of starting another one. The pane shows a *kept alive* chip.
   your account, resuming the conversation if its transcript is on the server.
 - Leftover sessions (a tab closed or replaced by a backup restore, or an end that failed): `tmux -L orchestra ls` on the server, then
   `tmux -L orchestra kill-session -t <name>`. Orchestra uses its own tmux server (`-L orchestra`), separate from yours.
+- **The mouse wheel** scrolls the session's history (50 000 lines) instead of reaching Claude as arrow keys. Selecting with the mouse
+  is tmux's there; hold Shift to select in the pane as usual.
+- Changing the pane's arguments or the agent variables applies when a new session is created (*Restart with a new conversation*,
+  an account switch, or after the session ended): reattaching keeps the running Claude as it is.
 
 ### Save a password or a key passphrase in the vault
 

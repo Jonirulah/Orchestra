@@ -13,6 +13,8 @@
   import type { AgentAccess } from '../lib/model.ts';
   import { displayName } from '../lib/model.ts';
   import { isSshOnly } from '../lib/sshonly.ts';
+  import { BYPASS_FLAG, argsText, hasFlag, parseClaudeArgs, toggleFlag } from '../lib/claudeargs.ts';
+  import { argsIssueText } from '../lib/claudeargstext.ts';
 
   let h = $state<Host>({ ...app.hostDialog!, tags: [...app.hostDialog!.tags] });
   /** Folders that already exist (in the sidebar order), to suggest them in the «Folder» field. */
@@ -25,7 +27,7 @@
 
   // ---- "Claude accounts": automatic, a tag or an account (what a click and plain "Open Claude here" use) ----
   /** Select value: '' = automatic, `tag:<id>`, `acc:<id>`. */
-  const defaultValue = (d: Host['claudeAccount']): string => (!d ? '' : 'tag' in d ? `tag:${d.tag}` : `acc:${d.account}`);
+  const defaultValue = (d: Host['claudeAccount']): string => (!d ? '' : 'server' in d ? 'server' : 'tag' in d ? `tag:${d.tag}` : `acc:${d.account}`);
   let claudePick = $state(defaultValue(h.claudeAccount));
   const pickTokenAccounts = $derived(tokenAccounts(app.accounts, app.sshOnlyAccounts));
   /** Tags with a member that holds a token (the others could not open anything on a host), plus the saved one. */
@@ -37,9 +39,14 @@
   function claudeAccountOf(v: string): Host['claudeAccount'] {
     if (v.startsWith('tag:')) return { tag: v.slice(4) };
     if (v.startsWith('acc:')) return { account: v.slice(4) };
+    if (v === 'server') return { server: true };
     return undefined;
   }
-  const valid = $derived(h.host.trim().length > 0 && claudeDirOk);
+  // ---- default `claude` arguments (claudeargs.ts; "skip permissions" is its flag in the text) ----
+  let argsInput = $state(argsText(h.claudeArgs));
+  const argsParsed = $derived(parseClaudeArgs(argsInput));
+  const skip = $derived(hasFlag(argsInput, BYPASS_FLAG));
+  const valid = $derived(h.host.trim().length > 0 && claudeDirOk && !argsParsed.issue);
 
   // ---- access (password / key): the UI only WRITES secrets, never reads them ----
   let keys = $state<be.SshKeyInfo[]>([]);
@@ -114,6 +121,7 @@
       claudeDir: h.claudeDir?.trim() && h.claudeDir.trim() !== '~' ? h.claudeDir.trim() : undefined,
       claudeAccount: claudeAccountOf(claudePick),
       claudeShared: h.claudeShared ? true : undefined,
+      claudeArgs: argsParsed.args.length && !argsParsed.issue ? argsParsed.args : undefined,
       port: h.port ? Number(h.port) : undefined,
       hostKeyPolicy: h.hostKeyPolicy === 'confirm' || h.hostKeyPolicy === 'accept-new' ? h.hostKeyPolicy : undefined,
     };
@@ -259,6 +267,7 @@
         <label class="field"><span>{t('host.dialog.claudeAccountLabel')}</span>
           <select bind:value={claudePick}>
             <option value="">{t('host.dialog.claudeAccountAuto')}</option>
+            <option value="server">{t('remote.session.serverLogin')} · {t('remote.session.serverLoginHint')}</option>
             {#if pickTags.length}
               <optgroup label={t('host.dialog.claudeAccountTags')}>
                 {#each pickTags as tg (tg.id)}<option value={`tag:${tg.id}`}>{tg.name}</option>{/each}
@@ -275,6 +284,9 @@
         </label>
         <label class="chk"><input type="checkbox" bind:checked={h.claudeShared} /> {t('host.dialog.claudeSharedLabel')}</label>
         <span class="hint">{t('host.dialog.claudeSharedHint')}</span>
+        <label class="chk"><input type="checkbox" checked={skip} onchange={(e) => (argsInput = toggleFlag(argsInput, BYPASS_FLAG, e.currentTarget.checked))} /> {t('remote.session.host.skip')}</label>
+        <label class="field"><span>{t('remote.session.host.args')}</span><input bind:value={argsInput} placeholder="--model=opus" spellcheck="false" aria-invalid={!!argsParsed.issue} /></label>
+        <span class="hint" class:bad={!!argsParsed.issue}>{argsParsed.issue ? argsIssueText(argsParsed.issue) : t('remote.session.host.argsHint')}</span>
       {/if}
       <div class="field"><span>{t('host.dialog.colorLabel')}</span>
         <div class="colors">

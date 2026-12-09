@@ -265,6 +265,18 @@ a new id (`endRemoteSession`). Kept alive: `pane.remote.tmux` names a tmux sessi
 display only: `pane.remote.liveAccountId`) or creates it with the handshake inside; `remote_claude_end` ends it when the pane is
 closed. Security model: [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host).
 
+Session options: `pane.remote` also keeps `args` (extra `claude` arguments, `claudeargs.ts`, checked again by
+`remote_launch::validate_claude_args`) and `name`; `build('remoteclaude')` takes them from "Open Claude here…"
+(`OpenClaudeDialog.svelte`, `RemoteOpts`) or the host's `claudeDir` / `claudeArgs`. `accountId` may be `SERVER_LOGIN` (`@server`): the
+spec then carries `serverLogin: true` and no `tokenKey`, and Rust's handshake sends no token line. The agent variables
+(`agentenv.ts` `remoteEnv`, opt-in `remoteAgentEnv`) are added by the `remoteSpawn` hook of `terminals.ts` to the copy of
+`spec.remoteClaude` sent to `pty_spawn` (never saved), validated by `validate_remote_env`, kept in the `pty::Handshake` and typed as
+`<nonce>:E:` lines before the token. `RemoteClaudeHub.takeBar` hands the store each status line, and `remotefollow.ts`
+`followBar` adopts the conversation id, folder and name (`followRemote`). `newConversation` (the header's **+**) starts a new
+conversation: local panes forget `lastSession` (`retiredLocal` keeps the old id out of later scans); remote panes get a new
+`sessionId` (the old one is retired) and, kept alive, a new tmux name, the old session being ended with `endOnServer`.
+`wheel.ts` drops the wheel of a Claude pane on the alternate screen without mouse reporting (`attachCustomWheelEventHandler`).
+
 Token-only accounts (`sshonly.ts`): `AppState.sshOnlyAccounts`, saved as `sshOnlyAccounts` next to `accounts`, with no `dir`.
 Only the remote paths read them: `tokenAccounts(accounts, sshOnly)` (host menu, `build('remoteclaude')`, the policy pick in
 `openRemoteClaude`, `onRemoteAccount`), `remoteAccountById` (titles, the kept-alive strip, saving a token) and the remote quota

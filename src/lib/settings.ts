@@ -140,6 +140,10 @@ export interface Settings {
    *  ANOTHER account's token, sent to that host without a click. Needs `autoRotateOnLimit` and `remoteClaude` too. Off by
    *  default, turned on through a confirmation; never imported from a pasted JSON or a backup, never exported. */
   autoRotateRemote: boolean;
+  /** Send the agent variables (`agentEnv` and the account's own) to Claude on SSH hosts, inside the token handshake (never on
+   *  a command line or in a file). Off by default: they were written for this computer's agents and may hold keys; never
+   *  imported, never exported. */
+  remoteAgentEnv: boolean;
   /** Auto-compact when idle (experimental, off by default). */
   autoCompact: boolean;
   /** Minimum context (thousands of tokens) to compact. */
@@ -301,6 +305,7 @@ export const DEFAULTS: Settings = {
   remoteClaude: false,
   hostClickClaude: true,
   autoRotateRemote: false,
+  remoteAgentEnv: false,
   autoCompact: false,
   autoCompactCtxK: 150,
   autoCompactAfterMin: 50,
@@ -398,7 +403,7 @@ export const LIMITS = {
 export const SECTION_KEYS = {
   general: ['closeToTray', 'confirmClose', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'paneMetrics', 'autoUpdate'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
-  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'flashTaskbar', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
+  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'flashTaskbar', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
   sshkeys: [
     'sshHostKeyPolicy', 'sftpDownloadDir', 'sftpAskDownload', 'portsDetect', 'portsAutoOpen',
@@ -510,6 +515,7 @@ export function clampSettings(raw: unknown): Settings {
     // click into a token send by itself. Turning remote Claude on from now on sets it on (store `setting`).
     hostClickClaude: bool(r.hostClickClaude, r.hostClickClaude === undefined && r.remoteClaude === true ? false : D.hostClickClaude),
     autoRotateRemote: bool(r.autoRotateRemote, D.autoRotateRemote),
+    remoteAgentEnv: bool(r.remoteAgentEnv, D.remoteAgentEnv),
     autoCompact: bool(r.autoCompact, D.autoCompact),
     autoCompactCtxK: num(r.autoCompactCtxK, LIMITS.autoCompactCtxK, D.autoCompactCtxK),
     autoCompactAfterMin: num(r.autoCompactAfterMin, LIMITS.autoCompactAfterMin, D.autoCompactAfterMin),
@@ -586,7 +592,7 @@ export function settingPatch<K extends keyof Settings>(cur: Pick<Settings, 'remo
 }
 
 /** Settings that neither a pasted JSON nor a backup change: they grant access or free rein, only changed by hand. */
-export const NEVER_IMPORTED_KEYS = ['usageQuery', 'claudeTrustFolder', 'claudeBypass', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote'] as const;
+export const NEVER_IMPORTED_KEYS = ['usageQuery', 'claudeTrustFolder', 'claudeBypass', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv'] as const;
 
 /** Reads a JSON pasted by the user and merges it over the current settings (validated with clampSettings). */
 export function parseImport(text: string, cur: Settings): ImportResult {
@@ -601,7 +607,7 @@ export function parseImport(text: string, cur: Settings): ImportResult {
   const applied = Object.keys(raw).filter((k) => known.has(k) && !NEVER_IMPORTED.includes(k));
   const ignored = Object.keys(raw).filter((k) => !known.has(k) || NEVER_IMPORTED.includes(k));
   if (!applied.length) return { ok: false, error: t('store.import.noKnownSettings') };
-  const merged = { ...cur, ...raw, usageQuery: cur.usageQuery, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote };
+  const merged = { ...cur, ...raw, usageQuery: cur.usageQuery, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote, remoteAgentEnv: cur.remoteAgentEnv };
   return { ok: true, settings: clampSettings(merged), applied, ignored };
 }
 

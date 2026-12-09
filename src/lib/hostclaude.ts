@@ -9,31 +9,34 @@ import { pickAccount } from './policy.ts';
 import type { AccountPolicy, Quota } from './policy.ts';
 import { withLimitNotice } from './autorotate.ts';
 import type { RemoteAccount } from './sshonly.ts';
+import { SERVER_LOGIN } from './remotelaunch.ts';
 import type { HostClaude } from './remotelaunch.ts';
 export { cleanHostClaude } from './remotelaunch.ts';
 export type { HostClaude } from './remotelaunch.ts';
 
 
-/** What a launch asks for: the host's default, automatic, a tag or an account. */
-export type ClaudeTarget = { kind: 'auto' } | { kind: 'tag'; id: string } | { kind: 'account'; id: string };
+/** What a launch asks for: the host's default, automatic, a tag, an account, or the server's own login (no token). */
+export type ClaudeTarget = { kind: 'auto' } | { kind: 'tag'; id: string } | { kind: 'account'; id: string } | { kind: 'server' };
 
 
 /** Does a plain click (or Enter in the palette) on a saved host open Claude there? Only with remote Claude on, the click
  *  setting on and at least one account holding a token; Shift (or "Connect (shell)") always opens the shell. Otherwise
  *  nothing changes: a click is the shell, as before. */
-export function clickOpensClaude(s: { remoteClaude: boolean; hostClickClaude: boolean }, tokenCount: number, shift = false): boolean {
-  return s.remoteClaude && s.hostClickClaude && tokenCount > 0 && !shift;
+export function clickOpensClaude(s: { remoteClaude: boolean; hostClickClaude: boolean }, tokenCount: number, shift = false, serverDefault = false): boolean {
+  return s.remoteClaude && s.hostClickClaude && (tokenCount > 0 || serverDefault) && !shift;
 }
 
 /** The launch target a host's default stands for. */
 export function targetOf(d: HostClaude | undefined): ClaudeTarget {
   if (!d) return { kind: 'auto' };
+  if ('server' in d) return { kind: 'server' };
   return 'tag' in d ? { kind: 'tag', id: d.tag } : { kind: 'account', id: d.account };
 }
 
 /** A default that names a tag or an account that no longer exists is dropped (the host goes back to automatic). */
 export function pruneHostClaude(d: HostClaude | undefined, tagIds: ReadonlySet<string>, accountIds: ReadonlySet<string>): HostClaude | undefined {
   if (!d) return undefined;
+  if ('server' in d) return d;
   if ('tag' in d) return tagIds.has(d.tag) ? d : undefined;
   return accountIds.has(d.account) ? d : undefined;
 }
@@ -63,6 +66,9 @@ export type Resolved =
  * `manual` it returns `manual` unless there is exactly one account to choose); an account must hold a token.
  */
 export function resolveRemote(target: ClaudeTarget, c: ResolveCtx): Resolved {
+  // The server's own login needs no token: only an explicit choice (a menu entry or the host's default) gets it, never the
+  // policy, a tag or a rotation.
+  if (target.kind === 'server') return { ok: true, accountId: SERVER_LOGIN };
   if (!c.tokenAccounts.length) return { ok: false, error: 'noToken' };
   const cands = c.tokenAccounts.map((acc) => ({ acc, loggedIn: true, quota: withLimitNotice(c.quota[acc.id], c.limitedUntil[acc.id], c.now) }));
   if (target.kind === 'account') {

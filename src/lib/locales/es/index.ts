@@ -49,6 +49,7 @@ import history from './history.ts';
 import simode from './simode.ts';
 import agyhooks from './agyhooks.ts'; // agy-x: Orchestra hooks for Antigravity
 import codexhooks from './codexhooks.ts'; // codex-x
+import remoteSession from './remoteSession.ts';
 
 export const es: Record<Key, string> = {
   ...app,
@@ -100,4 +101,5 @@ export const es: Record<Key, string> = {
   ...simode,
   ...agyhooks, // agy-x
   ...codexhooks,
+  ...remoteSession,
 };
