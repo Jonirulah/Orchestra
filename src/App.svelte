@@ -93,7 +93,7 @@
   </div>
   {#if app.hostDialog}<HostDialog />{/if}
   {#if app.hostImport}<HostImport />{/if}
-  {#if app.openClaudeDialog}<OpenClaudeDialog />{/if}
+  {#if app.openClaudeDialog && app.hosts.some((h) => h.id === app.openClaudeDialog?.hostId)}<OpenClaudeDialog />{/if}
   {#if app.settingsOpen}<SettingsDialog />{/if}
   {#if app.accountDialog}<AccountDialog />{/if}
   {#if app.paletteOpen}<Palette />{/if}
