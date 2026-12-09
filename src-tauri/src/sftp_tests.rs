@@ -567,6 +567,13 @@ fn ssh_args_use_subsystem_and_keep_security_options() {
     // The secret never goes in the arguments.
     assert!(!a.iter().any(|x| x.contains("host:1")));
     assert!(ssh_error("Host key verification failed.", Some(255)).starts_with(E_HOSTKEY));
+    // A CHANGED key is its own error: the drawer must not suggest opening a terminal to accept it.
+    let changed = "@@@@@@@@@@@
+@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+@@@@@@@@@@@
+Host key verification failed.";
+    assert!(ssh_error(changed, Some(255)).starts_with(E_HOSTCHANGED));
+    assert!(!ssh_error("Host key verification failed.", Some(255)).starts_with(E_HOSTCHANGED));
     assert!(ssh_error("u@h: Permission denied (publickey).", Some(255)).starts_with(E_AUTH));
     assert!(ssh_error("ssh: connect to host h port 22: Connection refused", Some(255)).starts_with(E_NET));
     assert_eq!(ssh_error("subsystem request failed on channel 0", Some(1)), "SFTP is not enabled on this server");

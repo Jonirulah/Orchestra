@@ -50,6 +50,7 @@ mod shells;
 mod single; // one Orchestra per data folder: a second launch shows the running one
 mod so_live;
 mod sshcfg;
+mod sshprompt; // in-app answers for the login prompts of user-started background ssh calls (F6.4)
 mod store;
 mod subtranscript;
 mod tokens;
@@ -121,7 +122,8 @@ fn no_browser_keys(app: &AppHandle) {
 fn main() {
     // ssh runs this exe as SSH_ASKPASS: it prints the secret and exits, without opening a window.
     {
-        let args: Vec<String> = std::env::args().collect();
+        // Lossy: a prompt with text Windows can't turn into a String (server text) must not panic here.
+        let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
         if vault::is_askpass_invocation(&args) {
             std::process::exit(vault::run_askpass(&args));
         }
@@ -333,6 +335,8 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             clipimg::clipboard_image_to_file,
             clipimg::clipboard_write_text,
             clipimg::ssh_upload_image,
+            sshprompt::ssh_prompt_answer,
+            sshprompt::ssh_login_retry,
             updater::update_env,
             updater::update_check,
             updater::update_install,
@@ -351,6 +355,7 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             machine::init(app.handle());
             notify_tap::install(app.handle());
             app.manage(mcp::McpManager::new(app.handle()));
+            sshprompt::init(app.handle());
             let rm = remote_metrics::Manager::new(std::sync::Arc::new(remote_metrics::SshLauncher), Default::default());
             remote_metrics::spawn_reaper(&rm);
             app.manage(rm);
@@ -428,6 +433,8 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
                 if let Some(m) = app.try_state::<std::sync::Arc<remote_metrics::Manager>>() {
                     m.shutdown();
                 }
+                // Waiting login dialogs: their ssh is killed first, then the helpers are released.
+                sshprompt::shutdown();
                 if let Some(m) = app.try_state::<std::sync::Arc<sftp::Manager>>() {
                     m.shutdown();
                 }

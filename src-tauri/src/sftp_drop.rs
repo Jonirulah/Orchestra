@@ -387,7 +387,9 @@ pub fn ssh_drop_upload(m: tauri::State<'_, Arc<Manager>>, id: String, dest: Dest
     }
     let x = m.register(&id);
     let mut name = drop_dir_name(now_secs(), rand16());
-    let res = Conn::open(&dest).and_then(|mut conn| {
+    // The user dropped the files: a password or 2FA prompt is answered in the app (sshprompt.rs). The clean-up below is
+    // automatic and never asks.
+    let res = Conn::open_login(&dest).and_then(|mut conn| {
         *x.child.lock() = Some(conn.killer());
         let home = conn.home.clone();
         // Two drops in the same second with the same 16-bit suffix: one more try with another name.

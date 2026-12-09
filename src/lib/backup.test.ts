@@ -39,7 +39,7 @@ function stateA(): BackupState {
     workspaces: [
       ws('ws-1', 'Main', [
         pane('t-1'),
-        pane('t-2', { col: 1, kind: 'ssh', ref: 'h-1', title: 'srv1', spec: { program: 'ssh', args: ['-p', '2222', 'root@srv1.example.com'], env: { ORCHESTRA_ASKPASS_KEY: 'host:h-1:password' } } }),
+        pane('t-2', { col: 1, kind: 'ssh', ref: 'h-1', title: 'srv1', spec: { program: 'ssh', args: ['-p', '2222', 'root@srv1.example.com'], env: { ORCHESTRA_ASKPASS_KEY: 'host:h-1:password', ORCHESTRA_ASKPASS_TICKET: 'f00d' } } }),
         pane('t-3', { kind: 'agent', ref: 'acc-2', spec: { program: 'powershell.exe', args: ['-NoLogo', '-Command', '& claude'], env: { ORCHESTRA_ACCOUNT: 'acc-2', CLAUDE_CONFIG_DIR: 'C:\\Users\\me\\.claude-work' } }, lastSession: { id: '11111111-1111-1111-1111-111111111111', dir: 'C:\\Users\\me\\.claude-work' } }),
       ]),
       ws('ws-2', 'Logs'),
@@ -116,7 +116,7 @@ test('no part of the file contains secrets, usageQuery or credentials', () => {
   for (const bad of ['password', 'passphrase', 'token', 'secret', 'credential', 'usageQuery', 'hasPassword', 'hasPassphrase', 'lastSession']) {
     assert.ok(!keys.some((k) => (bad === 'usageQuery' ? k === bad : k.toLowerCase().includes(bad.toLowerCase()))), `key "${bad}" in the file`);
   }
-  for (const bad of ['hunter2', 'sk-ant', 'host:h-1:password', 'ORCHESTRA_ASKPASS_KEY', 'credentials']) {
+  for (const bad of ['hunter2', 'sk-ant', 'host:h-1:password', 'ORCHESTRA_ASKPASS_KEY', 'ORCHESTRA_ASKPASS_TICKET', 'f00d', 'credentials']) {
     assert.ok(!json.includes(bad), `"${bad}" in the file`);
   }
 });
@@ -196,7 +196,7 @@ test('a pane with a hostile spec is dropped; the good ones pass', () => {
 });
 
 test('the vault key never comes in from a file, and unknown pane keys are dropped', () => {
-  const evil = { ...pane('e1'), evil: 'x', __proto__: { polluted: true }, spec: { program: 'ssh', args: ['evil.example.com'], env: { ORCHESTRA_ASKPASS_KEY: 'host:h-1:password', FOO: 'bar' }, extra: 1 } };
+  const evil = { ...pane('e1'), evil: 'x', __proto__: { polluted: true }, spec: { program: 'ssh', args: ['evil.example.com'], env: { ORCHESTRA_ASKPASS_KEY: 'host:h-1:password', ORCHESTRA_ASKPASS_CHANNEL: '127.0.0.1:1', ORCHESTRA_ASKPASS_TICKET: 'ab', FOO: 'bar' }, extra: 1 } };
   const r = parseBackup(fileWith({ workspaces: [{ ...ws('w', 'W'), panes: [JSON.parse(JSON.stringify(evil))] }] }));
   assert.ok(r.ok);
   const p = r.sections.workspaces[0].panes[0];

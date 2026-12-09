@@ -162,6 +162,9 @@ const normDir = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
 const SECRETISH = /pass(word|phrase)|secret|token|credential/i;
 /** What startup already regenerates from the host: it's the vault entry NAME, not a secret, but it doesn't travel either. */
 const ASKPASS_ENV = 'ORCHESTRA_ASKPASS_KEY';
+/** The askpass variables Orchestra sets itself (the entry name, and the in-app login channel of background calls, which a
+ *  pane never has): never saved, never taken from a file. */
+const isAskpassEnv = (k: string): boolean => k === ASKPASS_ENV || k.startsWith('ORCHESTRA_ASKPASS_');
 
 function scrub<T>(v: T): T {
   if (Array.isArray(v)) return v.map(scrub) as unknown as T;
@@ -190,7 +193,7 @@ function exportSpec(spec: PaneSpec): PaneSpec {
   const out: PaneSpec = { program: s.program, args: [...(s.args ?? [])] };
   if (s.cwd) out.cwd = s.cwd;
   if (s.env) {
-    const env = Object.fromEntries(Object.entries(s.env).filter(([k]) => k !== ASKPASS_ENV));
+    const env = Object.fromEntries(Object.entries(s.env).filter(([k]) => !isAskpassEnv(k)));
     if (Object.keys(env).length) out.env = env;
   }
   return out;
@@ -221,7 +224,7 @@ export function sanitizeSpec(raw: unknown): PaneSpec | null {
     for (const [k, v] of entries) {
       if (typeof v !== 'string' || v.length > L.envValue || v.includes('\u0000')) return null;
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || k.length > L.envKey) return null;
-      if (k === ASKPASS_ENV) continue; // regenerated from the host, never taken from a file
+      if (isAskpassEnv(k)) continue; // regenerated from the host, never taken from a file
       env[k] = v;
     }
     if (Object.keys(env).length) spec.env = env;

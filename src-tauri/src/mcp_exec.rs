@@ -47,16 +47,23 @@ pub fn run_process(cmd: Command, timeout: Duration, cap: usize) -> RunOutput {
 
 /// Same as `run_process`, but with the given standard input (e.g. a file uploaded over ssh).
 pub fn run_process_stdin(cmd: Command, stdin: Stdio, timeout: Duration, cap: usize) -> RunOutput {
-    run_with(cmd, stdin, None, timeout, cap)
+    run_with(cmd, stdin, None, timeout, cap, None)
+}
+
+/// `run_process_stdin` / `run_process_input` for a call with an in-app login channel (sshprompt.rs): the ticket can kill
+/// the child (Cancel), and time spent on a login dialog does not count toward `timeout`. The command must already carry
+/// the ticket's environment.
+pub fn run_process_login(cmd: Command, stdin: Stdio, input: Option<Vec<u8>>, timeout: Duration, cap: usize, ticket: &crate::sshprompt::Ticket) -> RunOutput {
+    run_with(cmd, stdin, input, timeout, cap, Some(ticket))
 }
 
 /// Same as `run_process`, with `input` written to the child's standard input (then closed). Used to send a script to
 /// a constant remote `sh -s` (remote_claude.rs), so nothing from the script travels as an argument.
 pub fn run_process_input(cmd: Command, input: Vec<u8>, timeout: Duration, cap: usize) -> RunOutput {
-    run_with(cmd, Stdio::piped(), Some(input), timeout, cap)
+    run_with(cmd, Stdio::piped(), Some(input), timeout, cap, None)
 }
 
-fn run_with(mut cmd: Command, stdin: Stdio, input: Option<Vec<u8>>, timeout: Duration, cap: usize) -> RunOutput {
+fn run_with(mut cmd: Command, stdin: Stdio, input: Option<Vec<u8>>, timeout: Duration, cap: usize, ticket: Option<&crate::sshprompt::Ticket>) -> RunOutput {
     cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -78,11 +85,19 @@ fn run_with(mut cmd: Command, stdin: Stdio, input: Option<Vec<u8>>, timeout: Dur
     }
     let out = child.stdout.take().map(|s| drain(s, cap));
     let err = child.stderr.take().map(|s| drain(s, cap));
-    let end = Instant::now() + timeout;
+    let child = Arc::new(parking_lot::Mutex::new(child));
+    if let Some(t) = ticket {
+        let ch = child.clone();
+        t.on_kill(move || {
+            let _ = ch.lock().kill();
+        });
+    }
+    let mut end = Instant::now() + timeout;
     let mut timed_out = false;
     let mut code: Option<i32> = None;
+    let mut last = Instant::now();
     loop {
-        match child.try_wait() {
+        match child.lock().try_wait() {
             Ok(Some(st)) => {
                 code = st.code();
                 break;
@@ -90,10 +105,17 @@ fn run_with(mut cmd: Command, stdin: Stdio, input: Option<Vec<u8>>, timeout: Dur
             Ok(None) => {}
             Err(_) => break,
         }
-        if Instant::now() >= end {
+        // A login dialog on screen: its time is not the command's.
+        let now = Instant::now();
+        if ticket.is_some_and(|t| t.prompting()) {
+            end += now - last;
+        }
+        last = now;
+        if now >= end {
             timed_out = true;
-            let _ = child.kill();
-            let _ = child.wait();
+            let mut c = child.lock();
+            let _ = c.kill();
+            let _ = c.wait();
             break;
         }
         std::thread::sleep(Duration::from_millis(15));

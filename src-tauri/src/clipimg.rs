@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use crate::remote_metrics::{base_args, build_env, Dest};
+use crate::remote_metrics::{build_env, Dest};
 
 /// Size cap of the saved PNG (and of the file uploaded over SSH).
 pub const MAX_BYTES: u64 = 25 * 1024 * 1024;
@@ -213,11 +213,20 @@ fn safe_name(n: &str) -> bool {
 
 /// Full `ssh` command (no secrets: the askpass goes through the environment with the NAME of the vault entry).
 pub fn upload_command(dest: &Dest, name: &str) -> std::process::Command {
-    let mut a = base_args(dest);
+    upload_command_with(dest, name, None)
+}
+
+/// Same, for a call with an in-app login channel (sshprompt.rs): the ticket's environment instead of the plain askpass.
+pub fn upload_command_with(dest: &Dest, name: &str, ticket: Option<&crate::sshprompt::Ticket>) -> std::process::Command {
+    let mut a = crate::remote_metrics::base_args_with(dest, ticket.is_some());
     a.push(remote_upload_cmd(name));
     let mut c = std::process::Command::new("ssh");
     c.args(a);
-    for (k, v) in build_env(dest) {
+    let env = match ticket {
+        Some(t) => t.env(),
+        None => build_env(dest),
+    };
+    for (k, v) in env {
         c.env(k, v);
     }
     c
@@ -235,7 +244,18 @@ pub fn ssh_upload_image(dest: Dest, path: String) -> Result<String, String> {
     let name = file_name(now_secs(), rand16(), &ext);
     debug_assert!(safe_name(&name));
     let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-    let out = crate::mcp_exec::run_process_stdin(upload_command(&dest, &name), file.into(), Duration::from_secs(90), 16 * 1024);
+    // The user pasted the image: a password or 2FA prompt is answered in the app (sshprompt.rs).
+    let ticket = crate::sshprompt::ticket_for(&dest);
+    let out = match &ticket {
+        Some(t) => crate::mcp_exec::run_process_login(upload_command_with(&dest, &name, Some(t)), file.into(), None, Duration::from_secs(90), 16 * 1024, t),
+        None => crate::mcp_exec::run_process_stdin(upload_command(&dest, &name), file.into(), Duration::from_secs(90), 16 * 1024),
+    };
+    if ticket.as_ref().is_some_and(|t| t.cancelled()) {
+        return Err("cancelled".into());
+    }
+    if let (Some(t), Some(0)) = (&ticket, out.exit_code) {
+        t.succeeded();
+    }
     if let Some(e) = out.spawn_error {
         return Err(e);
     }
