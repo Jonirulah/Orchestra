@@ -26,6 +26,17 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   **«Also restore trust settings»** have their own checkboxes, off by default; the trust one lists exactly what it turns on. Files
   of format 1 and 2 still import. See SECURITY.md (rule changes: tokens in the encrypted backup, MCP access and `claude` arguments
   restorable through that opt-in).
+- **Hibernate Claude panes.** The moon button in a Claude pane's header closes Claude and keeps the conversation; **Resume**
+  continues it. Settings → Agents → **Hibernate idle Claude panes** (off by default) does it by itself after 5 minutes to 2 hours
+  with no output and no typing, only when Claude itself reports idle (never working or waiting for an answer, never with unsent
+  text, never a kept-alive pane; on a server only with *Claude status*).
+- **Detach a kept-alive session**: the moon on a kept-alive pane closes only the connection; Claude keeps running in tmux on the
+  server, and **Reattach** or **End session** come back to it.
+- **Make it live**: a Claude pane on a server that was not kept alive moves into tmux with the same conversation (anchor button,
+  or **Resume kept alive** on a hibernated one). Checks for tmux 3.2 or later first and rolls back if the first launch fails.
+- **Kept-alive panes switch account on a usage limit** too (same opt-in as other remote panes, and Orchestra's status line on the
+  server): after a prompt, a finished turn and a status line at 99 % or more, Orchestra reads the session's screen and acts only on
+  the usage-limit notice. See SECURITY.md (rule change).
 - **Machine load in each pane.** Settings → General → **Show machine load in each pane** (off by default) adds a thin line under every
   visible pane with the CPU, RAM and GPU/VRAM of the machine it runs on: this computer for local panes, the server for SSH hosts with
   *Show server metrics in the status bar* on (the same connection the status bar uses, read once per server and only while one of its
@@ -145,6 +156,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   puts a secret in arguments, environment values or files). A saved key passphrase is no longer given to a server's
   keyboard-interactive prompt that imitates ssh's passphrase prompt. A server whose host key CHANGED gets its own error in the Files
   drawer, without the "open a terminal" button.
+- The host dialog option now reads **Show server metrics in the status bar and pane footers**: since *Machine load in each pane*
+  it feeds both.
 - **Emoji and wide characters** take the columns the console and Claude Code give them (Unicode 15 widths by grapheme, with
   `@xterm/addon-unicode-graphemes` instead of `@xterm/addon-unicode11`): `🖥️` and `⚠️` are two columns and full-screen programs
   redraw without leftovers.

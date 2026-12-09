@@ -7,11 +7,14 @@
 //!    content goes to a temporary file in the same folder that replaces it with `mv` (the old mode is kept). A symlinked
 //!    settings.json (dotfiles managers) is never replaced.
 //! 2. The tail of a session transcript for the agent card (`tail -c`), located by its session UUID only.
+//! 3. Orchestra's kept-alive tmux sessions on the host (`tmux -L orchestra ls`, plan F3) and the visible screen of one of them
+//!    (`capture-pane`, for the usage-limit notice of a kept-alive pane).
 //!
 //! Transport (same as remote_metrics.rs / sftp.rs): the system `ssh` with `remote_metrics::base_args` (StrictHostKeyChecking=yes,
 //! BatchMode unless the vault has a secret, which travels by NAME through askpass), one process per call, arguments as an
 //! array, and the remote command is the constant `sh -s`: the script goes over stdin. The only variable parts of a script
-//! are a validated UUID and base64 text, so nothing the server or the user typed can become shell syntax. Server output is
+//! are a validated UUID, base64 text and a validated kept-alive session name (`orch-[a-z0-9]{8}`), so nothing the server or the
+//! user typed can become shell syntax. Server output is
 //! data: size-capped and parsed, never executed.
 
 use std::process::Command;
@@ -268,6 +271,170 @@ pub fn remote_agent_card(dest: Dest, session_id: String) -> Result<Option<Remote
     }
 }
 
+// ---------- Orchestra's kept-alive tmux sessions on a host ----------
+
+/// Most sessions listed (newest activity first after parsing); a server with more is not Orchestra's normal use.
+pub const MAX_SESSIONS: usize = 100;
+const MAX_LIST_OUT: usize = 256 * 1024;
+const MAX_FIELD: usize = 300;
+
+/// Lists the sessions of Orchestra's own tmux server (`-L orchestra`, never the user's) with what each one recorded
+/// (`ORCHESTRA_ACCOUNT`, `ORCHESTRA_SESSION`, `ORCHESTRA_READY`; never a token: the token is only in the `claude` process).
+/// One line per field, each `printf`ed on its own line with newlines flattened, so a pane title can't fake another entry.
+/// A constant script: nothing the user or the server wrote is interpolated.
+pub const TMUX_LIST_SCRIPT: &str = r#"command -v tmux >/dev/null 2>&1 || { echo 'orchestra:notmux'; exit 0; }
+echo "orchestra:tmux $(tmux -V 2>/dev/null | tr -cd 'a-z0-9. -' | head -c 40)"
+T="tmux -L orchestra -f /dev/null -u"
+one() { printf '%s %s\n' "$1" "$(printf '%s' "$2" | tr '\r\n' '  ' | head -c 600)"; }
+$T list-sessions -F '#{session_name}' 2>/dev/null | head -n 200 | while IFS= read -r n; do
+  case "$n" in orch-[a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9]) ;; *) continue;; esac
+  echo "S $n"
+  one A "$($T display-message -p -t "=$n:" '#{session_activity}' 2>/dev/null)"
+  one P "$($T display-message -p -t "=$n:" '#{pane_current_path}' 2>/dev/null)"
+  one T "$($T display-message -p -t "=$n:" '#{pane_title}' 2>/dev/null)"
+  for v in ORCHESTRA_ACCOUNT ORCHESTRA_SESSION ORCHESTRA_READY; do one E "$($T show-environment -t "=$n" "$v" 2>/dev/null)"; done
+done
+"#;
+
+/// One of Orchestra's kept-alive sessions on a host, as the server describes it (untrusted: shown, never trusted for a token).
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptSession {
+    /// `orch-` + 8 lowercase letters or digits.
+    pub name: String,
+    /// Last activity (epoch seconds), when tmux said.
+    pub activity: Option<u64>,
+    /// Folder of the session's pane (the `claude` running there).
+    pub cwd: Option<String>,
+    /// Title of the pane (what Claude set as the terminal title).
+    pub title: Option<String>,
+    /// The account the session was born with (`ORCHESTRA_ACCOUNT`): an account id or `@server`. Display only.
+    pub account: Option<String>,
+    /// The conversation id the session was started with (`ORCHESTRA_SESSION`), a lowercase UUID.
+    pub session_id: Option<String>,
+    /// The session got its handshake (`ORCHESTRA_READY=1`): reattaching it sends nothing.
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TmuxListing {
+    /// `tmux` is installed on the host.
+    pub tmux: bool,
+    /// Its version is 3.2 or later (what a kept-alive session needs), or it could not be read (`tmux next-…`, a fork): the
+    /// launch then says so itself.
+    pub version_ok: bool,
+    pub sessions: Vec<KeptSession>,
+}
+
+/// A field from the server: control characters out, trimmed, capped; empty = none.
+fn field(s: &str) -> Option<String> {
+    let t: String = s.chars().filter(|c| !c.is_control()).take(MAX_FIELD).collect();
+    let t = t.trim().to_string();
+    (!t.is_empty()).then_some(t)
+}
+
+/// Reads [`TMUX_LIST_SCRIPT`]'s answer. Strict: the first `orchestra:` line decides; session names must have Orchestra's
+/// shape; account ids and conversation ids are checked like everywhere else; anything else is dropped.
+pub fn parse_tmux_list(out: &[u8]) -> Result<TmuxListing, String> {
+    let text = String::from_utf8_lossy(out);
+    let mut lines = text.lines();
+    let version_ok = loop {
+        match lines.next().map(str::trim) {
+            Some(l) if l == "orchestra:tmux" || l.starts_with("orchestra:tmux ") => break tmux_version_ok(&l["orchestra:tmux".len()..]),
+            Some("orchestra:notmux") => return Ok(TmuxListing { tmux: false, version_ok: false, sessions: vec![] }),
+            Some(_) => continue, // a banner printed by the login
+            None => return Err("unexpected answer from the server".into()),
+        }
+    };
+    let mut sessions: Vec<KeptSession> = Vec::new();
+    for line in lines {
+        let (tag, rest) = line.split_once(' ').unwrap_or((line, ""));
+        if tag == "S" {
+            let name = rest.trim();
+            if crate::remote_launch::is_tmux_name(name) && !sessions.iter().any(|s| s.name == name) && sessions.len() < MAX_SESSIONS {
+                sessions.push(KeptSession { name: name.to_string(), ..Default::default() });
+            } else {
+                // Not ours, a duplicate or past the cap: its fields must not land on the previous session.
+                sessions.push(KeptSession::default());
+            }
+            continue;
+        }
+        let Some(cur) = sessions.last_mut() else { continue };
+        if cur.name.is_empty() {
+            continue;
+        }
+        match tag {
+            "A" => cur.activity = rest.trim().parse::<u64>().ok().filter(|a| *a > 0),
+            "P" => cur.cwd = field(rest),
+            "T" => cur.title = field(rest),
+            "E" => {
+                let v = rest.trim();
+                if let Some(a) = v.strip_prefix("ORCHESTRA_ACCOUNT=") {
+                    let ok = a == crate::remote_launch::SERVER_LOGIN
+                        || crate::remote_launch::is_token_key(&format!("{}{a}", crate::remote_launch::TOKEN_KEY_PREFIX));
+                    cur.account = ok.then(|| a.to_string());
+                } else if let Some(id) = v.strip_prefix("ORCHESTRA_SESSION=") {
+                    cur.session_id = crate::remote_launch::is_session_id(id).then(|| id.to_string());
+                } else if v == "ORCHESTRA_READY=1" {
+                    cur.ready = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    sessions.retain(|s| !s.name.is_empty());
+    sessions.sort_by(|a, b| b.activity.cmp(&a.activity).then_with(|| a.name.cmp(&b.name)));
+    Ok(TmuxListing { tmux: true, version_ok, sessions })
+}
+
+/// `tmux 3.4`, `tmux 3.3a`, `tmux 2.9`: 3.2 or later? Anything it can't read counts as fine (the launch reports a failure).
+pub fn tmux_version_ok(v: &str) -> bool {
+    let Some(num) = v.split_whitespace().last() else { return true };
+    let mut parts = num.split('.');
+    let major = parts.next().and_then(|m| m.parse::<u32>().ok());
+    let minor = parts.next().map(|m| m.chars().take_while(char::is_ascii_digit).collect::<String>()).and_then(|m| m.parse::<u32>().ok());
+    match (major, minor) {
+        (Some(a), Some(b)) => (a, b) >= (3, 2),
+        (Some(a), None) => a > 3,
+        _ => true,
+    }
+}
+
+/// Lines of a kept-alive session's screen read for the usage-limit notice, and the output cap.
+const CAPTURE_LINES: usize = 80;
+const MAX_CAPTURE_OUT: usize = 64 * 1024;
+
+/// The script that prints the visible screen of a kept-alive session (`capture-pane -p`, joined wrapped lines), on Orchestra's
+/// own tmux server. `None` unless `name` is `orch-` + 8 lowercase letters or digits, the only variable part.
+pub fn capture_script(name: &str) -> Option<String> {
+    if !crate::remote_launch::is_tmux_name(name) {
+        return None;
+    }
+    Some(format!(
+        "tmux -L orchestra -f /dev/null -u capture-pane -p -J -t \"={name}:\" 2>/dev/null | tail -n {CAPTURE_LINES}\nexit 0\n"
+    ))
+}
+
+/// The visible screen of the kept-alive session `name` on the host (text, at most [`CAPTURE_LINES`] lines). The rotation of
+/// kept-alive panes reads it for the usage-limit notice (src/lib/remoterotate.ts): server output, data only.
+#[tauri::command(async)]
+pub fn remote_tmux_capture(dest: Dest, name: String) -> Result<String, String> {
+    let script = capture_script(&name).ok_or("invalid tmux session name")?;
+    let (out, _) = run(&dest, &script, MAX_CAPTURE_OUT)?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Whether the host has `tmux`, and the kept-alive sessions on Orchestra's own tmux server there (one `ssh`, no terminal).
+#[tauri::command(async)]
+pub fn remote_tmux_sessions(dest: Dest) -> Result<TmuxListing, String> {
+    let (out, truncated) = run(&dest, TMUX_LIST_SCRIPT, MAX_LIST_OUT)?;
+    if truncated {
+        return Err("the server's answer is too large".into());
+    }
+    parse_tmux_list(&out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,4 +527,69 @@ mod tests {
         let garbage = card_from_tail(b"\xff\xfe not json at all\n{");
         assert_eq!(garbage, RemoteCard { cache_ttl: 3600, ..Default::default() });
     }
+
+    #[test]
+    fn tmux_listing_is_parsed_strictly() {
+        let sid = "0f5a2c3e-1b2d-4c5e-8f90-123456789abc";
+        let out = format!(
+            "Welcome banner\norchestra:tmux\nS orch-abcd1234\nA 1700000000\nP /home/dev/app\nT \u{2733} Fix the login\n\
+             E ORCHESTRA_ACCOUNT=acc-1\nE ORCHESTRA_SESSION={sid}\nE ORCHESTRA_READY=1\n\
+             S orch-zzzz9999\nA 1700000500\nP \nT \nE -ORCHESTRA_ACCOUNT\nE ORCHESTRA_SESSION=NOT-A-UUID\nE \n\
+             S other-session\nA 1800000000\nP /etc\nE ORCHESTRA_ACCOUNT=evil\n\
+             S orch-srv00000\nE ORCHESTRA_ACCOUNT=@server\nE ORCHESTRA_ACCOUNT=../x\n"
+        );
+        let l = parse_tmux_list(out.as_bytes()).unwrap();
+        assert!(l.tmux);
+        let names: Vec<&str> = l.sessions.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["orch-zzzz9999", "orch-abcd1234", "orch-srv00000"], "newest first; a foreign name and its fields dropped");
+        let a = &l.sessions[1];
+        assert_eq!(a.activity, Some(1_700_000_000));
+        assert_eq!(a.cwd.as_deref(), Some("/home/dev/app"));
+        assert_eq!(a.title.as_deref(), Some("\u{2733} Fix the login"));
+        assert_eq!(a.account.as_deref(), Some("acc-1"));
+        assert_eq!(a.session_id.as_deref(), Some(sid));
+        assert!(a.ready);
+        let z = &l.sessions[0];
+        assert_eq!((z.cwd.as_deref(), z.title.as_deref(), z.account.as_deref(), z.session_id.as_deref(), z.ready), (None, None, None, None, false));
+        // `@server` is a valid mark; a later invalid one replaces it with nothing (never kept half-valid).
+        assert_eq!(l.sessions[2].account, None);
+        let srv = parse_tmux_list(b"orchestra:tmux\nS orch-srv00000\nE ORCHESTRA_ACCOUNT=@server\n").unwrap();
+        assert_eq!(srv.sessions[0].account.as_deref(), Some("@server"));
+    }
+
+    #[test]
+    fn tmux_listing_without_tmux_or_marker() {
+        assert_eq!(parse_tmux_list(b"orchestra:notmux\n").unwrap(), TmuxListing { tmux: false, version_ok: false, sessions: vec![] });
+        assert!(parse_tmux_list(b"orchestra:tmux tmux 3.4\n").unwrap().version_ok);
+        assert!(!parse_tmux_list(b"orchestra:tmux tmux 3.1c\n").unwrap().version_ok);
+        for (v, ok) in [("tmux 3.2", true), ("tmux 3.3a", true), ("tmux 2.9", false), ("tmux 3.1", false), ("tmux 4.0", true), ("tmux next-3.6", true), ("", true), ("tmux 10", true)] {
+            assert_eq!(tmux_version_ok(v), ok, "{v}");
+        }
+        assert!(parse_tmux_list(b"bash: tmux: not found\n").is_err(), "no marker = no answer");
+        assert!(parse_tmux_list(b"").is_err());
+        // A pane title can't inject a session: the script flattens newlines; even if a line looked like one, it must be ours.
+        let l = parse_tmux_list(b"orchestra:tmux\nS orch-abcd1234\nT a\x1b]0;x\x07b\n").unwrap();
+        assert_eq!(l.sessions[0].title.as_deref(), Some("a]0;xb"), "control characters out");
+        let many: String = (0..150).map(|i| format!("S orch-{i:08}\n")).collect();
+        let l = parse_tmux_list(format!("orchestra:tmux\n{many}").as_bytes()).unwrap();
+        assert_eq!(l.sessions.len(), MAX_SESSIONS);
+    }
+
+    #[test]
+    fn capture_script_takes_only_an_orchestra_session_name() {
+        let s = capture_script("orch-ab12cd34").unwrap();
+        assert!(s.starts_with("tmux -L orchestra -f /dev/null -u capture-pane -p -J -t \"=orch-ab12cd34:\""), "{s}");
+        for bad in ["orch-AB12CD34", "orch-ab12cd3", "orch-ab12cd345", "x; rm -rf ~", "orch-ab12cd3$", "", "=orch-ab12cd34", "main"] {
+            assert!(capture_script(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn tmux_list_script_is_constant_and_uses_orchestras_server() {
+        assert!(TMUX_LIST_SCRIPT.contains("tmux -L orchestra -f /dev/null -u"));
+        assert!(!TMUX_LIST_SCRIPT.contains("tmux ls") && !TMUX_LIST_SCRIPT.contains("$TMUX"), "never the user's tmux server");
+        assert!(TMUX_LIST_SCRIPT.contains(r"tr '\r\n' '  '"), "fields flattened to one line");
+        assert!(!TMUX_LIST_SCRIPT.contains("CLAUDE_CODE_OAUTH_TOKEN"));
+    }
+
 }

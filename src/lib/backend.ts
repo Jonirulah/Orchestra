@@ -137,7 +137,7 @@ export function ptyWrite(id: string, data: string): void {
 export function ptyResize(id: string, cols: number, rows: number): void {
   if (inTauri) void invoke('pty_resize', { id, cols, rows });
 }
-export function ptyKill(id: string): void { if (inTauri) void invoke('pty_kill', { id }); }
+export function ptyKill(id: string): void { if (inTauri) void invoke('pty_kill', { id }); else setTimeout(() => demoExitNow(id, 1), 100); }
 export function ptyClose(id: string): void {
   demo.delete(id);
   if (inTauri) void invoke('pty_close', { id });
@@ -950,6 +950,27 @@ export async function remoteClaudeSettingsRead(dest: import('./imagepaste.ts').U
 export async function remoteClaudeSettingsWrite(dest: import('./imagepaste.ts').UploadDest, expectedB64: string | null, nextB64: string): Promise<'ok' | 'changed' | 'link'> {
   if (inTauri) return invoke<'ok' | 'changed' | 'link'>('remote_claude_settings_write', { dest, expected: expectedB64, next: nextB64 });
   return 'ok';
+}
+/** One of Orchestra's kept-alive tmux sessions on a host (remote_claude.rs `KeptSession`). Server data: display only. */
+export interface KeptSession { name: string; activity: number | null; cwd: string | null; title: string | null; account: string | null; sessionId: string | null; ready: boolean }
+export interface TmuxListing { tmux: boolean; versionOk: boolean; sessions: KeptSession[] }
+/** Whether the host has tmux and the sessions on Orchestra's own tmux server there. Throws `hostkey`, `auth`, `network: …`, `timeout`… */
+export async function remoteTmuxSessions(dest: import('./imagepaste.ts').UploadDest): Promise<TmuxListing> {
+  if (inTauri) return invoke<TmuxListing>('remote_tmux_sessions', { dest });
+  if (demoParam('tmux') === 'none') return { tmux: false, versionOk: false, sessions: [] };
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    tmux: true, versionOk: true,
+    sessions: [
+      { name: 'orch-demo0001', activity: now - 300, cwd: '/home/dev/api', title: '✳ Fix the login flow', account: null, sessionId: '1b4e28ba-2fa1-41d2-883f-0016d3cca427', ready: true }, // i18n-ignore: demo server data
+      { name: 'orch-demo0002', activity: now - 7200, cwd: '/home/dev', title: null, account: '@server', sessionId: null, ready: true },
+    ],
+  };
+}
+/** The visible screen of a kept-alive session (`orch-xxxxxxxx`) on the host, as text: server output, data only. */
+export async function remoteTmuxCapture(dest: import('./imagepaste.ts').UploadDest, name: string): Promise<string> {
+  if (inTauri) return invoke<string>('remote_tmux_capture', { dest, name });
+  return demoParam('limit') === '1' ? 'Claude usage limit reached. Your limit will reset at 3pm (Europe/Madrid).' : '';
 }
 /** Card data of a Claude session on the host (tail of its transcript), or null if the server has no such transcript. Unchecked: pass it through `cleanCard`. */
 export async function remoteAgentCard(dest: import('./imagepaste.ts').UploadDest, sessionId: string): Promise<unknown> {

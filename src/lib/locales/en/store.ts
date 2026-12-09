@@ -84,7 +84,7 @@ export default {
   'store.toast.remoteSwitchFailed': "Could not switch «{name}» to another account: {error}",
   'store.remoteSwitch.banner': "── continuing on «{name}» ──",
   'store.autoRotate.dropped': "The account switch of «{title}» was dropped: it waited 10 minutes for Claude to be idle with no unsent text",
-  'store.autoRotate.remoteKeptMates': "«{name}» hit its usage limit (until {time}). Its host shares one account and has kept-alive panes, which never rotate by themselves: switch the account by hand",
+  'store.autoRotate.remoteKeptMates': "«{name}» hit its usage limit (until {time}). Its host shares one account and a kept-alive pane there is detached or busy (a rotation would end its session): switch the account by hand",
   'store.autoRotate.remotePinned': "«{name}» hit its usage limit (until {time}). {host} is set to that one account, so the pane stays",
   'store.autoRotate.noOtherRemote': "«{name}» hit its usage limit (until {time}) and no other Claude account with a token is free",
   'store.autoRotate.needsHostKey': "{host} checks its host key before each connection: the account is not switched by itself there. Switch it by hand",

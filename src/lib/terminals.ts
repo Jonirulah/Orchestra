@@ -35,6 +35,8 @@ export interface TermHooks {
   onBell(id: string): void;
   /** `false` when launching or relaunching the process; `true` when its first output arrives (for the "connecting…" notice). */
   onOutput(id: string, seen: boolean): void;
+  /** Output arrived (every chunk): the clock of the automatic hibernation (lifecycle.ts). Must be cheap. */
+  onActivity?(id: string): void;
   /** Returns true if the key is an app shortcut (not sent to the terminal). */
   onShortcut(ev: KeyboardEvent, id: string): boolean;
   /** User input (keyboard, paste) going to the PTY, before it is sent. What the app writes with `ptyWrite` doesn't go through here. */
@@ -531,6 +533,7 @@ async function attach(entry: Entry): Promise<void> {
   let seen = false;
   const code = await be.ptyAttach(entry.id, (b) => {
     if (!seen) { seen = true; hooks.onOutput(entry.id, true); }
+    hooks.onActivity?.(entry.id);
     const pal = hooks.mdColors?.(entry.id) ?? null;
     if (pal && !entry.md) {
       entry.md = new MdColorizer();

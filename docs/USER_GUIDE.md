@@ -236,8 +236,11 @@ folder doesn't exist or no token arrives, the pane says so in one line and nothi
 - **Switch account on usage limit** works here too, with its own switch: Settings → Agents → *Also switch account on usage limit
   for Claude on SSH hosts* (asks before turning on; needs *Switch account on usage limit* on). It needs *Claude status* on the
   host (Claude says when it is idle) and moves only among the accounts you gave that host: the pane's tag, else the host's
-  *Claude accounts* (a tag; a single account never rotates; *Automatic* = every account with a token). Kept-alive panes don't
-  rotate by themselves.
+  *Claude accounts* (a tag; a single account never rotates; *Automatic* = every account with a token). Kept-alive panes rotate
+  too when Orchestra's status line is installed on the server: after you send a prompt, Claude works and stops, and its status
+  line says a usage window is at 99 % or more, Orchestra reads the session's screen on the server and switches only if the
+  usage-limit notice is there. A kept-alive pane (or, on a shared host, any kept-alive mate) is relaunched only while it is
+  attached and idle; a detached one stops the rotation.
 - **Auto-reconnect** only reconnects these panes when the connection is lost (exit code 255).
 - **Limits**: the sidebar doesn't show what a remote Claude is doing (the agent scan only sees local processes) and its usage isn't
   captured from the server; the account's usage bars still come from your local sign-in of that account. Saved and duplicated
@@ -296,6 +299,22 @@ instead of starting another one. The pane shows a *kept alive* chip.
   is tmux's there; hold Shift to select in the pane as usual.
 - Changing the pane's arguments or the agent variables applies when a new session is created (*Restart with a new conversation*,
   an account switch, or after the session ended): reattaching keeps the running Claude as it is.
+- **Detach** (the moon button in the header) lets go of the session without ending it: Claude keeps working on the server and the
+  pane shows *Detached* with **Reattach** and **End session**. A detached pane stays detached when Orchestra reopens.
+- **Make it live** (the anchor button on a Claude pane on a server that is not kept alive): Claude is closed and the same
+  conversation continues inside a new tmux session, so it keeps running when you close Orchestra. It asks for a second click
+  while Claude may be working (that turn is cut). Orchestra checks first that the server has tmux 3.2 or later; if the first
+  launch fails anyway, the pane goes back to a plain one. A hibernated pane offers **Resume kept alive** for the same thing.
+
+#### Hibernate a Claude pane
+
+The moon button in the header of a Claude pane (local or on a server, not kept alive) closes Claude and keeps the conversation:
+the pane shows *Hibernated* with **Resume**, which continues the same conversation (also with *Resume Claude conversations on
+restart* off). Settings → Agents → **Hibernate idle Claude panes** (off by default: 5 minutes to 2 hours) does it by itself for
+panes with no output and no typing for that long, in every tab. It only hibernates a pane Claude itself reports as idle: never
+while it works or waits for your answer, never with unsent text in the prompt, never a kept-alive pane, and on a server only with
+*Claude status* on (otherwise Orchestra can't tell). Hibernating closes everything the pane runs, so a build or a dev server
+Claude started there ends too; the automatic one skips a local pane whose processes still use CPU.
 
 ### Save a password or a key passphrase in the vault
 
@@ -361,7 +380,7 @@ Both live in Settings → SSH keys and are **on by default**.
 
 ### Server metrics in the status bar
 
-In the host dialog, tick **Show server metrics in the status bar**. Then, while a pane of that host is open, the status bar shows the
+In the host dialog, tick **Show server metrics in the status bar and pane footers**. Then, while a pane of that host is open, the status bar shows the
 *server's* CPU, RAM, disk, network and uptime instead of your computer's (marked with `ssh` and the server name). Caveats:
 
 - It opens a **second, small SSH connection** to the server (shared by all panes of that host). It counts toward `fail2ban` and
@@ -384,7 +403,7 @@ Settings → General → **Show machine load in each pane** (off by default) add
 there is a GPU, GPU and VRAM of the machine the pane runs on, so you can watch several servers at once:
 
 - **Local panes** (terminals, agents) show this computer.
-- **SSH panes** show the server when its host has **Show server metrics in the status bar** on, through the same small connection
+- **SSH panes** show the server when its host has **Show server metrics in the status bar and pane footers** on, through the same small connection
   as the status bar (never a second one). Other SSH panes show a hint instead: *Server load off for this host*, or, for
   `~/.ssh/config` hosts and quick connections, a note to save the host first. They never show your computer's numbers.
 - Each machine is read once however many panes show it. For the footers, a server is read only while one of its panes is on screen

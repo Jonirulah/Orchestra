@@ -308,6 +308,8 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             remote_claude::remote_claude_settings_read,
             remote_claude::remote_claude_settings_write,
             remote_claude::remote_agent_card,
+            remote_claude::remote_tmux_sessions,
+            remote_claude::remote_tmux_capture,
             remote_metrics::rmetrics_start,
             remote_metrics::rmetrics_stop,
             remote_metrics::rmetrics_sample,

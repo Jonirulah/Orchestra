@@ -50,6 +50,7 @@ import simode from './simode.ts';
 import agyhooks from './agyhooks.ts'; // agy-x: Orchestra hooks for Antigravity
 import codexhooks from './codexhooks.ts'; // codex-x
 import remoteSession from './remoteSession.ts';
+import lifecycle from './lifecycle.ts';
 
 export const en = {
   ...app,
@@ -103,4 +104,5 @@ export const en = {
   ...agyhooks, // agy-x
   ...codexhooks,
   ...remoteSession,
+  ...lifecycle,
 };

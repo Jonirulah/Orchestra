@@ -42,7 +42,7 @@ export default {
   'host.dialog.commandLabel': 'Comando al conectar',
   // HTML estático y de confianza (se pinta con {@html}): solo la etiqueta <b>.
   'host.dialog.tmuxLabel': 'Sesión <b>tmux</b> persistente (si se corta la conexión, al reconectar sigues donde lo dejaste)',
-  'host.dialog.remoteMetricsLabel': 'Mostrar métricas del servidor en la barra de estado',
+  'host.dialog.remoteMetricsLabel': 'Mostrar métricas del servidor en la barra de estado y al pie de los paneles',
   'host.dialog.remoteMetricsHint': 'Abre una segunda conexión SSH pequeña al servidor (cuenta para los límites de fail2ban y MaxSessions) y usa las mismas credenciales guardadas. Solo servidores Linux; la huella ya debe ser de confianza, así que conecta antes con un panel normal.',
   'host.dialog.claudeStatusLabel': 'Mostrar el estado de Claude de este host',
   'host.dialog.claudeStatusHint': 'En los paneles SSH de este host, Orchestra contesta a la sonda de estado de Claude Code y lee lo que cuenta, así un Claude que corre en el servidor sale en Agentes activos. No se escribe nada en el servidor salvo que instales abajo la línea de estado (añade modelo, contexto, coste, la tarjeta del agente y el uso de 5 h / 7 d). Dentro de tmux solo funciona la línea de estado, y solo con allow-passthrough de tmux activado.',

@@ -23,6 +23,7 @@
   import { paneMenu } from '../lib/ctxitems.ts';
   import { paneMark } from '../lib/attention.ts';
   import { SERVER_LOGIN } from '../lib/remotelaunch.ts';
+  import { moonAction } from '../lib/lifecycle.ts';
 
   let { pane, maximized = false }: { pane: Pane; maximized?: boolean } = $props();
 
@@ -53,7 +54,7 @@
   const toks = $derived(ag ? tokSummary(ag.ctxTokens ?? 0, (ag.tokens?.input ?? 0) + (ag.tokens?.cacheCreate ?? 0), ag.tokens?.output ?? 0) : '');
   const bell = $derived(live?.bell && Date.now() - live.bell < 2500);
   /** SSH that has not written anything yet: it is resolving, connecting or negotiating. Once a prompt or a password arrives there is output. */
-  const connecting = $derived(pane.kind === 'ssh' && live?.state !== 'exited' && !live?.output);
+  const connecting = $derived(pane.kind === 'ssh' && !pane.sleep && live?.state !== 'exited' && !live?.output);
   let clock = $state(Date.now());
   $effect(() => {
     if (!connecting) return;
@@ -97,7 +98,8 @@
     const isNew = T.ensure(pane);
     T.mount(pane.id, host);
     // A Claude pane mounted late (tab not opened since startup) re-checks its --resume first: another pane may have taken that session.
-    if (isNew) requestAnimationFrame(() => requestAnimationFrame(() => void app.prepareLaunch(pane.id).then((go) => { if (go) void T.launch($state.snapshot(pane) as Pane); })));
+    // A sleeping pane (hibernated or detached) is not launched: its panel offers to wake it.
+    if (isNew && !pane.sleep) requestAnimationFrame(() => requestAnimationFrame(() => void app.prepareLaunch(pane.id).then((go) => { if (go && !pane.sleep) void T.launch($state.snapshot(pane) as Pane); })));
     const ro = new ResizeObserver(() => T.fitNow(pane.id));
     ro.observe(host);
     const onSearch = (e: Event) => { if ((e as CustomEvent).detail === pane.id) void openSearch(); };
@@ -142,6 +144,26 @@
       return;
     }
     newArmed = false;
+  }
+  // Sleep (lifecycle.ts): the moon hibernates a plain Claude pane and detaches a kept-alive one; "Make it live" asks twice when
+  // Claude may be working.
+  const moon = $derived(moonAction({ claude: app.isClaudePane(pane), kept, sleeping: !!pane.sleep, running: live?.state === 'running' }));
+  let liveArmed = $state(false);
+  let liveTimer: number | undefined;
+  async function makeLive() {
+    if ((await app.makeLive(pane.id, liveArmed)) === 'busy') {
+      liveArmed = true;
+      clearTimeout(liveTimer);
+      liveTimer = window.setTimeout(() => (liveArmed = false), 2600);
+      return;
+    }
+    liveArmed = false;
+  }
+  let endArmed = $state(false);
+  let endTimer: number | undefined;
+  function endDetached() {
+    if (!endArmed) { endArmed = true; clearTimeout(endTimer); endTimer = window.setTimeout(() => (endArmed = false), 2600); return; }
+    app.closePane(pane.id);
   }
   function close() {
     if (!kept && (exited || armed || !app.settings.confirmClose)) { app.closePane(pane.id); return; }
@@ -275,7 +297,11 @@
     {#if pane.kind === 'agent'}<button class="iconbtn sibtn" class:on={si !== 'off'} title={siTitle} aria-label={siTitle} onclick={(e) => ctxmenu.openBelow(e.currentTarget, app.siMenuFor(pane))}>SI</button>{/if} <!-- i18n-ignore: mode initials -->
     {#if ag && !ag.remote && kindOf(ag.agent).consumption}<button class="iconbtn" class:on={app.consumptionPane === pane.id} title={t('consumption.session.openTitle')} aria-label={t('consumption.session.openTitle')} onclick={() => (app.consumptionPane = app.consumptionPane === pane.id ? null : pane.id)}><Icon name="bars" size={13} /></button>{/if}
     <button class="iconbtn" title={t('pane.searchTitle')} onclick={openSearch}><Icon name="search" size={13} /></button>
-    {#if exited}<button class="iconbtn" title={t('pane.restartTitle')} onclick={() => app.restartPane(pane.id)}><Icon name="refresh" size={13} /></button>{/if}
+    {#if exited && !pane.sleep}<button class="iconbtn" title={t('pane.restartTitle')} onclick={() => app.restartPane(pane.id)}><Icon name="refresh" size={13} /></button>{/if}
+    {#if app.canMakeLive(pane) && !pane.sleep}<button class="iconbtn" class:armed={liveArmed} title={t('lifecycle.makeLiveTitle')} aria-label={t('lifecycle.makeLiveTitle')} onclick={() => void makeLive()}>
+      {#if liveArmed}{t('lifecycle.makeLiveConfirm')}{:else}<Icon name="anchor" size={13} />{/if}
+    </button>{/if}
+    {#if moon}<button class="iconbtn" title={moon === 'detach' ? t('lifecycle.detachTitle') : t('lifecycle.hibernateTitle')} aria-label={moon === 'detach' ? t('lifecycle.detachTitle') : t('lifecycle.hibernateTitle')} onclick={() => (moon === 'detach' ? app.detach(pane.id) : app.hibernate(pane.id))}><Icon name="moon" size={13} /></button>{/if}
     {#if app.canNewConversation(pane)}<button class="iconbtn" class:armed={newArmed} title={t('remote.session.newTitle')} aria-label={t('remote.session.newTitle')} onclick={() => void newConversation()}>
       {#if newArmed}{t('remote.session.newConfirm')}{:else}<Icon name="plus" size={13} />{/if}
     </button>{/if}
@@ -321,8 +347,25 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
         {#if slow}<span class="cslow">{t('pane.connectingSlow')}</span>{/if}
       </div>
     {/if}
-    {#if veil}<div class="veil" class:red={look === 'gaveup'} aria-hidden="true"></div>{/if}
-    {#if look === 'waiting' && rc}
+    {#if veil && !pane.sleep}<div class="veil" class:red={look === 'gaveup'} aria-hidden="true"></div>{/if}
+    {#if pane.sleep}
+      <div class="sleep" role="status">
+        <span class="ricon"><Icon name="moon" size={18} /></span>
+        {#if pane.sleep === 'detached'}
+          <span class="rtext"><b>{t('lifecycle.detached')}</b><small>{t('lifecycle.detachedHint', { name: pane.remote?.tmux ?? '' })}</small></span>
+          <span class="sbtns">
+            <button class="btn primary" onclick={() => app.wake(pane.id)}><Icon name="refresh" size={13} /> {t('lifecycle.reattach')}</button>
+            <button class="btn ghost danger" class:armed={endArmed} onclick={endDetached}>{endArmed ? t('lifecycle.endSessionConfirm') : t('lifecycle.endSession')}</button>
+          </span>
+        {:else}
+          <span class="rtext"><b>{t('lifecycle.hibernated')}</b><small>{t('lifecycle.hibernatedHint')}</small></span>
+          <span class="sbtns">
+            <button class="btn primary" onclick={() => app.wake(pane.id)}><Icon name="refresh" size={13} /> {t('lifecycle.resume')}</button>
+            {#if app.canMakeLive(pane)}<button class="btn" title={t('lifecycle.resumeKeptTitle')} onclick={() => void app.makeLive(pane.id, true)}><Icon name="anchor" size={13} /> {t('lifecycle.resumeKept')}</button>{/if}
+          </span>
+        {/if}
+      </div>
+    {:else if look === 'waiting' && rc}
       <div class="dead-bar reconnect" role="status" aria-live="polite">
         <span class="prog" style:width="{rcFrac * 100}%" aria-hidden="true"></span>
         <span class="ricon"><Icon name="unplug" size={15} /></span>
@@ -357,6 +400,11 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
 </section>
 
 <style>
+  .sleep { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; text-align: center; background: color-mix(in srgb, var(--bg) 88%, transparent); z-index: 4; }
+  .sleep .ricon { color: var(--muted); }
+  .sleep .rtext { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+  .sleep .rtext small { color: var(--muted); font-size: 11.5px; max-width: 340px; }
+  .sleep .sbtns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
   .keptchip { font-size: 10.5px; color: var(--muted); border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 5px; flex: none; }
   .keptbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 10px; font-size: 12px; background: color-mix(in srgb, var(--warn) 14%, transparent); border-bottom: 1px solid var(--border); }
   .keptbar .btn { padding: 2px 9px; font-size: 11.5px; }

@@ -581,7 +581,7 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
   token. It never picks the token: the next new session still gets the account you chose. *Relaunch with <chosen>* ends the
   session on the server and creates a new one with your choice (one-off; restarts and reconnections always reattach).
 - **Lifetime.** A kept-alive `claude` keeps its token in its environment on the server until it exits (`/exit`) or the session is
-  ended. Closing the pane ends it (the pane's close button asks twice; every other way of closing that one pane, such as
+  ended. *Detach* (the pane's moon button) closes only the local `ssh`: the session and its `claude` keep running. Closing the pane ends it (the pane's close button asks twice; every other way of closing that one pane, such as
   Ctrl+Shift+W, ends it too): Orchestra runs one `ssh` with no terminal (`-T`, `BatchMode=yes` without a saved
   secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. The same
   happens when you remove the pane's account or its token, or the account the session was born with (see
@@ -640,8 +640,11 @@ in *Open Claude here* sends one token per deliberate click; this one is timed by
   part of the replayed conversation) is what makes the pane ready after a launch and what lets it act. Silence alone never counts
   (a stalled network, a password prompt or the handshake are silent too), so a notice in the conversation `--resume` draws again
   can't look new and a busy turn isn't cut because the connection hung.
-- **Kept-alive panes never rotate by themselves.** tmux draws on the alternate screen, where the row of a prompt can't be told from
-  a redraw; switch them by hand. On a shared host with a kept-alive pane, nothing rotates (it would end that session).
+- **Kept-alive panes rotate through their own trigger** (since plan F3, see
+  [Sleeping panes and kept-alive rotation](#sleeping-panes-hibernate-detach-make-it-live-and-kept-alive-rotation)): tmux draws on
+  the alternate screen, where the row of a prompt can't be told from a redraw, and drops OSC 7501, so the trigger above can't run
+  there. On a shared host, a rotation relaunches a kept-alive host-mate only while it is attached and idle; with one detached or
+  busy, nothing rotates (it would end that session).
 - A notice is acted on only while the pane still runs the account it was seen on; a stale notice of a host-mate that already moved
   is dropped. While a pane switches, usage reports (OSC 7502) still queued from the old process are ignored, so they never count
   for the new account.
@@ -716,6 +719,61 @@ host has no *Claude status* (it can't tell).
 arrow keys; selecting with the mouse is then tmux's, and Shift+drag selects in the pane as with any program that uses the mouse)
 and a 50 000-line history, set with `-g` on Orchestra's own tmux server only (`-L orchestra`), before the session's pane is
 created. A Claude pane on the alternate screen with no mouse reporting drops the wheel instead of sending arrow keys.
+
+### Sleeping panes (hibernate, detach, "Make it live") and kept-alive rotation
+
+Plan F3. Two rule changes, stated and justified below; the rest only closes processes or reuses the launch above.
+
+- **Hibernate** (the moon on a Claude pane, or *Hibernate idle Claude panes* in Settings → Agents, off by default) closes the
+  pane's process: locally the process tree (`taskkill /T`; so a build or dev server Claude started in that pane ends too, and the
+  automatic one skips a pane whose processes still use CPU), on a host the local `ssh` (the server hangs up on the shell and the
+  `claude` it ran). Nothing is sent anywhere. The automatic one acts only when Claude itself reports idle (locally the agent scan,
+  on a host OSC 7501, so never on a host without *Claude status*), never while it works or waits for an answer, never with unsent
+  text, never on a kept-alive pane. *Resume* is a click: the normal launch, which on a host sends the token again exactly like
+  *Restart*. A sleeping pane is never relaunched by anything else: an automatic reconnection is cancelled when it falls asleep and
+  refused while it sleeps.
+- **Detach** (the moon on a kept-alive pane) closes the local `ssh` only; *Reattach* is the normal kept-alive launch, which sends
+  nothing for a ready session. If the session ended meanwhile (the server rebooted), that click creates a new one and sends the
+  token, as reopening the pane would. *End session* ends it like the close button.
+- **Make it live** moves a plain remote pane into a new kept-alive session (same conversation): one click, after the same busy
+  check as *Restart with a new conversation*. First one `ssh` with no terminal asks whether the server has tmux 3.2 or later
+  (`remote_tmux_sessions`, a constant `sh -s` script on Orchestra's own tmux server, below); a typed-password host can't answer it
+  and goes ahead unchecked. The relaunch is the normal launch (one token send). If that first launch fails within a minute (no tmux,
+  the handshake), the pane goes back to a plain remote pane and the half-made session is ended (`remote_claude_end`).
+- **New no-terminal reads on a host** (same transport as the card's transcript read: system `ssh`, vault/askpass, known host key,
+  the constant remote command `sh -s` with the script on stdin):
+  - `remote_tmux_sessions`: a constant script. It lists only the sessions of `tmux -L orchestra -f /dev/null` (never your own tmux
+    server) whose name is `orch-` + 8 lowercase letters or digits, with their activity, folder, title and the `ORCHESTRA_ACCOUNT`,
+    `ORCHESTRA_SESSION` and `ORCHESTRA_READY` marks (never a token: the token is only in the `claude` process). Every field is
+    printed on its own line with newlines flattened, and parsed strictly (shape-checked ids, control characters out, capped).
+  - `remote_tmux_capture`: `tmux capture-pane -p` of one kept-alive session, last 80 lines, capped at 64 KB. Its only variable
+    part is the session name, checked against the same `orch-[a-z0-9]{8}` rule as every tmux command (a third kind of variable
+    part next to base64 text and a session UUID). The text is data: only the usage-limit line patterns read it.
+  - A kept-alive session now also records `ORCHESTRA_SESSION=<conversation id>` (a checked UUID) next to its account mark.
+
+**Rule change 1: kept-alive panes rotate on a usage limit by themselves.** Until now they never did (the trigger above can't run
+inside tmux). With the same opt-ins as other remote panes (*Also switch account on usage limit for Claude on SSH hosts*, the global
+switch, remote Claude, and *Claude status* on the host) and the same scope (`rotateScope`), a kept-alive pane rotates after this
+sequence, each step newer than the one before: you send a prompt (Enter) in that pane; Claude's terminal title (forwarded by tmux
+`set-titles`) spins (◐◑◒◓, working); it goes back to ✳ (idle; an unknown title is never idle); a status line from Orchestra's
+status line on the server (OSC 7502, wrapped in DCS passthrough) arrives after that with a usage window at 99 % or more; the output
+settles. Only then does Orchestra read the pane's screen on the server (`remote_tmux_capture`) and act only if a usage-limit notice
+(the same anchored patterns, at most 240 characters) is there; its reset time comes from the notice as for other panes. At most
+one look per prompt. Acting relaunches the pane with the one-off `fresh` flag: its session (which holds the old token) is ended and
+a new one gets the next account's token, with the same conversation. It acts only while the pane is attached, its title says idle,
+the output is settled and nothing is typed; on a shared host every kept-alive mate must be the same, and a detached one blocks it.
+
+Why: kept-alive panes are the ones left working on long tasks, and they were the only Claude panes a usage limit stopped for good.
+What a host can do with it: the title, the status line and the screen are all printed by the host (or anything running in that
+pane), so a host can still make Orchestra send the token of another account you allowed there, once per prompt you send, exactly
+as with plain remote panes; and, new, make Orchestra end that kept-alive session on its own server. Bounded by the same opt-in,
+scope, cooldown, unsent-text rule and limit marks as before, plus the order of the sequence (a replayed conversation or an old
+status line never starts it: both come before your Enter or before the turn ends).
+
+**Rule change 2: hibernation closes Claude without you clicking** (*Hibernate idle Claude panes*, off by default). Why: idle
+Claude panes hold memory and, on a host, a connection, for nothing. What it can lose: nothing of the conversation (it is resumed
+with `--resume`); a background process Claude started in that pane ends with it (the automatic one skips a pane whose processes
+still use CPU). It never sends a token by itself: only your *Resume* does.
 
 ## SSH latency probe
 
@@ -829,7 +887,7 @@ section).
 
 ## Remote (server) metrics
 
-Off by default; enabled per saved host in its dialog ("Show server metrics in the status bar"). It opens a SECOND, small, non-interactive SSH
+Off by default; enabled per saved host in its dialog ("Show server metrics in the status bar and pane footers"). It opens a SECOND, small, non-interactive SSH
 connection to that server, shared by all panes of the host and kept while any SSH pane of it is open. Consequences the dialog states: it
 counts toward `fail2ban` / `MaxSessions` limits, and it reuses the same saved credentials.
 
@@ -893,7 +951,8 @@ imported switched on: it makes Orchestra answer terminal output of that host.
   file in the same folder, takes the old file's mode and replaces it with `mv`; a symlinked `settings.json` is refused.
 - **Transport.** The read, the write and the card's transcript read use the system `ssh` with the same arguments, vault/askpass and
   `StrictHostKeyChecking=yes` as the server metrics (above). The remote command is the constant `sh -s`; the script goes over stdin
-  and its only variable parts are base64 text (checked for its alphabet) or a session UUID (checked). The transcript is located by
+  and its only variable parts are base64 text (checked for its alphabet), a session UUID (checked) or a kept-alive session name
+  (`orch-[a-z0-9]{8}`, checked; see [Sleeping panes](#sleeping-panes-hibernate-detach-make-it-live-and-kept-alive-rotation)). The transcript is located by
   that UUID under `~/.claude/projects/*/` (the path Claude reports is not used), read with `tail -c 900000`, capped locally and
   parsed as data. Card reads happen only while you have the card open, at most every 15 s per pane, and stop after a host-key or
   login failure.

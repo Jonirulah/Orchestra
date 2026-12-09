@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount } from './remoterotate.ts';
+import { barPeak, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWatchFresh, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount, titleGlyphState } from './remoterotate.ts';
 import type { Pane } from './model.ts';
 
 const SID = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
@@ -113,4 +113,61 @@ test('moveStep: only a mounted, running pane is relaunched; a kept-alive one oth
   assert.equal(moveStep({ mounted: false, running: false, kept: false }), 'account');
   assert.equal(moveStep({ mounted: true, running: false, kept: true }), 'end', 'a dropped kept-alive pane: its session holds the old token');
   assert.equal(moveStep({ mounted: false, running: true, kept: true }), 'end');
+});
+
+// ---------- F1.5b: kept-alive (tmux) panes ----------
+
+test('the title glyph: spinning = working, ✳ = idle, anything else = unknown (never idle)', () => {
+  for (const g of ['◐', '◑', '◒', '◓']) assert.equal(titleGlyphState(`${g} Fix the login`), 'working');
+  assert.equal(titleGlyphState('✳ Fix the login'), 'idle');
+  assert.equal(titleGlyphState('  ✳ x'), 'idle');
+  for (const t of ['Fix the login', 'Claude Code', 'dev@srv: ~', '', undefined, '✻ x', '· x']) assert.equal(titleGlyphState(t), null, String(t));
+});
+
+test('a kept-alive pane looks for the notice only after prompt → working → idle and a newer status line at 99 %', () => {
+  let w = keptWatchFresh();
+  const ok = { peak: 99, glyph: 'idle' as const, quietMs: SETTLE_MS, draft: false };
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 10 }), false, 'nothing armed');
+  // Titles before the Enter count for nothing (a reattach shows ✳ and a replay may spin).
+  w = keptTitle(w, 'working', 1);
+  w = keptTitle(w, 'idle', 2);
+  assert.deepEqual(w, keptWatchFresh(), 'nothing recorded before the Enter');
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 10 }), false);
+  w = keptSubmit(100);
+  w = keptTitle(w, 'idle', 101);
+  assert.equal(w.endedAt, null, 'idle before any work is not the end of the turn');
+  w = keptTitle(w, 'working', 102);
+  w = keptTitle(w, null, 103);
+  assert.equal(w.endedAt, null, 'an unknown title is never idle');
+  w = keptTitle(w, 'idle', 110);
+  assert.equal(w.endedAt, 110);
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 110 }), true);
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 109 }), false, 'a status line from before the turn ended (the previous turn\'s numbers)');
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 120, peak: 98.9 }), false, 'below the threshold');
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 120, peak: null }), false, 'no rate limits in the status line');
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 120, glyph: 'working' }), false, 'working again');
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 120, glyph: null }), false, 'title unknown');
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 120, quietMs: SETTLE_MS - 1 }), false, 'output still flowing');
+  assert.equal(keptShouldCheck(w, { ...ok, barAt: 120, draft: true }), false, 'unsent text');
+  // Working again after the end: a new turn (the end is forgotten until it stops again).
+  const again = keptTitle(w, 'working', 130);
+  assert.equal(again.endedAt, null);
+  assert.equal(keptShouldCheck(again, { ...ok, barAt: 140 }), false);
+});
+
+test('barPeak takes the highest window the status line reports', () => {
+  assert.equal(barPeak({ fiveHour: { used: 40 }, sevenDay: { used: 99.5 } }), 99.5);
+  assert.equal(barPeak({ fiveHour: { used: 100 }, sevenDay: null }), 100);
+  assert.equal(barPeak({ fiveHour: null, sevenDay: null }), null);
+  assert.equal(barPeak({ fiveHour: { used: Number.NaN }, sevenDay: null }), null);
+});
+
+test('a kept-alive host-mate is relaunched by a rotation only when attached, running and idle', () => {
+  const ok = { sleeping: false, running: true, glyph: 'idle' as const, quietMs: SETTLE_MS };
+  assert.equal(keptMateIdle(ok), true);
+  assert.equal(keptMateIdle({ ...ok, sleeping: true }), false, 'detached: its Claude may be working unseen');
+  assert.equal(keptMateIdle({ ...ok, running: false }), false, 'not running: the switch would end its session');
+  assert.equal(keptMateIdle({ ...ok, glyph: 'working' }), false);
+  assert.equal(keptMateIdle({ ...ok, glyph: null }), false);
+  assert.equal(keptMateIdle({ ...ok, quietMs: 0 }), false);
 });

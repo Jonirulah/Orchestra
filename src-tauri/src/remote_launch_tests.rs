@@ -335,6 +335,10 @@ fn the_keep_alive_script_reattaches_without_a_handshake_and_reports_its_account(
     assert!(remote.contains("else R=\"exec sh -c \\\"\\$S\\\"\""), "no `eval` under a fish default-shell: {remote}");
     // The account mark is the id from the token entry name, never the token; set when the session is created.
     assert!(remote.contains(&format!("{tm} set-environment -t \"=orch-ab12cd34\" ORCHESTRA_ACCOUNT a-1 ")), "{remote}");
+    // The conversation it was started with (the checked UUID), for "Kept-alive sessions…"; set with the account, after create.
+    let conv = at(&format!("{tm} set-environment -t \"=orch-ab12cd34\" ORCHESTRA_SESSION "));
+    assert!(create < conv, "{remote}");
+    assert!(remote[conv..].starts_with(&format!("{tm} set-environment -t \"=orch-ab12cd34\" ORCHESTRA_SESSION {SID} ")), "{remote}");
     assert!(remote.contains(&format!("{tm} set-option -t \"=orch-ab12cd34:\" allow-passthrough on")), "options need a pane target: {remote}");
     assert!(remote.contains(&format!("{tm} set-option -t \"=orch-ab12cd34:\" status off")), "{remote}");
     assert!(remote.ends_with(&format!("{tm} attach-session -t \"=orch-ab12cd34\"; {tm} has-session -t \"=orch-ab12cd34\" 2>/dev/null && exit 3; exit 0'")), "{remote}");
