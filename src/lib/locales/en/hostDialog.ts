@@ -93,4 +93,6 @@ export default {
   'host.dialog.claudeAccountAccounts': "Accounts with a token",
   'host.dialog.claudeAccountNoToken': "{name} (no token)",
   'host.dialog.claudeAccountHint': "What a click on this host and plain \"Open Claude here\" use: the account policy, a tag (its queue and policy, among its members that hold a token) or one account.",
+  'host.dialog.claudeSharedLabel': "All Claude panes on this host share one account",
+  'host.dialog.claudeSharedHint': "A new Claude pane here takes the account of one already open, and switching the account of one (by hand or on a usage limit) moves all of them, each with its own conversation. Off: each pane keeps its own.",
 } as const;

@@ -93,4 +93,6 @@ export default {
   'host.dialog.claudeAccountAccounts': "Cuentas con token",
   'host.dialog.claudeAccountNoToken': "{name} (sin token)",
   'host.dialog.claudeAccountHint': "Lo que usan un clic en este host y \"Abrir Claude aquí\" a secas: la política de cuentas, una etiqueta (su cola y su política, entre sus miembros con token) o una cuenta.",
+  'host.dialog.claudeSharedLabel': "Todos los paneles de Claude de este host comparten una cuenta",
+  'host.dialog.claudeSharedHint': "Un panel de Claude nuevo aquí toma la cuenta de uno ya abierto, y cambiar la cuenta de uno (a mano o por límite de uso) los mueve todos, cada uno con su conversación. Desactivado: cada panel lleva la suya.",
 } as const;

@@ -265,10 +265,12 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
 - **GitHub Copilot CLI and Qwen Code** as *experimental* agents (built from their documentation, not verified live): an account
   and panes when their program is on the `PATH`, nothing more. Each agent is one entry in `src/lib/agentkinds.json`; adding one
   is described in the [user guide](docs/USER_GUIDE.md#adding-an-agent).
-- Pick or change the account per terminal; switching relaunches the pane's conversation with the other account.
+- Pick or change the account per terminal; switching relaunches the pane's conversation with the other account (a Claude on an
+  SSH host too, optionally one account for every Claude pane of a host). Accounts of the same plan can be linked as one
+  subscription: they share usage and limit marks.
 - Optional **account switch on usage limit**: when a Claude terminal shows its limit notice, its conversation continues on the
   next free account, inside the pane's tag when it was opened with one (off by default). Limit marks survive a restart and the
-  account menus show them.
+  account menus show them. Claude on SSH hosts has its own opt-in for this.
 - Claude conversations **resume after a restart** (`claude --resume <id>`).
 - **Claude startup options**: skip the folder-trust prompt, start in bypass-permissions mode, and cap subagents (all optional).
 - **Second Opinion addon** (Settings → Addons, off by default): lets your agents ask models of another family (Gemini through

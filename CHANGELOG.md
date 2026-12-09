@@ -37,6 +37,17 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - **Panes remember their tag**: for a local Claude pane, rotation on a usage limit stays inside it (remote panes keep the tag
   for a later remote rotation). Each tag has its own *Rotate on usage limit* switch, and a local Claude pane opened with a tag
   has **Next account in tag** in its header.
+- **Switch the account of a Claude on an SSH host**: its pane now has the account chip (accounts that hold a token, with their
+  limit marks) and, when opened with a tag, **Next account in tag**. The pane is relaunched with the other account's token and
+  the same conversation (it lives on the server); a kept-alive pane gets a new tmux session. If Claude is busy or the prompt has
+  unsent text, a strip asks first.
+- **Switch account on usage limit for Claude on SSH hosts**, with its own switch (Settings → Agents, off by default, asks before
+  turning on, never imported). It needs *Claude status* on the host and moves only among the accounts given to that host (the
+  pane's tag, else the host's *Claude accounts*; a single account never rotates). Kept-alive panes don't rotate by themselves.
+- **One account per host** (host dialog, off by default): all Claude panes on that host share one account; a new one takes it,
+  and a switch or a rotation moves all of them, each with its own conversation.
+- **Subscription groups**: *Same subscription as…* on a Claude account's card links accounts of one plan (e.g. a folder account
+  and a token-only one). They share usage and limit marks, and rotation never moves between them. Backups carry the links.
 - **Limit marks in the account menus**: the pane's account switcher and *Open Claude here* mark limited or exhausted accounts
   and when they free up. *Clear limit mark* (an account's menu; token-only accounts in Settings → Accounts) removes a wrong one.
 
@@ -82,6 +93,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   to send a token.
 - *Replace* in a backup restore: a file with only token-only accounts keeps your folder accounts, and one without token-only
   accounts keeps yours. A restore never deletes a token.
+- Tests: the Windows argv quoting test of remote Claude waits for node's output file and answers ConPTY's cursor query whenever it
+  comes, instead of fixed timeouts (it timed out once on CI).
 
 ## [0.6.2] - 2026-12-08
 

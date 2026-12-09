@@ -4,7 +4,7 @@ import { decidePaste, pasteTarget } from './imagepaste.ts';
 import { runDrop, runImagePaste } from './imagepasterun.ts';
 import type { PasteIO } from './imagepasterun.ts';
 import { classifyInput, compactKey, decideCompact, nextDraft, parseDevOverride, pushLog } from './autocompact.ts';
-import { limitLines, limitUntilSec, nextAccountInTag, withLimitNotice, nextAccountOnLimit, pruneLimited, watchLaunch, watchScan, watchSubmit } from './autorotate.ts';
+import { freshWatch, LIMIT_COOLDOWN_MS, limitLines, limitUntilSec, nextAccountInTag, withLimitNotice, nextAccountOnLimit, pruneLimited, watchLaunch, watchScan, watchSubmit } from './autorotate.ts';
 import type { RotationChoice } from './autorotate.ts';
 import { limitState, limitText, normalizeLimits } from './acclimits.ts';
 import type { RemoteClaudeMenu } from './ctxitems.ts';
@@ -28,13 +28,15 @@ import { applyLayout, currentShape, fitAuto, newTabLayout, normalizeLayout } fro
 import { closeImpact, moveItem, tabShortcut } from './tabs.ts';
 import type { CloseImpact } from './tabs.ts';
 import { agentKind, defaultDirOf, kindOf } from './agentkinds.ts'; // kinds: per-agent facts come from the descriptors
-import { fmtDuration, fmtWhen, nextAlert, pickAccount } from './policy.ts';
+import { exhausted, fmtDuration, fmtWhen, nextAlert, pickAccount } from './policy.ts';
 import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import * as TG from './acctags.ts';
 import type { AccountTag, TagError, TagPolicy } from './acctags.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
 import { cleanRemote, launchableAccount, newSessionId, nextRemoteSession, remoteAccountById, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validToken } from './remotelaunch.ts';
 import { cleanName, freeId, isSshOnly, normalizeSshOnly, SSH_ONLY_LIMITS } from './sshonly.ts';
+import { pruneSameAs, quotaGroup, quotaGroups, relinkWithout, sameSubscription, shareMarks, shareQuota } from './subgroups.ts';
+import { moveStep, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount } from './remoterotate.ts';
 import type { RemoteAccount, SshOnlyAccount } from './sshonly.ts';
 import { liveAccountFor, newTmuxName } from './tmuxaccount.ts';
 import { liveKeys } from './solive.ts';
@@ -271,9 +273,25 @@ class AppState {
   private rotating = new Set<string>();
   /** Panes whose Claude has been seen idle with a conversation since it (re)started: only then does an Enter arm the trigger. */
   private limitReady = new Set<string>();
+  /** Remote Claude panes (remoterotate.ts): last output (ms) and the settle timer. */
+  private lastOut = new Map<string, number>();
+  private settleTimers = new Map<string, number>();
+  /** The account a pane's deferred limit notice belongs to (set when it is seen): acted on only while the pane still runs on it. */
+  private limitFrom = new Map<string, string>();
+  /** Remote panes switching account: OSC 7502 ignored until the new process's first output. */
+  private barMuted = new Set<string>();
+  /** A remote account switch that would cut a running turn or unsent text: the pane shows a strip that asks first. */
+  switchAsk = $state<{ paneId: string; accountId: string; name: string; busy: string[]; next?: boolean } | null>(null);
   /** Accounts whose usage-limit notice was seen: id -> epoch s until it resets. Saved in `state.json` (`accountLimits`,
    *  acclimits.ts) so the rotation and the account menus still know after a restart. */
   private limitedUntil = $state<Record<string, number>>({});
+  /** The limit marks as every reader sees them: an account's own mark, or the latest of its subscription group (subgroups.ts).
+   *  Computed when read, so unlinking an account or clearing a mark undoes the sharing at once. */
+  /** The groups of accounts linked as one subscription (more than one account each; subgroups.ts). */
+  readonly subGroups = $derived(quotaGroups([...this.accounts.filter((a) => providerOf(a) === 'claude'), ...this.sshOnlyAccounts]));
+  private marks = $derived(shareMarks(this.limitedUntil, this.subGroups));
+  /** Ids of the remote Claude panes (their output feeds the limit trigger). */
+  private remotePaneIds = $derived(new Set(this.workspaces.flatMap((w) => w.panes.filter((p) => p.remote).map((p) => p.id))));
   /** Development only (`ORCHESTRA_DEV_AUTOCOMPACT`): thresholds without the Settings limits. */
   compactDev = $state<DevOverride | null>(null);
   home = '';
@@ -373,8 +391,12 @@ class AppState {
         onOutput: (id, seen) => {
           if (!seen) { this.limitWatch.set(id, watchLaunch(this.limitWatch.get(id))); this.limitReady.delete(id); } // a new process: nothing on screen counts yet
           if (!seen) this.remote.forget(id); // (re)launch: a new process says everything again
+          if (!seen) { this.lastOut.delete(id); this.limitFrom.delete(id); }
           this.setLive(id, seen ? { output: true, firstOutputAt: Date.now() } : { output: false, state: 'starting', code: undefined, startedAt: Date.now(), firstOutputAt: undefined });
           if (seen) this.conn.outputSeen(id);
+          // The new process is talking: from now on its reports are its own. A program status (OSC 7501) the old process sent
+          // while the new one was being spawned is forgotten, so it can't make the new process look ready.
+          if (seen && this.barMuted.delete(id)) this.remote.forget(id);
         },
         onShortcut: (ev) => this.handleShortcut(ev),
         onImagePaste: (id, clip) => this.imagePaste(id, clip),
@@ -385,7 +407,10 @@ class AppState {
         onShiftHint: () => this.toast(t('terminals.copy.shiftHint')),
         onCwd: (id, cwd) => { if (this.live[id]?.cwd !== cwd) this.setLive(id, { cwd }); },
         onProgramStatus: (id, data, win32) => this.remote.status(id, data, win32),
-        onClaudeBar: (id, data) => { const acc = this.remote.bar(id, data); if (acc) this.applyRemoteQuota(acc); },
+        // While a remote pane switches account, a report still queued from the old process must not be credited to the new one.
+        onClaudeBar: (id, data) => { if (this.barMuted.has(id)) return; const acc = this.remote.bar(id, data); if (acc) this.applyRemoteQuota(acc); },
+        watchChunks: (id) => this.remotePaneIds.has(id),
+        onChunk: (id, b) => this.remoteChunk(id, b),
         trackFolder: () => this.settings.gitTrackFolder,
         mdColors: (id) => this.mdColorsFor(id),
         // agents-x (agy-x): agyEnv adds the hook variables of an Antigravity pane whose account has the plugin
@@ -753,7 +778,8 @@ class AppState {
         const q = mergeQuota(undefined, this.remote.remoteQuota(a.id));
         if (q) next[a.id] = q;
       }
-      if (JSON.stringify(next) !== JSON.stringify($state.snapshot(this.quota))) this.quota = next;
+      const shared = shareQuota(next, this.subGroups); // one subscription, one quota (subgroups.ts)
+      if (JSON.stringify(shared) !== JSON.stringify($state.snapshot(this.quota))) this.quota = shared;
       this.checkQuotaAlerts();
     } catch { /* no data: bars are not shown */ }
   }
@@ -763,7 +789,7 @@ class AppState {
     const old = $state.snapshot(this.quota[accountId] ?? null);
     const q = mergeQuota(this.quota[accountId], this.remote.remoteQuota(accountId));
     if (!q || JSON.stringify(q) === JSON.stringify(old)) return;
-    this.quota = { ...this.quota, [accountId]: q };
+    this.quota = shareQuota({ ...this.quota, [accountId]: q }, this.subGroups);
     this.checkQuotaAlerts();
     // The remote report survives a restart (accountLimits); saved when a window changes, not on every report.
     const windows = (x: Quota | null) => JSON.stringify([x?.fiveHour ?? null, x?.sevenDay ?? null]);
@@ -1078,6 +1104,7 @@ class AppState {
       this.trackSessions(found, ids);
       await this.autoCompactCheck(found);
       this.limitCheck(found);
+      for (const id of ids) if (this.paneById(id)?.remote) this.remoteLimitCheck(id);
     } catch { /* the scanner fails silently: it must not bring down the UI */ }
   }
 
@@ -1495,7 +1522,7 @@ class AppState {
   openAuto(target?: { col: number; row: number }, tagId?: string): void {
     const now = Date.now() / 1000;
     // A limit notice seen earlier (also before a restart) counts like a full window.
-    const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: withLimitNotice(this.quota[acc.id], this.limitedUntil[acc.id], now) }));
+    const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: withLimitNotice(this.quota[acc.id], this.marks[acc.id], now) }));
     let pick;
     if (tagId) {
       const tag = this.accountTags.find((x) => x.id === tagId);
@@ -1566,20 +1593,29 @@ class AppState {
     for (const w of this.workspaces) for (const p of w.panes) if (p.tagId !== undefined && !tags.has(p.tagId)) delete p.tagId;
     const hosts = pruneHostDefaults({ hosts: this.hosts, accounts: this.accounts, accountTags: this.accountTags, sshOnlyAccounts: this.sshOnlyAccounts });
     hosts.forEach((h, i) => { if (h !== this.hosts[i]) delete this.hosts[i].claudeAccount; });
+    // Subscription links to an account that is gone (or that is not a Claude account) go too.
+    const ids = this.linkable.map((a) => a.id);
+    const keep = (list: { id: string; sameAs?: string }[]) => pruneSameAs(list, ids).forEach((x, i) => { if (x !== list[i]) delete list[i].sameAs; });
+    keep(this.accounts.filter((a) => providerOf(a) === 'claude'));
+    keep(this.sshOnlyAccounts);
+    for (const a of this.accounts) if (a.sameAs !== undefined && providerOf(a) !== 'claude') delete a.sameAs;
   }
 
   /** The account is limited by something Orchestra keeps (a notice seen, or a remote report): the menus offer to clear it. A
    *  limit that only comes from its quota file is not offered (that file is Claude Code's own and is read again anyway). */
   hasLimitMark(accountId: string): boolean {
-    if ((this.limitedUntil[accountId] ?? 0) > this.nowSec) return true;
-    // `limitOf` reads the merged (reactive) quota, so the button follows a report as soon as it arrives.
-    return !!this.remote.remoteQuota(accountId) && this.limitOf(accountId).limited;
+    if ((this.marks[accountId] ?? 0) > this.nowSec) return true;
+    // `limitOf` reads the merged (reactive) quota, so the button follows a report as soon as it arrives. A subscription group
+    // shares its quota: a report of any member counts.
+    return this.groupOf(accountId).some((id) => !!this.remote.remoteQuota(id)) && this.limitOf(accountId).limited;
   }
   /** "Clear limit mark": the notice mark and the remote report go, so the account counts as free again for the rotation and
    *  the menus until new data says otherwise (its quota file still applies at the next read). */
   clearLimit(accountId: string): void {
-    this.forgetLimits(accountId);
-    if (this.quota[accountId]) { const q = { ...this.quota }; delete q[accountId]; this.quota = q; }
+    // The whole subscription group: they share the mark and the quota, so clearing one alone would come back at once.
+    const q = { ...this.quota };
+    for (const id of this.groupOf(accountId)) { this.forgetLimits(id); delete q[id]; }
+    this.quota = q;
     this.persist();
     void this.pollQuota();
   }
@@ -1589,7 +1625,7 @@ class AppState {
 
   /** An account's limit state for the account menus (a notice seen, or a full window), and when it frees up. */
   limitOf(accountId: string): LimitState {
-    return limitState(this.quota[accountId], this.limitedUntil[accountId], this.nowSec);
+    return limitState(this.quota[accountId], this.marks[accountId], this.nowSec);
   }
   shiftTagMember(id: string, accountId: string, delta: -1 | 1): void { this.setTags(TG.shiftMember(this.tagsCopy(), id, accountId, delta)); }
 
@@ -1622,6 +1658,7 @@ class AppState {
     const acc = this.accountById(id);
     if (!acc) return;
     if (acc.hasToken) void be.secretDelete(tokenKey(acc.id)).catch(() => {}); // the token goes with the account
+    this.relinkBefore(id);
     this.accounts = this.accounts.filter((a) => a.id !== id);
     delete this.providerStatus[id];
     // "Ignored" belongs to the scans (~/.claude*, Antigravity folders): Codex and opencode aren't added by themselves.
@@ -1644,6 +1681,35 @@ class AppState {
     const lim = normalizeLimits(raw, [...this.claudeAccounts.map((a) => a.id), ...this.sshOnlyAccounts.map((a) => a.id)], Date.now() / 1000);
     this.limitedUntil = lim.limitedUntil;
     this.remote.replaceQuota(lim.remoteQuota);
+  }
+
+  // ---------- subscription groups (subgroups.ts) ----------
+
+  /** Every Claude account that can be linked: folder Claude accounts and token-only ones. */
+  private get linkable(): { id: string; sameAs?: string }[] { return [...this.claudeAccounts, ...this.sshOnlyAccounts]; }
+  /** `id`'s subscription group, itself included. */
+  groupOf(id: string): string[] { return quotaGroup(this.linkable, id); }
+  /** The other accounts of `id`'s subscription. */
+  private sameSub(id: string): string[] { return sameSubscription(this.linkable, id); }
+
+  /** Before removing account `id`: links that point at it are re-pointed so the rest of its group stays together. */
+  private relinkBefore(id: string): void {
+    for (const [aid, to] of relinkWithout(this.linkable, id)) {
+      const a = this.claudeAccounts.find((x) => x.id === aid) ?? this.sshOnlyAccounts.find((x) => x.id === aid);
+      if (!a) continue;
+      if (to) a.sameAs = to; else delete a.sameAs;
+    }
+  }
+
+  /** "Same subscription as…" on an account card: links `id` to `target` (another Claude account, folder or token-only), or
+   *  unlinks it (`undefined`). Linked accounts share their quota and limit mark; rotation never moves between them. */
+  setSameAs(id: string, target: string | undefined): void {
+    const a = this.claudeAccounts.find((x) => x.id === id) ?? this.sshOnlyAccounts.find((x) => x.id === id);
+    if (!a) return;
+    if (target !== undefined && (target === id || !this.linkable.some((x) => x.id === target))) return;
+    if (target) a.sameAs = target; else delete a.sameAs;
+    this.persist();
+    void this.pollQuota();
   }
 
   /** A removed account's limit mark and remote usage go with it. */
@@ -1720,8 +1786,7 @@ class AppState {
   async nextInTag(paneId: string, force = false): Promise<'busy' | void> {
     const pane = this.paneById(paneId);
     if (!pane) return;
-    // Remote panes: their account switch comes with F1.4 (remote rotation); this is where it plugs in.
-    if (pane.remote) { this.toast(t('store.toast.nextInTagRemote')); return; }
+    if (pane.remote) return this.nextInTagRemote(pane, force);
     const tag = this.tagOf(pane);
     const from = this.accountById(pane.ref);
     if (!tag || !from || !this.rotatable(pane)) return;
@@ -1731,14 +1796,14 @@ class AppState {
     try {
       const nowSec = Date.now() / 1000;
       const sid = this.liveSessionId(pane);
-      const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: withLimitNotice(this.quota[acc.id], this.limitedUntil[acc.id], nowSec) }));
+      const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: withLimitNotice(this.quota[acc.id], this.marks[acc.id], nowSec) }));
       const snap = $state.snapshot(tag) as AccountTag;
       const skipped: string[] = [];
       let first: Account | undefined;
       let to: Account | undefined;
       let resumeId: string | undefined;
       for (let i = 0; i < cands.length && !to; i++) {
-        const pick = TG.chooseForTag(snap, cands, nowSec, { exclude: [from.id, ...skipped], after: from.id });
+        const pick = TG.chooseForTag(snap, cands, nowSec, { exclude: [from.id, ...this.sameSub(from.id), ...skipped], after: from.id });
         if (!pick || pick.exhausted) break;
         first ??= pick.acc;
         if (!sid) { to = pick.acc; break; }
@@ -1790,7 +1855,8 @@ class AppState {
    *  the pane's Claude has been seen idle with a conversation since it started: an Enter while `--resume` is still drawing the
    *  old conversation (or in a startup dialog) would make the replayed notice look new. */
   private limitArm(id: string): void {
-    if (!this.settings.autoRotateOnLimit || !this.limitReady.has(id) || !this.rotatable(this.paneById(id))) return;
+    const p = this.paneById(id);
+    if (!this.settings.autoRotateOnLimit || !this.limitReady.has(id) || !(this.rotatable(p) || this.remoteRotatable(p))) return;
     T.markSubmit(id);
     const tail = T.tailSinceMark(id);
     if (tail) this.limitWatch.set(id, watchSubmit(this.limitWatch.get(id), limitLines(tail).length, Date.now()));
@@ -1827,8 +1893,10 @@ class AppState {
     try {
       const nowSec = Date.now() / 1000;
       const until = limitUntilSec(line, this.quota[from.id]?.sevenDay?.resetsAt, new Date(seenAt));
+      // Saved for this account only; its subscription group reads it through `marks` (one plan, one quota).
       this.limitedUntil = { ...pruneLimited(this.limitedUntil, nowSec), [from.id]: until };
       this.persist(); // the mark survives a restart (accountLimits)
+      const sameSub = this.sameSub(from.id);
       const name = displayName(from.name);
       const time = fmtWhen(until);
       // A pane opened with a tag rotates inside it, and only while that tag's own switch is on too.
@@ -1844,8 +1912,8 @@ class AppState {
       let missing: Account | undefined;
       for (let i = 0; i < cands.length && !to; i++) {
         const choice: RotationChoice = snap
-          ? nextAccountInTag(snap, cands, from.id, this.limitedUntil, nowSec, Object.keys(skipped))
-          : nextAccountOnLimit(this.settings.accountPolicy, cands, from.id, { ...this.limitedUntil, ...skipped }, nowSec);
+          ? nextAccountInTag(snap, cands, from.id, this.marks, nowSec, Object.keys(skipped), sameSub)
+          : nextAccountOnLimit(this.settings.accountPolicy, cands, from.id, { ...this.marks, ...skipped }, nowSec, sameSub);
         if (choice.kind === 'none') {
           if (missing) { this.rotateNotice(t('store.autoRotate.notInTarget', { name, to: displayName(missing.name), time })); return; }
           const s = choice.soonest;
@@ -1890,6 +1958,313 @@ class AppState {
   private rotateNotice(text: string): void {
     this.toast(text);
     if (this.settings.notifyQuota && typeof document !== 'undefined' && !document.hasFocus()) void be.notify(t('store.autoRotate.notifyTitle'), text).catch(() => {});
+  }
+
+  // ---------- Claude on SSH hosts: account switch and rotation (remoterotate.ts) ----------
+
+  /** Every pane of every tab. */
+  private get allPanes(): Pane[] { return this.workspaces.flatMap((w) => w.panes); }
+
+  /** Accounts a remote pane can use (they hold a token). */
+  get remoteTokenAccounts(): RemoteAccount[] { return tokenAccounts(this.accounts, this.sshOnlyAccounts); }
+
+  /** The panes an account change of `pane` moves (its host's panes too when they share one account). */
+  private remoteMates(pane: Pane): Pane[] {
+    const h = pane.ref ? this.hosts.find((x) => x.id === pane.ref) : undefined;
+    return panesToMove(this.allPanes, pane, !!h?.claudeShared);
+  }
+
+  /** Relaunching this remote pane now would cut a turn, an answer Claude waits for, output still coming, or unsent text. */
+  private remoteBusyNow(p: Pane): boolean {
+    if (this.live[p.id]?.state !== 'running') return false;
+    return remoteBusy({ status: this.remote.program(p.id)?.status, quietMs: Date.now() - (this.lastOut.get(p.id) ?? 0), draft: !!this.drafts.get(p.id)?.draft });
+  }
+
+  /** All the locks or none (one account change at a time per pane). Taken synchronously, before any wait. */
+  private lockAll(panes: Pane[], quiet = false): boolean {
+    if (panes.some((p) => this.rotating.has(p.id))) { if (!quiet) this.toast(t('store.toast.paneSwitchBusy')); return false; }
+    for (const p of panes) this.rotating.add(p.id);
+    return true;
+  }
+  private unlockAll(panes: Pane[]): void { for (const p of panes) this.rotating.delete(p.id); }
+
+  /**
+   * Manual account switch of a remote Claude pane (its account menu): the same conversation continues with `accountId`'s token
+   * (the transcript is on the server, so `--resume` works whatever the token). When its host shares one account, every remote
+   * Claude pane of that host moves, each with its own conversation. If any of them is busy (see `remoteBusyNow`) it only goes
+   * ahead with `force`: returns 'busy' and the pane shows a strip that lists them and asks.
+   */
+  async switchRemote(paneId: string, accountId: string, force = false): Promise<'busy' | void> {
+    const pane = this.paneById(paneId);
+    if (!pane?.remote) return;
+    if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
+    const acc = launchableAccount(this.accounts, this.sshOnlyAccounts, accountId);
+    if (!acc) { this.toast(t('store.toast.noTokenAccount')); return; }
+    const mates = this.remoteMates(pane);
+    const busy = mates.filter((p) => this.remoteBusyNow(p));
+    if (busy.length && !force) {
+      this.switchAsk = { paneId, accountId, name: displayName(acc.name), busy: busy.map((p) => p.title) };
+      return 'busy';
+    }
+    if (this.switchAsk?.paneId === paneId) this.switchAsk = null;
+    if (!this.lockAll(mates)) return;
+    try {
+      // Each pane keeps its own tag when the account is in it, and leaves it otherwise (tagAfterSwitch).
+      const moved = await this.moveRemote(mates, acc, (p) => TG.tagAfterSwitch(this.accountTags, p.tagId, acc.id));
+      if (moved > 0) this.toast(moved > 1 ? t('store.toast.hostSwitched', { name: displayName(acc.name), n: moved }) : t('store.toast.paneSwitched', { name: displayName(acc.name) }));
+    } finally {
+      this.unlockAll(mates);
+    }
+  }
+
+  /** The busy strip's "Switch anyway": exactly the account the strip named. */
+  confirmSwitch(): void {
+    const a = this.switchAsk;
+    this.switchAsk = null;
+    if (!a) return;
+    const pane = this.paneById(a.paneId);
+    if (a.next && pane) void this.nextInTagRemote(pane, true, a.accountId);
+    else void this.switchRemote(a.paneId, a.accountId, true);
+  }
+
+  /** "Next account in tag" on a remote pane: the tag's next free member that holds a token (never the pane's subscription).
+   *  `to`: the member the busy strip named (it is used if it still is one, holds a token and is free). */
+  private async nextInTagRemote(pane: Pane, force: boolean, to?: string): Promise<'busy' | void> {
+    const tag = this.tagOf(pane);
+    const accs = this.remoteTokenAccounts;
+    const from = pane.remote?.accountId;
+    if (!tag || !from || !this.settings.remoteClaude) return;
+    const nowSec = Date.now() / 1000;
+    const marks = this.marks;
+    const cands = accs.map((acc) => ({ acc, loggedIn: true, quota: withLimitNotice(this.quota[acc.id], marks[acc.id], nowSec) }));
+    const exclude = [from, ...this.sameSub(from)];
+    const named = to && tag.accounts.includes(to) && !exclude.includes(to) ? cands.find((c) => c.acc.id === to) : undefined;
+    const pick = named && !exhausted(named.quota, nowSec) ? { acc: named.acc, exhausted: false }
+      : TG.chooseForTag($state.snapshot(tag) as AccountTag, cands, nowSec, { exclude, after: from });
+    if (!pick || pick.exhausted) { this.toast(t('store.toast.nextInTagNone', { tag: tag.name })); return; }
+    const mates = this.remoteMates(pane);
+    const busy = mates.filter((p) => this.remoteBusyNow(p));
+    if (busy.length && !force) {
+      this.switchAsk = { paneId: pane.id, accountId: pick.acc.id, name: displayName(pick.acc.name), busy: busy.map((p) => p.title), next: true };
+      return 'busy';
+    }
+    if (this.switchAsk?.paneId === pane.id) this.switchAsk = null;
+    if (!this.lockAll(mates)) return;
+    try {
+      const moved = await this.moveRemote(mates, pick.acc, (p) => (p === pane ? tag.id : TG.tagAfterSwitch(this.accountTags, p.tagId, pick.acc.id)));
+      if (!moved) return;
+      this.setTags(TG.markUsed(this.tagsCopy(), tag.id, pick.acc.id));
+      this.toast(t('store.toast.paneSwitched', { name: displayName(pick.acc.name) }));
+    } finally {
+      this.unlockAll(mates);
+    }
+  }
+
+  /**
+   * Moves remote panes (the caller holds their locks) to `acc`, each keeping its own conversation; returns how many moved.
+   * The host key is checked once (hosts with a saved secret) BEFORE anything changes: cancelled or refused, nothing moves. An
+   * automatic rotation (`auto`) never opens that dialog (it would cancel one the user is answering): it gives up instead.
+   * Then, per pane (`moveStep`):
+   * - mounted and running: relaunched now (kept alive: `fresh`, so its tmux session holding the old token is ended and a new
+   *   one is created with the new token). The account is written right before the launch; if the launch fails it goes back
+   *   and the pane shows as exited (Restart is offered);
+   * - not running or not mounted: only the account changes (the next launch uses it), and a kept-alive session, which holds
+   *   the old token, is ended on the server now. An exited pane is never brought back by someone else's switch.
+   */
+  private async moveRemote(panes: Pane[], acc: RemoteAccount, tagFor: (p: Pane) => string | undefined, banner?: string, auto = false): Promise<number> {
+    const h = panes[0]?.ref ? this.hosts.find((x) => x.id === panes[0].ref) : undefined;
+    if (!h) return 0;
+    if (hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn') {
+      if (auto) { this.rotateNotice(t('store.autoRotate.needsHostKey', { host: h.name || h.host })); return 0; }
+      if (!(await this.hostKeyGate(h))) return 0;
+    }
+    let moved = 0;
+    for (const p of panes) {
+      // Closed, demoted or already there while waiting.
+      if (this.paneById(p.id) !== p || !p.remote) continue;
+      const tagId = tagFor(p);
+      const prev = { accountId: p.remote.accountId, liveAccountId: p.remote.liveAccountId, tagId: p.tagId, title: p.title };
+      // Already on that account (a host-mate): only its tag follows, nothing is relaunched.
+      if (prev.accountId === acc.id && !prev.liveAccountId) { if (tagId) p.tagId = tagId; else delete p.tagId; continue; }
+      // "Running" includes a launch in progress (`starting`): T.restart supersedes it, so it never comes up with the old token.
+      const alive = () => !!this.live[p.id] && this.live[p.id].state !== 'exited';
+      let step = moveStep({ mounted: T.has(p.id), running: alive(), kept: !!p.remote.tmux });
+      if (step === 'relaunch') {
+        await T.drain(p.id); // reports already on their way belong to the old account
+        // Closed (or demoted) during the drain: never launched (T.restart would create a terminal nobody sees).
+        if (this.paneById(p.id) !== p || !p.remote || !T.has(p.id)) continue;
+        if (!alive()) step = p.remote.tmux ? 'end' : 'account';
+      }
+      if (step === 'end') this.endOnServer(p); // built from the OLD account (its session); never reads the token
+      this.barMuted.add(p.id);
+      p.remote.accountId = acc.id;
+      // Kept alive and relaunched: until the new session reports it was created, the one on the server may still be the old
+      // account's (so removing that account still finds it and ends it). Rust's `created` report clears it.
+      if (step === 'relaunch' && p.remote.tmux) p.remote.liveAccountId = prev.liveAccountId ?? prev.accountId; else delete p.remote.liveAccountId;
+      if (p.remote.liveAccountId === acc.id) delete p.remote.liveAccountId;
+      if (tagId) p.tagId = tagId; else delete p.tagId;
+      this.remoteTitle(p);
+      this.limitWatch.set(p.id, freshWatch(Date.now() + LIMIT_COOLDOWN_MS)); // a notice still on screen belongs to the old account
+      this.limitFrom.delete(p.id);
+      if (step !== 'relaunch') { this.refreshSshSpec(p, true); moved++; continue; }
+      this.conn.userRestarted(p.id); // a pending reconnection must not supersede this launch
+      this.refreshSshSpec(p, true);
+      if (!p.remote) continue; // demoted by the spec rebuild (its host or account is gone)
+      const snap = $state.snapshot(p) as Pane;
+      if (snap.spec.remoteClaude?.tmux) snap.spec.remoteClaude.fresh = true;
+      try {
+        await T.restart(snap, banner ?? t('store.remoteSwitch.banner', { name: displayName(acc.name) }));
+        moved++;
+      } catch (e) {
+        // Rust refused or the spawn failed (then the old process may be gone too): the account goes back and the pane shows
+        // as exited, so Restart is offered.
+        if (this.paneById(p.id) === p && p.remote) {
+          p.remote.accountId = prev.accountId;
+          if (prev.liveAccountId) p.remote.liveAccountId = prev.liveAccountId; else delete p.remote.liveAccountId;
+          if (prev.tagId) p.tagId = prev.tagId; else delete p.tagId;
+          p.title = prev.title;
+          this.refreshSshSpec(p, true);
+          this.setLive(p.id, { state: 'exited', code: -1 });
+        }
+        this.barMuted.delete(p.id);
+        this.toast(t('store.toast.remoteSwitchFailed', { name: prev.title, error: e instanceof Error ? e.message : String(e) }));
+      }
+    }
+    this.persist();
+    return moved;
+  }
+
+  /** A remote pane closed or relaunched by hand: its settle timer and output clock go. */
+  private forgetRemoteWatch(id: string): void {
+    if (this.switchAsk?.paneId === id) this.switchAsk = null;
+    clearTimeout(this.settleTimers.get(id));
+    this.settleTimers.delete(id);
+    this.lastOut.delete(id);
+    this.limitFrom.delete(id);
+    this.barMuted.delete(id);
+  }
+
+  /** Output of a remote Claude pane: the clock of its last output, and a look at it once it settles. */
+  private remoteChunk(id: string, _b: Uint8Array): void {
+    this.lastOut.set(id, Date.now());
+    if (!this.settings.autoRotateOnLimit || !this.settings.autoRotateRemote) return;
+    clearTimeout(this.settleTimers.get(id));
+    // A pane that settles may be the last host-mate a shared host's pending switch waits for: they are looked at too.
+    this.settleTimers.set(id, window.setTimeout(() => {
+      this.settleTimers.delete(id);
+      const p = this.paneById(id);
+      for (const m of p ? this.remoteMates(p) : []) this.remoteLimitCheck(m.id);
+    }, SETTLE_MS));
+  }
+
+  /** A remote pane that rotates on its own: remote Claude and remote rotation on, Claude status on its host (Claude's own
+   *  idle/working report is what the trigger reads), not kept alive (tmux draws on the alternate screen, where the row of a
+   *  prompt can't be told from the replay), and an account that holds a token. */
+  private remoteRotatable(pane: Pane | undefined): pane is Pane {
+    if (!pane?.remote || pane.remote.tmux || pane.kind !== 'ssh') return false;
+    const s = this.settings;
+    if (!s.autoRotateOnLimit || !s.autoRotateRemote || !s.remoteClaude) return false;
+    if (!claudeStatusHost(pane, this.hosts)) return false;
+    return !!launchableAccount(this.accounts, this.sshOnlyAccounts, pane.remote.accountId);
+  }
+
+  /** On output settling and on each agent scan: the limit trigger of a remote pane (same state machine as local panes). */
+  private remoteLimitCheck(id: string): void {
+    const pane = this.paneById(id);
+    if (!this.remoteRotatable(pane) || this.rotating.has(id)) return;
+    const prog = this.remote.program(id);
+    // Ready (an Enter may arm the trigger) once Claude itself said it is idle (OSC 7501, answered live, never part of the
+    // replayed conversation) since this process started: never on silence alone (a password prompt, the handshake, a slow
+    // start), so a notice in the conversation `--resume` draws again can't look new.
+    if (prog?.status === 'idle' && remoteIdle(prog.status, Date.now() - (this.lastOut.get(id) ?? 0))) this.limitReady.add(id);
+    const w = this.limitWatch.get(id);
+    if (!w || (!w.armed && !w.pending)) return;
+    const mates = this.remoteMates(pane);
+    const now = Date.now();
+    const tail = T.tailSinceMark(id);
+    const lines = tail ? limitLines(tail) : [];
+    // The pane itself must be running and say it is idle. A shared host moves all its panes: its running mates must be idle
+    // too (one that is not running only changes account), and none may have unsent text.
+    const idleOf = (p: Pane) => remoteIdle(this.remote.program(p.id)?.status, now - (this.lastOut.get(p.id) ?? 0));
+    const idle = this.live[id]?.state === 'running' && idleOf(pane) && mates.every((p) => p === pane || this.live[p.id]?.state !== 'running' || idleOf(p));
+    const draft = mates.some((p) => !!this.drafts.get(p.id)?.draft);
+    const r = watchScan(w, { count: tail ? lines.length : null, line: lines.at(-1) ?? null, idle, draft, now });
+    this.limitWatch.set(id, r.state);
+    // The notice belongs to the account the pane runs on NOW: if the pane moves meanwhile (a host-mate rotated), it is dropped.
+    if (r.state.pending && !w.pending) {
+      this.limitFrom.set(id, pane.remote!.accountId);
+      if (draft) this.rotateNotice(t('store.autoRotate.deferred', { name: displayName(this.remoteAccountById(pane.remote!.accountId)?.name ?? '') }));
+    }
+    if (w.pending && !r.state.pending && !r.act) {
+      this.limitFrom.delete(id);
+      this.rotateNotice(t('store.autoRotate.dropped', { title: pane.title }));
+    }
+    if (r.act) {
+      const from = this.limitFrom.get(id) ?? pane.remote!.accountId;
+      this.limitFrom.delete(id);
+      void this.onRemoteLimitNotice(pane, r.act.line, r.act.at, from);
+    }
+  }
+
+  /** A remote pane showed a new usage-limit notice: its account (and subscription) is marked limited and the pane (with its
+   *  host-mates when the host shares one account) continues on the next free account of its scope, or stays saying why. */
+  private async onRemoteLimitNotice(pane: Pane, line: string, seenAt: number, fromId: string): Promise<void> {
+    // Closed meanwhile, or already moved (a host-mate's rotation, or by hand).
+    if (this.paneById(pane.id) !== pane || pane.remote?.accountId !== fromId) return;
+    const accs = this.remoteTokenAccounts;
+    const from = accs.find((a) => a.id === fromId);
+    const h = pane.ref ? this.hosts.find((x) => x.id === pane.ref) : undefined;
+    if (!from || !h) return;
+    const mates = this.remoteMates(pane);
+    if (!this.lockAll(mates, true)) return; // another switch of these panes is under way: it moves this one too
+    const name = displayName(from.name);
+    try {
+      const nowSec = Date.now() / 1000;
+      const until = limitUntilSec(line, this.quota[from.id]?.sevenDay?.resetsAt, new Date(seenAt));
+      this.limitedUntil = { ...pruneLimited(this.limitedUntil, nowSec), [from.id]: until };
+      this.persist();
+      const time = fmtWhen(until);
+      // Kept-alive host-mates are never relaunched by a rotation (their sessions are kept on purpose).
+      if (mates.some((p) => p.remote?.tmux)) { this.rotateNotice(t('store.autoRotate.remoteKeptMates', { name, time })); return; }
+      const scope = rotateScope(pane.tagId, h.claudeAccount);
+      if (scope.kind === 'pinned') { this.rotateNotice(t('store.autoRotate.remotePinned', { name, host: h.name || h.host, time })); return; }
+      const tag = scope.kind === 'tag' ? this.accountTags.find((x) => x.id === scope.tagId) : undefined;
+      if (scope.kind === 'tag' && !tag) { this.rotateNotice(t('store.autoRotate.noOther', { name, time })); return; }
+      // Every moved pane's own tag must rotate too.
+      const off = [tag, ...mates.map((p) => this.tagOf(p))].find((x) => x && !TG.tagRotates(x, this.settings.autoRotateOnLimit));
+      if (off) { this.rotateNotice(t('store.autoRotate.tagOff', { name, tag: off.name, time })); return; }
+      const marks = this.marks;
+      const sameSub = this.sameSub(from.id);
+      const cands = accs.map((acc) => ({ acc, loggedIn: true, quota: this.quota[acc.id] }));
+      const choice: RotationChoice<RemoteAccount> = tag
+        ? nextAccountInTag($state.snapshot(tag) as AccountTag, cands, from.id, marks, nowSec, [], sameSub)
+        : nextAccountOnLimit(this.settings.accountPolicy, cands, from.id, marks, nowSec, sameSub);
+      if (choice.kind === 'none') {
+        const s = choice.soonest;
+        this.rotateNotice(s && Number.isFinite(s.at)
+          ? (tag ? t('store.autoRotate.allExhaustedInTag', { name, tag: tag.name, soonest: displayName(s.acc.name), wait: fmtDuration(s.at - nowSec) })
+            : t('store.autoRotate.allExhausted', { name, soonest: displayName(s.acc.name), wait: fmtDuration(s.at - nowSec) }))
+          : tag ? t('store.autoRotate.noOtherInTag', { name, tag: tag.name, time }) : t('store.autoRotate.noOtherRemote', { name, time }));
+        return;
+      }
+      // Nobody typing (the trigger checked it; this runs in the same task, before any wait).
+      if (mates.some((p) => this.drafts.get(p.id)?.draft)) {
+        const w = this.limitWatch.get(pane.id);
+        if (w) { this.limitWatch.set(pane.id, { ...w, pending: { line, at: seenAt }, cooldownUntil: 0 }); this.limitFrom.set(pane.id, from.id); }
+        return;
+      }
+      const to = choice.acc;
+      const vars = { from: name, to: displayName(to.name), time };
+      const newTag = tag ? tag.id : TG.tagAfterSwitch(this.accountTags, pane.tagId, to.id);
+      const moved = await this.moveRemote(mates, to, (p) => (p === pane ? newTag : TG.tagAfterSwitch(this.accountTags, p.tagId, to.id)), t('store.autoRotate.banner', vars), true);
+      if (!moved) return;
+      if (tag) this.setTags(TG.markUsed(this.tagsCopy(), tag.id, to.id));
+      this.rotateNotice(t('store.autoRotate.switched', vars));
+    } catch (e) {
+      this.rotateNotice(t('store.autoRotate.failed', { name, error: e instanceof Error ? e.message : String(e) }));
+    } finally {
+      this.unlockAll(mates);
+    }
   }
 
   // ---------- opening terminals ----------
@@ -2068,6 +2443,8 @@ class AppState {
     this.conn.closed(id);
     this.limitWatch.delete(id);
     this.limitReady.delete(id);
+    this.forgetRemoteWatch(id);
+    if (this.switchAsk?.paneId === id) this.switchAsk = null;
     T.dispose(id);
     const ws = this.workspaces.find((w) => w.panes.some((p) => p.id === id)) ?? this.active;
     removePane(ws, id);
@@ -2086,6 +2463,17 @@ class AppState {
   private restartNow(id: string, banner?: string, fresh = false): void {
     const p = this.paneById(id);
     if (!p) return;
+    // An account switch is moving this pane: a launch now would race it. Once it is done, a pane still exited (the switch
+    // only changed its account) gets this restart or reconnection then; one the switch relaunched does not need it.
+    if (p.remote && this.rotating.has(id)) {
+      const again = () => {
+        if (!this.paneById(id)) return;
+        if (this.rotating.has(id)) { window.setTimeout(again, 500); return; }
+        if (this.live[id]?.state === 'exited') this.restartNow(id, banner, fresh);
+      };
+      window.setTimeout(again, 500);
+      return;
+    }
     const h = p.kind === 'ssh' && p.ref && !p.ref.startsWith('cfg:') ? this.hosts.find((x) => x.id === p.ref) : undefined;
     const go = () => {
       this.refreshSshSpec(p);
@@ -2104,7 +2492,7 @@ class AppState {
   }
 
   /** A pane opened from a vault host takes the host's current access method. */
-  private refreshSshSpec(p: Pane): void {
+  private refreshSshSpec(p: Pane, keepSession = false): void {
     // Only a pane with a valid `remote`, rebuilt below from its saved host, may carry a token entry name to Rust.
     if (!p.remote && p.spec.remoteClaude) delete p.spec.remoteClaude;
     if (p.kind !== 'ssh' || !p.ref || p.ref.startsWith('cfg:')) { if (p.remote) { delete p.remote; delete p.spec.remoteClaude; } return; }
@@ -2125,7 +2513,8 @@ class AppState {
         }
         return;
       }
-      p.remote = nextRemoteSession(r, { setting: this.settings.restoreClaudeSessions, ended: false });
+      // An account switch keeps the conversation whatever "Resume conversations" says: it is the point of the switch.
+      p.remote = keepSession ? r : nextRemoteSession(r, { setting: this.settings.restoreClaudeSessions, ended: false });
       p.spec = remoteClaudeSpec(h, p.remote, this.settings.sshHostKeyPolicy);
       return;
     }
@@ -2152,10 +2541,21 @@ class AppState {
     if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
     const h = this.hosts.find((x) => x.id === hostId);
     if (!h) return;
+    // "All Claude panes on this host share one account": with one open there, a new pane takes its account (and tag),
+    // whatever was picked. Never the tag pointer or the policy's "last" (nothing was chosen).
+    // A switch of this host's panes is under way: a new pane now would take the old account and split the host.
+    if (h.claudeShared && this.allPanes.some((p) => p.ref === h.id && p.remote && this.rotating.has(p.id))) { this.toast(t('store.toast.paneSwitchBusy')); return; }
+    const shared = h.claudeShared ? sharedAccount(this.allPanes, h.id, (id) => !!launchableAccount(this.accounts, this.sshOnlyAccounts, id)) : undefined;
+    if (shared) {
+      const a = this.remoteAccountById(shared.accountId);
+      if (a) this.toast(t('store.toast.hostSharedAccount', { name: displayName(a.name), host: h.name || h.host }));
+      this.open({ kind: 'remoteclaude', hostId, accountId: shared.accountId, keepAlive, ...(shared.tagId ? { tagId: shared.tagId } : {}) }, cell);
+      return;
+    }
     const target = want ?? targetOf(h.claudeAccount);
     const accs = tokenAccounts(this.accounts, this.sshOnlyAccounts);
     const r = resolveRemote(target, {
-      tokenAccounts: accs, tags: this.tagsCopy(), quota: this.quota, limitedUntil: this.limitedUntil,
+      tokenAccounts: accs, tags: this.tagsCopy(), quota: this.quota, limitedUntil: this.marks,
       policy: this.settings.accountPolicy, lastRemote: this.settings.lastRemoteAccountId, now: Date.now() / 1000,
     });
     if (!r.ok) {
@@ -2348,6 +2748,7 @@ class AppState {
     const a = this.sshOnlyAccounts.find((x) => x.id === id);
     if (!a) return;
     try { await be.secretDelete(tokenKey(a.id)); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return; }
+    this.relinkBefore(id);
     this.sshOnlyAccounts = this.sshOnlyAccounts.filter((x) => x.id !== id);
     if (this.settings.lastRemoteAccountId === id) this.settings.lastRemoteAccountId = undefined;
     if (this.quota[id]) { const q = { ...this.quota }; delete q[id]; this.quota = q; }
@@ -2595,7 +2996,7 @@ class AppState {
     if (this.workspaces.length <= 1) return;
     const ws = this.workspaces.find((w) => w.id === id);
     ws?.panes.forEach((p) => {
-      this.conn.closed(p.id); this.limitWatch.delete(p.id); this.limitReady.delete(p.id); T.dispose(p.id); delete this.live[p.id];
+      this.conn.closed(p.id); this.limitWatch.delete(p.id); this.limitReady.delete(p.id); this.forgetRemoteWatch(p.id); T.dispose(p.id); delete this.live[p.id];
       if (this.consumptionPane === p.id) this.consumptionPane = null;
     });
     this.workspaces = this.workspaces.filter((w) => w.id !== id);
@@ -2949,7 +3350,7 @@ class AppState {
    * (their processes are killed; the new ones launch by themselves when mounted, without reloading the window: reloading would leave the old PTYs alive and orphaned).
    */
   applyBackupState(next: BackupState, closePanes: readonly string[] = []): void {
-    for (const id of closePanes) { this.conn.closed(id); T.dispose(id); delete this.live[id]; }
+    for (const id of closePanes) { this.conn.closed(id); this.forgetRemoteWatch(id); T.dispose(id); delete this.live[id]; }
     const before = new Map(($state.snapshot(this.hosts) as Host[]).map((h) => [h.id, h]));
     this.customThemes = next.customThemes;
     this.hosts = next.hosts;

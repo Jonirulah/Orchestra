@@ -50,6 +50,9 @@ export interface TermHooks {
   onProgramStatus?(id: string, data: string, win32Input: boolean): void;
   /** Orchestra's status line on a server sent Claude's status line JSON (OSC 7502). */
   onClaudeBar?(id: string, data: string): void;
+  /** Raw output of the panes `watchChunks` says yes to (remote Claude panes: their limit trigger runs on output; remoterotate.ts). */
+  watchChunks?(id: string): boolean;
+  onChunk?(id: string, b: Uint8Array): void;
   /** Environment the process is launched with: the spec's plus the agents' own variables, with the settings of NOW (agentenv.ts). */
   spawnEnv?(pane: Pane): Record<string, string> | undefined;
   /** Arguments with the settings of NOW (e.g. Claude's bypass, claudelaunch.ts); never saved in the spec. */
@@ -195,6 +198,16 @@ export function tailText(id: string, lines = 6): Promise<string> {
       }
       resolve(out.join('\n'));
     });
+  });
+}
+
+/** Resolves once xterm has parsed everything written to the pane so far (OSC handlers included), or after 500 ms. */
+export function drain(id: string): Promise<void> {
+  const e = entries.get(id);
+  if (!e) return Promise.resolve();
+  return new Promise((resolve) => {
+    const bail = window.setTimeout(resolve, 500);
+    e.term.write('', () => { clearTimeout(bail); resolve(); });
   });
 }
 
@@ -468,6 +481,7 @@ async function attach(entry: Entry): Promise<void> {
     }
     entry.term.write(entry.md ? entry.md.feed(b, pal) : b);
     outputTap?.(entry.id, b);
+    if (hooks.watchChunks?.(entry.id)) hooks.onChunk?.(entry.id, b);
   });
   if (code !== null && code !== undefined) hooks.onState(entry.id, 'exited', code);
 }

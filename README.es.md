@@ -284,10 +284,12 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
 - **GitHub Copilot CLI y Qwen Code** como agentes *experimentales* (hechos a partir de su documentación, sin verificar en vivo):
   una cuenta y paneles cuando su programa está en el `PATH`, nada más. Cada agente es una entrada de `src/lib/agentkinds.json`;
   cómo añadir uno se explica en la [guía de usuario](docs/USER_GUIDE.md#adding-an-agent).
-- Elige o cambia la cuenta por terminal; al cambiar, se relanza la conversación del panel con la otra cuenta.
+- Elige o cambia la cuenta por terminal; al cambiar, se relanza la conversación del panel con la otra cuenta (también un Claude en
+  un host SSH y, si quieres, una sola cuenta para todos los paneles de Claude de un host). Las cuentas del mismo plan se pueden
+  enlazar como una suscripción: comparten uso y marcas de límite.
 - **Cambio de cuenta al llegar al límite** (opcional): cuando un terminal de Claude muestra su aviso de límite, su conversación
   sigue en la siguiente cuenta libre, dentro de la etiqueta del panel si se abrió con una (desactivado por defecto). Las marcas de
-  límite sobreviven a un reinicio y los menús de cuentas las muestran.
+  límite sobreviven a un reinicio y los menús de cuentas las muestran. Claude en hosts SSH tiene su propia opción para esto.
 - Las conversaciones de Claude **se retoman tras reiniciar** (`claude --resume <id>`).
 - **Opciones de arranque de Claude**: no preguntar la confianza de la carpeta, arrancar saltando permisos y limitar los
   subagentes (todo opcional).

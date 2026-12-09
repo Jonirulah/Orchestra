@@ -297,3 +297,28 @@ test('nextAccountInTag: when no member is free it says which one frees up first'
   const r3 = nextAccountInTag({ ...tg, accounts: ['a'] }, cs, 'a', {}, NOW);
   assert.ok(r3.kind === 'none' && r3.soonest === undefined);
 });
+
+// ---------- subscription groups (subgroups.ts) ----------
+
+test('nextAccountOnLimit never moves to an account of the same subscription, even unmarked and freest', () => {
+  // b shares a's subscription (same quota): moving there would hit the same limit. c is the only real way out.
+  const cs = [cand('a', q(10, NOW + 3600)), cand('b', q(0, NOW + 3600)), cand('c', q(50, NOW + 3600))];
+  for (const policy of ['round-robin', 'most-free', 'reset-soonest', 'manual'] as const) {
+    const r = nextAccountOnLimit(policy, cs, 'a', {}, NOW, ['b']);
+    assert.ok(r.kind === 'switch' && r.acc.id === 'c', policy);
+  }
+  // Only the group left: none, and the group member is not offered as a way out.
+  const r = nextAccountOnLimit('round-robin', [cand('a'), cand('b')], 'a', { a: NOW + 3600 }, NOW, ['b']);
+  assert.equal(r.kind, 'none');
+  // Without the group the same list does switch to b (the guard is what keeps it out).
+  assert.ok(nextAccountOnLimit('round-robin', [cand('a'), cand('b')], 'a', { a: NOW + 3600 }, NOW).kind === 'switch');
+});
+
+test('nextAccountInTag never moves to a member of the same subscription and never names it as the soonest', () => {
+  const tg = { id: 't', name: 'T', accounts: ['a', 'b', 'c'], policy: 'in-order' as const };
+  const cs = [cand('a', q(10, NOW + 3600)), cand('b', q(10, NOW + 3600)), cand('c', q(10, NOW + 3600))];
+  const r = nextAccountInTag(tg, cs, 'a', {}, NOW, [], ['b']);
+  assert.ok(r.kind === 'switch' && r.acc.id === 'c');
+  const r2 = nextAccountInTag(tg, cs, 'a', { c: NOW + 900 }, NOW, [], ['b']);
+  assert.ok(r2.kind === 'none' && r2.soonest?.acc.id === 'c', 'b shares the limit: c is the one that frees up');
+});

@@ -712,13 +712,26 @@ mod tests {
         let out_file = dir.with_extension("json");
         sp.args.push(out_file.to_string_lossy().into_owned());
         sp.args.push(remote.clone());
-        let (tx, rx) = mpsc::channel();
-        let s = spawn_with(sp, None, Box::new(move |_, c| { let _ = tx.send(c); }), Arc::new(|_| None)).unwrap();
+        let _ = std::fs::remove_file(&out_file);
+        let s = spawn_with(sp, None, Box::new(|_, _| {}), Arc::new(|_| None)).unwrap();
         let sink = Arc::new(Collect(Mutex::new(vec![])));
         s.attach(sink.clone());
-        answer_cursor(&s, &sink);
-        rx.recv_timeout(Duration::from_secs(20)).expect("node did not exit");
-        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
+        // No fixed timings (this timed out once on a loaded CI runner): ConPTY's cursor query is answered whenever it comes,
+        // and the test waits for what it checks, node's argv file, not for the exit notice. Generous deadline.
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        let mut answered = false;
+        let got: Vec<String> = loop {
+            if !answered && String::from_utf8_lossy(&sink.0.lock()).contains("[6n") {
+                let _ = s.write(b"[1;1R"); // node may already have exited
+                answered = true;
+            }
+            // Parsed only once complete: a half-written file is not JSON yet.
+            if let Some(v) = std::fs::read_to_string(&out_file).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+                break v;
+            }
+            assert!(std::time::Instant::now() < deadline, "node did not write its argv: {:?}", String::from_utf8_lossy(&sink.0.lock()));
+            std::thread::sleep(Duration::from_millis(50));
+        };
         let _ = std::fs::remove_file(&out_file);
         assert_eq!(got, vec![remote]);
     }

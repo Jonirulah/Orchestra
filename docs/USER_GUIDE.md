@@ -59,6 +59,11 @@ Right-click an account: **New terminal with this account**, **Sign in…** / **S
 **Change color**, **Open folder in Explorer**, **Copy folder path**, **Remove from Orchestra**. Removing only forgets the account
 here: its folder and sign-in are never deleted. Settings → Accounts → **Restore N removed** brings them back.
 
+**Same subscription as…** (on a Claude account's card in Settings → Accounts, folder or token-only): link accounts that are the
+same Claude plan, for example a folder account and a token-only account made from it. Linked accounts share their usage bars and
+limit marks (a limit seen on one marks all of them; *Clear limit mark* clears all), and switching account on a usage limit never
+moves between them. Links can chain (A → B, C → B is one group of three). Backups carry them between accounts of the same file.
+
 ### Adding an agent
 
 Every terminal agent Orchestra knows is ONE entry of `src/lib/agentkinds.json`, read by the interface and by the backend alike
@@ -180,7 +185,7 @@ don't want a folder for it here, use **Add account → Claude → Token only (SS
 with `claude setup-token`. No folder is created, no terminal opens and nothing of it runs on this computer. It shows up only in
 *Open Claude here* (marked *token only*) and in Settings → Accounts under *Token only · SSH hosts*, where you can rename it,
 change its color, replace its token or remove it (removing it deletes its token: the token is all it is). It is never offered for
-local terminals, *Claude · auto* or switching account on a usage limit, and has no usage bars in the sidebar. It can be in an
+local terminals, *Claude · auto* or switching account on a usage limit of a local terminal, and has no usage bars in the sidebar. It can be in an
 account tag: on an SSH host the tag uses it, a local terminal opened with that tag never does.
 With the setting off it stays saved but nothing can use it. A backup brings its name and color but not its token: paste the
 token again on the other computer (its card says *no token on this computer*). *Automatic* keeps its own rotation, separate
@@ -196,6 +201,18 @@ folder doesn't exist or no token arrives, the pane says so in one line and nothi
 
 - **Restart and reopening Orchestra** resume the same conversation on the server (`claude --resume`); with *Resume Claude
   conversations on restart* off, or after you quit Claude with `/exit`, a new one starts.
+- **Switch the account** with the account chip in the pane's header (accounts that hold a token, with their limit marks): the pane
+  is relaunched on the host with the other account's token and **the same conversation** (it lives on the server, so any account
+  can resume it). A kept-alive pane gets a new tmux session with the new account. If Claude is working, still writing or you have
+  unsent text, a strip names the panes and asks first. A pane opened with a tag also has **Next account in tag**.
+- **One account per host (optional).** In the host dialog, *All Claude panes on this host share one account*: a new Claude pane
+  there takes the account of one already open, and switching one (by hand or on a usage limit) moves all of them, each with its
+  own conversation. Off by default; it is a setting of this computer (backups and *Export hosts* don't carry it).
+- **Switch account on usage limit** works here too, with its own switch: Settings → Agents → *Also switch account on usage limit
+  for Claude on SSH hosts* (asks before turning on; needs *Switch account on usage limit* on). It needs *Claude status* on the
+  host (Claude says when it is idle) and moves only among the accounts you gave that host: the pane's tag, else the host's
+  *Claude accounts* (a tag; a single account never rotates; *Automatic* = every account with a token). Kept-alive panes don't
+  rotate by themselves.
 - **Auto-reconnect** only reconnects these panes when the connection is lost (exit code 255).
 - **Limits**: the sidebar doesn't show what a remote Claude is doing (the agent scan only sees local processes) and its usage isn't
   captured from the server; the account's usage bars still come from your local sign-in of that account. Saved and duplicated
@@ -573,11 +590,12 @@ and "Night jobs" (a spare account first, the paid ones as reserve, *In order*). 
   accounts included (they are listed in the tag editor marked *token only*). A local terminal opened with a tag only uses its
   members that have a folder here; a tag without any is not shown under *Claude · auto*.
 - **The pane remembers its tag** (local and remote; duplicated tabs and saved workspaces don't keep it). For a local Claude
-  pane, rotation on a usage limit then stays inside the tag, with its queue and policy (switching the account of a Claude on an
-  SSH host comes later; such a pane keeps its tag for that). Each tag has its own **Rotate on usage limit** switch (on by default); the global *Switch account on usage limit*
-  must be on too. A local Claude pane opened with a tag has a button with the tag's name in its header: **Next account in tag**
-  moves it now to the tag's next free account (resuming the conversation when that account has a copy). While Claude is busy or
-  you have text typed, it asks for a second click. Switching the pane by hand to an account outside the tag takes it out of the
+  pane, rotation on a usage limit then stays inside the tag, with its queue and policy (for a Claude on an SSH host too, when
+  remote rotation is on; see *Run Claude on a server*). Each tag has its own **Rotate on usage limit** switch (on by default); the global *Switch account on usage limit*
+  must be on too. A Claude pane opened with a tag has a button with the tag's name in its header: **Next account in tag**
+  moves it now to the tag's next free account (resuming the conversation when that account has a copy; on an SSH host, the
+  conversation always continues and only members that hold a token count). While Claude is busy or you have text typed, it asks
+  for a second click (on an SSH host, a strip asks). Switching the pane by hand to an account outside the tag takes it out of the
   tag. Deleting a tag takes it off its panes and off the hosts that used it.
 - Tags hold Claude accounts only: other agents have no quota to choose by. Removing an account takes it out of every tag.
 - Tags travel in the full backup with *Accounts*. **Merge** adds the new members to a tag with the same name (keeping its policy)
@@ -597,6 +615,8 @@ weekly notice if the usage bars know it, otherwise 5 h).
   earlier. So it never goes back and forth between two exhausted accounts.
 - **All exhausted:** it does not switch; the notice says which account frees up first and when.
 - **Panes opened with a tag** stay inside the tag (see *Account tags*), and only rotate while that tag's own switch is on.
+- **Same subscription:** accounts linked with *Same subscription as…* count as one: when one hits its limit, none of them is picked.
+- **Claude on SSH hosts** rotates only with its own switch (see *Run Claude on a server*).
 - **Limit marks last:** an account that showed the notice counts as limited until the time the notice gave, also after you restart
   Orchestra. The account menus (the pane's account switcher and *Open Claude here*) mark limited and exhausted accounts with the
   time they free up. If a mark is wrong, the account's right-click menu has **Clear limit mark** (a token-only account has it on

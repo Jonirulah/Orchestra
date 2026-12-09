@@ -24,6 +24,7 @@ import type { AccountTag } from './acctags.ts';
 import { pruneHostClaude } from './hostclaude.ts';
 import type { HostClaude } from './hostclaude.ts';
 import { exportSshOnly, freeId, idKey, normalizeSshOnly, reIdAgainst, SSH_ONLY_LIMITS } from './sshonly.ts';
+import { pruneSameAs, remapSameAs } from './subgroups.ts';
 import type { SshOnlyAccount } from './sshonly.ts';
 
 export const BACKUP_APP = 'orchestra-backup';
@@ -174,8 +175,8 @@ function scrub<T>(v: T): T {
 
 // If someone adds a field to Host or Account and doesn't list it here, svelte-check says so (the backup would silently lose it).
 const HOST_KEYS = ['id', 'name', 'group', 'tags', 'color', 'host', 'user', 'port', 'authMethod', 'identityFile', 'hasPassword', 'hasPassphrase',
-  'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'claudeStatus', 'forwards', 'claudeDir', 'claudeAccount', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
-const ACCOUNT_KEYS = ['id', 'name', 'dir', 'isDefault', 'color', 'provider', 'env', 'si', 'hasToken'] as const satisfies readonly (keyof Account)[];
+  'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'claudeStatus', 'forwards', 'claudeDir', 'claudeAccount', 'claudeShared', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
+const ACCOUNT_KEYS = ['id', 'name', 'dir', 'isDefault', 'color', 'provider', 'env', 'si', 'hasToken', 'sameAs'] as const satisfies readonly (keyof Account)[];
 const _hostKeysComplete: Exclude<keyof Host, (typeof HOST_KEYS)[number]> extends never ? true : never = true;
 const _accountKeysComplete: Exclude<keyof Account, (typeof ACCOUNT_KEYS)[number]> extends never ? true : never = true;
 void _hostKeysComplete; void _accountKeysComplete;
@@ -376,6 +377,8 @@ function sanitizeAccounts(raw: unknown): Account[] {
       provider: providerOf(r),
       ...(a.env?.length ? { env: a.env } : {}),
       ...(cleanLevel(r.si) ? { si: cleanLevel(r.si) } : {}),
+      // A link to another of the FILE's accounts (by its id there): mapped or dropped when applied (remapSameAs).
+      ...(a.sameAs ? { sameAs: a.sameAs } : {}),
     });
   }
   return out;
@@ -393,14 +396,16 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
   delete settings.usageQuery; // reads a token: only turned on from its dialog
   delete settings.remoteClaude; // sends a token to servers: only turned on by hand
   delete settings.hostClickClaude; // makes a click on a host send one: same rule
+  delete settings.autoRotateRemote; // makes a limit notice on a host send another account's token there: same rule
   // Trusting folders and skipping Claude permissions don't travel: they wouldn't be applied on import (importedSettings), so they aren't exported either.
   delete settings.claudeTrustFolder;
   delete settings.claudeBypass;
   settings.agentEnv = exportableEnv(state.settings.agentEnv); // own variables: without the ones with secret-looking names
   const hosts = state.hosts.map((h) => {
     const o: Record<string, unknown> = {};
-    // Not `claudeStatus` or `agentAccess` either: they are never imported (see sanitizeHost / importedAccess), so they aren't exported.
-    for (const k of HOST_KEYS) if (k !== 'hasPassword' && k !== 'hasPassphrase' && k !== 'claudeStatus' && k !== 'agentAccess' && h[k] !== undefined) o[k] = clone(h[k]);
+    // Not `claudeStatus`, `claudeShared` or `agentAccess` either: they are never imported (see sanitizeHost / importedAccess),
+    // so they aren't exported. (`claudeShared` makes a new pane take another pane's account over the one picked: set here only.)
+    for (const k of HOST_KEYS) if (k !== 'hasPassword' && k !== 'hasPassphrase' && k !== 'claudeStatus' && k !== 'claudeShared' && k !== 'agentAccess' && h[k] !== undefined) o[k] = clone(h[k]);
     return o as unknown as Host;
   });
   const accounts = state.accounts.map((a) => {
@@ -540,7 +545,7 @@ function emptyReport(mode: BackupReport['mode']): BackupReport {
 /** File settings over the current ones: `usageQuery`, `mcpExposeLocal`, `claudeTrustFolder`, `claudeBypass` and `remoteClaude` stay as they are; a custom theme that doesn't exist falls back to the built-in one. */
 function importedSettings(cur: Settings, imp: Settings, themes: readonly ThemeDef[], themeMap: Map<string, string>): Settings {
   // They grant access to data or terminals, or free rein to Claude: only changed by hand (their dialogs or Settings).
-  const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude });
+  const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote });
   const mapped = themeMap.get(s.theme);
   if (mapped) s.theme = mapped;
   if (!hasTheme(s.theme, themes)) s.theme = DEFAULT_THEME;
@@ -622,6 +627,7 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
     // Ids of the SSH-only accounts here, as vault names: a folder account from the file never takes one (it would share
     // that account's `claude-token:` entry).
     const sshHere = new Set((state.sshOnlyAccounts ?? []).map((a) => idKey(a.id)));
+    const addedAccounts: Account[] = [];
     for (const a of src.accounts) {
       const p = providerOf(a);
       const same = byId.get(a.id);
@@ -633,6 +639,7 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
       if (byId.has(a.id) || sshHere.has(idKey(a.id))) a.id = freeId([...byId.keys(), ...sshHere], () => uid('acc'));
       accMap.set(oldId, a.id);
       state.accounts.push(a); byId.set(a.id, a); byDir.set(`${p}|${normDir(a.dir)}`, a);
+      addedAccounts.push(a);
       report.accountsAdded++;
     }
     const have = new Set(state.ignoredDirs.map(normDir));
@@ -641,6 +648,7 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
     // a folder account uses here gets a new one. Never `hasToken`: the token is pasted on this computer.
     const sshOnly = state.sshOnlyAccounts ?? [];
     const sshIds = new Set(sshOnly.map((a) => idKey(a.id)));
+    const addedSsh = new Set<string>();
     for (const a of src.sshOnlyAccounts ?? []) {
       // The same account (same id here, as a vault name): its tag memberships and host defaults point at the one here.
       const here = sshOnly.find((x) => idKey(x.id) === idKey(a.id));
@@ -649,10 +657,18 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
       const used = [...state.accounts.map((x) => x.id), ...sshOnly.map((x) => x.id)];
       const id = used.some((x) => idKey(x) === idKey(a.id)) ? freeId(used, () => uid('acc')) : a.id;
       accMap.set(a.id, id);
-      sshOnly.push({ id, name: a.name, color: a.color, provider: 'claude', sshOnly: true });
+      sshOnly.push({ id, name: a.name, color: a.color, provider: 'claude', sshOnly: true, ...(a.sameAs ? { sameAs: a.sameAs } : {}) });
+      addedSsh.add(id);
       sshIds.add(idKey(id));
       report.accountsAdded++;
     }
+    // Subscription links of the accounts this merge adds name the file's ids. A link is kept only between two accounts this
+    // merge ADDS (mapped like tag members): a file must not tie one of its accounts to one already here (a shared limit mark
+    // would let it mark yours as limited). An account that was already here keeps its own link (the file's is ignored).
+    const added = new Set([...addedAccounts.map((a) => a.id), ...addedSsh]);
+    const addedMap = new Map([...accMap].filter(([, to]) => added.has(to)));
+    for (const a of addedAccounts) { const m = remapSameAs(a, addedMap); if (m.sameAs) a.sameAs = m.sameAs; else delete a.sameAs; }
+    for (let i = 0; i < sshOnly.length; i++) if (addedSsh.has(sshOnly[i].id)) sshOnly[i] = remapSameAs(sshOnly[i], addedMap);
     if (sshOnly.length) state.sshOnlyAccounts = sshOnly;
     if (src.accountTags?.length) {
       const m = mergeTags(state.accountTags ?? [], src.accountTags, accMap, state.accounts, state.sshOnlyAccounts ?? []);
@@ -723,6 +739,7 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
     if (to) h.claudeAccount = 'tag' in d ? { tag: to } : { account: to }; else delete h.claudeAccount;
   }
   state.hosts = pruneHostDefaults(state);
+  pruneLinks(state);
   return { state, report, hostMap: Object.fromEntries(hostMap) };
 }
 
@@ -793,6 +810,10 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     }
     state.sshOnlyAccounts = reIdAgainst(ssh, state.accounts.map((a) => a.id), () => uid('acc')); // same order as `ssh`
     for (const [i, at] of fileSshAt) accMap.set(src.sshOnlyAccounts![i].id, state.sshOnlyAccounts[at].id);
+    // The file's subscription links name the file's ids: every one goes through the same map as tag members (or is dropped).
+    // Accounts that stayed from here keep their own.
+    if (replaceLocal) state.accounts = state.accounts.map((a) => remapSameAs(a, accMap));
+    for (const at of fileSshAt.values()) state.sshOnlyAccounts[at] = remapSameAs(state.sshOnlyAccounts[at], accMap);
     if (replaceLocal) {
       // The file's tags, every member mapped through `accMap` (a member id that is not one of the file's accounts, or one
       // that was re-IDed, must never land on an account here that happens to have that id). A file without tags (older
@@ -819,6 +840,7 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     }
   }
   state.hosts = pruneHostDefaults(state);
+  pruneLinks(state);
   if (picks.themes) {
     state.customThemes = src.customThemes;
     report.themesAdded = src.customThemes.length;
@@ -841,6 +863,13 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
   }
   const hostMap: Record<string, string> = picks.hosts ? Object.fromEntries(state.hosts.map((h) => [h.id, h.id])) : {};
   return { state, report, hostMap };
+}
+
+/** Subscription links that name no Claude account of `st` (or the account itself) are dropped, in both lists. */
+function pruneLinks(st: BackupState): void {
+  const ids = [...st.accounts.filter((a) => providerOf(a) === 'claude').map((a) => a.id), ...(st.sshOnlyAccounts ?? []).map((a) => a.id)];
+  st.accounts = pruneSameAs(st.accounts, ids).map((a) => { if (a.sameAs !== undefined && providerOf(a) !== 'claude') { const o = { ...a }; delete o.sameAs; return o; } return a; });
+  if (st.sshOnlyAccounts) st.sshOnlyAccounts = pruneSameAs(st.sshOnlyAccounts, ids);
 }
 
 /** Hosts whose default names a tag or a Claude account (folder or token-only) that is not in `st` lose it (back to automatic). */

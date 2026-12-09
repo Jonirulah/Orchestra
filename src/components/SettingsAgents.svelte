@@ -54,6 +54,13 @@
     confirmingRemote = !confirmingRemote;
   }
 
+  // Remote rotation sends another account's token to a host when that host's output shows a limit notice: asks first too.
+  let confirmingRotate = $state(false);
+  function toggleRotateRemote(v: boolean) {
+    if (!v) { confirmingRotate = false; app.setting('autoRotateRemote', false); return; }
+    confirmingRotate = !confirmingRotate;
+  }
+
   // Auto-compact: latest reason of each running Claude agent, in words.
   const claudeAgents = $derived(app.agents.filter((a) => kindOf(a.agent).autoCompact && !a.remote)); // kinds: the ones that can be compacted (never a remote one)
   function compactWhy(a: (typeof app.agents)[number]): string {
@@ -270,6 +277,25 @@
     </div>
     <div class="ctl"><Toggle value={s.hostClickClaude} label={t('settings.agents.hostClickLabel')} onchange={(v) => app.setting('hostClickClaude', v)} /></div>
   </div>
+  <div class="s-row">
+    <div class="lbl">
+      <b>{t('settings.agents.rotateRemoteLabel')}</b>
+      <small>{s.autoRotateOnLimit ? t('settings.agents.rotateRemoteHint') : t('settings.agents.rotateRemoteHintOff')}</small>
+    </div>
+    <div class="ctl"><Toggle value={s.autoRotateRemote} label={t('settings.agents.rotateRemoteLabel')} onchange={toggleRotateRemote} /></div>
+  </div>
+  {#if confirmingRotate}
+    <div class="s-row stack">
+      <div class="lbl">
+        <b>{t('settings.agents.rotateRemoteConfirmTitle')}</b>
+        <small>{t('settings.agents.rotateRemoteConfirmBody')}</small>
+      </div>
+      <div class="uq-acts">
+        <button class="btn primary" onclick={() => { confirmingRotate = false; app.setting('autoRotateRemote', true); }}>{t('settings.agents.remoteConfirm')}</button>
+        <button class="btn ghost" onclick={() => (confirmingRotate = false)}>{t('settings.usage.cancel')}</button>
+      </div>
+    </div>
+  {/if}
 {/if}
 
 <div class="s-row">
