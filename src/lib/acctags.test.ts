@@ -253,12 +253,14 @@ test('tagAfterSwitch: a member keeps the tag; an account outside it (or no tag) 
   assert.equal(tagAfterSwitch(tags, undefined, 'a'), undefined);
 });
 
-test('chooseForTag: a local launch never gets a token-only member (it is not a candidate), a remote one may', () => {
-  const tg: AccountTag = { id: 't', name: 'T', accounts: ['s1', 'a'], policy: 'in-order' };
-  // Local: the store passes folder accounts only.
-  assert.equal(pickId(tg, [cand('a')]), 'a');
-  // Remote: token holders of either kind, typed as such.
+test('chooseForTag never picks a member that is not a candidate, whatever the policy (how the store keeps token-only members out of a local launch)', () => {
+  // The tag lists a token-only account first; a local launch passes only folder accounts as candidates.
+  for (const p of ['most-free', 'in-order', 'round-robin', 'reset-soonest'] as const) {
+    const tg: AccountTag = { id: 't', name: 'T', accounts: ['s1', 'a', 'b'], policy: p, last: 'b' };
+    for (let i = 0; i < 4; i++) assert.notEqual(pickId(tg, [cand('a'), cand('b')], { after: ['a', 'b', 's1', undefined][i] }), 's1', p);
+  }
+  // A remote launch passes token holders of either kind, typed as such: the token-only one can be picked there.
   const s1 = { id: 's1', name: 'S1', provider: 'claude', sshOnly: true as const, color: '#fff' };
-  const pick = chooseForTag(tg, [{ acc: s1, loggedIn: true }, { acc: acc('a'), loggedIn: true }], NOW);
+  const pick = chooseForTag({ id: 't', name: 'T', accounts: ['s1', 'a'], policy: 'in-order' }, [{ acc: s1, loggedIn: true }, { acc: acc('a'), loggedIn: true }], NOW);
   assert.equal(pick?.acc.id, 's1');
 });

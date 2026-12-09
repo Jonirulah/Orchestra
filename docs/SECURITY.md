@@ -684,16 +684,18 @@ the user's own signed-in Claude accounts, chosen by the user's policy. Printed t
 write to the PTY; nothing is typed into the terminal, and the prompt is not sent again. The lines Orchestra writes about the switch
 are tested never to match the patterns, whatever the account names. The scan reads at most 400 rows below that row.
 
-Panes opened with an account tag rotate inside that tag (its queue and policy, `nextAccountInTag`), and only while both the
+Local Claude panes opened with an account tag rotate inside that tag (its queue and policy, `nextAccountInTag`), and only while both the
 global switch and the tag's own *Rotate on usage limit* are on; a manual switch to an account outside the tag takes the pane out
 of it. *Next account in tag* in a pane's header is the manual form of the same switch (asks again while a turn runs or the prompt
 has unsent text). One account change at a time per pane: the manual switch, that button and the automatic rotation share a lock,
 and each re-checks the pane after every wait. The limit an account hit (`limitedUntil`) is saved in `state.json`, so it still
 counts after a restart; on load a mark must name a known account and end within 8 days. A wrong mark (a notice without a
 readable time counts 5 h) can be cleared from the account's menu (*Clear limit mark*). The 5 h / 7 d usage a remote Claude
-reports (OSC 7502, untrusted terminal output) is saved too, clamped to 0..100 % with plausible times; a newer quota file wins
-over it, as in memory. A host could already mark its account as nearly exhausted for the session; now that lasts until the
-report is 8 days old or a newer one arrives.
+reports (OSC 7502, untrusted terminal output) is saved too, clamped to 0..100 %, with a reset at most 8 days after the report;
+a newer quota file wins over it, as in memory. A host could already mark its account as exhausted for the session; now that
+lasts until the window it gave resets, the report is 8 days old or a newer one arrives, and *Clear limit mark* (on token-only
+accounts too, in Settings → Accounts) drops both the notice mark and the remote report. Remote panes keep their tag but do not
+rotate yet (that needs switching a remote pane's account, a later change).
 
 ## Resuming Claude sessions
 

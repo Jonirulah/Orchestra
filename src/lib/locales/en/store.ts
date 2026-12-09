@@ -6,6 +6,7 @@ export default {
   'store.autoRotate.noSession': '«{name}» hit its usage limit (until {time}). No conversation to resume yet: the terminal stays on this account',
   'store.autoRotate.notInTarget': '«{name}» hit its usage limit (until {time}). «{to}» has no copy of this conversation: the terminal stays on this account',
   'store.autoRotate.allExhausted': '«{name}» hit its usage limit and no other account is free. «{soonest}» frees up first, in {wait}',
+  'store.autoRotate.allExhaustedInTag': '«{name}» hit its usage limit and no other account of tag «{tag}» is free. «{soonest}» frees up first, in {wait}',
   'store.autoRotate.noOther': '«{name}» hit its usage limit (until {time}) and no other signed-in Claude account is free',
   'store.autoRotate.noOtherInTag': '«{name}» hit its usage limit (until {time}) and no other account of tag «{tag}» is free',
   'store.autoRotate.tagOff': '«{name}» hit its usage limit (until {time}); tag «{tag}» does not rotate on limit, so the pane stays',

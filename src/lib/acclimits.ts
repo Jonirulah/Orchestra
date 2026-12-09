@@ -33,10 +33,11 @@ const goodId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-function window(v: unknown): QuotaWindow | undefined {
+/** A saved window: `used` clamped to 0..100, `resetsAt` no earlier than 2001 and at most 8 days after the report (`at`): the
+ *  weekly window is the longest, so a report that says otherwise (a host can print anything) is not kept. */
+function window(v: unknown, at: number): QuotaWindow | undefined {
   if (!isObj(v) || !finite(v.used) || !finite(v.resetsAt)) return undefined;
-  // 2001..2100, like `resetsAtSec`: anything else is garbage.
-  if (v.resetsAt < 1e9 || v.resetsAt > 4.1e9) return undefined;
+  if (v.resetsAt < 1e9 || v.resetsAt > at + MAX_LIMIT_AHEAD_SEC) return undefined;
   return { used: Math.max(0, Math.min(100, v.used)), resetsAt: Math.floor(v.resetsAt) };
 }
 
@@ -45,8 +46,8 @@ export function cleanRemoteQuota(v: unknown, nowSec: number): RemoteQuota | unde
   if (!isObj(v) || !finite(v.at)) return undefined;
   const at = Math.floor(v.at);
   if (at > nowSec + 86_400 || at < nowSec - MAX_QUOTA_AGE_SEC) return undefined;
-  const fiveHour = window(v.fiveHour);
-  const sevenDay = window(v.sevenDay);
+  const fiveHour = window(v.fiveHour, at);
+  const sevenDay = window(v.sevenDay, at);
   if (!fiveHour && !sevenDay) return undefined;
   return { ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}), at };
 }

@@ -6,6 +6,7 @@ export default {
   'store.autoRotate.noSession': '«{name}» llegó a su límite de uso (hasta {time}). Aún no hay conversación que reanudar: el terminal sigue en esta cuenta',
   'store.autoRotate.notInTarget': '«{name}» llegó a su límite de uso (hasta {time}). «{to}» no tiene copia de esta conversación: el terminal sigue en esta cuenta',
   'store.autoRotate.allExhausted': '«{name}» llegó a su límite de uso y no queda otra cuenta libre. «{soonest}» se libera antes, en {wait}',
+  'store.autoRotate.allExhaustedInTag': '«{name}» llegó a su límite de uso y no queda otra cuenta libre en la etiqueta «{tag}». «{soonest}» se libera antes, en {wait}',
   'store.autoRotate.noOther': '«{name}» llegó a su límite de uso (hasta {time}) y no queda otra cuenta de Claude libre con la sesión iniciada',
   'store.autoRotate.noOtherInTag': '«{name}» llegó a su límite de uso (hasta {time}) y no queda otra cuenta libre en la etiqueta «{tag}»',
   'store.autoRotate.tagOff': '«{name}» llegó a su límite de uso (hasta {time}); la etiqueta «{tag}» no rota al llegar al límite, así que el panel se queda',

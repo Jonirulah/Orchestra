@@ -518,8 +518,9 @@ and "Night jobs" (a spare account first, the paid ones as reserve, *In order*). 
   default (*Claude accounts* in the host dialog). There the tag picks only among its members that hold a token, token-only
   accounts included (they are listed in the tag editor marked *token only*). A local terminal opened with a tag only uses its
   members that have a folder here; a tag without any is not shown under *Claude · auto*.
-- **The pane remembers its tag** (local and remote). Rotation on a usage limit then stays inside the tag, with its queue and
-  policy. Each tag has its own **Rotate on usage limit** switch (on by default); the global *Switch account on usage limit*
+- **The pane remembers its tag** (local and remote; duplicated tabs and saved workspaces don't keep it). For a local Claude
+  pane, rotation on a usage limit then stays inside the tag, with its queue and policy (switching the account of a Claude on an
+  SSH host comes later; such a pane keeps its tag for that). Each tag has its own **Rotate on usage limit** switch (on by default); the global *Switch account on usage limit*
   must be on too. A local Claude pane opened with a tag has a button with the tag's name in its header: **Next account in tag**
   moves it now to the tag's next free account (resuming the conversation when that account has a copy). While Claude is busy or
   you have text typed, it asks for a second click. Switching the pane by hand to an account outside the tag takes it out of the
@@ -544,7 +545,8 @@ weekly notice if the usage bars know it, otherwise 5 h).
 - **Panes opened with a tag** stay inside the tag (see *Account tags*), and only rotate while that tag's own switch is on.
 - **Limit marks last:** an account that showed the notice counts as limited until the time the notice gave, also after you restart
   Orchestra. The account menus (the pane's account switcher and *Open Claude here*) mark limited and exhausted accounts with the
-  time they free up. If a mark is wrong, the account's right-click menu has **Clear limit mark**. Notices are only watched for
+  time they free up. If a mark is wrong, the account's right-click menu has **Clear limit mark** (a token-only account has it on
+  its card in Settings → Accounts; it also drops the usage its remote Claude reported). Notices are only watched for
   while this setting is on; exhausted usage bars count either way.
 - **When it does not switch:** the terminal has no conversation yet, or no other free account has a copy of it (an account
   without it is skipped and the next one is tried) (accounts added

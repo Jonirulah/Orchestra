@@ -28,6 +28,9 @@
   const defaultValue = (d: Host['claudeAccount']): string => (!d ? '' : 'tag' in d ? `tag:${d.tag}` : `acc:${d.account}`);
   let claudePick = $state(defaultValue(h.claudeAccount));
   const pickTokenAccounts = $derived(tokenAccounts(app.accounts, app.sshOnlyAccounts));
+  /** Tags with a member that holds a token (the others could not open anything on a host), plus the saved one. */
+  const pickTags = $derived(app.accountTags.filter((tg) => tg.accounts.some((id) => pickTokenAccounts.some((a) => a.id === id))
+    || (h.claudeAccount && 'tag' in h.claudeAccount && h.claudeAccount.tag === tg.id)));
   /** The saved account when it no longer holds a token: still listed, so opening the dialog doesn't change it silently. */
   const savedAccount = $derived(h.claudeAccount && 'account' in h.claudeAccount && !pickTokenAccounts.some((a) => a.id === (h.claudeAccount as { account: string }).account)
     ? app.remoteAccountById(h.claudeAccount.account) : undefined);
@@ -255,9 +258,9 @@
         <label class="field"><span>{t('host.dialog.claudeAccountLabel')}</span>
           <select bind:value={claudePick}>
             <option value="">{t('host.dialog.claudeAccountAuto')}</option>
-            {#if app.accountTags.length}
+            {#if pickTags.length}
               <optgroup label={t('host.dialog.claudeAccountTags')}>
-                {#each app.accountTags as tg (tg.id)}<option value={`tag:${tg.id}`}>{tg.name}</option>{/each}
+                {#each pickTags as tg (tg.id)}<option value={`tag:${tg.id}`}>{tg.name}</option>{/each}
               </optgroup>
             {/if}
             <optgroup label={t('host.dialog.claudeAccountAccounts')}>

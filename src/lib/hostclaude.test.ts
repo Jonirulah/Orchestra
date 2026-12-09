@@ -7,6 +7,7 @@ import type { ResolveCtx } from './hostclaude.ts';
 import type { AccountTag } from './acctags.ts';
 import type { SshOnlyAccount } from './sshonly.ts';
 import { emptyHost, exportHosts, normalizeHost } from './model.ts';
+import { tokenAccounts } from './remotelaunch.ts';
 import type { Account, Host } from './model.ts';
 import { ALL_PICKS, buildBackup, mergeBackup, parseBackup, pruneHostDefaults, replaceFromBackup, serializeBackup } from './backup.ts';
 import type { BackupPicks, BackupState } from './backup.ts';
@@ -73,19 +74,26 @@ test('pruneHostClaude drops a default whose tag or account no longer exists', ()
 
 // ---------- which account a launch uses ----------
 
-test('resolveRemote only ever picks an account that holds a token', () => {
-  // A tag whose first member has no token (a local account without one): never picked, even with in-order.
-  const tags = [tag('t1', ['l-notoken', 's1'])];
-  const r = resolveRemote({ kind: 'tag', id: 't1' }, ctx({ tags }));
-  assert.deepEqual(r, { ok: true, accountId: 's1', tagId: 't1', reason: r.ok ? r.reason : undefined });
+test('resolveRemote, fed as the store feeds it (tokenAccounts), only ever picks an account that holds a token', () => {
+  // The store passes `tokenAccounts(accounts, sshOnly)`: a folder account without a token, a Codex account with the flag and a
+  // token-only account without its token are all in the lists, and in the tag, first in the queue.
+  const accounts = [local('l-notoken'), local('cx', { provider: 'codex', hasToken: true }), local('l1', { hasToken: true })];
+  const ssh = [sshOnly('s-notoken'), sshOnly('s1', { hasToken: true })];
+  const tokens = tokenAccounts(accounts, ssh);
+  assert.deepEqual(tokens.map((a) => a.id), ['l1', 's1']);
+  const tags = [tag('t1', ['l-notoken', 'cx', 's-notoken', 's1', 'l1'])];
+  const r = resolveRemote({ kind: 'tag', id: 't1' }, ctx({ tokenAccounts: tokens, tags }));
+  assert.ok(r.ok && r.accountId === 's1' && r.tagId === 't1', 'in-order skips every member without a usable token');
   // A tag with no token holder at all.
-  assert.deepEqual(resolveRemote({ kind: 'tag', id: 't2' }, ctx({ tags: [tag('t2', ['l-notoken'])] })), { ok: false, error: 'tagEmpty', tag: 'T2' });
-  // An account named directly (host default) without a token.
-  assert.deepEqual(resolveRemote({ kind: 'account', id: 'l-notoken' }, ctx()), { ok: false, error: 'noToken' });
-  // Automatic never leaves the token holders either.
-  for (let i = 0; i < 5; i++) {
-    const a = resolveRemote({ kind: 'auto' }, ctx({ lastRemote: i % 2 ? 's1' : 'l1' }));
-    assert.ok(a.ok && ['l1', 's1', 's2'].includes(a.accountId));
+  assert.deepEqual(resolveRemote({ kind: 'tag', id: 't2' }, ctx({ tokenAccounts: tokens, tags: [tag('t2', ['l-notoken', 'cx'])] })), { ok: false, error: 'tagEmpty', tag: 'T2' });
+  // An account named directly (host default) without a token, or of another provider.
+  for (const id of ['l-notoken', 'cx', 's-notoken']) assert.deepEqual(resolveRemote({ kind: 'account', id }, ctx({ tokenAccounts: tokens })), { ok: false, error: 'noToken' }, id);
+  // Automatic: every policy, whatever the pointer, stays among the token holders.
+  for (const policy of ['round-robin', 'most-free', 'reset-soonest'] as const) {
+    for (const last of [undefined, 'l-notoken', 'cx', 'l1', 's1']) {
+      const a = resolveRemote({ kind: 'auto' }, ctx({ tokenAccounts: tokens, policy, lastRemote: last }));
+      assert.ok(a.ok && ['l1', 's1'].includes(a.accountId), `${policy} after ${last}`);
+    }
   }
   assert.deepEqual(resolveRemote({ kind: 'auto' }, ctx({ tokenAccounts: [] })), { ok: false, error: 'noToken' });
 });

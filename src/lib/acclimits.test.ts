@@ -39,6 +39,9 @@ test('cleanRemoteQuota clamps percentages and refuses absurd times', () => {
     { fiveHour: { used: 100, resetsAt: NOW + 5 }, sevenDay: { used: 0, resetsAt: NOW + 9 }, at: NOW });
   assert.equal(cleanRemoteQuota({ fiveHour: w(10), at: NOW + 2 * 86_400 }, NOW), undefined, 'from the future');
   assert.equal(cleanRemoteQuota({ fiveHour: { used: 10, resetsAt: 5 }, at: NOW }, NOW), undefined, 'reset time not plausible');
+  // A host can print anything: a window "full until next month" would keep the account limited for good.
+  assert.equal(cleanRemoteQuota({ fiveHour: { used: 100, resetsAt: NOW + MAX_LIMIT_AHEAD_SEC + 60 }, at: NOW }, NOW), undefined, 'resets too far after the report');
+  assert.ok(cleanRemoteQuota({ sevenDay: { used: 100, resetsAt: NOW + 7 * 86_400 }, at: NOW }, NOW), 'a weekly window is fine');
   assert.equal(cleanRemoteQuota({ fiveHour: { used: Number.NaN, resetsAt: NOW }, at: NOW }, NOW), undefined);
   assert.equal(cleanRemoteQuota({ fiveHour: w(10) }, NOW), undefined, 'no time');
   // Extra keys never survive.

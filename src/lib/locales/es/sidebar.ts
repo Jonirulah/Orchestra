@@ -50,7 +50,7 @@ export default {
   'sidebar.ssh.folder.renameAria': 'Nombre de la carpeta',
   'sidebar.ssh.folder.title': 'Clic para plegar · arrastra para reordenar · clic derecho para más',
   'sidebar.ssh.hostTitle': 'Conectar · arrástralo a la rejilla para abrirlo allí, o entre los hosts para reordenar (Alt+↑/↓)',
-  'sidebar.ssh.hostTitleClaude': 'Clic: Claude aquí ({name}) · Shift+clic: shell · arrástralo a la rejilla para abrir un shell allí, o entre los hosts para reordenar (Alt+↑/↓)',
+  'sidebar.ssh.hostTitleClaude': 'Clic: Claude aquí ({name}) · Mayús+clic: shell · arrástralo a la rejilla para abrir un shell allí, o entre los hosts para reordenar (Alt+↑/↓)',
   'sidebar.ssh.hostAuto': 'automática',
   'sidebar.ssh.folderCount': '{n} hosts en esta carpeta',
   'sidebar.ssh.fromConfigHead': 'De ~/.ssh/config',

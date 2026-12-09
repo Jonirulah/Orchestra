@@ -218,7 +218,7 @@ class AppState {
       const host = claudeStatusHost(pane, this.hosts);
       return pane && host ? { pane, host } : undefined;
     },
-    // Local Claude accounts and SSH-only ones: a remote pane of either reports its account's quota (memory only).
+    // Local Claude accounts and SSH-only ones: a remote pane of either reports its account's quota (kept in `accountLimits`).
     claudeAccountIds: () => [...this.claudeAccounts.map((a) => a.id), ...this.sshOnlyAccounts.map((a) => a.id)],
     write: (id, data) => be.ptyWrite(id, data),
     fetchCard: async (host, sid) => cleanCard(await be.remoteAgentCard(uploadDest(host), sid)),
@@ -261,7 +261,7 @@ class AppState {
   /** What the user typed in each pane (unsent draft). Not reactive: only the scan reads it. */
   private drafts = new Map<string, DraftState>();
   /** Rotation on usage limit (autorotate.ts): trigger state of each pane, panes being switched right now, and accounts whose
-   *  limit notice was seen (id -> epoch s until it resets). In memory only. */
+   *  limit notice was seen (`limitedUntil`, below). The trigger state is in memory only. */
   private limitWatch = new Map<string, LimitWatch>();
   private rotating = new Set<string>();
   /** Panes whose Claude has been seen idle with a conversation since it (re)started: only then does an Enter arm the trigger. */
@@ -314,6 +314,8 @@ class AppState {
     // Migration: saved Spanish default names become English.
     for (const a of this.accounts) if (a.isDefault && a.name === 'Principal') a.name = 'Main';
     for (const w of this.workspaces) if (w.name === 'Principal') w.name = 'Main';
+    // Limit marks and remote usage first: a save scheduled by anything below must not write them empty.
+    this.seedLimits(savedLimits);
     // Per-tab status bar list: cleaned like the global one (unknown and duplicates out); no list = the global one.
     for (const w of this.workspaces) { const own = cleanOverride(w.statusBarItems); if (own) w.statusBarItems = own; else delete w.statusBarItems; }
     // SSH panes of a vault host are relaunched with the host's current access method.
@@ -328,11 +330,6 @@ class AppState {
     }
     this.accountTags = TG.pruneTags(this.accountTags, this.accounts, this.sshOnlyAccounts); // after every account is in: members that no longer exist go
     this.pruneAccountRefs(); // pane tags and host defaults that name what no longer exists
-    {
-      const lim = normalizeLimits(savedLimits, [...this.claudeAccounts.map((a) => a.id), ...this.sshOnlyAccounts.map((a) => a.id)], Date.now() / 1000);
-      this.limitedUntil = lim.limitedUntil;
-      this.remote.seedQuota(lim.remoteQuota);
-    }
     await this.prepareUsage();
     await this.prepareSi();
     await this.prepareAgyHooks(); // agents-x (agy-x)
@@ -738,7 +735,7 @@ class AppState {
       for (const e of list) {
         if (this.accountById(e.accountId)) next[e.accountId] = { fiveHour: e.fiveHour, sevenDay: e.sevenDay, at: e.at, limits: e.limits };
       }
-      // Claude on SSH hosts reports the quota of the pane's account in memory only; the newer of the two wins.
+      // Claude on SSH hosts reports the quota of the pane's account (kept across restarts); the newer of the two wins.
       for (const a of this.claudeAccounts) {
         const q = mergeQuota(next[a.id], this.remote.remoteQuota(a.id));
         if (q) next[a.id] = q;
@@ -1504,10 +1501,21 @@ class AppState {
     hosts.forEach((h, i) => { if (h !== this.hosts[i]) delete this.hosts[i].claudeAccount; });
   }
 
-  /** A limit notice marked this account (the menus offer to clear the mark). */
-  hasLimitMark(accountId: string): boolean { return (this.limitedUntil[accountId] ?? 0) > this.nowSec; }
-  /** "Clear limit mark": the account counts as free again for the rotation and the menus (its quota still applies). */
-  clearLimit(accountId: string): void { this.forgetMark(accountId); this.persist(); }
+  /** The account is limited by something Orchestra keeps (a notice seen, or a remote report): the menus offer to clear it. A
+   *  limit that only comes from its quota file is not offered (that file is Claude Code's own and is read again anyway). */
+  hasLimitMark(accountId: string): boolean {
+    if ((this.limitedUntil[accountId] ?? 0) > this.nowSec) return true;
+    const r = this.remote.remoteQuota(accountId);
+    return !!r && limitState(mergeQuota(undefined, r), undefined, this.nowSec).limited;
+  }
+  /** "Clear limit mark": the notice mark and the remote report go, so the account counts as free again for the rotation and
+   *  the menus until new data says otherwise (its quota file still applies at the next read). */
+  clearLimit(accountId: string): void {
+    this.forgetLimits(accountId);
+    if (this.quota[accountId]) { const q = { ...this.quota }; delete q[accountId]; this.quota = q; }
+    this.persist();
+    void this.pollQuota();
+  }
   private forgetMark(id: string): void {
     if (id in this.limitedUntil) { const m = { ...this.limitedUntil }; delete m[id]; this.limitedUntil = m; }
   }
@@ -1564,6 +1572,13 @@ class AppState {
     this.toast(t('store.toast.accountRemoved', { name: displayName(acc.name) }));
   }
 
+  /** Validated limit marks and remote reports (acclimits.ts) for the Claude accounts that exist now; the others are dropped. */
+  private seedLimits(raw: unknown): void {
+    const lim = normalizeLimits(raw, [...this.claudeAccounts.map((a) => a.id), ...this.sshOnlyAccounts.map((a) => a.id)], Date.now() / 1000);
+    this.limitedUntil = lim.limitedUntil;
+    this.remote.replaceQuota(lim.remoteQuota);
+  }
+
   /** A removed account's limit mark and remote usage go with it. */
   private forgetLimits(id: string): void {
     this.forgetMark(id);
@@ -1601,13 +1616,21 @@ class AppState {
       const sid = this.liveSessionId(pane);
       let resumeId: string | undefined;
       if (sid) { try { if (await be.claudeSessionExists(acc.dir, sid)) resumeId = sid; } catch { /* new */ } }
-      if (this.paneById(pane.id) !== pane || pane.ref !== from) return; // closed or switched while the disk was checked
+      // Closed, switched or on another conversation while the disk was checked.
+      if (this.paneById(pane.id) !== pane || pane.ref !== from || this.liveSessionId(pane) !== sid) return;
       // An account outside the pane's tag takes the pane out of it: rotation must not bring it back to the tag you left.
+      // Applied before the relaunch (it persists the pane) and put back if the relaunch fails.
+      const before = pane.tagId;
       const tag = TG.tagAfterSwitch(this.accountTags, pane.tagId, acc.id);
       if (tag) pane.tagId = tag; else delete pane.tagId;
       // Without that session in the new account, a NEW conversation: `--continue` would resume "the folder's latest", which with several
       // panes in the same folder is another pane's.
-      await this.relaunchOn(pane, acc, resumeId);
+      try {
+        await this.relaunchOn(pane, acc, resumeId);
+      } catch (e) {
+        if (before !== undefined && pane.ref === from) { pane.tagId = before; this.persist(); }
+        throw e;
+      }
       this.toast(t(resumeId ? 'store.toast.paneSwitched' : 'store.toast.paneSwitchedFresh', { name: displayName(acc.name) }));
     } finally {
       this.rotating.delete(pane.id);
@@ -1641,8 +1664,8 @@ class AppState {
     const tag = this.tagOf(pane);
     const from = this.accountById(pane.ref);
     if (!tag || !from || !this.rotatable(pane)) return;
-    const busy = this.agentOf(pane.id)?.status === 'busy' || !!this.drafts.get(pane.id)?.draft;
-    if (busy && !force) return 'busy';
+    const busy = () => this.agentOf(pane.id)?.status === 'busy' || !!this.drafts.get(pane.id)?.draft;
+    if (busy() && !force) return 'busy';
     if (!this.lockPane(pane.id)) return;
     try {
       const nowSec = Date.now() / 1000;
@@ -1664,7 +1687,9 @@ class AppState {
       }
       to ??= first;
       if (!to) { this.toast(t('store.toast.nextInTagNone', { tag: tag.name })); return; }
-      if (this.paneById(pane.id) !== pane || pane.ref !== from.id || pane.tagId !== tag.id) return;
+      // Checked again after the disk checks: closed, switched, out of the tag, another conversation, or busy meanwhile.
+      if (this.paneById(pane.id) !== pane || pane.ref !== from.id || pane.tagId !== tag.id || this.liveSessionId(pane) !== sid) return;
+      if (busy() && !force) return 'busy';
       this.setTags(TG.markUsed(this.tagsCopy(), tag.id, to.id));
       await this.relaunchOn(pane, to, resumeId);
       this.toast(t(resumeId ? 'store.toast.paneSwitched' : 'store.toast.paneSwitchedFresh', { name: displayName(to.name) }));
@@ -1764,7 +1789,8 @@ class AppState {
           if (missing) { this.rotateNotice(t('store.autoRotate.notInTarget', { name, to: displayName(missing.name), time })); return; }
           const s = choice.soonest;
           this.rotateNotice(s && Number.isFinite(s.at)
-            ? t('store.autoRotate.allExhausted', { name, soonest: displayName(s.acc.name), wait: fmtDuration(s.at - nowSec) })
+            ? (tag ? t('store.autoRotate.allExhaustedInTag', { name, tag: tag.name, soonest: displayName(s.acc.name), wait: fmtDuration(s.at - nowSec) })
+              : t('store.autoRotate.allExhausted', { name, soonest: displayName(s.acc.name), wait: fmtDuration(s.at - nowSec) }))
             : tag ? t('store.autoRotate.noOtherInTag', { name, tag: tag.name, time }) : t('store.autoRotate.noOther', { name, time }));
           return;
         }
@@ -2788,6 +2814,7 @@ class AppState {
     }
     for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p); // as at startup: host panes take their access method
     this.pruneAccountRefs();
+    this.seedLimits({ limitedUntil: $state.snapshot(this.limitedUntil), remoteQuota: this.remote.quotaSnapshot() }); // accounts the restore dropped lose theirs
     this.replaceSettings(next.settings);
     // A custom theme with the same id and other colors doesn't change `settings.theme`: apply the theme anyway (if it's the same object, it does nothing).
     T.applyOptions(this.termOptions());

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { limitText } from '../lib/acclimits.ts';
   import { app } from '../lib/store.svelte.ts';
   import { statusText, statusTone } from '../lib/usageQuery.ts';
   import type { UsageResult } from '../lib/usageQuery.ts';
@@ -261,6 +262,10 @@
       </div>
     {/if}
     <div class="acts">
+      {#if app.hasLimitMark(a.id)}
+        <span class="hint">{limitText(app.limitOf(a.id))}</span>
+        <button class="btn ghost" onclick={() => app.clearLimit(a.id)}>{t('ctx.account.clearLimit')}</button>
+      {/if}
       <button class="btn ghost danger" class:armed={sshArmed === a.id} onclick={() => removeSshOnly(a.id)} title={t('settings.accounts.sshOnlyRemoveTitle')}>
         {sshArmed === a.id ? t('settings.accounts.removeConfirm') : t('settings.accounts.remove')}
       </button>

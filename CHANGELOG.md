@@ -20,10 +20,11 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   policy), a tag or one account. It travels in backups, mapped to the file's own accounts and tags.
 - **Account tags on SSH hosts**: *Open Claude here* offers each tag, and tags can hold token-only accounts (marked in the tag
   editor). On a host a tag picks among its members that hold a token; a local terminal still uses only its folder members.
-- **Panes remember their tag**: rotation on a usage limit stays inside it. Each tag has its own *Rotate on usage limit* switch,
-  and a local Claude pane opened with a tag has **Next account in tag** in its header.
+- **Panes remember their tag**: for a local Claude pane, rotation on a usage limit stays inside it (remote panes keep the tag
+  for a later remote rotation). Each tag has its own *Rotate on usage limit* switch, and a local Claude pane opened with a tag
+  has **Next account in tag** in its header.
 - **Limit marks in the account menus**: the pane's account switcher and *Open Claude here* mark limited or exhausted accounts
-  and when they free up. *Clear limit mark* in an account's menu removes a wrong one.
+  and when they free up. *Clear limit mark* (an account's menu; token-only accounts in Settings → Accounts) removes a wrong one.
 
 ### Changed
 - **Changing a host's address drops what was granted to the old one.** Saving a host with another address, user, port, jump host

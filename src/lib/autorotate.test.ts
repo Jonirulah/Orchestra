@@ -291,4 +291,9 @@ test('nextAccountInTag: when no member is free it says which one frees up first'
   const r = nextAccountInTag(tg, cs, 'a', { a: NOW + 5000 }, NOW);
   assert.equal(r.kind, 'none');
   assert.ok(r.kind === 'none' && r.soonest?.acc.id === 'b' && r.soonest.at === NOW + 900);
+  // The pane's own account is never the one named, even when it frees up first; alone in the tag: nobody is named.
+  const r2 = nextAccountInTag(tg, cs, 'a', { a: NOW + 60 }, NOW);
+  assert.ok(r2.kind === 'none' && r2.soonest?.acc.id === 'b');
+  const r3 = nextAccountInTag({ ...tg, accounts: ['a'] }, cs, 'a', {}, NOW);
+  assert.ok(r3.kind === 'none' && r3.soonest === undefined);
 });
