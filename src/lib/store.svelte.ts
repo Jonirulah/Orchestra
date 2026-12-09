@@ -3495,11 +3495,19 @@ class AppState {
 
   /** Flat copy of what goes into a backup. */
   backupState(): BackupState {
-    return $state.snapshot({
+    const st = $state.snapshot({
       settings: this.settings, hosts: this.hosts, accounts: this.accounts, sshOnlyAccounts: this.sshOnlyAccounts, customThemes: this.customThemes,
       workspaces: this.workspaces, activeId: this.activeId, ignoredDirs: this.ignoredDirs, savedWorkspaces: this.savedWorkspaces,
       accountTags: this.accountTags,
     }) as BackupState;
+    return st;
+  }
+  /** What a backup FILE gets (plain or encrypted): quick connections are never saved, so their panes go in as plain SSH panes
+   *  (quickhost.ts). `backupState` itself stays faithful: an import merges into it and writes it back to the live tabs. */
+  backupExportState(): BackupState {
+    const st = this.backupState();
+    st.workspaces = withoutQuickRefs(st.workspaces, (id) => this.isQuickHost(id));
+    return st;
   }
 
   /**
@@ -3512,6 +3520,8 @@ class AppState {
     const before = new Map(($state.snapshot(this.hosts) as Host[]).map((h) => [h.id, h]));
     this.customThemes = next.customThemes;
     this.hosts = next.hosts;
+    // A quick connection never shares an id with a saved host (a restored one would take its panes).
+    if (this.quickHosts.some((q) => next.hosts.some((h) => h.id === q.id))) this.quickHosts = this.quickHosts.filter((q) => !next.hosts.some((h) => h.id === q.id));
     this.accounts = next.accounts;
     // A restore never deletes a token (backup.ts keeps the SSH-only accounts that hold one here).
     this.sshOnlyAccounts = normalizeSshOnly(next.sshOnlyAccounts ?? $state.snapshot(this.sshOnlyAccounts), next.accounts.map((a) => a.id));
@@ -3536,6 +3546,7 @@ class AppState {
     T.applyOptions(this.termOptions());
     this.applyAppearance();
     this.syncAccounts();
+    this.pruneQuickHosts(); // the panes a Replace closed took their quick connections with them
     this.persistNow();
     void this.prepareUsage();
     this.applySi();

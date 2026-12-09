@@ -65,7 +65,7 @@
   let bArmTimer: number | undefined;
   let fileInput = $state<HTMLInputElement>();
 
-  const backupJson = () => serializeBackup(buildBackup(app.backupState(), { appVersion: APP_VERSION }));
+  const backupJson = () => serializeBackup(buildBackup(app.backupExportState(), { appVersion: APP_VERSION }));
 
   function saveBackup() {
     const file = backupFileName();

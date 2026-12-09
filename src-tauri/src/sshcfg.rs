@@ -180,15 +180,23 @@ impl Reader<'_> {
                     if depth >= MAX_DEPTH {
                         continue;
                     }
+                    // The block the Include sits in: as in ssh, the lines after it still belong to that block even if the
+                    // included files opened others.
+                    let parent = self.blocks.last().map(|b| (b.patterns.clone(), b.is_match));
+                    let before = self.blocks.len();
                     for p in include_paths(&value, self.ssh_dir, self.home) {
                         if self.files >= MAX_FILES {
-                            return;
+                            break;
                         }
                         self.files += 1;
                         if let Some(t) = read_capped(&p) {
                             // What is included counts inside the current block (as in ssh); its `Host` lines open new blocks.
                             self.collect(&t, depth + 1);
                         }
+                    }
+                    if self.blocks.len() != before {
+                        let (patterns, is_match) = parent.unwrap_or((None, false));
+                        self.blocks.push(Block { patterns, is_match, entries: Vec::new() });
                     }
                 }
                 _ => {
@@ -374,6 +382,28 @@ Match host something
         let names: Vec<&str> = hosts.iter().map(|h| h.alias.as_str()).collect();
         assert_eq!(names, vec!["inca", "incb", "extra", "top"]);
         assert!(hosts.iter().all(|h| h.user.as_deref() == Some("u")));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn lines_after_an_include_stay_in_their_host_block() {
+        let home = tmpdir("incblk");
+        let ssh = home.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        std::fs::write(ssh.join("more"), "Host other
+  User o
+").unwrap();
+        let hosts = parse_with("Host web
+  Include more
+  User w
+  Port 2200
+", &ssh, &home, &|_| false);
+        let web = hosts.iter().find(|h| h.alias == "web").unwrap();
+        let other = hosts.iter().find(|h| h.alias == "other").unwrap();
+        assert_eq!(web.user.as_deref(), Some("w"), "the parent block resumes after the Include");
+        assert_eq!(web.port, Some(2200));
+        assert_eq!(other.user.as_deref(), Some("o"));
+        assert_eq!(other.port, None, "web's lines never leak into the included block");
         let _ = std::fs::remove_dir_all(&home);
     }
 
