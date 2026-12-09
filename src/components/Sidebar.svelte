@@ -27,8 +27,9 @@
   import { files } from '../lib/files.svelte.ts';
   import { forwards } from '../lib/forwards.svelte.ts';
   import { isMenuKey } from '../lib/ctxmenu.ts';
-  import { accountsViewMenu, hostFolderMenu, hostMenu, hostsViewMenu, remoteClaudeChoices, sidebarMenu } from '../lib/ctxitems.ts';
-  import { UNGROUPED, buildHostView, canStepHost, folderOf, folderOrder } from '../lib/hostview.ts';
+  import { accountsViewMenu, hostFolderMenu, hostMenu, hostsViewMenu, remoteClaudeChoices, sidebarMenu, unsavedHostMenu } from '../lib/ctxitems.ts';
+  import { UNGROUPED, buildHostView, canStepFolder, canStepHost, folderOf, folderOrder, hostMatches } from '../lib/hostview.ts';
+  import { parseQuickTarget } from '../lib/quickhost.ts';
   import type { Host } from '../lib/model.ts';
   import { accountMenuFor } from '../lib/ctxaccount.ts';
   import * as be from '../lib/backend.ts';
@@ -46,7 +47,7 @@
     closeTimer = window.setTimeout(() => (armedClose = null), 2200);
   }
   // Open sessions under each saved host (hostsessions.ts): its SSH and remote Claude panes, with their state.
-  const sessions = $derived(sessionsByHost(app.workspaces, app.hosts.map((h) => h.id), {
+  const sessions = $derived(sessionsByHost(app.workspaces, app.allHosts.map((h) => h.id), {
     agentStatus: (id) => app.agentOf(id)?.status,
     look: (id) => { const p = app.paneById(id); return p ? app.sshLookOf(p) : 'none'; },
     silent: (id) => app.live[id]?.state !== 'exited' && !app.live[id]?.output,
@@ -75,6 +76,8 @@
     sort: app.settings.hostsSort, folders: app.settings.hostFolders, collapsed: app.settings.hostFoldersCollapsed, text: q,
   }));
   const anyHost = $derived(hostView.some((f) => f.hosts.length || f.name));
+  /** Unsaved quick connections (quickhost.ts): their own section, not in folders, not reorderable. */
+  const quickShown = $derived(app.quickHosts.filter((h) => hostMatches(h, q)));
   /** Named folders in the order they are shown (for Move up/Move down and for dropping folders). */
   const shownFolders = $derived(hostView.filter((f) => f.name).map((f) => f.name));
   /** «No folder» gets a header only if there are named folders (otherwise the list is flat as before). */
@@ -114,6 +117,7 @@
 
   function submitQuick(ev: KeyboardEvent) {
     if (ev.key !== 'Enter' || !quick.trim()) return;
+    if (!parseQuickTarget(quick)) { app.toast(t('store.toast.quickInvalid')); return; }
     app.open({ kind: 'quick', text: quick });
     quick = '';
   }
@@ -123,15 +127,25 @@
   const importable = $derived(
     app.sshConfig.filter((c) => !app.hosts.some((h) => h.name.toLowerCase() === c.alias.toLowerCase())).length,
   );
-  function doImport() { app.importSshConfig(); }
+  function doImport() { app.hostImport = 'config'; }
   function doExport() { void app.exportHosts(); }
   function openSshMenu(ev: MouseEvent) {
     ctxmenu.openBelow(ev.currentTarget as HTMLElement, hostsViewMenu({
-      sort: app.settings.hostsSort, importable, hostCount: app.hosts.length,
+      sort: app.settings.hostsSort, configHosts: app.sshConfig.length, hostCount: app.hosts.length,
       setSort: (v) => app.setting('hostsSort', v),
       newFolder: () => startFolderRename(app.newHostFolder()),
-      importHosts: doImport, exportHosts: doExport,
+      importConfig: doImport, importFile: () => (app.hostImport = 'file'), exportHosts: doExport,
     }));
+  }
+  /** Save a quick connection: the host dialog with its data; saving there makes it a saved host (same id). */
+  const saveQuick = (h: Host) => (app.hostDialog = { ...$state.snapshot(h) as Host, tags: [...h.tags] });
+  function quickCtx(ev: MouseEvent, h: Host) {
+    ctxmenu.openFromEvent(ev, unsavedHostMenu({
+      connect: () => app.open({ kind: 'host', id: h.id }),
+      files: () => void files.open(h.id),
+      forward: () => forwards.openDialog(h.id),
+      save: () => saveQuick(h),
+    }), ev.currentTarget as HTMLElement);
   }
 
   // ---------- hosts: folders, dragging and keyboard ----------
@@ -243,15 +257,20 @@
   }
 
   function folderMenuFor(name: string, collapsedNow: boolean) {
-    const i = shownFolders.indexOf(name);
     const manual = app.settings.hostsSort === 'manual';
+    // Among its siblings only (a folder moves with its subfolders; into another folder = rename its path).
+    const can = (dir: -1 | 1) => reorderable && (!manual || canStepFolder(app.hosts, app.settings.hostFolders, name, dir));
     return hostFolderMenu({
       collapsed: collapsedNow,
-      canUp: reorderable && (!manual || i > 0), canDown: reorderable && (!manual || i < shownFolders.length - 1),
+      canUp: can(-1), canDown: can(1),
       toggle: () => app.toggleHostFolder(name),
       rename: () => startFolderRename(name),
       up: () => stepFolder(name, -1), down: () => stepFolder(name, 1),
       newFolder: () => startFolderRename(app.newHostFolder()),
+      newSubfolder: () => {
+        if (app.settings.hostFoldersCollapsed.includes(name)) app.toggleHostFolder(name);
+        startFolderRename(app.newHostFolder(name));
+      },
       remove: () => app.deleteHostFolder(name),
     });
   }
@@ -433,22 +452,43 @@
     {#if !collapsed.ssh}
      <!-- svelte-ignore a11y_no_static_element_interactions -->
      <div class="collapse hostlist" class:dragging={!!drag} transition:slide={{ duration: dur(180) }} ondragleave={leaveList} ondrop={doDrop}>
+      {#if quickShown.length}
+        <!-- Unsaved quick connections (quickhost.ts): never saved or exported; they go away with their last pane -->
+        <div class="fold none unsaved">{t('sidebar.ssh.unsavedHead')}<span class="fcount">{quickShown.length}</span></div>
+        {#each quickShown as h (h.id)}
+          {@const sess = sessions[h.id] ?? []}
+          <div class="item-wrap" in:fly={{ x: -10, duration: dur(150) }}>
+            <div class="hrow">
+              <button class="item" data-host={h.id} draggable="true" ondragstart={(e) => dragStart(e, { kind: 'host', id: h.id })}
+                oncontextmenu={(e) => quickCtx(e, h)} onclick={() => app.open({ kind: 'host', id: h.id })} title={t('sidebar.ssh.unsavedTitle')}>
+                <span class="dot sq quick"></span>
+                <span class="txt">
+                  <span class="name">{h.name || h.host}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
+                  <span class="sub">{sess.length ? sessionText(sess[0]) : ''}</span>
+                </span>
+              </button>
+              <button class="iconbtn edit save" title={t('sidebar.ssh.saveTitle')} aria-label={t('sidebar.ssh.saveTitle')} onclick={() => saveQuick(h)}><Icon name="save" size={13} /></button>
+            </div>
+          </div>
+        {/each}
+      {/if}
       {#each hostView as f (f.name)}
         {#if f.name}
           {#if renamingFolder === f.name}
-          <div class="fold renaming">
+          <div class="fold renaming" style:margin-left="{f.depth * 12}px">
             <span class="chev" class:closed={f.collapsed}><Icon name="down" size={11} /></span>
             <input class="rn" value={f.name} aria-label={t('sidebar.ssh.folder.renameAria')} spellcheck="false" use:focusSelect
               onblur={(e) => finishFolderRename(f.name, e)} onkeydown={(e) => { if (e.key === 'Escape') folderRenameCancelled = true; renameKey(e); }} />
           </div>
           {:else}
-          <button class="fold" data-folder={f.name} draggable={reorderable} title={t('sidebar.ssh.folder.title')} aria-expanded={!f.collapsed}
+          <button class="fold" data-folder={f.name} draggable={reorderable} title={f.depth ? `${f.name} · ${t('sidebar.ssh.folder.title')}` : t('sidebar.ssh.folder.title')} aria-expanded={!f.collapsed}
+            style:margin-left="{f.depth * 12}px" style:width="calc(100% - 12px - {f.depth * 12}px)"
             class:drop-before={drag?.kind === 'folder' && drop?.mark === `f:${f.name}`}
             class:drop-into={drag?.kind === 'host' && drop?.mark === `f:${f.name}`} class:lifted={drag?.kind === 'folder' && drag.name === f.name}
             onclick={() => app.toggleHostFolder(f.name)} oncontextmenu={(e) => folderCtx(e, f.name, f.collapsed)} onkeydown={(e) => folderKey(e, f.name, f.collapsed)}
             ondragstart={(e) => folderDragStart(e, f.name)} ondragend={dragEnd} ondragover={(e) => overFolder(e, f.name)}>
             <span class="chev" class:closed={f.collapsed}><Icon name="down" size={11} /></span>
-            <span class="fname">{f.name}</span>
+            <span class="fname">{f.label}</span>
             <span class="fcount" title={t('sidebar.ssh.folderCount', { n: f.total })}>{q && f.hosts.length !== f.total ? `${f.hosts.length}/${f.total}` : f.total}</span>
           </button>
           {/if}
@@ -460,7 +500,7 @@
           </div>
         {/if}
         {#if !f.collapsed}
-        <div class="foldbody" class:indent={!!f.name} class:lifted={drag?.kind === 'folder' && drag.name === f.name} transition:slide={{ duration: dur(150) }}>
+        <div class="foldbody" class:indent={!!f.name} style:margin-left={f.name ? `${8 + f.depth * 12}px` : undefined} class:lifted={drag?.kind === 'folder' && drag.name === f.name} transition:slide={{ duration: dur(150) }}>
         {#each f.hosts as h, i (h.id)}
           {@const sess = sessions[h.id] ?? []}
           {@const shown = sess.length > 0 && !foldedSessions[h.id]}
@@ -663,6 +703,9 @@
   .fcount { font-variant-numeric: tabular-nums; font-size: 10px; letter-spacing: 0; padding: 0 6px; border-radius: 999px; background: var(--raise); color: var(--muted); }
   .fold.none { cursor: default; }
   .fold.cfg { text-transform: none; letter-spacing: 0.02em; }
+  .fold.unsaved { gap: 6px; }
+  .dot.quick { background: transparent; border: 1.5px dashed var(--muted); }
+  .item-wrap .save { opacity: 1; color: var(--accent); }
   .fold.renaming { text-transform: none; letter-spacing: 0; }
   .foldbody.indent { margin-left: 8px; }
   /* Drop indicator: accent line between rows; the target folder is highlighted whole. */

@@ -218,13 +218,15 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
 - PowerShell, cmd, Git Bash and WSL distributions are detected automatically.
 - Context menus (sidebar, accounts, grid background, status bar) and a command palette (`Ctrl+Shift+P`) that
   also jumps to any open pane. Each saved SSH host lists its open sessions with their state in the sidebar.
-- **Paste images** into a terminal (`Ctrl+V` with an image in the clipboard, or drop image files on a pane): local panes get the
-  path of a PNG saved in a cache folder; in SSH panes the image is uploaded to the server first. **Copy** goes through the system
+- **Paste images** into a terminal (`Ctrl+V` with an image in the clipboard): local panes get the path of a PNG saved in a cache
+  folder; in SSH panes the image is uploaded to the server first. **Drop any file** on a pane: local panes get its path; SSH panes
+  upload it into a private folder on the server (deleted when the pane closes) and get the remote path. **Copy** goes through the system
   clipboard with a visible "Copied" / error notice, also from apps that use the mouse (hold `Shift` to select) and via OSC 52.
 
 **SSH**
-- Host list with groups and tags, `~/.ssh/config` import, quick connect (`user@host:port`), optional persistent `tmux` session,
-  jump host, per-host color and notes.
+- Host list with nested folders and tags; import from `~/.ssh/config` (pick the hosts; `Include` and `Host *` resolved like ssh)
+  or from a hosts file (Orchestra, Whip, Agentrium); quick connect (`user@host:port`) as an unsaved host with Files and port
+  forwarding; optional persistent `tmux` session, jump host, per-host color and notes.
 - **Vault**: passwords and key passphrases are stored in the **Windows Credential Manager** (never in the state file) and handed to
   `ssh.exe` through an `SSH_ASKPASS` helper, so nothing is typed into the terminal.
 - **Host-key policy** for hosts with a saved secret: *Confirm new host keys* (default; shows the fingerprint first) or *Trust on

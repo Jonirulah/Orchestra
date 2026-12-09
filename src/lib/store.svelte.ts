@@ -2,7 +2,15 @@ import * as be from './backend.ts';
 import * as T from './terminals.ts';
 import { decidePaste, pasteTarget } from './imagepaste.ts';
 import { runDrop, runImagePaste } from './imagepasterun.ts';
-import type { PasteIO } from './imagepasterun.ts';
+import type { DropIO, PasteIO } from './imagepasterun.ts';
+import { addDrop, cleanupJobs, dropDest, dropXferId } from './dropupload.ts';
+import type { DropResult, PaneDrops } from './dropupload.ts';
+import { isQuickId, pruneQuick, quickHostFor, withoutQuickRefs } from './quickhost.ts';
+import { cleanFolderPath } from './folderpath.ts';
+import { changesHost, updatedHost } from './hostimport.ts';
+import type { ImportRow } from './hostimport.ts';
+import { errorKey } from './sftp.ts';
+import { sftpCancel } from './sftpbackend.ts';
 import { classifyInput, compactKey, decideCompact, nextDraft, parseDevOverride, pushLog } from './autocompact.ts';
 import { freshWatch, LIMIT_COOLDOWN_MS, limitLines, limitUntilSec, nextAccountInTag, withLimitNotice, nextAccountOnLimit, pruneLimited, watchLaunch, watchScan, watchSubmit } from './autorotate.ts';
 import type { RotationChoice } from './autorotate.ts';
@@ -16,9 +24,9 @@ import type { LimitWatch } from './autorotate.ts';
 import type { CompactLogEntry, DevOverride, DraftState } from './autocompact.ts';
 import {
   ACCOUNT_COLORS, accountDir, accountTitle, claudeSpec, codexSpec, emptyHost, equalTracks, movePaneToCell, neighbor,
-  newWorkspace, parseQuickConnect, placePane, reflow, removePane, resizeTracks, slug, sshAliasArgs,
-  sshArgs, sshTarget, swapPanes, uid, restorableSpec,
-  exportHosts, hostFromSshConfig, hostSecretKey, newConfigEntries, normalizeHost, sshInstallKeySpec, sshSpec,
+  newWorkspace, placePane, reflow, removePane, resizeTracks, slug, sshAliasArgs,
+  swapPanes, uid, restorableSpec,
+  exportHosts, hostSecretKey, normalizeHost, sshInstallKeySpec, sshSpec,
   hostKeyAction, normalizeAccounts, providerOf, providerSpec,
   isSessionId, resumeCandidate, restoreSpecFor, sessionForSave, stripResume, trackSession, mcpLoginSpec, duplicateResumeLosers, withResume } from './model.ts';
 import type { Account, Dir, Host, Pane, PaneSpec, Provider, Workspace } from './model.ts';
@@ -135,6 +143,8 @@ class AppState {
   sshConfig = $state<be.SshConfigHost[]>([]);
   profiles = $state<be.ClaudeProfile[]>([]);
   hosts = $state<Host[]>([]);
+  /** Unsaved quick connections (quickhost.ts): host records that are never persisted, exported or shown to agents. */
+  quickHosts = $state<Host[]>([]);
   /** All accounts, from any provider. Claude-only features (quota, policy, profiles) use `claudeAccounts`. */
   accounts = $state<Account[]>([]);
   /** Claude accounts that exist only as a token for SSH hosts (sshonly.ts). Their own list: nothing local iterates it. */
@@ -160,7 +170,7 @@ class AppState {
   readonly conn = new SshConn({
     // Browser demo with ?drop=N: the session "counts" as established before dropping and gives up quickly (demo only).
     settings: () => (be.demoDrop() ? { ...this.settings, ...be.demoDropSettings(this.settings) } : this.settings),
-    hosts: () => this.hosts,
+    hosts: () => this.allHosts,
     sshConfig: () => this.sshConfig,
     pane: (id) => {
       const p = this.paneById(id);
@@ -1269,11 +1279,102 @@ class AppState {
     toast: (m) => this.toast(m),
   };
 
+  /** Files dropped on an SSH pane: the upload, and where its paths go (dropupload.ts). */
+  private dropIO: DropIO = {
+    ...this.pasteIO,
+    dropUpload: (id, h, paths) => this.dropUpload(id, h, paths),
+    copy: (text) => be.copyText(text),
+  };
+  /** Destination each SSH pane of a stored host was launched for (hostgrants.ts `destinationKey`): a drop only goes to the
+   *  server the pane is really on, and only while the host still points there. */
+  private paneDests = new Map<string, string>();
+  /** What each pane uploaded by dropping files, to delete it when the pane closes. In memory only: after a restart the
+   *  server-side age sweep takes it. */
+  private paneDrops = new Map<string, PaneDrops>();
+  /** Drop uploads in progress per pane (transfer ids: closing the pane cancels them). */
+  private dropXfers = new Map<string, string[]>();
+  private dropSeq = 0;
+
+  private async dropUpload(id: string, h: Host, paths: string[]): Promise<{ r: DropResult; canType: boolean } | null> {
+    const dest = dropDest(h);
+    // Where the user was when dropping: if the tab or the focused pane changes during the upload, typing the paths could land in
+    // whatever is in front by then, so they go to the clipboard instead.
+    const at = { tab: this.activeId, focus: this.active.focusId };
+    if (this.paneDests.get(id) !== dest) { this.toast(t('drop.staleDest', { host: h.name || h.host })); return null; }
+    const xid = dropXferId(id, ++this.dropSeq);
+    this.dropXfers.set(id, [...(this.dropXfers.get(id) ?? []), xid]);
+    this.toast(paths.length === 1 ? t('drop.uploadingOne', { host: h.name || h.host }) : t('drop.uploadingMany', { n: paths.length, host: h.name || h.host }));
+    const target = uploadDest(h);
+    try {
+      const r = await be.sshDropUpload(xid, target, paths);
+      if (r.dir) {
+        const dir = { dir: r.dir, files: r.files };
+        if (!this.paneById(id)) {
+          // Closed during the upload: nothing will type the paths, so the files go now (same server, same login).
+          const cur = this.hostById(h.id);
+          if (cur && dropDest(cur) === dest) void be.sshDropCleanup(target, [dir]).catch(() => {});
+          return null;
+        }
+        this.paneDrops.set(id, addDrop(this.paneDrops.get(id), h.id, dest, dir));
+      }
+      const p = this.paneById(id);
+      const canType = !!p && !p.parked && this.activeId === at.tab && this.active.focusId === at.focus && this.active.panes.includes(p);
+      return { r, canType };
+    } catch (e) {
+      const k = errorKey(String(e));
+      if (k.key !== 'files.err.cancel') this.toast(t('drop.failed', { error: k.key === 'files.err.other' ? k.detail : t(k.key) }));
+      return null;
+    } finally {
+      const left = (this.dropXfers.get(id) ?? []).filter((x) => x !== xid);
+      if (left.length) this.dropXfers.set(id, left); else this.dropXfers.delete(id);
+    }
+  }
+
+  /** Before panes go: their uploads in progress are cancelled and what they dropped is deleted from the servers (dropupload.ts
+   *  `cleanupJobs`: one connection per server; skipped when the session survives the close or the host now points elsewhere). */
+  private dropsOnClose(ids: readonly string[]): void {
+    for (const id of ids) {
+      for (const x of this.dropXfers.get(id) ?? []) sftpCancel(x);
+      this.dropXfers.delete(id);
+    }
+    const keeps = (pid: string): boolean => {
+      const p = this.paneById(pid);
+      if (!p) return false;
+      if (p.remote?.tmux) return true;
+      const h = p.ref ? this.hostById(p.ref) : undefined;
+      return !!h?.tmux;
+    };
+    for (const j of cleanupJobs(ids, this.paneDrops, (hid) => this.hostById(hid), keeps)) {
+      const h = this.hostById(j.hostId);
+      if (h) void be.sshDropCleanup(uploadDest(h), j.dirs).catch(() => {});
+    }
+    for (const id of ids) { this.paneDrops.delete(id); this.paneDests.delete(id); }
+  }
+
+  /** A stored host by id: saved, or an unsaved quick connection. */
+  hostById(id: string): Host | undefined {
+    return this.hosts.find((h) => h.id === id) ?? this.quickHosts.find((h) => h.id === id);
+  }
+  /** Saved hosts and quick connections: for everything keyed by host id (never for saving, exporting or agents). */
+  get allHosts(): Host[] {
+    return this.quickHosts.length ? [...this.hosts, ...this.quickHosts] : this.hosts;
+  }
+  /** Is it an unsaved quick connection? */
+  isQuickHost(id: string): boolean {
+    return this.quickHosts.some((h) => h.id === id);
+  }
+  /** Quick connections whose last pane closed are forgotten. */
+  private pruneQuickHosts(): void {
+    if (!this.quickHosts.length) return;
+    const next = pruneQuick(this.quickHosts, this.workspaces);
+    if (next.length !== this.quickHosts.length) this.quickHosts = next;
+  }
+
   /** Paste without text in a pane: if it's an image case (see imagepaste.ts) it handles it and returns true; otherwise xterm goes on. */
   imagePaste(id: string, clip: { hasText: boolean; hasImage?: boolean }): boolean {
     const p = this.paneById(id);
     if (!p) return false;
-    const target = pasteTarget(p, this.accounts, this.hosts);
+    const target = pasteTarget(p, this.accounts, this.allHosts);
     const act = decidePaste(target, clip, this.settings.pasteImages);
     if (act === 'text') return false;
     void runImagePaste(this.pasteIO, id, target, act);
@@ -1284,7 +1385,7 @@ class AppState {
   private fileDrop(id: string, paths: string[]): void {
     const p = this.paneById(id);
     if (!p) return;
-    void runDrop(this.pasteIO, id, pasteTarget(p, this.accounts, this.hosts), paths);
+    void runDrop(this.dropIO, id, pasteTarget(p, this.accounts, this.allHosts), paths);
   }
 
   paneById(id: string): Pane | undefined {
@@ -2284,8 +2385,11 @@ class AppState {
         return sh ? this.shellPane(sh) : null;
       }
       case 'host': {
-        const h = this.hosts.find((x) => x.id === req.id);
-        return h ? this.basePane('ssh', 'server', h.name || h.host, h.id, sshSpec(h, this.settings.sshHostKeyPolicy)) : null;
+        const h = this.hostById(req.id);
+        if (!h) return null;
+        const pane = this.basePane('ssh', 'server', h.name || h.host, h.id, sshSpec(h, this.settings.sshHostKeyPolicy));
+        this.paneDests.set(pane.id, dropDest(h));
+        return pane;
       }
       case 'sshinstall': {
         const h = this.hosts.find((x) => x.id === req.hostId);
@@ -2301,6 +2405,7 @@ class AppState {
         if (req.keepAlive) remote.tmux = newTmuxName();
         const pane = this.basePane('ssh', 'bot', t('store.pane.remoteClaude', { name: displayName(acc.name), host: h.name || h.host }), h.id,
           remoteClaudeSpec(h, remote, this.settings.sshHostKeyPolicy));
+        this.paneDests.set(pane.id, dropDest(h));
         pane.remote = remote;
         if (req.tagId && this.accountTags.some((x) => x.id === req.tagId)) pane.tagId = req.tagId;
         return pane;
@@ -2330,10 +2435,11 @@ class AppState {
           mcpLoginSpec(req.provider, acc, req.name, { cwd: req.cwd ?? (this.settings.agentCwd || this.home || undefined), hint: req.hint }));
       }
       case 'quick': {
-        const q = parseQuickConnect(req.text);
-        if (!q?.host) return null;
-        const h = { ...emptyHost(), ...q, host: q.host } as Host;
-        return this.basePane('ssh', 'server', sshTarget(h), undefined, { program: 'ssh', args: sshArgs(h) });
+        // An unsaved host record (quickhost.ts), opened like any host; never a saved host, even one with this address.
+        const q = quickHostFor(req.text, this.quickHosts, () => uid('q'));
+        if (!q) return null;
+        if (!q.reused) this.quickHosts = [...this.quickHosts, q.host];
+        return this.build({ kind: 'host', id: q.host.id });
       }
     }
   }
@@ -2353,7 +2459,7 @@ class AppState {
 
   open(req: OpenReq, target?: { col: number; row: number }): void {
     // Host with a saved password/passphrase and "confirm" policy: the fingerprint is checked first.
-    const h = req.kind === 'host' ? this.hosts.find((x) => x.id === req.id)
+    const h = req.kind === 'host' ? this.hostById(req.id)
       : req.kind === 'sshinstall' || req.kind === 'remoteclaude' ? this.hosts.find((x) => x.id === req.hostId) : undefined;
     if (h && hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn') {
       void this.hostKeyGate(h).then((ok) => { if (ok) this.openNow(req, target); });
@@ -2440,6 +2546,7 @@ class AppState {
     // Orchestra, not an explicit close: nothing could reattach it afterwards).
     const kept = this.paneById(id);
     if (kept?.remote?.tmux) this.endOnServer(kept);
+    this.dropsOnClose([id]);
     this.conn.closed(id);
     this.limitWatch.delete(id);
     this.limitReady.delete(id);
@@ -2450,6 +2557,7 @@ class AppState {
     removePane(ws, id);
     fitAuto(ws);
     delete this.live[id];
+    this.pruneQuickHosts();
     this.persist();
   }
 
@@ -2474,7 +2582,7 @@ class AppState {
       window.setTimeout(again, 500);
       return;
     }
-    const h = p.kind === 'ssh' && p.ref && !p.ref.startsWith('cfg:') ? this.hosts.find((x) => x.id === p.ref) : undefined;
+    const h = p.kind === 'ssh' && p.ref && !p.ref.startsWith('cfg:') ? this.hostById(p.ref) : undefined;
     const go = () => {
       this.refreshSshSpec(p);
       void this.refreshClaudeResume(p).then(() => {
@@ -2495,8 +2603,12 @@ class AppState {
   private refreshSshSpec(p: Pane, keepSession = false): void {
     // Only a pane with a valid `remote`, rebuilt below from its saved host, may carry a token entry name to Rust.
     if (!p.remote && p.spec.remoteClaude) delete p.spec.remoteClaude;
+    // A pane of a quick connection that is gone (restored after a restart, or from a saved tab): a plain SSH pane again.
+    if (p.kind === 'ssh' && isQuickId(p.ref) && !this.hostById(p.ref!)) delete p.ref;
     if (p.kind !== 'ssh' || !p.ref || p.ref.startsWith('cfg:')) { if (p.remote) { delete p.remote; delete p.spec.remoteClaude; } return; }
-    const h = this.hosts.find((x) => x.id === p.ref);
+    // Remote Claude only ever runs on a SAVED host (`this.hosts`); a quick connection's pane is a plain SSH pane.
+    const h = p.remote !== undefined ? this.hosts.find((x) => x.id === p.ref) : this.hostById(p.ref);
+    if (h) this.paneDests.set(p.id, dropDest(h));
     if (p.remote !== undefined) {
       // Remote Claude: rebuilt from the saved host and account every time (state.json is not trusted for where the token
       // goes). An account that no longer exists in either list (dropped by a restore, or a token-only account an older
@@ -2913,7 +3025,9 @@ class AppState {
   }
   private snapshotOf(wsId: string, name: string): SavedWorkspace | null {
     const ws = this.workspaces.find((w) => w.id === wsId);
-    return ws ? SW.toSaved($state.snapshot(ws) as Workspace, { name, liveCwd: this.liveCwds(ws) }) : null;
+    if (!ws) return null;
+    const [plain] = withoutQuickRefs([$state.snapshot(ws) as Workspace], (id) => this.isQuickHost(id));
+    return SW.toSaved(plain, { name, liveCwd: this.liveCwds(ws) });
   }
 
   /** Saves tab `wsId` as `name`. If the name is taken it returns `conflict` (the UI asks and comes back with `overwrite`). */
@@ -2995,12 +3109,14 @@ class AppState {
   closeWorkspace(id: string): void {
     if (this.workspaces.length <= 1) return;
     const ws = this.workspaces.find((w) => w.id === id);
+    if (ws) this.dropsOnClose(ws.panes.map((p) => p.id));
     ws?.panes.forEach((p) => {
       this.conn.closed(p.id); this.limitWatch.delete(p.id); this.limitReady.delete(p.id); this.forgetRemoteWatch(p.id); T.dispose(p.id); delete this.live[p.id];
       if (this.consumptionPane === p.id) this.consumptionPane = null;
     });
     this.workspaces = this.workspaces.filter((w) => w.id !== id);
     if (this.activeId === id) this.activeId = this.workspaces[0].id;
+    this.pruneQuickHosts();
     this.persist();
   }
 
@@ -3014,6 +3130,12 @@ class AppState {
    * the dropped vault entries itself and waits for it (the host dialog, which then writes the new secret).
    */
   saveHost(next: Host, opts: { vaultHandled?: boolean; quiet?: boolean } = {}): HostDrops {
+    // Saving a quick connection (its "Save" button opens the host dialog): it becomes a saved host with the same id, so its
+    // open panes keep pointing at it.
+    if (this.isQuickHost(next.id)) this.quickHosts = this.quickHosts.filter((x) => x.id !== next.id);
+    const group = cleanFolderPath(next.group);
+    next = { ...next };
+    if (group) next.group = group; else delete next.group;
     const i = this.hosts.findIndex((x) => x.id === next.id);
     const old = i >= 0 ? ($state.snapshot(this.hosts[i]) as Host) : undefined;
     const drops = hostEditDrops(old, next);
@@ -3033,6 +3155,14 @@ class AppState {
     this.remote.unblock(h.id); // its login may have changed: the agent card may read again
     this.persist();
     return drops;
+  }
+  /** Updates a host's own data without saving a quick connection (port forwards saved on it live as long as it does). */
+  updateHost(next: Host): void {
+    const qi = this.quickHosts.findIndex((x) => x.id === next.id);
+    if (qi < 0) { this.saveHost(next); return; }
+    const q = [...this.quickHosts];
+    q[qi] = { ...next, agentAccess: 'none' };
+    this.quickHosts = q;
   }
   deleteHost(id: string): void {
     this.hosts = this.hosts.filter((h) => h.id !== id);
@@ -3080,9 +3210,10 @@ class AppState {
     this.setting('hostFolders', HV.stepFolder(b.hosts, b.folders, name, dir));
   }
   /** Creates an empty folder at the end with a free name and returns it (the sidebar puts it into rename mode). */
-  newHostFolder(): string {
+  /** `parent`: create it inside that folder ('' = top level). */
+  newHostFolder(parent = ''): string {
     const hosts = this.hostsPlain();
-    const name = HV.freeFolderName(hosts, this.settings.hostFolders, t('sidebar.ssh.folder.newName'));
+    const name = HV.freeFolderName(hosts, this.settings.hostFolders, t('sidebar.ssh.folder.newName'), parent);
     this.patchSettings({ hostFolders: HV.addFolder(hosts, this.settings.hostFolders, name), hostFoldersCollapsed: this.settings.hostFoldersCollapsed.filter((g) => g !== name) });
     return name;
   }
@@ -3101,15 +3232,41 @@ class AppState {
   }
   toggleHostFolder(name: string): void { this.setting('hostFoldersCollapsed', HV.toggleCollapsed(this.settings.hostFoldersCollapsed, name)); }
 
-  /** Turns the ~/.ssh/config entries that aren't vault hosts yet into vault hosts. */
-  importSshConfig(): number {
-    const fresh = newConfigEntries(this.sshConfig, this.hosts);
-    for (const c of fresh) this.hosts.push(hostFromSshConfig(c));
-    if (fresh.length) this.persist();
-    const n = fresh.length;
-    this.toast(n === 0 ? t('store.toast.nothingToImport')
-      : n === 1 ? t('store.toast.hostsImportedOne', { n }) : t('store.toast.hostsImportedMany', { n }));
-    return fresh.length;
+  /** Import dialog open (~/.ssh/config or a hosts file). */
+  hostImport = $state<'config' | 'file' | null>(null);
+
+  /** Adds hosts built by the ~/.ssh/config import (hostimport.ts), keeping the folder visible. */
+  addImportedHosts(list: Host[]): void {
+    if (!list.length) { this.toast(t('store.toast.nothingToImport')); return; }
+    this.hosts = [...this.hosts, ...list.map(normalizeHost)];
+    for (const g of new Set(list.map((h) => cleanFolderPath(h.group)).filter(Boolean))) {
+      this.patchSettings({ hostFolders: HV.addFolder(this.hostsPlain(), this.settings.hostFolders, g) });
+    }
+    this.persist();
+    const n = list.length;
+    this.toast(n === 1 ? t('store.toast.hostsImportedOne', { n }) : t('store.toast.hostsImportedMany', { n }));
+  }
+
+  /** Applies the ticked rows of a hosts file (hostimport.ts): new hosts are added; an update changes only the address, login
+   *  and notes of the host it matched, through `saveHost` (a new destination drops that host's saved secrets and agent access).
+   *  With any update, a safety copy of the state is written first; if it can't be, nothing is applied. */
+  async applyHostsFile(rows: readonly ImportRow[]): Promise<{ added: number; updated: number }> {
+    const updates = rows.filter((r) => r.matchId && this.hosts.some((h) => h.id === r.matchId));
+    if (updates.length) await this.safetyCopy();
+    let added = 0, updated = 0;
+    for (const r of updates) {
+      const cur = this.hosts.find((h) => h.id === r.matchId);
+      if (!cur || !changesHost(cur, r.host)) continue;
+      this.saveHost(updatedHost($state.snapshot(cur) as Host, r.host), { quiet: true });
+      updated++;
+    }
+    const fresh = rows.filter((r) => !r.matchId).map((r) => normalizeHost({ ...r.host, id: uid('h') }));
+    if (fresh.length) {
+      this.hosts = [...this.hosts, ...fresh];
+      added = fresh.length;
+    }
+    if (added || updated) { void this.flushMcp().catch(() => {}); this.persist(); }
+    return { added, updated };
   }
 
   /** Copies the hosts as JSON (no secrets or ids) to the clipboard. */
@@ -3350,6 +3507,7 @@ class AppState {
    * (their processes are killed; the new ones launch by themselves when mounted, without reloading the window: reloading would leave the old PTYs alive and orphaned).
    */
   applyBackupState(next: BackupState, closePanes: readonly string[] = []): void {
+    this.dropsOnClose(closePanes);
     for (const id of closePanes) { this.conn.closed(id); this.forgetRemoteWatch(id); T.dispose(id); delete this.live[id]; }
     const before = new Map(($state.snapshot(this.hosts) as Host[]).map((h) => [h.id, h]));
     this.customThemes = next.customThemes;

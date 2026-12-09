@@ -234,14 +234,16 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
 - PowerShell, cmd, Git Bash y las distribuciones de WSL se detectan automáticamente.
 - Menús contextuales (barra lateral, cuentas, fondo de la cuadrícula, barra de estado) y paleta de comandos (`Ctrl+Shift+P`),
   que también salta a cualquier panel abierto. Cada host SSH guardado lista sus sesiones abiertas con su estado en la barra lateral.
-- **Pegar imágenes** en un terminal (`Ctrl+V` con una imagen en el portapapeles, o soltando archivos de imagen en un panel): los
-  paneles locales reciben la ruta de un PNG guardado en una carpeta de caché; en los paneles SSH la imagen se sube antes al
-  servidor. **Copiar** va por el portapapeles del sistema con aviso visible («Copiado» / error), también desde aplicaciones que usan
+- **Pegar imágenes** en un terminal (`Ctrl+V` con una imagen en el portapapeles): los paneles locales reciben la ruta de un PNG
+  guardado en una carpeta de caché; en los paneles SSH la imagen se sube antes al servidor. **Soltar cualquier archivo** en un
+  panel: los paneles locales reciben su ruta; los SSH lo suben a una carpeta privada del servidor (se borra al cerrar el panel) y
+  reciben la ruta remota. **Copiar** va por el portapapeles del sistema con aviso visible («Copiado» / error), también desde aplicaciones que usan
   el ratón (mantén `Mayús` para seleccionar) y por OSC 52.
 
 **SSH**
-- Lista de hosts con grupos y etiquetas, importación de `~/.ssh/config`, conexión rápida (`usuario@host:puerto`), sesión `tmux`
-  persistente opcional, host de salto, y color y notas por host.
+- Lista de hosts con carpetas anidadas y etiquetas; importación desde `~/.ssh/config` (eligiendo los hosts; `Include` y `Host *`
+  resueltos como hace ssh) o desde un archivo de hosts (Orchestra, Whip, Agentrium); conexión rápida (`usuario@host:puerto`) como
+  host sin guardar con Archivos y reenvío de puertos; sesión `tmux` persistente opcional, host de salto, y color y notas por host.
 - **Bóveda**: las contraseñas y frases de paso de las claves se guardan en el **Administrador de credenciales de Windows** (nunca en
   el archivo de estado) y se entregan a `ssh.exe` mediante un ayudante `SSH_ASKPASS`, de modo que no se teclea nada en el terminal.
 - **Política de claves de host** para hosts con secreto guardado: *Confirmar hosts nuevos* (por defecto; enseña primero la huella) o

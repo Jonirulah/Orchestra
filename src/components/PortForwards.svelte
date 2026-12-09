@@ -7,7 +7,7 @@
   import { t } from '../lib/i18n.ts';
   import Icon from './Icon.svelte';
 
-  $effect(() => { forwards.sync(app.workspaces, app.hosts, app.live); });
+  $effect(() => { forwards.sync(app.workspaces, app.allHosts, app.live); });
 
   // ---------- dialog ----------
   let remote = $state('');

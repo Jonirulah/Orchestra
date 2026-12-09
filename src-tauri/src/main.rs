@@ -263,6 +263,8 @@ fn main() {
             sftp::sftp_downloads_dir,
             sftp::sftp_pick,
             sftp::sftp_reveal,
+            sftp::dropup::ssh_drop_upload,
+            sftp::dropup::ssh_drop_cleanup,
             clipimg::clipboard_image_info,
             clipimg::clipboard_image_to_file,
             clipimg::clipboard_write_text,

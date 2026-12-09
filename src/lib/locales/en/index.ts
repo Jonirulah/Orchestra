@@ -16,6 +16,8 @@ import terminals from './terminals.ts';
 import tray from './tray.ts';
 import settingsTerminal from './settingsTerminal.ts';
 import imagepaste from './imagepaste.ts';
+import drop from './drop.ts';
+import hostimport from './hostimport.ts';
 import settingsAgents from './settingsAgents.ts';
 import settingsDialog from './settingsDialog.ts';
 import settingsAccounts from './settingsAccounts.ts';
@@ -65,6 +67,8 @@ export const en = {
   ...tray,
   ...settingsTerminal,
   ...imagepaste,
+  ...drop,
+  ...hostimport,
   ...settingsAgents,
   ...settingsDialog,
   ...settingsAccounts,

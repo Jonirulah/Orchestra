@@ -1246,6 +1246,17 @@ export async function sshUploadImage(dest: import('./imagepaste.ts').UploadDest,
   if (!inTauri) throw new Error('not available in the browser');
   return invoke<string>('ssh_upload_image', { dest, path });
 }
+/** Uploads files dropped on an SSH pane into a private folder per drop on the server (sftp_drop.rs). `id` = transfer id:
+ *  `sftp_cancel(id)` stops it. */
+export async function sshDropUpload(id: string, dest: import('./imagepaste.ts').UploadDest, paths: string[]): Promise<import('./dropupload.ts').DropResult> {
+  if (!inTauri) throw new Error('not available in the browser');
+  return invoke('ssh_drop_upload', { id, dest, paths });
+}
+/** Deletes what panes uploaded to one server (only those files, then the folder if it is empty). Best effort. */
+export async function sshDropCleanup(dest: import('./imagepaste.ts').UploadDest, dirs: import('./dropupload.ts').DropDir[]): Promise<number> {
+  if (!inTauri) return 0;
+  return invoke<number>('ssh_drop_cleanup', { dest, dirs });
+}
 /** Files dropped on a pane from Explorer (real paths given by WebView2; see terminals.ts). */
 export async function onFileDrop(cb: (pane: string, paths: string[]) => void): Promise<UnlistenFn> {
   if (!inTauri) return () => {};

@@ -35,7 +35,7 @@ class Forwards {
   private pollTimer = 0;
   private wired = false;
 
-  host(id: string): Host | undefined { return app.hosts.find((h) => h.id === id); }
+  host(id: string): Host | undefined { return app.hostById(id); }
   hostName(id: string): string { const h = this.host(id); return h ? h.name || h.host : id; }
   /** Tunnels of a host (by its destination key). */
   ofHost(hostId: string): TunnelSnap[] { return this.tunnels.filter((x) => this.meta[x.id]?.hostId === hostId); }
@@ -165,7 +165,7 @@ class Forwards {
     const next = on ? [...cur, local && local !== remote ? { remote, local } : { remote }] : cur;
     const nh: Host = { ...$state.snapshot(h) as Host, forwards: next.length ? next : undefined };
     if (!nh.forwards) delete nh.forwards;
-    app.saveHost(nh);
+    app.updateHost(nh); // a quick connection keeps them while it lives, without being saved
   }
 
   toggleSaved(s: TunnelSnap): void {

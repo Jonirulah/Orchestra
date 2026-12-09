@@ -48,7 +48,7 @@ pub struct Saved {
 // ---------- names and dates (pure) ----------
 
 /// Civil date (UTC) from seconds since 1970: (year, month, day, hour, minute, second). H. Hinnant's algorithm.
-fn civil(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
+pub(crate) fn civil(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     let z = days + 719_468;

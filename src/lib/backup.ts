@@ -18,6 +18,7 @@ import { sanitizeCustomThemes, withUniqueIds } from './themeimport.ts';
 import { t } from './i18n.ts';
 import { mergeSaved, normalizeSaved, SAVED_LIMITS } from './savedws.ts';
 import { cleanMode } from './gridlayout.ts';
+import { cleanFolderPath } from './folderpath.ts';
 import type { SavedWorkspace } from './savedws.ts';
 import { normalizeTags, pruneTags, tagNameKey, TAG_LIMITS } from './acctags.ts';
 import type { AccountTag } from './acctags.ts';
@@ -312,7 +313,7 @@ export function importedAccess(local: Host | undefined, fileHost: Host): AgentAc
 /** An ssh destination starting with "-" would be an ssh option (`-oProxyCommand=…`), not a host. */
 const sshWord = (s: string | undefined): s is string => !!s && !/^-/.test(s) && !/\s/.test(s);
 
-function sanitizeHost(raw: unknown): Host | null {
+export function sanitizeHost(raw: unknown): Host | null {
   if (!isObj(raw)) return null;
   const host = text(raw.host, 253);
   if (!sshWord(host)) return null;
@@ -343,7 +344,7 @@ function sanitizeHost(raw: unknown): Host | null {
     claudeAccount: raw.claudeAccount,
   };
   if (user) base.user = user;
-  const group = text(raw.group, 60); if (group) base.group = group;
+  const group = cleanFolderPath(raw.group); if (group) base.group = group;
   if (isHex(raw.color)) base.color = raw.color;
   if (typeof raw.port === 'number' && Number.isInteger(raw.port) && raw.port >= 1 && raw.port <= 65535) base.port = raw.port;
   const idf = text(raw.identityFile, 500); if (idf) base.identityFile = idf;

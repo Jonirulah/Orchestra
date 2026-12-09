@@ -178,9 +178,7 @@ pub fn ssh_config_hosts() -> Vec<sshcfg::SshHost> {
     let Some(home) = home() else {
         return vec![];
     };
-    std::fs::read_to_string(home.join(".ssh").join("config"))
-        .map(|t| sshcfg::parse(&t))
-        .unwrap_or_default()
+    sshcfg::read_default(&home)
 }
 
 fn home() -> Option<std::path::PathBuf> {

@@ -34,7 +34,6 @@ const FXP_READ: u8 = 5;
 const FXP_WRITE: u8 = 6;
 const FXP_LSTAT: u8 = 7;
 const FXP_FSTAT: u8 = 8;
-#[cfg(test)]
 const FXP_SETSTAT: u8 = 9;
 const FXP_FSETSTAT: u8 = 10;
 const FXP_OPENDIR: u8 = 11;
@@ -1297,6 +1296,11 @@ pub fn sftp_reveal(path: String) -> Result<(), String> {
 
 #[path = "sftp_text.rs"]
 pub mod text;
+
+// ---------- files dropped on an SSH pane ----------
+
+#[path = "sftp_drop.rs"]
+pub mod dropup;
 
 #[cfg(test)]
 #[path = "sftp_tests.rs"]

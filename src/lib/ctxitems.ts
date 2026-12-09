@@ -219,12 +219,15 @@ export function accountsViewMenu(c: AccountsViewMenuCtx): MenuItem[] {
 
 export interface HostsViewMenuCtx {
   sort: HostsSort;
-  /** ~/.ssh/config entries that aren't hosts yet (0 = "Import" disabled). */
-  importable: number;
+  /** Hosts in ~/.ssh/config (0 = "Import from ~/.ssh/config" disabled). */
+  configHosts: number;
   hostCount: number;
   setSort(s: HostsSort): void;
   newFolder(): void;
-  importHosts(): void;
+  /** Opens the ~/.ssh/config import dialog. */
+  importConfig(): void;
+  /** Opens the hosts-file import dialog. */
+  importFile(): void;
   exportHosts(): void;
 }
 
@@ -238,7 +241,8 @@ export function hostsViewMenu(c: HostsViewMenuCtx): MenuItem[] {
     },
     { id: 'newFolder', label: t('ctx.hostsView.newFolder'), run: c.newFolder },
     sep('s1'),
-    { id: 'import', label: c.importable ? t('sidebar.ssh.importAllCount', { n: c.importable }) : t('sidebar.ssh.importAll'), disabled: !c.importable, run: c.importHosts },
+    { id: 'import', label: t('sidebar.ssh.importConfig'), disabled: !c.configHosts, run: c.importConfig },
+    { id: 'importFile', label: t('sidebar.ssh.importFile'), run: c.importFile },
     { id: 'export', label: t('sidebar.ssh.export'), disabled: !c.hostCount, run: c.exportHosts },
   ]);
 }
@@ -252,6 +256,8 @@ export interface HostFolderMenuCtx {
   up(): void;
   down(): void;
   newFolder(): void;
+  /** A new folder inside this one. */
+  newSubfolder(): void;
   remove(): void;
 }
 
@@ -265,6 +271,7 @@ export function hostFolderMenu(c: HostFolderMenuCtx): MenuItem[] {
     { id: 'down', label: t('ctx.host.moveDown'), hint: 'Alt+↓', disabled: !c.canDown, run: c.down },
     sep('s2'),
     { id: 'new', label: t('ctx.hostsView.newFolder'), run: c.newFolder },
+    { id: 'newSub', label: t('ctx.hostFolder.newSub'), run: c.newSubfolder },
     { id: 'remove', label: t('ctx.hostFolder.remove'), danger: true, confirm: t('ctx.hostFolder.removeConfirm'), run: c.remove },
   ]);
 }
@@ -361,5 +368,25 @@ export function hostMenu(c: HostMenuCtx): MenuItem[] {
     },
     sep('s2'),
     { id: 'remove', label: t('ctx.host.remove'), danger: true, confirm: t('ctx.confirm'), run: c.remove },
+  ]);
+}
+
+export interface UnsavedHostMenuCtx {
+  connect(): void;
+  files(): void;
+  forward(): void;
+  /** Opens the host dialog: saving it there makes it a saved host. */
+  save(): void;
+}
+
+/** Right click on an unsaved quick connection (quickhost.ts): no folders, order, remote Claude or delete (it goes away with
+ *  its last pane). */
+export function unsavedHostMenu(c: UnsavedHostMenuCtx): MenuItem[] {
+  return tidy([
+    { id: 'connect', label: t('ctx.host.connect'), run: c.connect },
+    { id: 'files', label: t('files.explore'), run: c.files },
+    { id: 'forward', label: t('ports.ctx.forward'), run: c.forward },
+    sep('s1'),
+    { id: 'save', label: t('ctx.host.save'), run: c.save },
   ]);
 }

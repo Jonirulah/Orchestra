@@ -603,6 +603,77 @@ the server lacks the extension; that route is not atomic, so a connection cut mi
 the same save then completes it rather than reporting a conflict). Other failures (quota, full disk) leave the original as it was.
 The temporary file has a fixed name per path, so the next save removes one left by a dropped connection.
 
+## Files dropped on an SSH pane
+
+Dropping files from Explorer on the SSH pane of a stored host (saved, or an unsaved quick connection) uploads them and types their
+remote paths (`sftp_drop.rs`, `dropupload.ts`). Before, only images were uploaded (with `ssh … cat`, 25 MB, no cleanup).
+
+- **Transport:** the Files drawer's SFTP client over the system `ssh` with `remote_metrics::base_args` (`StrictHostKeyChecking=yes`,
+  `BatchMode=yes` unless the host has a vault secret, the askpass by entry name). No new transport, no remote shell command.
+- **Where:** `$HOME/.cache/orchestra-paste/drop-YYYYMMDD-HHMMSS-xxxx/<file name>`, one folder per drop. `~/.cache` and
+  `orchestra-paste` are created `0700` when missing. The drop folder must not exist (MKDIR fails otherwise), is created `0700` and
+  set to `0700` again. The parent must then be a real folder (not a link) with the same owner as the new folder; if group or others
+  may write in it, it is set to `0700` and checked again (it is Orchestra's own folder; a `mkdir -p` under umask `002` made it
+  `0775`). Anything else fails closed: the new folder is removed and nothing is uploaded or swept. Files are created
+  `CREAT|EXCL` with mode `0600` and set to `0600` through their handle. These modes keep other users of the server out; they also
+  keep out `sudo -u <other user>` and anything you run as another account there.
+- **What and how much:** Rust decides, not the page: regular files only (folders and devices are reported, not uploaded), at most
+  200 MB each, 1 GB and 64 files per drop, and never more bytes than it checked. A failure or a cancel deletes the whole drop
+  folder (all or nothing).
+- **Names:** the original file name, with control, bidi and invisible characters replaced by `_` (they could hide what is typed),
+  cut to 255 bytes, and unique ignoring case. The typed text quotes each path for a POSIX shell (single quotes, `'` as `'\''`),
+  correct for sh, bash, zsh and fish; not for tcsh (`!`) or a Windows sshd. **A file name is now text you type into the remote
+  prompt**: dropped on a remote Claude pane, the name of a file someone sent you reaches Claude's prompt as part of the path.
+- **Which server:** each pane remembers the destination it was launched for. A drop is refused while the pane is on a host's old
+  address (the host was edited, the pane not restarted), and the upload goes to the host's current destination with its own vault
+  entry name. If the tab or the focused pane changed during the upload, the paths go to the clipboard instead of being typed.
+- **Cleanup:** closing the pane deletes only the files it uploaded (same name, a regular file of the same size) and then the folder
+  with RMDIR, which fails if anything else was put there (a build, an extracted archive). It is skipped when the session survives
+  the close (tmux on the host, a kept-alive remote Claude) and when the host now points elsewhere (its vault entry would go to
+  another server). One connection per server when a tab closes. What is left (those cases, a crash, closing Orchestra) is swept by
+  age: each drop and each cleanup on that server deletes drop folders older than 3 days by the server's own clock (the new folder's
+  time), only exact `drop-<date>-<time>-<hex>` names that are real folders, never through a link, and only after the parent passed
+  the checks above. Pasted images (`img-*`) are not touched.
+
+## Quick connections (unsaved hosts)
+
+`user@host:port` in the sidebar used to open a bare `ssh` pane. It now creates an **unsaved host record** (`quickhost.ts`) so the
+pane gets Files, port forwards, latency and file drops. No security rule changes; what it is and is not:
+
+- It lives in its own list (`quickHosts`), never in `hosts`: it is never written to `state.json`, a backup (plain or encrypted),
+  *Export hosts*, a saved tab or the MCP snapshot (agents never see it, and its panes carry no host id for them). It goes away when
+  its last pane closes and at the next start; a restored pane that pointed at it becomes the plain SSH pane it always was.
+- It never has a vault secret, agent access, Claude status or a host default. **Remote Claude** (*Open Claude here*, a click that
+  opens Claude, account switching) only ever uses saved hosts: no token is typed into a typed address.
+- The target is validated like an imported host: nothing that starts with `-` (an ssh option), no spaces or control characters.
+  An existing **unsaved** record with the same user, host and port is reused; a saved host is never reused (it would bring its
+  saved password, remote command or agent access to a quick connect).
+- Host keys: unchanged. It has no secret, so its pane runs `ssh` as before and ssh asks about an unknown key in the terminal. Files,
+  forwards and drops use `StrictHostKeyChecking=yes`, so they work only once the key is in `known_hosts`. With no secret they also
+  run with `BatchMode=yes`: on a server that only takes a password they fail until you save the host with its password.
+- **Save** opens the host dialog; saving there makes it a saved host with the same id (its open panes stay linked), and from then
+  on every rule of saved hosts applies. Port forwards saved on it while unsaved last as long as it does.
+
+## Importing hosts
+
+**From `~/.ssh/config`.** Rust reads the file the way `ssh` resolves it (`sshcfg.rs`): `Include` is followed (relative paths under
+`~/.ssh`, `~/` and `*`/`?` in file names) up to 8 levels, 64 files and 1 MB per file; the first value of the matching blocks wins
+(values before the first `Host`, `Host *` and negations count); `Match` blocks are skipped. Everything read is data: shown as text
+or passed to `ssh` as one argument. The dialog imports only the ticked hosts (saved ones start unticked) through the same validator
+as a backup (`sanitizeHost`: no destination starting with `-`). A host with a `ProxyCommand` is saved with its alias as the
+destination, so the system `ssh` keeps applying the config; an `IdentityFile` forces key authentication only if the file (or its
+`.pub`) exists on this computer.
+
+**From a hosts file** (Orchestra's *Export hosts*, Whip's `whip-ssh-servers`, Agentrium's `agentrium-ssh-servers`; `hostimport.ts`).
+The file is untrusted: at most 5 MB and 500 hosts, every row through `sanitizeHost` with an allowlist of fields, so it never brings
+an id, agent access, Claude status, a host default, a shared-account flag, vault flags or a secret (a `password` field is never
+read). A new host may bring what *Export hosts* writes, remote command and tmux included; the dialog marks those rows (*runs
+something on connect*). **Updating an existing host from a file is new** (a backup merge never does it): it is offered only when the
+file's folder and name match exactly one host here, off by default per row, and it changes only the address, login and notes,
+never the remote command, tmux, host-key policy, forwards or metrics. It goes through `saveHost`, so a new destination drops that
+host's saved secrets and agent access (*Changing a host's destination*). With any update ticked, a safety copy of the state is
+written first; if it cannot be, nothing is applied. The import never takes the total past the backup cap (500 hosts).
+
 ## Status bar metrics
 
 The status bar reads only local, aggregate numbers through `sysinfo`: global CPU %, memory and swap totals, summed disk read/write and

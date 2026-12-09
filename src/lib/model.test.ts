@@ -4,7 +4,6 @@ import {
   newWorkspace, placePane, reflow, emptyCells, swapPanes, movePaneToCell, removePane,
   resizeTracks, neighbor, sshArgs, emptyHost, parseQuickConnect, equalTracks,
   normalizeHost, sshSpec, sshInstallKeySpec, activeSecretKey, hostSecretKey, exportHosts,
-  hostFromSshConfig, newConfigEntries,
   effectiveHostKeyPolicy, hostKeyAction, hostKeyViaJump, HOSTKEY_JUMP_MSG, slug, accountDir,
 } from './model.ts';
 import type { Pane, Workspace } from './model.ts';
@@ -179,21 +178,6 @@ test('exportHosts: no secrets, no vault flags or ids', () => {
 test('exportHosts: no MCP agent access (only the user grants it, on this machine)', () => {
   const txt = exportHosts([{ ...base, agentAccess: 'full' }]);
   assert.ok(!txt.includes('agentAccess') && !txt.includes('full'), txt);
-});
-
-test('importing ~/.ssh/config: resolved data and existing aliases are skipped', () => {
-  const cfg = [
-    { alias: 'prod', hostname: '10.0.0.5', user: 'deploy', port: 2222, identityFile: '~/.ssh/id_prod', proxyJump: 'bastion' },
-    { alias: 'Bastion', hostname: 'b.example.com' },
-    { alias: 'solo' },
-  ];
-  const have = [{ ...base, name: 'bastion' }];
-  const fresh = newConfigEntries(cfg, have);
-  assert.deepEqual(fresh.map((c) => c.alias), ['prod', 'solo']);
-  const p = hostFromSshConfig(cfg[0]);
-  assert.deepEqual([p.name, p.host, p.user, p.port, p.authMethod, p.identityFile, p.proxyJump], ['prod', '10.0.0.5', 'deploy', 2222, 'key', '~/.ssh/id_prod', 'bastion']);
-  assert.equal(hostFromSshConfig(cfg[2]).host, 'solo');
-  assert.equal(hostFromSshConfig(cfg[2]).authMethod, 'agent');
 });
 
 test('installing a key: PowerShell pipes the .pub to ssh with escaped single quotes', () => {

@@ -6,6 +6,8 @@
 //  - Codex, opencode and local shells: Rust saves the image as PNG in the cache and its PATH is pasted, quoted for that shell.
 //  - SSH (saved host): Rust saves the PNG, uploads it to the remote's ~/.cache/orchestra-paste/ and the remote path is pasted.
 //    ~/.ssh/config aliases have no connection data of their own: notice that it isn't available.
+// Files dropped on a pane: local panes get the quoted local paths; an SSH pane of a stored host (saved or an unsaved quick
+// connection) uploads any file into a private folder per drop and gets the remote paths (dropupload.ts, sftp_drop.rs).
 // With text in the clipboard everything stays the same (xterm pastes it, with bracketed paste).
 import { activeSecretKey, providerOf } from './model.ts';
 import { kindOf } from './agentkinds.ts';
@@ -22,8 +24,9 @@ export type PasteTarget =
   /** Codex or opencode: their TUI recognizes the pasted path of an image and attaches it. */
   | { kind: 'agent' }
   | { kind: 'shell'; flavor: ShellFlavor }
-  /** `host` = saved host (can upload); without it (~/.ssh/config alias) there's no upload. */
-  | { kind: 'ssh'; host?: Host };
+  /** `host` = a stored host (can upload); without it there's no upload: a ~/.ssh/config alias (`alias`), or a pane whose
+   *  quick connection is gone (restored after a restart). */
+  | { kind: 'ssh'; host?: Host; alias?: boolean };
 
 export type PasteAction =
   /** The usual: let xterm paste the text. */
@@ -52,8 +55,9 @@ export function decidePaste(target: PasteTarget, clip: ClipState, enabled: boole
 /** What to do with files dropped from Explorer (doesn't depend on the setting: dropping is already explicit). */
 export type DropPlan =
   | { do: 'paste'; text: string }
-  | { do: 'upload'; images: string[]; skipped: number }
-  | { do: 'unavailable' }
+  /** Every dropped path: Rust decides what can go (files only, size caps) and says what it skipped. */
+  | { do: 'upload'; paths: string[] }
+  | { do: 'unavailable'; why: 'alias' | 'unsaved' }
   | { do: 'nothing' };
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
@@ -63,9 +67,8 @@ export function planDrop(target: PasteTarget, paths: readonly string[]): DropPla
   const ps = paths.filter((p) => p.length > 0);
   if (!ps.length) return { do: 'nothing' };
   if (target.kind === 'ssh') {
-    if (!target.host) return { do: 'unavailable' };
-    const images = ps.filter(isImagePath);
-    return images.length ? { do: 'upload', images, skipped: ps.length - images.length } : { do: 'nothing' };
+    if (!target.host) return { do: 'unavailable', why: target.alias ? 'alias' : 'unsaved' };
+    return { do: 'upload', paths: ps };
   }
   return { do: 'paste', text: ps.map((p) => quoteFor(target, p)).join(' ') };
 }
@@ -147,7 +150,8 @@ export function pasteTarget(p: Pick<Pane, 'kind' | 'ref' | 'spec'>, accounts: re
     return kindOf(providerOf(acc)).launch.adapter === 'claude' ? { kind: 'claude' } : { kind: 'agent' }; // kinds: the Claude Code TUI
   }
   if (p.kind === 'ssh') {
-    const host = p.ref && !p.ref.startsWith('cfg:') ? hosts.find((h) => h.id === p.ref) : undefined;
+    if (p.ref?.startsWith('cfg:')) return { kind: 'ssh', alias: true };
+    const host = p.ref ? hosts.find((h) => h.id === p.ref) : undefined;
     return host ? { kind: 'ssh', host } : { kind: 'ssh' };
   }
   return { kind: 'shell', flavor: shellFlavor(p) };
