@@ -11,7 +11,7 @@ const MAX_TEXT = 200;
 /** A text from a transcript or a server: control characters out, one line, cut. */
 export function cleanShort(v: unknown, max = MAX_TEXT): string | null {
   if (typeof v !== 'string') return null;
-  return cleanText(v, max) || null;
+  return cleanText(v.replace(/[​-‏⁠-⁥﻿]/g, ''), max) || null;
 }
 
 /** The rows the backend sent, checked: lowercase session UUIDs only, once each, texts cleaned, newest first. */
@@ -74,8 +74,9 @@ export function cleanKeptSessions(raw: unknown): KeptSession[] {
   return out;
 }
 
-/** The open pane that owns kept-alive session `name` of host `hostId` (same host, same tmux name), if any. A session no pane
- *  owns is an orphan: the dialog offers to reattach or end it. */
-export function keptOwnerOf<P extends { ref?: string; remote?: { tmux?: string } }>(name: string, panes: readonly P[], hostId: string): P | undefined {
-  return panes.find((p) => p.ref === hostId && p.remote?.tmux === name);
+/** The open pane that owns kept-alive session `name` on that server (`sameServer`: the pane's host points at the same
+ *  destination: two saved hosts can be one server), if any. A session no pane owns is an orphan, unless a saved or closed
+ *  tab names it (the store checks that too). */
+export function keptOwnerOf<P extends { ref?: string; remote?: { tmux?: string } }>(name: string, panes: readonly P[], sameServer: (ref: string | undefined) => boolean): P | undefined {
+  return panes.find((p) => p.remote?.tmux === name && sameServer(p.ref));
 }

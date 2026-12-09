@@ -14,6 +14,7 @@
 // remote pane, conversation, tag or level (a remote pane comes back as a plain SSH pane of its host). Only this computer's
 // state.json and a trusted encrypted restore read them `full`.
 import { cleanSleep } from './lifecycle.ts';
+import { cleanUserName } from './panename.ts';
 import { isSessionId, restorableSpec, stripResume, uid } from './model.ts';
 import type { GridMode, Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
 import { cleanMode } from './gridlayout.ts';
@@ -139,6 +140,11 @@ export function toSaved(ws: Workspace, opts: ToSavedOpts): SavedWorkspace {
     // Hibernated or detached (lifecycle.ts): reopened the same way, never launched by itself. This computer only.
     const sleep = cleanSleep(p.sleep);
     if (sleep) sp.sleep = sleep;
+    // The pane's own name (panename.ts) and the title it goes back to; Claude's name for the conversation only with it.
+    const name = cleanUserName(p.name);
+    if (name) { sp.name = name; if (typeof p.baseTitle === 'string') sp.baseTitle = p.baseTitle.replace(CTRL, '').slice(0, 200); }
+    const auto = cleanUserName(p.autoName);
+    if (auto && opts.sessions) sp.autoName = auto;
     return sp;
   });
   const sw: SavedWorkspace = {
@@ -291,6 +297,8 @@ function paneOf(raw: unknown, cols: number, rows: number, opts: ReadOpts = {}): 
   };
   const ref = cleanName(raw.ref);
   if (ref) p.ref = ref.slice(0, 200);
+  const name = cleanUserName(raw.name);
+  if (name) { p.name = name; if (typeof raw.baseTitle === 'string') p.baseTitle = raw.baseTitle.replace(CTRL, '').slice(0, 200); }
   if (opts.full) {
     if (typeof raw.tagId === 'string' && ID.test(raw.tagId)) p.tagId = raw.tagId;
     const si = cleanLevel(raw.si);
@@ -303,13 +311,15 @@ function paneOf(raw: unknown, cols: number, rows: number, opts: ReadOpts = {}): 
     if (kind === 'agent' && isSessionId(raw.session)) p.session = raw.session;
     const sleep = cleanSleep(raw.sleep);
     if (sleep) p.sleep = sleep;
+    const auto = cleanUserName(raw.autoName);
+    if (auto) p.autoName = auto;
   }
   return p;
 }
 
 /** A plain copy of a saved pane (what a plain backup carries): no remote pane, conversation, tag or level. */
 export function plainSavedPane(p: SavedPane): SavedPane {
-  const { remote: _r, session: _s, tagId: _t, si: _i, sleep: _z, ...rest } = p;
+  const { remote: _r, session: _s, tagId: _t, si: _i, sleep: _z, autoName: _a, ...rest } = p;
   return rest;
 }
 

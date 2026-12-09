@@ -6,6 +6,7 @@
   import { t } from '../lib/i18n.ts';
   import { fmtDate } from '../lib/sftp.ts';
   import type { KeptSession } from '../lib/backend.ts';
+  import { titleToName } from '../lib/panename.ts';
 
   const hostId = app.keptDialog!.hostId;
   const host = app.hosts.find((h) => h.id === hostId)!;
@@ -61,15 +62,16 @@
         <ul class="list">
           {#each rows as s (s.name)}
             {@const owner = app.keptOwner(hostId, s.name)}
+            {@const inTab = owner ? undefined : app.keptInTab(hostId, s.name)}
             <li class:owned={!!owner}>
               <div class="txt">
-                <b>{s.title ?? s.name}</b>
+                <b>{titleToName(s.title ?? undefined) ?? s.name}</b>
                 <small>
                   <code>{s.name}</code>{#if s.cwd} · {s.cwd}{/if}{#if s.activity} · {t('lifecycle.kept.activity', { when: fmtDate(s.activity) })}{/if}
                 </small>
                 <small>
-                  {owner ? t('lifecycle.kept.owned', { title: owner.title }) : t('lifecycle.kept.orphan')}
-                  {#if accountName(s.account)} · {t('lifecycle.kept.account', { name: accountName(s.account) })}{/if}
+                  {owner ? t('lifecycle.kept.owned', { title: owner.title }) : inTab ? t('lifecycle.kept.inTab', { name: inTab.name }) : t('lifecycle.kept.orphan')}
+                  {#if accountName(s.account)} · {t('lifecycle.kept.account', { name: accountName(s.account) })}{:else if s.account} · {t('lifecycle.kept.unknownAccount')}{/if}
                   {#if s.attached} · {t('lifecycle.kept.attached', { n: s.attached })}{/if}
                   {#if !s.ready} · {t('lifecycle.kept.notReady')}{/if}
                 </small>
@@ -77,8 +79,10 @@
               <div class="acts">
                 {#if owner}
                   <button class="btn small" onclick={() => show(s)}>{t('lifecycle.kept.show')}</button>
+                {:else if inTab}
+                  {#if inTab.savedId}<button class="btn small" onclick={() => { app.openSavedWorkspace(inTab.savedId!); close(); }}>{t('lifecycle.kept.openTab')}</button>{/if}
                 {:else}
-                  <button class="btn small" disabled={!app.settings.remoteClaude} onclick={() => reattach(s)}>{t('lifecycle.kept.reattach')}</button>
+                  <button class="btn small" disabled={!app.settings.remoteClaude || !s.ready} title={s.ready ? undefined : t('lifecycle.kept.notReadyTitle')} onclick={() => reattach(s)}>{t('lifecycle.kept.reattach')}</button>
                   <button class="btn small danger" class:armed={armed === s.name} onclick={() => void end(s)}>
                     {armed === s.name ? (s.attached ? t('lifecycle.kept.endAttached') : t('lifecycle.kept.endConfirm')) : t('lifecycle.kept.end')}
                   </button>

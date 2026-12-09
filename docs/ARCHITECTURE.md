@@ -325,7 +325,7 @@ the setting: `forcedResume`, read by `prepareLaunch`) or `openRemoteClaude(…, 
 a conversation in one pane. `KeptSessionsDialog.svelte` lists `remote_tmux_sessions`; `keptOwnerOf` maps a session to its pane;
 `reattachKept` is `openRemoteClaude(host, null, true, …, { tmux: name })`; `endKept` is `remote_claude_end`.
 
-Pane names (`panename.ts`, plan F3.6): `retitle(p)` is the one place a title is computed. Claude panes: `name` (or `remote.name`),
+Pane names (`panename.ts`, plan F3.6): `retitle(p)` computes titles (demotion, a failed switch's rollback and new non-Claude panes still set theirs directly). Claude panes: `name` (or `remote.name`),
 then `autoName` (from Claude's terminal title, `titleToName`, set by `titleSeen` on `TermHooks.onTitle`), then the folder
 (`folderName`), then the old default. Other panes: `name`, with `baseTitle` keeping the title to go back to. `renamePane` is the
 double-click.

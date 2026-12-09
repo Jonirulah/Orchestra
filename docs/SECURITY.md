@@ -762,15 +762,19 @@ Plan F3. Two rule changes, stated and justified below; the rest only closes proc
   reads only under `<dir>/projects/<encoded folder>/`: `dir` must be the folder of an account saved in `state.json` (same rule as
   `claude_session_exists`), the encoded folder name can only hold letters, digits and `-` (so it can't leave `projects/`), only
   files named `<session UUID>.jsonl` are read, the newest 60, and of each only the first 256 KB and the last 128 KB. On a host,
-  `remote_conversations` uses the same no-terminal transport; the folder (checked like the launch's) travels only as base64 and is
-  decoded on the server, and every transcript line the script prints (the first summary line, the first user line cut at 12 KB,
-  the last `/rename` line) comes back base64-encoded, so a transcript can't forge the framing. Texts are cleaned and cut before
-  the UI shows them. Opening a conversation is the normal launch with that id (`--resume`); one another pane has open is never
+  `remote_conversations` uses the same no-terminal transport (a call you started, so a typed login may be asked for in the
+  app); the folder (checked like the launch's) travels only as base64 and is decoded on the server; the script reads only the
+  first 256 KB and the last 128 KB of each of the newest 60 transcripts, and every line it prints from them (the title lines,
+  the first user line, cut at 12 KB) comes back base64-encoded, so a transcript can't forge the framing. Texts are cleaned
+  (control, bidi and zero-width characters out) and cut before the UI shows them. Opening a conversation is the normal launch with that id (`--resume`); one another pane has open is never
   opened twice.
 - **Kept-alive sessions of a host** (plan F3.4): *Reattach* opens a kept-alive pane with the session's name; its account is the
-  host's default (or what you choose), never the server's `ORCHESTRA_ACCOUNT` mark (display only, as before). A ready session is
-  reattached without any handshake; only if it ended meanwhile does that click create one and send that account's token. *End*
-  runs `remote_claude_end` for that name (no token read) after a second click, which warns when clients are attached.
+  one a new pane on that host gets (the host's default, or the shared one), never the server's `ORCHESTRA_ACCOUNT` mark (display
+  only, as before; a mark this computer doesn't know is shown as such). Only a ready session can be reattached, and it is
+  reattached without any handshake; if it ended meanwhile, that click creates one and sends that account's token. Its
+  conversation is resumed only if no other pane of that server has it open. *End* runs `remote_claude_end` for that name (no
+  token read) after a second click, which warns when clients are attached. A session a pane or a saved or closed tab names
+  (same server, by destination) is never offered to end or reattach.
 
 **Rule change 1: kept-alive panes rotate on a usage limit by themselves.** Until now they never did (the trigger above can't run
 inside tmux). With the same opt-ins as other remote panes (*Also switch account on usage limit for Claude on SSH hosts*, the global

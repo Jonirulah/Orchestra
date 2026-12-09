@@ -276,7 +276,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   account menus show them. Claude on SSH hosts has its own opt-in for this.
 - Claude conversations **resume after a restart** (`claude --resume <id>`).
 - Claude panes **hibernate** (the moon button, or by themselves after a while idle; off by default) and resume the same
-  conversation with a click.
+  conversation with a click. A **conversation picker** opens any saved conversation of the pane's folder (here or in a new pane),
+  and panes take their folder's name, Claude's name for the conversation, or yours (double-click the title).
 - **Claude startup options**: skip the folder-trust prompt, start in bypass-permissions mode, and cap subagents (all optional).
 - **Second Opinion addon** (Settings → Addons, off by default): lets your agents ask models of another family (Gemini through
   Antigravity, GPT through Codex, Claude, OpenRouter or a local server) for an opinion with the session transcript, files, a

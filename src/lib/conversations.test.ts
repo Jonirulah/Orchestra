@@ -6,6 +6,10 @@ import { cleanConversations, cleanKeptSessions, conversationPlace, conversationT
 const A = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
 const B = '2c5f39cb-3ab2-42e3-994a-1127e4ddb538';
 
+test('zero-width characters never reach a row', () => {
+  assert.equal(cleanConversations([{ id: A, firstPrompt: 'a\u200bb\ufeffc' }])[0].firstPrompt, 'abc');
+});
+
 test('rows from the backend are checked: session UUIDs only, once, texts cleaned, newest first', () => {
   const rows = cleanConversations([
     { id: A, modified: 100, customTitle: 'Login\nwork', summary: null, firstPrompt: 'fix\u0007 it' },
@@ -66,7 +70,10 @@ test('a session is owned by an open pane of the same host with that tmux name', 
     { id: 'p2', ref: 'h2', remote: { tmux: 'orch-bbbbbbbb' } }, // another host: not its owner
     { id: 'p3', ref: 'h1' },
   ];
-  assert.equal(keptOwnerOf('orch-aaaaaaaa', panes, 'h1')?.id, 'p1');
-  assert.equal(keptOwnerOf('orch-bbbbbbbb', panes, 'h1'), undefined);
-  assert.equal(keptOwnerOf('orch-cccccccc', panes, 'h1'), undefined);
+  const h1 = (ref: string | undefined) => ref === 'h1';
+  assert.equal(keptOwnerOf('orch-aaaaaaaa', panes, h1)?.id, 'p1');
+  assert.equal(keptOwnerOf('orch-bbbbbbbb', panes, h1), undefined);
+  assert.equal(keptOwnerOf('orch-cccccccc', panes, h1), undefined);
+  // Two saved hosts for one server: the pane of the other entry owns it.
+  assert.equal(keptOwnerOf('orch-bbbbbbbb', panes, (ref) => ref === 'h1' || ref === 'h2')?.id, 'p2');
 });

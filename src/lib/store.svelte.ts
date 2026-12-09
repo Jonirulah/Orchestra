@@ -642,7 +642,10 @@ class AppState {
       if (left) this.retiredLocal.delete(a.paneId);
       this.claudeSeen.add(a.paneId);
       const next = trackSession(pane.lastSession, a);
-      if (next) { pane.lastSession = next; changed = true; }
+      if (next) {
+        if (pane.lastSession?.id && pane.lastSession.id !== next.id && pane.autoName) { delete pane.autoName; this.retitle(pane); }
+        pane.lastSession = next; changed = true;
+      }
     }
     for (const id of [...this.claudeSeen]) {
       if (alive.has(id)) continue;
@@ -2849,7 +2852,7 @@ class AppState {
     this.limitWatch.delete(id);
     this.limitReady.delete(id);
     this.forgetRemoteWatch(id);
-    this.barNames.delete(id); this.retiredIds.delete(id); this.retiredLocal.delete(id); this.lastActivity.delete(id); this.liveTrial.delete(id); this.forgetKept(id); this.keptActed.delete(id); this.waking.delete(id);
+    this.barNames.delete(id); this.retiredIds.delete(id); this.retiredLocal.delete(id); this.lastActivity.delete(id); this.liveTrial.delete(id); this.forgetKept(id); this.keptActed.delete(id); this.waking.delete(id); this.forcedResume.delete(id);
     if (this.switchAsk?.paneId === id) this.switchAsk = null;
     T.dispose(id);
     const ws = this.workspaces.find((w) => w.panes.some((p) => p.id === id)) ?? this.active;
@@ -2950,6 +2953,8 @@ class AppState {
     // server resumes it only if its transcript exists.
     if (!p?.remote || p.remote.tmux) return;
     p.remote = nextRemoteSession(p.remote, { setting: true, ended: true });
+    delete p.autoName;
+    this.remoteTitle(p);
     this.persist();
   }
 
@@ -3112,9 +3117,10 @@ class AppState {
     const f = followBar(p.remote, bar, { lastName: this.barNames.get(id), openElsewhere: elsewhere, retired: this.retiredIds.get(id) ?? new Set() });
     if (f.seenName !== undefined) this.barNames.set(id, f.seenName);
     if (!f.sessionId && !f.cwd && f.name === undefined) return;
-    if (f.sessionId) p.remote.sessionId = f.sessionId;
+    if (f.sessionId) { p.remote.sessionId = f.sessionId; delete p.autoName; } // Claude's name was the old conversation's
     if (f.cwd) p.remote.cwd = f.cwd;
-    if (f.name !== undefined) { if (f.name) p.remote.name = f.name; else delete p.remote.name; this.remoteTitle(p); }
+    if (f.name !== undefined) { if (f.name) p.remote.name = f.name; else delete p.remote.name; }
+    if (f.sessionId || f.cwd || f.name !== undefined) this.remoteTitle(p); // the title also shows the folder
     this.refreshSshSpec(p, true);
     this.persist();
   }
@@ -3375,13 +3381,10 @@ class AppState {
 
   /** Conversations other panes have open: on the same host (remote), or in the same account folder (local). */
   conversationsOpenElsewhere(p: Pane): Set<string> {
-    const out = new Set<string>();
-    for (const o of this.allPanes) {
-      if (o.id === p.id) continue;
-      if (p.remote) { if (o.remote && o.ref === p.ref) out.add(o.remote.sessionId); continue; }
-      if (!o.remote && o.ref === p.ref && o.lastSession && !o.lastSession.ended) out.add(o.lastSession.id);
-    }
-    return out;
+    // The same keys as restoring a tab (savedws.ts `convKeys`): a remote conversation by its server's destination, so two
+    // saved hosts for one server count as one.
+    const pre = p.remote ? `r|${p.ref ? this.destOf(p.ref) ?? '' : ''}|` : `l|${p.ref ?? ''}|`;
+    return new Set(this.openConversations(p.id).flatMap(SW.convKeys).filter((k) => k.startsWith(pre)).map((k) => k.slice(pre.length)));
   }
 
   /** The pane's own conversation now. */
@@ -3419,8 +3422,10 @@ class AppState {
     }
     const cell = { col: p.col, row: p.row };
     if (p.remote) {
-      const target: ClaudeTarget = isServerLogin(p.remote.accountId) ? { kind: 'server' } : { kind: 'account', id: p.remote.accountId };
-      this.openRemoteClaude(p.ref!, target, !!p.remote.tmux, cell, { cwd: p.remote.cwd, sessionId: convId, ...(p.remote.args ? { args: [...p.remote.args] } : {}) });
+      if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
+      // The same account and tag as this pane (already the host's shared one, when it shares one).
+      this.open({ kind: 'remoteclaude', hostId: p.ref!, accountId: p.remote.accountId, keepAlive: !!p.remote.tmux, ...(p.tagId ? { tagId: p.tagId } : {}),
+        opts: { cwd: p.remote.cwd, sessionId: convId, ...(p.remote.args ? { args: [...p.remote.args] } : {}) } }, cell);
       return;
     }
     this.open({ kind: 'claude', accountId: p.ref!, cwd: p.spec.cwd, resumeId: convId, ...(p.tagId ? { tagId: p.tagId } : {}) }, cell);
@@ -3439,22 +3444,39 @@ class AppState {
 
   /** The pane that owns a kept-alive session of this host, if one is open. */
   keptOwner(hostId: string, name: string): Pane | undefined {
-    return keptOwnerOf(name, this.allPanes, hostId);
+    const dest = this.destOf(hostId);
+    return keptOwnerOf(name, this.allPanes, (ref) => ref === hostId || (!!ref && !!dest && this.destOf(ref) === dest));
+  }
+
+  /** A saved or closed tab that names this kept-alive session of the host (it would reattach it when reopened). */
+  keptInTab(hostId: string, name: string): { name: string; savedId?: string } | undefined {
+    const dest = this.destOf(hostId);
+    const hit = (s: SavedWorkspace) => s.panes.some((p) => p.remote?.tmux === name && (!p.remote.dest || p.remote.dest === dest));
+    const sv = this.savedWorkspaces.find(hit);
+    if (sv) return { name: sv.name, savedId: sv.id };
+    const cl = this.closedTabs.find(hit);
+    return cl ? { name: cl.name } : undefined;
   }
 
   /** Reattach a session no pane owns: a new kept-alive pane with that session's name, folder and conversation. The account
    *  is the host's default as for any new pane (the server's report is display only); a ready session is reattached without
    *  sending anything, and only a session that ended meanwhile gets a new one with that account. */
   reattachKept(hostId: string, s: be.KeptSession): 'manual' | void {
-    if (this.keptOwner(hostId, s.name)) return;
+    // Only a session that got its token: one that never did would be recreated, which is opening a new pane, not reattaching.
+    if (!s.ready || this.keptOwner(hostId, s.name)) return;
     const cwd = s.cwd && validRemoteDir(s.cwd) ? s.cwd : undefined;
-    return this.openRemoteClaude(hostId, null, true, undefined, { ...(cwd ? { cwd } : {}), ...(s.sessionId ? { sessionId: s.sessionId } : {}), tmux: s.name });
+    // Its conversation, unless another pane of that server has it open (if the session died meanwhile, the launch would resume it).
+    const h = this.hosts.find((x) => x.id === hostId);
+    const dest = h ? this.destOf(h.id) : undefined;
+    const taken = !!s.sessionId && this.openConversations().flatMap(SW.convKeys).includes(`r|${dest ?? ''}|${s.sessionId}`);
+    const sid = s.sessionId && !taken ? s.sessionId : undefined;
+    return this.openRemoteClaude(hostId, null, true, undefined, { ...(cwd ? { cwd } : {}), ...(sid ? { sessionId: sid } : {}), tmux: s.name });
   }
 
   /** End a session no pane owns (`tmux kill-session` over one `ssh`, no token read). */
   async endKept(hostId: string, name: string): Promise<boolean> {
     const h = this.hosts.find((x) => x.id === hostId);
-    if (!h || !isTmuxName(name) || this.keptOwner(hostId, name)) return false;
+    if (!h || !isTmuxName(name) || this.keptOwner(hostId, name) || this.keptInTab(hostId, name)) return false;
     const r: RemoteClaudePane = { accountId: SERVER_LOGIN, cwd: '~', sessionId: newSessionId(), tmux: name };
     const s = remoteClaudeSpec(h, r, this.settings.sshHostKeyPolicy);
     if (!s.remoteClaude) return false;
@@ -3493,7 +3515,8 @@ class AppState {
     if (!p.remote) {
       delete p.sleep; // a new conversation wakes a hibernated pane
       // Local: forget the conversation; the dying process's last scan can't hand it back (`retiredLocal`).
-      if (p.lastSession && p.lastSession.id !== chosen) this.retiredLocal.set(id, p.lastSession.id);
+      const was = p.lastSession?.id ?? this.agents.find((a) => a.paneId === id)?.sessionId ?? undefined;
+      if (was && was !== chosen) this.retiredLocal.set(id, was);
       const acc = this.accountById(p.ref);
       if (chosen && acc) p.lastSession = { id: chosen, dir: acc.dir, since: Date.now() }; else delete p.lastSession;
       delete p.autoName; // Claude's name was the old conversation's
@@ -3956,6 +3979,7 @@ class AppState {
   private freshPanes(ws: Workspace): void {
     for (const p of ws.panes) {
       delete p.sleep; // a copy starts a new conversation (or session): nothing to wake
+      delete p.autoName; // Claude's name was the source conversation's
       // Never two panes on one remote conversation or one kept-alive session.
       if (p.remote) p.remote = { ...p.remote, sessionId: newSessionId(), ...(p.remote.tmux ? { tmux: newTmuxName() } : {}) };
       delete p.lastSession;
@@ -3963,6 +3987,7 @@ class AppState {
       if (p.held) continue;
       this.refreshSshSpec(p);
       this.rebuildAgentSpec(p);
+      this.retitle(p);
     }
   }
   /** An agent pane's command rebuilt from its account (this session's paths); resuming is decided at launch. */
@@ -4039,6 +4064,7 @@ class AppState {
       this.refreshSshSpec(p, true); // the saved conversation, whatever «Resume conversations» says: reopening it is the point
       this.rebuildAgentSpec(p);
       this.normalizeSleep(p); // hibernated or detached: reopened asleep (only where it means something)
+      this.normalizeNames(p);
     }
     if (conflicts.size) this.toast(t('store.toast.restoreElsewhere', { n: conflicts.size }));
     return ws;
@@ -4644,7 +4670,7 @@ class AppState {
       if (b && a && !sameDestination(b, a)) this.demote(p, a);
     }
     for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p, !!p.sleep); // as at startup: host panes take their access method
-    for (const w of this.workspaces) for (const p of w.panes) this.normalizeSleep(p);
+    for (const w of this.workspaces) for (const p of w.panes) { this.normalizeSleep(p); this.normalizeNames(p); }
     this.pruneAccountRefs();
     this.seedLimits({ limitedUntil: $state.snapshot(this.limitedUntil), remoteQuota: this.remote.quotaSnapshot() }); // accounts the restore dropped lose theirs
     this.replaceSettings(next.settings);

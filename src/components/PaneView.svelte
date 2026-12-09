@@ -24,6 +24,7 @@
   import { paneMark } from '../lib/attention.ts';
   import { SERVER_LOGIN } from '../lib/remotelaunch.ts';
   import { moonAction } from '../lib/lifecycle.ts';
+  import { titleToName } from '../lib/panename.ts';
 
   let { pane, maximized = false }: { pane: Pane; maximized?: boolean } = $props();
 
@@ -248,12 +249,12 @@
   style:grid-row={maximized ? '1 / -1' : `${pane.row + 1} / span ${pane.rowSpan}`}
   onpointerdown={() => app.focus(pane.id)} ondragover={onDragOver} ondragleave={() => (dropOver = false)} ondrop={onDrop}>
 
-  <div class="head" draggable="true" ondragstart={onDragStart} ondblclick={() => app.toggleMaximize(pane.id)} oncontextmenu={headMenu}>
+  <div class="head" draggable={!renaming} ondragstart={onDragStart} ondblclick={() => app.toggleMaximize(pane.id)} oncontextmenu={headMenu}>
     <span class="state" class:run={live?.state === 'running' && !dot} class:dead={exited && !dot && !pane.sleep} class:amber={dot === 'amber' && !pane.sleep} class:red={dot === 'red' && !pane.sleep}></span>
     <span class="kind"><Icon name={pane.icon} size={13} /></span>
     {#if renaming}
       <input class="rename" bind:this={renameInput} bind:value={renameText} aria-label={t('lifecycle.rename.label')} placeholder={t('lifecycle.rename.label')}
-        onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') renaming = false; }}
+        onkeydown={(e) => { e.stopPropagation(); if (e.isComposing) return; if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') renaming = false; }}
         onblur={commitRename} ondblclick={(e) => e.stopPropagation()} onpointerdown={(e) => e.stopPropagation()} />
     {:else}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -261,7 +262,7 @@
     {/if}
     {#if mark === 'done'}<span class="donemark" title={t('attention.pane.doneTitle')} aria-label={t('attention.pane.doneTitle')}>{t('attention.pane.done')}</span>{/if}
     {#if dot}<span class="sshdown {dot}" title={dot === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={11} /></span>{/if}
-    {#if live?.title && live.title !== pane.title && pane.kind !== 'agent'}<span class="otitle">{live.title}</span>{/if}
+    {#if live?.title && live.title !== pane.title && pane.kind !== 'agent' && !(pane.autoName && titleToName(live.title) === pane.autoName)}<span class="otitle">{live.title}</span>{/if}
     {#if pane.kind !== 'ssh'}<GitChip {pane} />{/if}
     {#if badge.mode === 'jump'}<span class="lat" title={latTitle}><i class="ld"></i>{t('pane.latency.jump')}</span>
     {:else if badge.mode !== 'none'}<span class="lat {badge.mode === 'live' ? badge.level : 'none'}" title={latTitle}><i class="ld"></i>{latLabel}</span>{/if}

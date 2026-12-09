@@ -5,6 +5,7 @@
 // normalizeAccounts, sanitizeCustomThemes). A secret is never written or read: passwords and passphrases live in Windows
 // Credential Manager, Claude/Codex accounts are folders that aren't touched, and `usageQuery` (which reads a token) never travels.
 import { cleanSleep } from './lifecycle.ts';
+import { cleanUserName } from './panename.ts';
 import { ACCOUNT_COLORS, normalizeAccounts, normalizeHost, providerOf, restorableSpec, uid } from './model.ts';
 import type { Account, AgentAccess, Host, Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
 import { clampSettings } from './settings.ts';
@@ -316,6 +317,9 @@ function sanitizePane(raw: unknown, cols: number, rows: number, taken: Set<strin
   };
   const ref = text(raw.ref, 200);
   if (ref) pane.ref = ref;
+  // The name the user gave the pane (panename.ts) and the title it goes back to.
+  const name = cleanUserName(raw.name);
+  if (name) { pane.name = name; const bt = text(raw.baseTitle, BACKUP_LIMITS.title); if (bt) pane.baseTitle = bt; }
   if (full) fullFields(raw, pane);
   return pane;
 }
@@ -506,6 +510,8 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
           kind: p.kind, icon: p.icon, title: p.title, spec: exportSpec(p.spec),
         };
         if (p.ref) pane.ref = p.ref;
+        const name = cleanUserName(p.name);
+        if (name) { pane.name = name; if (typeof p.baseTitle === 'string') pane.baseTitle = p.baseTitle; }
         if (full) {
           if (p.tagId) pane.tagId = p.tagId;
           const si = cleanLevel(p.si);

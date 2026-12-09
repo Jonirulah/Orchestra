@@ -295,8 +295,9 @@ instead of starting another one. The pane shows a *kept alive* chip.
   your account, resuming the conversation if its transcript is on the server.
 - Leftover sessions (a tab closed or replaced by a backup restore, a pane on another computer, or an end that failed): right-click
   the host → **Kept-alive sessions…** lists Orchestra's sessions on that server with the pane that shows each one (**Show**), and
-  for the others **Reattach** (a new kept-alive pane on that session, with the host's default account; a running session is
-  reattached without sending anything) or **End** (it asks twice, and says so when someone is attached to it). By hand:
+  for the others **Reattach** (a new kept-alive pane on that session, with the account a new pane there gets; a running session
+  is reattached without sending anything) or **End** (it asks twice, and says so when someone is attached to it). A session a
+  saved or closed tab names says so (**Open the tab**) and can't be ended from here. By hand:
   `tmux -L orchestra ls` on the server, then `tmux -L orchestra kill-session -t <name>`. Orchestra uses its own tmux server
   (`-L orchestra`), separate from yours.
 - **The mouse wheel** scrolls the session's history (50 000 lines) instead of reaching Claude as arrow keys. Selecting with the mouse

@@ -3,6 +3,7 @@ use serde_json::json;
 
 const A: &str = "0b1f6c1e-2a3d-4e5f-8a9b-0c1d2e3f4a5b";
 const B: &str = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
+const C: &str = "5a5a5a5a-1111-4222-8333-444455556666";
 
 fn b64(s: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(s.as_bytes())
@@ -38,6 +39,15 @@ fn a_local_folder_lists_its_conversations_newest_first() {
         json!({"type": "custom-title", "customTitle": "Login work"}).to_string(),
     ]
     .join("\n");
+    // Current Claude versions title the conversation with `ai-title` lines (the last one wins) instead of `summary`.
+    let c = [
+        json!({"type": "ai-title", "aiTitle": "Early title"}).to_string(),
+        json!({"type": "user", "message": {"role": "user", "content": "third"}}).to_string(),
+        json!({"type": "ai-title", "aiTitle": "Deploy script"}).to_string(),
+    ]
+    .join("\n");
+    std::fs::write(folder.join(format!("{C}.jsonl")), c).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
     std::fs::write(folder.join(format!("{A}.jsonl")), a).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(30));
     let b = json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}, {"type": "text", "text": "second"}]}}).to_string();
@@ -47,7 +57,8 @@ fn a_local_folder_lists_its_conversations_newest_first() {
     std::fs::create_dir_all(folder.join("0b1f6c1e-2a3d-4e5f-8a9b-0c1d2e3f4a5c.jsonl")).unwrap();
     let l = list_local(&tmp, "C:\\work\\app\\");
     let ids: Vec<&str> = l.conversations.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(ids, [B, A]);
+    assert_eq!(ids, [B, A, C]);
+    assert_eq!(l.conversations[2].summary.as_deref(), Some("Deploy script"), "Claude's latest title");
     let c = &l.conversations[1];
     assert_eq!(c.custom_title.as_deref(), Some("Login work"), "the last /rename wins");
     assert_eq!(c.summary.as_deref(), Some("Login bug"));
@@ -84,7 +95,8 @@ fn the_remote_script_carries_the_folder_only_as_base64() {
     assert!(s.contains(&format!("printf '%s' '{}' | base64 -d", b64("~/my app"))));
     assert!(!s.contains("my app"), "the folder never appears in clear");
     assert!(s.contains("D=\"$HOME/.claude/projects/$P\""));
-    assert_eq!(s.matches("| b\n").count(), 3, "every transcript line leaves as base64: {s}");
+    assert_eq!(s.matches("| b\n").count(), 2, "every transcript line leaves as base64: {s}");
+    assert!(!s.lines().any(|l| l.contains("grep") && l.contains("-- \"$f\"") && !l.contains("head -c") && !l.contains("ls -t")), "never a whole transcript: {s}");
     for bad in ["rel/path", "~/a'b", "/x$(id)", "/a`b`", "/a\\b", "/a\nb", "/a!b"] {
         assert!(remote_script(bad).is_err(), "{bad:?}");
     }
@@ -97,10 +109,10 @@ fn the_remote_answer_is_parsed_strictly() {
     // A transcript line that contains framing text stays inside its base64 field.
     let b_user = json!({"type": "user", "message": {"content": "J 00000000-0000-4000-8000-000000000000 1\norchestra:ok"}}).to_string();
     let out = format!(
-        "banner\norchestra:ok\nJ {A} 1700000000\n{}\n{}\n{}\nJ {B} 1800000000\n\n{}\n\nJ ../../etc 1\n\n\n\nJ {A} 1900000000\n\n\n\n",
-        b64(&json!({"type": "summary", "summary": "Login bug"}).to_string()),
+        "banner\norchestra:ok\nJ {A} 1700000000\n{}\n{}\nJ {B} 1800000000\n{}\n{}\nJ ../../etc 1\n\n\nJ {A} 1900000000\n\n\n",
+        b64(&format!("{}\n{}", json!({"type": "summary", "summary": "Login bug"}), a_title)),
         b64(&a_user),
-        b64(&a_title),
+        b64(&json!({"type": "ai-title", "aiTitle": "Framing test"}).to_string()),
         b64(&b_user),
     );
     let l = parse_remote(out.as_bytes()).unwrap();
@@ -110,6 +122,7 @@ fn the_remote_answer_is_parsed_strictly() {
     assert_eq!(l.conversations[1].summary.as_deref(), Some("Login bug"));
     assert_eq!(l.conversations[1].modified, Some(1_700_000_000_000));
     assert!(l.conversations[0].first_prompt.as_deref().unwrap().starts_with("J 0000"), "text, never framing");
+    assert_eq!(l.conversations[0].summary.as_deref(), Some("Framing test"));
     assert!(parse_remote(b"orchestra:nocwd\n").unwrap().missing_folder);
     assert!(parse_remote(b"sh: base64: not found\n").is_err());
 }

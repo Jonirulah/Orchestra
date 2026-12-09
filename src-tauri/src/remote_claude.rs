@@ -60,7 +60,7 @@ fn ssh_command(dest: &Dest, ticket: Option<&crate::sshprompt::Ticket>) -> Comman
 /// Runs `script` on the host. `Err` carries a short reason: `hostkey`, `auth`, `network: …`, `timeout`, `cancelled`,
 /// `ssh: …`. `login` = the user started it (the settings read/write): a password or 2FA prompt is answered in the app
 /// (sshprompt.rs). The agent card refreshes on its own and never asks.
-fn run(dest: &Dest, script: &str, cap: usize, login: bool) -> Result<(Vec<u8>, bool), String> {
+pub(crate) fn run(dest: &Dest, script: &str, cap: usize, login: bool) -> Result<(Vec<u8>, bool), String> {
     dest.validate()?;
     let ticket = if login { crate::sshprompt::ticket_for(dest) } else { None };
     let out = match &ticket {

@@ -5,6 +5,9 @@
 // the user typed (or one Claude got from `/rename`, which remote panes follow through the status line) always wins over it.
 // Ported from Whip's `sessionNames.ts` (same author).
 
+/** Claude Code always puts a status glyph first. Only such a title names a pane: anything else is the terminal's or tmux's
+ *  (tmux's default pane title is the server's host name; a shell sets "user@host: ~"; ConPTY the program's path). */
+const CLAUDE_GLYPH = /^\s*[◐◑◒◓✳✶✻✽✢⏺⠁-⣿]/u;
 /** Status glyphs Claude Code puts before the title. */
 const TITLE_GLYPHS = /^[\s*·•●◐◑◒◓⏺✢✳✶✻✽⠁-⣿]+/u;
 /** "… - Claude Code", "… · Claude", and the same as a prefix. */
@@ -29,6 +32,7 @@ function oneLine(s: string): string {
 export function titleToName(title: string | undefined): string | null {
   if (typeof title !== 'string') return null;
   let t = oneLine(title);
+  if (!CLAUDE_GLYPH.test(t)) return null;
   t = t.replace(TITLE_GLYPHS, '').replace(TITLE_SUFFIX, '').replace(TITLE_PREFIX, '').trim();
   if (!t || TITLE_EMPTY.test(t) || TITLE_SHELL.test(t) || TITLE_PATH.test(t)) return null;
   const chars = Array.from(t);
