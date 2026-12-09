@@ -116,8 +116,8 @@
           {/each}
           <button class="qchip auto" onclick={() => app.openAuto(c)} title={t('grid.empty.autoTitle')}>{t('grid.empty.auto')}</button>
           <!-- A few account tags fit as chips; with more, the sidebar rows under «Claude · auto» are the way in. -->
-          {#if app.accountTags.length <= 3}
-            {#each app.accountTags as tg (tg.id)}
+          {#if app.localTags.length <= 3}
+            {#each app.localTags as tg (tg.id)}
               <button class="qchip auto" onclick={() => app.openAuto(c, tg.id)} title={t('grid.empty.tagTitle', { tag: tg.name })}>{tg.name}</button>
             {/each}
           {/if}

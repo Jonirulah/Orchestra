@@ -4,7 +4,14 @@ import { decidePaste, pasteTarget } from './imagepaste.ts';
 import { runDrop, runImagePaste } from './imagepasterun.ts';
 import type { PasteIO } from './imagepasterun.ts';
 import { classifyInput, compactKey, decideCompact, nextDraft, parseDevOverride, pushLog } from './autocompact.ts';
-import { limitLines, limitUntilSec, nextAccountOnLimit, pruneLimited, watchLaunch, watchScan, watchSubmit } from './autorotate.ts';
+import { limitLines, limitUntilSec, nextAccountInTag, withLimitNotice, nextAccountOnLimit, pruneLimited, watchLaunch, watchScan, watchSubmit } from './autorotate.ts';
+import type { RotationChoice } from './autorotate.ts';
+import { limitState, limitText, normalizeLimits } from './acclimits.ts';
+import type { RemoteClaudeMenu } from './ctxitems.ts';
+import type { LimitState } from './acclimits.ts';
+import { clickOpensClaude, resolveRemote, targetOf } from './hostclaude.ts';
+import type { ClaudeTarget } from './hostclaude.ts';
+import { pruneHostDefaults } from './backup.ts';
 import type { LimitWatch } from './autorotate.ts';
 import type { CompactLogEntry, DevOverride, DraftState } from './autocompact.ts';
 import {
@@ -23,7 +30,7 @@ import * as TG from './acctags.ts';
 import type { AccountTag, TagError, TagPolicy } from './acctags.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
 import { cleanRemote, launchableAccount, newSessionId, nextRemoteSession, remoteAccountById, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validToken } from './remotelaunch.ts';
-import { cleanName, freeId, normalizeSshOnly, SSH_ONLY_LIMITS } from './sshonly.ts';
+import { cleanName, freeId, isSshOnly, normalizeSshOnly, SSH_ONLY_LIMITS } from './sshonly.ts';
 import type { RemoteAccount, SshOnlyAccount } from './sshonly.ts';
 import { liveAccountFor, newTmuxName } from './tmuxaccount.ts';
 import { liveKeys } from './solive.ts';
@@ -103,14 +110,15 @@ export type OpenReq =
   | { kind: 'shell'; id: string }
   | { kind: 'host'; id: string }
   | { kind: 'sshconfig'; alias: string }
-  | { kind: 'claude'; accountId: string; resume?: boolean; cwd?: string }
+  /** `tagId`: opened through that account tag (the pane remembers it for rotation). */
+  | { kind: 'claude'; accountId: string; resume?: boolean; cwd?: string; tagId?: string }
   | { kind: 'codex' }
   /** Codex or opencode account (or any): `login` = its sign-in instead of the agent. */
   | { kind: 'account'; accountId: string; login?: boolean; cwd?: string }
   | { kind: 'quick'; text: string }
   | { kind: 'sshinstall'; hostId: string; pubPath: string }
   /** Claude Code ON a saved host, with that account's `claude setup-token` token (opt-in; see remotelaunch.ts). */
-  | { kind: 'remoteclaude'; hostId: string; accountId: string; keepAlive?: boolean }
+  | { kind: 'remoteclaude'; hostId: string; accountId: string; keepAlive?: boolean; tagId?: string }
   /** MCP view: sign in to an MCP server with that account (no account = the usual Codex). */
   | { kind: 'mcplogin'; provider: Provider; accountId: string | null; name: string; cwd?: string; hint?: string };
 
@@ -258,7 +266,9 @@ class AppState {
   private rotating = new Set<string>();
   /** Panes whose Claude has been seen idle with a conversation since it (re)started: only then does an Enter arm the trigger. */
   private limitReady = new Set<string>();
-  private limitedUntil: Record<string, number> = {};
+  /** Accounts whose usage-limit notice was seen: id -> epoch s until it resets. Saved in `state.json` (`accountLimits`,
+   *  acclimits.ts) so the rotation and the account menus still know after a restart. */
+  private limitedUntil = $state<Record<string, number>>({});
   /** Development only (`ORCHESTRA_DEV_AUTOCOMPACT`): thresholds without the Settings limits. */
   compactDev = $state<DevOverride | null>(null);
   home = '';
@@ -280,6 +290,7 @@ class AppState {
     this.sshConfig = cfg;
     this.profiles = profiles;
     this.home = home;
+    let savedLimits: unknown;
     try {
       const st = raw ? JSON.parse(raw) : null;
       if (st?.workspaces?.length) {
@@ -293,6 +304,7 @@ class AppState {
         this.accountTags = TG.normalizeTags(st.accountTags); // older states: no key = no tags
         this.consumptionDismissed = dismissedFromState(st);
         this.customThemes = sanitizeCustomThemes(st.customThemes);
+        savedLimits = st.accountLimits; // validated below, once every account is in
       }
       this.savedWorkspaces = SW.normalizeSaved(st?.savedWorkspaces); // older states: no key = empty list
     } catch { /* corrupt state: start clean */ }
@@ -314,7 +326,13 @@ class AppState {
     for (const d of be.demoProviderAccounts()) { // browser demo only
       if (!this.accounts.some((a) => a.dir === d.dir)) this.accounts.push({ id: uid('acc'), name: d.name, dir: d.dir, isDefault: false, provider: d.provider, color: d.color });
     }
-    this.accountTags = TG.pruneTags(this.accountTags, this.accounts); // after every account is in: members that no longer exist go
+    this.accountTags = TG.pruneTags(this.accountTags, this.accounts, this.sshOnlyAccounts); // after every account is in: members that no longer exist go
+    this.pruneAccountRefs(); // pane tags and host defaults that name what no longer exists
+    {
+      const lim = normalizeLimits(savedLimits, [...this.claudeAccounts.map((a) => a.id), ...this.sshOnlyAccounts.map((a) => a.id)], Date.now() / 1000);
+      this.limitedUntil = lim.limitedUntil;
+      this.remote.seedQuota(lim.remoteQuota);
+    }
     await this.prepareUsage();
     await this.prepareSi();
     await this.prepareAgyHooks(); // agents-x (agy-x)
@@ -737,10 +755,14 @@ class AppState {
 
   /** A remote Claude reported its account's quota: shown at once (pollQuota keeps merging it). */
   private applyRemoteQuota(accountId: string): void {
+    const old = $state.snapshot(this.quota[accountId] ?? null);
     const q = mergeQuota(this.quota[accountId], this.remote.remoteQuota(accountId));
-    if (!q || JSON.stringify(q) === JSON.stringify($state.snapshot(this.quota[accountId] ?? null))) return;
+    if (!q || JSON.stringify(q) === JSON.stringify(old)) return;
     this.quota = { ...this.quota, [accountId]: q };
     this.checkQuotaAlerts();
+    // The remote report survives a restart (accountLimits); saved when a window changes, not on every report.
+    const windows = (x: Quota | null) => JSON.stringify([x?.fiveHour ?? null, x?.sevenDay ?? null]);
+    if (windows(q) !== windows(old)) this.persist();
   }
 
   /** The card of an agent is open: a remote one reads its transcript tail (throttled; see remoteclaudehub.ts). */
@@ -927,6 +949,8 @@ class AppState {
       version: 1, workspaces: this.workspaces, activeId: this.activeId,
       hosts: this.hosts, accounts: this.accounts, sshOnlyAccounts: this.sshOnlyAccounts, settings: this.settings, ignoredDirs: this.ignoredDirs, accountTags: this.accountTags,
       customThemes: this.customThemes, savedWorkspaces: this.savedWorkspaces, consumptionDismissed: this.consumptionDismissed,
+      // Limit marks and remote usage (acclimits.ts): no secret, validated again when loaded.
+      accountLimits: { limitedUntil: pruneLimited(this.limitedUntil, Date.now() / 1000), remoteQuota: this.remote.quotaSnapshot() },
     });
     // A "Sign in" pane must not repeat the login when restored.
     data.workspaces = data.workspaces.map((w) => ({ ...w, panes: w.panes.map((p) => ({ ...p, spec: restorableSpec(p.spec), ...(p.lastSession ? { lastSession: sessionForSave(p.lastSession, this.live[p.id]) } : {}) })) }));
@@ -1405,12 +1429,14 @@ class AppState {
 
   /** Opens Claude with the account dictated by the chosen policy, or by a tag's queue and policy when `tagId` is given. */
   openAuto(target?: { col: number; row: number }, tagId?: string): void {
-    const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: this.quota[acc.id] }));
     const now = Date.now() / 1000;
+    // A limit notice seen earlier (also before a restart) counts like a full window.
+    const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: withLimitNotice(this.quota[acc.id], this.limitedUntil[acc.id], now) }));
     let pick;
     if (tagId) {
       const tag = this.accountTags.find((x) => x.id === tagId);
       if (!tag) return;
+      // Token-only members are not candidates here (they have no folder): only the folder ones.
       pick = TG.chooseForTag($state.snapshot(tag) as AccountTag, cands, now);
       if (!pick) { this.toast(t('store.toast.tagNoAccount', { tag: tag.name })); return; }
       this.setTags(TG.markUsed(this.tagsCopy(), tag.id, pick.acc.id)); // the tag's own pointer; the global one stays as it was
@@ -1420,7 +1446,7 @@ class AppState {
       this.settings.lastAccountId = pick.acc.id;
     }
     this.toast(t('store.toast.accountPicked', { name: displayName(pick.acc.name), reason: pick.reason }));
-    this.open({ kind: 'claude', accountId: pick.acc.id }, target);
+    this.open({ kind: 'claude', accountId: pick.acc.id, ...(tagId ? { tagId } : {}) }, target);
   }
 
   /** Status bar list of the active tab: a custom list, or `undefined` to go back to the global one. */
@@ -1451,11 +1477,44 @@ class AppState {
     this.setTags(r.tags);
     return null;
   }
-  removeTag(id: string): void { this.setTags(TG.removeTag(this.tagsCopy(), id)); }
+  /** Deleting a tag also takes it off the panes opened with it and off the hosts that had it as their default. */
+  removeTag(id: string): void {
+    this.accountTags = TG.removeTag(this.tagsCopy(), id);
+    this.pruneAccountRefs();
+    this.persist();
+  }
   setTagPolicy(id: string, p: TagPolicy): void { this.setTags(TG.setTagPolicy(this.tagsCopy(), id, p)); }
-  /** Only Claude accounts can be members (`pruneTags` drops anything else). */
+  setTagRotate(id: string, on: boolean): void { this.setTags(TG.setTagRotate(this.tagsCopy(), id, on)); }
+  /** Only Claude accounts can be members, folder or token-only (`pruneTags` drops anything else). */
   setTagMember(id: string, accountId: string, on: boolean): void {
-    this.setTags(TG.pruneTags(TG.setMember(this.tagsCopy(), id, accountId, on), this.accounts));
+    this.setTags(TG.pruneTags(TG.setMember(this.tagsCopy(), id, accountId, on), this.accounts, this.sshOnlyAccounts));
+  }
+
+  /** Tags with at least one folder Claude account: the only ones a LOCAL Claude can be opened with (sidebar and grid chips). */
+  get localTags(): AccountTag[] {
+    const local = new Set(this.claudeAccounts.map((a) => a.id));
+    return this.accountTags.filter((tg) => tg.accounts.some((id) => local.has(id)));
+  }
+
+  /** Pane tags and host defaults that name a tag or account that no longer exists are dropped (panes of every tab). */
+  private pruneAccountRefs(): void {
+    const tags = new Set(this.accountTags.map((x) => x.id));
+    for (const w of this.workspaces) for (const p of w.panes) if (p.tagId !== undefined && !tags.has(p.tagId)) delete p.tagId;
+    const hosts = pruneHostDefaults({ hosts: this.hosts, accounts: this.accounts, accountTags: this.accountTags, sshOnlyAccounts: this.sshOnlyAccounts });
+    hosts.forEach((h, i) => { if (h !== this.hosts[i]) delete this.hosts[i].claudeAccount; });
+  }
+
+  /** A limit notice marked this account (the menus offer to clear the mark). */
+  hasLimitMark(accountId: string): boolean { return (this.limitedUntil[accountId] ?? 0) > this.nowSec; }
+  /** "Clear limit mark": the account counts as free again for the rotation and the menus (its quota still applies). */
+  clearLimit(accountId: string): void { this.forgetMark(accountId); this.persist(); }
+  private forgetMark(id: string): void {
+    if (id in this.limitedUntil) { const m = { ...this.limitedUntil }; delete m[id]; this.limitedUntil = m; }
+  }
+
+  /** An account's limit state for the account menus (a notice seen, or a full window), and when it frees up. */
+  limitOf(accountId: string): LimitState {
+    return limitState(this.quota[accountId], this.limitedUntil[accountId], this.nowSec);
   }
   shiftTagMember(id: string, accountId: string, delta: -1 | 1): void { this.setTags(TG.shiftMember(this.tagsCopy(), id, accountId, delta)); }
 
@@ -1497,10 +1556,18 @@ class AppState {
     if (scanned && !this.ignoredDirs.includes(acc.dir)) this.ignoredDirs.push(acc.dir);
     if (this.settings.lastAccountId === id) this.settings.lastAccountId = undefined;
     if (this.settings.lastRemoteAccountId === id) this.settings.lastRemoteAccountId = undefined;
-    this.accountTags = TG.pruneTags(this.tagsCopy(), this.accounts);
+    this.accountTags = TG.pruneTags(this.tagsCopy(), this.accounts, this.sshOnlyAccounts);
+    this.forgetLimits(id);
+    this.pruneAccountRefs();
     this.demoteFor(id);
     this.persist();
     this.toast(t('store.toast.accountRemoved', { name: displayName(acc.name) }));
+  }
+
+  /** A removed account's limit mark and remote usage go with it. */
+  private forgetLimits(id: string): void {
+    this.forgetMark(id);
+    this.remote.dropQuota(id);
   }
 
   /** Re-reads the ~/.claude* folders and the Antigravity ones, and adds the missing accounts. */
@@ -1527,14 +1594,83 @@ class AppState {
     const acc = this.accountById(accountId);
     const pane = this.paneById(paneId); // any tab, not only the active one
     if (!acc || !pane || pane.kind !== 'agent' || providerOf(acc) !== 'claude') return;
-    // With a known session and its transcript in the new account's folder, THAT one is resumed (not "the folder's latest").
-    const sid = this.liveSessionId(pane);
-    let resumeId: string | undefined;
-    if (sid) { try { if (await be.claudeSessionExists(acc.dir, sid)) resumeId = sid; } catch { /* new */ } }
-    // Without that session in the new account, a NEW conversation: `--continue` would resume "the folder's latest", which with several
-    // panes in the same folder is another pane's.
-    await this.relaunchOn(pane, acc, resumeId);
-    this.toast(t(resumeId ? 'store.toast.paneSwitched' : 'store.toast.paneSwitchedFresh', { name: displayName(acc.name) }));
+    if (!this.lockPane(pane.id)) return;
+    try {
+      const from = pane.ref;
+      // With a known session and its transcript in the new account's folder, THAT one is resumed (not "the folder's latest").
+      const sid = this.liveSessionId(pane);
+      let resumeId: string | undefined;
+      if (sid) { try { if (await be.claudeSessionExists(acc.dir, sid)) resumeId = sid; } catch { /* new */ } }
+      if (this.paneById(pane.id) !== pane || pane.ref !== from) return; // closed or switched while the disk was checked
+      // An account outside the pane's tag takes the pane out of it: rotation must not bring it back to the tag you left.
+      const tag = TG.tagAfterSwitch(this.accountTags, pane.tagId, acc.id);
+      if (tag) pane.tagId = tag; else delete pane.tagId;
+      // Without that session in the new account, a NEW conversation: `--continue` would resume "the folder's latest", which with several
+      // panes in the same folder is another pane's.
+      await this.relaunchOn(pane, acc, resumeId);
+      this.toast(t(resumeId ? 'store.toast.paneSwitched' : 'store.toast.paneSwitchedFresh', { name: displayName(acc.name) }));
+    } finally {
+      this.rotating.delete(pane.id);
+    }
+  }
+
+  /** One account change at a time per pane (manual switch, "Next account in tag", rotation on limit): two relaunches racing
+   *  could leave the pane naming one account while its process runs on another. false = another one is running (said). */
+  private lockPane(id: string): boolean {
+    if (this.rotating.has(id)) { this.toast(t('store.toast.paneSwitchBusy')); return false; }
+    this.rotating.add(id);
+    return true;
+  }
+
+  /** The pane's account tag, if it still exists. */
+  tagOf(pane: Pick<Pane, 'tagId'>): AccountTag | undefined {
+    return pane.tagId ? this.accountTags.find((x) => x.id === pane.tagId) : undefined;
+  }
+
+  /**
+   * "Next account in tag" (pane header): the pane continues now on the next free account of its tag, by the tag's queue and
+   * policy, preferring one that has a copy of its conversation (resumed); if none has it, a new conversation on the first one.
+   * It relaunches Claude, so with a turn running or text typed in the prompt it only goes ahead with `force` (the button asks
+   * again); returns 'busy' then. Works whether or not rotation on limit is on: it is a manual action.
+   */
+  async nextInTag(paneId: string, force = false): Promise<'busy' | void> {
+    const pane = this.paneById(paneId);
+    if (!pane) return;
+    // Remote panes: their account switch comes with F1.4 (remote rotation); this is where it plugs in.
+    if (pane.remote) { this.toast(t('store.toast.nextInTagRemote')); return; }
+    const tag = this.tagOf(pane);
+    const from = this.accountById(pane.ref);
+    if (!tag || !from || !this.rotatable(pane)) return;
+    const busy = this.agentOf(pane.id)?.status === 'busy' || !!this.drafts.get(pane.id)?.draft;
+    if (busy && !force) return 'busy';
+    if (!this.lockPane(pane.id)) return;
+    try {
+      const nowSec = Date.now() / 1000;
+      const sid = this.liveSessionId(pane);
+      const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: withLimitNotice(this.quota[acc.id], this.limitedUntil[acc.id], nowSec) }));
+      const snap = $state.snapshot(tag) as AccountTag;
+      const skipped: string[] = [];
+      let first: Account | undefined;
+      let to: Account | undefined;
+      let resumeId: string | undefined;
+      for (let i = 0; i < cands.length && !to; i++) {
+        const pick = TG.chooseForTag(snap, cands, nowSec, { exclude: [from.id, ...skipped], after: from.id });
+        if (!pick || pick.exhausted) break;
+        first ??= pick.acc;
+        if (!sid) { to = pick.acc; break; }
+        let exists = false;
+        try { exists = await be.claudeSessionExists(pick.acc.dir, sid); } catch { /* unchecked = not this one */ }
+        if (exists) { to = pick.acc; resumeId = sid; } else skipped.push(pick.acc.id);
+      }
+      to ??= first;
+      if (!to) { this.toast(t('store.toast.nextInTagNone', { tag: tag.name })); return; }
+      if (this.paneById(pane.id) !== pane || pane.ref !== from.id || pane.tagId !== tag.id) return;
+      this.setTags(TG.markUsed(this.tagsCopy(), tag.id, to.id));
+      await this.relaunchOn(pane, to, resumeId);
+      this.toast(t(resumeId ? 'store.toast.paneSwitched' : 'store.toast.paneSwitchedFresh', { name: displayName(to.name) }));
+    } finally {
+      this.rotating.delete(pane.id);
+    }
   }
 
   /** The conversation the pane has open now (learnt by the agent scan), if any. */
@@ -1600,29 +1736,36 @@ class AppState {
    *  says, and the pane continues its conversation on the next free account (or stays, saying why). */
   private async onLimitNotice(pane: Pane, line: string, seenAt: number): Promise<void> {
     const from = this.accountById(pane.ref);
-    if (!from) return;
+    if (!from || this.rotating.has(pane.id)) return;
     this.rotating.add(pane.id);
     try {
       const nowSec = Date.now() / 1000;
       const until = limitUntilSec(line, this.quota[from.id]?.sevenDay?.resetsAt, new Date(seenAt));
       this.limitedUntil = { ...pruneLimited(this.limitedUntil, nowSec), [from.id]: until };
+      this.persist(); // the mark survives a restart (accountLimits)
       const name = displayName(from.name);
       const time = fmtWhen(until);
+      // A pane opened with a tag rotates inside it, and only while that tag's own switch is on too.
+      const tag = this.tagOf(pane);
+      if (tag && !TG.tagRotates(tag, this.settings.autoRotateOnLimit)) { this.rotateNotice(t('store.autoRotate.tagOff', { name, tag: tag.name, time })); return; }
       const sid = this.liveSessionId(pane);
       if (!sid) { this.rotateNotice(t('store.autoRotate.noSession', { name, time })); return; }
       const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: this.quota[acc.id] }));
+      const snap = tag ? ($state.snapshot(tag) as AccountTag) : undefined;
       // An account without a copy of the conversation is skipped (only for this choice) and the next one is tried.
       const skipped: Record<string, number> = {};
       let to: Account | undefined;
       let missing: Account | undefined;
       for (let i = 0; i < cands.length && !to; i++) {
-        const choice = nextAccountOnLimit(this.settings.accountPolicy, cands, from.id, { ...this.limitedUntil, ...skipped }, nowSec);
+        const choice: RotationChoice = snap
+          ? nextAccountInTag(snap, cands, from.id, this.limitedUntil, nowSec, Object.keys(skipped))
+          : nextAccountOnLimit(this.settings.accountPolicy, cands, from.id, { ...this.limitedUntil, ...skipped }, nowSec);
         if (choice.kind === 'none') {
           if (missing) { this.rotateNotice(t('store.autoRotate.notInTarget', { name, to: displayName(missing.name), time })); return; }
           const s = choice.soonest;
           this.rotateNotice(s && Number.isFinite(s.at)
             ? t('store.autoRotate.allExhausted', { name, soonest: displayName(s.acc.name), wait: fmtDuration(s.at - nowSec) })
-            : t('store.autoRotate.noOther', { name, time }));
+            : tag ? t('store.autoRotate.noOtherInTag', { name, tag: tag.name, time }) : t('store.autoRotate.noOther', { name, time }));
           return;
         }
         let exists = false;
@@ -1633,13 +1776,14 @@ class AppState {
       if (!to) return;
       // The pane may have been closed, switched by hand or relaunched while the disk was checked, or the user may have
       // started typing: then the notice goes back to waiting (the next scan decides again).
-      if (this.paneById(pane.id) !== pane || pane.ref !== from.id || this.liveSessionId(pane) !== sid) return;
+      if (this.paneById(pane.id) !== pane || pane.ref !== from.id || this.liveSessionId(pane) !== sid || pane.tagId !== tag?.id) return;
       if (this.drafts.get(pane.id)?.draft) {
         const w = this.limitWatch.get(pane.id);
         if (w) this.limitWatch.set(pane.id, { ...w, pending: { line, at: seenAt }, cooldownUntil: 0 });
         return;
       }
       const vars = { from: name, to: displayName(to.name), time };
+      if (tag) this.setTags(TG.markUsed(this.tagsCopy(), tag.id, to.id));
       try {
         await this.relaunchOn(pane, to, sid, t('store.autoRotate.banner', vars));
       } catch (e) {
@@ -1696,13 +1840,16 @@ class AppState {
         const pane = this.basePane('ssh', 'bot', t('store.pane.remoteClaude', { name: displayName(acc.name), host: h.name || h.host }), h.id,
           remoteClaudeSpec(h, remote, this.settings.sshHostKeyPolicy));
         pane.remote = remote;
+        if (req.tagId && this.accountTags.some((x) => x.id === req.tagId)) pane.tagId = req.tagId;
         return pane;
       }
       case 'claude': {
         const acc = this.accountById(req.accountId);
         if (!acc) return null;
-        return this.basePane('agent', 'bot', `Claude · ${acc.name}`, acc.id,
+        const pane = this.basePane('agent', 'bot', `Claude · ${acc.name}`, acc.id,
           claudeSpec(acc, { cwd: req.cwd ?? (this.settings.agentCwd || this.home || undefined), resume: req.resume, settingsPath: this.usageSettings || undefined, mcpConfig: this.mcpConfigPath }));
+        if (req.tagId && this.accountTags.some((x) => x.id === req.tagId)) pane.tagId = req.tagId;
+        return pane;
       }
       case 'codex':
         return this.basePane('agent', 'bot', 'Codex', 'codex', codexSpec({ cwd: this.home || undefined }));
@@ -1898,21 +2045,68 @@ class AppState {
     this.persist();
   }
 
-  /** "Open Claude here": with `accountId`, that account; with `null`, the one the account policy picks among the accounts
-   *  that hold a token. */
-  openRemoteClaude(hostId: string, accountId: string | null, keepAlive = false, target?: { col: number; row: number }): void {
+  /**
+   * "Open Claude here" and a click on a host. `want`: automatic (the account policy), a tag (its queue and policy) or one
+   * account; `null` = the host's default (`claudeAccount`, automatic when it has none). The account is always one that holds a
+   * token (hostclaude.ts `resolveRemote`). Returns 'manual' when automatic was asked for under the manual policy with several
+   * accounts: the caller offers the list instead.
+   */
+  openRemoteClaude(hostId: string, want: ClaudeTarget | null, keepAlive = false, cell?: { col: number; row: number }): 'manual' | void {
     if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
-    const cands = tokenAccounts(this.accounts, this.sshOnlyAccounts);
-    let id = accountId;
-    if (id === null) {
-      const pick = pickAccount(this.settings.accountPolicy, cands.map((acc) => ({ acc, loggedIn: true, quota: this.quota[acc.id] })), this.settings.lastRemoteAccountId, Date.now() / 1000);
-      if (!pick) { this.toast(t('store.toast.noTokenAccount')); return; }
-      this.settings.lastRemoteAccountId = pick.acc.id;
-      this.toast(t('store.toast.accountPicked', { name: displayName(pick.acc.name), reason: pick.reason }));
-      id = pick.acc.id;
+    const h = this.hosts.find((x) => x.id === hostId);
+    if (!h) return;
+    const target = want ?? targetOf(h.claudeAccount);
+    const accs = tokenAccounts(this.accounts, this.sshOnlyAccounts);
+    const r = resolveRemote(target, {
+      tokenAccounts: accs, tags: this.tagsCopy(), quota: this.quota, limitedUntil: this.limitedUntil,
+      policy: this.settings.accountPolicy, lastRemote: this.settings.lastRemoteAccountId, now: Date.now() / 1000,
+    });
+    if (!r.ok) {
+      if (r.error === 'manual') return 'manual';
+      this.toast(r.error === 'tagEmpty' ? t('store.toast.tagNoTokenAccount', { tag: r.tag ?? '' })
+        : r.error === 'tagGone' ? t('store.toast.tagGone') : t('store.toast.noTokenAccount'));
+      return;
     }
-    if (!cands.some((a) => a.id === id)) { this.toast(t('store.toast.noTokenAccount')); return; }
-    this.open({ kind: 'remoteclaude', hostId, accountId: id, keepAlive }, target);
+    const acc = accs.find((a) => a.id === r.accountId);
+    if (r.tagId) this.setTags(TG.markUsed(this.tagsCopy(), r.tagId, r.accountId)); // the tag's own pointer
+    else if (target.kind === 'auto') this.settings.lastRemoteAccountId = r.accountId;
+    if (r.reason && acc) this.toast(t('store.toast.accountPicked', { name: displayName(acc.name), reason: r.reason }));
+    this.open({ kind: 'remoteclaude', hostId, accountId: r.accountId, keepAlive, ...(r.tagId ? { tagId: r.tagId } : {}) }, cell);
+  }
+
+  /** The name of a host's default (its tag's or account's), or undefined when it has none (automatic). */
+  hostDefaultLabel(h: Pick<Host, 'claudeAccount'>): string | undefined {
+    const d = h.claudeAccount;
+    if (!d) return undefined;
+    if ('tag' in d) return this.accountTags.find((x) => x.id === d.tag)?.name;
+    const a = this.remoteAccountById(d.account);
+    return a ? displayName(a.name) : undefined;
+  }
+
+  /** What "Open Claude here" offers on host `h` (ctxitems.ts `remoteClaudeChoices`). */
+  remoteClaudeMenu(h: Host, keepAlive: boolean): RemoteClaudeMenu {
+    const accs = tokenAccounts(this.accounts, this.sshOnlyAccounts);
+    const ids = new Set(accs.map((a) => a.id));
+    return {
+      accounts: accs.map((a) => ({ id: a.id, name: displayName(a.name), sshOnly: isSshOnly(a), limit: limitText(this.limitOf(a.id)) })),
+      tags: this.accountTags.filter((tg) => tg.accounts.some((id) => ids.has(id))).map((tg) => ({ id: tg.id, name: tg.name })),
+      auto: this.settings.accountPolicy !== 'manual',
+      hostDefault: this.hostDefaultLabel(h),
+      keepAlive,
+      open: (target, keep) => { this.openRemoteClaude(h.id, target, keep); },
+    };
+  }
+
+  /** A plain click (or Enter in the palette) on a saved host opens Claude there (see `clickOpensClaude`). */
+  get hostClickOpensClaude(): boolean {
+    return clickOpensClaude(this.settings, tokenAccounts(this.accounts, this.sshOnlyAccounts).length);
+  }
+
+  /** A click on a saved host: Claude with the host's default when `hostClickOpensClaude`, the shell with `shell` (Shift) or
+   *  otherwise. 'manual' = the caller offers the account list (automatic under the manual policy). */
+  clickHost(hostId: string, shell = false, cell?: { col: number; row: number }): 'manual' | void {
+    if (!shell && this.hostClickOpensClaude) return this.openRemoteClaude(hostId, null, false, cell);
+    this.open({ kind: 'host', id: hostId }, cell);
   }
 
   /** Title of a remote pane: the account its session really runs with when the server said so (display only). */
@@ -1952,7 +2146,7 @@ class AppState {
 
   /** A remote pane becomes a plain SSH pane of its host (title and icon too). */
   private demote(p: Pane, h: Host | undefined): void {
-    delete p.remote; delete p.spec.remoteClaude;
+    delete p.remote; delete p.spec.remoteClaude; delete p.tagId;
     if (!h) return;
     p.spec = sshSpec(h, this.settings.sshHostKeyPolicy);
     p.title = h.name || h.host;
@@ -2060,6 +2254,9 @@ class AppState {
     this.sshOnlyAccounts = this.sshOnlyAccounts.filter((x) => x.id !== id);
     if (this.settings.lastRemoteAccountId === id) this.settings.lastRemoteAccountId = undefined;
     if (this.quota[id]) { const q = { ...this.quota }; delete q[id]; this.quota = q; }
+    this.accountTags = TG.pruneTags(this.tagsCopy(), this.accounts, this.sshOnlyAccounts);
+    this.forgetLimits(id);
+    this.pruneAccountRefs();
     this.demoteFor(id);
     this.persistNow();
     this.toast(t('store.toast.accountRemoved', { name: displayName(a.name) }));
@@ -2578,7 +2775,7 @@ class AppState {
     // A restore never deletes a token (backup.ts keeps the SSH-only accounts that hold one here).
     this.sshOnlyAccounts = normalizeSshOnly(next.sshOnlyAccounts ?? $state.snapshot(this.sshOnlyAccounts), next.accounts.map((a) => a.id));
     this.ignoredDirs = next.ignoredDirs;
-    this.accountTags = TG.pruneTags(TG.normalizeTags(next.accountTags ?? this.tagsCopy()), next.accounts);
+    this.accountTags = TG.pruneTags(TG.normalizeTags(next.accountTags ?? this.tagsCopy()), next.accounts, this.sshOnlyAccounts);
     this.workspaces = next.workspaces;
     if (next.savedWorkspaces) this.savedWorkspaces = SW.normalizeSaved(next.savedWorkspaces);
     this.activeId = next.workspaces.some((w) => w.id === next.activeId) ? next.activeId : next.workspaces[0].id;
@@ -2590,6 +2787,7 @@ class AppState {
       if (b && a && !sameDestination(b, a)) this.demote(p, a);
     }
     for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p); // as at startup: host panes take their access method
+    this.pruneAccountRefs();
     this.replaceSettings(next.settings);
     // A custom theme with the same id and other colors doesn't change `settings.theme`: apply the theme anyway (if it's the same object, it does nothing).
     T.applyOptions(this.termOptions());

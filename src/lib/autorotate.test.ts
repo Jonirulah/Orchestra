@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ARM_SETTLE_MS, DEFAULT_LIMIT_MS, PENDING_MAX_MS, freesAt, IDLE_SCANS_TO_DISARM, LIMIT_COOLDOWN_MS, findUsageLimitLine, limitUntilSec, freshWatch, isLimitLine, limitLines, limitUntil, nextAccountOnLimit,
+  ARM_SETTLE_MS, DEFAULT_LIMIT_MS, PENDING_MAX_MS, freesAt, IDLE_SCANS_TO_DISARM, LIMIT_COOLDOWN_MS, findUsageLimitLine, limitUntilSec, freshWatch, isLimitLine, limitLines, limitUntil, nextAccountInTag, nextAccountOnLimit,
   parseResetTime, pruneLimited, watchLaunch, watchScan, watchSubmit, withLimitNotice,
 } from './autorotate.ts';
 import type { LimitWatch } from './autorotate.ts';
@@ -268,4 +268,27 @@ test('a relaunch forgets a pending notice of the old process and disarms', () =>
   const w = watchLaunch(r.state);
   assert.deepEqual(w, freshWatch(r.state.cooldownUntil));
   assert.equal(scan(w, 5).act, null);
+});
+
+// ---------- rotation inside a tag ----------
+
+test('nextAccountInTag: only members of the tag, never the one that hit its limit, an excluded one or a limited one', () => {
+  const tg = { id: 't', name: 'T', accounts: ['a', 'b', 'c'], policy: 'in-order' as const };
+  const cs = [cand('a', q(10, NOW + 3600)), cand('b', q(10, NOW + 3600)), cand('c', q(10, NOW + 3600)), cand('out', q(0, NOW + 3600))];
+  const pick = (from: string, limited: Record<string, number> = {}, exclude: string[] = []) => {
+    const r = nextAccountInTag(tg, cs, from, limited, NOW, exclude);
+    return r.kind === 'switch' ? r.acc.id : null;
+  };
+  assert.equal(pick('a'), 'b', 'in order, after the one that hit its limit');
+  assert.equal(pick('a', { b: NOW + 600 }), 'c', 'a notice seen earlier counts as exhausted');
+  assert.equal(pick('a', {}, ['b']), 'c', 'an excluded one (no copy of the conversation) is skipped');
+  assert.equal(pick('a', {}, ['b', 'c']), null, 'never a non-member, even the freest one');
+});
+
+test('nextAccountInTag: when no member is free it says which one frees up first', () => {
+  const tg = { id: 't', name: 'T', accounts: ['a', 'b'], policy: 'most-free' as const };
+  const cs = [cand('a', q(10, NOW + 3600)), cand('b', q(100, NOW + 900)), cand('out', q(0, NOW + 3600))];
+  const r = nextAccountInTag(tg, cs, 'a', { a: NOW + 5000 }, NOW);
+  assert.equal(r.kind, 'none');
+  assert.ok(r.kind === 'none' && r.soonest?.acc.id === 'b' && r.soonest.at === NOW + 900);
 });

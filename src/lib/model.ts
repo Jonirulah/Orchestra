@@ -5,8 +5,8 @@ import type { ItemId } from './statusbar.ts';
 import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
 import type { SiLevel } from './simode.ts';
-import type { RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
-import { validRemoteDir } from './remotelaunch.ts';
+import type { HostClaude, RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
+import { cleanHostClaude, validRemoteDir } from './remotelaunch.ts';
 import { KIND_IDS, commandHead, expandEnv, isLoginCommand, joinWin, kindOf, plainCommand, resumePattern, resumeSuffix } from './agentkinds.ts';
 
 export type PaneKind = 'shell' | 'ssh' | 'agent';
@@ -43,6 +43,9 @@ export interface Pane {
   siHooked?: boolean;
   /** SSH pane that runs Claude Code on its host with an account token (see remotelaunch.ts). */
   remote?: RemoteClaudePane;
+  /** The account tag this pane was opened with (acctags.ts), local or remote: rotation on a usage limit and "Next account in
+   *  tag" stay inside it. Dropped when the tag is deleted or the user switches to an account outside it. */
+  tagId?: string;
 }
 
 /** `id` = session UUID; `dir` = folder of the account where its transcript lives; `ended` = the user closed it (/exit);
@@ -106,6 +109,8 @@ export interface Host {
   forwards?: SavedForward[];
   /** Folder where "Open Claude here" starts Claude Code on this host (`~` when absent). */
   claudeDir?: string;
+  /** Which account "Open Claude here" and a click on the host use: a tag or an account, by id (absent = automatic). */
+  claudeAccount?: HostClaude;
   notes?: string;
   agentAccess: AgentAccess;
 }
@@ -485,14 +490,17 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
   // Same rule as the remote script (remotelaunch.ts `validRemoteDir`): anything else is dropped (= `~`).
   const cd = (raw as { claudeDir?: unknown }).claudeDir;
   if (typeof cd === 'string' && validRemoteDir(cd) && cd.trim() !== '~') h.claudeDir = cd.trim(); else delete h.claudeDir;
+  const ca = cleanHostClaude((raw as { claudeAccount?: unknown }).claudeAccount);
+  if (ca) h.claudeAccount = ca; else delete h.claudeAccount;
   return h;
 }
 
 /** What is exported from a host: no internal id or vault flags, and never secrets. Nor `claudeStatus` or `agentAccess`: only
- *  the user turns them on, on this machine (one makes Orchestra answer that host's terminal output, the other lets agents use it). */
+ *  the user turns them on, on this machine (one makes Orchestra answer that host's terminal output, the other lets agents use it).
+ *  Nor `claudeAccount`: it names this computer's account and tag ids, which mean nothing (or something else) elsewhere. */
 export function exportHosts(hosts: Host[]): string {
   const out = hosts.map((h) => {
-    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, agentAccess: _a, ...rest } = h;
+    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, agentAccess: _a, claudeAccount: _ca, ...rest } = h;
     return rest;
   });
   return JSON.stringify({ orchestraHosts: 1, hosts: out }, null, 2);

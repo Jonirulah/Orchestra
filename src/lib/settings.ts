@@ -124,6 +124,9 @@ export interface Settings {
   /** Run Claude Code on SSH hosts with an account's `claude setup-token` token (delivered by a handshake; see docs/SECURITY.md).
    *  Off by default; never imported from a pasted JSON or a backup. */
   remoteClaude: boolean;
+  /** With `remoteClaude` on and an account holding a token, a click on a saved host opens Claude there (the host's default
+   *  account or tag); Shift+click, Shift+Enter in the palette and "Connect (shell)" open the shell. No effect otherwise. */
+  hostClickClaude: boolean;
   /** Auto-compact when idle (experimental, off by default). */
   autoCompact: boolean;
   /** Minimum context (thousands of tokens) to compact. */
@@ -277,6 +280,7 @@ export const DEFAULTS: Settings = {
   usageQueryMin: 5,
   usageRenew: true,
   remoteClaude: false,
+  hostClickClaude: true,
   autoCompact: false,
   autoCompactCtxK: 150,
   autoCompactAfterMin: 50,
@@ -373,7 +377,7 @@ export const LIMITS = {
 export const SECTION_KEYS = {
   general: ['closeToTray', 'confirmClose', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'autoUpdate'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
-  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
+  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
   sshkeys: [
     'sshHostKeyPolicy', 'sftpDownloadDir', 'sftpAskDownload', 'portsDetect', 'portsAutoOpen',
@@ -478,6 +482,7 @@ export function clampSettings(raw: unknown): Settings {
     usageQueryMin: num(r.usageQueryMin, LIMITS.usageQueryMin, D.usageQueryMin),
     usageRenew: bool(r.usageRenew, D.usageRenew),
     remoteClaude: bool(r.remoteClaude, D.remoteClaude),
+    hostClickClaude: bool(r.hostClickClaude, D.hostClickClaude),
     autoCompact: bool(r.autoCompact, D.autoCompact),
     autoCompactCtxK: num(r.autoCompactCtxK, LIMITS.autoCompactCtxK, D.autoCompactCtxK),
     autoCompactAfterMin: num(r.autoCompactAfterMin, LIMITS.autoCompactAfterMin, D.autoCompactAfterMin),
@@ -545,7 +550,7 @@ export type ImportResult =
   | { ok: false; error: string };
 
 /** Settings that neither a pasted JSON nor a backup change: they grant access or free rein, only changed by hand. */
-export const NEVER_IMPORTED_KEYS = ['usageQuery', 'claudeTrustFolder', 'claudeBypass', 'remoteClaude'] as const;
+export const NEVER_IMPORTED_KEYS = ['usageQuery', 'claudeTrustFolder', 'claudeBypass', 'remoteClaude', 'hostClickClaude'] as const;
 
 /** Reads a JSON pasted by the user and merges it over the current settings (validated with clampSettings). */
 export function parseImport(text: string, cur: Settings): ImportResult {
@@ -555,12 +560,12 @@ export function parseImport(text: string, cur: Settings): ImportResult {
   const known = new Set(Object.keys(DEFAULTS).concat('lastAccountId'));
   // The usage query reads a token: it is only turned on from the dialog (with its confirmation), never through a pasted JSON.
   // Trusting folders and skipping permissions give Claude free rein: only turned on by hand in Settings (see NEVER_IMPORTED_KEYS).
-  // Remote Claude sends an account token to a server: same rule.
+  // Remote Claude sends an account token to a server: same rule, and so does making a click on a host send one.
   const NEVER_IMPORTED: string[] = [...NEVER_IMPORTED_KEYS];
   const applied = Object.keys(raw).filter((k) => known.has(k) && !NEVER_IMPORTED.includes(k));
   const ignored = Object.keys(raw).filter((k) => !known.has(k) || NEVER_IMPORTED.includes(k));
   if (!applied.length) return { ok: false, error: t('store.import.noKnownSettings') };
-  const merged = { ...cur, ...raw, usageQuery: cur.usageQuery, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude };
+  const merged = { ...cur, ...raw, usageQuery: cur.usageQuery, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude };
   return { ok: true, settings: clampSettings(merged), applied, ignored };
 }
 

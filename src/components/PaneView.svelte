@@ -18,6 +18,7 @@
   import SiLine from './SiLine.svelte';
   import { siAvailable } from '../lib/simode.ts';
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
+  import { limitText } from '../lib/acclimits.ts';
 
   let { pane, maximized = false }: { pane: Pane; maximized?: boolean } = $props();
 
@@ -108,6 +109,21 @@
   const kept = $derived(!!pane.remote?.tmux);
   const liveAcc = $derived(pane.remote?.liveAccountId ? app.remoteAccountById(pane.remote.liveAccountId) : undefined);
   const chosenAcc = $derived(pane.remote ? app.remoteAccountById(pane.remote.accountId) : undefined);
+  /** The account tag this pane was opened with (rotation and "Next account in tag" stay inside it). */
+  const tag = $derived(app.tagOf(pane));
+  // "Next account in tag": local Claude panes only for now (remote ones get their account switch with remote rotation).
+  let nextArmed = $state(false);
+  let nextTimer: number | undefined;
+  async function nextInTag() {
+    if ((await app.nextInTag(pane.id, nextArmed)) === 'busy') {
+      // A turn is running or there is text in the prompt: relaunching would cut it. A second click goes ahead.
+      nextArmed = true;
+      clearTimeout(nextTimer);
+      nextTimer = window.setTimeout(() => (nextArmed = false), 2600);
+      return;
+    }
+    nextArmed = false;
+  }
   function close() {
     if (!kept && (exited || armed || !app.settings.confirmClose)) { app.closePane(pane.id); return; }
     if (kept && armed) { app.closePane(pane.id); return; }
@@ -177,15 +193,22 @@
             <div class="mh">{head[0]}<code>--continue</code>{head[1] ?? ''}</div> <!-- i18n-ignore: CLI flag -->
             {#each app.claudeAccounts as a (a.id)}
               {@const pr = app.profileOf(a)}
+              {@const lim = limitText(app.limitOf(a.id))}
               <button class="mi" class:cur={a.id === pane.ref} onclick={() => { acctOpen = false; if (a.id !== pane.ref) void app.switchAccount(pane.id, a.id); }}>
                 <span class="cdot" style:background={a.color}></span>
-                <span class="mt"><b>{displayName(a.name)}</b><small>{pr?.loggedIn ? [pr.email, pr.plan].filter(Boolean).join(' · ') : t('pane.account.notLoggedIn')}</small></span>
+                <span class="mt"><b>{displayName(a.name)}{#if tag?.accounts.includes(a.id)}<i class="intag">{tag.name}</i>{/if}</b><small>{pr?.loggedIn ? [pr.email, pr.plan].filter(Boolean).join(' · ') : t('pane.account.notLoggedIn')}</small>{#if lim}<small class="lim">{lim}</small>{/if}</span>
                 {#if a.id === pane.ref}<span class="ck">●</span>{/if}
               </button>
             {/each}
           </div>
         {/if}
       </span>
+    {/if}
+
+    {#if tag && pane.kind === 'agent' && !pane.remote}
+      <button class="iconbtn tagbtn" class:armed={nextArmed} title={t('pane.nextInTagTitle', { tag: tag.name })} aria-label={t('pane.nextInTagTitle', { tag: tag.name })} onclick={() => void nextInTag()}>
+        {#if nextArmed}{t('pane.nextInTagConfirm')}{:else}<Icon name="swap" size={12} /><span class="tagname">{tag.name}</span>{/if}
+      </button>
     {/if}
 
     <span class="grow"></span>
@@ -335,6 +358,11 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
   .mt { display: grid; flex: 1; min-width: 0; }
   .mt small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ck { color: var(--accent); font-size: 10px; }
+  .mt small.lim { color: var(--warn); }
+  .intag { font-style: normal; font-weight: 400; font-size: 10px; color: var(--muted); border: 1px solid var(--border-strong); border-radius: 4px; padding: 0 4px; margin-left: 6px; }
+  /* "Next account in tag": the tag's name, shortened. */
+  .tagbtn { width: auto; gap: 4px; padding: 0 6px; font-size: 10.5px; display: inline-flex; align-items: center; }
+  .tagname { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* Under the header while the agent waits on a Second Opinion call. */
   .consult { position: absolute; top: 0; right: 10px; z-index: 3; max-width: calc(100% - 20px); display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 9px; font-size: 10.5px; color: var(--accent); background: var(--panel); border: 1px solid var(--border); border-top: none; border-radius: 0 0 7px 7px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3); white-space: nowrap; overflow: hidden; }
   .consult span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }

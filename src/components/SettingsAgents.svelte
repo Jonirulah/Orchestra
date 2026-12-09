@@ -256,6 +256,16 @@
   </div>
 {/if}
 
+{#if s.remoteClaude}
+  <div class="s-row">
+    <div class="lbl">
+      <b>{t('settings.agents.hostClickLabel')}</b>
+      <small>{t('settings.agents.hostClickHint')}</small>
+    </div>
+    <div class="ctl"><Toggle value={s.hostClickClaude} label={t('settings.agents.hostClickLabel')} onchange={(v) => app.setting('hostClickClaude', v)} /></div>
+  </div>
+{/if}
+
 <div class="s-row">
   <div class="lbl">
     <b>{t('settings.agents.cacheLabel')}</b>

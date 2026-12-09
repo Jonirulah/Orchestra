@@ -118,6 +118,20 @@ export class RemoteClaudeHub {
 
   remoteQuota(accountId: string): RemoteQuota | undefined { return this.quota.get(accountId); }
 
+  /** What was saved from a previous run (already validated, acclimits.ts). A report that arrived meanwhile is newer: kept. */
+  seedQuota(saved: Readonly<Record<string, RemoteQuota>>): void {
+    for (const [id, q] of Object.entries(saved)) {
+      const cur = this.quota.get(id);
+      if (!cur || cur.at < q.at) this.quota.set(id, q);
+    }
+  }
+
+  /** Every account's last remote report, to save (no secret: percentages and times). */
+  quotaSnapshot(): Record<string, RemoteQuota> { return Object.fromEntries(this.quota); }
+
+  /** The account was removed: its remote usage goes too. */
+  dropQuota(accountId: string): void { this.quota.delete(accountId); }
+
   /** The pane exited, restarted or closed: everything it said is forgotten (its probe limit too). */
   forget(paneId: string): void {
     this.agents.delete(paneId);

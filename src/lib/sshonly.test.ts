@@ -90,10 +90,10 @@ test('the account policy picks among SSH-only accounts too (quota from their rem
 });
 
 test('host menu: SSH-only accounts are offered with a "token only" marker, local ones without', () => {
-  let opened: [string | null, boolean] | null = null;
+  let opened: [unknown, boolean] | null = null;
   const ctx: HostMenuCtx = {
     folder: '', folders: [], canUp: false, canDown: false, connect() {}, edit() {}, up() {}, down() {}, moveTo() {}, moveToNew() {}, remove() {},
-    claude: { accounts: [{ id: 'l1', name: 'Local' }, { id: 's1', name: 'Remote', sshOnly: true }], auto: true, keepAlive: false, open: (id, k) => { opened = [id, k]; } },
+    claude: { accounts: [{ id: 'l1', name: 'Local' }, { id: 's1', name: 'Remote', sshOnly: true }], tags: [], auto: true, keepAlive: false, open: (id, k) => { opened = [id, k]; } },
   };
   const claude = hostMenu(ctx).find((i) => i.id === 'claude');
   const kids = claude?.children ?? [];
@@ -102,14 +102,15 @@ test('host menu: SSH-only accounts are offered with a "token only" marker, local
   assert.equal(s1?.hint, 'token only');
   assert.equal(l1?.hint, undefined);
   s1?.run?.();
-  assert.deepEqual(opened, ['s1', false]);
+  assert.deepEqual(opened, [{ kind: 'account', id: 's1' }, false]);
 });
 
-// ---------- where they don't appear ----------
+// ---------- tags ----------
 
-test('tags never hold an SSH-only account (tags are for local launch)', () => {
-  const tags = pruneTags([{ id: 't1', name: 'T', accounts: ['l1', 's1'], policy: 'most-free' }], [local('l1')]);
-  assert.deepEqual(tags[0].accounts, ['l1']);
+test('tags hold an SSH-only account only when it is in the SSH-only list (not a stray id)', () => {
+  const tags = pruneTags([{ id: 't1', name: 'T', accounts: ['l1', 's1', 'ghost'], policy: 'most-free' }], [local('l1')], [sshOnly('s1')]);
+  assert.deepEqual(tags[0].accounts, ['l1', 's1']);
+  assert.deepEqual(pruneTags(tags, [local('l1')], [])[0].accounts, ['l1'], 'without the list it goes');
 });
 
 // ---------- backups ----------

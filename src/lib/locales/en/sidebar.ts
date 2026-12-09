@@ -50,6 +50,8 @@ export default {
   'sidebar.ssh.folder.renameAria': 'Folder name',
   'sidebar.ssh.folder.title': 'Click to fold · drag to reorder · right-click for options',
   'sidebar.ssh.hostTitle': 'Connect · drag onto the grid to open it there, or among the hosts to reorder (Alt+↑/↓)',
+  'sidebar.ssh.hostTitleClaude': 'Click: Claude here ({name}) · Shift+click: shell · drag onto the grid for a shell there, or among the hosts to reorder (Alt+↑/↓)',
+  'sidebar.ssh.hostAuto': 'automatic',
   'sidebar.ssh.folderCount': '{n} hosts in this folder',
   'sidebar.ssh.fromConfigHead': 'From ~/.ssh/config',
 } as const;
