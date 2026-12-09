@@ -20,7 +20,7 @@ export interface PaneSpec {
   cwd?: string;
   env?: Record<string, string>;
   /** Remote Claude pane: Rust appends the remote command and delivers the account token (only its vault entry NAME is here).
-   *  Rebuilt from the saved host and account at every launch (see remotelaunch.ts); never saved in a backup or saved workspace. */
+   *  Rebuilt from the saved host and account at every launch (see remotelaunch.ts); never saved in a backup, a saved or a closed tab. */
   remoteClaude?: RemoteClaudeSpawn;
 }
 
