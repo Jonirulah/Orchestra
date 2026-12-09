@@ -318,6 +318,21 @@ When it cannot read the server, the bar shows `n/a` and a tooltip with the reaso
 
 ![Server metrics unavailable](screenshots/statusbar-remote-unavailable.png)
 
+### Machine load in each pane
+
+Settings → General → **Show machine load in each pane** (off by default) adds a thin line under every pane with the CPU, RAM and, when
+there is a GPU, GPU and VRAM of the machine the pane runs on, so you can watch several servers at once:
+
+- **Local panes** (terminals, agents) show this computer.
+- **SSH panes** show the server when its host has **Show server metrics in the status bar** on, through the same small connection
+  as the status bar (never a second one). Other SSH panes show a hint instead: *Server load off for this host*, or *No server load for
+  ~/.ssh/config hosts* (save the host to turn it on). They never show your computer's numbers.
+- Each machine is read once however many panes show it, and only while one of its panes is on screen (plus a minute after, so switching
+  tabs does not reconnect). Nothing is read while the window is hidden.
+- If the server cannot be read, the line says *Server load unavailable*; hover it for the reason (the same as in the status bar).
+  A host that failed is not tried again on every tab switch: close all its panes and open one to retry.
+- The intervals are the status bar's (*Interval* and *Server metrics interval*); with the bar off they appear under this setting.
+
 ### Claude status from an SSH host
 
 When you run Claude Code inside an SSH pane, Orchestra can show it under **ACTIVE AGENTS** like a local agent. In the host dialog

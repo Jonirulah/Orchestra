@@ -426,9 +426,11 @@ stored Host / `cfg:` alias / quick-connect args, dedupe by `host:port`, ring buf
 
 ## Status bar (`metrics.rs`, `statusbar.ts`, `StatusBar.svelte`)
 
-Bottom bar, mounted only while `statusBar` is on. `StatusBar.svelte` calls the Rust command `metrics_sample` every `statusBarInterval`
-seconds (1–10, default 2) while the window is visible (`visibilitychange` stops/restarts the timer) and only if at least one item needs
-OS data (the `agents` and `usage` items read the store). `metrics.rs` keeps ONE `sysinfo` `System`/`Networks`/`Disks` behind a mutex and
+Bottom bar, mounted only while `statusBar` is on. `StatusBar.svelte` uses the shared local poller (`localload.svelte.ts`), which calls the
+Rust command `metrics_sample` every `statusBarInterval` seconds (1–10, default 2) while the window is visible (ticks are skipped while
+hidden and one runs on show) and only if at least one item needs OS data (the `agents` and `usage` items read the store). The poller is
+shared with the pane footers (*Machine load in each pane* below) because the Rust sampler measures CPU and rates between consecutive calls: a second
+timer would give one of them a window of a few ms. It is ref-counted and calls `metrics_reset` 1.5 s after its last user leaves. `metrics.rs` keeps ONE `sysinfo` `System`/`Networks`/`Disks` behind a mutex and
 refreshes only CPU, memory, interface counters and per-disk I/O counters. Rates (disk, network) are deltas of the cumulative counters
 divided by the real elapsed time (`rate_per_sec`: zero elapsed or a counter that goes down = 0). Loopback interfaces are excluded.
 The first sample after start has `ready:false` and zero rates. Disk figures are bytes/s: Windows exposes bytes (`IOCTL_DISK_PERFORMANCE`
@@ -472,6 +474,24 @@ a line must have every key once, unsigned integers, end with `end=1` and be at m
 CPU % comes from /proc/stat deltas (busy = user+nice+system+irq+softirq vs idle+iowait+steal), RAM used = total - available, net and
 disk rates use the REAL local time between received lines, a counter that goes down gives 0 and the first line has no rates.
 The demo (`backend.ts`) fakes samples, and a host named `bad.*` fakes a host-key failure.
+
+## Machine load in each pane (`panemetrics.ts`, `PaneMetricsHost.svelte`, `PaneMetrics.svelte`)
+
+Setting `paneMetrics` (default off). `PaneView` adds an 18 px footer (`PaneMetrics.svelte`) under every pane while it is on, whatever it
+shows, so a reading arriving never resizes the terminal. `paneMachine(pane, hosts, interval)` (pure) says where the pane runs: `local`
+(shell and agent panes), `remote` (an SSH pane, remote Claude panes included, of a saved host with `remoteMetrics`; key = `rmKey`) or `off`
+(host without the flag, a `cfg:` alias, a deleted host), which shows a hint and never local numbers. `footerView` adds the state: data, `…`
+(also while a sample has `ready:false`, so no fake 0 %), stale, unavailable with the reason in the tooltip.
+
+`PaneMetricsHost.svelte` renders nothing and is mounted in `App.svelte` outside the language `{#key}` (a remount would drop its state).
+`footerDemand(activeWs, hosts, live, interval, {enabled, covered})` gives what must be read: this computer if a visible, live local pane
+exists, and one `RmReq` per distinct server among the visible, live SSH panes. Visible = `visiblePanes(ws)`, the same function
+`Grid.svelte` renders from; `covered` = the MCP or Usage view is over the grid. This computer goes through the shared local poller. Servers
+go through `FooterMonitors`, its own references on the same Rust monitors as the status bar (the Rust count adds both up): a key no longer
+wanted lingers `LINGER_MS` (60 s) before its stop; a key whose snapshot is `unavailable` is kept while `desiredMonitors` (any live pane of
+that host, any tab) still lists it, so a failed host is not retried on every tab switch; and a key's `start` / `stop` are chained so a
+stop never reaches Rust before its start (a stop with no reference is a no-op there, so the start would leak). Snapshots of the held keys
+are read every second with `rmetrics_sample` (local IPC) into `paneLoad` (`panemetrics.svelte.ts`) while the window is visible.
 
 ## Claude on SSH hosts (`remoteclaude.ts`, `remoteclaudehub.ts`, `remotestatusline.ts`, `remote_claude.rs`)
 

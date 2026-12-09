@@ -6,6 +6,7 @@
   import TopBar from './components/TopBar.svelte';
   import Grid from './components/Grid.svelte';
   import StatusBar from './components/StatusBar.svelte';
+  import PaneMetricsHost from './components/PaneMetricsHost.svelte';
   import HostDialog from './components/HostDialog.svelte';
   import HostImport from './components/HostImport.svelte';
   import AccountDialog from './components/AccountDialog.svelte';
@@ -69,6 +70,8 @@
 }} />
 
 {#if app.ready}
+  <!-- Outside the language key: a remount would drop its server references and lingers (panemetrics.ts). -->
+  {#if app.settings.paneMetrics}<PaneMetricsHost />{/if}
   <!-- Changing the language remounts the whole UI (the xterms live outside, in terminals.ts, and PaneView detaches/reattaches them). -->
   {#key app.settings.language}
   <div class="shell" class:drawer={!!(app.consumptionPane || app.consumptionPath)} style:grid-template-columns={app.settings.sidebarOpen && !app.mcpFold ? `${app.settings.sidebarWidth}px 5px 1fr` : '1fr'}>

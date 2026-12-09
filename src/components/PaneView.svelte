@@ -16,6 +16,7 @@
   import GitChip from './GitChip.svelte';
   import PortsChip from './PortsChip.svelte';
   import SiLine from './SiLine.svelte';
+  import PaneMetrics from './PaneMetrics.svelte';
   import { siAvailable } from '../lib/simode.ts';
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
   import { limitText } from '../lib/acclimits.ts';
@@ -329,6 +330,7 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
     {/if}
     {#if dropOver}<div class="dropmark">{t('pane.dropHere')}</div>{/if}
   </div>
+  {#if app.settings.paneMetrics}<PaneMetrics {pane} />{/if}
 </section>
 
 <style>

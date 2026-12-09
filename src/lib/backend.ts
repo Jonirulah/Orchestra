@@ -1201,8 +1201,8 @@ export async function rmetricsStart(req: import('./remotemetrics.ts').RmReq): Pr
   if (inTauri) return invoke<string>('rmetrics_start', { req });
   return `${req.user ?? ''}@${req.host}:${req.port}|${req.jump ?? ''}`;
 }
-/** One pane fewer; at 0 the monitor stops ~10 s later. */
-export function rmetricsStop(key: string): void { if (inTauri) void invoke('rmetrics_stop', { key }); }
+/** One pane fewer; at 0 the monitor stops ~10 s later. Resolves once Rust has it (the footers order a key's stop after its start). */
+export function rmetricsStop(key: string): Promise<void> { return inTauri ? invoke<void>('rmetrics_stop', { key }) : Promise.resolve(); }
 /** Window hidden/visible: hidden for more than 60 s releases the link. */
 export function rmetricsHidden(hidden: boolean): void { if (inTauri) void invoke('rmetrics_hidden', { hidden }); }
 /** Last hour of this monitor's server (empty if it doesn't exist). In demo mode: a made-up hour, no swap. */

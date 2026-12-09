@@ -108,7 +108,8 @@ export interface Host {
   command?: string;
   /** Resumes/creates a persistent tmux session on the remote. */
   tmux?: boolean;
-  /** Opens a second small (non-interactive) SSH connection to show the server's CPU/RAM/disk/network in the status bar. Off by default. */
+  /** Opens a second small (non-interactive) SSH connection to show the server's CPU/RAM/disk/network in the status bar and, with
+   *  `paneMetrics`, in its panes' footers (panemetrics.ts). Off by default. */
   remoteMetrics?: boolean;
   /** Claude status from this host: answer Claude Code's status probe and read its OSC 7501/7502 in this host's SSH panes
    *  (remoteclaude.ts). Off by default. Installing the status line on the server is a separate, confirmed action. */

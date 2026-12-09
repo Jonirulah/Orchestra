@@ -6,6 +6,11 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ## [Unreleased]
 
 ### Added
+- **Machine load in each pane.** Settings → General → **Show machine load in each pane** (off by default) adds a thin line under every
+  visible pane with the CPU, RAM and GPU/VRAM of the machine it runs on: this computer for local panes, the server for SSH hosts with
+  *Show server metrics in the status bar* on (the same connection the status bar uses, read once per server and only while one of its
+  panes is on screen). Other SSH panes show a hint, never local numbers. The status bar and the footers now share one local sampler,
+  which also keeps the bar's disk and network rates right while the Settings preview is open.
 - **Automatic and 1 + 2 layouts.** *Automatic* follows the number of panes (1, 1|1, 1+2, 2×2, 3×2, 4×2, then 4×3 and 4×4) and
   grows instead of sending a pane to the background; *1 + 2* is one big pane on the left and two stacked on the right. Both are
   in the grid picker, the grid's right-click menu and the command palette. Settings → General → **New workspaces start with**
