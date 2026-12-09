@@ -610,7 +610,8 @@ class AppState {
     if (p.remote) this.refreshSshSpec(p, true);
     try { await this.refreshClaudeResume(p, forced); } catch { /* launch with whatever command it has */ }
     // A Codex / opencode pane restored before it learned its conversation (Orchestra closed meanwhile): look for it now.
-    if (p.remote?.agent && !p.remote.agentSession && p.remote.agentSince) await this.learnAgentSession(id);
+    // (Not a pane just opened: nothing to learn yet, and it must not adopt another pane's fresh conversation.)
+    if (p.remote?.agent && !p.remote.agentSession && p.remote.agentSince && Date.now() - p.remote.agentSince > 15_000) await this.learnAgentSession(id);
     return !this.paneById(id)?.held;
   }
 
