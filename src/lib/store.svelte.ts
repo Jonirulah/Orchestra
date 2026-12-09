@@ -2837,12 +2837,14 @@ class AppState {
     const p = this.paneById(id);
     if (!bar || !p?.remote) return;
     const elsewhere = new Set(this.allPanes.filter((o) => o !== p && o.ref === p.ref && o.remote).map((o) => o.remote!.sessionId));
+    // The new process reports the pane's own conversation: the ids it left may be resumed again on purpose from now on.
+    if (bar.sessionId && bar.sessionId === p.remote.sessionId) this.retiredIds.delete(id);
     const f = followBar(p.remote, bar, { lastName: this.barNames.get(id), openElsewhere: elsewhere, retired: this.retiredIds.get(id) ?? new Set() });
-    if (f.seenName) this.barNames.set(id, f.seenName);
-    if (!f.sessionId && !f.cwd && !f.name) return;
+    if (f.seenName !== undefined) this.barNames.set(id, f.seenName);
+    if (!f.sessionId && !f.cwd && f.name === undefined) return;
     if (f.sessionId) p.remote.sessionId = f.sessionId;
     if (f.cwd) p.remote.cwd = f.cwd;
-    if (f.name) { p.remote.name = f.name; this.remoteTitle(p); }
+    if (f.name !== undefined) { if (f.name) p.remote.name = f.name; else delete p.remote.name; this.remoteTitle(p); }
     this.refreshSshSpec(p, true);
     this.persist();
   }
@@ -2891,6 +2893,9 @@ class AppState {
       // Kept alive: a new tmux session (the old one, with the old conversation, is ended on the server), so a failed launch
       // can never reattach to the old conversation.
       if (old.tmux) { p.remote.tmux = newTmuxName(); delete p.remote.liveAccountId; this.endOnServer(p, old); }
+      // A name Claude gave the old conversation goes with it (one given in "Open Claude here…" stays).
+      if (old.name && old.name === this.barNames.get(id)) delete p.remote.name;
+      this.barNames.delete(id);
       this.barMuted.add(id);
       this.limitWatch.set(id, freshWatch(Date.now() + LIMIT_COOLDOWN_MS));
       this.limitFrom.delete(id);
@@ -2902,6 +2907,16 @@ class AppState {
       try {
         await T.restart($state.snapshot(p) as Pane, t('remote.session.newBanner'));
       } catch (e) {
+        // Refused or not spawned: a plain pane goes back to its conversation (Restart resumes it). A kept-alive one can't (its
+        // old session was ended): it keeps the new id and name for its next launch.
+        if (this.paneById(id) === p && p.remote && !old.tmux) {
+          p.remote.sessionId = old.sessionId;
+          if (old.name) p.remote.name = old.name;
+          retired.delete(old.sessionId);
+          this.remoteTitle(p);
+          this.refreshSshSpec(p, true);
+          this.persist();
+        }
         this.barMuted.delete(id);
         this.setLive(id, { state: 'exited', code: -1 });
         this.toast(t('remote.session.newFailed', { error: e instanceof Error ? e.message : String(e) }));
@@ -2928,7 +2943,7 @@ class AppState {
       const r = p.remote;
       if (!r || (r.accountId !== id && r.liveAccountId !== id)) continue;
       if (r.tmux) this.endOnServer(p);
-      if (!launchableAccount(this.accounts, this.sshOnlyAccounts, r.accountId)) {
+      if (!isServerLogin(r.accountId) && !launchableAccount(this.accounts, this.sshOnlyAccounts, r.accountId)) {
         this.demote(p, p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined);
       } else if (r.liveAccountId) {
         delete r.liveAccountId; // its session was just ended: the next launch creates one with the chosen account

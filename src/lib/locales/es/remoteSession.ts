@@ -6,7 +6,7 @@ export default {
   'remote.session.newBanner': '── conversación nueva ──',
   'remote.session.newFailed': 'No se pudo empezar una conversación nueva: {error}',
   'remote.session.newTitle': 'Reiniciar con una conversación nueva',
-  'remote.session.newConfirm': 'Claude está trabajando · ¿conversación nueva?',
+  'remote.session.newConfirm': 'Claude puede estar trabajando · ¿conversación nueva?',
   'remote.session.ctx.options': 'Carpeta, nombre y argumentos…',
   'remote.session.dialog.title': 'Abrir Claude en {host}',
   'remote.session.dialog.account': 'Cuenta',

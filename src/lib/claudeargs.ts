@@ -1,5 +1,5 @@
 // Extra `claude` arguments of a Claude pane on an SSH host ("Open Claude here…" and the host's defaults): the text the user
-// types ("--dangerously-skip-permissions --model opus") to a list and back. Pure module, tested with node --test.
+// types ("--dangerously-skip-permissions --model=opus") to a list and back. Pure module, tested with node --test.
 //
 // The rule that counts is Rust's (`remote_launch::validate_claude_args`): the arguments end up inside the remote `sh -c`
 // script, so they are checked again there and a launch with a bad one is refused. This copy only tells the user before.

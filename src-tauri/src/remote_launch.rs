@@ -323,9 +323,10 @@ fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>, ar
         // Only a session that got its handshake is "ready": one left waiting for it (a drop during the handshake) is recreated.
         s.push_str(&format!("{TMUX} set-environment -t \"={name}\" ORCHESTRA_READY 1 >/dev/null 2>&1; "));
     }
-    // The agent variables, never evaluated: `export "K=V"`. Names were checked in Rust; checked again here (a line that does
-    // not hold one is skipped: `[!…]` is the negation every sh, bash and zsh read in `case`). Then only `exec` runs.
-    s.push_str("for W in \"$@\"; do K=\"${W%%=*}\"; case \"$K\" in \"\"|[0-9]*|*[!A-Za-z0-9_]*) ;; *) export \"$K=${W#*=}\";; esac; done; unset W K D; set --; ");
+    // The agent variables, never evaluated: `export "K=V"`. Names were checked in Rust (`validate_remote_env`); no `case` check
+    // here: its `[!…]` negation is a history event for a csh/tcsh login shell, even inside single quotes, and `[^…]` is not read
+    // by dash. Then only `exec` runs.
+    s.push_str("for W in \"$@\"; do K=\"${W%%=*}\"; [ -n \"$K\" ] && export \"$K=${W#*=}\"; done; unset W K D; set --; ");
     let extra: String = args.iter().map(|a| format!(" \"{a}\"")).collect();
     let tok = if token { format!("{TOKEN_ENV}=\"$T\" ") } else { String::new() };
     s.push_str(&format!(

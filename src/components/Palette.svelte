@@ -28,9 +28,9 @@
     }
     if (!app.hasDefaultAccount('codex')) c.push({ label: 'Codex', icon: 'bot', run: open({ kind: 'codex' }) }); // i18n-ignore: product name
     // With "a click on a host opens Claude", Enter opens Claude there (the host's default) and Shift+Enter the shell.
-    const claudeClick = app.hostClickOpensClaude;
+    const claudeClickOn = (h: (typeof app.hosts)[number]) => app.clickOpensClaudeOn(h);
     for (const h of app.hosts) {
-      if (!claudeClick) { c.push({ label: `SSH · ${h.name || h.host}`, hint: h.group, icon: 'server', run: open({ kind: 'host', id: h.id }) }); continue; }
+      if (!claudeClickOn(h)) { c.push({ label: `SSH · ${h.name || h.host}`, hint: h.group, icon: 'server', run: open({ kind: 'host', id: h.id }) }); continue; }
       c.push({
         label: `SSH · ${h.name || h.host}`, hint: [h.group, t('palette.hostClaudeHint')].filter(Boolean).join(' · '), icon: 'bot',
         // Automatic under the manual policy has no account to pick: say so (the sidebar's row menu offers the list).

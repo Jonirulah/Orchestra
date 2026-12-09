@@ -33,9 +33,9 @@
   function open() {
     if (!valid) return;
     const dir = cwd.trim() || '~';
-    if (remember) app.setHostClaudeDefaults(host.id, dir, parsed.args);
     const r = app.openRemoteClaude(host.id, targetOf(pick), keep, undefined, { cwd: dir, name: name.trim() || undefined, args: parsed.args });
     if (r === 'manual') { app.toast(t('palette.hostManual')); return; }
+    if (remember) app.setHostClaudeDefaults(host.id, dir, parsed.args);
     close();
   }
 </script>

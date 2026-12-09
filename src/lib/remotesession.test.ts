@@ -103,7 +103,9 @@ test('a kept-alive session born with the server login is shown as such, only whe
 // ---------- F2.3: following /clear, /resume and /rename ----------
 
 const bar = (over: Partial<BarFacts> = {}): BarFacts => ({ sessionId: null, sessionName: null, cwd: null, projectDir: null, ...over });
-const none = { lastName: undefined, openElsewhere: new Set<string>(), retired: new Set<string>() };
+const none = { lastName: undefined as string | undefined, openElsewhere: new Set<string>(), retired: new Set<string>() };
+/** The same, once an unnamed conversation was reported (the id tests do not look at names). */
+const seen = { ...none, lastName: '' };
 
 test('the status line parses the conversation name and folder', () => {
   const b64 = Buffer.from(JSON.stringify({ session_id: SID.toUpperCase(), session_name: ' API\u0007 work ', workspace: { current_dir: '/srv/app/sub', project_dir: '/srv/app' } })).toString('base64');
@@ -115,19 +117,19 @@ test('the status line parses the conversation name and folder', () => {
 });
 
 test('a new conversation id is adopted with its folder', () => {
-  assert.deepEqual(followBar(remote(), bar({ sessionId: SID2, projectDir: '/srv/other', cwd: '/srv/other/x' }), none), { sessionId: SID2, cwd: '/srv/other' });
-  assert.deepEqual(followBar(remote(), bar({ sessionId: SID2 }), none), { sessionId: SID2 }, 'no folder reported: the id only');
-  assert.deepEqual(followBar(remote({ cwd: '/srv/app' }), bar({ sessionId: SID2, cwd: '/srv/app' }), none), { sessionId: SID2 });
-  assert.deepEqual(followBar(remote(), bar({ sessionId: SID }), none), {}, 'same id: nothing');
+  assert.deepEqual(followBar(remote(), bar({ sessionId: SID2, projectDir: '/srv/other', cwd: '/srv/other/x' }), seen), { sessionId: SID2, cwd: '/srv/other' });
+  assert.deepEqual(followBar(remote(), bar({ sessionId: SID2 }), seen), { sessionId: SID2 }, 'no folder reported: the id only');
+  assert.deepEqual(followBar(remote({ cwd: '/srv/app' }), bar({ sessionId: SID2, cwd: '/srv/app' }), seen), { sessionId: SID2 });
+  assert.deepEqual(followBar(remote(), bar({ sessionId: SID }), seen), {}, 'same id: nothing');
 });
 
 test('an id is never adopted from a folder the script refuses, another pane, or one the pane left', () => {
   for (const dir of ['relative/dir', '/srv/$(id)', '/srv/a"b', '~/x']) {
-    assert.deepEqual(followBar(remote(), bar({ sessionId: SID2, projectDir: dir }), none), {}, dir);
+    assert.deepEqual(followBar(remote(), bar({ sessionId: SID2, projectDir: dir }), seen), {}, dir);
   }
-  assert.deepEqual(followBar(remote(), bar({ sessionId: SID2 }), { ...none, openElsewhere: new Set([SID2]) }), {}, 'open in another pane of the host');
-  assert.deepEqual(followBar(remote(), bar({ sessionId: SID2 }), { ...none, retired: new Set([SID2]) }), {}, 'a late report of the old process');
-  assert.deepEqual(followBar(remote(), bar({ sessionId: 'not-a-uuid' }), none), {});
+  assert.deepEqual(followBar(remote(), bar({ sessionId: SID2 }), { ...seen, openElsewhere: new Set([SID2]) }), {}, 'open in another pane of the host');
+  assert.deepEqual(followBar(remote(), bar({ sessionId: SID2 }), { ...seen, retired: new Set([SID2]) }), {}, 'a late report of the old process');
+  assert.deepEqual(followBar(remote(), bar({ sessionId: 'not-a-uuid' }), seen), {});
 });
 
 test('the name follows /rename, but a name given at opening stays until Claude reports a change', () => {
@@ -138,7 +140,13 @@ test('the name follows /rename, but a name given at opening stays until Claude r
   // …and follows a later /rename.
   assert.deepEqual(followBar(remote({ name: 'Mine' }), bar({ sessionName: 'New' }), { ...none, lastName: 'Old' }), { name: 'New', seenName: 'New' });
   assert.deepEqual(followBar(remote({ name: 'Mine' }), bar({ sessionName: 'Old' }), { ...none, lastName: 'Old' }), {}, 'unchanged');
-  assert.deepEqual(followBar(remote(), bar({ sessionName: '\u0007\u202e' }), none), {}, 'nothing printable: nothing');
+  assert.deepEqual(followBar(remote(), bar({ sessionName: '\u0007\u202e' }), none), { seenName: '' }, 'nothing printable: an unnamed conversation');
+  assert.deepEqual(followBar(remote(), bar({ sessionName: null }), seen), {}, 'still unnamed: nothing');
+  // A pane named in the dialog whose conversation had no name yet follows the first /rename.
+  assert.deepEqual(followBar(remote({ name: 'Mine' }), bar({ sessionName: 'First' }), seen), { name: 'First', seenName: 'First' });
+  // A name Claude gave goes when the pane moves to an unnamed conversation; a name given in the dialog stays.
+  assert.deepEqual(followBar(remote({ name: 'Old' }), bar({ sessionName: null }), { ...none, lastName: 'Old' }), { name: '', seenName: '' });
+  assert.deepEqual(followBar(remote({ name: 'Mine' }), bar({ sessionName: null }), { ...none, lastName: 'Old' }), { seenName: '' });
 });
 
 // ---------- F2.4: a new conversation ----------

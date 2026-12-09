@@ -305,9 +305,8 @@ fn keep(fresh: bool) -> RemoteClaude {
 fn the_keep_alive_script_reattaches_without_a_handshake_and_reports_its_account() {
     let remote = remote_command(&keep(false), NONCE).unwrap();
     assert_eq!(remote.matches('\'').count(), 2, "one word for the login shell");
-    // No history expansion characters, but the `[!…]` negation of the variable-name check (a `-c` string is never
-    // history-expanded, and the login shell sees one single-quoted word).
-    assert!(!remote.replace("[!A-Za-z0-9_]", "").contains('!'), "no history expansion characters");
+    // No history expansion characters: csh/tcsh expand `!` even inside single quotes.
+    assert!(!remote.contains('!'), "no history expansion characters");
     assert!(!remote.contains(&ready_marker(NONCE)), "the command line never holds the whole marker");
     assert!(remote.starts_with("sh -c 'stty -echo 2>/dev/null; mesg n 2>/dev/null; command -v tmux"), "{remote}");
     // Every tmux call is on Orchestra's own server without the user's config, with a quoted exact target.
@@ -532,7 +531,8 @@ fn the_variables_are_collected_then_exported_only_right_before_exec() {
     // Collected as words while reading (nothing exported), name-checked again, exported after the token check, then exec.
     assert!(s.contains(&format!("{NONCE}:E:*) set -- \"$@\" \"${{L#{NONCE}:E:}}\";;")), "{s}");
     let check = at("[ -n \"$T\" ] ||");
-    let export = at("case \"$K\" in \"\"|[0-9]*|*[!A-Za-z0-9_]*) ;; *) export \"$K=${W#*=}\";; esac");
+    let export = at("[ -n \"$K\" ] && export \"$K=${W#*=}\"; done");
+    assert!(!s.contains('!'), "no history expansion characters (csh/tcsh): {s}");
     let exec = at("if [ -n \"$R\" ]; then");
     assert!(check < export && export < exec, "{s}");
     assert!(!s[export..exec].contains("stty") && !s[export..exec].contains("tmux"), "nothing else runs with them: {s}");

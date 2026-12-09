@@ -12,7 +12,7 @@ import type { RemoteClaudePane } from './remotelaunch.ts';
 export interface BarFacts { sessionId: string | null; sessionName: string | null; cwd: string | null; projectDir: string | null }
 
 export interface FollowCtx {
-  /** The last name this pane's Claude reported (in memory; undefined = none yet). */
+  /** The last name this pane's Claude reported (in memory): '' = an unnamed conversation, undefined = no report yet. */
   lastName: string | undefined;
   /** Conversation ids of the other remote panes of the same host (open, parked or not). */
   openElsewhere: ReadonlySet<string>;
@@ -23,8 +23,9 @@ export interface FollowCtx {
 export interface FollowPatch {
   sessionId?: string;
   cwd?: string;
+  /** The pane's new name; '' = drop it (the conversation it came from was left for an unnamed one). */
   name?: string;
-  /** The name to remember as `lastName` (it changed). */
+  /** The name to remember as `lastName` (it changed; '' = unnamed). */
   seenName?: string;
 }
 
@@ -46,10 +47,17 @@ export function followBar(r: RemoteClaudePane, bar: BarFacts, ctx: FollowCtx): F
       if (dir !== r.cwd) out.cwd = dir;
     }
   }
-  const name = cleanPaneName(bar.sessionName);
-  if (name && name !== ctx.lastName) {
+  const name = cleanPaneName(bar.sessionName) ?? '';
+  if (name !== ctx.lastName) {
     out.seenName = name;
-    if ((ctx.lastName !== undefined || !r.name) && name !== r.name) out.name = name;
+    if (name) {
+      // A change while the pane runs (`/rename`, or moving to a named conversation), or a pane with no name yet.
+      if ((ctx.lastName !== undefined || !r.name) && name !== r.name) out.name = name;
+    } else if (ctx.lastName && r.name === ctx.lastName) {
+      // The name came from Claude and the pane is now in an unnamed conversation (`/clear`, `/resume`): it goes. A name given
+      // in "Open Claude here…" (never reported by Claude) stays.
+      out.name = '';
+    }
   }
   return out;
 }
