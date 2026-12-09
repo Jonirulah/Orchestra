@@ -6,6 +6,13 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ## [Unreleased]
 
 ### Added
+- **Conversation picker.** A new header button on Claude panes (local or on a server) lists the saved conversations of the pane's
+  folder (name, summary, first prompt, date; filter as you type) and opens one **here** or in a **new pane**. A conversation another
+  pane has open is shown but can't be opened twice.
+- **Kept-alive sessions of a host.** Right-click a host → **Kept-alive sessions…** lists Orchestra's tmux sessions on that server:
+  which pane shows each one, and for those no pane shows (closed tabs, another computer), **Reattach** or **End**.
+- **Pane names.** Claude panes are named after their folder by default and take the name Claude gives the conversation (its
+  terminal title); double-click a pane's title to rename it (any pane; empty goes back to the automatic name).
 - **Log in from the Files drawer.** When the Files drawer, a transfer, the text editor, files dropped on an SSH pane, a pasted image
   or *Show Claude status from this host* need a password, a key passphrase or a 2FA code that is not saved, Orchestra asks in a
   dialog instead of failing with "needs interactive login". The answer goes only to that connection; a plain password can be saved

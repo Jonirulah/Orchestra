@@ -758,6 +758,24 @@ Plan F3. Two rule changes, stated and justified below; the rest only closes proc
     part next to base64 text and a session UUID). The text is data: only the usage-limit line patterns read it.
   - A kept-alive session now also records `ORCHESTRA_SESSION=<conversation id>` (a checked UUID) next to its account mark.
 
+- **The conversation picker** (plan F3.5) lists the conversations of a pane's folder. Here, `claude_conversations(dir, cwd)`
+  reads only under `<dir>/projects/<encoded folder>/`: `dir` must be the folder of an account saved in `state.json` (same rule as
+  `claude_session_exists`), the encoded folder name can only hold letters, digits and `-` (so it can't leave `projects/`), only
+  files named `<session UUID>.jsonl` are read, the newest 60, and of each only the first 256 KB and the last 128 KB. On a host,
+  `remote_conversations` uses the same no-terminal transport (a call you started, so a typed login may be asked for in the
+  app); the folder (checked like the launch's) travels only as base64 and is decoded on the server; the script reads only the
+  first 256 KB and the last 128 KB of each of the newest 60 transcripts, and every line it prints from them (the title lines,
+  the first user line, cut at 12 KB) comes back base64-encoded, so a transcript can't forge the framing. Texts are cleaned
+  (control, bidi and zero-width characters out) and cut before the UI shows them. Opening a conversation is the normal launch with that id (`--resume`); one another pane has open is never
+  opened twice.
+- **Kept-alive sessions of a host** (plan F3.4): *Reattach* opens a kept-alive pane with the session's name; its account is the
+  one a new pane on that host gets (the host's default, or the shared one), never the server's `ORCHESTRA_ACCOUNT` mark (display
+  only, as before; a mark this computer doesn't know is shown as such). Only a ready session can be reattached, and it is
+  reattached without any handshake; if it ended meanwhile, that click creates one and sends that account's token. Its
+  conversation is resumed only if no other pane of that server has it open. *End* runs `remote_claude_end` for that name (no
+  token read) after a second click, which warns when clients are attached. A session a pane or a saved or closed tab names
+  (same server, by destination) is never offered to end or reattach.
+
 **Rule change 1: kept-alive panes rotate on a usage limit by themselves.** Until now they never did (the trigger above can't run
 inside tmux). With the same opt-ins as other remote panes (*Also switch account on usage limit for Claude on SSH hosts*, the global
 switch, remote Claude, and *Claude status* on the host) and the same scope (`rotateScope`), a kept-alive pane rotates after this
@@ -963,7 +981,7 @@ imported switched on: it makes Orchestra answer terminal output of that host.
   file in the same folder, takes the old file's mode and replaces it with `mv`; a symlinked `settings.json` is refused.
 - **Transport.** The read, the write and the card's transcript read use the system `ssh` with the same arguments, vault/askpass and
   `StrictHostKeyChecking=yes` as the server metrics (above). The remote command is the constant `sh -s`; the script goes over stdin
-  and its only variable parts are base64 text (checked for its alphabet), a session UUID (checked) or a kept-alive session name
+  and its only variable parts are base64 text (checked for its alphabet; the picker's folder travels this way), a session UUID (checked) or a kept-alive session name
   (`orch-[a-z0-9]{8}`, checked; see [Sleeping panes](#sleeping-panes-hibernate-detach-make-it-live-and-kept-alive-rotation)). The transcript is located by
   that UUID under `~/.claude/projects/*/` (the path Claude reports is not used), read with `tail -c 900000`, capped locally and
   parsed as data. Card reads happen only while you have the card open, at most every 15 s per pane, and stop after a host-key or

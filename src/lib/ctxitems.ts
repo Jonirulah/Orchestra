@@ -283,6 +283,8 @@ export interface HostMenuCtx {
   forward?: () => void;
   /** "Open Claude here" (remote Claude, opt-in). Without it, it doesn't show. */
   claude?: RemoteClaudeMenu;
+  /** "Kept-alive sessions…": Orchestra's tmux sessions on the server (plan F3.4). Without it, it doesn't show. */
+  kept?: () => void;
   /** A plain click on the host opens Claude: "Connect" says it is the shell and that Shift+click does it. */
   clickClaude?: boolean;
   /** Current folder ('' = no folder). */
@@ -357,6 +359,7 @@ export function hostMenu(c: HostMenuCtx): MenuItem[] {
     ...(c.forward ? [{ id: 'forward', label: t('ports.ctx.forward'), run: c.forward }] : []),
     ...(c.claude ? [remoteClaudeItem(c.claude, false)] : []),
     ...(c.claude?.keepAlive ? [remoteClaudeItem(c.claude, true)] : []),
+    ...(c.kept ? [{ id: 'kept', label: t('lifecycle.kept.menu'), run: c.kept }] : []),
     { id: 'edit', label: t('ctx.host.edit'), run: c.edit },
     sep('s1'),
     { id: 'up', label: t('ctx.host.moveUp'), hint: 'Alt+↑', disabled: !c.canUp, run: c.up },

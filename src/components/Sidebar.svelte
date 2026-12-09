@@ -234,6 +234,7 @@
       forward: () => forwards.openDialog(h.id),
       // keepAlive: the browser demo has no server to keep anything alive on
       claude: app.settings.remoteClaude ? app.remoteClaudeMenu(h, be.inTauri) : undefined,
+      kept: app.settings.remoteClaude ? () => (app.keptDialog = { hostId: h.id }) : undefined,
       clickClaude: app.clickOpensClaudeOn(h),
       edit: () => editHost(h),
       up: () => stepHost(h, -1), down: () => stepHost(h, 1),

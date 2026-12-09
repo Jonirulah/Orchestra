@@ -317,6 +317,19 @@ panes). `hibernateTick` (every 30 s, every tab) asks `shouldHibernate` with Clau
 `remote_tmux_sessions`, sets a new `remote.tmux` and relaunches; `liveTrialExit` rolls it back if that launch fails within
 `LIVE_TRIAL_MS`.
 
+Conversation picker and kept-alive sessions (`conversations.ts`, `conversations.rs`, plan F3.4/F3.5): `ConversationPicker.svelte`
+asks `listConversations` (local `claude_conversations` in the account folder, or `remote_conversations` over a no-terminal `ssh`),
+then `openConversation`: *here* is `newConversation(id, force, chosen)` (local: `lastSession` = chosen and a forced resume; remote:
+`sessionId` = chosen, kept alive gets a new tmux name), *new pane* is `open({ kind: 'claude', resumeId })` (resumed once whatever
+the setting: `forcedResume`, read by `prepareLaunch`) or `openRemoteClaude(…, { sessionId })`. `conversationsOpenElsewhere` keeps
+a conversation in one pane. `KeptSessionsDialog.svelte` lists `remote_tmux_sessions`; `keptOwnerOf` maps a session to its pane;
+`reattachKept` is `openRemoteClaude(host, null, true, …, { tmux: name })`; `endKept` is `remote_claude_end`.
+
+Pane names (`panename.ts`, plan F3.6): `retitle(p)` computes titles (demotion, a failed switch's rollback and new non-Claude panes still set theirs directly). Claude panes: `name` (or `remote.name`),
+then `autoName` (from Claude's terminal title, `titleToName`, set by `titleSeen` on `TermHooks.onTitle`), then the folder
+(`folderName`), then the old default. Other panes: `name`, with `baseTitle` keeping the title to go back to. `renamePane` is the
+double-click.
+
 ## SSH hosts: folders, quick connections, imports and dropped files
 
 - **Folders** (`hostview.ts`, `folderpath.ts`): `Host.group` is a path (`a/b/c`), cleaned the same way everywhere (state, settings,

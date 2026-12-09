@@ -60,7 +60,7 @@ fn ssh_command(dest: &Dest, ticket: Option<&crate::sshprompt::Ticket>) -> Comman
 /// Runs `script` on the host. `Err` carries a short reason: `hostkey`, `auth`, `network: …`, `timeout`, `cancelled`,
 /// `ssh: …`. `login` = the user started it (the settings read/write): a password or 2FA prompt is answered in the app
 /// (sshprompt.rs). The agent card refreshes on its own and never asks.
-fn run(dest: &Dest, script: &str, cap: usize, login: bool) -> Result<(Vec<u8>, bool), String> {
+pub(crate) fn run(dest: &Dest, script: &str, cap: usize, login: bool) -> Result<(Vec<u8>, bool), String> {
     dest.validate()?;
     let ticket = if login { crate::sshprompt::ticket_for(dest) } else { None };
     let out = match &ticket {
@@ -292,6 +292,7 @@ $T list-sessions -F '#{session_name}' 2>/dev/null | head -n 200 | while IFS= rea
   one A "$($T display-message -p -t "=$n:" '#{session_activity}' 2>/dev/null)"
   one P "$($T display-message -p -t "=$n:" '#{pane_current_path}' 2>/dev/null)"
   one T "$($T display-message -p -t "=$n:" '#{pane_title}' 2>/dev/null)"
+  one X "$($T display-message -p -t "=$n:" '#{session_attached}' 2>/dev/null)"
   for v in ORCHESTRA_ACCOUNT ORCHESTRA_SESSION ORCHESTRA_READY; do one E "$($T show-environment -t "=$n" "$v" 2>/dev/null)"; done
 done
 "#;
@@ -314,6 +315,8 @@ pub struct KeptSession {
     pub session_id: Option<String>,
     /// The session got its handshake (`ORCHESTRA_READY=1`): reattaching it sends nothing.
     pub ready: bool,
+    /// tmux clients attached to it right now (another Orchestra, another computer, a terminal): ending it cuts them off.
+    pub attached: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -368,6 +371,7 @@ pub fn parse_tmux_list(out: &[u8]) -> Result<TmuxListing, String> {
         let Some(cur) = sessions.last_mut() else { continue };
         match tag {
             "A" => cur.activity = rest.trim().parse::<u64>().ok().filter(|a| *a > 0),
+            "X" => cur.attached = rest.trim().parse::<u32>().unwrap_or(0).min(999),
             "P" => cur.cwd = field(rest),
             "T" => cur.title = field(rest),
             "E" => {
@@ -533,7 +537,7 @@ mod tests {
     fn tmux_listing_is_parsed_strictly() {
         let sid = "0f5a2c3e-1b2d-4c5e-8f90-123456789abc";
         let out = format!(
-            "Welcome banner\norchestra:tmux\nS orch-abcd1234\nA 1700000000\nP /home/dev/app\nT \u{2733} Fix the login\n\
+            "Welcome banner\norchestra:tmux\nS orch-abcd1234\nA 1700000000\nX 2\nP /home/dev/app\nT \u{2733} Fix the login\n\
              E ORCHESTRA_ACCOUNT=acc-1\nE ORCHESTRA_SESSION={sid}\nE ORCHESTRA_READY=1\n\
              S orch-zzzz9999\nA 1700000500\nP \nT \nE -ORCHESTRA_ACCOUNT\nE ORCHESTRA_SESSION=NOT-A-UUID\nE \n\
              S other-session\nA 1800000000\nP /etc\nE ORCHESTRA_ACCOUNT=evil\n\
@@ -550,6 +554,7 @@ mod tests {
         assert_eq!(a.account.as_deref(), Some("acc-1"));
         assert_eq!(a.session_id.as_deref(), Some(sid));
         assert!(a.ready);
+        assert_eq!(a.attached, 2);
         let z = &l.sessions[0];
         assert_eq!((z.cwd.as_deref(), z.title.as_deref(), z.account.as_deref(), z.session_id.as_deref(), z.ready), (None, None, None, None, false));
         // `@server` is a valid mark; a later invalid one replaces it with nothing (never kept half-valid).

@@ -293,8 +293,13 @@ instead of starting another one. The pane shows a *kept alive* chip.
 - If the session was started with another account than the pane's (for example you changed the pane's account while it was kept
   alive), the pane shows the real one and a strip with **Relaunch with <account>**: that ends the session and starts a new one with
   your account, resuming the conversation if its transcript is on the server.
-- Leftover sessions (a tab closed or replaced by a backup restore, or an end that failed): `tmux -L orchestra ls` on the server, then
-  `tmux -L orchestra kill-session -t <name>`. Orchestra uses its own tmux server (`-L orchestra`), separate from yours.
+- Leftover sessions (a tab closed or replaced by a backup restore, a pane on another computer, or an end that failed): right-click
+  the host → **Kept-alive sessions…** lists Orchestra's sessions on that server with the pane that shows each one (**Show**), and
+  for the others **Reattach** (a new kept-alive pane on that session, with the account a new pane there gets; a running session
+  is reattached without sending anything) or **End** (it asks twice, and says so when someone is attached to it). A session a
+  saved or closed tab names says so (**Open the tab**) and can't be ended from here. By hand:
+  `tmux -L orchestra ls` on the server, then `tmux -L orchestra kill-session -t <name>`. Orchestra uses its own tmux server
+  (`-L orchestra`), separate from yours.
 - **The mouse wheel** scrolls the session's history (50 000 lines) instead of reaching Claude as arrow keys. Selecting with the mouse
   is tmux's there; hold Shift to select in the pane as usual.
 - Changing the pane's arguments or the agent variables applies when a new session is created (*Restart with a new conversation*,
@@ -305,6 +310,20 @@ instead of starting another one. The pane shows a *kept alive* chip.
   conversation continues inside a new tmux session, so it keeps running when you close Orchestra. It asks for a second click
   while Claude may be working (that turn is cut). Orchestra checks first that the server has tmux 3.2 or later; if the first
   launch fails anyway, the pane goes back to a plain one. A hibernated pane offers **Resume kept alive** for the same thing.
+
+#### Other conversations of the folder
+
+The clock button in the header of a Claude pane (local, or on a server) lists the conversations saved for the pane's folder, newest
+first: the name `/rename` gave it, Claude's summary or the first prompt, and the date. Type to filter. **Open here** continues that
+conversation in this pane (it asks first while Claude may be working: that turn is cut); **New pane** opens it next to it with the
+same account, folder and arguments (and kept alive if this one is). A conversation another pane has open is marked and can't be
+opened twice. On a server the list comes from one extra SSH connection with no terminal, reading `~/.claude/projects` there.
+
+#### Pane names
+
+A Claude pane is named after its folder (`api`, or `api @ server` on a host) until Claude names the conversation: then it takes
+that name (Claude's terminal title, without the status glyph). Double-click a pane's title to give it your own name (any pane,
+not only Claude); an empty name goes back to the automatic one. On a server, a `/rename` inside Claude still renames the pane.
 
 #### Hibernate a Claude pane
 

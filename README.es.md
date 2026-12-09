@@ -295,7 +295,9 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   límite sobreviven a un reinicio y los menús de cuentas las muestran. Claude en hosts SSH tiene su propia opción para esto.
 - Las conversaciones de Claude **se retoman tras reiniciar** (`claude --resume <id>`).
 - Los paneles de Claude **hibernan** (el botón de la luna, o solos tras un rato inactivos; desactivado de serie) y retoman la
-  misma conversación con un clic.
+  misma conversación con un clic. Un **selector de conversaciones** abre cualquier conversación guardada de la carpeta del panel
+  (en él o en uno nuevo), y los paneles toman el nombre de su carpeta, el que Claude da a la conversación o el tuyo (doble clic en
+  el título).
 - **Opciones de arranque de Claude**: no preguntar la confianza de la carpeta, arrancar saltando permisos y limitar los
   subagentes (todo opcional).
 - **Addon Second Opinion** (Ajustes → Addons, apagado por defecto): tus agentes piden opinión a modelos de otra familia (Gemini
