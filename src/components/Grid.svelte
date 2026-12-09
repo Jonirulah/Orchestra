@@ -3,6 +3,7 @@
   import { emptyCells, MIN_TRACK_PX, accountTitle, displayName, providerOf } from '../lib/model.ts';
   import { t } from '../lib/i18n.ts';
   import PaneView from './PaneView.svelte';
+  import HeldPane from './HeldPane.svelte';
   import Icon from './Icon.svelte';
   import { ctxmenu } from '../lib/ctxmenu.svelte.ts';
   import { backgroundMenu } from '../lib/ctxitems.ts';
@@ -97,7 +98,7 @@
   style:grid-template-columns={track(ws.cols)} style:grid-template-rows={track(ws.rows)}>
 
   {#each visible as p (p.id)}
-    <PaneView pane={p} maximized={!!maxId} />
+    {#if p.held}<HeldPane pane={p} maximized={!!maxId} />{:else}<PaneView pane={p} maximized={!!maxId} />{/if}
   {/each}
 
   {#each empties as c (`${c.col},${c.row}`)}

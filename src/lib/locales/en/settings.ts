@@ -3,6 +3,8 @@ export default {
   'settings.general.closeHint': 'Hiding keeps terminals and agents running in the tray. Quitting closes every terminal.',
   'settings.general.closeHide': 'Hide to tray',
   'settings.general.closeQuit': 'Quit',
+  'settings.general.autosaveLabel': 'Keep saved tabs up to date',
+  'settings.general.autosaveHint': 'A tab you saved, or opened from a saved tab, updates its saved copy by itself when you open, close or move panes, change the layout or the conversation. Off: the saved copy only changes when you overwrite it. To use a saved tab as a template, open a copy of it.',
   'settings.general.confirmLabel': 'Ask before closing a running pane',
   'settings.general.confirmHint': 'On: the close button needs a second click, and closing a workspace where an agent is working or waiting asks first. Off: the pane closes immediately and its process is killed (a workspace with a kept-alive session still asks).',
   'settings.general.accentLabel': 'Accent color',

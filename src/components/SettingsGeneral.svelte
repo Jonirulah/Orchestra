@@ -70,6 +70,14 @@
 
 <div class="s-row">
   <div class="lbl">
+    <b>{t('settings.general.autosaveLabel')}</b>
+    <small>{t('settings.general.autosaveHint')}</small>
+  </div>
+  <div class="ctl"><Toggle value={s.autosaveTabs} label={t('settings.general.autosaveLabel')} onchange={(v) => app.setting('autosaveTabs', v)} /></div>
+</div>
+
+<div class="s-row">
+  <div class="lbl">
     <b>{t('settings.general.layoutLabel')}</b>
     <small>{t('settings.general.layoutHint')}</small>
   </div>
