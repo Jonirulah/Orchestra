@@ -422,14 +422,14 @@ pub fn capture_script(name: &str) -> Option<String> {
 #[tauri::command(async)]
 pub fn remote_tmux_capture(dest: Dest, name: String) -> Result<String, String> {
     let script = capture_script(&name).ok_or("invalid tmux session name")?;
-    let (out, _) = run(&dest, &script, MAX_CAPTURE_OUT)?;
+    let (out, _) = run(&dest, &script, MAX_CAPTURE_OUT, false)?; // automatic (a rotation): never asks for a login
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Whether the host has `tmux`, and the kept-alive sessions on Orchestra's own tmux server there (one `ssh`, no terminal).
 #[tauri::command(async)]
 pub fn remote_tmux_sessions(dest: Dest) -> Result<TmuxListing, String> {
-    let (out, truncated) = run(&dest, TMUX_LIST_SCRIPT, MAX_LIST_OUT)?;
+    let (out, truncated) = run(&dest, TMUX_LIST_SCRIPT, MAX_LIST_OUT, true)?; // a click (make it live, the list): may ask
     if truncated {
         return Err("the server's answer is too large".into());
     }

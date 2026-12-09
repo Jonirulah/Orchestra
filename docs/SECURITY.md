@@ -733,13 +733,17 @@ Plan F3. Two rule changes, stated and justified below; the rest only closes proc
   second click when Claude is working or waiting, or can't say (no status of its own locally, or a host without *Claude status*). *Resume* is a click: the normal launch, which on a host sends the token again exactly like
   *Restart*. A sleeping pane is never relaunched by anything else: an automatic reconnection is cancelled when it falls asleep and
   refused while it sleeps.
+- **Saved and closed tabs, and the encrypted backup,** keep a pane's sleep (`hibernated` or `detached`, nothing else), so it reopens
+  asleep and nothing launches until you click; a plain backup and a copy of a tab drop it. It is checked again where it is used
+  (`detached` only on a kept-alive pane).
 - **Detach** (the moon on a kept-alive pane) closes the local `ssh` only; *Reattach* is the normal kept-alive launch, which sends
   nothing for a ready session. If the session ended meanwhile (the server rebooted), that click creates a new one and sends the
   token, as reopening the pane would. *End session* ends it like the close button.
 - **Make it live** moves a plain remote pane into a new kept-alive session (same conversation): one click, after the same busy
   check as *Restart with a new conversation*. First one `ssh` with no terminal asks whether the server has tmux 3.2 or later
-  (`remote_tmux_sessions`, a constant `sh -s` script on Orchestra's own tmux server, below); a typed-password host can't answer it
-  and goes ahead unchecked. The relaunch is the normal launch (one token send). If that first launch fails within a minute (no tmux,
+  (`remote_tmux_sessions`, a constant `sh -s` script on Orchestra's own tmux server, below). It is a call you started, so a host
+  whose login is typed asks for it in the app ([in-app login](#in-app-login-for-background-calls-unreleased)); if the login is
+  refused, it goes ahead unchecked. The relaunch is the normal launch (one token send). If that first launch fails within a minute (no tmux,
   the handshake; a lost connection, exit 255, is not a failure), the pane goes back to a plain remote pane and the half-made
   session is ended (`remote_claude_end`).
 - **New no-terminal reads on a host** (same transport as the card's transcript read: system `ssh`, vault/askpass, known host key,
@@ -748,7 +752,8 @@ Plan F3. Two rule changes, stated and justified below; the rest only closes proc
     server) whose name is `orch-` + 8 lowercase letters or digits, with their activity, folder, title and the `ORCHESTRA_ACCOUNT`,
     `ORCHESTRA_SESSION` and `ORCHESTRA_READY` marks (never a token: the token is only in the `claude` process). Every field is
     printed on its own line with newlines flattened, and parsed strictly (shape-checked ids, control characters out, capped).
-  - `remote_tmux_capture`: `tmux capture-pane -p` of one kept-alive session, last 80 lines, capped at 64 KB. Its only variable
+  - `remote_tmux_capture`: `tmux capture-pane -p` of one kept-alive session, last 80 lines, capped at 64 KB. It runs on its
+    own (a rotation), so it never asks for a login: on a host whose login is typed it fails and nothing rotates. Its only variable
     part is the session name, checked against the same `orch-[a-z0-9]{8}` rule as every tmux command (a third kind of variable
     part next to base64 text and a session UUID). The text is data: only the usage-limit line patterns read it.
   - A kept-alive session now also records `ORCHESTRA_SESSION=<conversation id>` (a checked UUID) next to its account mark.

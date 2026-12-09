@@ -5,6 +5,7 @@ import { canMakeLive, cleanSleep, moonAction, shouldHibernate } from './lifecycl
 import type { IdleFacts } from './lifecycle.ts';
 import { DEFAULTS, clampSettings } from './settings.ts';
 import { sessionsByHost } from './hostsessions.ts';
+import { normalizeSaved, plainSavedPane, toSaved } from './savedws.ts';
 
 const MIN = 60_000;
 const facts = (over: Partial<IdleFacts> = {}): IdleFacts => ({
@@ -77,4 +78,18 @@ test('the host session list shows a sleeping pane as hibernated or detached, nev
     { id: 'c', kind: 'ssh', ref: 'h', title: 'C' },
   ] }];
   assert.deepEqual(sessionsByHost(ws, ['h'], deps).h.map((r) => r.state), ['hibernated', 'detached', 'exited']);
+});
+
+test('saved and closed tabs keep a sleeping pane asleep on this computer; a plain copy never carries it', () => {
+  const ws = { id: 'w', name: 'W', cols: [1], rows: [1], panes: [
+    { id: 't1', col: 0, row: 0, colSpan: 1, rowSpan: 1, parked: false, kind: 'agent' as const, icon: 'bot', title: 'C', ref: 'acc1', spec: { program: 'claude', args: [] }, sleep: 'hibernated' as const },
+  ] };
+  const sw = toSaved(ws, { name: 'W', sessions: true });
+  assert.equal(sw.panes[0].sleep, 'hibernated');
+  const back = normalizeSaved(JSON.parse(JSON.stringify([sw])), { full: true });
+  assert.equal(back[0].panes[0].sleep, 'hibernated', 'read back from state.json');
+  assert.equal(normalizeSaved(JSON.parse(JSON.stringify([sw])))[0].panes[0].sleep, undefined, 'not from a file');
+  assert.equal(plainSavedPane(sw.panes[0]).sleep, undefined, 'a plain backup never carries it');
+  const bad = normalizeSaved([{ ...sw, panes: [{ ...sw.panes[0], sleep: 'asleep' }] }], { full: true });
+  assert.equal(bad[0].panes[0].sleep, undefined, 'only the two values');
 });

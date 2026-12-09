@@ -3763,6 +3763,7 @@ class AppState {
    */
   private freshPanes(ws: Workspace): void {
     for (const p of ws.panes) {
+      delete p.sleep; // a copy starts a new conversation (or session): nothing to wake
       // Never two panes on one remote conversation or one kept-alive session.
       if (p.remote) p.remote = { ...p.remote, sessionId: newSessionId(), ...(p.remote.tmux ? { tmux: newTmuxName() } : {}) };
       delete p.lastSession;
@@ -3842,9 +3843,10 @@ class AppState {
       if (q.lastSession) q.lastSession = { ...q.lastSession, since: 0 }; // never newer than the pane that really has it
     }
     for (const p of ws.panes) {
-      if (p.held) continue;
+      if (p.held) { delete p.sleep; continue; } // a held pane has its own placeholder; once released it launches
       this.refreshSshSpec(p, true); // the saved conversation, whatever «Resume conversations» says: reopening it is the point
       this.rebuildAgentSpec(p);
+      this.normalizeSleep(p); // hibernated or detached: reopened asleep (only where it means something)
     }
     if (conflicts.size) this.toast(t('store.toast.restoreElsewhere', { n: conflicts.size }));
     return ws;
