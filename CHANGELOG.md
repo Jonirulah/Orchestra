@@ -14,7 +14,7 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   switching account on a usage limit, the sidebar's usage bars or the usage query. Removing it deletes its token. With the
   setting off the accounts stay saved but can't be used. Backups carry the name and color, never the token.
 - **A click on a saved host opens Claude there** (with *Run Claude on SSH hosts* on and an account holding a token). Shift+click,
-  Shift+Enter in Ctrl+K or *Connect (shell)* open the shell. Settings → Agents → *Clicking a host opens Claude* (on by default)
+  Shift+Enter in the command palette (Ctrl+Shift+P) or *Connect (shell)* open the shell. Settings → Agents → *Clicking a host opens Claude* (on by default)
   turns it off.
 - **Claude accounts per host**: the host dialog chooses what a click and *Open Claude here* use: *Automatic* (the account
   policy), a tag or one account. It travels in backups, mapped to the file's own accounts and tags.

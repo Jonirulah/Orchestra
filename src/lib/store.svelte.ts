@@ -1505,8 +1505,8 @@ class AppState {
    *  limit that only comes from its quota file is not offered (that file is Claude Code's own and is read again anyway). */
   hasLimitMark(accountId: string): boolean {
     if ((this.limitedUntil[accountId] ?? 0) > this.nowSec) return true;
-    const r = this.remote.remoteQuota(accountId);
-    return !!r && limitState(mergeQuota(undefined, r), undefined, this.nowSec).limited;
+    // `limitOf` reads the merged (reactive) quota, so the button follows a report as soon as it arrives.
+    return !!this.remote.remoteQuota(accountId) && this.limitOf(accountId).limited;
   }
   /** "Clear limit mark": the notice mark and the remote report go, so the account counts as free again for the rotation and
    *  the menus until new data says otherwise (its quota file still applies at the next read). */
@@ -1619,18 +1619,12 @@ class AppState {
       // Closed, switched or on another conversation while the disk was checked.
       if (this.paneById(pane.id) !== pane || pane.ref !== from || this.liveSessionId(pane) !== sid) return;
       // An account outside the pane's tag takes the pane out of it: rotation must not bring it back to the tag you left.
-      // Applied before the relaunch (it persists the pane) and put back if the relaunch fails.
-      const before = pane.tagId;
+      // Applied before the relaunch, which saves the pane already pointing at the new account.
       const tag = TG.tagAfterSwitch(this.accountTags, pane.tagId, acc.id);
       if (tag) pane.tagId = tag; else delete pane.tagId;
       // Without that session in the new account, a NEW conversation: `--continue` would resume "the folder's latest", which with several
       // panes in the same folder is another pane's.
-      try {
-        await this.relaunchOn(pane, acc, resumeId);
-      } catch (e) {
-        if (before !== undefined && pane.ref === from) { pane.tagId = before; this.persist(); }
-        throw e;
-      }
+      await this.relaunchOn(pane, acc, resumeId);
       this.toast(t(resumeId ? 'store.toast.paneSwitched' : 'store.toast.paneSwitchedFresh', { name: displayName(acc.name) }));
     } finally {
       this.rotating.delete(pane.id);

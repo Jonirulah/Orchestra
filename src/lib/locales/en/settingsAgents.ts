@@ -120,7 +120,7 @@ export default {
   'settings.agents.remoteTitle': "Claude on SSH hosts",
   'settings.agents.remoteLabel': "Run Claude on SSH hosts with an account token",
   'settings.agents.hostClickLabel': "Clicking a host opens Claude",
-  'settings.agents.hostClickHint': "Once an account holds a token, a click on a saved host (or Enter in Ctrl+K) opens Claude there with the host's “Claude accounts” choice, which sends that account's token to the host. Shift+click, Shift+Enter or “Connect (shell)” open the shell. Off: a click opens the shell, as before.",
+  'settings.agents.hostClickHint': "Once an account holds a token, a click on a saved host (or Enter on it in the command palette, Ctrl+Shift+P) opens Claude there with the host's “Claude accounts” choice, which sends that account's token to the host. Shift+click, Shift+Enter or “Connect (shell)” open the shell. Off: a click opens the shell, as before.",
   'settings.agents.remoteHint': "Adds \"Open Claude here\" to saved hosts and a token field to Claude accounts. Off by default.",
   'settings.agents.remoteConfirmTitle': "Send account tokens to your servers?",
   'settings.agents.remoteConfirmBody': "Each account can hold a long-lived token made with `claude setup-token`, kept in Windows Credential Manager. When you open Claude on a host, Orchestra types that token into the SSH session only after the server's script asks for it (echo off, never in arguments, never in a file), and it ends up in the environment of that remote `claude` process. Anyone with root on the server, any process of your user there and the commands Claude runs can read it. Only use hosts you trust; the host key must already be known.",

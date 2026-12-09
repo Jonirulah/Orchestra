@@ -217,3 +217,11 @@ test('saved remote quota: seeded at start (a newer report wins) and given back t
   hub.dropQuota('b');
   assert.equal(hub.remoteQuota('b'), undefined);
 });
+
+test('replaceQuota keeps only the given reports (accounts a restore dropped lose theirs), still never older than one here', () => {
+  const hub = new RemoteClaudeHub({ target: () => undefined, claudeAccountIds: () => [], write: () => {}, fetchCard: async () => null, nowMs: () => 0 });
+  hub.seedQuota({ a: { fiveHour: { used: 40, resetsAt: 2000 }, at: 100 }, gone: { fiveHour: { used: 5, resetsAt: 2000 }, at: 100 } });
+  hub.replaceQuota({ a: { fiveHour: { used: 1, resetsAt: 2000 }, at: 90 } });
+  assert.equal(hub.remoteQuota('gone'), undefined);
+  assert.equal(hub.remoteQuota('a')?.fiveHour?.used, 40);
+});

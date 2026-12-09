@@ -456,7 +456,7 @@ too, and one more action sends it:
   that has no token (or was removed) is refused at launch as before, and removing a tag or account clears it.
 - **A click on a saved host** (Settings → Agents → *Clicking a host opens Claude*, on by default, only effective while remote
   Claude is on and some account holds a token) opens Claude there with the host's default, so it **sends a token without a
-  menu**. Shift+click, Shift+Enter in Ctrl+K and *Connect (shell)* open the shell. Like `remoteClaude`, this setting is never
+  menu**. Shift+click, Shift+Enter in the command palette (Ctrl+Shift+P) and *Connect (shell)* open the shell. Like `remoteClaude`, this setting is never
   imported from a pasted JSON or a backup (`NEVER_IMPORTED_KEYS`) and is not exported. Dragging a host onto the grid stays a shell.
 
 Why this is acceptable: every one of these paths ends in the same launch as before (`open({ kind: 'remoteclaude' })`), with the

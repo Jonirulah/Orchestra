@@ -114,7 +114,7 @@ in there and without installing anything.
    queue and policy, among its members with a token) or an account. Or just **click the host** (below).
 
 **A click opens Claude.** While remote Claude is on and at least one account holds a token, a click on a saved host (or Enter
-on it in Ctrl+K) opens Claude there; **Shift+click**, **Shift+Enter** in Ctrl+K or the menu's **Connect (shell)** open the shell.
+on it in the command palette, Ctrl+Shift+P) opens Claude there; **Shift+click**, **Shift+Enter** in the palette or the menu's **Connect (shell)** open the shell.
 Dragging a host onto the grid still opens a shell. Turn it off in Settings → Agents → *Clicking a host opens Claude*. Which
 account a click uses is the host's **Claude accounts** choice in its dialog: *Automatic* (default: the account policy), a tag or
 one account. *Open Claude here* lists that choice first (*Host default (…)*). With the *Manual* policy and *Automatic* as the host's
