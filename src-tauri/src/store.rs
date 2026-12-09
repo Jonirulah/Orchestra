@@ -74,26 +74,33 @@ pub(crate) fn write_safety_copy(dir: &std::path::Path, json: &str, now_ms: u128,
         .find(|p| !p.exists())
         .ok_or_else(|| "Too many safety copies in the same millisecond".to_string())?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    if let Err(e) = std::fs::rename(&tmp, &path) {
+    if let Err(e) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &path)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.to_string());
     }
-    // Names sort by time (fixed width), so the oldest come first. Best effort: a copy that can't be deleted stays.
-    let mut copies: Vec<String> = std::fs::read_dir(dir)
-        .map_err(|e| e.to_string())?
+    prune_safety_copies(dir, &path, keep);
+    Ok(path)
+}
+
+/// Deletes the oldest safety copies so `keep` remain, never `newest` (the one just written: a clock that went back or a
+/// future-dated file must not make it the "oldest"). Names sort by time (fixed width). Best effort: the new copy is already
+/// written, so a folder that can't be listed or a file that can't be deleted is left as it is.
+fn prune_safety_copies(dir: &std::path::Path, newest: &std::path::Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let newest_name = newest.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let mut others: Vec<String> = entries
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| is_safety_copy_name(n))
+        .filter(|n| is_safety_copy_name(n) && n != newest_name)
         .collect();
-    copies.sort();
-    if copies.len() > keep {
-        for old in &copies[..copies.len() - keep] {
+    others.sort();
+    let room = keep.saturating_sub(1);
+    if others.len() > room {
+        for old in &others[..others.len() - room] {
             let _ = std::fs::remove_file(dir.join(old));
         }
     }
-    Ok(path)
 }
 
 /// Safety copy of the state before a backup import changes it: `<data dir>\backups\state-….json`, the newest
@@ -234,6 +241,22 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(std::fs::read_to_string(&a).unwrap(), r#"{"a":1}"#);
         assert_eq!(std::fs::read_to_string(&b).unwrap(), r#"{"b":2}"#);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_copy_just_written_survives_even_if_its_name_sorts_first() {
+        let dir = scratch("clock");
+        for i in 0..5u128 {
+            write_safety_copy(&dir, r#"{"later":1}"#, 9_000_000 + i, 5).unwrap();
+        }
+        // The clock went back: the new copy has the smallest name, but it is the one that stays.
+        let new = write_safety_copy(&dir, r#"{"now":1}"#, 5, 5).unwrap();
+        assert!(new.exists());
+        let copies: Vec<String> = names(&dir).into_iter().filter(|n| is_safety_copy_name(n)).collect();
+        assert_eq!(copies.len(), 5);
+        assert!(copies.contains(&"state-0000000000005-00.json".to_string()));
+        assert!(!copies.contains(&"state-0000009000000-00.json".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

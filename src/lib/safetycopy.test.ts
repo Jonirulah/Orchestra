@@ -47,3 +47,15 @@ test('safety copy: odd shapes are copied, not thrown on', () => {
   const s = JSON.parse(safetyCopyJson({ settings: { agentEnv: 'x' }, accounts: [null, 3], workspaces: [{ panes: [null, { spec: null }] }] }));
   assert.equal(s.settings.agentEnv, 'x');
 });
+
+test('safety copy: hosts the import moves lose their secret flag in the copy, the others keep it', () => {
+  const st = { ...state(), hosts: [
+    { id: 'h1', host: 'a', authMethod: 'password', hasPassword: true },
+    { id: 'h2', host: 'b', authMethod: 'key', hasPassphrase: true },
+    { id: 'h3', host: 'c', authMethod: 'password', hasPassword: true },
+  ] };
+  const s = JSON.parse(safetyCopyJson(st, ['host:h1:password', 'host:h1:passphrase', 'host:h2:passphrase']));
+  assert.equal(s.hosts[0].hasPassword, undefined);
+  assert.equal(s.hosts[1].hasPassphrase, undefined);
+  assert.equal(s.hosts[2].hasPassword, true);
+});

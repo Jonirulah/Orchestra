@@ -147,13 +147,17 @@ compared case-insensitively, the user is not, and an empty port is not the same 
 alias), saving the host:
 
 - deletes both vault entries of the host (`host:<id>:password` and `host:<id>:passphrase`), whatever its flags say, and clears the
-  flags. The host dialog does it **before** the new secret is written and waits for it; a failure stops the save. Other callers of
-  `saveHost` apply the same rule (best effort for the vault).
+  flags. The host dialog saves in two steps: first the host with its new address and without the dropped grants, written to
+  `state.json` and sent to the MCP server (both awaited; if either fails, the vault is not touched); then it deletes the old entries
+  and writes the new secret; then it saves the final flags and access. If a vault call fails, the new address stays saved without
+  the old grants and the dialog says so; the drops still owed are retried on the next *Save* (a fresh comparison would find the
+  address unchanged). Other callers of `saveHost` apply the same rule (best effort for the vault).
 - sets the agent access to `none` and turns *Claude status* off. In the dialog both snap off on screen as soon as the destination
   differs, so turning them on again is a choice made with the new address in view.
 - turns the host's remote Claude panes into plain SSH panes (a restart would otherwise type an account token into the new server).
 - tells the MCP server at once (no debounce), before the vault is touched, so no agent can run a command on the old address with
-  the new secret.
+  the new secret; and `state.json` is written first too, so a crash between the steps never leaves the old address with its flag
+  and the new secret behind it.
 
 Why the key passphrase too: the askpass helper answers any prompt that mentions "passphrase" (`prompt_matches`), and a server can
 show such a prompt itself (keyboard-interactive), so a passphrase saved while the host pointed to one server must not be offered to
@@ -165,8 +169,10 @@ Orchestra, and nothing is dropped then. Kept-alive remote Claude sessions on the
 the address). `remoteMetrics`, `hostKeyPolicy` and saved forwards stay.
 
 The same rule applies to imports: a restored host keeps its secret flags and its agent access only if it has the same id and the same
-destination here, and after an import the vault entries of hosts that now point elsewhere (or whose id is new here) are deleted,
-best effort, except the ones the encrypted import just wrote.
+destination here. Before an import writes any vault entry (`prepareImport`), the hosts it lowers lose their agent access and the
+hosts whose entries it deletes or rewrites for another destination lose those flags; the state is written and the MCP server told,
+both awaited (if the import then stops before writing, this is undone). After the import, the vault entries of hosts that now point
+elsewhere (or whose id is new here) are deleted, best effort, except the ones the encrypted import just wrote.
 
 ## The SSH helper
 
@@ -680,8 +686,9 @@ not who made the file, so even an encrypted file does not bring the level back.)
 then rename) and deletes the oldest files **of that exact name pattern** so 5 remain. If it fails, nothing is imported. It holds what
 `state.json` holds (no vault secret: passwords, passphrases and tokens are only flags there), minus the custom environment rows whose
 name looks like a secret (`isSecretEnv`, as in the backup file), so a key you later delete from the settings does not linger in the
-last 5 copies. It does not undo vault writes: secrets an encrypted import wrote stay, and the vault entries of hosts that the import
-pointed elsewhere are deleted, so going back to a copy brings those hosts back without their saved secret.
+last 5 copies. It does not undo vault writes, so in the copy the hosts whose entries the import deletes or rewrites for another
+destination have their "has a saved secret" flag cleared: going back to a copy brings those hosts back at their old address without a
+saved secret, never with the secret written for the new address. The newest copy is never the one pruned, even if the clock went back.
 The summary shows a warning while *Workspaces* is ticked (and when hosts carry a remote command or jump host): only import backups you
 made yourself. *Replace* needs the usual second click.
 

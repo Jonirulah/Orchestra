@@ -27,6 +27,7 @@ export default {
   'host.dialog.passphrasePlaceholder': 'Déjalo vacío si la clave no tiene frase de contraseña',
   'host.dialog.usePickedPassphrase': 'Usar la frase de contraseña guardada para «{name}»',
   'host.dialog.dropDestination': 'Otro servidor, usuario, puerto, salto o forma de acceso: al guardar se olvida la contraseña o frase de paso guardada de este host, el acceso de los agentes pasa a Ninguno y se desactiva el estado de Claude. Se concedieron a la dirección anterior; vuelve a configurarlos abajo para la nueva.',
+  'host.dialog.saveStopped': 'No se guardó del todo: {error}. La nueva dirección ya está guardada sin el secreto guardado, el acceso de los agentes ni el estado de Claude anteriores; pulsa Guardar otra vez para terminar.',
   'host.dialog.dropKeyFile': 'Otro fichero de clave: al guardar se olvida la frase de paso guardada (era de la clave anterior).',
   'host.dialog.secretHint': 'Se guarda solo en el Administrador de credenciales de Windows. Orchestra no la vuelve a mostrar, nunca la escribe en su archivo de ajustes y se la pasa a ssh sin teclearla.',
   'host.dialog.hostKeyLabel': 'Comprobación de la clave del host',

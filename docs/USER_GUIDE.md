@@ -1118,7 +1118,7 @@ Settings → Data → **Full backup**.
   `ORCHESTRA_DATA_DIR`, inside that folder) and keeps the **last 5**. The result line shows the file's path. If the copy cannot be
   written, nothing is imported. To go back: quit Orchestra, copy that file over `state.json`, and start Orchestra again. The copy
   holds no saved passwords, passphrases or tokens (they stay in Credential Manager, and an import that wrote some is not undone by
-  the copy), and custom agent environment variables whose name looks like a secret (`…_TOKEN`, `…_KEY`, `…PASSWORD…`) are left out
+  the copy: hosts the import pointed elsewhere come back without their saved secret, so type it again), and custom agent environment variables whose name looks like a secret (`…_TOKEN`, `…_KEY`, `…PASSWORD…`) are left out
   of it: type those again after going back.
 
 ### Encrypted backup (with saved secrets)

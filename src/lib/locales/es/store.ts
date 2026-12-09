@@ -52,6 +52,7 @@ export default {
   'store.pane.signIn': 'Iniciar sesión · {name}',
   'store.toast.hostGrantsDropped': '{name} apunta ahora a otro servidor o usuario: se ha olvidado su contraseña o frase de paso guardada, el acceso de los agentes vuelve a Ninguno y el estado de Claude se ha desactivado. Vuelve a configurarlos para la nueva dirección si los quieres.',
   'store.toast.hostKeyPassphraseDropped': '{name} usa otro fichero de clave: se ha olvidado la frase de paso guardada de la clave anterior.',
+  'store.mcpSyncFailed': 'El servidor MCP no aceptó el cambio, así que no se escribió nada en la bóveda. Vuelve a intentarlo.',
   'store.toast.hostsSortManual': 'Orden cambiado a manual: se queda el A-Z que veías y ya puedes recolocarlo',
   'store.pane.mcpLogin': 'Sesión MCP · {name}',
   'store.pane.remoteClaude': "Claude · {name} @ {host}",

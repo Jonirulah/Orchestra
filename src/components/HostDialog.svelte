@@ -8,7 +8,7 @@
   import { folderOrder } from '../lib/hostview.ts';
   import RemoteStatusLine from './RemoteStatusLine.svelte';
   import { validRemoteDir } from '../lib/remotelaunch.ts';
-  import { anyDrop, hostEditDrops } from '../lib/hostgrants.ts';
+  import { anyDrop, hostEditDrops, mergeDrops, NO_DROPS } from '../lib/hostgrants.ts';
   import type { HostDrops } from '../lib/hostgrants.ts';
   import type { AgentAccess } from '../lib/model.ts';
 
@@ -98,39 +98,59 @@
     };
   }
 
+  /** Drops a failed save still owes: after stage 1 the saved host already has the new address, so a retry compares equal and
+   *  would find nothing to drop, yet the old entries may still be in the vault. */
+  let owed: HostDrops = { ...NO_DROPS };
+
   async function save() {
     if (!valid || busy) return;
     busy = true;
     error = '';
     const first = cleaned();
-    const drops = hostEditDrops(app.hosts.find((x) => x.id === h.id), first);
+    const old = app.hosts.find((x) => x.id === h.id);
+    const oldSnap = old ? ({ ...old } as Host) : undefined;
+    const drops = mergeDrops(owed, hostEditDrops(old, first));
     try {
       if (anyDrop(drops)) {
         // What was granted to the old destination goes first: the host is saved with its new address, without the dropped
-        // flags, with agent access None and Claude status off, and agents are told now. Only then are the old entries deleted
-        // and the new secret written, so no agent can run a command on the old address with the new address's secret.
-        app.saveHost(first, { vaultHandled: true });
+        // flags, with agent access None and Claude status off; the state is written and agents are told, both awaited. Only
+        // then are the old entries deleted and the new secret written, so neither ssh after a crash nor an agent can pair the
+        // old address with the new address's secret.
+        owed = drops;
+        app.saveHost(first, { vaultHandled: true, quiet: true });
         snapped = null; // the new address is the saved one now: nothing comes back if the dialog stays open after an error
+        if (drops.password) h.hasPassword = false;
+        if (drops.passphrase) h.hasPassphrase = false;
+        await app.persistAndWait();
         await app.flushMcp();
       }
       await syncSecrets(drops);
+      owed = { ...NO_DROPS };
     } catch (e) {
-      error = String(e);
+      const msg = String(e instanceof Error ? e.message : e);
+      error = anyDrop(drops) ? t('host.dialog.saveStopped', { error: msg }) : msg;
       busy = false;
       return;
     }
     busy = false;
     // Same destination as just saved: nothing more is dropped; the flags and the access chosen on screen are saved.
-    app.saveHost({ ...cleaned(), hasPassword: h.hasPassword, hasPassphrase: h.hasPassphrase }, { vaultHandled: true });
+    const final = { ...cleaned(), hasPassword: h.hasPassword, hasPassphrase: h.hasPassphrase };
+    app.saveHost(final, { vaultHandled: true });
+    // Tell what stays dropped after the whole edit (a secret or access set again in the same edit is not "lost").
+    if (oldSnap && anyDrop(drops)) {
+      const lost = (!!oldSnap.hasPassword && drops.password && !final.hasPassword) || (!!oldSnap.hasPassphrase && drops.passphrase && !final.hasPassphrase)
+        || (drops.destination && ((oldSnap.agentAccess !== 'none' && final.agentAccess === 'none') || (!!oldSnap.claudeStatus && !final.claudeStatus)));
+      if (lost) app.toast(drops.destination ? t('store.toast.hostGrantsDropped', { name: final.name || final.host }) : t('store.toast.hostKeyPassphraseDropped', { name: final.name || final.host }));
+    }
     app.hostDialog = null;
   }
-  function remove() { app.deleteHost(h.id); app.hostDialog = null; }
+  function remove() { if (busy) return; app.deleteHost(h.id); app.hostDialog = null; }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape') app.hostDialog = null; }} />
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !busy) app.hostDialog = null; }} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="modal-back" onpointerdown={(e) => { if (e.target === e.currentTarget) app.hostDialog = null; }}>
+<div class="modal-back" onpointerdown={(e) => { if (e.target === e.currentTarget && !busy) app.hostDialog = null; }}>
   <div class="modal">
     <h2>{exists ? t('host.dialog.titleEdit') : t('host.dialog.titleNew')}</h2>
     <div class="body">
@@ -237,7 +257,7 @@
     </div>
     <div class="foot">
       {#if exists}<button class="btn ghost" style="margin-right:auto;color:var(--bad)" onclick={remove}>{t('host.dialog.delete')}</button>{/if}
-      <button class="btn ghost" onclick={() => (app.hostDialog = null)}>{t('host.dialog.cancel')}</button>
+      <button class="btn ghost" disabled={busy} onclick={() => (app.hostDialog = null)}>{t('host.dialog.cancel')}</button>
       <button class="btn primary" disabled={!valid || busy} onclick={save}>{t('host.dialog.save')}</button>
     </div>
   </div>

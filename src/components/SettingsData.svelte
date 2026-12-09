@@ -14,6 +14,7 @@
   } from '../lib/encbackup.ts';
   import type { PassProblem, SecretName } from '../lib/encbackup.ts';
   import { secretsInUse, staleAfterImport } from '../lib/hostgrants.ts';
+  import type { Host } from '../lib/model.ts';
   import Icon from './Icon.svelte';
 
   const IMPORT_EXAMPLE = '{ "fontSize": 14, "theme": "dracula" }'; // i18n-ignore: JSON example
@@ -233,17 +234,26 @@
     const { state, report, hostMap } = (mode === 'merge' ? mergeBackup : replaceFromBackup)(cur, sections, chosen);
     // Replacing workspaces: their terminals close and the ones from the file are launched on mount (without reloading the window).
     const closing = mode === 'replace' && chosen.workspaces && sections.workspaces.length ? cur.workspaces.flatMap((w) => w.panes.map((p) => p.id)) : [];
-    // Before anything changes: a copy of the current state (Rust writes it in <data dir>ackups and keeps the last 5).
-    // If it can't be written, nothing is imported (the decrypted secrets stay available for a retry).
+    // Host vault entries the import deletes or rewrites for another destination (hostgrants.ts).
+    const dropped = chosen.hosts ? staleAfterImport(cur.hosts, state.hosts) : [];
+    // Before anything changes: a copy of the current state (Rust writes it in <data dir>/backups and keeps the last 5), without
+    // the secret flags of those entries. If it can't be written, nothing is imported (the decrypted secrets stay for a retry).
     let copyPath: string;
+    let prevHosts: Host[];
     try {
-      copyPath = await app.safetyCopy();
+      copyPath = await app.safetyCopy(dropped);
     } catch (err) {
       bMsg = { ok: false, text: t('settings.data.backup.safetyCopyFailed', { error: String(err) }) };
       return;
     }
-    // Hosts the import lowers lose their agent access now, before any vault entry is written (agents are told at once).
-    await app.lowerAccessBeforeImport(state.hosts);
+    // Then, before any vault entry is written: the hosts the import lowers lose their agent access, and the flags of `dropped`
+    // go, on disk and for agents (awaited; undone if the import stops before writing).
+    try {
+      prevHosts = await app.prepareImport(state.hosts, dropped);
+    } catch (err) {
+      bMsg = { ok: false, text: String(err instanceof Error ? err.message : err) };
+      return;
+    }
     // Saved secrets: Rust writes the planned entries (and checks the plan again); the flags are set only for what was written.
     let next = state;
     let written: string[] = [];
@@ -265,6 +275,7 @@
           if (r.failed.length) { secretsOk = false; secretsLine = `${secretsLine} ${t('settings.data.enc.secretsFailed', { n: r.failed.length })}`; }
         } catch (err) {
           // Nothing was written (Rust checks the whole plan first): import nothing either, so the user can decrypt and retry.
+          await app.undoPrepareImport(prevHosts);
           bMsg = { ok: false, text: t(encErrorKey(err)) };
           discardBackup();
           return;

@@ -933,11 +933,17 @@ class AppState {
     return data;
   }
   private stateJson(): string { return JSON.stringify(this.stateData()); }
+  /** Writes `state.json` now and waits for it (throws if it fails): before a vault entry is written for a host's new
+   *  destination, the state on disk must already have that destination without the old flags. */
+  async persistAndWait(): Promise<void> {
+    window.clearTimeout(this.saveTimer);
+    await be.saveState(this.stateJson());
+  }
 
   /** Safety copy of the current state before a backup import changes it (no secret-named environment rows: safetycopy.ts).
    *  Returns the copy's path; throws if it could not be written (the import must not go on). */
-  async safetyCopy(): Promise<string> {
-    return be.stateSafetyCopy(safetyCopyJson(this.stateData()));
+  async safetyCopy(dropped: readonly string[] = []): Promise<string> {
+    return be.stateSafetyCopy(safetyCopyJson(this.stateData(), dropped));
   }
 
   /** Options for the tips engine: UI language and dismissals. */
@@ -1255,12 +1261,14 @@ class AppState {
     this.mcpTimer = window.setTimeout(() => { void this.pushMcp(); }, 300);
   }
   /** Tells the MCP server the current hosts NOW (no debounce) and waits for it: before a vault entry of a host is written
-   *  for a new destination, agents must already see that host with its new destination and access. Never throws. */
+   *  for a new destination, agents must already see that host with its new destination and access. Throws if the MCP
+   *  server did not take it (the caller must not write the vault then). */
   async flushMcp(): Promise<void> {
     window.clearTimeout(this.mcpTimer);
-    await this.pushMcp();
+    if (!(await this.pushMcp())) throw new Error(t('store.mcpSyncFailed'));
   }
-  private async pushMcp(): Promise<void> {
+  /** False if the snapshot could not be sent. */
+  private async pushMcp(): Promise<boolean> {
     const snap = buildMcpSnapshot({
       hosts: $state.snapshot(this.hosts) as Host[],
       workspaces: $state.snapshot(this.workspaces) as Workspace[],
@@ -1268,9 +1276,15 @@ class AppState {
       providers: Object.fromEntries(this.accounts.map((a) => [a.id, providerOf(a)])),
     });
     const json = JSON.stringify(snap);
-    if (json === this.mcpLast) return;
+    if (json === this.mcpLast) return true;
     this.mcpLast = json;
-    await be.mcpSync(snap).catch(() => { this.mcpLast = ''; });
+    try {
+      await be.mcpSync(snap);
+      return true;
+    } catch {
+      this.mcpLast = '';
+      return false;
+    }
   }
 
   /** Creates a new account: prepares its folder (shared history) and opens `claude` for the login. */
@@ -2234,7 +2248,7 @@ class AppState {
    * restart would type an account token into the new server). Returns what was dropped. `vaultHandled`: the caller deletes
    * the dropped vault entries itself and waits for it (the host dialog, which then writes the new secret).
    */
-  saveHost(next: Host, opts: { vaultHandled?: boolean } = {}): HostDrops {
+  saveHost(next: Host, opts: { vaultHandled?: boolean; quiet?: boolean } = {}): HostDrops {
     const i = this.hosts.findIndex((x) => x.id === next.id);
     const old = i >= 0 ? ($state.snapshot(this.hosts[i]) as Host) : undefined;
     const drops = hostEditDrops(old, next);
@@ -2248,7 +2262,7 @@ class AppState {
     if (drops.destination) {
       for (const w of this.workspaces) for (const p of w.panes) if (p.ref === h.id && p.remote) this.demote(p, h);
     }
-    if (old && lostGrants(old, drops)) {
+    if (old && !opts.quiet && lostGrants(old, drops)) {
       this.toast(drops.destination ? t('store.toast.hostGrantsDropped', { name: h.name || h.host }) : t('store.toast.hostKeyPassphraseDropped', { name: h.name || h.host }));
     }
     this.remote.unblock(h.id); // its login may have changed: the agent card may read again
@@ -2503,19 +2517,43 @@ class AppState {
 
   // ---------- full backup (the composition is pure: see backup.ts) ----------
 
-  /** Before an import writes anything: the hosts whose agent access the import lowers (or that it removes) lose it NOW, and
-   *  agents are told at once, so no agent runs a command on a host while its vault entries are being replaced. */
-  async lowerAccessBeforeImport(after: readonly Host[]): Promise<void> {
+  /**
+   * Before an import writes any vault entry: the hosts whose agent access it lowers (or that it removes) lose it now, and the
+   * hosts whose entries it deletes or rewrites for another destination (`dropped`, from `staleAfterImport`) lose those flags
+   * now; the state is written and agents are told, waiting for both. So no ssh or agent pairs a host's old address with a
+   * secret written for its new one. Returns the hosts as they were, for `undoPrepareImport` if the import stops. Throws (after
+   * undoing) if the state or the MCP server could not be updated.
+   */
+  async prepareImport(after: readonly Host[], dropped: readonly string[]): Promise<Host[]> {
+    const prev = $state.snapshot(this.hosts) as Host[];
     const next = new Map(after.map((h) => [h.id, h]));
     let changed = false;
     this.hosts = this.hosts.map((h) => {
-      if (h.agentAccess === 'none' || next.get(h.id)?.agentAccess === h.agentAccess) return h;
+      const lower = h.agentAccess !== 'none' && next.get(h.id)?.agentAccess !== h.agentAccess;
+      const pw = !!h.hasPassword && dropped.includes(hostSecretKey(h.id, 'password'));
+      const pp = !!h.hasPassphrase && dropped.includes(hostSecretKey(h.id, 'passphrase'));
+      if (!lower && !pw && !pp) return h;
       changed = true;
-      return { ...h, agentAccess: 'none' };
+      const o: Host = { ...h, ...(lower ? { agentAccess: 'none' as const } : {}) };
+      if (pw) delete o.hasPassword;
+      if (pp) delete o.hasPassphrase;
+      return o;
     });
-    if (!changed) return;
+    if (!changed) return prev;
+    try {
+      await this.persistAndWait();
+      await this.flushMcp();
+    } catch (e) {
+      await this.undoPrepareImport(prev);
+      throw e;
+    }
+    return prev;
+  }
+  /** The import stopped before writing anything: the hosts go back to what `prepareImport` found. */
+  async undoPrepareImport(prev: Host[]): Promise<void> {
+    this.hosts = prev;
     this.persist();
-    await this.flushMcp();
+    await this.flushMcp().catch(() => {});
   }
 
   /** Flat copy of what goes into a backup. */

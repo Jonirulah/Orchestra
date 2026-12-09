@@ -19,7 +19,7 @@ export function destinationKey(d: Destination): string {
     d.authMethod,
     d.host.trim().toLowerCase().replace(/\.$/, ''),
     d.user?.trim() ?? '',
-    d.port ?? null,
+    Number(d.port) || null, // a port saved as text by an old or hand-edited state.json is the same port
     d.proxyJump?.trim() ?? '',
   ]);
 }
@@ -35,6 +35,15 @@ export function sameDestination(a: Destination, b: Destination): boolean {
 export interface HostDrops { destination: boolean; password: boolean; passphrase: boolean; access: boolean; claudeStatus: boolean }
 
 export const NO_DROPS: HostDrops = { destination: false, password: false, passphrase: false, access: false, claudeStatus: false };
+
+/** Drops still owed: the union of two (a save whose vault deletes failed must delete them on the next attempt, even though
+ *  the saved host already has the new destination and a fresh comparison would find nothing to drop). */
+export function mergeDrops(a: HostDrops, b: HostDrops): HostDrops {
+  return {
+    destination: a.destination || b.destination, password: a.password || b.password, passphrase: a.passphrase || b.passphrase,
+    access: a.access || b.access, claudeStatus: a.claudeStatus || b.claudeStatus,
+  };
+}
 
 export function anyDrop(d: HostDrops): boolean {
   return d.destination || d.password || d.passphrase || d.access || d.claudeStatus;

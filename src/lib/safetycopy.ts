@@ -30,9 +30,18 @@ function scrubPanes(list: unknown): void {
 }
 
 /** The state as written to the safety copy: the same JSON as `state.json`, without secret-named environment rows (agent
- *  settings, accounts, pane specs, saved workspaces). Doesn't mutate `state`. */
-export function safetyCopyJson(state: object): string {
+ *  settings, accounts, pane specs, saved workspaces). `dropped`: host vault entries (`host:<id>:password|passphrase`) the
+ *  import is about to delete or overwrite for another destination; their "has a saved secret" flag is cleared in the copy, so
+ *  going back to it never pairs a host's old address with the secret written for its new one. Doesn't mutate `state`. */
+export function safetyCopyJson(state: object, dropped: readonly string[] = []): string {
   const s = JSON.parse(JSON.stringify(state)) as Obj;
+  if (Array.isArray(s.hosts)) {
+    for (const h of s.hosts) {
+      if (!isObj(h) || typeof h.id !== 'string') continue;
+      if (dropped.includes(`host:${h.id}:password`)) delete h.hasPassword;
+      if (dropped.includes(`host:${h.id}:passphrase`)) delete h.hasPassphrase;
+    }
+  }
   if (isObj(s.settings)) s.settings.agentEnv = scrubRows(s.settings.agentEnv);
   if (Array.isArray(s.accounts)) for (const a of s.accounts) if (isObj(a) && a.env !== undefined) a.env = scrubRows(a.env);
   scrubPanes(s.workspaces);

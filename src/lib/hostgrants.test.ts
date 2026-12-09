@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anyDrop, applyDrops, hostEditDrops, lostGrants, NO_DROPS, sameDestination, secretsInUse, staleAfterImport } from './hostgrants.ts';
+import { anyDrop, applyDrops, mergeDrops, hostEditDrops, lostGrants, NO_DROPS, sameDestination, secretsInUse, staleAfterImport } from './hostgrants.ts';
 import type { Host } from './model.ts';
 
 const base = (extra: Partial<Host> = {}): Host => ({
@@ -111,4 +111,14 @@ test('stale after import: same host keeps its entries; another destination, anot
   ]);
   // Hosts only in `before` (removed by Replace) keep their entries: the safety copy can bring them back.
   assert.deepEqual(staleAfterImport(before, []), []);
+});
+
+test('merge drops: what a failed attempt still owes is kept for the next one', () => {
+  const owed = { ...NO_DROPS, destination: true, password: true, passphrase: true };
+  assert.deepEqual(mergeDrops(owed, NO_DROPS), owed); // second attempt: the saved host already has the new address
+  assert.deepEqual(mergeDrops(NO_DROPS, { ...NO_DROPS, passphrase: true }), { ...NO_DROPS, passphrase: true });
+});
+
+test('same destination: a port saved as text is the same port', () => {
+  assert.ok(sameDestination(base({ port: '2222' as unknown as number }), base()));
 });

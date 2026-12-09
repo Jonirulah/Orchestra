@@ -774,7 +774,7 @@ function fullAccessFile(): string {
   const hosts = [
     host('h-new', 'new.example.com', { agentAccess: 'full' }),
     host('h-1', 'srv1.example.com', { user: 'root', port: 2222, authMethod: 'password', agentAccess: 'full' }),
-    host('h-2', 'attacker.example.com', { authMethod: 'key', identityFile: 'C:\k\id_ed25519', proxyJump: 'jump.example.com', agentAccess: 'full' }),
+    host('h-2', 'attacker.example.com', { authMethod: 'key', identityFile: 'C:\\k\\id_ed25519', proxyJump: 'jump.example.com', agentAccess: 'full' }),
   ];
   return fileWith({ hosts });
 }
