@@ -2086,12 +2086,14 @@ class AppState {
       const prev = { accountId: p.remote.accountId, liveAccountId: p.remote.liveAccountId, tagId: p.tagId, title: p.title };
       // Already on that account (a host-mate): only its tag follows, nothing is relaunched.
       if (prev.accountId === acc.id && !prev.liveAccountId) { if (tagId) p.tagId = tagId; else delete p.tagId; continue; }
-      let step = moveStep({ mounted: T.has(p.id), running: this.live[p.id]?.state === 'running', kept: !!p.remote.tmux });
+      // "Running" includes a launch in progress (`starting`): T.restart supersedes it, so it never comes up with the old token.
+      const alive = () => !!this.live[p.id] && this.live[p.id].state !== 'exited';
+      let step = moveStep({ mounted: T.has(p.id), running: alive(), kept: !!p.remote.tmux });
       if (step === 'relaunch') {
         await T.drain(p.id); // reports already on their way belong to the old account
         // Closed (or demoted) during the drain: never launched (T.restart would create a terminal nobody sees).
         if (this.paneById(p.id) !== p || !p.remote || !T.has(p.id)) continue;
-        if (this.live[p.id]?.state !== 'running') step = p.remote.tmux ? 'end' : 'account';
+        if (!alive()) step = p.remote.tmux ? 'end' : 'account';
       }
       if (step === 'end') this.endOnServer(p); // built from the OLD account (its session); never reads the token
       this.barMuted.add(p.id);
@@ -2461,8 +2463,17 @@ class AppState {
   private restartNow(id: string, banner?: string, fresh = false): void {
     const p = this.paneById(id);
     if (!p) return;
-    // An account switch is relaunching this pane: a second launch now would race it (the switch relaunches it anyway).
-    if (p.remote && this.rotating.has(id)) { this.toast(t('store.toast.paneSwitchBusy')); return; }
+    // An account switch is moving this pane: a launch now would race it. Once it is done, a pane still exited (the switch
+    // only changed its account) gets this restart or reconnection then; one the switch relaunched does not need it.
+    if (p.remote && this.rotating.has(id)) {
+      const again = () => {
+        if (!this.paneById(id)) return;
+        if (this.rotating.has(id)) { window.setTimeout(again, 500); return; }
+        if (this.live[id]?.state === 'exited') this.restartNow(id, banner, fresh);
+      };
+      window.setTimeout(again, 500);
+      return;
+    }
     const h = p.kind === 'ssh' && p.ref && !p.ref.startsWith('cfg:') ? this.hosts.find((x) => x.id === p.ref) : undefined;
     const go = () => {
       this.refreshSshSpec(p);
