@@ -250,8 +250,10 @@ pub fn ssh_upload_image(dest: Dest, path: String) -> Result<String, String> {
         Some(t) => crate::mcp_exec::run_process_login(upload_command_with(&dest, &name, Some(t)), file.into(), None, Duration::from_secs(90), 16 * 1024, t),
         None => crate::mcp_exec::run_process_stdin(upload_command(&dest, &name), file.into(), Duration::from_secs(90), 16 * 1024),
     };
-    if ticket.as_ref().is_some_and(|t| t.cancelled()) {
-        return Err("cancelled".into());
+    match ticket.as_ref().and_then(|t| t.stop_reason()) {
+        Some("refused") => return Err("auth".into()),
+        Some("closed") | None => {}
+        Some(_) => return Err("cancelled".into()),
     }
     if let (Some(t), Some(0)) = (&ticket, out.exit_code) {
         t.succeeded();

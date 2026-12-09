@@ -32,7 +32,7 @@ export default {
   'files.noMatch': 'Nothing matches the filter',
   'files.retry': 'Retry',
   'files.openTerminal': 'Open a terminal',
-  'files.authHint': "Retry to log in again; a password or 2FA prompt opens in Orchestra. Hosts reached through a jump host can't ask here: save the password in the host settings or connect with a normal pane.",
+  'files.authHint': "Retry to log in again; a password or 2FA prompt opens in Orchestra. Hosts reached through a jump host or proxy, an ssh.exe older than 8.5, or a question only a terminal answers (a key PIN, an expired password) can't ask here: save the password in the host settings or connect with a normal pane.",
   'files.hostkeyHint': 'Connect once with a normal pane (it asks for the fingerprint or the login), then open the files again.',
   'files.badName': 'Invalid name: it cannot be empty, “.” or “..”, or contain “/”.',
   'files.queue': 'Transfers',

@@ -157,32 +157,32 @@ pub fn run_askpass(args: &[String]) -> i32 {
     let prompt = args.get(from..).map(|a| a.join(" ")).unwrap_or_default();
     let prompt = prompt.as_str();
     // A user-started background call (sshprompt.rs): the broker decides, over this call's own loopback channel.
-    if let (Ok(ch), Ok(t)) = (std::env::var(crate::sshprompt::ENV_CHANNEL), std::env::var(crate::sshprompt::ENV_TICKET)) {
+    let channel = std::env::var(crate::sshprompt::ENV_CHANNEL).ok().zip(std::env::var(crate::sshprompt::ENV_TICKET).ok());
+    if let Some((ch, t)) = &channel {
         let mode = std::env::var("SSH_ASKPASS_PROMPT").unwrap_or_default();
-        match crate::sshprompt::ask_broker(&ch, &t, prompt, &mode) {
+        match crate::sshprompt::ask_broker(ch, t, prompt, &mode) {
             crate::sshprompt::HelperReply::Vault => {} // below, exactly as without a channel
             crate::sshprompt::HelperReply::Text(v) => return print_answer(&v),
+            // The broker already stopped this ssh: nothing reaches the server.
             crate::sshprompt::HelperReply::No => return 1,
+            // No decision (Orchestra gone, channel full, garbled reply): exiting now would make ssh send an EMPTY password.
+            crate::sshprompt::HelperReply::Lost => return crate::sshprompt::stall(),
         }
     }
-    let Ok(key) = std::env::var(ENV_KEY) else {
-        return 1;
-    };
-    if !prompt_matches(prompt, &key) {
-        return 1;
+    let answer = std::env::var(ENV_KEY).ok().filter(|k| prompt_matches(prompt, k)).and_then(|k| get(&k));
+    match answer {
+        Some(secret) => print_answer(&zeroize::Zeroizing::new(secret)),
+        // With a channel, the broker said the vault has it: a credential deleted in between must not become an empty password.
+        None if channel.is_some() => crate::sshprompt::stall(),
+        None => 1,
     }
-    let Some(secret) = get(&key) else {
-        return 1;
-    };
-    print_answer(&zeroize::Zeroizing::new(secret))
 }
 
 /// Prints an answer for ssh (one line) and returns the exit code.
 fn print_answer(v: &str) -> i32 {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
-    if out.write_all(v.as_bytes()).and_then(|_| out.write_all(b"
-")).and_then(|_| out.flush()).is_err() {
+    if out.write_all(v.as_bytes()).and_then(|_| out.write_all(b"\n")).and_then(|_| out.flush()).is_err() {
         return 1;
     }
     0

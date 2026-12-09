@@ -37,7 +37,7 @@ pub const PROMPT_WAIT: Duration = Duration::from_secs(90);
 /// After a Cancel (or a timeout), further prompts for that server are refused without a dialog for this long, unless the
 /// user retries from the drawer first: queued transfers must not each ask again.
 pub const DECLINED_FOR: Duration = Duration::from_secs(60);
-/// ssh reads at most 1023 bytes of an askpass answer.
+/// ssh reads at most 1023 bytes of an askpass answer (bytes, not characters).
 pub const MAX_ANSWER: usize = 1000;
 const MAX_REQUEST: usize = 8 * 1024;
 const MAX_CONNS: usize = 8;
@@ -78,9 +78,18 @@ fn user_host(s: &str) -> Option<(String, String)> {
     (ok(u) && ok(h)).then(|| (u.to_string(), h.to_string()))
 }
 
-const CODE_WORDS: &[&str] = &[
-    "code", "otp", "token", "verification", "one-time", "one time", "2fa", "two-factor", "duo", "authenticator", "pin", "passcode",
-];
+/// Whole words that make a question a one-time code (matched word by word, so "typing" or "alpine" is not a PIN).
+const CODE_WORDS: &[&str] = &["code", "otp", "token", "verification", "2fa", "duo", "authenticator", "pin", "passcode", "totp", "mfa"];
+const CODE_PHRASES: &[&str] = &["one-time", "one time", "two-factor", "two factor"];
+
+/// Is this server text asking for a one-time code? Names like `user@host` are left out first (a host called `pin-01`).
+pub fn asks_code(said: &str) -> bool {
+    let low = said.to_lowercase();
+    let kept: Vec<&str> = low.split_whitespace().filter(|w| !w.contains('@')).collect();
+    let text = kept.join(" ");
+    CODE_PHRASES.iter().any(|p| text.contains(p))
+        || text.split(|c: char| !c.is_alphanumeric()).any(|w| CODE_WORDS.contains(&w))
+}
 
 /// Which of ssh's own prompt shapes this is, or `None` (refused: the ssh is killed). Host-key questions never match.
 pub fn parse_prompt(p: &str) -> Option<Shape> {
@@ -103,7 +112,7 @@ pub fn parse_prompt(p: &str) -> Option<Shape> {
     let who = user_host(&p[1..close])?;
     let said = &p[close + 2..];
     let low = said.to_lowercase();
-    let kind = if CODE_WORDS.iter().any(|w| low.contains(w)) {
+    let kind = if asks_code(said) {
         PromptKind::Code
     } else if low.contains("password") {
         PromptKind::Password
@@ -148,9 +157,10 @@ pub fn sanitize(s: &str) -> String {
     format!("…{tail}")
 }
 
-/// An answer the user typed: what ssh can take (one line, at most `MAX_ANSWER` characters).
+/// An answer the user typed: what ssh can take (one line, no control characters, at most `MAX_ANSWER` UTF-8 bytes: ssh
+/// reads 1023 bytes and would cut a longer one silently).
 pub fn valid_answer(a: &str) -> bool {
-    a.chars().count() <= MAX_ANSWER && !a.chars().any(|c| c == '\n' || c == '\r' || c == '\0')
+    a.len() <= MAX_ANSWER && !a.chars().any(|c| c.is_control())
 }
 
 /// Does the vault entry `key` fit this prompt? Only the target's own prompts: a password entry for a password question,
@@ -250,6 +260,29 @@ impl Env for SystemEnv {
         })
     }
     fn resolve(&self, d: &Dest) -> Option<Resolved> {
+        // Cached a minute per target: one `ssh -G` per transfer would also re-run a `Match exec` of ~/.ssh/config each time.
+        static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Option<Resolved>)>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(Default::default);
+        let key = format!("{}|{}", d.key(), d.identity.as_deref().unwrap_or(""));
+        if let Some((at, r)) = cache.lock().get(&key) {
+            if at.elapsed() < Duration::from_secs(60) {
+                return r.clone();
+            }
+        }
+        let r = Self::resolve_now(d);
+        cache.lock().insert(key, (Instant::now(), r.clone()));
+        r
+    }
+    fn vault_has(&self, key: &str) -> bool {
+        crate::vault::exists(key)
+    }
+    fn exe(&self) -> String {
+        std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned()
+    }
+}
+
+impl SystemEnv {
+    fn resolve_now(d: &Dest) -> Option<Resolved> {
         let mut c = std::process::Command::new("ssh");
         c.arg("-G").arg("-p").arg(d.port.to_string());
         if let Some(u) = &d.user {
@@ -262,12 +295,6 @@ impl Env for SystemEnv {
         }
         let r = parse_g(&String::from_utf8_lossy(&o.stdout));
         (!r.user.is_empty() && !r.host.is_empty()).then_some(r)
-    }
-    fn vault_has(&self, key: &str) -> bool {
-        crate::vault::exists(key)
-    }
-    fn exe(&self) -> String {
-        std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned()
     }
 }
 
@@ -317,12 +344,17 @@ struct TicketState {
     ok: AtomicBool,
     ui: AtomicBool,
     vault_used: Mutex<HashSet<PromptKind>>,
+    /// Prompt texts the vault answered on this call: the same text again means the saved secret was rejected.
+    vault_texts: Mutex<Vec<String>>,
     seen: Mutex<Vec<String>>,
+    /// Why the call was stopped (the first reason wins): `cancelled`, `timeout`, `refused`, `declined`, `unshown`, `closed`.
+    reason: Mutex<Option<&'static str>>,
 }
 
 impl TicketState {
     /// Kills the ssh (first) and remembers it, so later prompts of this call are refused.
-    fn cancel(&self) {
+    fn cancel(&self, why: &'static str) {
+        self.reason.lock().get_or_insert(why);
         self.cancelled.store(true, Ordering::SeqCst);
         if let Some(k) = self.kill.lock().as_ref() {
             k();
@@ -339,8 +371,8 @@ struct Pending {
 struct Inner {
     tickets: HashMap<String, Arc<TicketState>>,
     pending: HashMap<String, Pending>,
-    /// Servers with a dialog on screen: the next prompt for the same server waits.
-    showing: HashSet<String>,
+    /// A dialog is on screen: the next prompt waits.
+    showing: bool,
     declined: HashMap<String, Instant>,
     /// Servers where a typed login worked in this run (transfers then share one connection, see sftp.rs).
     prompted: HashSet<String>,
@@ -424,14 +456,13 @@ impl Broker {
                         return;
                     }
                     let Ok(s) = s else { continue };
+                    // Only connections that have not sent a valid ticket yet count (a dialog can hold its own for minutes).
+                    // Over the cap: dropped unanswered; the helper then waits instead of answering (see `stall`).
                     if b.conns.fetch_add(1, Ordering::SeqCst) >= MAX_CONNS {
                         b.conns.fetch_sub(1, Ordering::SeqCst);
-                        continue; // dropped: the helper exits without an answer
+                        continue;
                     }
-                    std::thread::spawn(move || {
-                        b.serve(s);
-                        b.conns.fetch_sub(1, Ordering::SeqCst);
-                    });
+                    std::thread::spawn(move || b.serve(s));
                 }
             })
             .ok()?;
@@ -465,7 +496,9 @@ impl Broker {
             ok: AtomicBool::new(false),
             ui: AtomicBool::new(false),
             vault_used: Mutex::new(HashSet::new()),
+            vault_texts: Mutex::new(Vec::new()),
             seen: Mutex::new(Vec::new()),
+            reason: Mutex::new(None),
         });
         self.inner.lock().tickets.insert(st.secret.clone(), st.clone());
         Some(Ticket { st, broker: self.clone(), port })
@@ -485,7 +518,7 @@ impl Broker {
     pub fn answer(&self, id: &str, answer: Option<String>) -> Result<bool, String> {
         if let Some(a) = &answer {
             if !valid_answer(a) {
-                return Err("The answer must be one line of at most 1000 characters".into());
+                return Err("The answer must be one line of at most 1000 bytes".into());
             }
         }
         let p = self.inner.lock().pending.remove(id);
@@ -502,7 +535,7 @@ impl Broker {
         let mut g = self.inner.lock();
         g.closed = true;
         for t in g.tickets.values() {
-            t.cancel();
+            t.cancel("closed");
         }
         for (_, p) in g.pending.drain() {
             let _ = p.tx.send(Reply::Closed);
@@ -524,32 +557,59 @@ impl Broker {
     }
 
     fn serve(&self, s: TcpStream) {
-        let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-        let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
-        let mut line = Vec::new();
-        let mut r = BufReader::new((&s).take(MAX_REQUEST as u64 + 1));
-        if r.read_until(b'\n', &mut line).is_err() || line.len() > MAX_REQUEST || !line.ends_with(b"\n") {
-            return;
-        }
-        let Ok(req) = serde_json::from_slice::<Request>(&line) else { return };
+        let req = Self::read_request(&s);
+        // Counted while unauthenticated only: from here on it holds no slot.
+        self.conns.fetch_sub(1, Ordering::SeqCst);
+        let Some(req) = req else { return };
         let reply = match self.find(&req.t) {
             Some(t) => self.decide(&t, &req.p, &req.m),
-            None => r#"{"a":"no"}"#.to_string(),
+            None => zeroize::Zeroizing::new(NO_REPLY.to_string()),
         };
+        let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
         let mut w = &s;
         let _ = w.write_all(reply.as_bytes()).and_then(|_| w.write_all(b"\n")).and_then(|_| w.flush());
     }
 
+    /// One JSON line of at most `MAX_REQUEST` bytes, all of it within 2 s (not 2 s per read: a trickle can't hold a slot).
+    fn read_request(s: &TcpStream) -> Option<Request> {
+        let end = Instant::now() + Duration::from_secs(2);
+        let mut line: Vec<u8> = Vec::new();
+        let mut buf = [0u8; 1024];
+        loop {
+            let left = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+            s.set_read_timeout(Some(left)).ok()?;
+            let n = (&*s).read(&mut buf).ok()?;
+            if n == 0 {
+                return None;
+            }
+            line.extend_from_slice(&buf[..n]);
+            if let Some(i) = line.iter().position(|b| *b == b'\n') {
+                return serde_json::from_slice::<Request>(&line[..i]).ok();
+            }
+            if line.len() > MAX_REQUEST {
+                return None;
+            }
+        }
+    }
+
     /// The broker's decision for one prompt of one call, as the JSON line the helper reads.
-    fn decide(&self, t: &Arc<TicketState>, prompt: &str, mode: &str) -> String {
+    fn decide(&self, t: &Arc<TicketState>, prompt: &str, mode: &str) -> zeroize::Zeroizing<String> {
         t.prompting.fetch_add(1, Ordering::SeqCst);
         let out = self.decide_inner(t, prompt, mode);
         t.prompting.fetch_sub(1, Ordering::SeqCst);
-        match out {
+        zeroize::Zeroizing::new(match out {
             Decision::Vault => r#"{"a":"vault"}"#.to_string(),
-            Decision::Text(a) => serde_json::json!({ "a": "text", "v": a.as_str() }).to_string(),
-            Decision::No => r#"{"a":"no"}"#.to_string(),
-        }
+            Decision::Text(a) => {
+                // Built by hand so the only copies of the answer are wiped buffers.
+                let v = zeroize::Zeroizing::new(serde_json::to_string(a.as_str()).unwrap_or_default());
+                let mut line = String::with_capacity(v.len() + 16);
+                line.push_str(r#"{"a":"text","v":"#);
+                line.push_str(&v);
+                line.push('}');
+                line
+            }
+            Decision::No => NO_REPLY.to_string(),
+        })
     }
 
     fn decide_inner(&self, t: &Arc<TicketState>, prompt: &str, mode: &str) -> Decision {
@@ -558,25 +618,21 @@ impl Broker {
             return Decision::No;
         }
         if t.cancelled.load(Ordering::SeqCst) || t.done.load(Ordering::SeqCst) {
-            t.cancel();
+            t.cancel("closed");
             return Decision::No;
         }
         let Some(shape) = (mode != "confirm").then(|| parse_prompt(prompt)).flatten() else {
             // A question Orchestra does not answer (host key, anything unknown): stop this ssh before it gets "no answer".
-            t.cancel();
+            t.cancel("refused");
             return Decision::No;
         };
-        // The saved secret first, once per call and kind (a second time means ssh rejected it).
-        let mut vault_rejected = false;
+        // The saved secret first, once per call and kind. It was rejected only if ssh asks the very question it answered.
+        let vault_rejected = t.vault_texts.lock().iter().any(|x| x == prompt);
         if let Some(k) = &t.vault_key {
-            if vault_fits(k, &shape) {
-                if t.vault_used.lock().insert(shape.kind) {
-                    if self.env.vault_has(k) {
-                        return Decision::Vault;
-                    }
-                } else {
-                    vault_rejected = true;
-                }
+            if vault_fits(k, &shape) && !t.vault_used.lock().contains(&shape.kind) && self.env.vault_has(k) {
+                t.vault_used.lock().insert(shape.kind);
+                t.vault_texts.lock().push(prompt.to_string());
+                return Decision::Vault;
             }
         }
         let retry = {
@@ -585,36 +641,37 @@ impl Broker {
             seen.push(prompt.to_string());
             r
         };
-        // One dialog at a time per server; a Cancel there refuses the rest for a while.
+        // One dialog on screen at a time (for every server: a prompt waiting behind another dialog must not run out of time
+        // unseen; its 90 s start when it is shown). A Cancel refuses the rest for that server for a while.
         {
             let mut g = self.inner.lock();
             loop {
                 if g.closed || t.cancelled.load(Ordering::SeqCst) || t.done.load(Ordering::SeqCst) {
                     drop(g);
-                    t.cancel();
+                    t.cancel("closed");
                     return Decision::No;
                 }
                 if g.declined.get(&t.dest_key).is_some_and(|at| at.elapsed() < DECLINED_FOR) {
                     drop(g);
-                    t.cancel();
+                    t.cancel("declined");
                     return Decision::No;
                 }
-                if !g.showing.contains(&t.dest_key) {
+                if !g.showing {
                     break;
                 }
                 self.cv.wait_for(&mut g, Duration::from_millis(500));
             }
-            g.showing.insert(t.dest_key.clone());
+            g.showing = true;
         }
         let out = self.ask_user(t, &shape, retry, vault_rejected);
-        self.inner.lock().showing.remove(&t.dest_key);
+        self.inner.lock().showing = false;
         self.cv.notify_all();
         out
     }
 
     fn ask_user(&self, t: &Arc<TicketState>, shape: &Shape, retry: bool, vault_rejected: bool) -> Decision {
         let Some(id) = random_hex(8) else {
-            t.cancel();
+            t.cancel("unshown");
             return Decision::No;
         };
         let target_hop = shape.who.as_ref().is_some_and(|(u, h)| *u == t.resolved.user && h.eq_ignore_ascii_case(&t.resolved.host));
@@ -633,9 +690,15 @@ impl Broker {
         };
         let (tx, rx) = std::sync::mpsc::channel();
         self.inner.lock().pending.insert(id.clone(), Pending { ticket: t.clone(), tx });
+        // The call may have ended (or been cancelled) between the queue and here: its drop could not see this prompt.
+        if t.done.load(Ordering::SeqCst) || t.cancelled.load(Ordering::SeqCst) {
+            self.inner.lock().pending.remove(&id);
+            t.cancel("closed");
+            return Decision::No;
+        }
         if !self.sink.prompt(&ev) {
             self.inner.lock().pending.remove(&id);
-            t.cancel();
+            t.cancel("unshown");
             return Decision::No;
         }
         let r = rx.recv_timeout(self.wait);
@@ -646,39 +709,32 @@ impl Broker {
                 Decision::Text(a)
             }
             Ok(Reply::Cancel) => {
-                self.decline(t);
+                self.decline(t, "cancelled");
                 Decision::No
             }
             Ok(Reply::Closed) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 self.sink.end(&id, "closed");
-                t.cancel();
+                t.cancel("closed");
                 Decision::No
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 self.sink.end(&id, "timeout");
-                self.decline(t);
+                self.decline(t, "timeout");
                 Decision::No
             }
         }
     }
 
-    /// Cancel or timeout: this ssh is killed, and so is every other call for the same server waiting on a prompt.
-    fn decline(&self, t: &Arc<TicketState>) {
-        t.cancel();
-        let mut g = self.inner.lock();
-        g.declined.insert(t.dest_key.clone(), Instant::now());
-        let ids: Vec<String> = g.pending.iter().filter(|(_, p)| p.ticket.dest_key == t.dest_key).map(|(k, _)| k.clone()).collect();
-        for id in ids {
-            if let Some(p) = g.pending.remove(&id) {
-                // Killed first; its own `ask_user` then tells the UI the dialog is gone.
-                p.ticket.cancel();
-                let _ = p.tx.send(Reply::Closed);
-            }
-        }
-        drop(g);
+    /// Cancel or timeout: this ssh is killed, and further prompts for the same server are refused for `DECLINED_FOR`
+    /// (prompts queued behind it see the mark and stop their own ssh).
+    fn decline(&self, t: &Arc<TicketState>, why: &'static str) {
+        t.cancel(why);
+        self.inner.lock().declined.insert(t.dest_key.clone(), Instant::now());
         self.cv.notify_all();
     }
 }
+
+const NO_REPLY: &str = r#"{"a":"no"}"#;
 
 enum Decision {
     Vault,
@@ -708,9 +764,22 @@ impl Ticket {
         }
         v
     }
-    /// How to stop this call's ssh (cancel, timeout, refused prompt).
+    /// How to stop this call's ssh (cancel, timeout, refused prompt). Runs at once if the call was already stopped.
     pub fn on_kill(&self, f: impl Fn() + Send + Sync + 'static) {
-        *self.st.kill.lock() = Some(Box::new(f));
+        let mut k = self.st.kill.lock();
+        if self.st.cancelled.load(Ordering::SeqCst) {
+            f();
+        }
+        *k = Some(Box::new(f));
+    }
+    /// Why the call was stopped, if it was: `cancelled` / `declined` (the user), `timeout`, `refused` (a question Orchestra
+    /// does not answer: host key, PIN, expired password…), `unshown`, `closed`.
+    pub fn stop_reason(&self) -> Option<&'static str> {
+        if self.cancelled() {
+            Some(self.st.reason.lock().unwrap_or("cancelled"))
+        } else {
+            None
+        }
     }
     /// A prompt of this call is waiting (on the user or in the queue): watchdogs don't count this time.
     pub fn prompting(&self) -> bool {
@@ -743,6 +812,9 @@ impl Drop for Ticket {
         }
         if ok && st.ui.load(Ordering::SeqCst) {
             g.prompted.insert(st.dest_key.clone());
+        } else if ok {
+            // Logged in without typing (the password was saved meanwhile): transfers can go back to parallel connections.
+            g.prompted.remove(&st.dest_key);
         }
         drop(g);
         self.broker.cv.notify_all();
@@ -844,7 +916,10 @@ pub enum HelperReply {
     /// Answer from the vault (the helper reads it itself, as without a channel).
     Vault,
     Text(zeroize::Zeroizing<String>),
+    /// The broker decided not to answer and has ALREADY stopped this ssh.
     No,
+    /// No decision came back (Orchestra gone, the channel full, a garbled reply): ssh is still running.
+    Lost,
 }
 
 /// The channel address, only if it is a `127.0.0.1` port (an environment row can't point the helper elsewhere).
@@ -853,21 +928,24 @@ pub fn channel_addr(v: &str) -> Option<SocketAddr> {
     (a.ip() == std::net::IpAddr::from([127, 0, 0, 1]) && a.port() != 0).then_some(a)
 }
 
-/// Asks the broker about one prompt. Any failure = `No`.
+/// Largest reply line the helper reads (an answer of 1000 bytes is at most ~6000 once JSON-escaped).
+const MAX_REPLY: u64 = 16 * 1024;
+
+/// Asks the broker about one prompt.
 pub fn ask_broker(channel: &str, ticket: &str, prompt: &str, mode: &str) -> HelperReply {
-    let Some(addr) = channel_addr(channel) else { return HelperReply::No };
+    let Some(addr) = channel_addr(channel) else { return HelperReply::Lost };
     if ticket.len() != 64 || !ticket.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return HelperReply::No;
+        return HelperReply::Lost;
     }
-    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else { return HelperReply::No };
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else { return HelperReply::Lost };
     let req = serde_json::json!({ "t": ticket, "p": prompt, "m": mode }).to_string();
     if s.write_all(req.as_bytes()).and_then(|_| s.write_all(b"\n")).and_then(|_| s.flush()).is_err() {
-        return HelperReply::No;
+        return HelperReply::Lost;
     }
     // No read timeout: the broker always answers or closes (the dialog has its own timeout; ssh is killed first).
-    let mut line = Vec::new();
-    if BufReader::new((&s).take(4096)).read_until(b'\n', &mut line).is_err() {
-        return HelperReply::No;
+    let mut line = zeroize::Zeroizing::new(Vec::new());
+    if BufReader::new((&s).take(MAX_REPLY)).read_until(b'\n', &mut line).is_err() || !line.ends_with(b"\n") {
+        return HelperReply::Lost;
     }
     #[derive(Deserialize)]
     struct R {
@@ -875,12 +953,20 @@ pub fn ask_broker(channel: &str, ticket: &str, prompt: &str, mode: &str) -> Help
         #[serde(default)]
         v: Option<zeroize::Zeroizing<String>>,
     }
-    let Ok(r) = serde_json::from_slice::<R>(&line) else { return HelperReply::No };
+    let Ok(r) = serde_json::from_slice::<R>(&line) else { return HelperReply::Lost };
     match (r.a.as_str(), r.v) {
         ("vault", _) => HelperReply::Vault,
         ("text", Some(v)) if valid_answer(&v) => HelperReply::Text(v),
-        _ => HelperReply::No,
+        ("no", _) => HelperReply::No,
+        _ => HelperReply::Lost,
     }
+}
+
+/// The helper has no decision: it must NOT exit now (ssh would send an empty password as a real attempt). It waits, so the
+/// call's own watchdog or timeout kills ssh first, and exits on its own after a while (an orphan helper does nothing).
+pub fn stall() -> i32 {
+    std::thread::sleep(Duration::from_secs(150));
+    1
 }
 
 #[cfg(test)]

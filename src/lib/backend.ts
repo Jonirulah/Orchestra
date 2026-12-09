@@ -1196,7 +1196,7 @@ export async function sshPromptAnswer(id: string, answer: string | null): Promis
   return true;
 }
 /** The user retries a server from the Files drawer: a recent Cancel no longer refuses its login prompts. */
-export async function sshLoginRetry(dest: import('./sftp.ts').SftpDest): Promise<void> {
+export async function sshLoginRetry(dest: import('./sftp.ts').SftpDest | import('./imagepaste.ts').UploadDest): Promise<void> {
   if (inTauri) await invoke('ssh_login_retry', { dest });
 }
 export async function mcpAudit(limit: number): Promise<McpAuditEntry[]> {

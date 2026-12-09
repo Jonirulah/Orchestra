@@ -12,6 +12,7 @@ export default {
   'ssh.prompt.hide': 'Hide',
   'ssh.prompt.retry': 'That was not accepted. Try again.',
   'ssh.prompt.vaultRejected': 'The password saved for this host was rejected. Type the current one (change the saved one in the host settings).',
+  'ssh.prompt.vaultRejectedKey': 'The passphrase saved for this key was rejected. Type the current one (change the saved one in the host settings).',
   'ssh.prompt.save': 'Save password in the vault (Windows Credential Manager), once the login works',
   'ssh.prompt.note': 'The answer goes only to this connection, once. It is not stored unless you tick the box above; codes never are.',
   'ssh.prompt.noteNoSave': 'The answer goes only to this connection, once, and is not stored.',

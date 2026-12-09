@@ -2,7 +2,7 @@
   import { app } from '../lib/store.svelte.ts';
   import { t } from '../lib/i18n.ts';
   import type { Host } from '../lib/model.ts';
-  import { answerError, introKey, maskedByDefault, saveOffer, secondsLeft, titleKey } from '../lib/sshprompt.ts';
+  import { answerError, introKey, KEY_GRACE_MS, maskedByDefault, saveOffer, secondsLeft, titleKey } from '../lib/sshprompt.ts';
 
   // Oldest first, one at a time. Escape cancels (that ssh is stopped before it sends anything); clicking outside does nothing.
   const r = $derived(app.sshPrompts[0]);
@@ -21,8 +21,9 @@
   const err = $derived(answerError(value));
   const left = $derived(r ? secondsLeft(shownAt, r.expiresInSecs, now) : 0);
 
-  // A new prompt: empty field, its own defaults. The field is focused only if a terminal did not have the keyboard: keys
-  // typed into a terminal must never end up as a password (nor a password in a terminal).
+  // A new prompt: empty field, its own defaults. The field is focused only if nothing else had the keyboard (a terminal, the
+  // file editor, a filter or rename box): keys typed there must never end up as a password. Then the dialog itself takes the
+  // focus and the user clicks the field.
   let lastId = '';
   $effect(() => {
     const id = r?.id ?? '';
@@ -31,7 +32,8 @@
     value = ''; save = false; shownAt = Date.now(); now = shownAt;
     reveal = r ? !maskedByDefault(r.kind) : false;
     if (!r) return;
-    const typing = document.activeElement?.closest?.('.xterm');
+    const a = document.activeElement;
+    const typing = !!a && !box?.contains(a) && !!a.closest?.('input, textarea, select, [contenteditable], .xterm');
     queueMicrotask(() => { if (typing) box?.focus(); else input?.focus(); });
   });
   $effect(() => {
@@ -39,18 +41,32 @@
     const iv = setInterval(() => { now = Date.now(); }, 1000);
     return () => clearInterval(iv);
   });
+  // Escape belongs to this dialog while it is up: caught before every other handler (the drawer, the host dialog, an MCP
+  // approval) so one key never cancels the login AND closes or denies something else, nor the other way round.
+  $effect(() => {
+    if (!r) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!early()) cancel();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
 
   function cancel() { if (r) void app.answerSshPrompt(r, null); }
+  /** Enter or Escape pressed right as the prompt appeared was meant for what had the keyboard. */
+  const early = () => Date.now() - shownAt < KEY_GRACE_MS;
   function submit(e?: Event) {
     e?.preventDefault();
-    if (!r || err) return;
+    if (!r || err || early()) return;
     const v = value;
     value = '';
     void app.answerSshPrompt(r, v, offer && save);
   }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && r) { e.preventDefault(); cancel(); } }} />
 
 {#if r}
   <div class="modal-back">
@@ -60,7 +76,7 @@
         <p class="hint">{t(introKey(r), { target: r.target })}</p>
         <!-- Plain text only: it came from ssh or the server. -->
         <pre class="said" data-testid="ssh-prompt-text">{r.text}</pre>
-        {#if r.vaultRejected}<p class="warn">{t('ssh.prompt.vaultRejected')}</p>
+        {#if r.vaultRejected}<p class="warn">{t(r.kind === 'passphrase' ? 'ssh.prompt.vaultRejectedKey' : 'ssh.prompt.vaultRejected')}</p>
         {:else if r.retry}<p class="warn">{t('ssh.prompt.retry')}</p>{/if}
         <div class="row">
           <input bind:this={input} bind:value type={reveal ? 'text' : 'password'} autocomplete="off" spellcheck="false"

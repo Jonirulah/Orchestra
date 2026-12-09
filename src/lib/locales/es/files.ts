@@ -32,7 +32,7 @@ export default {
   'files.noMatch': 'Nada coincide con el filtro',
   'files.retry': 'Reintentar',
   'files.openTerminal': 'Abrir un terminal',
-  'files.authHint': 'Reintenta para volver a iniciar sesión; la petición de contraseña o 2FA se abre en Orchestra. Los hosts a los que se llega por un host de salto no pueden preguntar aquí: guarda la contraseña en los ajustes del host o conéctate con un panel normal.',
+  'files.authHint': 'Reintenta para volver a iniciar sesión; la petición de contraseña o 2FA se abre en Orchestra. Los hosts a los que se llega por un host de salto o un proxy, un ssh.exe anterior a 8.5 o una pregunta que solo responde un terminal (el PIN de una llave, una contraseña caducada) no pueden preguntar aquí: guarda la contraseña en los ajustes del host o conéctate con un panel normal.',
   'files.hostkeyHint': 'Conéctate una vez con un panel normal (te pedirá la huella o el inicio de sesión) y vuelve a abrir los archivos.',
   'files.badName': 'Nombre no válido: no puede estar vacío, ser «.» o «..», ni contener «/».',
   'files.queue': 'Transferencias',

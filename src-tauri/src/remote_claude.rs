@@ -67,8 +67,10 @@ fn run(dest: &Dest, script: &str, cap: usize, login: bool) -> Result<(Vec<u8>, b
     if let Some(e) = out.spawn_error {
         return Err(e);
     }
-    if ticket.as_ref().is_some_and(|t| t.cancelled()) {
-        return Err("cancelled".into());
+    match ticket.as_ref().and_then(|t| t.stop_reason()) {
+        Some("refused") => return Err("auth".into()),
+        Some("closed") | None => {}
+        Some(_) => return Err("cancelled".into()),
     }
     if out.timed_out {
         return Err("timeout".into());

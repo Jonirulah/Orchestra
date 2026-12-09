@@ -72,6 +72,9 @@ fn answers_ssh_can_take() {
     assert!(!valid_answer("a\0b"));
     assert!(valid_answer(&"x".repeat(MAX_ANSWER)));
     assert!(!valid_answer(&"x".repeat(MAX_ANSWER + 1)));
+    // Bytes, not characters: ssh would cut a long non-ASCII answer silently.
+    assert!(!valid_answer(&"ñ".repeat(MAX_ANSWER / 2 + 1)));
+    assert!(!valid_answer("tab\there"), "no control characters");
 }
 
 #[test]
@@ -420,24 +423,27 @@ fn cancel_kills_first_and_refuses_the_rest_for_that_server_until_retry() {
     let (other, kills_o) = ticket(&r, &Dest { host: "elsewhere".into(), host_id: Some("h-9".into()), ..dest() });
     let rx_a = helper(&a, "(ana@srv) Password: ", "");
     let ev_a = wait_shown(&r, 1);
-    // A second call for the SAME server waits: one dialog at a time per server.
+    // One dialog on screen at a time, for every server: the others wait (and their 90 s have not started).
     let rx_b = helper(&b, "(ana@srv) Password: ", "");
-    // Another server is not held back.
     let rx_o = helper(&other, "(ana@elsewhere) Password: ", "");
-    let ev_o = wait_shown(&r, 2);
-    assert!(ev_o.target.contains("elsewhere"));
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(r.sink.shown.lock().len(), 2, "the second prompt for srv is queued, not shown");
-    assert!(b.prompting(), "a queued prompt pauses watchdogs too");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.sink.shown.lock().len(), 1, "queued, not shown");
+    assert!(b.prompting() && other.prompting(), "queued prompts pause watchdogs too");
     // Cancel: this ssh is killed before its helper is released, and the queued one for the same server is refused.
     r.broker.answer(&ev_a.id, None).unwrap();
     assert_eq!(rx_a.recv_timeout(RECV).unwrap(), HelperReply::No);
     assert_eq!(kills_a.load(Ordering::SeqCst), 1);
-    assert!(a.cancelled());
+    assert_eq!(a.stop_reason(), Some("cancelled"));
     assert_eq!(rx_b.recv_timeout(RECV).unwrap(), HelperReply::No);
     assert_eq!(kills_b.load(Ordering::SeqCst), 1);
-    assert_eq!(r.sink.shown.lock().len(), 2, "never shown");
-    // A NEW call for that server is refused too (queued transfers must not each ask again)…
+    assert_eq!(b.stop_reason(), Some("declined"));
+    // The other server is not refused: its prompt is shown next.
+    let ev_o = wait_shown(&r, 2);
+    assert!(ev_o.target.contains("elsewhere"));
+    assert_eq!(kills_o.load(Ordering::SeqCst), 0);
+    r.broker.answer(&ev_o.id, Some("x".into())).unwrap();
+    assert!(matches!(rx_o.recv_timeout(RECV).unwrap(), HelperReply::Text(_)));
+    // A NEW call for the cancelled server is refused too (queued transfers must not each ask again)…
     let (c, kills_c) = ticket(&r, &dest());
     assert_eq!(helper(&c, "(ana@srv) Password: ", "").recv_timeout(RECV).unwrap(), HelperReply::No);
     assert_eq!(kills_c.load(Ordering::SeqCst), 1);
@@ -448,10 +454,111 @@ fn cancel_kills_first_and_refuses_the_rest_for_that_server_until_retry() {
     let ev_d = wait_shown(&r, 3);
     r.broker.answer(&ev_d.id, Some("ok".into())).unwrap();
     assert!(matches!(rx_d.recv_timeout(RECV).unwrap(), HelperReply::Text(_)));
-    // The other server was untouched.
-    assert_eq!(kills_o.load(Ordering::SeqCst), 0);
-    r.broker.answer(&ev_o.id, Some("x".into())).unwrap();
-    assert!(matches!(rx_o.recv_timeout(RECV).unwrap(), HelperReply::Text(_)));
+}
+
+#[test]
+fn refused_and_timed_out_calls_say_why() {
+    let r = rig(&[], Duration::from_millis(200));
+    let (t, _) = ticket(&r, &dest());
+    helper(&t, "Enter PIN for ECDSA-SK key C:\\k: ", "").recv_timeout(RECV).unwrap();
+    assert_eq!(t.stop_reason(), Some("refused"));
+    let (t2, _) = ticket(&r, &Dest { host: "two".into(), ..dest() });
+    helper(&t2, "(ana@two) Password: ", "").recv_timeout(RECV).unwrap();
+    assert_eq!(t2.stop_reason(), Some("timeout"));
+    let (t3, _) = ticket(&r, &Dest { host: "three".into(), ..dest() });
+    assert_eq!(t3.stop_reason(), None);
+}
+
+#[test]
+fn a_kill_handle_set_after_a_cancel_runs_at_once() {
+    let r = rig(&[], PROMPT_WAIT);
+    let t = r.broker.ticket(&dest()).unwrap();
+    helper(&t, "Please type 'yes' or 'no': ", "").recv_timeout(RECV).unwrap(); // refused: cancelled, no handle yet
+    let k = Arc::new(AtomicUsize::new(0));
+    let k2 = k.clone();
+    t.on_kill(move || {
+        k2.fetch_add(1, Ordering::SeqCst);
+    });
+    assert_eq!(k.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn trickling_clients_do_not_hold_the_channel() {
+    let r = rig(&[], PROMPT_WAIT);
+    let (t, _) = ticket(&r, &dest());
+    let addr = channel_addr(&envmap(&t)[ENV_CHANNEL]).unwrap();
+    // More than MAX_CONNS clients that keep sending a byte every 300 ms (never a full line): each is dropped after 2 s in
+    // total, however often it sends.
+    let stop = Arc::new(AtomicBool::new(false));
+    let hogs: Vec<_> = (0..MAX_CONNS + 2)
+        .map(|_| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                if let Ok(mut s) = TcpStream::connect(addr) {
+                    while !stop.load(Ordering::SeqCst) && s.write_all(b" ").is_ok() {
+                        std::thread::sleep(Duration::from_millis(300));
+                    }
+                }
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(2600));
+    // A real helper gets through afterwards.
+    let rx = helper(&t, "(ana@srv) Password: ", "");
+    let ev = wait_shown(&r, 1);
+    r.broker.answer(&ev.id, Some("pw".into())).unwrap();
+    assert!(matches!(rx.recv_timeout(RECV).unwrap(), HelperReply::Text(_)));
+    stop.store(true, Ordering::SeqCst);
+    for h in hogs {
+        let _ = h.join();
+    }
+}
+
+#[test]
+fn a_dead_channel_is_lost_not_no() {
+    // Nothing listens there: the helper must stall (not exit, which would send an empty password).
+    let free = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    assert_eq!(ask_broker(&format!("127.0.0.1:{port}"), &"a".repeat(64), "(u@h) Password: ", ""), HelperReply::Lost);
+    assert_eq!(ask_broker("10.0.0.1:22", &"a".repeat(64), "(u@h) Password: ", ""), HelperReply::Lost);
+}
+
+#[test]
+fn the_vault_is_called_rejected_only_when_its_own_question_comes_back() {
+    let r = rig(&["host:h-1:password"], PROMPT_WAIT);
+    let d = Dest { secret_key: Some("host:h-1:password".into()), ..dest() };
+    let (t, _) = ticket(&r, &d);
+    assert_eq!(helper(&t, "(ana@srv) Password: ", "").recv_timeout(RECV).unwrap(), HelperReply::Vault);
+    // PAM's expired-password flow asks another password question: not "the saved one was rejected".
+    let rx = helper(&t, "(ana@srv) Current password: ", "");
+    let ev = wait_shown(&r, 1);
+    assert!(!ev.vault_rejected);
+    r.broker.answer(&ev.id, Some("x".into())).unwrap();
+    rx.recv_timeout(RECV).unwrap();
+    // Without a saved secret, a second Password prompt is a retry, never "saved password rejected".
+    let r2 = rig(&[], PROMPT_WAIT);
+    let (t2, _) = ticket(&r2, &d);
+    for n in 1..=2 {
+        let rx = helper(&t2, "(ana@srv) Password: ", "");
+        let ev = wait_shown(&r2, n);
+        assert!(!ev.vault_rejected);
+        assert_eq!(ev.retry, n == 2);
+        r2.broker.answer(&ev.id, Some("x".into())).unwrap();
+        rx.recv_timeout(RECV).unwrap();
+    }
+}
+
+#[test]
+fn code_words_are_whole_words() {
+    assert!(asks_code("Verification code:"));
+    assert!(asks_code("Enter your OTP:"));
+    assert!(asks_code("One-time password:"));
+    assert!(asks_code("PIN:"));
+    assert!(!asks_code("Password for typing@alpine-pin:"), "names are not words");
+    assert!(!asks_code("Password (typing is hidden):"));
+    assert!(!asks_code("Password for vscode:"));
+    assert_eq!(parse_prompt("(ana@pin-01) Password for ana@pin-01: ").unwrap().kind, PromptKind::Password);
 }
 
 #[test]

@@ -330,7 +330,7 @@ installs a public key on a server.
 transfers, editor, dropped files, pasted images, the Claude status action) get a per-call ticket: the child's environment carries a
 loopback port and 32 random bytes, and the askpass helper sends each prompt there instead of deciding alone. The broker in the main
 process allows only ssh's own prompt shapes, tells the helper to use the vault once when the saved secret fits, and otherwise emits
-`ssh-prompt` and waits for `ssh_prompt_answer` (one dialog per server at a time; Cancel or timeout kill that ssh first). The call
+`ssh-prompt` and waits for `ssh_prompt_answer` (one dialog on screen at a time; Cancel or timeout kill that ssh first). The call
 site passes the ticket's kill handle and pauses its watchdog while a prompt is pending; `ssh-login-end` tells the UI whether a
 call whose login was typed got in, which is when a "save in the vault" choice is applied. `Conn::open` (no ticket) stays for calls
 nobody watches (clean-ups, MCP); `Conn::open_login` is the user-started path. Hosts with a jump host or proxy get no ticket.

@@ -10,7 +10,7 @@ import { cleanFolderPath } from './folderpath.ts';
 import { changesHost, updatedHost } from './hostimport.ts';
 import type { ImportRow } from './hostimport.ts';
 import { errorKey } from './sftp.ts';
-import { dropPrompt, enqueue, parsePromptReq, saveOffer, destKeyOf, stillSaveable, SAVE_WAIT_MS } from './sshprompt.ts';
+import { dropPrompt, enqueue, parsePromptReq, rejectedId, saveOffer, destKeyOf, stillSaveable, SAVE_WAIT_MS } from './sshprompt.ts';
 import type { PendingSave, SshPromptReq } from './sshprompt.ts';
 import { sftpCancel } from './sftpbackend.ts';
 import { classifyInput, compactKey, decideCompact, nextDraft, parseDevOverride, pushLog } from './autocompact.ts';
@@ -381,7 +381,13 @@ class AppState {
     await this.applyMcp();
     void be.onRemoteAccount((id, account) => this.onRemoteAccount(id, account));
     void be.onSshPrompt(
-      (v) => { const r = parsePromptReq(v); if (r) this.sshPrompts = enqueue(this.sshPrompts, r); },
+      (v) => {
+        const r = parsePromptReq(v);
+        if (r) { this.sshPrompts = enqueue(this.sshPrompts, r); return; }
+        // Malformed: never shown half-built, but answered (Cancel) so that ssh is stopped now instead of in 90 s.
+        const id = rejectedId(v);
+        if (id) void be.sshPromptAnswer(id, null).catch(() => {});
+      },
       (id) => { this.sshPrompts = dropPrompt(this.sshPrompts, id); },
       (loginId, ok) => void this.sshLoginEnded(loginId, ok),
     );
@@ -1321,6 +1327,7 @@ class AppState {
     this.dropXfers.set(id, [...(this.dropXfers.get(id) ?? []), xid]);
     this.toast(paths.length === 1 ? t('drop.uploadingOne', { host: h.name || h.host }) : t('drop.uploadingMany', { n: paths.length, host: h.name || h.host }));
     const target = uploadDest(h);
+    void be.sshLoginRetry(target).catch(() => {}); // a fresh drop may ask again after an earlier Cancel
     try {
       const r = await be.sshDropUpload(xid, target, paths);
       if (r.dir) {
@@ -1474,18 +1481,21 @@ class AppState {
    *  logs in, then written to the vault if the host is still the same (`sshLoginEnded`). */
   async answerSshPrompt(r: SshPromptReq, answer: string | null, save = false): Promise<void> {
     this.sshPrompts = dropPrompt(this.sshPrompts, r.id);
-    if (answer !== null && save && r.hostId) {
+    if (answer && save && r.hostId) {
       const h = this.hosts.find((x) => x.id === r.hostId);
       if (h && saveOffer(r, $state.snapshot(h) as Host)) {
         this.pendingSaves.set(r.loginId, { loginId: r.loginId, hostId: h.id, destKey: destKeyOf(h), value: answer, at: Date.now() });
+        // Never kept past its time, even if the call's end never arrives.
+        setTimeout(() => { const p = this.pendingSaves.get(r.loginId); if (p && Date.now() - p.at >= SAVE_WAIT_MS) this.pendingSaves.delete(r.loginId); }, SAVE_WAIT_MS + 1000);
       }
     } else if (answer !== null && r.kind === 'password') {
       // A later password on the same call without the box ticked: the earlier one (now wrong) must not be saved.
       this.pendingSaves.delete(r.loginId);
     }
     try {
-      await be.sshPromptAnswer(r.id, answer);
+      if (!(await be.sshPromptAnswer(r.id, answer))) this.pendingSaves.delete(r.loginId); // it had expired: nothing to save
     } catch (e) {
+      this.pendingSaves.delete(r.loginId);
       this.toast(t('ssh.prompt.err.send', { error: String(e) }));
     }
   }
@@ -1504,7 +1514,9 @@ class AppState {
       // Checked again after the await: an edit made meanwhile (another destination) must not get this password's flag.
       const again = this.hosts.find((x) => x.id === p.hostId);
       if (!again || !stillSaveable(p, $state.snapshot(again) as Host, Date.now())) {
-        // Not if a password was saved in the host dialog meanwhile: that one is the user's latest choice.
+        // Another destination or method meanwhile: this password is not for it. Left alone if the host dialog saved one during
+        // this one IPC round trip: the entry then holds one of the two values (a known, tiny window); the host shows "saved"
+        // and the dialog can replace it.
         if (!again?.hasPassword) void be.secretDelete(hostSecretKey(p.hostId, 'password')).catch(() => {});
         return;
       }

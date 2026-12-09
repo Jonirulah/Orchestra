@@ -12,6 +12,7 @@ export default {
   'ssh.prompt.hide': 'Ocultar',
   'ssh.prompt.retry': 'No se ha aceptado. Inténtalo de nuevo.',
   'ssh.prompt.vaultRejected': 'La contraseña guardada para este host se ha rechazado. Escribe la actual (cambia la guardada en los ajustes del host).',
+  'ssh.prompt.vaultRejectedKey': 'La frase de paso guardada para esta clave se ha rechazado. Escribe la actual (cambia la guardada en los ajustes del host).',
   'ssh.prompt.save': 'Guardar la contraseña en la bóveda (Administrador de credenciales de Windows) cuando funcione el inicio de sesión',
   'ssh.prompt.note': 'La respuesta va solo a esta conexión, una vez. No se guarda salvo que marques la casilla de arriba; los códigos, nunca.',
   'ssh.prompt.noteNoSave': 'La respuesta va solo a esta conexión, una vez, y no se guarda.',

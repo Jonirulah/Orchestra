@@ -865,9 +865,15 @@ impl Conn {
                 }
                 Ok(Conn { cli, child, stderr: err_buf, err_done, home, last: Instant::now() })
             }
-            Err(_) if ticket.as_ref().is_some_and(|t| t.cancelled()) => {
+            Err(e) if ticket.as_ref().is_some_and(|t| t.cancelled()) => {
                 let _ = wait_code(&child);
-                Err(format!("{E_CANCEL}: login cancelled"))
+                Err(match ticket.as_ref().and_then(|t| t.stop_reason()) {
+                    // A question only a terminal answers (a PIN, an expired password…): not a Cancel, Retry would loop.
+                    Some("refused") => format!("{E_AUTH}: the server asks for something Orchestra only answers in a terminal"),
+                    Some("timeout") => format!("{E_CANCEL}: login timed out"),
+                    Some("closed") => why_failed(&child, &err_buf, &err_done, e),
+                    _ => format!("{E_CANCEL}: login cancelled"),
+                })
             }
             Err(e) => Err(why_failed(&child, &err_buf, &err_done, e)),
         }
@@ -1252,6 +1258,8 @@ pub fn run_xfer(m: &Manager, id: &str, dest: &Dest, job: Job, emit: &dyn Fn(&Pro
                     let r = job(&mut conn, &x.cancel, &mut track).map_err(|e| conn.explain(e));
                     // Kept only if it is still good: a cancelled or failed transfer may have left it mid-request.
                     if r.is_ok() && !x.cancel.load(Ordering::Relaxed) {
+                        // A late Cancel of THIS transfer must not kill the kept connection under the next one.
+                        *x.child.lock() = None;
                         conn.last = Instant::now();
                         *g = Some(conn);
                     }

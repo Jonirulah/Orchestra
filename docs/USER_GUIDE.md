@@ -403,13 +403,17 @@ Claude status from this host* need a password, a key passphrase or a 2FA code th
 - The title names the host; the box shows exactly what ssh or the server asks. Text marked *The server asks* is the server's own
   words: answer only what you would type in a terminal for that server.
 - Type the answer and press **Log in**. A wrong answer asks again (*That was not accepted*). A code (2FA, OTP) shows as you type;
-  **Show** reveals a password. **Cancel** or **Esc** stops that connection at once, before anything is sent to the server, and
-  other waiting prompts for the same server are skipped for a minute; **Retry** in the drawer asks again.
+  **Show** reveals a password. **Cancel** or **Esc** stops that connection at once: nothing more is sent (answers you already
+  gave, such as the password before a 2FA code, were). Other transfers already waiting for that server stop too, for a minute;
+  anything new you start there (opening the drawer, an upload, a drop, a paste, *Retry*) asks again.
+- If something else had the keyboard (a terminal, the editor, a filter box), the dialog does not take it: click the field.
 - **Save password in the vault** (only for a host whose login is *Password* and has none saved yet): the password is saved once the
   login works, as if you had typed it in the host dialog. Codes are never saved.
 - If a saved password stopped working, the dialog says so and asks for the current one; change the saved one in the host dialog.
-- Hosts reached through a jump host (yours, or a `ProxyJump` in `~/.ssh/config`) cannot ask here: save the password in the host
-  dialog, or connect with a normal pane. Server metrics, port forwards and agents never open this dialog.
+- Hosts reached through a jump host (yours, or a `ProxyJump` / `ProxyCommand` in `~/.ssh/config`) and an `ssh.exe` older than 8.5
+  cannot ask here: save the password in the host dialog, or connect with a normal pane. Questions only a terminal can answer (a
+  security key PIN, changing an expired password) end with a message that sends you to a terminal. Server metrics, port forwards
+  and agents never open this dialog.
 - An unknown server key is never accepted here: *Open a terminal* and ssh (or Orchestra's fingerprint check) asks you there. A
   server whose key **changed** is refused with a warning.
 - **1Password and other agent keys:** set the host's key file to the key's `.pub` (for example the one 1Password exports). ssh then

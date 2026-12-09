@@ -207,8 +207,9 @@ How (`sshprompt.rs`):
   saved workspaces never store any `ORCHESTRA_ASKPASS_*` variable or take one from a file.
 - **The helper is a dumb pipe.** With a ticket, it sends the prompt to the listener and does what it is told: read the vault itself
   (exactly as above: the saved secret never crosses the channel), print the answer the user typed, or exit. The helper only connects
-  to a `127.0.0.1` address. The listener compares the ticket in constant time, takes one JSON line of at most 8 KB within 2 s, and
-  serves at most 8 connections at a time; an unknown ticket gets nothing.
+  to a `127.0.0.1` address. The listener compares the ticket in constant time and takes one JSON line of at most 8 KB within 2 s
+  in total; at most 8 connections may be waiting to send their ticket (a dialog that is up does not hold one). An unknown ticket
+  gets nothing.
 - **Only ssh's own prompts.** The broker accepts exactly three shapes, the ones ssh builds itself: `user@host's password: `,
   `Enter passphrase for key '…': `, and keyboard-interactive `(user@host) <server text>` (OpenSSH 8.5+). Anything else (a host-key
   question, `Please type 'yes' or 'no'`, the expired-password flow, an unknown shape, `SSH_ASKPASS_PROMPT=confirm`) is refused.
@@ -221,21 +222,30 @@ How (`sshprompt.rs`):
 - **Cancel kills first.** Measured with OpenSSH for Windows 9.5: when the askpass exits without an answer, ssh sends an EMPTY
   password as a real attempt and asks again (6 failed attempts for one cancel), which feeds fail2ban and account lockouts; when ssh
   is killed while the helper waits, nothing is sent. So Cancel, the 90 s timeout, a refused prompt, the call ending and Orchestra
-  exiting all kill that ssh **before** the helper is released. After a Cancel (or timeout), further prompts for the same server are
-  refused for 60 s unless you press *Retry* in the drawer, so queued transfers do not each ask again.
-- **One dialog at a time per server.** Prompts of other calls to the same server wait (their watchdogs and timeouts are paused
-  while they wait or a dialog is up). Answers are one line of at most 1000 characters (ssh reads 1023 bytes), checked in the UI and
-  again in Rust.
+  exiting all kill that ssh **before** the helper is released. If the helper gets no decision at all (Orchestra gone, the channel
+  full, a garbled reply, a vault entry deleted in between), it does not exit: it waits up to 150 s, so the call's own watchdog or
+  timeout kills ssh first. After a Cancel (or timeout), further prompts for the same server are refused for 60 s unless you start
+  something new on it (open the drawer, an upload, a drop, a paste, *Retry*), so transfers already queued do not each ask again.
+  A refused question (a FIDO PIN, the expired-password flow) ends the call with an error that sends you to a terminal.
+- **One dialog on screen at a time.** Prompts of other calls wait (their watchdogs and timeouts are paused while they wait or a
+  dialog is up), and a prompt's 90 s start when it is shown. Answers are one line without control characters, at most 1000 UTF-8
+  bytes (ssh reads 1023), checked in the UI and again in Rust. While the dialog is up it takes Escape before any other handler; it
+  does not take the keyboard from a terminal or a text field that had it (you click the field), and Enter or Escape in the first
+  half second are ignored.
 - **Not for jump hosts or proxies.** A host with a jump host (Orchestra's, or a `ProxyJump` / `ProxyCommand` that `ssh -G` reports
   from `~/.ssh/config`) gets no ticket: the jump's own ssh is a separate process that inherits the environment and survives the kill
   (measured), so a Cancel could not stop its attempts. Such calls keep the previous behaviour. An ssh older than 8.5 gets no ticket
   either.
 - **Typed answers.** They cross the Tauri IPC and the loopback socket in the clear (same machine, same user, like the secret on
-  ssh's own askpass pipe); Rust keeps them in `Zeroizing` buffers and never logs them or puts them in events. JavaScript strings
-  cannot be wiped.
+  ssh's own askpass pipe). Rust never logs them or puts them in events and keeps them in `Zeroizing` buffers where it can (serde's
+  and the OS's own copies are out of reach); JavaScript strings cannot be wiped.
+- **Calls that used to stay silent.** A call with a ticket runs with `BatchMode=no`, so an encrypted key file ssh tries (with no
+  saved passphrase) now asks for its passphrase in the dialog instead of being skipped; Cancel then stops the whole connection
+  rather than going on to the next key. Choose the key file in the host, or save its passphrase, to avoid the question.
 - **Saving a typed password.** Offered only for a plain password question (`…'s password:` or a server `Password:`) of the call's
   own target (`user@host` as `ssh -G` resolves it), on a saved host whose login method is *Password* and that has no saved
-  password; never for codes or other questions. The UI keeps the typed value in memory until Rust reports that this call logged in
+  password; never for codes or other questions. A server that labels a one-time code just `Password:` cannot be told apart: do
+  not tick the box there. The UI keeps the typed value in memory until Rust reports that this call logged in
   (`ssh-login-end`), checks that the host still has the same destination and method, then saves it with the normal `secret_set`
   (write-only, like the host dialog). If the call fails or the host changed, it is dropped. At most 5 minutes.
 - **Host keys are not accepted here.** The dialog never shows or accepts a fingerprint (this part of Whip's dialog was left out on

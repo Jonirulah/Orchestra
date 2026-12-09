@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parsePromptReq, enqueue, dropPrompt, titleKey, introKey, maskedByDefault, answerError, destKeyOf, saveOffer, stillSaveable,
-  secondsLeft, SAVE_WAIT_MS,
+  secondsLeft, SAVE_WAIT_MS, targetOf, rejectedId,
 } from './sshprompt.ts';
 import type { SshPromptReq, PendingSave } from './sshprompt.ts';
 import { emptyHost } from './model.ts';
@@ -21,7 +21,7 @@ test('events are checked before they are shown', () => {
   assert.equal(parsePromptReq(null), null);
   assert.equal(parsePromptReq({ ...req(), kind: 'yesno' }), null, 'unknown kind');
   assert.equal(parsePromptReq({ ...req(), id: '' }), null);
-  assert.equal(parsePromptReq({ ...req(), text: 'x'.repeat(401) }), null);
+  assert.equal(parsePromptReq({ ...req(), text: 'x'.repeat(1001) }), null);
   assert.equal(parsePromptReq({ ...req(), text: 3 }), null);
   const odd = parsePromptReq({ ...req(), hostId: 5, retry: 'yes', canSave: 1, expiresInSecs: 1e9 });
   assert.ok(odd);
@@ -29,6 +29,13 @@ test('events are checked before they are shown', () => {
   assert.equal(odd.retry, false);
   assert.equal(odd.canSave, false, 'only a real true offers saving');
   assert.equal(odd.expiresInSecs, 600);
+});
+
+test('a malformed event can still be cancelled by its id', () => {
+  assert.equal(rejectedId({ id: 'abc', kind: 'yesno' }), 'abc');
+  assert.equal(rejectedId({ id: 'x'.repeat(65) }), null);
+  assert.equal(rejectedId(null), null);
+  assert.equal(rejectedId({ id: 5 }), null);
 });
 
 test('queue: oldest first, each id once, removal by id', () => {
@@ -62,6 +69,9 @@ test('answers ssh can take (same rule as Rust)', () => {
   assert.equal(answerError('a\0b'), 'ssh.prompt.err.oneLine');
   assert.equal(answerError('x'.repeat(1000)), null);
   assert.equal(answerError('x'.repeat(1001)), 'ssh.prompt.err.tooLong');
+  assert.equal(answerError('ñ'.repeat(501)), 'ssh.prompt.err.tooLong', 'bytes, not characters (ssh reads 1023 bytes)');
+  assert.equal(answerError('ñ'.repeat(500)), null);
+  assert.equal(answerError('tab' + String.fromCharCode(9)), 'ssh.prompt.err.oneLine', 'no control characters');
 });
 
 test('the dest key matches what Rust computes for the same host', () => {
@@ -78,6 +88,9 @@ test('save is offered only for a password host without a saved password, and onl
   assert.equal(saveOffer(req(), host({ hasPassword: true })), false, 'a rejected saved one is replaced in the host dialog');
   assert.equal(saveOffer(req(), undefined), false, 'quick connection / deleted host');
   assert.equal(saveOffer(req({ hostId: 'h-2' }), host()), false);
+  assert.equal(saveOffer(req({ target: 'ana@old-srv:22' }), host()), false, 'the call went to the address before an edit');
+  assert.equal(targetOf(host()), 'ana@srv:22');
+  assert.equal(targetOf(host({ user: undefined, port: 2222 })), 'srv:2222');
 });
 
 test('a typed password is saved only if the host is still what the user saw', () => {

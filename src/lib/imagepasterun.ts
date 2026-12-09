@@ -29,7 +29,9 @@ const hostLabel = (h: Host): string => h.name || h.host;
 /** Uploads a local file to the host and returns the remote path already quoted (with an "uploading…" notice). */
 async function upload(io: PasteIO, h: Host, path: string): Promise<string> {
   io.toast(t('imagepaste.uploading', { host: hostLabel(h) }));
-  return quotePosix(await be.sshUploadImage(uploadDest(h), path));
+  const dest = uploadDest(h);
+  await be.sshLoginRetry(dest).catch(() => {}); // a fresh paste may ask again after an earlier Cancel
+  return quotePosix(await be.sshUploadImage(dest, path));
 }
 
 export async function runImagePaste(io: PasteIO, id: string, target: PasteTarget, action: PasteAction): Promise<void> {

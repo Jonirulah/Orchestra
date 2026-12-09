@@ -27,7 +27,7 @@ export function parsePromptReq(v: unknown): SshPromptReq | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
   const str = (x: unknown, max: number) => typeof x === 'string' && x.length > 0 && x.length <= max;
-  if (!str(o.id, 64) || !str(o.loginId, 64) || !str(o.target, 600) || typeof o.text !== 'string' || o.text.length > 400) return null;
+  if (!str(o.id, 64) || !str(o.loginId, 64) || !str(o.target, 600) || typeof o.text !== 'string' || o.text.length > 1000) return null;
   if (!KINDS.includes(o.kind as PromptKind)) return null;
   const secs = typeof o.expiresInSecs === 'number' && Number.isFinite(o.expiresInSecs) ? Math.max(0, Math.min(600, Math.round(o.expiresInSecs))) : 90;
   return {
@@ -62,10 +62,10 @@ export function maskedByDefault(kind: PromptKind): boolean {
   return kind !== 'code';
 }
 
-/** Mirrors Rust's `valid_answer`: one line, at most 1000 characters. Null = fine. */
+/** Mirrors Rust's `valid_answer`: one line without control characters, at most 1000 UTF-8 bytes (ssh reads 1023). */
 export function answerError(v: string): 'ssh.prompt.err.oneLine' | 'ssh.prompt.err.tooLong' | null {
-  if (/[\r\n\0]/.test(v)) return 'ssh.prompt.err.oneLine';
-  if ([...v].length > 1000) return 'ssh.prompt.err.tooLong';
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(v)) return 'ssh.prompt.err.oneLine';
+  if (new TextEncoder().encode(v).length > 1000) return 'ssh.prompt.err.tooLong';
   return null;
 }
 
@@ -77,9 +77,25 @@ export function destKeyOf(h: Pick<Host, 'user' | 'host' | 'port' | 'proxyJump'>)
 /** May the dialog offer "Save password in the vault"? Rust says the prompt is a plain password question of the target
  *  itself; this adds the host side: a saved host (not a quick connection) whose login method is "password" and that has no
  *  saved password yet (a saved one that was rejected is replaced in the host dialog, on purpose). */
-export function saveOffer(r: Pick<SshPromptReq, 'canSave' | 'hostId' | 'kind'>, host: Host | undefined): boolean {
-  return r.canSave && r.kind === 'password' && !!host && host.id === r.hostId && host.authMethod === 'password' && !host.hasPassword;
+export function saveOffer(r: Pick<SshPromptReq, 'canSave' | 'hostId' | 'kind' | 'target'>, host: Host | undefined): boolean {
+  return r.canSave && r.kind === 'password' && !!host && host.id === r.hostId && host.authMethod === 'password' && !host.hasPassword
+    && r.target === targetOf(host);
 }
+
+/** Rust's label of a call's destination (`user@host:port`, or `host:port` without a user): the call the prompt belongs to
+ *  must still be this host's address, not one it had before an edit. */
+export function targetOf(h: Pick<Host, 'user' | 'host' | 'port'>): string {
+  return `${h.user ? `${h.user}@` : ''}${h.host}:${h.port ?? 22}`;
+}
+
+/** The id of an event that failed `parsePromptReq`, so it can still be answered (Cancel) instead of hanging 90 s. */
+export function rejectedId(v: unknown): string | null {
+  const id = v && typeof v === 'object' ? (v as Record<string, unknown>).id : undefined;
+  return typeof id === 'string' && id.length > 0 && id.length <= 64 ? id : null;
+}
+
+/** Keys pressed right after a prompt appears were meant for what had the keyboard before: Enter and Escape are ignored. */
+export const KEY_GRACE_MS = 500;
 
 /** A typed password waiting for its call to log in before it is saved. Memory only, never persisted. */
 export interface PendingSave { loginId: string; hostId: string; destKey: string; value: string; at: number }
