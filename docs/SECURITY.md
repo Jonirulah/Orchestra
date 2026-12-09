@@ -855,8 +855,9 @@ single-instance lock. The normal instance keeps exactly the names it always had 
   letter changes. A new, empty folder gets `<folder name>-<6 random hex>`. A folder an older Orchestra already used (it has a
   `state.json` and no `instance-name`) is a portable profile of the normal instance: it is marked `default` and keeps using the normal
   vault service, so the secrets it saved there are still found. A damaged `instance-name` refuses to start.
-- The helper processes (ssh's askpass, agent hooks) have no Tauri handle: `main()` resolves the instance once and sets
-  `ORCHESTRA_INSTANCE` to the result for every child. A pane's environment rows (or an imported backup's) cannot change it:
+- The helper processes (ssh's askpass, agent hooks) have no Tauri handle: they inherit Orchestra's `ORCHESTRA_INSTANCE` /
+  `ORCHESTRA_DATA_DIR` and resolve the same instance (a new folder's name is saved before any child starts; if it cannot be
+  saved, Orchestra refuses to start). A pane's environment rows (or an imported backup's) cannot change it:
   `pty.rs` puts Orchestra's own `ORCHESTRA_INSTANCE` / `ORCHESTRA_DATA_DIR` back over them, so a pane's askpass never reads another
   instance's vault, and removes `WEBVIEW2_USER_DATA_FOLDER` (set for a separate instance's window) so a WebView2 app started in a pane
   does not use Orchestra's profile.
@@ -870,7 +871,9 @@ every pane twice. The first holds `<data folder>\instance.lock` open with no sha
 whatever path reaches the folder) and listens on `127.0.0.1` on a random port written to `instance.json`. A second launch that cannot
 take the lock connects there, sends `orchestra-show` and exits; the first shows its window. Lines are read with a 64-byte cap and a
 2-second timeout, and the only thing the port does is bring Orchestra's window to the front, so a local program that finds it gains
-nothing else. A copy that does not answer within 10 seconds gets a message, never a second process.
+nothing else. A copy that is exiting (Quit, an update restart) stops answering, so a launch made meanwhile waits for its lock; a
+copy that does not answer within 10 seconds gets a message, never a second process. If the lock file cannot be opened at all (a
+data folder that cannot be written), Orchestra starts without the check.
 
 **No reload.** A reload of the page would drop every terminal view. The page blocks F5, Ctrl+R, Ctrl+Shift+R and the native
 WebView2 menu (with *Refresh*) everywhere Orchestra shows no menu of its own, except text fields (`reloadguard.ts`), and refuses a

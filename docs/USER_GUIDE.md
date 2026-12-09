@@ -1241,9 +1241,10 @@ Fonts (with an installed-on-this-PC check), cursor, scrollback and the rest are 
 color and the language (English / Español / System default).
 
 **Fonts that come with Orchestra.** **Cascadia Code** (the default), **JetBrains Mono** and **Fira Code** are bundled (SIL Open
-Font License), so a terminal looks the same on any PC whether they are installed or not; they are always in the font list. When one
-of them is also installed, the bundled copy is used for the characters it covers and the installed one for the rest (Powerline
-symbols, Arabic, Hebrew, true italics). Emoji and other wide characters take the same number of columns as in the console and in
+Font License), so a terminal looks the same on any PC whether they are installed or not; they are always in the font list. The
+bundled copy is used even when the font is also installed. It covers Latin, Cyrillic, Greek, Vietnamese, box drawing and braille;
+other characters (Powerline symbols, Arabic, Hebrew…) come from the next fonts in the list (Cascadia Mono, Consolas…), and italics
+are drawn slanted (a *Nerd Font* variant, which has its own name, is not affected). Emoji and other wide characters take the same number of columns as in the console and in
 Claude Code (Unicode 15 widths by grapheme, so `🖥️` and `⚠️` are two columns), and full-screen programs redraw without leftovers.
 
 ## Backup and restore

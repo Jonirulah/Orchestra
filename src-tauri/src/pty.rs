@@ -513,8 +513,7 @@ mod tests {
     #[test]
     fn a_pane_cannot_choose_another_instance_or_orchestras_webview_profile() {
         // An environment row (or an imported backup's) naming another instance would make this pane's askpass read that
-        // instance's vault. The test process has neither variable, so the pane must not have them either.
-        assert!(std::env::var_os(crate::instance::ENV_INSTANCE).is_none() && std::env::var_os(crate::instance::ENV_DATA_DIR).is_none());
+        // instance's vault. The pane gets the test process's own values (or none), never the row's.
         let mut sp = spec(&["/c", "echo I[%ORCHESTRA_INSTANCE%] D[%ORCHESTRA_DATA_DIR%] W[%WEBVIEW2_USER_DATA_FOLDER%] K[%ORCH_TEST_KEPT%]"]);
         sp.env.insert("ORCHESTRA_INSTANCE".into(), "evil".into());
         sp.env.insert("ORCHESTRA_DATA_DIR".into(), r"C:\evil".into());

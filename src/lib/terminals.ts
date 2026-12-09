@@ -187,7 +187,7 @@ export async function loadTermFont(css: string, timeoutMs = 3000): Promise<void>
     // Every face of the family, not only the one for Latin text: box drawing, braille (spinners), Greek… are separate files
     // (unicode-range) and would otherwise load lazily, after xterm cached the fallback's glyphs.
     const faces = [...document.fonts].filter((f) => f.family.replace(/['"]/g, '') === fam);
-    // allSettled: the local() faces (an installed copy, src/fonts.css) fail when it is not installed, which is fine.
+    // allSettled: one face that fails to load must not stop the wait for the others.
     const all = Promise.allSettled(faces.map((f) => f.load()));
     let timer: number | undefined;
     await Promise.race([all.then(() => {}), new Promise<void>((r) => { timer = window.setTimeout(r, timeoutMs); })]);

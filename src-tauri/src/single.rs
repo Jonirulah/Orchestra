@@ -29,9 +29,20 @@ pub struct Guard {
     _file: File,
 }
 
-/// Takes the folder's lock, or None if another process holds it.
-pub fn try_lock(dir: &Path) -> Option<Guard> {
-    std::fs::create_dir_all(dir).ok()?;
+/// What taking the folder's lock gave.
+pub enum Lock {
+    Taken(Guard),
+    /// Another process holds it.
+    Held,
+    /// The lock file cannot be opened at all (a folder that cannot be written): no single-instance check is possible.
+    Unavailable,
+}
+
+/// Takes the folder's lock. Only a sharing violation means "another Orchestra has it".
+pub fn try_lock(dir: &Path) -> Lock {
+    if std::fs::create_dir_all(dir).is_err() {
+        return Lock::Unavailable;
+    }
     let mut o = std::fs::OpenOptions::new();
     o.read(true).write(true).create(true).truncate(false);
     #[cfg(windows)]
@@ -39,15 +50,30 @@ pub fn try_lock(dir: &Path) -> Option<Guard> {
         use std::os::windows::fs::OpenOptionsExt;
         o.share_mode(0); // nobody else may open it while we live
     }
-    let file = o.open(dir.join(LOCK)).ok()?;
+    let file = match o.open(dir.join(LOCK)) {
+        Ok(f) => f,
+        // ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33): it is open in another process.
+        Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33)) => return Lock::Held,
+        Err(_) => return Lock::Unavailable,
+    };
     #[cfg(not(windows))]
     {
         // Elsewhere the share mode does not exist: an exclusive advisory lock does the same.
-        file.try_lock().ok()?;
+        if file.try_lock().is_err() {
+            return Lock::Held;
+        }
     }
     // A previous copy's port is dead: forget it before anyone reads it.
     let _ = std::fs::remove_file(dir.join(INFO));
-    Some(Guard { _file: file })
+    Lock::Taken(Guard { _file: file })
+}
+
+/// Set when this copy starts to exit (Quit, an update restart): it stops answering `orchestra-show`, so a launch made now
+/// waits for the lock instead of "showing" a window that is about to disappear.
+static EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_exiting() {
+    EXITING.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Asks the copy that holds the lock to show its window. True if it answered.
@@ -96,6 +122,8 @@ fn allow_foreground(pid: u32) {
 pub enum Start {
     /// First on this folder: run, keeping the guard.
     First(Guard),
+    /// The lock cannot be taken or tested (unwritable folder): run without the check.
+    Unchecked,
     /// The running copy was asked to show itself: exit.
     Shown,
     /// Another copy holds the folder and does not answer: tell the user and exit.
@@ -107,8 +135,10 @@ pub enum Start {
 pub fn start(dir: &Path, wait: Duration) -> Start {
     let t0 = Instant::now();
     loop {
-        if let Some(g) = try_lock(dir) {
-            return Start::First(g);
+        match try_lock(dir) {
+            Lock::Taken(g) => return Start::First(g),
+            Lock::Unavailable => return Start::Unchecked,
+            Lock::Held => {}
         }
         if ask_to_show(dir) {
             return Start::Shown;
@@ -120,8 +150,12 @@ pub fn start(dir: &Path, wait: Duration) -> Start {
     }
 }
 
-/// The first copy: listens and writes `instance.json`. `on_show` runs for each valid request.
+/// The first copy: listens and writes `instance.json`. `on_show` runs for each valid request, until this copy is exiting.
 pub fn listen(dir: &Path, on_show: impl Fn() + Send + 'static) -> std::io::Result<()> {
+    listen_with(dir, &EXITING, on_show)
+}
+
+fn listen_with(dir: &Path, exiting: &'static std::sync::atomic::AtomicBool, on_show: impl Fn() + Send + 'static) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let port = listener.local_addr()?.port();
     let text = serde_json::json!({ "pid": std::process::id(), "port": port }).to_string();
@@ -132,7 +166,7 @@ pub fn listen(dir: &Path, on_show: impl Fn() + Send + 'static) -> std::io::Resul
         for stream in listener.incoming().flatten() {
             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
             let mut line = String::new();
-            if BufReader::new(&stream).take_line(&mut line) && line.trim() == ASK {
+            if BufReader::new(&stream).take_line(&mut line) && line.trim() == ASK && !exiting.load(std::sync::atomic::Ordering::SeqCst) {
                 let _ = writeln!(&stream, "{OK}");
                 on_show();
             }
@@ -168,13 +202,18 @@ mod tests {
     #[test]
     fn the_lock_is_exclusive_and_released_with_its_holder() {
         let d = tmp("lock");
-        let g = try_lock(&d).expect("first");
-        assert!(try_lock(&d).is_none(), "a second holder on the same folder");
+        let Lock::Taken(g) = try_lock(&d) else { panic!("first") };
+        assert!(matches!(try_lock(&d), Lock::Held), "a second holder on the same folder");
         // Another folder is another instance.
         let other = tmp("other");
-        assert!(try_lock(&other).is_some());
+        assert!(matches!(try_lock(&other), Lock::Taken(_)));
         drop(g);
-        assert!(try_lock(&d).is_some(), "released when the holder goes");
+        assert!(matches!(try_lock(&d), Lock::Taken(_)), "released when the holder goes");
+        // A folder that cannot be created (under a file): no check possible, never "already running".
+        let file = d.join("a-file");
+        std::fs::write(&file, "x").unwrap();
+        assert!(matches!(try_lock(&file.join("sub")), Lock::Unavailable));
+        assert!(matches!(start(&file.join("sub"), Duration::from_secs(5)), Start::Unchecked));
         std::fs::remove_dir_all(&d).ok();
         std::fs::remove_dir_all(&other).ok();
     }
@@ -208,7 +247,7 @@ mod tests {
     #[test]
     fn a_holder_that_does_not_answer_is_busy_after_the_wait_and_a_stale_file_is_dropped() {
         let d = tmp("busy");
-        let g = try_lock(&d).unwrap();
+        let Lock::Taken(g) = try_lock(&d) else { panic!("first") };
         // A port nobody listens on (bound then closed) and no answer: busy, after waiting.
         let dead = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         std::fs::write(d.join(INFO), serde_json::json!({ "pid": 4, "port": dead }).to_string()).unwrap();
@@ -217,7 +256,7 @@ mod tests {
         assert!(t0.elapsed() >= Duration::from_millis(500));
         // Taking the lock forgets the previous copy's port.
         drop(g);
-        let _g2 = try_lock(&d).unwrap();
+        let Lock::Taken(_g2) = try_lock(&d) else { panic!("retake") };
         assert!(!d.join(INFO).exists());
         std::fs::remove_dir_all(&d).ok();
     }
@@ -241,6 +280,29 @@ mod tests {
         writeln!(s, "orchestra-hide").unwrap();
         std::thread::sleep(Duration::from_millis(150));
         assert_eq!(shown.load(Ordering::SeqCst), 0);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_copy_that_is_exiting_does_not_answer_so_the_new_launch_waits_for_the_lock() {
+        static EXIT_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let d = tmp("exiting");
+        let Lock::Taken(g) = try_lock(&d) else { panic!("first") };
+        listen_with(&d, &EXIT_FLAG, || {}).unwrap();
+        let text = std::fs::read_to_string(d.join(INFO)).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v["pid"] = serde_json::json!(4);
+        std::fs::write(d.join(INFO), v.to_string()).unwrap();
+        assert!(ask_to_show(&d), "answers while running");
+        EXIT_FLAG.store(true, Ordering::SeqCst);
+        assert!(!ask_to_show(&d), "an exiting copy must not claim the launch");
+        // The old copy goes away during the wait: the new launch takes the lock.
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(g);
+        });
+        assert!(matches!(start(&d, Duration::from_secs(5)), Start::First(_)));
+        releaser.join().unwrap();
         std::fs::remove_dir_all(&d).ok();
     }
 }

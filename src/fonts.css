@@ -1,22 +1,11 @@
 /* Terminal fonts bundled with Orchestra (src/lib/fontlist.ts BUNDLED_FONTS), so a chosen one looks the same on any PC.
    Generated from the exact @fontsource packages in package.json: woff2 only, normal style, the Google Fonts subsets below
    (each loads only when a character in its unicode-range is drawn). SIL Open Font License 1.1: see licenses/fonts/ and
-   THIRD_PARTY_NOTICES.md. The family names are the fonts' own, so a bundled font takes the place of an installed copy for
-   every character it covers. Each family starts with faces that point at an installed copy (local(), no file): declared
-   first, they are tried last, so characters outside the bundled subsets (Powerline symbols, Arabic, Hebrew…) and true italics
-   still come from the installed font when there is one. Regenerate with the same choices if the packages are updated. */
-@font-face {
-  font-family: 'Cascadia Code';
-  font-style: normal;
-  font-weight: 100 900;
-  src: local('Cascadia Code'), local('CascadiaCode-Regular');
-}
-@font-face {
-  font-family: 'Cascadia Code';
-  font-style: italic;
-  font-weight: 100 900;
-  src: local('Cascadia Code Italic'), local('CascadiaCode-Italic');
-}
+   THIRD_PARTY_NOTICES.md. The family names are the fonts' own, so a bundled font takes the place of an installed copy:
+   characters outside these subsets go to the next font of the terminal's list (fontStack in settings.ts), and italics are
+   synthesized. (A local() face for the installed copy was tried and does not help: Chromium does not use it for the missing
+   characters, and a failed italic local() face drops the family for italic text.) Regenerate with the same choices if the
+   packages are updated. */
 @font-face {
   font-family: 'Cascadia Code';
   font-style: normal;
@@ -148,18 +137,6 @@
 @font-face {
   font-family: 'JetBrains Mono';
   font-style: normal;
-  font-weight: 100 900;
-  src: local('JetBrains Mono'), local('JetBrainsMono-Regular');
-}
-@font-face {
-  font-family: 'JetBrains Mono';
-  font-style: italic;
-  font-weight: 100 900;
-  src: local('JetBrains Mono Italic'), local('JetBrainsMono-Italic');
-}
-@font-face {
-  font-family: 'JetBrains Mono';
-  font-style: normal;
   font-display: block;
   font-weight: 100 800;
   src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-cyrillic-ext-wght-normal.woff2') format('woff2-variations');
@@ -204,12 +181,6 @@
   font-weight: 100 800;
   src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
   unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-@font-face {
-  font-family: 'Fira Code';
-  font-style: normal;
-  font-weight: 100 900;
-  src: local('Fira Code'), local('FiraCode-Regular');
 }
 @font-face {
   font-family: 'Fira Code';

@@ -147,6 +147,7 @@ fn main() {
 Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i18n-ignore: before the UI exists
                 ),
                 instance::Invalid::Marker => "The data folder's instance-name file is damaged. Fix or delete it and start Orchestra again.".into(), // i18n-ignore: before the UI exists
+                instance::Invalid::Unwritable => "Orchestra cannot write to its data folder (ORCHESTRA_DATA_DIR). Check the folder and its permissions.".into(), // i18n-ignore: before the UI exists
             });
             std::process::exit(2);
         }
@@ -163,6 +164,7 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
     let _single = match instance::data_dir().map(|d| (single::start(&d, std::time::Duration::from_secs(10)), d)) {
         Some((single::Start::First(g), d)) => Some((g, d)),
         Some((single::Start::Shown, _)) => std::process::exit(0),
+        Some((single::Start::Unchecked, _)) => None,
         Some((single::Start::Busy, _)) => {
             single::message("Orchestra is already running with this data folder but does not answer. Close it (Quit in the tray icon, or Task Manager) and try again."); // i18n-ignore: before the UI exists
             std::process::exit(0);
@@ -416,6 +418,9 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
         .expect("error building Orchestra")
         .run(|app, event| {
             // On exit, the MCP server stops and claude-mcp.json stops pointing to a dead port.
+            if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
+                single::set_exiting(); // a launch made now waits for the lock instead of "showing" this closing copy
+            }
             if let tauri::RunEvent::Exit = event {
                 if let Some(m) = app.try_state::<mcp::McpManager>() {
                     m.shutdown();

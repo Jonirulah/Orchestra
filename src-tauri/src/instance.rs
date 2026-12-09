@@ -15,9 +15,10 @@
 //!   (`dev.orchestra.app-<name>`), WebView2 profile and paste cache (inside its data folder) and single-instance lock
 //!   (`single.rs`, a lock file in the data folder). Its name is shown in the window title, the tray tooltip and a badge.
 //!
-//! The helper processes this exe also runs as (ssh's askpass, agent hooks) have no Tauri handle. `init` (main) resolves the
-//! instance once and sets `ORCHESTRA_INSTANCE` to the result (`default` included) for every child, and `pty.rs` puts this
-//! process's own `ORCHESTRA_INSTANCE` / `ORCHESTRA_DATA_DIR` back over whatever a pane's environment rows say.
+//! The helper processes this exe also runs as (ssh's askpass, agent hooks) have no Tauri handle: they inherit this process's
+//! `ORCHESTRA_INSTANCE` / `ORCHESTRA_DATA_DIR` and resolve the same instance (the folder's name was saved by `init` before any
+//! child existed). Nothing else is exported, so an Orchestra started from a pane with its own `ORCHESTRA_DATA_DIR` is resolved
+//! from that folder. `pty.rs` puts this process's own values back over whatever a pane's environment rows say.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -78,6 +79,8 @@ pub enum Invalid {
     Name(String),
     /// The `instance-name` file of the data folder holds something else than a valid name.
     Marker,
+    /// A new data folder's name could not be saved in it.
+    Unwritable,
 }
 
 /// What `resolve` found in a custom data folder (read by the caller).
@@ -181,18 +184,18 @@ fn resolve_env(write_marker: bool) -> Result<Instance, Invalid> {
     let facts = if inst.as_deref().is_some_and(|v| !v.trim().is_empty()) { FolderFacts::default() } else { folder_facts(dir.as_deref()) };
     let (i, write) = resolve(inst.as_deref(), data.as_deref(), default_data_dir().as_deref(), &facts, &random_hex6())?;
     if let (true, Some(text), Some(dir)) = (write_marker, write, dir) {
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join(MARKER), text);
+        // The helpers re-read this file: without it each would draw another random name (another vault service).
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(MARKER), text)).map_err(|_| Invalid::Unwritable)?;
     }
     Ok(i)
 }
 
-/// main(), once, before anything else (no threads yet): resolves the instance from the environment, saves a new custom
-/// folder's name, and sets `ORCHESTRA_INSTANCE` to the result for every child process. Err = refuse to start.
+/// main(), once, before anything else: resolves the instance from the environment and saves a new custom folder's name.
+/// Err = refuse to start. Nothing is exported: a child resolves the same instance from the same `ORCHESTRA_INSTANCE` /
+/// `ORCHESTRA_DATA_DIR` and the saved name, and an Orchestra started from a pane with its own `ORCHESTRA_DATA_DIR` is
+/// resolved from that folder, never forced onto this instance's name.
 pub fn init() -> Result<&'static Instance, Invalid> {
     let i = resolve_env(true)?;
-    // Edition 2021, single-threaded here: every child (askpass, hooks, panes) inherits the resolved name.
-    std::env::set_var(ENV_INSTANCE, i.name.as_deref().unwrap_or(DEFAULT_NAME));
     Ok(CURRENT.get_or_init(|| i))
 }
 

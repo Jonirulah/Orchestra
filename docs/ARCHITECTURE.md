@@ -39,8 +39,8 @@ atomically.
   up to 1 s for the answer: xterm answers, a Rust test that only answers `ESC[6n` pays that second.
 - Character widths: `@xterm/addon-unicode-graphemes` (Unicode 15 by grapheme cluster), so an emoji with a variation selector
   (`🖥️`) is two columns as ConPTY and Claude Code count it. Terminal fonts: `src/fonts.css` bundles Cascadia Code, JetBrains Mono
-  and Fira Code (woff2 subsets from `@fontsource`, OFL) under their own family names, after `local()` faces that take the
-  characters the subsets lack from an installed copy. xterm measures its cell when it is created or its font changes, so
+  and Fira Code (woff2 subsets from `@fontsource`, OFL) under their own family names (so they take the place of an installed copy;
+  other characters fall to the rest of `fontStack`). xterm measures its cell when it is created or its font changes, so
   `terminals.loadTermFont` loads every face of a bundled family first (at startup before the first xterm, and before a font change
   is applied); `fontlist.ts` lists the bundled ones as always available.
 
@@ -308,7 +308,7 @@ new pane there the open one's account. The limit trigger of remote panes is the 
 ## Instances, single instance, reload guard (`instance.rs`, `single.rs`, `reloadguard.ts`)
 
 - `instance.rs` decides which Orchestra the process is, once, at the top of `main()` (after the askpass / hook early exits, which
-  resolve it from the environment `main()` left them): the normal one, or a separate instance named by `ORCHESTRA_INSTANCE` or by a
+  resolve it the same way from the environment they inherit): the normal one, or a separate instance named by `ORCHESTRA_INSTANCE` or by a
   custom `ORCHESTRA_DATA_DIR` (its name saved in `<folder>/instance-name`; a folder an older version used is the normal instance).
   It gives the data folder (`store::base_dir`), the vault service (`vault::service`), the WebView2 profile (via
   `WEBVIEW2_USER_DATA_FOLDER`, set before the window exists and removed from pane environments) and the paste cache, and the page
