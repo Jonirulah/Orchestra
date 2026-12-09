@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** Hosts whose open-sessions list is folded. Module state: it survives the sidebar being hidden and shown again. */
+  const foldedSessions = $state<Record<string, boolean>>({});
+</script>
+
 <script lang="ts">
   import { app, type OpenReq } from '../lib/store.svelte.ts';
   import { slide, fly } from 'svelte/transition';
@@ -27,6 +32,8 @@
   import type { Host } from '../lib/model.ts';
   import { accountMenuFor } from '../lib/ctxaccount.ts';
   import * as be from '../lib/backend.ts';
+  import { closeNeedsSecondClick, sessionsByHost, stateTone } from '../lib/hostsessions.ts';
+  import type { HostSessionRow } from '../lib/hostsessions.ts';
 
   let quick = $state('');
   let armedClose = $state<string | null>(null);
@@ -38,6 +45,24 @@
     clearTimeout(closeTimer);
     closeTimer = window.setTimeout(() => (armedClose = null), 2200);
   }
+  // Open sessions under each saved host (hostsessions.ts): its SSH and remote Claude panes, with their state.
+  const sessions = $derived(sessionsByHost(app.workspaces, app.hosts.map((h) => h.id), {
+    agentStatus: (id) => app.agentOf(id)?.status,
+    look: (id) => { const p = app.paneById(id); return p ? app.sshLookOf(p) : 'none'; },
+    silent: (id) => app.live[id]?.state !== 'exited' && !app.live[id]?.output,
+    unseen: (id) => !!app.unseen[id],
+  }));
+  /** Close (or, kept alive, end on the server) a host's session; a second click confirms when hostsessions.ts says so. */
+  function closeSession(r: HostSessionRow) {
+    if (armedClose === r.paneId || !closeNeedsSecondClick(r, app.settings.confirmClose)) { armedClose = null; app.closePane(r.paneId); return; }
+    armedClose = r.paneId;
+    clearTimeout(closeTimer);
+    closeTimer = window.setTimeout(() => (armedClose = null), 2200);
+  }
+  const sessionText = (r: HostSessionRow) => {
+    const st = tk(`sidebar.ssh.session.state.${r.state}`);
+    return r.kept ? t('sidebar.ssh.session.kept', { state: st }) : st;
+  };
   let collapsed = $state<Record<string, boolean>>({});
   /** Duration of an animation; 0 if the system asks for reduced motion. */
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
@@ -118,7 +143,12 @@
     | { kind: 'folder'; before: string | null; mark: string; after: boolean };
   let drag = $state<Drag | null>(null);
   let drop = $state<Drop | null>(null);
-  const lowerHalf = (ev: DragEvent) => { const r = (ev.currentTarget as HTMLElement).getBoundingClientRect(); return ev.clientY > r.top + r.height / 2; };
+  /** Over the top or bottom half of a row. A host's row is measured without its open sessions listed below it. */
+  const lowerHalf = (ev: DragEvent) => {
+    const el = ev.currentTarget as HTMLElement;
+    const r = (el.querySelector(':scope > .hrow') ?? el).getBoundingClientRect();
+    return ev.clientY > r.top + r.height / 2;
+  };
 
   function hostDragStart(ev: DragEvent, h: Host) {
     dragStart(ev, { kind: 'host', id: h.id }); // still used to open it in the grid
@@ -432,9 +462,12 @@
         {#if !f.collapsed}
         <div class="foldbody" class:indent={!!f.name} class:lifted={drag?.kind === 'folder' && drag.name === f.name} transition:slide={{ duration: dur(150) }}>
         {#each f.hosts as h, i (h.id)}
+          {@const sess = sessions[h.id] ?? []}
+          {@const shown = sess.length > 0 && !foldedSessions[h.id]}
           <div class="item-wrap" animate:flip={{ duration: dur(160) }} in:fly={{ x: -10, duration: dur(150) }}
             class:drop-before={markOf(h.id) === 'before'} class:drop-after={markOf(h.id) === 'after'}
             ondragover={(e) => overHost(e, f.name, f.hosts, i)}>
+            <div class="hrow" class:hassess={sess.length > 0}>
             <button class="item" data-host={h.id} draggable="true" class:lifted={drag?.kind === 'host' && drag.id === h.id}
               ondragstart={(e) => hostDragStart(e, h)} ondragend={dragEnd}
               oncontextmenu={(e) => hostCtx(e, h)} onkeydown={(e) => hostKey(e, h)}
@@ -445,7 +478,32 @@
                 <span class="sub">{h.user ? h.user + '@' : ''}{h.host}{h.port ? ':' + h.port : ''}{h.tmux ? ' · tmux' : ''}</span> <!-- i18n-ignore -->
               </span>
             </button>
+            {#if sess.length}
+              <button class="iconbtn sesstog" aria-expanded={shown} title={t('sidebar.ssh.session.toggle', { n: sess.length })} aria-label={t('sidebar.ssh.session.toggle', { n: sess.length })}
+                onclick={() => (foldedSessions[h.id] = !foldedSessions[h.id])}>
+                <span class="scount">{sess.length}</span><span class="chev" class:closed={!shown}><Icon name="down" size={11} /></span>
+              </button>
+            {/if}
             <button class="iconbtn edit" title={t('sidebar.ssh.editTitle')} onclick={() => editHost(h)}><Icon name="edit" size={13} /></button>
+            </div>
+            {#if shown}
+              <div class="sessions" role="list" aria-label={t('sidebar.ssh.session.listAria', { host: h.name || h.host })} transition:slide={{ duration: dur(120) }}>
+                {#each sess as r (r.paneId)}
+                  <div class="srow" role="listitem">
+                    <button class="sitem" class:cur={app.lookingId === r.paneId} onclick={() => app.focusPane(r.paneId)} title={t('sidebar.ssh.session.goTitle', { tab: displayName(r.tab) })}>
+                      <span class="sdot {stateTone(r.state)}"></span>
+                      <span class="sname">{r.title}</span>
+                      <span class="sstate {stateTone(r.state)}">{sessionText(r)}</span>
+                    </button>
+                    <button class="iconbtn sclose" class:armed={armedClose === r.paneId}
+                      title={r.kept ? t('pane.closeKeptTitle') : t('sidebar.background.closeTitle')} aria-label={r.kept ? t('pane.closeKeptTitle') : t('sidebar.background.closeTitle')}
+                      onclick={() => closeSession(r)}>
+                      {#if armedClose === r.paneId}{r.kept ? t('pane.closeKeptConfirm') : t('agents.closeConfirm')}{:else}<Icon name="x" size={12} />{/if}
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
           </div>
         {/each}
         </div>
@@ -494,7 +552,7 @@
         <div class="item-wrap" in:fly={{ x: -10, duration: dur(150) }}>
           <button class="item" onclick={() => app.unpark(p.id)} title={t('sidebar.background.bringTitle')}>
             <span class="ico"><Icon name={p.icon} /></span>
-            <span class="txt"><span class="name">{p.title}</span><span class="sub">{app.live[p.id]?.state === 'exited' ? t('sidebar.background.exited') : t('sidebar.background.running')}</span></span>
+            <span class="txt"><span class="name">{p.title}</span><span class="sub" class:donesub={!!app.unseen[p.id]}>{app.unseen[p.id] ? t('attention.pane.done') : app.live[p.id]?.state === 'exited' ? t('sidebar.background.exited') : t('sidebar.background.running')}</span></span>
           </button>
           <button class="iconbtn edit closebtn" class:armed={armedClose === p.id} title={t('sidebar.background.closeTitle')} aria-label={t('sidebar.background.closeTitle')} onclick={() => closeParked(p.id)}>
             {#if armedClose === p.id}{t('agents.closeConfirm')}{:else}<Icon name="x" size={13} />{/if}
@@ -527,6 +585,28 @@
   .sec-h { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10.5px; letter-spacing: 0.08em; font-weight: 600; }
   .grp { padding: 7px 14px 2px; color: var(--faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; }
   .item-wrap { position: relative; }
+  .hrow { position: relative; }
+  .sub.donesub { color: var(--ok); }
+  .hrow.hassess .item { padding-right: 62px; }
+  .sesstog { position: absolute; right: 34px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; min-width: 0; }
+  .sesstog .scount { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sessions { margin: 0 6px 3px 22px; border-left: 1px solid var(--border); }
+  .srow { display: flex; align-items: center; gap: 2px; padding-left: 6px; }
+  .sitem { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 3px 6px; border-radius: 5px; text-align: left; font-size: 12px; }
+  .sitem:hover { background: var(--raise); }
+  .sitem.cur { background: var(--accent-soft); }
+  .sname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .sstate { flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--muted); }
+  .sdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .sdot.bad { background: var(--bad); } .sstate.bad { color: var(--bad); }
+  .sdot.warn { background: var(--warn); } .sstate.warn { color: var(--warn); }
+  .sdot.accent { background: var(--accent); } .sstate.accent { color: var(--accent); }
+  .sdot.ok { background: var(--ok); } .sstate.ok { color: var(--ok); }
+  .sdot.info { background: var(--info); } .sstate.info { color: var(--info); }
+  .sclose { flex: none; opacity: 0; min-width: 22px; padding: 0 4px; font-size: 11px; }
+  .srow:hover .sclose, .sclose:focus-visible, .sclose.armed { opacity: 1; }
+  .sclose:hover { color: var(--bad); }
+  .sclose.armed { background: var(--bad); color: #1a0a0b; font-weight: 600; }
   .item-wrap .edit { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); opacity: 0; }
   .item-wrap:hover .edit, .item-wrap .edit:focus-visible { opacity: 1; }
   .item-wrap .closebtn { min-width: 24px; padding: 0 5px; font-size: 11px; }

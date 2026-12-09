@@ -232,7 +232,8 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   búsqueda en el panel y arrastrar y soltar.
 - PTY reales (ConPTY). La salida se guarda en un búfer (2 MiB por terminal) y se reproduce al volver la ventana desde la bandeja.
 - PowerShell, cmd, Git Bash y las distribuciones de WSL se detectan automáticamente.
-- Menús contextuales (barra lateral, cuentas, fondo de la cuadrícula, barra de estado) y paleta de comandos (`Ctrl+Shift+P`).
+- Menús contextuales (barra lateral, cuentas, fondo de la cuadrícula, barra de estado) y paleta de comandos (`Ctrl+Shift+P`),
+  que también salta a cualquier panel abierto. Cada host SSH guardado lista sus sesiones abiertas con su estado en la barra lateral.
 - **Pegar imágenes** en un terminal (`Ctrl+V` con una imagen en el portapapeles, o soltando archivos de imagen en un panel): los
   paneles locales reciben la ruta de un PNG guardado en una carpeta de caché; en los paneles SSH la imagen se sube antes al
   servidor. **Copiar** va por el portapapeles del sistema con aviso visible («Copiado» / error), también desde aplicaciones que usan
@@ -299,7 +300,9 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   consulta a Anthropic **opcional** que funciona incluso sin ningún terminal abierto.
 - **Árbol de agentes activos** con estado, tareas, subagentes y tokens por sesión (hilo principal y subagentes por separado); clic
   para enfocar el terminal. **`Ctrl+Shift+A`** salta al siguiente agente que te espera (también en otras pestañas) y la lista
-  *Necesitan atención* los enseña todos; aviso de Windows opcional cuando Orchestra no está delante. **Visor de subagentes**: un cajón de solo lectura que sigue en directo la transcripción de un subagente,
+  *Necesitan atención* los enseña todos; aviso de Windows opcional cuando Orchestra no está delante (un clic en él lleva a ese panel), y la barra de tareas sigue
+  parpadeando mientras uno espera. Un panel que **terminó sin que lo vieras** mantiene un marco verde (y su pestaña un punto verde)
+  hasta que lo enfocas; no suena nada para el panel que estás mirando. **Visor de subagentes**: un cajón de solo lectura que sigue en directo la transcripción de un subagente,
   con el **recibo** del subagente arriba (lo que de verdad ejecutó y cambió, contado por código).
 - **Reglas de guarda** (Ajustes → Reglas): tus propias reglas `warn` / `block`, que se comprueban antes de que un agente use una herramienta
   (Claude Code; terminales de Codex y Antigravity con sus hooks activados). Los agentes pueden listarlas pero no cambiarlas.

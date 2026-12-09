@@ -216,7 +216,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   aligned splitters, several workspaces (tabs) you can reorder and move panes between, maximize, search in a pane, drag and drop.
 - Real PTYs (ConPTY). Output is buffered (2 MiB per terminal) and replayed when the window comes back from the tray.
 - PowerShell, cmd, Git Bash and WSL distributions are detected automatically.
-- Context menus (sidebar, accounts, grid background, status bar) and a command palette (`Ctrl+Shift+P`).
+- Context menus (sidebar, accounts, grid background, status bar) and a command palette (`Ctrl+Shift+P`) that
+  also jumps to any open pane. Each saved SSH host lists its open sessions with their state in the sidebar.
 - **Paste images** into a terminal (`Ctrl+V` with an image in the clipboard, or drop image files on a pane): local panes get the
   path of a PNG saved in a cache folder; in SSH panes the image is uploaded to the server first. **Copy** goes through the system
   clipboard with a visible "Copied" / error notice, also from apps that use the mouse (hold `Shift` to select) and via OSC 52.
@@ -280,7 +281,9 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   query to Anthropic that works even with no terminal open.
 - **Active-agents tree** with status, tasks, subagents and tokens per session (main thread and subagents separately); click to
   focus the terminal. **`Ctrl+Shift+A`** jumps to the next agent waiting for you (across tabs) and the *Need attention* list shows
-  them all; optional Windows notification when Orchestra is not in front. **Subagent viewer**: a read-only drawer that follows a subagent's transcript live,
+  them all; optional Windows notification when Orchestra is not in front (a click on it goes to that pane), and the taskbar keeps
+  flashing while one waits. A pane that **finished while you were not looking** keeps a green frame (and its tab a green dot) until
+  you focus it; no sound for the pane you are looking at. **Subagent viewer**: a read-only drawer that follows a subagent's transcript live,
   with the subagent's **receipt** at the top (what it really ran and changed, counted by code).
 - **Guard rules** (Settings → Rules): your own `warn` / `block` rules, checked before an agent uses a tool (Claude Code; Codex and
   Antigravity terminals with their hooks on). Agents can list them but not change them.

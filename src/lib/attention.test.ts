@@ -1,6 +1,10 @@
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alertPlan, fmtSince, nextWaiting, paneOrder, trackWaiting, waitRows, waitingPerWs } from './attention.ts';
+import {
+  MIN_WORK_MS, NOTIFY_GAP_MS, alertPlan, flashAction, hiddenDone, fmtSince, lookedAt, loudest, nextSeen, nextWaiting, notifyDue, paneMark, paneOrder, sameMarks,
+  scanAttention, tabMarks, trackWaiting, transition, waitRows, waitingPerWs,
+} from './attention.ts';
+import type { AttentionCtx } from './attention.ts';
 
 // Two tabs: A (a1, a2, a3 parked) and B (b1, b2).
 const ws = [
@@ -82,4 +86,196 @@ test('alertPlan: in front it doesn\'t bother; behind it flashes and notifies if 
   assert.deepEqual(alertPlan(true, true), { flash: false, notify: false });
   assert.deepEqual(alertPlan(false, true), { flash: true, notify: true });
   assert.deepEqual(alertPlan(false, false), { flash: true, notify: false });
+});
+
+// ---------- finished and not seen, quieter sounds ----------
+
+test('transition: waiting fires once; done only after at least 3 s of work; the first sighting never fires', () => {
+  assert.equal(transition(undefined, 'waiting', 0), null);
+  assert.equal(transition(undefined, 'idle', 0), null);
+  assert.equal(transition({ status: 'busy', since: 0 }, 'waiting', 100), 'waiting');
+  assert.equal(transition({ status: 'idle', since: 0 }, 'waiting', 100), 'waiting');
+  assert.equal(transition({ status: 'waiting', since: 0 }, 'waiting', 100), null);
+  assert.equal(transition({ status: 'busy', since: 0 }, 'idle', MIN_WORK_MS), 'done');
+  assert.equal(transition({ status: 'busy', since: 0 }, 'idle', MIN_WORK_MS - 1), null); // a blip
+  assert.equal(transition({ status: 'waiting', since: 0 }, 'idle', 60_000), null); // no turn known: not "finished"
+  assert.equal(transition({ status: 'waiting', since: 50_000, work: 0 }, 'idle', 60_000), 'done'); // answered, finished within a scan
+  assert.equal(transition({ status: 'waiting', since: 1000, work: 0 }, 'idle', 2000), null); // under 3 s of work
+  assert.equal(transition({ status: 'idle', since: 0 }, 'busy', 60_000), null);
+});
+
+test('transition: running (remote, status unknown) is never "finished"; waiting from running still fires', () => {
+  assert.equal(transition({ status: 'running', since: 0 }, 'waiting', 100), 'waiting');
+  assert.equal(transition({ status: 'running', since: 0 }, 'idle', 60_000), null);
+  assert.equal(transition({ status: 'busy', since: 0 }, 'running', 60_000), null);
+});
+
+test('nextSeen: the turn\'s work starts on busy and survives a permission prompt in the middle', () => {
+  let s = nextSeen(undefined, 'idle', 0);
+  assert.deepEqual(s, { status: 'idle', since: 0 });
+  s = nextSeen(s, 'busy', 1000);
+  assert.deepEqual(s, { status: 'busy', since: 1000, work: 1000 });
+  assert.equal(nextSeen(s, 'busy', 3000), s); // unchanged: same object
+  s = nextSeen(s, 'waiting', 60_000);
+  assert.equal(s.work, 1000);
+  s = nextSeen(s, 'busy', 90_000);
+  assert.deepEqual(s, { status: 'busy', since: 90_000, work: 1000 });
+  // 1 s after the approval it finishes: it worked for 90 s, so it is "done"
+  assert.equal(transition(s, 'idle', 91_000), 'done');
+  s = nextSeen(s, 'idle', 91_000);
+  assert.deepEqual(s, { status: 'idle', since: 91_000 });
+  // a new turn counts from zero
+  assert.deepEqual(nextSeen(s, 'busy', 95_000), { status: 'busy', since: 95_000, work: 95_000 });
+  // first sighting already waiting: no work known
+  assert.deepEqual(nextSeen(undefined, 'waiting', 5), { status: 'waiting', since: 5 });
+  assert.deepEqual(nextSeen({ status: 'running', since: 0 }, 'busy', 7), { status: 'busy', since: 7, work: 7 });
+});
+
+test('lookedAt: the focused pane of the tab, with the window in front, only if it is on screen', () => {
+  const w = { focusId: 'a', panes: [{ id: 'a' }, { id: 'b', parked: true }] };
+  assert.equal(lookedAt(w, true), 'a');
+  assert.equal(lookedAt(w, false), undefined);
+  assert.equal(lookedAt({ ...w, focusId: 'b' }, true), undefined); // parked: not on screen
+  assert.equal(lookedAt({ ...w, maximizedId: 'a' }, true), 'a');
+  assert.equal(lookedAt({ ...w, maximizedId: 'c' }, true), undefined); // another pane maximized over it
+  assert.equal(lookedAt({ ...w, focusId: 'gone' }, true), undefined);
+  assert.equal(lookedAt({ panes: [] }, true), undefined);
+  assert.equal(lookedAt(undefined, true), undefined);
+});
+
+describe('scanAttention', () => {
+  const exists = (id: string) => ['a1', 'a2', 'b1'].includes(id);
+  const ctx = (now: number, lookingId: string | null = 'a1'): AttentionCtx => ({ now, lookingId: lookingId ?? undefined, exists });
+  const running = ['a1', 'a2', 'b1'];
+
+  test('a pane that finished while not looked at fires done and stays unseen until looked at', () => {
+    let s = scanAttention({}, {}, [{ paneId: 'b1', status: 'busy' }], running, ctx(0));
+    assert.deepEqual(s.fired, []);
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'idle' }], running, ctx(5000));
+    assert.deepEqual(s.fired, [{ paneId: 'b1', tr: 'done' }]);
+    assert.deepEqual(s.unseen, { b1: true });
+    // another scan, still not looked at: stays, no new sound
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'idle' }], running, ctx(7000));
+    assert.deepEqual(s.fired, []);
+    assert.deepEqual(s.unseen, { b1: true });
+    // the user looks at b1: cleared
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'idle' }], running, ctx(9000, 'b1'));
+    assert.deepEqual(s.unseen, {});
+  });
+
+  test('the pane being looked at never fires: no sound for what you are watching', () => {
+    let s = scanAttention({}, {}, [{ paneId: 'a1', status: 'busy' }], running, ctx(0));
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'a1', status: 'waiting' }], running, ctx(5000));
+    assert.deepEqual(s.fired, []);
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'a1', status: 'busy' }], running, ctx(6000));
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'a1', status: 'idle' }], running, ctx(20000));
+    assert.deepEqual(s.fired, []);
+    assert.deepEqual(s.unseen, {});
+  });
+
+  test('nobody looking (window behind): the focused pane fires and gets the mark', () => {
+    let s = scanAttention({}, {}, [{ paneId: 'a1', status: 'busy' }], running, ctx(0, null));
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'a1', status: 'idle' }], running, ctx(4000, null));
+    assert.deepEqual(s.fired, [{ paneId: 'a1', tr: 'done' }]);
+    assert.deepEqual(s.unseen, { a1: true });
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'a1', status: 'idle' }], running, ctx(6000));
+    assert.deepEqual(s.unseen, {});
+  });
+
+  test('working or waiting again, the pane stopping or closing, all clear the mark', () => {
+    const u = { b1: true as const };
+    const base = { b1: { status: 'idle', since: 0 } };
+    assert.deepEqual(scanAttention(base, u, [{ paneId: 'b1', status: 'busy' }], running, ctx(1)).unseen, {});
+    const w = scanAttention(base, u, [{ paneId: 'b1', status: 'waiting' }], running, ctx(1));
+    assert.deepEqual(w.unseen, {});
+    assert.deepEqual(w.fired, [{ paneId: 'b1', tr: 'waiting' }]);
+    assert.deepEqual(scanAttention(base, u, [], ['a1', 'a2'], ctx(1)).unseen, {}); // exited
+    assert.deepEqual(scanAttention(base, u, [], running, { now: 1, lookingId: undefined, exists: (id) => id !== 'b1' }).unseen, {}); // closed
+    // idle or running (remote, unknown) do not clear it
+    assert.deepEqual(scanAttention(base, u, [{ paneId: 'b1', status: 'running' }], running, ctx(1)).unseen, u);
+  });
+
+  test('Claude exiting after it finished keeps the mark (the shell is still running) and is forgotten', () => {
+    const s = scanAttention({ b1: { status: 'idle', since: 0 } }, { b1: true }, [], running, ctx(1));
+    assert.deepEqual(s.unseen, { b1: true });
+    assert.deepEqual(s.prev, {}); // forgotten: if it comes back, its first sighting does not fire
+  });
+
+  test('an agent that exits while busy and comes back idle is not "finished" (its old status was forgotten)', () => {
+    let s = scanAttention({}, {}, [{ paneId: 'b1', status: 'busy' }], running, ctx(0));
+    s = scanAttention(s.prev, s.unseen, [], running, ctx(2000));
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'idle' }], running, ctx(60_000));
+    assert.deepEqual(s.fired, []);
+    assert.deepEqual(s.unseen, {});
+  });
+
+  test('3 s rule: since is kept while the status lasts, a 2.5 s turn is silent', () => {
+    let s = scanAttention({}, {}, [{ paneId: 'b1', status: 'idle' }], running, ctx(0));
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'busy' }], running, ctx(1000));
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'busy' }], running, ctx(3000));
+    assert.equal(s.prev.b1.work, 1000);
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'idle' }], running, ctx(3500));
+    assert.deepEqual(s.fired, []);
+    assert.deepEqual(s.unseen, {});
+  });
+
+  test('a long turn with a permission prompt in the middle still counts as finished', () => {
+    let s = scanAttention({}, {}, [{ paneId: 'b1', status: 'busy' }], running, ctx(0));
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'busy' }], running, ctx(2000));
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'waiting' }], running, ctx(60_000));
+    assert.deepEqual(s.fired, [{ paneId: 'b1', tr: 'waiting' }]);
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'busy' }], running, ctx(62_000));
+    s = scanAttention(s.prev, s.unseen, [{ paneId: 'b1', status: 'idle' }], running, ctx(63_000));
+    assert.deepEqual(s.fired, [{ paneId: 'b1', tr: 'done' }]);
+  });
+});
+
+test('sameMarks', () => {
+  assert.equal(sameMarks({}, {}), true);
+  assert.equal(sameMarks({ a: true }, { a: true }), true);
+  assert.equal(sameMarks({ a: true }, { b: true }), false);
+  assert.equal(sameMarks({ a: true }, { a: true, b: true }), false);
+});
+
+test('notifyDue: one notification per pane every 30 s at most', () => {
+  assert.equal(notifyDue(undefined, 0), true);
+  assert.equal(notifyDue(1000, 1000 + NOTIFY_GAP_MS - 1), false);
+  assert.equal(notifyDue(1000, 1000 + NOTIFY_GAP_MS), true);
+  assert.equal(notifyDue(5000, 1000), true); // clock went back: not muted forever
+});
+
+test('loudest: waiting beats done', () => {
+  assert.equal(loudest([]), null);
+  assert.equal(loudest(['done', 'waiting', null]), 'waiting');
+  assert.equal(loudest(['done', null]), 'done');
+});
+
+test('paneMark: waiting beats unseen', () => {
+  assert.equal(paneMark(true, true), 'waiting');
+  assert.equal(paneMark(false, true), 'done');
+  assert.equal(paneMark(false, false), null);
+});
+
+test('tabMarks: counts waiting and unseen per tab; a waiting pane is not also counted as done', () => {
+  assert.deepEqual(tabMarks(ws, new Set(['a2']), { a2: true, a3: true, b1: true }), { A: { waiting: 1, done: 1 }, B: { waiting: 0, done: 1 } });
+  assert.deepEqual(tabMarks(ws, new Set(), {}), {});
+});
+
+test('hiddenDone: only unseen panes that are not on screen', () => {
+  const w = { panes: [{ id: 'a' }, { id: 'b', parked: true }, { id: 'c' }] };
+  assert.equal(hiddenDone(w, { a: true, b: true }), 1);
+  assert.equal(hiddenDone({ ...w, maximizedId: 'a' }, { a: true, b: true, c: true }), 2);
+  assert.equal(hiddenDone(w, {}), 0);
+});
+
+test('flashAction: starts with something waiting behind the window, stops when nothing waits or the setting is off', () => {
+  const o = { setting: true, focused: false, anyWaiting: true, newWaiting: false, leaving: false, flashing: false };
+  assert.equal(flashAction({ ...o, newWaiting: true }), 'start');
+  assert.equal(flashAction({ ...o, leaving: true }), 'start');
+  assert.equal(flashAction(o), null); // nothing new: leave it as it is
+  assert.equal(flashAction({ ...o, anyWaiting: false, newWaiting: true }), null);
+  assert.equal(flashAction({ ...o, anyWaiting: false, flashing: true }), 'stop');
+  assert.equal(flashAction({ ...o, setting: false, newWaiting: true }), null);
+  assert.equal(flashAction({ ...o, setting: false, flashing: true }), 'stop');
+  assert.equal(flashAction({ ...o, focused: true, newWaiting: true }), null);
 });
