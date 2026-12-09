@@ -231,6 +231,7 @@
       case 'claudeStatus': return t('settings.data.trust.claudeStatus', { host: i.host });
       case 'claudeShared': return t('settings.data.trust.claudeShared', { host: i.host });
       case 'hostArgs': return t(i.bypass ? 'settings.data.trust.hostArgsBypass' : 'settings.data.trust.hostArgs', { host: i.host, args: i.args.join(' ') });
+      case 'hostLogins': return t('remote.login.trust.hostLogins', { host: i.host, accounts: i.accounts.join(', ') });
       case 'remotePanes': return t(i.kept ? 'settings.data.trust.remotePanesKept' : 'settings.data.trust.remotePanes', { n: i.n, host: i.host, account: i.account, kept: i.kept });
       case 'paneArgs': return t(i.bypass ? 'settings.data.trust.paneArgsBypass' : 'settings.data.trust.paneArgs', { n: i.n });
       case 'hostKey': return t('settings.data.trust.hostKey', { host: i.host, fps: i.fingerprints.join(', ') });
@@ -559,7 +560,7 @@
           <label class="chk"><input type="checkbox" bind:checked={trustPick} /> <b>{t('settings.data.trust.label')}</b></label>
           <small class="bk-note">{t('settings.data.trust.hint')}</small>
           <ul>
-            {#each trustPreview as it, i (i)}<li class:warn={(it.kind === 'setting' && (it.key === 'claudeBypass' || it.key === 'mcpExposeLocal')) || (it.kind === 'access' && it.level === 'full') || ((it.kind === 'hostArgs' || it.kind === 'paneArgs') && it.bypass)}>{trustLine(it)}</li>{/each}
+            {#each trustPreview as it, i (i)}<li class:warn={(it.kind === 'setting' && (it.key === 'claudeBypass' || it.key === 'mcpExposeLocal')) || (it.kind === 'access' && it.level === 'full') || ((it.kind === 'hostArgs' || it.kind === 'paneArgs') && it.bypass) || it.kind === 'hostLogins'}>{trustLine(it)}</li>{/each}
           </ul>
           {#if trustPick}<p class="s-msg err" role="alert">{t('settings.data.trust.warn')}</p>{/if}
         </div>

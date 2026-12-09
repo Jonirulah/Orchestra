@@ -13,7 +13,7 @@
 import { BYPASS_FLAG } from './claudelaunch.ts';
 import { sameDestination } from './hostgrants.ts';
 import { isServerLogin } from './remotelaunch.ts';
-import { displayName } from './model.ts';
+import { displayName, providerOf } from './model.ts';
 import type { AgentAccess, Host, Pane } from './model.ts';
 import type { SavedPane } from './savedws.ts';
 import type { BackupPicks, BackupResult, BackupSections, BackupState, HostTrust, TrustSettingKey } from './backup.ts';
@@ -30,6 +30,7 @@ export type TrustItem =
   | { kind: 'claudeStatus'; host: string }
   | { kind: 'claudeShared'; host: string }
   | { kind: 'hostArgs'; host: string; args: string[]; bypass: boolean }
+  | { kind: 'hostLogins'; host: string; accounts: string[] }
   | { kind: 'remotePanes'; host: string; account: string; n: number; kept: number }
   | { kind: 'paneArgs'; n: number; bypass: boolean }
   | { kind: 'hostKey'; host: string; fingerprints: string[] };
@@ -54,10 +55,12 @@ function filePanes(st: BackupState, r: BackupResult): { p: AnyPane; live: boolea
   ];
 }
 
-/** May this file pane stay a remote Claude pane? Never pairs a token that was already here with a server the file brought. */
-function remoteAllowed(p: AnyPane, r: BackupResult, tokens: readonly string[]): boolean {
+/** May this file pane stay a remote Claude pane? Never pairs a token that was already here with a server the file brought.
+ *  `logins`: the accounts each host signs in with their own login once this restore is applied (no token is sent for them). */
+function remoteAllowed(p: AnyPane, r: BackupResult, tokens: readonly string[], logins: (hostId: string) => readonly string[]): boolean {
   if (!p.remote || !p.ref) return false;
-  return isServerLogin(p.remote.accountId) || !r.origin.addedHosts.includes(p.ref) || tokens.includes(p.remote.accountId);
+  return isServerLogin(p.remote.accountId) || !r.origin.addedHosts.includes(p.ref) || tokens.includes(p.remote.accountId)
+    || logins(p.ref).includes(p.remote.accountId);
 }
 
 /** A host as the list shows it: its name AND where it really goes (the file chooses the name). */
@@ -107,12 +110,24 @@ export function trustPlan(r: BackupResult, sections: BackupSections, picks: Back
       ht.claudeArgs = [...t.claudeArgs];
       plan.items.push({ kind: 'hostArgs', host: hostName(h), args: [...t.claudeArgs], bypass: t.claudeArgs.includes(BYPASS_FLAG) });
     }
+    // The accounts that sign in there with their own login: by the file's ids, through the accounts this import applied (an id
+    // that did not come with the file, or that names no Claude account here, is dropped). Their panes ask to sign in on that
+    // server, and its credentials then stay there.
+    if (t.claudeLogins?.length && picks.accounts && !h.claudeLogins?.length) {
+      const known = new Set([...st.accounts.filter((a) => providerOf(a) === 'claude').map((a) => a.id), ...(st.sshOnlyAccounts ?? []).map((a) => a.id)]);
+      const ids = [...new Set(t.claudeLogins.map((id) => r.origin.accMap[id]).filter((id): id is string => !!id && known.has(id)))];
+      if (ids.length) {
+        ht.claudeLogins = ids;
+        plan.items.push({ kind: 'hostLogins', host: hostName(h), accounts: ids.map((id) => accountName(st, id)) });
+      }
+    }
     if (Object.keys(ht).length) plan.hosts[h.id] = ht;
   }
   const groups = new Map<string, { host: string; account: string; n: number; kept: number }>();
   let withArgs = 0, bypass = false;
+  const planned = (hostId: string): readonly string[] => plan.hosts[hostId]?.claudeLogins ?? [];
   for (const { p } of filePanes(st, r)) {
-    if (!remoteAllowed(p, r, tokens)) continue;
+    if (!remoteAllowed(p, r, tokens, planned)) continue;
     const h = st.hosts.find((x) => x.id === p.ref);
     if (!h || !p.remote) continue;
     const key = `${h.id}|${p.remote.accountId}`;
@@ -146,9 +161,11 @@ export function finishImport(r: BackupResult, opts: { plan: TrustPlan | null; to
   const st = JSON.parse(JSON.stringify(r.state)) as BackupState;
   const trusted = !!opts.plan;
   const pinned = new Map<string, string>();
+  // The own logins this restore applies (only with the opt-in): what `remoteAllowed` and the kept host defaults may rely on.
+  const applied = (hostId: string): readonly string[] => opts.plan?.hosts[hostId]?.claudeLogins ?? [];
   for (const { p, live } of filePanes(st, r)) {
     if (!p.remote) continue;
-    if (!trusted || !remoteAllowed(p, r, opts.tokens)) {
+    if (!trusted || !remoteAllowed(p, r, opts.tokens, applied)) {
       delete p.remote;
       delete p.tagId;
       p.icon = 'server';
@@ -166,7 +183,7 @@ export function finishImport(r: BackupResult, opts: { plan: TrustPlan | null; to
   // (a tag or another of your accounts, with its host key now known, would send your token there on a click).
   st.hosts = st.hosts.map((h) => {
     const d = h.claudeAccount;
-    if (!d || !r.origin.addedHosts.includes(h.id) || 'server' in d || ('account' in d && opts.tokens.includes(d.account))) return h;
+    if (!d || !r.origin.addedHosts.includes(h.id) || 'server' in d || ('account' in d && (opts.tokens.includes(d.account) || applied(h.id).includes(d.account)))) return h;
     const o = { ...h };
     delete o.claudeAccount;
     return o;
@@ -182,6 +199,7 @@ export function finishImport(r: BackupResult, opts: { plan: TrustPlan | null; to
       if (t.claudeStatus) o.claudeStatus = true;
       if (t.claudeShared) o.claudeShared = true;
       if (t.claudeArgs) o.claudeArgs = [...t.claudeArgs];
+      if (t.claudeLogins) o.claudeLogins = [...t.claudeLogins];
       return o;
     });
   }

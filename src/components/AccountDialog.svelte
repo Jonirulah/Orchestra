@@ -76,12 +76,12 @@
   }
 
   async function create() {
-    if (!finalName || clash || defaultTaken || busy || (sshOnly && !tokenOk)) return;
+    if (!finalName || clash || defaultTaken || busy || (sshOnly && token.trim() !== '' && !tokenOk)) return;
     busy = true;
     error = '';
     try {
       if (sshOnly) {
-        // Only the token: no folder, no prepareClaudeDir, no terminal. The field is emptied whatever happens.
+        // Only the token (or nothing: its own login on servers): no folder, no prepareClaudeDir, no terminal. The field is emptied whatever happens.
         const ok = await app.addSshOnlyAccount(finalName, token);
         token = '';
         if (ok) app.accountDialog = false;
@@ -146,6 +146,7 @@
           </label>
           <p class="hint">{t('dialogs.account.sshOnlyHint')}</p>
           <p class="hint">{t('dialogs.account.sshOnlyHowTo')}</p>
+          <p class="hint">{t('remote.login.addHint')}</p>
           {#if token.trim() && !tokenOk}<p class="hint" style="color:var(--bad)">{t('store.toast.tokenInvalid')}</p>{/if}
         {:else if isClaude}
           <p class="hint">
@@ -185,7 +186,7 @@
       </div>
       <div class="foot">
         <button class="btn ghost" onclick={() => (app.accountDialog = false)}>{t('dialogs.account.cancel')}</button>
-        <button class="btn primary" disabled={!finalName || clash || defaultTaken || busy || (sshOnly && !tokenOk)} onclick={create}>{sshOnly ? t('dialogs.account.create') : isClaude ? t('dialogs.account.claudeCreateOpen') : t('dialogs.account.create')}</button>
+        <button class="btn primary" disabled={!finalName || clash || defaultTaken || busy || (sshOnly && token.trim() !== '' && !tokenOk)} onclick={create}>{sshOnly ? t('dialogs.account.create') : isClaude ? t('dialogs.account.claudeCreateOpen') : t('dialogs.account.create')}</button>
       </div>
     {/if}
   </div>

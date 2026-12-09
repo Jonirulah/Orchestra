@@ -52,6 +52,7 @@ import agyhooks from './agyhooks.ts'; // agy-x: Orchestra hooks for Antigravity
 import codexhooks from './codexhooks.ts'; // codex-x
 import remoteSession from './remoteSession.ts';
 import lifecycle from './lifecycle.ts';
+import remoteLogin from './remoteLogin.ts';
 
 export const es: Record<Key, string> = {
   ...app,
@@ -106,4 +107,5 @@ export const es: Record<Key, string> = {
   ...codexhooks,
   ...remoteSession,
   ...lifecycle,
+  ...remoteLogin,
 };

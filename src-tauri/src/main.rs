@@ -310,6 +310,7 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             remote_claude::remote_claude_settings_write,
             remote_claude::remote_agent_card,
             remote_claude::remote_tmux_sessions,
+            remote_claude::remote_claude_logout,
             remote_claude::remote_tmux_capture,
             conversations::claude_conversations,
             conversations::remote_conversations,

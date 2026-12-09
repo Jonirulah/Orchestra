@@ -9,11 +9,13 @@
 //! 2. The tail of a session transcript for the agent card (`tail -c`), located by its session UUID only.
 //! 3. Orchestra's kept-alive tmux sessions on the host (`tmux -L orchestra ls`, plan F3) and the visible screen of one of them
 //!    (`capture-pane`, for the usage-limit notice of a kept-alive pane).
+//! 4. "Sign out on this server" for an account's own login there (plan F6.1, `remote_launch::logout_script`).
 //!
 //! Transport (same as remote_metrics.rs / sftp.rs): the system `ssh` with `remote_metrics::base_args` (StrictHostKeyChecking=yes,
 //! BatchMode unless the vault has a secret, which travels by NAME through askpass), one process per call, arguments as an
 //! array, and the remote command is the constant `sh -s`: the script goes over stdin. The only variable parts of a script
-//! are a validated UUID, base64 text and a validated kept-alive session name (`orch-[a-z0-9]{8}`), so nothing the server or the
+//! are a validated UUID, base64 text, a validated kept-alive session name (`orch-[a-z0-9]{8}`) and a validated account id
+//! (`remote_launch::is_account_id`), so nothing the server or the
 //! user typed can become shell syntax. Server output is
 //! data: size-capped and parsed, never executed.
 
@@ -438,6 +440,15 @@ pub fn remote_tmux_sessions(dest: Dest) -> Result<TmuxListing, String> {
         return Err("the server's answer is too large".into());
     }
     parse_tmux_list(&out)
+}
+
+/// "Sign out on this server" (plan F6.1): signs the account out of its own login on the host and removes its folder there
+/// (`remote_launch::logout_script`; the account id is the only variable part). A click: may ask for the login in the app.
+#[tauri::command(async)]
+pub fn remote_claude_logout(dest: Dest, account: String) -> Result<crate::remote_launch::Logout, String> {
+    let script = crate::remote_launch::logout_script(&account).ok_or("invalid account id")?;
+    let (out, _) = run(&dest, &script, 16 * 1024, true)?;
+    crate::remote_launch::parse_logout(&out)
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ import { sanitizeCustomThemes, withUniqueIds } from './themeimport.ts';
 import { t } from './i18n.ts';
 import { mergeSaved, normalizeClosed, normalizeSaved, pushClosed, SAVED_LIMITS } from './savedws.ts';
 import type { ClosedTab, SavedPane } from './savedws.ts';
-import { cleanRemote, isServerLogin } from './remotelaunch.ts';
+import { cleanClaudeLogins, cleanRemote, isServerLogin } from './remotelaunch.ts';
 import type { RemoteClaudePane } from './remotelaunch.ts';
 import { cleanClaudeArgs } from './claudeargs.ts';
 import { destinationKey } from './hostgrants.ts';
@@ -77,8 +77,9 @@ export interface BackupState {
  *  `usageQuery` is not one of them: it reads this computer's own Claude logins, so it is never imported at all. */
 export const TRUST_SETTINGS = ['claudeTrustFolder', 'claudeBypass', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv', 'mcpExposeLocal'] as const;
 export type TrustSettingKey = (typeof TRUST_SETTINGS)[number];
-/** A host's own trust: MCP agent access, Claude status, one shared account, default `claude` arguments (skip permissions…). */
-export interface HostTrust { agentAccess?: AgentAccess; claudeStatus?: true; claudeShared?: true; claudeArgs?: string[] }
+/** A host's own trust: MCP agent access, Claude status, one shared account, default `claude` arguments (skip permissions…),
+ *  the accounts that sign in there with their own login (by the file's account ids). */
+export interface HostTrust { agentAccess?: AgentAccess; claudeStatus?: true; claudeShared?: true; claudeArgs?: string[]; claudeLogins?: string[] }
 /** What a full backup brings to turn on (only through the opt-in). Hosts by the file's ids. */
 export interface TrustBlock { settings: TrustSettingKey[]; hosts: Record<string, HostTrust> }
 
@@ -211,7 +212,7 @@ function scrub<T>(v: T): T {
 
 // If someone adds a field to Host or Account and doesn't list it here, svelte-check says so (the backup would silently lose it).
 const HOST_KEYS = ['id', 'name', 'group', 'tags', 'color', 'host', 'user', 'port', 'authMethod', 'identityFile', 'hasPassword', 'hasPassphrase',
-  'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'claudeStatus', 'forwards', 'claudeDir', 'claudeAccount', 'claudeShared', 'claudeArgs', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
+  'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'claudeStatus', 'forwards', 'claudeDir', 'claudeAccount', 'claudeShared', 'claudeArgs', 'claudeLogins', 'claudeLoginsReady', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
 const ACCOUNT_KEYS = ['id', 'name', 'dir', 'isDefault', 'color', 'provider', 'env', 'si', 'hasToken', 'sameAs'] as const satisfies readonly (keyof Account)[];
 const _hostKeysComplete: Exclude<keyof Host, (typeof HOST_KEYS)[number]> extends never ? true : never = true;
 const _accountKeysComplete: Exclude<keyof Account, (typeof ACCOUNT_KEYS)[number]> extends never ? true : never = true;
@@ -460,6 +461,8 @@ function trustOf(state: BackupState): TrustBlock {
     if (h.claudeShared) t.claudeShared = true;
     const args = cleanClaudeArgs(h.claudeArgs);
     if (args) t.claudeArgs = args;
+    const logins = cleanClaudeLogins(h.claudeLogins);
+    if (logins) t.claudeLogins = logins;
     if (Object.keys(t).length) hosts[h.id] = t;
   }
   return { settings, hosts };
@@ -490,7 +493,10 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     // Nor `claudeArgs` (the host's default `claude` arguments, "skip permissions" included): a file must never make a click
     // on a host run Claude with permissions bypassed. Set on this computer only (and never imported: sanitizeHost has no
     // `claudeArgs`).
-    for (const k of HOST_KEYS) if (k !== 'hasPassword' && k !== 'hasPassphrase' && k !== 'claudeStatus' && k !== 'claudeShared' && k !== 'claudeArgs' && k !== 'agentAccess' && h[k] !== undefined) o[k] = clone(h[k]);
+    // Nor `claudeLogins` (an account's own login on that server, whose credentials then live there: chosen here only, carried
+    // apart in `trust` like the rest) or `claudeLoginsReady` (what this computer saw).
+    const local = new Set<string>(['hasPassword', 'hasPassphrase', 'claudeStatus', 'claudeShared', 'claudeArgs', 'claudeLogins', 'claudeLoginsReady', 'agentAccess']);
+    for (const k of HOST_KEYS) if (!local.has(k) && h[k] !== undefined) o[k] = clone(h[k]);
     return o as unknown as Host;
   });
   const accounts = state.accounts.map((a) => {
@@ -656,6 +662,8 @@ function parseTrust(raw: unknown): TrustBlock | undefined {
       if (v.claudeShared === true) t.claudeShared = true;
       const args = cleanClaudeArgs(v.claudeArgs);
       if (args) t.claudeArgs = args;
+      const logins = cleanClaudeLogins(v.claudeLogins);
+      if (logins) t.claudeLogins = logins;
       if (Object.keys(t).length) hosts[id] = t;
     }
   }
@@ -760,6 +768,8 @@ function mapFull(p: FilePane | SavedPane, c: MapCtx, live: boolean): void {
     const host = p.ref && hosts.has(p.ref) ? c.state.hosts.find((h) => h.id === p.ref) : undefined;
     if (!acc || !host) { stripRemote(p); }
     else {
+      // The mark of the account's own login names the same account: it follows the remap (or goes, if it named another).
+      if (p.remote.loginOf !== undefined) { if (p.remote.loginOf === p.remote.accountId && !isServerLogin(acc)) p.remote.loginOf = acc; else delete p.remote.loginOf; }
       p.remote.accountId = acc;
       if (!live) (p as SavedPane).remote!.dest = destinationKey(host);
     }
@@ -982,6 +992,10 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
       if (prev && !d.destination) {
         if (prev.hasPassword && !d.password) h.hasPassword = true;
         if (prev.hasPassphrase && !d.passphrase) h.hasPassphrase = true;
+        // The accounts signed in on that same server stay so (a file never brings them; dropping them here would make those
+        // panes fail closed at their next launch). Their ids are this computer's: the store unlists any the replace dropped.
+        if (prev.claudeLogins?.length) h.claudeLogins = [...prev.claudeLogins];
+        if (prev.claudeLoginsReady?.length) h.claudeLoginsReady = [...prev.claudeLoginsReady];
         sameHost.set(h.id, prev);
       }
       return h;
@@ -1008,7 +1022,10 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
       // A restore never deletes a token: the SSH-only accounts here that hold one and aren't in the file stay.
       // They go first, so the cap (100) never drops one of them (that would leave its token without a card).
       const inFile = new Set(fileSsh.map((a) => idKey(a.id)));
-      const keep = cur.filter((a) => a.hasToken && !inFile.has(idKey(a.id)));
+      // So do the ones a host here signs in with their own login (plan F6.1): dropping one would leave its login on that
+      // server with no card to sign it out.
+      const named = new Set((current.hosts ?? []).flatMap((h) => h.claudeLogins ?? []).map(idKey));
+      const keep = cur.filter((a) => (a.hasToken || named.has(idKey(a.id))) && !inFile.has(idKey(a.id)));
       const room = Math.max(0, SSH_ONLY_LIMITS.count - keep.length);
       ssh = [...keep, ...fileSsh.slice(0, room)];
       for (let i = 0; i < Math.min(room, fileSsh.length); i++) fileSshAt.set(i, keep.length + i);

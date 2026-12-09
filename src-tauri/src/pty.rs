@@ -49,17 +49,22 @@ pub struct Handshake {
     pub nonce: String,
     /// Vault entry of the token; `None` = the server's own login (only the agent variables are sent).
     pub token_key: Option<String>,
+    /// The account a new kept-alive session is born with (`ORCHESTRA_ACCOUNT`): the token's account, the account whose own
+    /// login runs, or `@server`.
+    pub born: String,
+    /// That new session runs the account's own login on the server (plan F6.1).
+    pub born_login: bool,
     /// Agent variables (already validated by `remote_launch::validate_remote_env`), sent with the token.
     pub env: Vec<(String, String)>,
     pub deadline: std::time::Instant,
     /// Kept-alive pane reattached: told the account its session was born with (`None` = unknown). Nothing is sent then.
-    pub report: Option<Arc<dyn Fn(Option<String>) + Send + Sync>>,
+    pub report: Option<Arc<dyn Fn(Option<String>, bool) + Send + Sync>>,
 }
 
 /// What the reader must do after feeding the handshake.
 enum HandshakeStep {
     Send(String, Option<String>, Vec<(String, String)>),
-    Report(Arc<dyn Fn(Option<String>) + Send + Sync>, Option<String>),
+    Report(Arc<dyn Fn(Option<String>, bool) + Send + Sync>, Option<String>, bool),
 }
 
 /// Destination of the terminal output (in the real app, a Tauri `Channel`).
@@ -111,23 +116,19 @@ impl Session {
         let hit = hs.watch.feed(chunk);
         if hs.watch.take_created() {
             // A new kept-alive session: it is born with the chosen account (clears a stale "started with another account").
-            let born = match hs.token_key.as_deref() {
-                Some(k) => crate::remote_launch::account_of(k),
-                None => Some(crate::remote_launch::SERVER_LOGIN),
-            };
-            if let (Some(f), Some(acc)) = (hs.report.clone(), born) {
-                let acc = acc.to_string();
+            if let Some(f) = hs.report.clone() {
+                let (acc, login) = (hs.born.clone(), hs.born_login);
                 if hit == Hit::None {
-                    return Some(HandshakeStep::Report(f, Some(acc)));
+                    return Some(HandshakeStep::Report(f, Some(acc), login));
                 }
-                f(Some(acc));
+                f(Some(acc), login);
             }
         }
         match hit {
             Hit::None => None,
             Hit::Ready => g.take().map(|h| HandshakeStep::Send(h.nonce, h.token_key, h.env)),
             // Reattached: the handshake is dropped (the token is never read or sent for this launch).
-            Hit::Report(id) => g.take().and_then(|h| h.report.map(|f| HandshakeStep::Report(f, id))),
+            Hit::Report(id, login) => g.take().and_then(|h| h.report.map(|f| HandshakeStep::Report(f, id, login))),
         }
     }
 
@@ -374,9 +375,9 @@ pub fn spawn_with(
                                         .name("pty-handshake".into())
                                         .spawn(move || send_token(&s2, &nonce, key.as_deref(), &env, &*read));
                                 }
-                                Some(HandshakeStep::Report(f, id)) => {
+                                Some(HandshakeStep::Report(f, id, login)) => {
                                     if s.is_live() {
-                                        f(id);
+                                        f(id, login);
                                     }
                                 }
                                 None => {}
@@ -640,6 +641,8 @@ mod tests {
             watch: crate::remote_launch::MarkerWatch::new(NONCE),
             nonce: NONCE.into(),
             token_key: Some("claude-token:acc-1".into()),
+            born: "acc-1".into(),
+            born_login: false,
             env: Vec::new(),
             deadline: std::time::Instant::now() + Duration::from_secs(60),
             report: None,
@@ -766,6 +769,7 @@ mod tests {
         let r = crate::remote_launch::RemoteClaude {
             token_key: Some("claude-token:acc-1".into()),
             server_login: false,
+            login_account: None,
             cwd: "~/my app".into(),
             session_id: "1b4e28ba-2fa1-41d2-883f-0016d3cca427".into(),
             tmux: None,
@@ -819,7 +823,7 @@ mod tests {
         let reports = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
         let r2 = reports.clone();
         let mut hs = armed();
-        hs.report = Some(Arc::new(move |a: Option<String>| r2.lock().push(a)));
+        hs.report = Some(Arc::new(move |a: Option<String>, _login: bool| r2.lock().push(a)));
         let (tx, rx) = mpsc::channel();
         let mut sp = spec(&["-NoProfile", "-NonInteractive", "-Command", &script]);
         sp.program = "powershell.exe".into();

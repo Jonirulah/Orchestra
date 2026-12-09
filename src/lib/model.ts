@@ -9,7 +9,7 @@ import type { EnvRow } from './agentenv.ts';
 import type { SiLevel } from './simode.ts';
 import type { Sleep } from './lifecycle.ts';
 import type { HostClaude, RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
-import { cleanHostClaude, validRemoteDir } from './remotelaunch.ts';
+import { cleanClaudeLogins, cleanHostClaude, validRemoteDir } from './remotelaunch.ts';
 import { cleanClaudeArgs } from './claudeargs.ts';
 import { KIND_IDS, commandHead, expandEnv, isLoginCommand, joinWin, kindOf, plainCommand, resumePattern, resumeSuffix } from './agentkinds.ts';
 
@@ -151,6 +151,15 @@ export interface Host {
    *  claudeargs.ts). Set on this computer only: never in a plain backup or *Export hosts*; the encrypted backup carries them for its
    *  explicit trust restore (trustrestore.ts). */
   claudeArgs?: string[];
+  /** Accounts (by id) that run on this host with their own login there, kept by Claude in `~/.orchestra/claude-accounts/<id>`
+   *  on the server (plan F6.1; remotelaunch.ts `signInOf`). An explicit choice per account and host: its credentials then live
+   *  on that server's disk. Set on this computer only, like `claudeArgs`: never in a plain backup or *Export hosts*; the
+   *  encrypted backup carries it for its explicit trust restore (trustrestore.ts). */
+  claudeLogins?: string[];
+  /** The `claudeLogins` accounts Orchestra has seen working on this host (a status line with usage from a pane that ran with
+   *  that login): only those are picked by Automatic, a tag or a rotation (a fresh folder would stop at Claude's sign-in).
+   *  This computer only: never in any backup or export; cleared with the login and when the destination changes. */
+  claudeLoginsReady?: string[];
   notes?: string;
   agentAccess: AgentAccess;
 }
@@ -610,15 +619,21 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
   if (ca) h.claudeAccount = ca; else delete h.claudeAccount;
   const cargs = cleanClaudeArgs((raw as { claudeArgs?: unknown }).claudeArgs);
   if (cargs) h.claudeArgs = cargs; else delete h.claudeArgs;
+  const logins = cleanClaudeLogins((raw as { claudeLogins?: unknown }).claudeLogins);
+  if (logins) h.claudeLogins = logins; else delete h.claudeLogins;
+  // Only accounts the host still lists.
+  const ready = cleanClaudeLogins((raw as { claudeLoginsReady?: unknown }).claudeLoginsReady)?.filter((id) => logins?.includes(id));
+  if (ready?.length) h.claudeLoginsReady = ready; else delete h.claudeLoginsReady;
   return h;
 }
 
 /** What is exported from a host: no internal id or vault flags, and never secrets. Nor `claudeStatus` or `agentAccess`: only
  *  the user turns them on, on this machine (one makes Orchestra answer that host's terminal output, the other lets agents use it).
- *  Nor `claudeAccount`: it names this computer's account and tag ids, which mean nothing (or something else) elsewhere. */
+ *  Nor `claudeAccount`, `claudeLogins` or `claudeLoginsReady`: they name this computer's account and tag ids, which mean
+ *  nothing (or something else) elsewhere, and an account's own login on a server is chosen here only. */
 export function exportHosts(hosts: Host[]): string {
   const out = hosts.map((h) => {
-    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, agentAccess: _a, claudeAccount: _ca, claudeShared: _cs, claudeArgs: _cg, ...rest } = h;
+    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, agentAccess: _a, claudeAccount: _ca, claudeShared: _cs, claudeArgs: _cg, claudeLogins: _cl, claudeLoginsReady: _cr, ...rest } = h;
     return rest;
   });
   return JSON.stringify({ orchestraHosts: 1, hosts: out }, null, 2);

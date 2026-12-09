@@ -77,6 +77,9 @@ export function applyDrops(next: Host, drops: HostDrops): Host {
   if (drops.destination) {
     h.agentAccess = 'none' satisfies AgentAccess;
     delete h.claudeStatus;
+    // An account's own login was chosen for the old server (its credentials are there, not on the new one).
+    delete h.claudeLogins;
+    delete h.claudeLoginsReady;
   }
   return h;
 }

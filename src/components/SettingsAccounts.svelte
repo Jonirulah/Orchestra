@@ -108,6 +108,8 @@
 
   // Accounts that exist only as a token (sshonly.ts): their own cards. Removing one deletes its token, which is all it is.
   let sshArmed = $state<string | null>(null);
+  /** The hosts where this account signs in with its own login (plan F6.1). */
+  const loginHostsOf = (id: string): string[] => app.hostsWithLogin(id).map((h) => h.name || h.host);
   function removeSshOnly(id: string) {
     if (sshArmed !== id) { sshArmed = id; setTimeout(() => { if (sshArmed === id) sshArmed = null; }, 2600); return; }
     sshArmed = null;
@@ -245,7 +247,7 @@
       <input class="name" value={a.name} aria-label={t('settings.accounts.nameAria')} spellcheck="false"
         onchange={(e) => renameSshOnly(a.id, e)} onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
       <span class="tag">{t('settings.accounts.sshOnlyTag')}</span>
-      <span class="status" class:ok={a.hasToken}>{a.hasToken ? t('settings.accounts.tokenSaved') : t('settings.accounts.sshOnlyNoToken')}</span>
+      <span class="status" class:ok={a.hasToken || loginHostsOf(a.id).length > 0}>{a.hasToken ? t('settings.accounts.tokenSaved') : loginHostsOf(a.id).length ? t('remote.login.cardHosts', { hosts: loginHostsOf(a.id).join(', ') }) : t('remote.login.cardNothing')}</span>
     </div>
     <div class="s-swatches small">
       {#each ACCOUNT_COLORS as c (c)}

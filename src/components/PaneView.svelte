@@ -22,7 +22,7 @@
   import { limitText } from '../lib/acclimits.ts';
   import { paneMenu } from '../lib/ctxitems.ts';
   import { paneMark } from '../lib/attention.ts';
-  import { SERVER_LOGIN } from '../lib/remotelaunch.ts';
+  import { SERVER_LOGIN, hostLogin } from '../lib/remotelaunch.ts';
   import { moonAction } from '../lib/lifecycle.ts';
   import { titleToName } from '../lib/panename.ts';
 
@@ -135,6 +135,8 @@
   }
   // "Restart with a new conversation": a second click when Claude is working (or can't say: a remote pane without status).
   const serverLogin = $derived(pane.remote?.accountId === SERVER_LOGIN);
+  /** Account `id` signs in on this pane's host with its own login (plan F6.1). */
+  const loginHere = (id: string): boolean => hostLogin(app.hosts.find((x) => x.id === pane.ref), id);
   let newArmed = $state(false);
   let newTimer: number | undefined;
   async function newConversation() {
@@ -301,11 +303,11 @@
         {#if acctOpen}
           <div class="menu">
             <div class="mh">{t('pane.account.remoteMenuHead')}</div>
-            {#each app.remoteTokenAccounts as a (a.id)}
+            {#each app.remoteAccountsFor(pane) as a (a.id)}
               {@const lim = limitText(app.limitOf(a.id))}
-              <button class="mi" class:cur={a.id === pane.remote.accountId} onclick={() => { acctOpen = false; if (a.id !== pane.remote?.accountId) void app.switchRemote(pane.id, a.id); }}>
+              <button class="mi" class:cur={a.id === pane.remote.accountId} onclick={() => { acctOpen = false; if (a.id !== pane.remote?.accountId || app.loginLostOn(pane)) void app.switchRemote(pane.id, a.id); }}>
                 <span class="cdot" style:background={a.color}></span>
-                <span class="mt"><b>{displayName(a.name)}{#if tag?.accounts.includes(a.id)}<i class="intag">{tag.name}</i>{/if}</b>{#if 'sshOnly' in a}<small>{t('ctx.host.sshOnlyHint')}</small>{/if}{#if lim}<small class="lim">{lim}</small>{/if}</span>
+                <span class="mt"><b>{displayName(a.name)}{#if tag?.accounts.includes(a.id)}<i class="intag">{tag.name}</i>{/if}</b>{#if loginHere(a.id)}<small>{t('remote.login.menuHint')}</small>{:else if 'sshOnly' in a}<small>{t('ctx.host.sshOnlyHint')}</small>{/if}{#if lim}<small class="lim">{lim}</small>{/if}</span>
                 {#if a.id === pane.remote.accountId}<span class="ck">●</span>{/if}
               </button>
             {/each}

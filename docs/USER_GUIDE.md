@@ -205,10 +205,27 @@ one account. *Open Claude here* lists that choice first (*Host default (…)*). 
 choice, a click shows the list of accounts instead. A host whose key is not known yet fails in `ssh` with nothing sent: Shift+click
 to connect once and accept the key.
 
+**An account signed in on the server itself.** Instead of a token, an account can use **its own Claude login on a server**. In
+the host dialog, under **Accounts signed in on this server**, tick it (any Claude account: one with a folder here, or one added
+with **Add account → Claude → SSH hosts only** and no token). Then open Claude there with that account: the first pane shows
+Claude's own first-run steps and **Select login method**; sign in once, in that pane. Claude keeps that login in
+`~/.orchestra/claude-accounts/<id>` **on that server** and renews it there, so unlike a token its credentials stay on the
+server's disk: only tick it on servers you trust. Conversations are shared with every account on that server (switching or
+rotating between a token and a login keeps the same conversation). The account menus mark it *own login on this server*.
+*Automatic*, tags and the rotation on a usage limit pick it on that host only once Orchestra has seen it working there (it
+needs *Claude status*: the dialog says *seen working*); choosing it by hand always works. **Sign out on this server** (two
+clicks, next to the ticked account) ends its kept-alive sessions there, signs it out (`claude auth logout`) and deletes its
+folder (the conversations stay); removing the account from Orchestra does the same on every host that ticks it. Unticking it
+only stops using it: its open panes use the account's token from their next launch (or don't start without one), and the
+login stays on the server: sign it out first if you want it gone. If a host loses the tick some other way (*Sign out*, a restore,
+a new address), the panes that ran with it don't fall back to the token: they don't start and say why; tick it again, or pick
+the account again in the pane's account menu to use its token. Backups never carry the tick, except the encrypted
+backup's *Also restore trust settings*, which lists it.
+
 **An account that is only a token.** If the Claude account is signed in somewhere else (another computer, the server) and you
-don't want a folder for it here, use **Add account → Claude → Token only (SSH hosts)**: give it a name and paste the token made
+don't want a folder for it here, use **Add account → Claude → SSH hosts only**: give it a name and paste the token made
 with `claude setup-token`. No folder is created, no terminal opens and nothing of it runs on this computer. It shows up only in
-*Open Claude here* (marked *token only*) and in Settings → Accounts under *Token only · SSH hosts*, where you can rename it,
+*Open Claude here* (marked *token only*) and in Settings → Accounts under *SSH hosts only*, where you can rename it,
 change its color, replace its token or remove it (removing it deletes its token: the token is all it is). It is never offered for
 local terminals, *Claude · auto* or switching account on a usage limit of a local terminal, and has no usage bars in the sidebar. It can be in an
 account tag: on an SSH host the tag uses it, a local terminal opened with that tag never does.

@@ -106,7 +106,7 @@ export const REMOTE_RESERVED_ENV: readonly string[] = [
   'TMPDIR', 'UID', 'EUID', 'GID', 'EGID', 'PPID', 'STATUS', 'ARGV', 'RANDOM', 'SECONDS', 'LINENO', 'OPTIND', 'OPTARG',
   'HISTFILE', 'HISTSIZE', 'SAVEHIST', 'FPATH', 'MODULE_PATH', 'MANPATH', 'NODE_OPTIONS', 'NODE_PATH', 'PYTHONPATH',
   'PYTHONSTARTUP', 'PERL5LIB', 'PERL5OPT', 'RUBYOPT', 'CODEX_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'USERPROFILE',
-  'AGY_CLI_FORCE_FILE_TOKEN_STORAGE', 'W', 'K', 'T', 'L', 'D', 'R', 'S', 'A', 'CL',
+  'AGY_CLI_FORCE_FILE_TOKEN_STORAGE', 'W', 'K', 'T', 'L', 'D', 'R', 'S', 'A', 'CL', 'O', 'C',
 ];
 const REMOTE_RESERVED_PREFIX = ['LD_', 'DYLD_', 'SSH_', 'TMUX', 'ORCHESTRA_', 'BASH', 'ZSH', 'ZDOTDIR', 'HIST'];
 /** Next to an account token, these would make Claude use another credential than the account chosen. */
