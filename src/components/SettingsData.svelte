@@ -10,12 +10,13 @@
   import type { BackupPicks, BackupSection, ParseBackupResult } from '../lib/backup.ts';
   import {
     MAX_ENC_BYTES, encBackupFileName, encErrorKey, encTextTooBig, generatePassphrase, isEncryptedBackup, passphraseProblem, planSecrets, secretCounts,
-    uniqueHostIds, withSecretFlags,
+    shortUtc, shownDevice, uniqueHostIds, withSecretFlags,
   } from '../lib/encbackup.ts';
-  import type { PassProblem, SecretName } from '../lib/encbackup.ts';
+  import type { EncPeek, PassProblem, SecretName } from '../lib/encbackup.ts';
   import { secretsInUse, staleAfterImport } from '../lib/hostgrants.ts';
   import type { Host } from '../lib/model.ts';
   import Icon from './Icon.svelte';
+  import Toggle from './Toggle.svelte';
 
   const IMPORT_EXAMPLE = '{ "fontSize": 14, "theme": "dracula" }'; // i18n-ignore: JSON example
   let dir = $state('…');
@@ -29,7 +30,10 @@
     where: be.inTauri ? t('settings.data.buildDesktop') : t('settings.data.buildBrowser'),
   });
 
-  onMount(() => { void be.dataDir().then((d) => (dir = d)).catch((e) => (dir = String(e))); });
+  onMount(() => {
+    void be.dataDir().then((d) => (dir = d)).catch((e) => (dir = String(e)));
+    void be.backupTargets().then((x) => (targets = x)).catch(() => {});
+  });
 
   const snapshot = () => $state.snapshot(app.settings);
 
@@ -79,6 +83,38 @@
     window.setTimeout(() => URL.revokeObjectURL(url), 2000);
     bMsg = { ok: true, text: t('settings.data.backup.saved', { file }) };
   }
+  // ---------- fixed files ("Export now": Rust keeps the paths, the page only says which kind) ----------
+  let targets = $state<be.BackupTargets>({});
+  let fMsg = $state<{ ok: boolean; text: string } | null>(null);
+  let fBusy = $state(false);
+  async function pickFixed(kind: be.BackupKind) {
+    try {
+      const p = await be.backupPickPath(kind);
+      if (p) targets = { ...targets, [kind]: p };
+    } catch (e) {
+      const m = { ok: false, text: t(encErrorKey(e)) };
+      if (kind === 'plain') fMsg = m; else eMsg = m;
+    }
+  }
+  async function forgetFixed(kind: be.BackupKind) {
+    try { await be.backupForgetPath(kind); } catch { /* nothing to forget */ }
+    const next = { ...targets };
+    delete next[kind];
+    targets = next;
+  }
+  async function exportPlainNow() {
+    if (fBusy || !targets.plain) return;
+    fBusy = true;
+    try {
+      const path = await be.backupWritePlain(backupJson());
+      fMsg = { ok: true, text: t('settings.data.fixed.donePlain', { path }) };
+    } catch (e) {
+      fMsg = { ok: false, text: t(encErrorKey(e)) };
+    } finally {
+      fBusy = false;
+    }
+  }
+
   // ---------- encrypted backup (the file is written by Rust; the passphrase is never kept) ----------
   let ePass = $state('');
   let eConfirm = $state('');
@@ -104,12 +140,14 @@
     eConfirm = g;
     eShow = true;
   }
-  async function saveEncrypted() {
-    if (eProblem || eBusy) return;
+  /** `fixed`: to the remembered encrypted file ("Export now"), not through the save dialog. The passphrase is asked each time. */
+  async function saveEncrypted(fixed = false) {
+    if (eProblem || eBusy || (fixed && !targets.encrypted)) return;
     eBusy = true;
     eMsg = null;
     try {
-      const r = await be.backupEncrypt(backupJson(), ePass, encBackupFileName(), secretsInUse(app.backupState().hosts));
+      const r = await be.backupEncrypt(backupJson(), ePass, encBackupFileName(), secretsInUse(app.backupState().hosts),
+        { fixed, includeDevice: app.settings.backupDeviceName });
       if (r) {
         eMsg = { ok: true, text: t('settings.data.enc.saved', { path: r.path, n: r.secrets.length }) };
         ePass = '';
@@ -134,6 +172,10 @@
 
   // Encrypted file being imported: its text until decrypted, then the token and the secret NAMES (the values stay in Rust).
   let encText = $state('');
+  /** Its readable header (export time, PC name), read before the passphrase; not verified until it decrypts. */
+  let encPeek = $state<EncPeek | null>(null);
+  const peekDate = $derived(shortUtc(encPeek?.exportedAt));
+  const peekDevice = $derived(shownDevice(encPeek?.device));
   let dPass = $state('');
   let dBusy = $state(false);
   let enc = $state<{ token: string; secrets: SecretName[]; json: string } | null>(null);
@@ -161,11 +203,14 @@
     if (isEncryptedBackup(text)) {
       parsed = null;
       encText = text;
+      encPeek = null;
       dPass = '';
       bMsg = null;
+      void be.backupPeek(text).then((p) => { if (encText === text) encPeek = p; }).catch((e) => { if (encText === text) bMsg = { ok: false, text: t(encErrorKey(e)) }; });
       return;
     }
     encText = '';
+    encPeek = null;
     showParsed(parseBackup(text));
   }
   async function decryptBackup() {
@@ -210,7 +255,7 @@
     if (f.size > cap) { parsed = null; bMsg = { ok: false, text: t('settings.data.backup.errTooBig', { mb: Math.round(cap / 1048576) }) }; return; }
     try { loadBackupText(await f.text()); } catch (err) { parsed = null; bMsg = { ok: false, text: t('settings.data.backup.errRead', { error: String(err) }) }; }
   }
-  function discardBackup() { parsed = null; bText = ''; bArmed = false; encText = ''; dPass = ''; dropEnc(); }
+  function discardBackup() { parsed = null; bText = ''; bArmed = false; encText = ''; encPeek = null; dPass = ''; dropEnc(); }
   function setMode(m: 'merge' | 'replace') { mode = m; bArmed = false; }
 
   let applying = false; // a second click while the vault is being written must not apply the state twice
@@ -340,6 +385,16 @@
     <button class="btn" onclick={copyBackup}>{t('settings.data.backup.copy')}</button>
   </div>
   <small class="bk-note">{t('settings.data.backup.exportNote')}</small>
+  <div class="bk-fixed">
+    <b>{t('settings.data.fixed.label')}</b>
+    <code class="s-path" class:none={!targets.plain}>{targets.plain ?? t('settings.data.fixed.none')}</code>
+    <div class="s-actions">
+      <button class="btn primary" disabled={!targets.plain || fBusy} onclick={exportPlainNow}>{t('settings.data.fixed.exportNow')}</button>
+      <button class="btn" onclick={() => pickFixed('plain')}>{targets.plain ? t('settings.data.fixed.change') : t('settings.data.fixed.choose')}</button>
+      {#if targets.plain}<button class="btn" onclick={() => forgetFixed('plain')}>{t('settings.data.fixed.forget')}</button>{/if}
+    </div>
+  </div>
+  {#if fMsg}<p class="s-msg" class:err={!fMsg.ok} role="status">{fMsg.text}</p>{/if}
 </div>
 
 <div class="s-row stack">
@@ -351,10 +406,24 @@
   <div class="s-actions">
     <button class="btn" onclick={genPass}>{t('settings.data.enc.generate')}</button>
     <button class="btn" onclick={() => (eShow = !eShow)}>{eShow ? t('settings.data.enc.hide') : t('settings.data.enc.show')}</button>
-    <button class="btn primary" disabled={!!eProblem || eBusy} onclick={saveEncrypted}>{eBusy ? t('settings.data.enc.saving') : t('settings.data.enc.save')}</button>
+    <button class="btn primary" disabled={!!eProblem || eBusy} onclick={() => saveEncrypted(false)}>{eBusy ? t('settings.data.enc.saving') : t('settings.data.enc.save')}</button>
   </div>
   {#if eProblem && eProblem !== 'empty'}<small class="bk-note warn">{passMsg(eProblem)}</small>{/if}
   <small class="bk-note">{t('settings.data.enc.exportNote')}</small>
+  <div class="bk-fixed">
+    <b>{t('settings.data.fixed.label')}</b>
+    <code class="s-path" class:none={!targets.encrypted}>{targets.encrypted ?? t('settings.data.fixed.none')}</code>
+    <div class="s-actions">
+      <button class="btn primary" disabled={!targets.encrypted || !!eProblem || eBusy} onclick={() => saveEncrypted(true)}>{t('settings.data.fixed.exportNow')}</button>
+      <button class="btn" onclick={() => pickFixed('encrypted')}>{targets.encrypted ? t('settings.data.fixed.change') : t('settings.data.fixed.choose')}</button>
+      {#if targets.encrypted}<button class="btn" onclick={() => forgetFixed('encrypted')}>{t('settings.data.fixed.forget')}</button>{/if}
+    </div>
+    {#if targets.encrypted}<small class="bk-note">{t('settings.data.fixed.encNote')}</small>{/if}
+  </div>
+  <div class="bk-toggle">
+    <span class="bk-t"><b>{t('settings.data.enc.deviceLabel')}</b><small>{t('settings.data.enc.deviceHint')}</small></span>
+    <Toggle value={app.settings.backupDeviceName} label={t('settings.data.enc.deviceLabel')} onchange={(v) => app.setting('backupDeviceName', v)} />
+  </div>
   {#if eMsg}<p class="s-msg" class:err={!eMsg.ok} role="status">{eMsg.text}</p>{/if}
 </div>
 
@@ -372,6 +441,13 @@
   {#if encText}
     <div class="bk-box">
       <b>{t('settings.data.enc.decryptLabel')}</b>
+      {#if encPeek}
+        <small class="bk-note">
+          {#if !peekDate}{t('settings.data.enc.peekOld')}
+          {:else if peekDevice}{t('settings.data.enc.peekDateDevice', { date: peekDate, device: peekDevice })}
+          {:else}{t('settings.data.enc.peekDate', { date: peekDate })}{/if}
+        </small>
+      {/if}
       <small class="bk-note">{t('settings.data.enc.decryptHint')}</small>
       <input type="password" bind:value={dPass} placeholder={t('settings.data.enc.decryptPlaceholder')} aria-label={t('settings.data.enc.decryptPlaceholder')} autocomplete="off" spellcheck="false"
         onkeydown={(e) => { if (e.key === 'Enter') void decryptBackup(); }} />
@@ -385,6 +461,7 @@
   {#if parsed}
     <div class="bk-box">
       <b>{t('settings.data.backup.contains', { version: parsed.summary.appVersion, date: parsed.summary.exportedAt.slice(0, 10) || '?' })}</b>
+      {#if enc && peekDevice}<small class="bk-note">{t('settings.data.enc.peekVerified', { device: peekDevice })}</small>{/if}
       <div class="bk-checks">
         {#each sectionRows as r (r.id)}
           <label class="chk"><input type="checkbox" bind:checked={picks[r.id]} disabled={r.n === 0} /> {r.label}</label>
@@ -473,5 +550,9 @@
   .bk-box .s-msg { margin: 0; }
   .bk-note.warn { color: var(--warn, var(--text)); }
   .enc-pass { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .bk-fixed { display: grid; gap: 6px; padding: 9px 11px; border-radius: 8px; border: 1px dashed var(--border-strong); }
+  .bk-fixed .s-path { font-size: 11.5px; overflow-wrap: anywhere; }
+  .bk-fixed .s-path.none { color: var(--muted); font-style: italic; }
+  .bk-toggle { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
   @media (max-width: 560px) { .enc-pass { grid-template-columns: 1fr; } }
 </style>

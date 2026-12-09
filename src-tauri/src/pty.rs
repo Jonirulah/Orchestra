@@ -288,6 +288,16 @@ pub fn spawn_with(
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
+    // Which Orchestra this is (instance.rs) is never a pane's choice: an environment row (or an imported backup) naming
+    // another instance would make this pane's askpass read that instance's vault. Orchestra's own values win.
+    for k in [crate::instance::ENV_INSTANCE, crate::instance::ENV_DATA_DIR] {
+        match std::env::var_os(k) {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        }
+    }
+    // A separate instance puts its WebView2 profile there (main.rs): a WebView2 app started in a pane must not use it.
+    cmd.env_remove("WEBVIEW2_USER_DATA_FOLDER");
     // If the pane carries the NAME of a vault secret, this exe acts as SSH_ASKPASS.
     // (The UI only sends the name; the value never goes through the environment.)
     // (If the request already brings its own SSH_ASKPASS, e.g. tests, it is respected.)

@@ -190,6 +190,7 @@
 
   <span class="grow"></span>
 
+  {#if app.instanceName}<span class="inst" title={t('topbar.instanceTitle', { name: app.instanceName })}>{app.instanceName}</span>{/if}
   <UpdateChip />
   <button class="btn" class:on={app.mcpOpen} aria-pressed={app.mcpOpen} title={t('mcp.view.openTitle')} onclick={() => { app.mcpOpen = !app.mcpOpen; if (app.mcpOpen) app.consumptionOpen = false; }}>
     <Icon name="layers" /> {t('mcp.view.title')}
@@ -306,6 +307,10 @@
   :global(html.glass) .top { background: var(--panel-g); }
   .top { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--border); }
   .grow { flex: 1; }
+  /* A separate instance (QA copy): its name, so it is never mistaken for the real Orchestra. */
+  .inst { font: 600 11px/1 ui-monospace, monospace; padding: 4px 7px; border-radius: 6px; color: var(--warn, #f5b942);
+    border: 1px solid color-mix(in srgb, var(--warn, #f5b942) 55%, transparent); background: color-mix(in srgb, var(--warn, #f5b942) 12%, transparent);
+    white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
   .tabs { display: flex; align-items: center; gap: 3px; min-width: 0; overflow-x: auto; }
   .tab { display: flex; align-items: center; border-radius: 6px; border: 1px solid transparent; }
   .tab.on { background: var(--raise); border-color: var(--border-strong); }

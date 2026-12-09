@@ -10,7 +10,7 @@
 //! without widening their visibility; mcp.rs only registers the tools.
 
 mod jobs;
-mod paths;
+pub(crate) mod paths;
 mod xfer;
 
 use serde::{Deserialize, Serialize};

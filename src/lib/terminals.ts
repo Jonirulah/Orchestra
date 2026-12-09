@@ -5,12 +5,13 @@ import type { IMarker, ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { Unicode11Addon } from '@xterm/addon-unicode11';
+import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import * as be from './backend.ts';
 import type { Pane } from './model.ts';
 import { DEFAULTS, fontStack } from './settings.ts';
+import { bundledToLoad } from './fontlist.ts';
 import { themeOf } from './themes.ts';
 import { clearBackground } from './glass.ts';
 import type { TermTheme } from './themes.ts';
@@ -159,6 +160,42 @@ let opts: TermOptions = {
   theme: termTheme, copyOnSelect: DEFAULTS.copyOnSelect, rightClick: DEFAULTS.rightClick, bell: DEFAULTS.bell,
 };
 
+// ---------- bundled fonts (src/fonts.css) ----------
+// xterm measures its cell from the font when a terminal is created or its fontFamily changes. A web font that has not loaded
+// yet is measured as the fallback, and the grid stays wrong when it arrives. So a bundled family is loaded first.
+
+/** Bundled families already loaded (or given up on after the timeout, so nothing waits forever). */
+const loadedFonts = new Set<string>();
+
+/** The bundled family `css` starts with, if it still has to be loaded. */
+function fontPending(css: string): string | null {
+  const fam = bundledToLoad(css);
+  return fam && !loadedFonts.has(fam) ? fam : null;
+}
+
+/** The font list without its first family: what a terminal uses while that family loads. */
+function withoutFirst(css: string): string {
+  const rest = css.split(',').slice(1).join(',').trim();
+  return rest || 'monospace';
+}
+
+/** Loads the bundled family a font list starts with (regular and bold), at most `timeoutMs`. Nothing to do for other fonts. */
+export async function loadTermFont(css: string, timeoutMs = 3000): Promise<void> {
+  const fam = fontPending(css);
+  if (!fam) return;
+  if (typeof document !== 'undefined' && document.fonts) {
+    // Every face of the family, not only the one for Latin text: box drawing, braille (spinners), Greek… are separate files
+    // (unicode-range) and would otherwise load lazily, after xterm cached the fallback's glyphs.
+    const faces = [...document.fonts].filter((f) => f.family.replace(/['"]/g, '') === fam);
+    // allSettled: the local() faces (an installed copy, src/fonts.css) fail when it is not installed, which is fine.
+    const all = Promise.allSettled(faces.map((f) => f.load()));
+    let timer: number | undefined;
+    await Promise.race([all.then(() => {}), new Promise<void>((r) => { timer = window.setTimeout(r, timeoutMs); })]);
+    clearTimeout(timer);
+  }
+  loadedFonts.add(fam);
+}
+
 export function initTerminals(h: TermHooks, o: TermOptions): void {
   hooks = h;
   opts = o;
@@ -246,7 +283,8 @@ export function tailSinceMark(id: string, max = 400): string[] | null {
 
 function create(id: string): Entry {
   const term = new Terminal({
-    fontFamily: opts.fontFamily,
+    // A bundled font still loading: its fallbacks now, the font itself when applyOptions runs again after the load.
+    fontFamily: fontPending(opts.fontFamily) ? withoutFirst(opts.fontFamily) : opts.fontFamily,
     fontSize: opts.fontSize,
     lineHeight: opts.lineHeight,
     letterSpacing: opts.letterSpacing,
@@ -264,9 +302,10 @@ function create(id: string): Entry {
   term.loadAddon(fit);
   term.loadAddon(search);
   term.loadAddon(new WebLinksAddon((_e, uri) => be.openUrl(uri)));
-  const uni = new Unicode11Addon();
-  term.loadAddon(uni);
-  term.unicode.activeVersion = '11';
+  // Unicode 15 widths by grapheme cluster (the addon sets activeVersion '15-graphemes'). With Unicode 11 an emoji with a
+  // variation selector (🖥️ ⚠️) is 1 column while ConPTY and Claude Code count 2, so every TUI redraw lands shifted and
+  // leaves leftovers. The addon is marked experimental upstream; it ships in the same release as @xterm/xterm 6.0.0.
+  term.loadAddon(new UnicodeGraphemesAddon());
 
   const el = document.createElement('div');
   el.className = 'term-host';
@@ -606,9 +645,12 @@ export function applyOptions(o: TermOptions): void {
   const mdChanged = mdOwnKey(o.mdColors) !== mdOwnKey(opts.mdColors); // custom markdown colors
   const glassChanged = !!o.glass !== !!opts.glass;
   opts = o;
+  // A bundled font not loaded yet: the terminals keep their font until it is, then this runs again with the latest options.
+  const pending = fontPending(o.fontFamily);
+  if (pending) void loadTermFont(o.fontFamily).then(() => { if (opts.fontFamily === o.fontFamily) applyOptions(opts); });
   for (const e of entries.values()) {
     const t = e.term.options;
-    if (t.fontFamily !== o.fontFamily) t.fontFamily = o.fontFamily;
+    if (!pending && t.fontFamily !== o.fontFamily) t.fontFamily = o.fontFamily;
     if (t.fontSize !== o.fontSize) t.fontSize = o.fontSize;
     if (t.lineHeight !== o.lineHeight) t.lineHeight = o.lineHeight;
     if (t.letterSpacing !== o.letterSpacing) t.letterSpacing = o.letterSpacing;

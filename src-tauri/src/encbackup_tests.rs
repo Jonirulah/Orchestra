@@ -100,8 +100,18 @@ fn source_keys() -> FakeKeys {
     FakeKeys::with(&[("id_ed25519", "SHA256:aaaa"), ("other", "SHA256:bbbb")])
 }
 
+/// The public part the tests write (version 2).
+fn info() -> PublicInfo {
+    PublicInfo { exported_at: "2026-12-09T10:11:12Z".into(), device: Some("TEST-PC".into()) }
+}
+
+/// Where the ciphertext starts in a file (`parse_header`).
+fn body_at(file: &[u8]) -> usize {
+    parse_header(file).unwrap().body_at
+}
+
 fn export() -> Sealed {
-    export_with(&source_store(), &source_keys(), &backup_json(), &in_use(), PASS, FAST).unwrap()
+    export_with(&source_store(), &source_keys(), &backup_json(), &in_use(), PASS, FAST, &info()).unwrap()
 }
 
 const ALL_SECRET_VALUES: [&str; 8] =
@@ -140,13 +150,13 @@ fn a_host_entry_travels_only_if_the_host_uses_it_now() {
     store.map.borrow_mut().insert("host:h-1:passphrase".into(), "orphan-of-another-address".into());
     store.map.borrow_mut().insert("host:h-2:password".into(), "orphan-two".into());
     let only_h1: Vec<String> = vec!["host:h-1:password".into()];
-    let sealed = export_with(&store, &source_keys(), &backup_json(), &only_h1, PASS, FAST).unwrap();
+    let sealed = export_with(&store, &source_keys(), &backup_json(), &only_h1, PASS, FAST, &info()).unwrap();
     let hosts: Vec<&String> = sealed.secrets.iter().filter(|n| n.starts_with("host:")).collect();
     assert_eq!(hosts, ["host:h-1:password"]);
     let d = Importer::default().decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
     assert!(d.secrets.iter().all(|s| s.key != "host:h-2:passphrase" && s.key != "host:h-1:passphrase" && s.key != "host:h-2:password"));
     // Nothing in use: no host entry at all (the key passphrase and the addon key are not host entries).
-    let none = export_with(&store, &source_keys(), &backup_json(), &[], PASS, FAST).unwrap();
+    let none = export_with(&store, &source_keys(), &backup_json(), &[], PASS, FAST, &info()).unwrap();
     assert!(!none.secrets.iter().any(|n| n.starts_with("host:")));
 }
 
@@ -154,13 +164,17 @@ fn a_host_entry_travels_only_if_the_host_uses_it_now() {
 fn the_header_is_what_the_docs_say() {
     let file = dearmor(&export().armored).unwrap();
     assert_eq!(&file[..6], b"ORCHBK");
-    assert_eq!(file[6], 1);
+    assert_eq!(file[6], 2);
     assert_eq!(file[7], 1);
     assert_eq!(u32_at(&file, 8), FAST.m_kib);
     assert_eq!(u32_at(&file, 12), FAST.t);
     assert_eq!(u32_at(&file, 16), FAST.p);
     assert_eq!(file[36], 1);
-    assert!(file.len() > HEADER_LEN + TAG_LEN);
+    // Version 2: the public part's length, then the JSON itself, readable without the passphrase.
+    let n = u16::from_le_bytes([file[61], file[62]]) as usize;
+    assert_eq!(&file[63..63 + n], br#"{"exportedAt":"2026-12-09T10:11:12Z","device":"TEST-PC"}"#);
+    assert_eq!(body_at(&file), 63 + n);
+    assert!(file.len() > 63 + n + TAG_LEN);
     // Fresh salt and nonce every time.
     let other = dearmor(&export().armored).unwrap();
     assert_ne!(file[SALT_AT..SALT_AT + SALT_LEN], other[SALT_AT..SALT_AT + SALT_LEN]);
@@ -171,7 +185,7 @@ fn the_header_is_what_the_docs_say() {
 fn default_cost_is_the_documented_one_and_accepted() {
     assert_eq!(DEFAULT_KDF, KdfParams { m_kib: 65536, t: 3, p: 1 });
     assert!(DEFAULT_KDF.in_bounds());
-    let f = seal(b"{}", PASS, DEFAULT_KDF).unwrap();
+    let f = seal(b"{}", PASS, DEFAULT_KDF, &info()).unwrap();
     assert_eq!(&open(&f, PASS).unwrap()[..], b"{}");
 }
 
@@ -191,15 +205,16 @@ fn wrong_passphrase_fails_with_the_generic_error() {
 fn a_flipped_byte_anywhere_fails() {
     let file = dearmor(&export().armored).unwrap();
     let key = derive_key(PASS, &file[SALT_AT..SALT_AT + SALT_LEN], FAST).unwrap();
-    assert!(open_with_key(&file, &key).is_ok());
+    let at = body_at(&file);
+    assert!(open_with_key(&file, at, &key).is_ok());
     for i in 0..file.len() {
         for bit in [0x01u8, 0x80] {
             let mut f = file.clone();
             f[i] ^= bit;
-            // With the right key: the header is associated data and the body is authenticated.
-            assert!(open_with_key(&f, &key).is_err(), "byte {i} bit {bit:#x} not detected");
+            // With the right key: the header (public part included) is associated data and the body is authenticated.
+            assert!(open_with_key(&f, at, &key).is_err(), "byte {i} bit {bit:#x} not detected");
             // The full path (which re-reads the header and derives again) refuses it too.
-            if i < HEADER_LEN {
+            if i < at {
                 assert!(open(&f, PASS).is_err(), "header byte {i} bit {bit:#x} accepted");
             }
         }
@@ -240,8 +255,13 @@ fn the_armour_is_read_strictly() {
         t[i] = swap;
         let t = String::from_utf8(t).unwrap();
         let Ok(file) = dearmor(&t) else { continue }; // a non-canonical last character is refused by the decoder
-        // Header region (61 bytes = the first 82 base64 characters, plus a line break): the full path. Body: the same key.
-        let opened = if i < body_start + 84 { open(&file, PASS).is_ok() } else { open_with_key(&file, &key0).is_ok() };
+        // Header region (public part included): the full path. Body: the same key.
+        let header_chars = body_at(&orig) * 4 / 3 + 4;
+        let opened = if i < body_start + header_chars + header_chars / 64 {
+            open(&file, PASS).is_ok()
+        } else {
+            open_with_key(&file, body_at(&orig), &key0).is_ok()
+        };
         assert!(!opened, "armour character {i} changed and still opened");
     }
     // Not our file at all.
@@ -252,7 +272,7 @@ fn the_armour_is_read_strictly() {
 fn header_errors_are_specific_and_happen_before_the_kdf() {
     let file = dearmor(&export().armored).unwrap();
     let mut v = file.clone();
-    v[6] = 2;
+    v[6] = 3;
     assert_eq!(open(&v, PASS).unwrap_err(), err::FUTURE);
     let mut k = file.clone();
     k[7] = 9;
@@ -283,8 +303,8 @@ fn passphrase_rule() {
         assert!(passphrase_ok(good), "{good:?} refused");
     }
     assert!(!passphrase_ok(&"abcdefgh".repeat(200)));
-    assert_eq!(seal(b"x", "short", FAST).unwrap_err(), err::PASSPHRASE_WEAK);
-    let e = export_with(&source_store(), &source_keys(), &backup_json(), &in_use(), "aaaaaaaaaaaaaaaa", FAST).err();
+    assert_eq!(seal(b"x", "short", FAST, &info()).unwrap_err(), err::PASSPHRASE_WEAK);
+    let e = export_with(&source_store(), &source_keys(), &backup_json(), &in_use(), "aaaaaaaaaaaaaaaa", FAST, &info()).err();
     assert_eq!(e, Some(err::PASSPHRASE_WEAK));
 }
 
@@ -293,7 +313,7 @@ fn the_passphrase_is_normalized() {
     // "ñ" precomposed (U+00F1) and decomposed (n + U+0303) open the same file.
     let composed = "contraseña-larga-1";
     let decomposed = "contrasen\u{303}a-larga-1";
-    let f = seal(b"{}", composed, FAST).unwrap();
+    let f = seal(b"{}", composed, FAST, &info()).unwrap();
     assert!(open(&f, decomposed).is_ok());
 }
 
@@ -325,10 +345,10 @@ fn export_refuses_what_is_not_a_plain_backup() {
     let s = source_store();
     let k = source_keys();
     for bad in ["", "[]", "{\"app\":\"other\"}", "not json"] {
-        assert_eq!(export_with(&s, &k, bad, &in_use(), PASS, FAST).err(), Some(err::BACKUP_JSON), "{bad}");
+        assert_eq!(export_with(&s, &k, bad, &in_use(), PASS, FAST, &info()).err(), Some(err::BACKUP_JSON), "{bad}");
     }
     let big = format!("{{\"app\":\"orchestra-backup\",\"x\":\"{}\"}}", "a".repeat(MAX_BACKUP_JSON_BYTES));
-    assert_eq!(export_with(&s, &k, &big, &in_use(), PASS, FAST).err(), Some(err::TOO_BIG));
+    assert_eq!(export_with(&s, &k, &big, &in_use(), PASS, FAST, &info()).err(), Some(err::TOO_BIG));
 }
 
 // ---------- import and apply ----------
@@ -467,7 +487,7 @@ fn tokens_wrong_reused_discarded_or_replaced_are_refused() {
 /// Seals a hand-made payload (what a crafted file could hold).
 fn crafted(secrets: serde_json::Value) -> String {
     let p = serde_json::json!({ "v": 1, "backup": serde_json::from_str::<serde_json::Value>(&backup_json()).unwrap(), "secrets": secrets });
-    armor(&seal(p.to_string().as_bytes(), PASS, FAST).unwrap())
+    armor(&seal(p.to_string().as_bytes(), PASS, FAST, &info()).unwrap())
 }
 
 #[test]
@@ -489,9 +509,9 @@ fn a_file_with_entries_orchestra_never_writes_is_refused_whole() {
     let imp = Importer::default();
     let ok = crafted(serde_json::json!([{ "key": "host:h-1:password", "value": "v" }]));
     assert!(imp.decrypt(&source_keys(), &ok, PASS).is_ok());
-    let wrong_version = armor(&seal(b"{\"v\":2,\"backup\":{},\"secrets\":[]}", PASS, FAST).unwrap());
+    let wrong_version = armor(&seal(b"{\"v\":2,\"backup\":{},\"secrets\":[]}", PASS, FAST, &info()).unwrap());
     assert_eq!(imp.decrypt(&source_keys(), &wrong_version, PASS).unwrap_err(), err::CONTENT);
-    let not_json = armor(&seal(b"not json", PASS, FAST).unwrap());
+    let not_json = armor(&seal(b"not json", PASS, FAST, &info()).unwrap());
     assert_eq!(imp.decrypt(&source_keys(), &not_json, PASS).unwrap_err(), err::CONTENT);
 }
 
@@ -520,8 +540,8 @@ fn errors_never_contain_the_passphrase_or_a_secret() {
     errors.push(imp.decrypt(&source_keys(), &sealed.armored, "wrong passphrase 123").unwrap_err());
     errors.push(dearmor("garbage").unwrap_err());
     errors.push(open(&file[..10], PASS).unwrap_err());
-    errors.push(export_with(&source_store(), &source_keys(), "nope", &in_use(), PASS, FAST).err().unwrap());
-    errors.push(export_with(&source_store(), &source_keys(), &backup_json(), &in_use(), "aaaaaaaaaaaaaaaaaaaa", FAST).err().unwrap());
+    errors.push(export_with(&source_store(), &source_keys(), "nope", &in_use(), PASS, FAST, &info()).err().unwrap());
+    errors.push(export_with(&source_store(), &source_keys(), &backup_json(), &in_use(), "aaaaaaaaaaaaaaaaaaaa", FAST, &info()).err().unwrap());
     errors.push(imp.apply(&FakeStore::default(), &source_keys(), "x", &[]).unwrap_err());
     for e in errors {
         assert!(e.starts_with("encbackup:"), "{e}");
@@ -583,6 +603,126 @@ fn decrypted_secrets_expire() {
 #[test]
 fn a_payload_with_unknown_fields_is_refused() {
     let p = serde_json::json!({ "v": 1, "backup": {}, "secrets": [], "extra": true });
-    let a = armor(&seal(p.to_string().as_bytes(), PASS, FAST).unwrap());
+    let a = armor(&seal(p.to_string().as_bytes(), PASS, FAST, &info()).unwrap());
     assert_eq!(Importer::default().decrypt(&source_keys(), &a, PASS).unwrap_err(), err::CONTENT);
+}
+
+// ---------- version 2: the public part, and version 1 files ----------
+
+/// Made by the version 1 code (before the public part existed) with the test vault above, `FAST` parameters and `PASS`.
+const V1_FIXTURE: &str = include_str!("fixtures/encbackup_v1.orchbak");
+
+#[test]
+fn a_version_1_file_still_decrypts() {
+    let file = dearmor(V1_FIXTURE).unwrap();
+    assert_eq!(file[6], 1);
+    assert_eq!(peek(V1_FIXTURE).unwrap(), Peek { version: 1, exported_at: None, device: None });
+    let d = Importer::default().decrypt(&source_keys(), V1_FIXTURE, PASS).unwrap();
+    let back: serde_json::Value = serde_json::from_str(&d.backup).unwrap();
+    assert_eq!(back, serde_json::from_str::<serde_json::Value>(&backup_json()).unwrap());
+    assert_eq!(d.secrets.len(), 4);
+    // Still authenticated: a flipped byte in its header or body fails, and so does a wrong passphrase.
+    assert_eq!(Importer::default().decrypt(&source_keys(), V1_FIXTURE, "correct horse battery 43").unwrap_err(), err::DECRYPT);
+    for i in [6usize, 20, 40, 61, file.len() - 1] {
+        let mut f = file.clone();
+        f[i] ^= 1;
+        assert!(open(&f, PASS).is_err(), "v1 byte {i}");
+    }
+}
+
+#[test]
+fn the_public_part_is_readable_without_the_passphrase_and_holds_nothing_else() {
+    let a = export().armored;
+    assert_eq!(
+        peek(&a).unwrap(),
+        Peek { version: 2, exported_at: Some("2026-12-09T10:11:12Z".into()), device: Some("TEST-PC".into()) }
+    );
+    // Only the date and the name are in clear: no secret, no host, no backup field.
+    let file = dearmor(&a).unwrap();
+    let public = String::from_utf8(file[63..body_at(&file)].to_vec()).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&public).unwrap();
+    assert_eq!(v.as_object().unwrap().len(), 2);
+    for secret in ALL_SECRET_VALUES.iter().chain(["srv1.example.com", "orchestra-backup", "host:h-1"].iter()) {
+        assert!(!file.windows(secret.len()).any(|w| w == secret.as_bytes()), "{secret} visible");
+    }
+    // Without the name (Settings → Data): no "device" key at all.
+    let no_name = PublicInfo { device: None, ..info() };
+    let f = seal(b"{}", PASS, FAST, &no_name).unwrap();
+    assert_eq!(peek(&armor(&f)).unwrap().device, None);
+    assert!(!String::from_utf8_lossy(&f).contains("device"));
+    assert_eq!(&open(&f, PASS).unwrap()[..], b"{}");
+}
+
+#[test]
+fn changing_the_public_part_breaks_decryption() {
+    // Same length, other date: someone relabelling an old backup as new must not get it opened.
+    let file = dearmor(&export().armored).unwrap();
+    let at = file.windows(10).position(|w| w == b"2026-12-09").unwrap();
+    let mut f = file.clone();
+    f[at..at + 10].copy_from_slice(b"2027-01-01");
+    assert_eq!(peek(&armor(&f)).unwrap().exported_at.as_deref(), Some("2027-01-01T10:11:12Z"), "still well-formed");
+    assert_eq!(open(&f, PASS).unwrap_err(), err::DECRYPT);
+    // Dropping the device (a shorter public part, lengths fixed up) fails too.
+    let n = u16::from_le_bytes([file[61], file[62]]) as usize;
+    let short = br#"{"exportedAt":"2026-12-09T10:11:12Z"}"#;
+    let mut g = file[..61].to_vec();
+    g.extend_from_slice(&(short.len() as u16).to_le_bytes());
+    g.extend_from_slice(short);
+    g.extend_from_slice(&file[63 + n..]);
+    assert!(peek(&armor(&g)).is_ok());
+    assert_eq!(open(&g, PASS).unwrap_err(), err::DECRYPT);
+}
+
+#[test]
+fn a_malformed_public_part_is_refused_before_the_kdf() {
+    let file = dearmor(&export().armored).unwrap();
+    let n = u16::from_le_bytes([file[61], file[62]]) as usize;
+    let with = |public: &[u8]| -> Vec<u8> {
+        let mut g = file[..61].to_vec();
+        g.extend_from_slice(&(public.len() as u16).to_le_bytes());
+        g.extend_from_slice(public);
+        g.extend_from_slice(&file[63 + n..]);
+        g
+    };
+    let bad: Vec<Vec<u8>> = vec![
+        b"".to_vec(),
+        b"not json".to_vec(),
+        br#"{}"#.to_vec(),
+        br#"{"exportedAt":"2026-12-09"}"#.to_vec(),
+        br#"{"exportedAt":"2026-12-09T10:11:12+01:00"}"#.to_vec(),
+        br#"{"exportedAt":"2026-12-09T10:11:12Z","device":""}"#.to_vec(),
+        br#"{"exportedAt":"2026-12-09T10:11:12Z","device":" PC"}"#.to_vec(),
+        "{\"exportedAt\":\"2026-12-09T10:11:12Z\",\"device\":\"PC\\u202eEXE\"}".as_bytes().to_vec(),
+        br#"{"exportedAt":"2026-12-09T10:11:12Z","device":"PC\nX"}"#.to_vec(),
+        br#"{"exportedAt":"2026-12-09T10:11:12Z","device":"PC X"}"#.to_vec(),
+        "{\"exportedAt\":\"2026-12-09T10:11:12Z\",\"device\":\"PC\u{0435}\"}".as_bytes().to_vec(), // Cyrillic look-alike
+        format!(r#"{{"exportedAt":"2026-12-09T10:11:12Z","device":"{}"}}"#, "x".repeat(65)).into_bytes(),
+        br#"{"exportedAt":"2026-12-09T10:11:12Z","secret":"x"}"#.to_vec(),
+        vec![b' '; 513],
+    ];
+    for b in bad {
+        let f = with(&b);
+        let t0 = Instant::now();
+        assert_eq!(open(&f, PASS).unwrap_err(), err::FORMAT, "{:?}", String::from_utf8_lossy(&b));
+        assert!(peek(&armor(&f)).is_err());
+        assert!(t0.elapsed() < Duration::from_millis(1000), "the KDF ran for a refused file");
+    }
+    // A length pointing past the end of the file.
+    let mut f = file.clone();
+    f[61..63].copy_from_slice(&u16::MAX.to_le_bytes());
+    assert_eq!(open(&f, PASS).unwrap_err(), err::FORMAT);
+}
+
+#[test]
+fn the_device_name_is_cleaned_before_it_is_written() {
+    assert_eq!(clean_device("  DESKTOP-ABC  "), Some("DESKTOP-ABC".into()));
+    assert_eq!(clean_device("Mi PC ñ"), Some("MiPC".into()));
+    assert_eq!(clean_device("PC\u{200b}X"), Some("PCX".into()), "zero-width space");
+    assert_eq!(clean_device("PC\u{202e}exe.txt"), Some("PCexe.txt".into()));
+    assert_eq!(clean_device("a\nb\tc"), Some("abc".into()));
+    assert_eq!(clean_device(" \u{200f} "), None);
+    assert_eq!(clean_device(&"x".repeat(100)).unwrap().chars().count(), MAX_DEVICE_CHARS);
+    // `now` refuses a name that would make the file unreadable, rather than writing it.
+    assert_eq!(PublicInfo::now(Some(" bad ".into())).device, None);
+    assert!(good_timestamp(&PublicInfo::now(None).exported_at));
 }

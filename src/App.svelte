@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from './lib/store.svelte.ts';
+  import { blockNativeMenu, isEditableTarget, isReloadKey } from './lib/reloadguard.ts';
   import Sidebar from './components/Sidebar.svelte';
   import TopBar from './components/TopBar.svelte';
   import Grid from './components/Grid.svelte';
@@ -22,6 +23,32 @@
   import ConsumptionSession from './components/ConsumptionSession.svelte';
 
   onMount(() => { void app.init(); });
+
+  // Nothing reloads or navigates the page: that would drop every terminal view at once (reloadguard.ts). Capture phase for the
+  // keys (only preventDefault: xterm still gets Ctrl+R / F5 and sends them to the program); bubble phase for the menu and drops,
+  // so Orchestra's own menus and drop targets go first.
+  function onGuardKey(e: KeyboardEvent) { if (isReloadKey(e)) e.preventDefault(); }
+  function onGuardMenu(e: MouseEvent) {
+    const editable = isEditableTarget(e.target as HTMLElement | null);
+    if (blockNativeMenu({ defaultPrevented: e.defaultPrevented, editable, shiftKey: e.shiftKey, dev: import.meta.env.DEV })) e.preventDefault();
+  }
+  function onGuardDrag(e: DragEvent) {
+    if (e.defaultPrevented) return; // a pane, the files drawer or a list took it
+    e.preventDefault(); // otherwise WebView2 opens the dropped file in place of the app
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+  }
+  onMount(() => {
+    window.addEventListener('keydown', onGuardKey, true);
+    window.addEventListener('contextmenu', onGuardMenu);
+    window.addEventListener('dragover', onGuardDrag);
+    window.addEventListener('drop', onGuardDrag);
+    return () => {
+      window.removeEventListener('keydown', onGuardKey, true);
+      window.removeEventListener('contextmenu', onGuardMenu);
+      window.removeEventListener('dragover', onGuardDrag);
+      window.removeEventListener('drop', onGuardDrag);
+    };
+  });
 
   function startResize(ev: PointerEvent) {
     ev.preventDefault();

@@ -1,7 +1,7 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { UsageResult } from './usageQuery.ts';
-import type { SecretItem, SecretName } from './encbackup.ts';
+import type { EncPeek, SecretItem, SecretName } from './encbackup.ts';
 import type { SiInfo } from './simode.ts';
 import { demoHistory, type HistPoint } from './history.ts';
 import type { InstalledFont } from './fontlist.ts';
@@ -269,11 +269,51 @@ export interface EncExported { path: string; secrets: string[] }
 export interface EncDecrypted { token: string; backup: string; secrets: SecretName[] }
 export interface EncApplyReport { written: string[]; kept: string[]; mismatched: string[]; failed: string[] }
 
-/** Encrypts the backup plus its vault secrets and saves it where the user picks (native dialog). null = cancelled. */
-/** `hostSecrets`: the host vault entries in use now (hostgrants.ts `secretsInUse`); no other host entry is exported. */
-export async function backupEncrypt(json: string, passphrase: string, fileName: string, hostSecrets: string[]): Promise<EncExported | null> {
+/** Encrypts the backup plus its vault secrets and saves it: to the remembered fixed file (`fixed`, picked in Settings → Data and
+ *  kept by Rust: no path is sent from here) or where the user picks in a native dialog. null = cancelled.
+ *  `hostSecrets`: the host vault entries in use now (hostgrants.ts `secretsInUse`); no other host entry is exported.
+ *  `includeDevice`: this PC's name goes in the file's readable header (setting `backupDeviceName`). */
+export async function backupEncrypt(json: string, passphrase: string, fileName: string, hostSecrets: string[],
+  opts: { fixed: boolean; includeDevice: boolean }): Promise<EncExported | null> {
   if (!inTauri) throw new Error('encbackup:desktop-only');
-  return invoke<EncExported | null>('backup_encrypt', { json, passphrase, fileName, hostSecrets });
+  return invoke<EncExported | null>('backup_encrypt', { json, passphrase, fileName, hostSecrets, fixed: opts.fixed, includeDevice: opts.includeDevice });
+}
+/** The readable header of an encrypted file (export time, PC name), before the passphrase. Not verified until decrypted. */
+export async function backupPeek(armored: string): Promise<EncPeek> {
+  if (!inTauri) return { version: 2, exportedAt: '2026-12-09T10:11:12Z', device: 'DEMO-PC' };
+  return invoke<EncPeek>('backup_peek', { armored });
+}
+
+// ---------- fixed backup files (backup_file.rs): Rust keeps the paths, the page only says which kind ----------
+
+export type BackupKind = 'plain' | 'encrypted';
+export interface BackupTargets { plain?: string; encrypted?: string }
+const demoTargets: BackupTargets = {};
+export async function backupTargets(): Promise<BackupTargets> {
+  if (!inTauri) return { ...demoTargets };
+  return invoke<BackupTargets>('backup_targets');
+}
+/** Native save dialog; the chosen path is remembered by Rust. null = cancelled. */
+export async function backupPickPath(kind: BackupKind): Promise<string | null> {
+  if (!inTauri) { demoTargets[kind] = `G:\\My Drive\\Orchestra\\orchestra-backup.${kind === 'plain' ? 'json' : 'orchbak'}`; return demoTargets[kind] ?? null; } // i18n-ignore: demo path
+  return invoke<string | null>('backup_pick_path', { kind });
+}
+export async function backupForgetPath(kind: BackupKind): Promise<void> {
+  if (!inTauri) { delete demoTargets[kind]; return; }
+  await invoke('backup_forget_path', { kind });
+}
+/** Writes the plain backup to its remembered fixed file (the previous one is kept as `.previous`). Returns the path. */
+export async function backupWritePlain(json: string): Promise<string> {
+  if (!inTauri) throw new Error('encbackup:desktop-only');
+  return invoke<string>('backup_write_plain', { json });
+}
+
+// ---------- instance (instance.rs) ----------
+
+/** The name of this Orchestra instance; null for the normal one. The browser demo shows one with `?instance=<name>`. */
+export async function instanceName(): Promise<string | null> {
+  if (!inTauri) return demoParam('instance') || null;
+  return (await invoke<{ name: string | null }>('instance_info')).name;
 }
 /** Decrypts: the non-secret backup JSON and the NAMES of the secrets (the values stay in Rust until applied). */
 export async function backupDecrypt(armored: string, passphrase: string): Promise<EncDecrypted> {

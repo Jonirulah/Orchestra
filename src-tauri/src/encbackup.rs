@@ -13,13 +13,13 @@
 //!   app's credentials (the vault only reads Orchestra's own service).
 //! - Agent logins (Claude `.credentials.json`, OAuth tokens) are not vault entries and are never read here.
 //!
-//! File format, version 1 (integers little-endian). The whole header is the AEAD associated data, so changing any byte of
-//! it (parameters, salt, nonce, version, ids) makes decryption fail:
+//! File format, version 2 (integers little-endian). The whole header, public part included, is the AEAD associated data, so
+//! changing any byte of it (parameters, salt, nonce, version, ids, the public part) makes decryption fail:
 //!
 //! ```text
 //! offset size field
 //!      0    6 magic "ORCHBK"
-//!      6    1 format version (1)
+//!      6    1 format version (2; version 1 files have no public part and are still read)
 //!      7    1 KDF id (1 = Argon2id, version 0x13)
 //!      8    4 Argon2 memory cost, KiB
 //!     12    4 Argon2 time cost (passes)
@@ -27,8 +27,13 @@
 //!     20   16 salt (random)
 //!     36    1 AEAD id (1 = XChaCha20-Poly1305)
 //!     37   24 nonce (random)
-//!     61    - ciphertext || 16-byte Poly1305 tag
+//!     61    2 length N of the public part (version 2 only; 1..=512)
+//!     63    N public part: UTF-8 JSON {"exportedAt":"2026-12-09T10:00:00Z","device":"PC-NAME"} ("device" optional)
+//!  63+N     - ciphertext || 16-byte Poly1305 tag (version 1: from offset 61)
 //! ```
+//!
+//! The public part is readable without the passphrase (`peek`), so the import screen can say when and where the file was made
+//! before asking for it. It never holds anything secret: the export time and, unless turned off in Settings, the PC's name.
 //!
 //! The bytes are stored base64-armoured (64 characters per line) between `BEGIN`/`END` lines, so the file is plain ASCII.
 //! The plaintext is JSON: `{"v":1,"backup":<plain backup object>,"secrets":[{"key":"host:h1:password","value":"…"},
@@ -49,15 +54,23 @@ use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
 pub const MAGIC: &[u8; 6] = b"ORCHBK";
-pub const FORMAT_VERSION: u8 = 1;
+/// The version this code writes. Version 1 (no public part) is still read.
+pub const FORMAT_VERSION: u8 = 2;
+const FORMAT_V1: u8 = 1;
 const KDF_ARGON2ID: u8 = 1;
 const AEAD_XCHACHA20POLY1305: u8 = 1;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
+/// The fixed part of the header (all of it in version 1).
 pub const HEADER_LEN: usize = 6 + 1 + 1 + 4 + 4 + 4 + SALT_LEN + 1 + NONCE_LEN;
 const SALT_AT: usize = 20;
 const NONCE_AT: usize = 37;
+/// Version 2: a u16 length and the public part follow the fixed header.
+const INFO_LEN_AT: usize = HEADER_LEN;
+const MAX_INFO_LEN: usize = 512;
+/// The PC name in the public part: at most this many characters.
+pub const MAX_DEVICE_CHARS: usize = 64;
 
 /// Argon2id cost used when exporting: 64 MiB, 3 passes, 1 lane (the memory and passes of RFC 9106's second recommended option;
 /// the crate runs lanes one after another, so more lanes would only cost us time).
@@ -177,8 +190,66 @@ fn derive_key(pass: &str, salt: &[u8], kdf: KdfParams) -> Result<Zeroizing<[u8; 
     Ok(key)
 }
 
-fn header(kdf: KdfParams, salt: &[u8; SALT_LEN], nonce: &[u8; NONCE_LEN]) -> Vec<u8> {
-    let mut h = Vec::with_capacity(HEADER_LEN);
+// ---------- public part (version 2): when and where the file was made, readable without the passphrase ----------
+
+/// What anyone holding the file can read. Nothing secret: the export time (UTC) and, opt-out, the PC's name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublicInfo {
+    /// `YYYY-MM-DDTHH:MM:SSZ`.
+    pub exported_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+}
+
+/// A PC name as Windows allows it (letters, digits, `-`, `_`, `.`): nothing that could display as something else (bidi
+/// controls, invisible or look-alike characters), since the import screen shows it before anything is authenticated.
+fn device_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')
+}
+
+fn good_device(d: &str) -> bool {
+    (1..=MAX_DEVICE_CHARS).contains(&d.len()) && d.chars().all(device_char)
+}
+
+fn good_timestamp(t: &str) -> bool {
+    let b = t.as_bytes();
+    b.len() == 20
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b'T',
+            13 | 16 => *c == b':',
+            19 => *c == b'Z',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+impl PublicInfo {
+    /// The public part of a file exported now. `device`: the PC's name, already cleaned (`device_name`), or none.
+    pub fn now(device: Option<String>) -> Self {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let (y, mo, d, h, mi, s) = crate::clipimg::civil(secs);
+        PublicInfo { exported_at: format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z"), device: device.filter(|d| good_device(d)) }
+    }
+
+    fn valid(&self) -> bool {
+        good_timestamp(&self.exported_at) && self.device.as_deref().is_none_or(good_device)
+    }
+}
+
+/// This PC's name (`COMPUTERNAME`), cleaned for the public part: only `device_char`s, at most `MAX_DEVICE_CHARS`. None when
+/// nothing is left.
+pub fn device_name() -> Option<String> {
+    clean_device(&std::env::var("COMPUTERNAME").ok()?)
+}
+
+fn clean_device(raw: &str) -> Option<String> {
+    let s: String = raw.chars().filter(|c| device_char(*c)).take(MAX_DEVICE_CHARS).collect();
+    (!s.is_empty()).then_some(s)
+}
+
+fn header(kdf: KdfParams, salt: &[u8; SALT_LEN], nonce: &[u8; NONCE_LEN], info: &[u8]) -> Vec<u8> {
+    let mut h = Vec::with_capacity(HEADER_LEN + 2 + info.len());
     h.extend_from_slice(MAGIC);
     h.push(FORMAT_VERSION);
     h.push(KDF_ARGON2ID);
@@ -189,21 +260,30 @@ fn header(kdf: KdfParams, salt: &[u8; SALT_LEN], nonce: &[u8; NONCE_LEN]) -> Vec
     h.push(AEAD_XCHACHA20POLY1305);
     h.extend_from_slice(nonce);
     debug_assert_eq!(h.len(), HEADER_LEN);
+    h.extend_from_slice(&(info.len() as u16).to_le_bytes());
+    h.extend_from_slice(info);
     h
 }
 
-/// Encrypts `plaintext` with a key derived from `pass`. Fresh random salt and nonce every time.
-pub fn seal(plaintext: &[u8], pass: &str, kdf: KdfParams) -> Result<Vec<u8>, &'static str> {
+/// Encrypts `plaintext` with a key derived from `pass`, with `info` as the public part. Fresh random salt and nonce every time.
+pub fn seal(plaintext: &[u8], pass: &str, kdf: KdfParams, info: &PublicInfo) -> Result<Vec<u8>, &'static str> {
     if !passphrase_ok(pass) {
         return Err(err::PASSPHRASE_WEAK);
     }
     if !kdf.in_bounds() {
         return Err(err::PARAMS);
     }
+    if !info.valid() {
+        return Err(err::INTERNAL);
+    }
+    let info = serde_json::to_vec(info).map_err(|_| err::INTERNAL)?;
+    if info.len() > MAX_INFO_LEN {
+        return Err(err::INTERNAL);
+    }
     let salt = random::<SALT_LEN>()?;
     let nonce = random::<NONCE_LEN>()?;
     let key = derive_key(pass, &salt, kdf)?;
-    let head = header(kdf, &salt, &nonce);
+    let head = header(kdf, &salt, &nonce, &info);
     let cipher = XChaCha20Poly1305::new_from_slice(key.as_ref()).map_err(|_| err::INTERNAL)?;
     let body = cipher
         .encrypt(XNonce::from_slice(&nonce), Payload { msg: plaintext, aad: &head })
@@ -217,9 +297,20 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-/// Reads the header without deriving anything: other files, newer formats and absurd parameters are refused first, each
-/// with its own message (that information is public). Only the AEAD failure is one generic message.
-fn parse_header(file: &[u8]) -> Result<KdfParams, &'static str> {
+/// What the header says, read without the passphrase.
+#[derive(Debug)]
+struct Header {
+    version: u8,
+    kdf: KdfParams,
+    /// Version 2 only.
+    info: Option<PublicInfo>,
+    /// Where the ciphertext starts: everything before it is the associated data.
+    body_at: usize,
+}
+
+/// Reads the header without deriving anything: other files, newer formats, absurd parameters and a malformed public part are
+/// refused first, each with its own message (that information is public). Only the AEAD failure is one generic message.
+fn parse_header(file: &[u8]) -> Result<Header, &'static str> {
     if file.len() > MAX_FILE_BYTES {
         return Err(err::TOO_BIG);
     }
@@ -229,8 +320,9 @@ fn parse_header(file: &[u8]) -> Result<KdfParams, &'static str> {
     if file.len() < HEADER_LEN + TAG_LEN {
         return Err(err::FORMAT);
     }
-    match file[6] {
-        FORMAT_VERSION => {}
+    let version = file[6];
+    match version {
+        FORMAT_V1 | FORMAT_VERSION => {}
         0 => return Err(err::FORMAT),
         _ => return Err(err::FUTURE),
     }
@@ -241,25 +333,60 @@ fn parse_header(file: &[u8]) -> Result<KdfParams, &'static str> {
     if !kdf.in_bounds() {
         return Err(err::PARAMS);
     }
-    Ok(kdf)
+    if version == FORMAT_V1 {
+        return Ok(Header { version, kdf, info: None, body_at: HEADER_LEN });
+    }
+    let n = u16::from_le_bytes([file[INFO_LEN_AT], file[INFO_LEN_AT + 1]]) as usize;
+    let body_at = INFO_LEN_AT + 2 + n;
+    if n == 0 || n > MAX_INFO_LEN || file.len() < body_at + TAG_LEN {
+        return Err(err::FORMAT);
+    }
+    // Exactly what `seal` writes, or the file is refused: no unknown field, no other date shape, no odd name.
+    let info: PublicInfo = serde_json::from_slice(&file[INFO_LEN_AT + 2..body_at]).map_err(|_| err::FORMAT)?;
+    if !info.valid() {
+        return Err(err::FORMAT);
+    }
+    Ok(Header { version, kdf, info: Some(info), body_at })
+}
+
+/// What the import screen shows before asking for the passphrase.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Peek {
+    pub version: u8,
+    /// None for a version 1 file (it has no public part).
+    pub exported_at: Option<String>,
+    pub device: Option<String>,
+}
+
+/// Reads the public part of an armoured file. No passphrase, no key derivation.
+pub fn peek(armored: &str) -> Result<Peek, &'static str> {
+    let file = dearmor(armored)?;
+    let h = parse_header(&file)?;
+    let (exported_at, device) = h.info.map(|i| (Some(i.exported_at), i.device)).unwrap_or((None, None));
+    Ok(Peek { version: h.version, exported_at, device })
 }
 
 /// Decrypts a file made by `seal`. A wrong passphrase and a modified byte give the same error (AEAD cannot tell them apart).
 pub fn open(file: &[u8], pass: &str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    let kdf = parse_header(file)?;
+    let h = parse_header(file)?;
     if pass.is_empty() || pass.chars().count() > MAX_PASSPHRASE_CHARS {
         return Err(err::DECRYPT);
     }
-    let key = derive_key(pass, &file[SALT_AT..SALT_AT + SALT_LEN], kdf)?;
-    open_with_key(file, &key)
+    let key = derive_key(pass, &file[SALT_AT..SALT_AT + SALT_LEN], h.kdf)?;
+    open_with_key(file, h.body_at, &key)
 }
 
-fn open_with_key(file: &[u8], key: &[u8; 32]) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+/// `body_at`: where the ciphertext starts (from `parse_header`); everything before it is the associated data.
+fn open_with_key(file: &[u8], body_at: usize, key: &[u8; 32]) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+    if body_at < HEADER_LEN || file.len() < body_at + TAG_LEN {
+        return Err(err::FORMAT);
+    }
     let cipher = XChaCha20Poly1305::new_from_slice(key).map_err(|_| err::INTERNAL)?;
     cipher
         .decrypt(
             XNonce::from_slice(&file[NONCE_AT..NONCE_AT + NONCE_LEN]),
-            Payload { msg: &file[HEADER_LEN..], aad: &file[..HEADER_LEN] },
+            Payload { msg: &file[body_at..], aad: &file[..body_at] },
         )
         .map(Zeroizing::new)
         .map_err(|_| err::DECRYPT)
@@ -462,7 +589,7 @@ fn candidates(backup: &serde_json::Value, key_names: &[String], in_use: &[String
 }
 
 /// Checks that the frontend handed us a plain Orchestra backup (it becomes the non-secret half of the file).
-fn check_backup_json(json: &str) -> Result<serde_json::Value, &'static str> {
+pub(crate) fn check_backup_json(json: &str) -> Result<serde_json::Value, &'static str> {
     if json.len() > MAX_BACKUP_JSON_BYTES {
         return Err(err::TOO_BIG);
     }
@@ -487,6 +614,7 @@ pub fn export_with(
     in_use: &[String],
     pass: &str,
     kdf: KdfParams,
+    info: &PublicInfo,
 ) -> Result<Sealed, &'static str> {
     if !passphrase_ok(pass) {
         return Err(err::PASSPHRASE_WEAK);
@@ -514,7 +642,7 @@ pub fn export_with(
     // Sized up front so serialization never reallocates (a reallocation would leave unwiped copies of the secrets).
     let mut plain = Zeroizing::new(Vec::with_capacity(backup_json.len() + room + 64));
     serde_json::to_writer(&mut *plain, &PayloadOut { v: 1, backup: &raw, secrets: &secrets }).map_err(|_| err::INTERNAL)?;
-    let sealed = seal(&plain, pass, kdf)?;
+    let sealed = seal(&plain, pass, kdf, info)?;
     Ok(Sealed { armored: armor(&sealed), secrets: names })
 }
 
@@ -701,14 +829,10 @@ fn ssh_dir() -> SshDir {
     SshDir(crate::vault::ssh_dir().ok())
 }
 
-/// Writes next to the target and renames, so a failed write never leaves half a backup under the chosen name.
+/// Writes to a new temporary file next to the target and renames it over, so a failed write never leaves half a backup under
+/// the chosen name (`backup_file::write_atomic`).
 fn write_file(path: &Path, text: &str) -> Result<(), &'static str> {
-    let tmp = path.with_extension(format!("{FILE_EXTENSION}.tmp"));
-    std::fs::write(&tmp, text.as_bytes()).map_err(|_| err::WRITE)?;
-    std::fs::rename(&tmp, path).map_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-        err::WRITE
-    })
+    crate::backup_file::write_atomic(path, text).map_err(|_| err::WRITE)
 }
 
 // ---------- commands ----------
@@ -721,16 +845,23 @@ pub struct Exported {
     pub secrets: Vec<String>,
 }
 
-/// Encrypts the plain backup the UI built plus the vault secrets that belong to it, and writes the file where the user
-/// chooses in a native save dialog. The encrypted text never goes back to the page. `None` = the dialog was cancelled.
+/// Encrypts the plain backup the UI built plus the vault secrets that belong to it, and writes the file: with `fixed`, to the
+/// encrypted backup's fixed file picked earlier in Settings → Data (remembered and validated again by `backup_file.rs`, the
+/// file it replaces kept as `.previous`); otherwise where the user chooses in a native save dialog. The page never sends a
+/// path. The encrypted text never goes back to the page. `None` = the dialog was cancelled.
+/// `include_device`: put this PC's name in the public part (Settings → Data, on by default).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn backup_encrypt(
     app: tauri::AppHandle,
     json: String,
     passphrase: String,
     file_name: String,
     host_secrets: Vec<String>,
+    fixed: bool,
+    include_device: bool,
 ) -> Result<Option<Exported>, String> {
+    use crate::backup_file::{target_for, Kind};
     use tauri_plugin_dialog::DialogExt;
     let pass = Zeroizing::new(passphrase);
     // Fail fast, before asking where to save.
@@ -738,28 +869,52 @@ pub async fn backup_encrypt(
         return Err(err::PASSPHRASE_WEAK.into());
     }
     check_backup_json(&json).map_err(str::to_string)?;
+    let fixed = if fixed {
+        Some(target_for(&crate::store::base_dir(&app)?, Kind::Encrypted).map_err(str::to_string)?)
+    } else {
+        None
+    };
+    let keep_previous = fixed.is_some();
     let name = if file_name.ends_with(&format!(".{FILE_EXTENSION}")) && crate::vault::valid_key_name(&file_name).is_ok() {
         file_name
     } else {
         format!("orchestra-backup.{FILE_EXTENSION}")
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(target) = app
-            .dialog()
-            .file()
-            .set_file_name(&name)
-            .add_filter("Orchestra encrypted backup", &[FILE_EXTENSION]) // i18n-ignore: file type name
-            .blocking_save_file()
-            .and_then(|p| p.into_path().ok())
-        else {
-            return Ok(None);
+        let target = match fixed {
+            Some(t) => t,
+            None => {
+                let Some(t) = app
+                    .dialog()
+                    .file()
+                    .set_file_name(&name)
+                    .add_filter("Orchestra encrypted backup", &[FILE_EXTENSION]) // i18n-ignore: file type name
+                    .blocking_save_file()
+                    .and_then(|p| p.into_path().ok())
+                else {
+                    return Ok(None);
+                };
+                t
+            }
         };
-        let sealed = export_with(&Vault, &ssh_dir(), &json, &host_secrets, &pass, DEFAULT_KDF).map_err(str::to_string)?;
-        write_file(&target, &sealed.armored).map_err(str::to_string)?;
+        let info = PublicInfo::now(if include_device { device_name() } else { None });
+        let sealed =
+            export_with(&Vault, &ssh_dir(), &json, &host_secrets, &pass, DEFAULT_KDF, &info).map_err(str::to_string)?;
+        if keep_previous {
+            crate::backup_file::write_keeping_previous(&target, &sealed.armored).map_err(|_| err::WRITE.to_string())?;
+        } else {
+            write_file(&target, &sealed.armored).map_err(str::to_string)?;
+        }
         Ok(Some(Exported { path: target.to_string_lossy().into_owned(), secrets: sealed.secrets }))
     })
     .await
     .map_err(|_| err::INTERNAL.to_string())?
+}
+
+/// The public part of an encrypted file (export time, PC name), read before the passphrase is asked. Nothing is derived.
+#[tauri::command]
+pub fn backup_peek(armored: String) -> Result<Peek, String> {
+    peek(&armored).map_err(str::to_string)
 }
 
 /// Decrypts a file: returns the non-secret backup JSON and the NAMES of the secrets; the values stay in this process.

@@ -3,19 +3,16 @@
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
-/// Alternative folder requested with `ORCHESTRA_DATA_DIR` (isolated tests, portable mode). Empty = no change.
-fn override_dir(var: Option<std::ffi::OsString>) -> Option<PathBuf> {
-    var.filter(|v| !v.is_empty()).map(PathBuf::from)
-}
-
-/// App data folder: `ORCHESTRA_DATA_DIR` if set, otherwise the Windows one
-/// (`%APPDATA%\dev.orchestra.app`). Everything (state, quotas, MCP, helpers) hangs from here.
+/// App data folder: `ORCHESTRA_DATA_DIR` if set, `%APPDATA%\dev.orchestra.app-<name>` for an instance named with
+/// `ORCHESTRA_INSTANCE`, otherwise the Windows one (`%APPDATA%\dev.orchestra.app`); see instance.rs. Everything (state,
+/// quotas, MCP, helpers) hangs from here.
 /// Note: Tauri uses the Windows API, so changing the `APPDATA` variable does NOT isolate anything.
 pub fn base_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    if let Some(d) = override_dir(std::env::var_os("ORCHESTRA_DATA_DIR")) {
-        return Ok(d);
+    let inst = crate::instance::current();
+    if let Some(d) = &inst.data_override {
+        return Ok(d.clone());
     }
-    app.path().app_data_dir().map_err(|e| e.to_string())
+    app.path().app_data_dir().map(|d| inst.data_dir(&d)).map_err(|e| e.to_string())
 }
 
 pub(crate) fn state_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -170,20 +167,24 @@ pub fn open_account_dir(app: AppHandle, dir: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_account_dir, is_safety_copy_name, norm_dir, override_dir, write_safety_copy};
-    use std::ffi::OsString;
+    use super::{is_account_dir, is_safety_copy_name, norm_dir, write_safety_copy};
     use std::path::PathBuf;
 
     #[test]
     fn an_empty_or_missing_variable_changes_nothing() {
-        assert_eq!(override_dir(None), None);
-        assert_eq!(override_dir(Some(OsString::new())), None);
+        let def = PathBuf::from(r"C:\Users\me\AppData\Roaming\dev.orchestra.app");
+        for v in [None, Some("")] {
+            let (i, _) = crate::instance::resolve(None, v, Some(&def), &Default::default(), "abcdef").unwrap();
+            assert_eq!(i.data_dir(&def), def);
+        }
     }
 
     #[test]
     fn a_set_path_is_used_as_is() {
         let p = r"E:\tmp\orch isolated (1)";
-        assert_eq!(override_dir(Some(OsString::from(p))), Some(PathBuf::from(p)));
+        let def = PathBuf::from(r"C:\x\dev.orchestra.app");
+        let (i, _) = crate::instance::resolve(None, Some(p), Some(&def), &Default::default(), "abcdef").unwrap();
+        assert_eq!(i.data_dir(&def), PathBuf::from(p));
     }
 
     const STATE: &str = r#"{"accounts":[{"id":"a","dir":"C:\\Users\\me\\.claude"},{"id":"b","dir":"C:\\Users\\me\\.codex-work\\"}]}"#;

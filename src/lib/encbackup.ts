@@ -209,7 +209,8 @@ export type EncErrorKey =
   | 'settings.data.enc.errFormat' | 'settings.data.enc.errFuture' | 'settings.data.enc.errParams'
   | 'settings.data.enc.errDecrypt' | 'settings.data.enc.errContent' | 'settings.data.enc.errWrite'
   | 'settings.data.enc.errExpired' | 'settings.data.enc.errPlan' | 'settings.data.enc.errDesktopOnly'
-  | 'settings.data.enc.errOther';
+  | 'settings.data.enc.errOther'
+  | 'settings.data.fixed.errPath' | 'settings.data.fixed.errFolder' | 'settings.data.fixed.errWrite' | 'settings.data.fixed.errNone';
 
 const CODES: Record<string, EncErrorKey> = {
   'encbackup:passphrase-weak': 'settings.data.enc.errWeak',
@@ -225,10 +226,31 @@ const CODES: Record<string, EncErrorKey> = {
   'encbackup:expired': 'settings.data.enc.errExpired',
   'encbackup:plan': 'settings.data.enc.errPlan',
   'encbackup:desktop-only': 'settings.data.enc.errDesktopOnly',
+  // Fixed-file export (backup_file.rs).
+  'backupfile:path': 'settings.data.fixed.errPath',
+  'backupfile:folder': 'settings.data.fixed.errFolder',
+  'backupfile:write': 'settings.data.fixed.errWrite',
+  'backupfile:none': 'settings.data.fixed.errNone',
 };
 
 /** Translation key for an error of the encrypted-backup commands. Unknown errors get a generic message: their text is not shown. */
 export function encErrorKey(e: unknown): EncErrorKey {
   const code = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
   return CODES[code] ?? 'settings.data.enc.errOther';
+}
+
+// ---------- readable header (format 2) ----------
+
+/** What `backup_peek` reads from an encrypted file without the passphrase. Version 1 files have neither field. */
+export interface EncPeek { version: number; exportedAt: string | null; device: string | null }
+
+/** `2026-12-09T10:11:12Z` → `2026-12-09 10:11 UTC`; anything else → null (the header is untrusted until decrypted). */
+export function shortUtc(iso: string | null | undefined): string | null {
+  const m = typeof iso === 'string' ? /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}):\d{2}Z$/.exec(iso) : null;
+  return m ? `${m[1]} ${m[2]} UTC` : null;
+}
+
+/** A device name fit to show: the characters Rust allows (letters, digits, `-`, `_`, `.`), 1-64 of them; else null. */
+export function shownDevice(d: string | null | undefined): string | null {
+  return typeof d === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(d) ? d : null;
 }
