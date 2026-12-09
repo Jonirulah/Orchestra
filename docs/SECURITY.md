@@ -19,6 +19,7 @@ own services, as they do outside Orchestra.
 | MCP audit log | `…\mcp\audit.jsonl` | One line per agent call; rotated at 1 MB. For `run_command` it also holds the command and the first 2 KB of its output. |
 | MCP jobs index and transfer settings | `…\mcp\jobs.json`, `…\mcp\host-ops.json` | Job id → host (no output); optional limits for file transfers and jobs (see below). |
 | Last Claude session per pane | in `state.json` (`lastSession`: session UUID + account folder) | Not secret. Only used to build `claude --resume <id>` on restart (see below). |
+| Limit marks and remote usage per account | in `state.json` (`accountLimits`: account id → epoch seconds; account id → 5 h / 7 d percentages, reset times and report time) | Not secret. Validated on load (known account ids, finite values in range, nothing expired, at most 200 entries); not in backups. See [Switching account on usage limit](#switching-account-on-usage-limit). |
 | Claude credentials | untouched | Orchestra never writes Claude's files on this computer (on an SSH host it writes one `statusLine` entry only when you confirm it, see *Claude status from SSH hosts*). By default it never reads OAuth tokens either (only the identity block of `.claude.json`). The one exception is the opt-in usage query below. |
 | Remote Claude account tokens (opt-in) | Windows Credential Manager, service `dev.orchestra.app`, entry `claude-token:<account id>` | A `claude setup-token` token you paste. Write-only from the UI; `state.json` keeps only the flag `hasToken`; never in backups. Leaves the vault only to be typed into a remote Claude pane's SSH session (see [Remote Claude](#remote-claude-opt-in-an-account-token-on-an-ssh-host)). Also the only thing a *token-only* account is ([below](#token-only-accounts)). |
 
@@ -405,8 +406,9 @@ It changes nothing in how the token travels; it only removes the local side:
 - **Its own list.** These accounts are saved under `sshOnlyAccounts` in `state.json` (id, name, color, `provider: 'claude'`,
   the `sshOnly` marker and `hasToken`), never in `accounts`, and their type has no folder field. Everything that works with
   local accounts (launching Claude, the folder scans, quota files, the usage query and its token reader, hooks and the status
-  line wrapper, Super Intelligence, tags, automatic choice and switching on a usage limit, and the Rust code that reads
-  `accounts` from `state.json`) never sees them. An `accounts` entry marked `sshOnly`/`tokenOnly` is dropped when the state
+  line wrapper, Super Intelligence, automatic choice and switching on a usage limit, and the Rust code that reads
+  `accounts` from `state.json`) never sees them. Account tags may list them, but a local launch with a tag only takes the
+  tag's folder members (see [Which account a host uses](#which-account-a-host-uses-tags-host-default-click)). An `accounts` entry marked `sshOnly`/`tokenOnly` is dropped when the state
   loads, so it can't turn into a folder account.
 - **The token first.** Creating one writes the token to the vault first (same `claude-token:` validation in Rust) and saves the
   state at once; the account is added only if that worked (at most 100). No folder is created and no process starts. Removing
@@ -432,11 +434,49 @@ It changes nothing in how the token travels; it only removes the local side:
   `hasToken`, never the token (`claude-token:` entries stay outside the encrypted backup's allowlist). On import they are
   matched by id only, never by folder, and never become folder accounts. A restore never deletes a token: Replace keeps the
   token-only accounts here when the file has none, and keeps those that hold a token here when the file brings others. Their
-  usage, when a remote pane reports it, stays in memory.
+  usage, when a remote pane reports it, is kept in `state.json` (`accountLimits`, percentages and times only), never in a backup.
 - **Downgrade.** An older Orchestra doesn't know the list and drops it on its next save, but keeps launching the remote panes
   that name those accounts (it doesn't check that the account exists; Rust only checks that the vault entry does), with no card
   to remove their tokens. Back on this version those panes become plain SSH panes. To remove the tokens without going back,
-  delete the `claude-token:<id>` entries in Credential Manager.
+  delete the `claude-token:<id>` entries in Credential Manager. An older Orchestra also drops token-only members from tags and
+  ignores hosts' *Claude accounts* default and the panes' tag (a click on a host is a shell there).
+
+### Which account a host uses (tags, host default, click)
+
+**Rule change (stated and justified here).** Until now a token only went to a host from an explicit menu choice: *Open Claude
+here* → an account, or → *Automatic* (the account policy among the accounts with a token). Three things now choose the account
+too, and one more action sends it:
+
+- **Tags** may hold token-only accounts, and *Open Claude here* offers each tag with a member that holds a token. A tag picks
+  with its own queue and policy, but **only among its members that hold a token** (`hostclaude.ts` `resolveRemote`; the
+  candidates are `tokenAccounts` and nothing else). A local launch with a tag only takes its folder members, so a token-only
+  account never reaches a local terminal.
+- **A host's default** (*Claude accounts* in the host dialog: automatic, a tag or an account), saved by id in `state.json`
+  (`claudeAccount`). It is what plain *Open Claude here* and a click use. It can only narrow the same set: an account named there
+  that has no token (or was removed) is refused at launch as before, and removing a tag or account clears it.
+- **A click on a saved host** (Settings → Agents → *Clicking a host opens Claude*, on by default, only effective while remote
+  Claude is on and some account holds a token) opens Claude there with the host's default, so it **sends a token without a
+  menu**. Shift+click, Shift+Enter in Ctrl+K and *Connect (shell)* open the shell. Like `remoteClaude`, this setting is never
+  imported from a pasted JSON or a backup (`NEVER_IMPORTED_KEYS`) and is not exported. Dragging a host onto the grid stays a shell.
+
+Why this is acceptable: every one of these paths ends in the same launch as before (`open({ kind: 'remoteclaude' })`), with the
+same Rust checks: the setting, a `claude-token:` entry, the exact `ssh` argument shape, and `StrictHostKeyChecking=yes`, so a
+token still only reaches a host whose key is already in `known_hosts` (a first click on a never-connected host fails in `ssh`
+and sends nothing; connect once with Shift+click). Automatic already sent a token to any saved host from one menu click; a click
+on the host is the same action one level up, and only for users who turned remote Claude on and pasted a token.
+
+What a file can do: the host default travels in the full backup with the hosts (exported as is, ids only). On import it is mapped
+exactly like tag members: through the accounts the same file brings (Merge maps a file account onto the one here with the same
+folder, or the default account onto the default; a token-only one onto the one here with that id) and the tags it brings (a
+tag with the same name here is that tag); any id the file does not own is dropped, and without *Accounts* ticked every imported
+default is dropped (on *Replace*, a host that was already here keeps its own). Replace sends members and defaults through one
+file-id → final-id map, so a file account re-IDed because a token-only account here holds that id never lands on that account.
+So a backup can make a click on **one of its own hosts** use **one of your accounts that holds a token** (the one it maps to)
+instead of the account policy. That is the delta over what an imported host could already get (an automatic pick among the same
+accounts); under the *Manual* policy, where Automatic would ask, a file default does pick. As before, only import backups you
+made yourself, and an unknown host key still stops the token. A Merge can also add your token-only accounts to a local tag of the
+same name when the file names their ids; the tag still only picks among accounts that hold a token, on hosts you point at it.
+`exportHosts` (*Export hosts*) never writes the default: it names this computer's ids.
 
 ### Kept alive (tmux)
 
@@ -644,6 +684,17 @@ the user's own signed-in Claude accounts, chosen by the user's policy. Printed t
 write to the PTY; nothing is typed into the terminal, and the prompt is not sent again. The lines Orchestra writes about the switch
 are tested never to match the patterns, whatever the account names. The scan reads at most 400 rows below that row.
 
+Panes opened with an account tag rotate inside that tag (its queue and policy, `nextAccountInTag`), and only while both the
+global switch and the tag's own *Rotate on usage limit* are on; a manual switch to an account outside the tag takes the pane out
+of it. *Next account in tag* in a pane's header is the manual form of the same switch (asks again while a turn runs or the prompt
+has unsent text). One account change at a time per pane: the manual switch, that button and the automatic rotation share a lock,
+and each re-checks the pane after every wait. The limit an account hit (`limitedUntil`) is saved in `state.json`, so it still
+counts after a restart; on load a mark must name a known account and end within 8 days. A wrong mark (a notice without a
+readable time counts 5 h) can be cleared from the account's menu (*Clear limit mark*). The 5 h / 7 d usage a remote Claude
+reports (OSC 7502, untrusted terminal output) is saved too, clamped to 0..100 % with plausible times; a newer quota file wins
+over it, as in memory. A host could already mark its account as nearly exhausted for the session; now that lasts until the
+report is 8 days old or a newer one arrives.
+
 ## Resuming Claude sessions
 
 With *Resume Claude conversations on restart* (on by default) a pane is relaunched with `claude --resume <id>`. The id comes from the
@@ -672,7 +723,10 @@ host get their spec rebuilt from the host at load time anyway). Settings go thro
 Account tags are capped (30 tags, 100 members, 40-character names without control or bidi characters; more tags reject the file), keep
 only members that are Claude accounts of the same file, and on merge every member is mapped through the imported accounts (an id that
 is not one of the file's accounts is dropped, so a file cannot point a tag at an unrelated local account). The local "last used" mark
-of a tag is neither exported nor imported. A host's `claudeStatus` is neither exported nor imported.
+of a tag is neither exported nor imported. A tag's members may be token-only accounts of the same file (mapped by id); its
+*Rotate on usage limit* switch travels. A host's `claudeStatus` is neither exported nor imported; its *Claude accounts*
+default is, mapped like tag members (see [Which account a host uses](#which-account-a-host-uses-tags-host-default-click)).
+*Clicking a host opens Claude* is never exported or imported.
 
 **MCP agent access is never imported.** A host's `agentAccess` is not exported any more (nor by *Copy hosts as JSON*), and the
 level in a file, plain or encrypted, older or newer, is ignored: on *Merge* an added host gets `none` and an existing one is not

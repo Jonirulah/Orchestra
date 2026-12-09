@@ -1,8 +1,9 @@
 // Token-only Claude accounts ("SSH-only" in the code): an account that exists only as a `claude setup-token` token in the
 // vault (`claude-token:<id>`), usable only by "Open Claude here" on saved SSH hosts (remote Claude, opt-in). It has NO local
 // folder, so it lives in its own list (`sshOnlyAccounts` in state.json and in backups), never in `accounts`: everything that
-// iterates `accounts` (local launch, folder scans, quota files, usage query, hooks, Super Intelligence, tags, the Rust side
-// that reads state.json) cannot see one, and the type has no `dir` for code to read by mistake.
+// iterates `accounts` (local launch, folder scans, quota files, usage query, hooks, Super Intelligence, the Rust side that
+// reads state.json) cannot see one, and the type has no `dir` for code to read by mistake. Account tags may list one: a local
+// launch with a tag only takes the folder members (its candidates are `claudeAccounts`), a remote one only token holders.
 // Pure (no Svelte or Tauri), tested with node --test. The token itself never reaches this module: only the `hasToken` flag.
 //
 // Why "sshOnly" and not "tokenOnly": backup.ts drops every key whose name looks like a secret (/token/i), so a key called

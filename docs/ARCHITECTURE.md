@@ -81,7 +81,11 @@ logged-out and exhausted accounts and falls back to round-robin when no quota da
 signed-in Claude members of the tag, skips exhausted ones, and breaks ties by the queue starting after the last account used;
 `exclude` lets a rotation on a limit stay inside the tag without going back to the exhausted account. Tags are top-level data in
 `state.json` (`accountTags`, next to `ignoredDirs`), validated with `normalizeTags` and pruned to existing Claude accounts with
-`pruneTags`; they travel in the backup with the accounts section, members remapped through the account id map.
+`pruneTags` (folder Claude accounts and token-only ones); they travel in the backup with the accounts section, members remapped
+through the account id map. A pane opened with a tag keeps `pane.tagId`; `onLimitNotice` then rotates with
+`nextAccountInTag` (autorotate.ts) when `tagRotates(tag, autoRotateOnLimit)`, and `nextInTag` is the header button. Manual switch,
+button and rotation share one per-pane lock (`lockPane`). `acclimits.ts` validates the saved `accountLimits` (limit marks and the
+remote quota of `RemoteClaudeHub`, seeded with `seedQuota`) and gives the menus `limitState` / `limitText`.
 
 ## Accounts by provider
 
@@ -235,6 +239,12 @@ compared with `idKey` (lower case, as Credential Manager compares names). `refre
 is in neither list into a plain SSH pane (nothing run on the server). `demoteFor(id)`, after the user removes an account or its
 token, ends the kept-alive sessions that run with it (`accountId` or `liveAccountId`; `endOnServer` builds its own spec) and
 demotes the panes that fail `launchableAccount`. *Automatic* on a host rotates with `settings.lastRemoteAccountId`, not `lastAccountId`.
+
+Which account a remote pane uses (`hostclaude.ts`): `openRemoteClaude(hostId, target)` resolves a `ClaudeTarget` (automatic, a tag or
+an account; `null` = the host's `claudeAccount`) with `resolveRemote`, whose candidates are only `tokenAccounts`. `clickHost` is the
+sidebar / palette click, gated by `clickOpensClaude` (remote Claude on, `hostClickClaude` on, a token account). `pruneAccountRefs`
+clears pane tags and host defaults that name a removed tag or account (also after a backup restore); `backup.ts` maps host
+defaults through the same account / tag maps as tag members (`pruneHostDefaults` at the end).
 
 ## SSH vault (`vault.rs`)
 

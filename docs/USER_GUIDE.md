@@ -110,18 +110,29 @@ in there and without installing anything.
 4. **The host key must already be known**: connect once to the host with a normal pane and accept its fingerprint. Remote Claude panes
    never accept an unknown key.
 5. Optional: in the host dialog, **Claude folder on this host** (`~`, `~/app` or `/srv/app`; empty = `~`).
-6. Right-click the host → **Open Claude here** → *Automatic* (your account policy, among the accounts with a token) or an account.
+6. Right-click the host → **Open Claude here** → *Automatic* (your account policy, among the accounts with a token), a tag (its
+   queue and policy, among its members with a token) or an account. Or just **click the host** (below).
+
+**A click opens Claude.** While remote Claude is on and at least one account holds a token, a click on a saved host (or Enter
+on it in Ctrl+K) opens Claude there; **Shift+click**, **Shift+Enter** in Ctrl+K or the menu's **Connect (shell)** open the shell.
+Dragging a host onto the grid still opens a shell. Turn it off in Settings → Agents → *Clicking a host opens Claude*. Which
+account a click uses is the host's **Claude accounts** choice in its dialog: *Automatic* (default: the account policy), a tag or
+one account. *Open Claude here* lists that choice first (*Host default (…)*). With the *Manual* policy and *Automatic* as the host's
+choice, a click shows the list of accounts instead. A host whose key is not known yet fails in `ssh` with nothing sent: Shift+click
+to connect once and accept the key.
 
 **An account that is only a token.** If the Claude account is signed in somewhere else (another computer, the server) and you
 don't want a folder for it here, use **Add account → Claude → Token only (SSH hosts)**: give it a name and paste the token made
 with `claude setup-token`. No folder is created, no terminal opens and nothing of it runs on this computer. It shows up only in
 *Open Claude here* (marked *token only*) and in Settings → Accounts under *Token only · SSH hosts*, where you can rename it,
 change its color, replace its token or remove it (removing it deletes its token: the token is all it is). It is never offered for
-local terminals, *Claude · auto*, switching account on a usage limit or account tags, and has no usage bars in the sidebar.
+local terminals, *Claude · auto* or switching account on a usage limit, and has no usage bars in the sidebar. It can be in an
+account tag: on an SSH host the tag uses it, a local terminal opened with that tag never does.
 With the setting off it stays saved but nothing can use it. A backup brings its name and color but not its token: paste the
 token again on the other computer (its card says *no token on this computer*). *Automatic* keeps its own rotation, separate
-from *Claude · auto*; a token-only account only has usage data once one of its panes reported it (hosts with *Claude status*),
-so under *Most free* or *Soonest reset* an account without data comes after the ones with data. Removing it turns its Claude
+from *Claude · auto*; a token-only account only has usage data once one of its panes reported it (hosts with *Claude status*;
+the last report is kept across restarts), so under *Most free* or *Soonest reset* an account without data comes after the ones
+with data. Removing it turns its Claude
 panes into plain SSH panes and ends their kept-alive sessions on the server; it doesn't revoke the token (do that in your Claude
 account if it leaked).
 
@@ -503,9 +514,20 @@ and "Night jobs" (a spare account first, the paid ones as reserve, *In order*). 
 - **Open with a tag**: the sidebar shows one row per tag under **Claude · auto**; an empty cell shows a chip per tag when there are
   three or fewer. **Claude · auto** itself keeps using the global *Account selection policy*, and opening with a tag does not move
   the global round-robin.
+- **On SSH hosts**: *Open Claude here* offers each tag that has a member with a token, and a host can use a tag as its
+  default (*Claude accounts* in the host dialog). There the tag picks only among its members that hold a token, token-only
+  accounts included (they are listed in the tag editor marked *token only*). A local terminal opened with a tag only uses its
+  members that have a folder here; a tag without any is not shown under *Claude · auto*.
+- **The pane remembers its tag** (local and remote). Rotation on a usage limit then stays inside the tag, with its queue and
+  policy. Each tag has its own **Rotate on usage limit** switch (on by default); the global *Switch account on usage limit*
+  must be on too. A local Claude pane opened with a tag has a button with the tag's name in its header: **Next account in tag**
+  moves it now to the tag's next free account (resuming the conversation when that account has a copy). While Claude is busy or
+  you have text typed, it asks for a second click. Switching the pane by hand to an account outside the tag takes it out of the
+  tag. Deleting a tag takes it off its panes and off the hosts that used it.
 - Tags hold Claude accounts only: other agents have no quota to choose by. Removing an account takes it out of every tag.
 - Tags travel in the full backup with *Accounts*. **Merge** adds the new members to a tag with the same name (keeping its policy)
-  and adds the other tags; **Replace** brings the file's tags.
+  and adds the other tags; **Replace** brings the file's tags. A host's *Claude accounts* choice travels with the host, mapped to
+  the accounts and tags of the same file (dropped when *Accounts* is not ticked).
 
 ### Switch account on usage limit
 
@@ -519,6 +541,11 @@ weekly notice if the usage bars know it, otherwise 5 h).
   accounts, skipping the one that hit the limit, the ones whose usage bars say they are exhausted and the ones that showed the notice
   earlier. So it never goes back and forth between two exhausted accounts.
 - **All exhausted:** it does not switch; the notice says which account frees up first and when.
+- **Panes opened with a tag** stay inside the tag (see *Account tags*), and only rotate while that tag's own switch is on.
+- **Limit marks last:** an account that showed the notice counts as limited until the time the notice gave, also after you restart
+  Orchestra. The account menus (the pane's account switcher and *Open Claude here*) mark limited and exhausted accounts with the
+  time they free up. If a mark is wrong, the account's right-click menu has **Clear limit mark**. Notices are only watched for
+  while this setting is on; exhausted usage bars count either way.
 - **When it does not switch:** the terminal has no conversation yet, or no other free account has a copy of it (an account
   without it is skipped and the next one is tried) (accounts added
   by Orchestra link the shared `projects` folder, so this is rare; an account folder made by hand without that link never
