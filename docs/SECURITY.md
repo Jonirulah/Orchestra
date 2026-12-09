@@ -1229,7 +1229,13 @@ host. A remote pane's account and tag go through the import's account and tag ma
 could be an unrelated one here), and its host must be one the hosts section mapped. And a remote pane of an imported tab comes back
 **held** (`imported`): it starts only when you click *Start*, which names the server and the account whose token it sends. This closes
 the chain *file host + its host key + a remote pane on the file's default account, mapped by Merge onto your token-holding default,
-launched on mount*: the pane is plain SSH (the token is yours, the host is theirs) and nothing launches on mount.
+launched on mount*: the pane is plain SSH (the token is yours, the host is theirs) and nothing launches on mount. A restored remote
+pane on a host the import added never switches account by itself: it loses its tag and the host's *Claude accounts* default is set to
+that pane's account (pinned), so rotation on a usage limit, timed by output that server prints, can't type another local token
+there. The list names each host by where it really goes (`name (user@host:port)`; the file chooses the name) and counts the
+kept-alive panes (their token is sent again, unattended, if the server's session is gone). A host key is not written for a server
+that a host already here also reaches (another user, the same host and port). Account ids are compared as Credential Manager
+compares names (case-insensitively), so a file account `ACC-x` never shares the vault entry of `acc-x` here.
 
 ## Saved tabs and closed tabs
 
@@ -1237,7 +1243,9 @@ A saved tab (and Duplicate) keeps a remote Claude pane whole: account, tag, fold
 only the token entry's account id, never the spawn part (`remoteClaude`, which names the vault entry) and never the token: the pane is
 rebuilt from its saved host and account at launch, as at startup. A saved remote pane also stores its host's destination
 (`destinationKey`) when it was saved; reopened against a host that now points elsewhere, it comes back as a plain SSH pane (its token
-must not go to another server). Saving keeps each Claude pane's conversation (a local one by id: the account folder is this PC's); a
+must not go to another server); one saved without a destination (its host was gone) comes back as a plain SSH pane too, as does a
+pane held because its host was gone once you retry it (fail closed; *Open a copy* runs the same check). Saving keeps each Claude
+pane's conversation (a local one by id: the account folder is this PC's); a
 conversation or kept-alive session already open in another pane is never opened twice: the pane is **held** (`elsewhere`) with *Go to
 it* / *New conversation here*, and a remote pane about to launch is checked the same way whatever brought it (a saved tab, the closed
 tabs, a backup, a restart). A pane whose host or account is gone is held too (never demoted or dropped), so a saved tab never loses

@@ -196,7 +196,7 @@
   let tokensPick = $state(false);
   /** «Also restore trust settings»: off by default, and off again whenever the file, the mode or a section changes. */
   let trustPick = $state(false);
-  $effect(() => { void mode; void JSON.stringify(picks); void parsed; trustPick = false; });
+  $effect(() => { void mode; void JSON.stringify(picks); void parsed; void tokensPick; void secretsPick; trustPick = false; });
 
   /** The merge or replace as it would run now (pure), for the trust list. */
   function simulate(): { r: BackupResult; sections: BackupSections } | null {
@@ -231,7 +231,7 @@
       case 'claudeStatus': return t('settings.data.trust.claudeStatus', { host: i.host });
       case 'claudeShared': return t('settings.data.trust.claudeShared', { host: i.host });
       case 'hostArgs': return t(i.bypass ? 'settings.data.trust.hostArgsBypass' : 'settings.data.trust.hostArgs', { host: i.host, args: i.args.join(' ') });
-      case 'remotePanes': return t('settings.data.trust.remotePanes', { n: i.n, host: i.host, account: i.account });
+      case 'remotePanes': return t(i.kept ? 'settings.data.trust.remotePanesKept' : 'settings.data.trust.remotePanes', { n: i.n, host: i.host, account: i.account, kept: i.kept });
       case 'paneArgs': return t(i.bypass ? 'settings.data.trust.paneArgsBypass' : 'settings.data.trust.paneArgs', { n: i.n });
       case 'hostKey': return t('settings.data.trust.hostKey', { host: i.host, fps: i.fingerprints.join(', ') });
     }

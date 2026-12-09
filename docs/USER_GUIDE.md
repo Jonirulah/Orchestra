@@ -144,7 +144,7 @@ The **layers** button next to the tabs lists your saved tabs and, below them, th
 - **Open** a saved tab: its panes come back and each Claude resumes its conversation (a local one if its transcript is still on
   this computer). If its tab is already open, Orchestra goes there instead. **Open a copy** (the **+** in the list) makes an unlinked
   tab with new conversations: use it for a tab you keep as a template.
-- **Keep saved tabs up to date** (Settings → General, on by default): a linked tab updates its saved copy by itself when you open,
+- **Keep saved tabs up to date** (Settings → General, on by default; off if you already had saved tabs when you updated): a linked tab updates its saved copy by itself when you open,
   close or move panes, change the layout or the conversation; renaming the tab renames it too when that name is free. Off: it only
   changes when you overwrite it.
 - **Duplicate** keeps remote panes too, with new conversations (and new kept-alive sessions).

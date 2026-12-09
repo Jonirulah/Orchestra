@@ -30,7 +30,7 @@ export type TrustItem =
   | { kind: 'claudeStatus'; host: string }
   | { kind: 'claudeShared'; host: string }
   | { kind: 'hostArgs'; host: string; args: string[]; bypass: boolean }
-  | { kind: 'remotePanes'; host: string; account: string; n: number }
+  | { kind: 'remotePanes'; host: string; account: string; n: number; kept: number }
   | { kind: 'paneArgs'; n: number; bypass: boolean }
   | { kind: 'hostKey'; host: string; fingerprints: string[] };
 
@@ -60,7 +60,11 @@ function remoteAllowed(p: AnyPane, r: BackupResult, tokens: readonly string[]): 
   return isServerLogin(p.remote.accountId) || !r.origin.addedHosts.includes(p.ref) || tokens.includes(p.remote.accountId);
 }
 
-const hostName = (h: Host): string => h.name || h.host;
+/** A host as the list shows it: its name AND where it really goes (the file chooses the name). */
+const hostName = (h: Host): string => {
+  const dest = `${h.user ? `${h.user}@` : ''}${h.host}${h.port ? `:${h.port}` : ''}`;
+  return h.name && h.name !== h.host ? `${h.name} (${dest})` : dest;
+};
 function accountName(st: BackupState, id: string): string {
   if (isServerLogin(id)) return id;
   const a = st.accounts.find((x) => x.id === id) ?? (st.sshOnlyAccounts ?? []).find((x) => x.id === id);
@@ -105,15 +109,16 @@ export function trustPlan(r: BackupResult, sections: BackupSections, picks: Back
     }
     if (Object.keys(ht).length) plan.hosts[h.id] = ht;
   }
-  const groups = new Map<string, { host: string; account: string; n: number }>();
+  const groups = new Map<string, { host: string; account: string; n: number; kept: number }>();
   let withArgs = 0, bypass = false;
   for (const { p } of filePanes(st, r)) {
     if (!remoteAllowed(p, r, tokens)) continue;
     const h = st.hosts.find((x) => x.id === p.ref);
     if (!h || !p.remote) continue;
     const key = `${h.id}|${p.remote.accountId}`;
-    const g = groups.get(key) ?? { host: hostName(h), account: accountName(st, p.remote.accountId), n: 0 };
+    const g = groups.get(key) ?? { host: hostName(h), account: accountName(st, p.remote.accountId), n: 0, kept: 0 };
     g.n++;
+    if (p.remote.tmux) g.kept++;
     groups.set(key, g);
     if (p.remote.args?.length) { withArgs++; if (p.remote.args.includes(BYPASS_FLAG)) bypass = true; }
   }
@@ -122,6 +127,10 @@ export function trustPlan(r: BackupResult, sections: BackupSections, picks: Back
   for (const k of knownHosts) {
     const h = added(k.hostId);
     if (!h || !k.fingerprints.length) continue;
+    // Never for a server one of the hosts already here also reaches (another user, the same host and port): its key would be
+    // pinned for that host too.
+    const place = (x: Host) => `${x.host.trim().toLowerCase().replace(/\.$/, '')}:${x.port ?? 22}`;
+    if (st.hosts.some((x) => x.id !== h.id && !r.origin.addedHosts.includes(x.id) && place(x) === place(h))) continue;
     plan.hostKeys.push({ hostId: k.hostId, host: h.host, ...(h.port ? { port: h.port } : {}), ...(h.user ? { user: h.user } : {}), ...(h.proxyJump ? { proxyJump: h.proxyJump } : {}) });
     plan.items.push({ kind: 'hostKey', host: hostName(h), fingerprints: [...k.fingerprints] });
   }
@@ -136,6 +145,7 @@ export function trustPlan(r: BackupResult, sections: BackupSections, picks: Back
 export function finishImport(r: BackupResult, opts: { plan: TrustPlan | null; tokens: readonly string[] }): BackupState {
   const st = JSON.parse(JSON.stringify(r.state)) as BackupState;
   const trusted = !!opts.plan;
+  const pinned = new Map<string, string>();
   for (const { p, live } of filePanes(st, r)) {
     if (!p.remote) continue;
     if (!trusted || !remoteAllowed(p, r, opts.tokens)) {
@@ -145,7 +155,14 @@ export function finishImport(r: BackupResult, opts: { plan: TrustPlan | null; to
       continue;
     }
     if (live) (p as Pane).held = 'imported';
+    // On a host this import added, the pane never switches account by itself: rotation would type another local token into
+    // a server the file brought, timed by output that server prints. No tag, and the host pinned to the pane's account.
+    if (r.origin.addedHosts.includes(p.ref!)) {
+      delete p.tagId;
+      pinned.set(p.ref!, p.remote.accountId);
+    }
   }
+  if (pinned.size) st.hosts = st.hosts.map((h) => (pinned.has(h.id) ? { ...h, claudeAccount: isServerLogin(pinned.get(h.id)) ? { server: true as const } : { account: pinned.get(h.id)! } } : h));
   if (opts.plan) {
     for (const k of opts.plan.settings) st.settings = { ...st.settings, [k]: true };
     st.hosts = st.hosts.map((h) => {

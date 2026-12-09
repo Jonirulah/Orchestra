@@ -370,6 +370,9 @@ class AppState {
       // This computer's own state: read `full` (remote panes, conversations). Older states: no key = empty list.
       this.savedWorkspaces = SW.normalizeSaved(st?.savedWorkspaces, { full: true });
       this.closedTabs = SW.normalizeClosed(st?.closedTabs, { full: true });
+      // Updating with saved tabs already there: opening one used to make an independent copy (maybe a template), so autosave
+      // starts off for them; new installs get it on.
+      if (st?.settings && typeof st.settings === 'object' && !('autosaveTabs' in st.settings) && this.savedWorkspaces.length) this.settings = { ...this.settings, autosaveTabs: false };
     } catch { /* corrupt state: start clean */ }
     // A custom theme that can no longer be loaded: fall back to the built-in one silently.
     if (!hasTheme(this.settings.theme, this.customThemes)) this.settings = { ...this.settings, theme: DEFAULT_THEME };
@@ -3026,7 +3029,8 @@ class AppState {
     for (const w of this.workspaces) for (const p of w.panes) {
       const r = p.remote;
       if (!r || (r.accountId !== id && r.liveAccountId !== id)) continue;
-      if (r.tmux) this.endOnServer(p);
+      // A held pane never ran here: a session named by one held `elsewhere` is another pane's, by one held `imported` the file's.
+      if (r.tmux && p.held !== 'elsewhere' && p.held !== 'imported') this.endOnServer(p);
       if (!isServerLogin(r.accountId) && !launchableAccount(this.accounts, this.sshOnlyAccounts, r.accountId)) {
         this.demote(p, p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined);
       } else if (r.liveAccountId) {
@@ -3448,6 +3452,16 @@ class AppState {
    * HELD, not dropped: host or account gone, or the conversation open in another pane. Returns the tab, or the id of the open
    * tab that already holds every one of its panes.
    */
+  /** A saved remote pane against its host here: held when the host is gone, a plain SSH pane when the host does not have the
+   *  destination it was saved with, or none was saved (fail closed: its token must not go to another server). True = still a
+   *  remote pane that can be rebuilt. */
+  private savedRemoteOk(p: Pane, sp: SavedPane | undefined): boolean {
+    if (!p.remote) return false;
+    const h = p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined;
+    if (!h) { p.held = 'host'; return false; }
+    if (!sp?.remote?.dest || sp.remote.dest !== destinationKey(h)) { this.demote(p, h); return false; }
+    return true;
+  }
   private restoreTab(sw: SavedWorkspace, name?: string): Workspace | { openIn: string } {
     const src = $state.snapshot(sw) as SavedWorkspace;
     const ws = SW.fromSaved(src, name);
@@ -3455,15 +3469,14 @@ class AppState {
     ws.panes.forEach((p, i) => {
       const sp: SavedPane | undefined = src.panes[i];
       if (p.remote) {
-        const h = p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined;
-        if (!h) { p.held = 'host'; return; }
-        if (sp?.remote?.dest && sp.remote.dest !== destinationKey(h)) { this.demote(p, h); return; }
+        if (!this.savedRemoteOk(p, sp)) return;
         if (!isServerLogin(p.remote.accountId) && !this.remoteAccountById(p.remote.accountId)) { p.held = 'account'; return; }
         return;
       }
       if (p.kind === 'agent') {
         const acc = this.accountById(p.ref);
-        if (!acc) { if (p.ref) p.held = 'account'; return; }
+        // Held: its conversation stays with it (no folder yet: set when it starts), so autosave writes it back as it was.
+        if (!acc) { if (p.ref) { p.held = 'account'; if (sp?.session && isSessionId(sp.session)) p.lastSession = { id: sp.session, dir: '', since: Date.now() }; } return; }
         if (sp?.session && isSessionId(sp.session)) p.lastSession = { id: sp.session, dir: acc.dir, since: Date.now() };
       }
     });
@@ -3493,8 +3506,10 @@ class AppState {
     const sw = this.savedWorkspaces.find((s) => s.id === savedId);
     if (!sw) return;
     if (copy) {
-      const ws = SW.fromSaved($state.snapshot(sw) as SavedWorkspace);
+      const src = $state.snapshot(sw) as SavedWorkspace;
+      const ws = SW.fromSaved(src);
       normalizeLayout(ws);
+      ws.panes.forEach((p, i) => { if (p.remote) this.savedRemoteOk(p, src.panes[i]); }); // the same destination check
       this.freshPanes(ws);
       this.workspaces.push(ws);
       this.activeId = ws.id;
@@ -3586,10 +3601,14 @@ class AppState {
     if (!p?.held) return;
     const why = this.stillHeld(p);
     if (why) { p.held = why; this.toast(why === 'host' ? t('pane.held.still.host') : why === 'account' ? t('pane.held.still.account') : t('pane.held.still.elsewhere')); return; }
+    // Its host came back: but a held pane keeps no destination to check, so it comes back as a plain SSH pane of that host.
+    if (p.held === 'host' && p.remote) this.demote(p, p.ref ? this.hostById(p.ref) : undefined);
     const go = () => {
       const q = this.paneById(id);
       if (!q?.held) return;
       delete q.held;
+      const acc = q.kind === 'agent' ? this.accountById(q.ref) : undefined;
+      if (acc && q.lastSession && !q.lastSession.dir) q.lastSession = { ...q.lastSession, dir: acc.dir };
       T.dispose(id); // a terminal left from before is replaced: the pane launches anew when it mounts
       this.refreshSshSpec(q, true);
       this.rebuildAgentSpec(q);
@@ -3612,6 +3631,7 @@ class AppState {
     const p = this.paneById(id);
     const h = p?.ref ? this.hostById(p.ref) : undefined;
     if (!p?.held || !p.remote || !h) return;
+    if (p.remote.tmux) this.toast(t('store.toast.closedEvicted', { names: `${p.title} (${p.remote.tmux})` }));
     this.demote(p, h);
     p.held = 'imported'; // demote clears some reasons: still held until `startHeld` checks it and launches it (host key, persist)
     this.startHeld(id);
@@ -3628,7 +3648,10 @@ class AppState {
    *  the closed-tabs list, a backup, a restart. Returns true when it was held. */
   private holdIfElsewhere(p: Pane): boolean {
     if (!p.remote || p.held) return false;
-    const live = this.openConversations(p.id).filter((o) => T.has(o.paneId) || (!!this.live[o.paneId]?.state && this.live[o.paneId].state !== 'exited'));
+    // Running ones, and mounted ones earlier in tab order (two panes mounting in the same frame: the first one launches).
+    const order = this.allPanes.map((x) => x.id);
+    const live = this.openConversations(p.id).filter((o) => (!!this.live[o.paneId]?.state && this.live[o.paneId].state !== 'exited')
+      || (T.has(o.paneId) && order.indexOf(o.paneId) < order.indexOf(p.id)));
     if (!SW.openConflicts([this.convOf(p)], live).size) return false;
     p.held = 'elsewhere';
     this.persist();

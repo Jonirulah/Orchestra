@@ -815,7 +815,9 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
       if (!dupe && a.isDefault) dupe = state.accounts.find((x) => x.isDefault && providerOf(x) === p);
       if (dupe) { accMap.set(a.id, dupe.id); report.accountsSkipped++; continue; }
       const oldId = a.id;
-      if (byId.has(a.id) || sshHere.has(idKey(a.id))) a.id = freeId([...byId.keys(), ...sshHere], () => uid('acc'));
+      // Compared as vault names (Credential Manager ignores case): `ACC-x` from a file is not a new account next to `acc-x`
+      // here, or the two would share one `claude-token:` entry.
+      if ([...byId.keys()].some((k) => idKey(k) === idKey(a.id)) || sshHere.has(idKey(a.id))) a.id = freeId([...byId.keys(), ...sshHere], () => uid('acc'));
       accMap.set(oldId, a.id);
       state.accounts.push(a); byId.set(a.id, a); byDir.set(`${p}|${normDir(a.dir)}`, a);
       addedAccounts.push(a);
@@ -935,14 +937,14 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
   state.hosts = pruneHostDefaults(state);
   pruneLinks(state);
   const before = { saved: savedIds(current.savedWorkspaces), closed: savedIds(current.closedTabs) };
-  const accHere = new Set([...current.accounts.map((a) => a.id), ...(current.sshOnlyAccounts ?? []).map((a) => a.id)]);
+  const accHere = new Set([...current.accounts.map((a) => idKey(a.id)), ...(current.sshOnlyAccounts ?? []).map((a) => idKey(a.id))]);
   const origin: ImportOrigin = {
     workspaces: fileWs,
     saved: (state.savedWorkspaces ?? []).filter((s) => !before.saved.has(s.id)).map((s) => s.id),
     closed: (state.closedTabs ?? []).filter((c) => !before.closed.has(c.id)).map((c) => c.id),
     addedHosts: addedHosts.map((h) => h.id),
     accMap: Object.fromEntries(accMap),
-    addedAccounts: [...new Set(accMap.values())].filter((id) => !accHere.has(id)),
+    addedAccounts: [...new Set(accMap.values())].filter((id) => !accHere.has(idKey(id))),
   };
   return { state, report, hostMap: Object.fromEntries(hostMap), origin };
 }
@@ -1000,13 +1002,13 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     }
     if (replaceLocal) {
       // Same id as an account that already holds a token here: its vault entry (`claude-token:<id>`) is still valid.
-      const hadToken = new Set(current.accounts.filter((a) => a.hasToken).map((a) => a.id));
+      const hadToken = new Set(current.accounts.filter((a) => a.hasToken).map((a) => idKey(a.id)));
       // A folder account never takes an SSH-only account's id (as a vault name): it gets a new one.
       const sshKeys = new Set(ssh.map((a) => idKey(a.id)));
       const taken = [...src.accounts.map((a) => a.id), ...ssh.map((a) => a.id)];
       state.accounts = src.accounts.map((a) => {
         if (sshKeys.has(idKey(a.id))) { const id = freeId(taken, () => uid('acc')); taken.push(id); return { ...a, id, hasToken: undefined }; }
-        return hadToken.has(a.id) && providerOf(a) === 'claude' ? { ...a, hasToken: true } : a;
+        return hadToken.has(idKey(a.id)) && providerOf(a) === 'claude' ? { ...a, hasToken: true } : a;
       }).map((a) => { if (a.hasToken === undefined) delete a.hasToken; return a; });
       src.accounts.forEach((a, i) => accMap.set(a.id, state.accounts[i].id)); // same order; re-IDed ones map to their new id
       state.ignoredDirs = src.ignoredDirs;

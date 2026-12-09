@@ -105,7 +105,8 @@ test('1:1 on a new PC with trust and the token written: remote panes come back w
   assert.equal(p.remote?.tmux, 'orch-abcd1234');
   assert.deepEqual(p.remote?.args, ['--dangerously-skip-permissions']);
   assert.equal(p.held, 'imported', 'never launched on mount');
-  assert.equal(p.tagId, 'tag-1');
+  assert.equal(p.tagId, undefined, 'a pane on a host the file brought never rotates inside a tag');
+  assert.deepEqual(st.hosts[0].claudeAccount, { account: 'acc-w' }, 'and its host is pinned to that account (no automatic rotation)');
   assert.equal(st.accounts[0].hasToken, true);
   assert.equal(allRemote(st).length, 3);
   assert.equal(st.savedWorkspaces?.[0].panes[0].held, undefined, 'saved tabs are held when opened, not now');
@@ -242,4 +243,36 @@ test('replace: closed tabs come in without their links, saved tabs with their re
   assert.deepEqual(r.origin.addedHosts, ['h-srv']);
   const st = finishImport(r, { plan: trustPlan(r, sections, ALL_PICKS, ['acc-w']), tokens: ['acc-w'] });
   assert.equal(st.closedTabs?.[0].panes[0].remote?.accountId, 'acc-w');
+});
+
+test('a file account whose id differs only in case is a new account (one vault entry per account)', () => {
+  const sections = fullSections();
+  const here = emptyPc();
+  here.accounts = [acc('ACC-W', 'D:\other\.claude', { hasToken: true })];
+  const r = mergeBackup(here, sections, ALL_PICKS);
+  const to = r.origin.accMap['acc-w'];
+  assert.ok(to && to.toLowerCase() !== 'acc-w', `re-IDed, not sharing claude-token:acc-w (got ${to})`);
+  assert.ok(!r.origin.addedAccounts.some((id) => id.toLowerCase() === 'acc-w'));
+});
+
+test('host keys: never for a server a host already here reaches (another user, same host and port)', () => {
+  const sections = fullSections();
+  const here = emptyPc();
+  here.hosts = [host('h-mine', 'SRV.example.com', { user: 'root' })];
+  const r = mergeBackup(here, sections, ALL_PICKS);
+  assert.ok(r.origin.addedHosts.includes('h-srv'));
+  const plan = trustPlan(r, sections, ALL_PICKS, [], [{ hostId: 'h-srv', host: 'srv.example.com', port: 22, fingerprints: ['SHA256:abc'] }]);
+  assert.deepEqual(plan.hostKeys, []);
+});
+
+test('the trust list names where a host really goes, not only the name the file gave it', () => {
+  const file = source();
+  file.hosts[0].name = 'prod';
+  const sections = fullSections(file);
+  const r = mergeBackup(emptyPc(), sections, ALL_PICKS);
+  const plan = trustPlan(r, sections, ALL_PICKS, ['acc-w']);
+  const access = plan.items.find((i) => i.kind === 'access');
+  assert.ok(access && access.kind === 'access' && access.host === 'prod (me@srv.example.com)', JSON.stringify(access));
+  const panes = plan.items.find((i) => i.kind === 'remotePanes');
+  assert.ok(panes && panes.kind === 'remotePanes' && panes.kept === 3, 'kept-alive panes are counted');
 });

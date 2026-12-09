@@ -16,7 +16,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - **Saved tabs keep their conversations and remote panes.** Saving a tab keeps each Claude pane's conversation and remote Claude
   panes whole (account, tag, folder, name, arguments, kept alive); opening it resumes them, or goes to its tab if it is already open.
   *Duplicate* keeps remote panes too, with new conversations. **Open a copy** makes an unlinked tab from a saved one.
-- **Saved tabs keep themselves up to date** (Settings → General, on by default) and **recently closed tabs** (the last 20) reopen
+- **Saved tabs keep themselves up to date** (Settings → General, on by default; off after updating a state that already has saved
+  tabs, which may be templates) and **recently closed tabs** (the last 20) reopen
   exactly as they were, from the saved-tabs list.
 - **Panes that can't open as they were stay in the tab** (host or account gone, conversation already open elsewhere) with Retry,
   Go to it, New conversation here, Open as a plain SSH pane or Remove, instead of being dropped or turned into plain SSH panes.

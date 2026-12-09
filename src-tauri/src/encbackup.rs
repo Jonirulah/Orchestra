@@ -17,8 +17,9 @@
 //! - Format 3 also carries the known_hosts keys of the backup's hosts (public data). They are only appended, on import, for a
 //!   host the page names, whose name and port this PC's ssh resolves to the same place, and that has no key here yet.
 //!
-//! File format, version 3 (integers little-endian; same layout as version 2, which is still read, as is version 1). The whole header, public part included, is the AEAD associated data, so
-//! changing any byte of it (parameters, salt, nonce, version, ids, the public part) makes decryption fail:
+//! File format, version 3 (integers little-endian; same layout as version 2, which is still read, as is version 1). The whole
+//! header, public part included, is the AEAD associated data, so changing any byte of it (parameters, salt, nonce, version,
+//! ids, the public part) makes decryption fail:
 //!
 //! ```text
 //! offset size field
@@ -31,7 +32,7 @@
 //!     20   16 salt (random)
 //!     36    1 AEAD id (1 = XChaCha20-Poly1305)
 //!     37   24 nonce (random)
-//!     61    2 length N of the public part (version 2 only; 1..=512)
+//!     61    2 length N of the public part (versions 2 and 3; 1..=512)
 //!     63    N public part: UTF-8 JSON {"exportedAt":"2026-12-09T10:00:00Z","device":"PC-NAME"} ("device" optional)
 //!  63+N     - ciphertext || 16-byte Poly1305 tag (version 1: from offset 61)
 //! ```
@@ -39,9 +40,6 @@
 //! The header version and the payload version go together: header 1 and 2 hold payload 1 (no tokens, no known hosts; the
 //! backup inside is a plain one), header 3 holds payload 2 (the backup inside is the full one: remote panes, conversations,
 //! closed tabs and trust settings, which the page only applies through its own opt-ins). Any other pair is refused.
-//!
-//! ```text
-//! ```
 //!
 //! The public part is readable without the passphrase (`peek`), so the import screen can say when and where the file was made
 //! before asking for it. It never holds anything secret: the export time and, unless turned off in Settings, the PC's name.

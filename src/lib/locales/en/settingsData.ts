@@ -163,4 +163,5 @@ export default {
   "settings.data.trust.setMcpExposeLocal": "Setting: show local terminals to agents (MCP)",
   "settings.data.trust.done": "Trust settings restored: {n}.",
   "settings.data.trust.doneHostKeys": "Host keys added: {written}; already known here: {kept}; not added: {skipped}.",
+  "settings.data.trust.remotePanesKept": "{n} remote Claude panes on {host} with «{account}», {kept} kept alive (starting one sends that account's token there, and again by itself if that server's session is gone)",
 } as const;
