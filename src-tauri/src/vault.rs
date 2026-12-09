@@ -6,7 +6,7 @@
 //!   backup (`encbackup.rs`), which encrypts the allowlisted entries into a file it writes itself, or, for an account token
 //!   (`claude-token:<id>`, opt-in remote Claude), through `pty::send_token`: typed into that pane's own PTY after the
 //!   server's handshake marker, for the remote `claude` (see `remote_launch.rs`). The askpass never answers with a token,
-//!   and the encrypted backup never carries one.
+//!   and the encrypted backup carries one only with its own export opt-in (encrypted, `encbackup.rs`).
 //! - Environment variables of local processes carry the key's NAME, never the value.
 //! - None of this writes secrets to logs or error messages.
 

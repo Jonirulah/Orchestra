@@ -3613,6 +3613,7 @@ class AppState {
     const h = p?.ref ? this.hostById(p.ref) : undefined;
     if (!p?.held || !p.remote || !h) return;
     this.demote(p, h);
+    p.held = 'imported'; // demote clears some reasons: still held until `startHeld` checks it and launches it (host key, persist)
     this.startHeld(id);
   }
   /** «Go to it»: the tab and pane where the conversation of a held pane is open. */

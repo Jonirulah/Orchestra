@@ -283,13 +283,18 @@ fn launch_builds_the_command_and_arms_a_fresh_handshake() {
 }
 
 #[test]
-fn encrypted_backup_never_carries_an_account_token() {
-    // The encrypted backup's allowlist (encbackup.rs) must keep `claude-token:` entries out: they are never exported,
-    // read or written, and cannot be renamed into an allowlisted entry on import.
-    for key in ["claude-token:a-1", "claude-token:host:h1:password", "host:h1:password:claude-token"] {
-        assert!(crate::encbackup::classify(key).is_none(), "{key}");
+fn encrypted_backup_carries_an_account_token_only_as_a_token() {
+    // The encrypted backup may carry `claude-token:` entries (format 3, with its export opt-in), but only as tokens: never
+    // renamed into or from another entry (the askpass would hand a token copied into `host:<id>:password` to a server), and
+    // only with the exact prefix and a simple id.
+    assert!(matches!(crate::encbackup::classify("claude-token:a-1"), Some(crate::encbackup::SecretClass::Token { .. })));
+    for key in ["claude-token:host:h1:password", "host:h1:password:claude-token", "CLAUDE-TOKEN:a-1", "claude-token:"] {
+        assert!(!matches!(crate::encbackup::classify(key), Some(crate::encbackup::SecretClass::Host { .. })), "{key}");
+        assert!(!matches!(crate::encbackup::classify(key), Some(crate::encbackup::SecretClass::Token { .. })), "{key}");
     }
     assert!(!crate::encbackup::compatible("claude-token:a-1", "host:h1:password"));
+    assert!(!crate::encbackup::compatible("host:h1:password", "claude-token:a-1"));
+    assert!(crate::encbackup::compatible("claude-token:a-1", "claude-token:a-2"));
     assert!(crate::encbackup::classify("host:h1:password").is_some(), "the allowlist itself still works");
 }
 
