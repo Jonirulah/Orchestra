@@ -2,6 +2,7 @@ import { invoke, Channel } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { UsageResult } from './usageQuery.ts';
 import type { EncPeek, SecretItem, SecretName } from './encbackup.ts';
+import type { HostKeyItem, KnownHostInfo } from './trustrestore.ts';
 import type { SiInfo } from './simode.ts';
 import { demoHistory, type HistPoint } from './history.ts';
 import type { InstalledFont } from './fontlist.ts';
@@ -266,17 +267,25 @@ export async function secretCopy(from: string, to: string): Promise<void> {
 // ---------- encrypted backup (encbackup.rs): the passphrase goes to Rust, secret values never come back ----------
 
 export interface EncExported { path: string; secrets: string[] }
-export interface EncDecrypted { token: string; backup: string; secrets: SecretName[] }
-export interface EncApplyReport { written: string[]; kept: string[]; mismatched: string[]; failed: string[] }
+/** `full`: a format 3 file (its backup is the full one); `knownHosts`: the host keys it carries, as fingerprints. */
+export interface EncDecrypted { token: string; backup: string; secrets: SecretName[]; knownHosts: KnownHostInfo[]; full: boolean }
+export interface EncApplyReport {
+  written: string[]; kept: string[]; mismatched: string[]; failed: string[];
+  hostsWritten: string[]; hostsKept: string[]; hostsSkipped: string[]; hostsFailed: string[];
+}
 
 /** Encrypts the backup plus its vault secrets and saves it: to the remembered fixed file (`fixed`, picked in Settings → Data and
  *  kept by Rust: no path is sent from here) or where the user picks in a native dialog. null = cancelled.
  *  `hostSecrets`: the host vault entries in use now (hostgrants.ts `secretsInUse`); no other host entry is exported.
  *  `includeDevice`: this PC's name goes in the file's readable header (setting `backupDeviceName`). */
 export async function backupEncrypt(json: string, passphrase: string, fileName: string, hostSecrets: string[],
-  opts: { fixed: boolean; includeDevice: boolean }): Promise<EncExported | null> {
+  opts: { fixed: boolean; includeDevice: boolean; includeTokens: boolean; tokens: string[] }): Promise<EncExported | null> {
   if (!inTauri) throw new Error('encbackup:desktop-only');
-  return invoke<EncExported | null>('backup_encrypt', { json, passphrase, fileName, hostSecrets, fixed: opts.fixed, includeDevice: opts.includeDevice });
+  return invoke<EncExported | null>('backup_encrypt', {
+    json, passphrase, fileName, hostSecrets, fixed: opts.fixed, includeDevice: opts.includeDevice,
+    // `tokens`: the `claude-token:` entries of the accounts holding one; Rust ignores them without `includeTokens` (the opt-in).
+    includeTokens: opts.includeTokens, tokens: opts.includeTokens ? opts.tokens : [],
+  });
 }
 /** The readable header of an encrypted file (export time, PC name), before the passphrase. Not verified until decrypted. */
 export async function backupPeek(armored: string): Promise<EncPeek> {
@@ -320,9 +329,10 @@ export async function backupDecrypt(armored: string, passphrase: string): Promis
   if (!inTauri) throw new Error('encbackup:desktop-only');
   return invoke<EncDecrypted>('backup_decrypt', { armored, passphrase });
 }
-export async function backupApplySecrets(token: string, items: SecretItem[]): Promise<EncApplyReport> {
+/** Writes the planned secrets, and appends the planned host keys (`hosts`, only with the trust opt-in). */
+export async function backupApplySecrets(token: string, items: SecretItem[], hosts: HostKeyItem[] = []): Promise<EncApplyReport> {
   if (!inTauri) throw new Error('encbackup:desktop-only');
-  return invoke<EncApplyReport>('backup_apply_secrets', { token, items });
+  return invoke<EncApplyReport>('backup_apply_secrets', { token, items, hosts });
 }
 export async function backupDiscardSecrets(): Promise<void> {
   if (!inTauri) return;

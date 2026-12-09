@@ -10,8 +10,11 @@
   import type { BackupPicks, BackupSection, ParseBackupResult } from '../lib/backup.ts';
   import {
     MAX_ENC_BYTES, encBackupFileName, encErrorKey, encTextTooBig, generatePassphrase, isEncryptedBackup, passphraseProblem, planSecrets, secretCounts,
-    shortUtc, shownDevice, uniqueHostIds, withSecretFlags,
+    shortUtc, shownDevice, uniqueHostIds, withSecretFlags, writtenTokens,
   } from '../lib/encbackup.ts';
+  import { finishImport, trustPlan } from '../lib/trustrestore.ts';
+  import type { KnownHostInfo, TrustItem, TrustPlan } from '../lib/trustrestore.ts';
+  import type { BackupResult, BackupSections } from '../lib/backup.ts';
   import type { EncPeek, PassProblem, SecretName } from '../lib/encbackup.ts';
   import { secretsInUse, staleAfterImport } from '../lib/hostgrants.ts';
   import type { Host } from '../lib/model.ts';
@@ -70,6 +73,8 @@
   let fileInput = $state<HTMLInputElement>();
 
   const backupJson = () => serializeBackup(buildBackup(app.backupExportState(), { appVersion: APP_VERSION }));
+  /** The encrypted backup carries the full one (remote panes, conversations, closed tabs, trust settings): see backup.ts. */
+  const fullJson = () => serializeBackup(buildBackup(app.backupExportState(), { appVersion: APP_VERSION, full: true }));
 
   function saveBackup() {
     const file = backupFileName();
@@ -121,6 +126,10 @@
   let eShow = $state(false);
   let eBusy = $state(false);
   let eMsg = $state<{ ok: boolean; text: string } | null>(null);
+  /** «Also include Claude account tokens»: off by default, never remembered. */
+  let eTokens = $state(false);
+  /** The token entries of the accounts that hold one (names only; Rust reads the values, and only with `eTokens`). */
+  const tokenEntries = $derived([...app.accounts, ...app.sshOnlyAccounts].filter((a) => a.hasToken).map((a) => `claude-token:${a.id}`));
   /** Host and user names: a passphrase made of them is the first thing an attacker would try. */
   const avoidWords = $derived(app.hosts.flatMap((h) => [h.host, h.user ?? '', h.name]).filter((w) => w.length >= 4));
   const eProblem = $derived(passphraseProblem(ePass, eConfirm, avoidWords));
@@ -146,13 +155,14 @@
     eBusy = true;
     eMsg = null;
     try {
-      const r = await be.backupEncrypt(backupJson(), ePass, encBackupFileName(), secretsInUse(app.backupState().hosts),
-        { fixed, includeDevice: app.settings.backupDeviceName });
+      const r = await be.backupEncrypt(fullJson(), ePass, encBackupFileName(), secretsInUse(app.backupState().hosts),
+        { fixed, includeDevice: app.settings.backupDeviceName, includeTokens: eTokens, tokens: tokenEntries });
       if (r) {
         eMsg = { ok: true, text: t('settings.data.enc.saved', { path: r.path, n: r.secrets.length }) };
         ePass = '';
         eConfirm = '';
         eShow = false;
+        eTokens = false;
       }
     } catch (e) {
       eMsg = { ok: false, text: t(encErrorKey(e)) };
@@ -178,10 +188,65 @@
   const peekDevice = $derived(shownDevice(encPeek?.device));
   let dPass = $state('');
   let dBusy = $state(false);
-  let enc = $state<{ token: string; secrets: SecretName[]; json: string } | null>(null);
+  let enc = $state<{ token: string; secrets: SecretName[]; json: string; knownHosts: KnownHostInfo[]; full: boolean } | null>(null);
   let secretsPick = $state(false);
   /** Addon API keys: their own box, unticked by default (a key decides whose account the addon bills). */
   let addonsPick = $state(false);
+  /** Claude account tokens: their own box, unticked by default (a token decides whose account runs on your servers). */
+  let tokensPick = $state(false);
+  /** «Also restore trust settings»: off by default, and off again whenever the file, the mode or a section changes. */
+  let trustPick = $state(false);
+  $effect(() => { void mode; void JSON.stringify(picks); void parsed; trustPick = false; });
+
+  /** The merge or replace as it would run now (pure), for the trust list. */
+  function simulate(): { r: BackupResult; sections: BackupSections } | null {
+    if (!parsed) return null;
+    const sections = $state.snapshot(parsed.sections) as BackupSections;
+    const chosen = $state.snapshot(picks);
+    return { r: (mode === 'merge' ? mergeBackup : replaceFromBackup)(app.backupState(), sections, chosen), sections };
+  }
+  /** Final ids of the accounts whose token the import plans to write. */
+  const plannedTokens = (items: { to: string }[]): string[] => writtenTokens(items.map((i) => i.to));
+  function planFor(r: BackupResult, sections: BackupSections, e: NonNullable<typeof enc>): { items: ReturnType<typeof planSecrets>; trust: TrustPlan } {
+    const chosen = $state.snapshot(picks);
+    const items = planSecrets({
+      mode, picks: chosen, secrets: secretsPick, addons: addonsPick, tokens: tokensPick, before: app.backupState(), after: r.state, hostMap: r.hostMap,
+      fileHosts: sections.hosts, uniqueIds: uniqueHostIds(e.json), names: e.secrets, origin: r.origin, fileAccounts: sections.accounts,
+    });
+    return { items, trust: trustPlan(r, sections, chosen, plannedTokens(items), e.knownHosts) };
+  }
+  /** What «Also restore trust settings» would turn on (null: nothing, or not a full file). */
+  const trustPreview = $derived.by((): TrustItem[] | null => {
+    if (!enc || !parsed?.sections.full) return null;
+    void tokensPick; void secretsPick;
+    const sim = simulate();
+    if (!sim) return null;
+    const items = planFor(sim.r, sim.sections, enc).trust.items;
+    return items.length ? items : null;
+  });
+  function trustLine(i: TrustItem): string {
+    switch (i.kind) {
+      case 'setting': return settingLine(i.key);
+      case 'access': return t('settings.data.trust.access', { host: i.host, level: i.level === 'full' ? t('settings.data.trust.levelFull') : i.level === 'ask' ? t('settings.data.trust.levelAsk') : t('settings.data.trust.levelRead') });
+      case 'claudeStatus': return t('settings.data.trust.claudeStatus', { host: i.host });
+      case 'claudeShared': return t('settings.data.trust.claudeShared', { host: i.host });
+      case 'hostArgs': return t(i.bypass ? 'settings.data.trust.hostArgsBypass' : 'settings.data.trust.hostArgs', { host: i.host, args: i.args.join(' ') });
+      case 'remotePanes': return t('settings.data.trust.remotePanes', { n: i.n, host: i.host, account: i.account });
+      case 'paneArgs': return t(i.bypass ? 'settings.data.trust.paneArgsBypass' : 'settings.data.trust.paneArgs', { n: i.n });
+      case 'hostKey': return t('settings.data.trust.hostKey', { host: i.host, fps: i.fingerprints.join(', ') });
+    }
+  }
+  function settingLine(k: string): string {
+    switch (k) {
+      case 'claudeTrustFolder': return t('settings.data.trust.setClaudeTrustFolder');
+      case 'claudeBypass': return t('settings.data.trust.setClaudeBypass');
+      case 'remoteClaude': return t('settings.data.trust.setRemoteClaude');
+      case 'hostClickClaude': return t('settings.data.trust.setHostClickClaude');
+      case 'autoRotateRemote': return t('settings.data.trust.setAutoRotateRemote');
+      case 'remoteAgentEnv': return t('settings.data.trust.setRemoteAgentEnv');
+      default: return t('settings.data.trust.setMcpExposeLocal');
+    }
+  }
   const encCounts = $derived(enc ? secretCounts(enc.secrets) : null);
   /** Bumped by Discard / a new file / leaving: a decryption that finishes after that is thrown away. */
   let encGen = 0;
@@ -221,14 +286,17 @@
       const d = await be.backupDecrypt(encText, dPass);
       if (gen !== encGen) { void be.backupDiscardSecrets().catch(() => {}); return; } // discarded or replaced meanwhile
       dPass = '';
-      const r = parseBackup(d.backup);
+      // A format 3 file holds the full backup; an older one a plain one (read as such).
+      const r = parseBackup(d.backup, { full: d.full });
       if (!r.ok) { void be.backupDiscardSecrets().catch(() => {}); showParsed(r); return; }
       encText = '';
-      enc = { token: d.token, secrets: d.secrets, json: d.backup };
+      enc = { token: d.token, secrets: d.secrets, json: d.backup, knownHosts: d.knownHosts ?? [], full: d.full };
       showParsed(r);
       const c = secretCounts(d.secrets);
-      secretsPick = c.total - c.addons - c.keysElsewhere > 0;
+      secretsPick = c.total - c.addons - c.tokens - c.keysElsewhere > 0;
       addonsPick = false;
+      tokensPick = false;
+      trustPick = false;
     } catch (e) {
       if (gen === encGen) bMsg = { ok: false, text: t(encErrorKey(e)) };
     } finally {
@@ -276,7 +344,8 @@
     const cur = app.backupState();
     const sections = $state.snapshot(parsed.sections);
     const chosen = $state.snapshot(picks);
-    const { state, report, hostMap } = (mode === 'merge' ? mergeBackup : replaceFromBackup)(cur, sections, chosen);
+    const result = (mode === 'merge' ? mergeBackup : replaceFromBackup)(cur, sections, chosen);
+    const { state, report } = result;
     // Replacing workspaces: their terminals close and the ones from the file are launched on mount (without reloading the window).
     const closing = mode === 'replace' && chosen.workspaces && sections.workspaces.length ? cur.workspaces.flatMap((w) => w.panes.map((p) => p.id)) : [];
     // Host vault entries the import deletes or rewrites for another destination (hostgrants.ts).
@@ -300,23 +369,24 @@
       return;
     }
     // Saved secrets: Rust writes the planned entries (and checks the plan again); the flags are set only for what was written.
-    let next = state;
+    let next = finishImport(result, { plan: null, tokens: [] }); // no trust: remote panes from a file are plain SSH panes
     let written: string[] = [];
     let secretsLine = '';
     let secretsOk = true;
     if (enc) {
       const e = enc;
       enc = null;
-      const items = planSecrets({
-        mode, picks: chosen, secrets: secretsPick, addons: addonsPick, before: cur, after: state, hostMap, fileHosts: sections.hosts,
-        uniqueIds: uniqueHostIds(e.json), names: e.secrets,
-      });
-      if (items.length) {
+      // The same plan the list showed (same inputs); applied only if ticked. The token writes can only narrow it.
+      const { items, trust } = planFor(result, sections, e);
+      const plan = trustPick && e.full ? trust : null;
+      const hostKeys = plan?.hostKeys ?? [];
+      if (items.length || hostKeys.length) {
         try {
-          const r = await be.backupApplySecrets(e.token, items);
+          const r = await be.backupApplySecrets(e.token, items, hostKeys);
           written = r.written;
-          next = withSecretFlags(state, r.written);
+          next = finishImport({ ...result, state: withSecretFlags(state, r.written) }, { plan, tokens: writtenTokens(r.written) });
           secretsLine = t('settings.data.enc.doneSecrets', { written: r.written.length, kept: r.kept.length, skipped: r.mismatched.length });
+          if (hostKeys.length) secretsLine = `${secretsLine} ${t('settings.data.trust.doneHostKeys', { written: r.hostsWritten.length, kept: r.hostsKept.length, skipped: r.hostsSkipped.length + r.hostsFailed.length })}`;
           if (r.failed.length) { secretsOk = false; secretsLine = `${secretsLine} ${t('settings.data.enc.secretsFailed', { n: r.failed.length })}`; }
         } catch (err) {
           // Nothing was written (Rust checks the whole plan first): import nothing either, so the user can decrypt and retry.
@@ -327,7 +397,9 @@
         }
       } else {
         void be.backupDiscardSecrets().catch(() => {});
+        if (plan) next = finishImport(result, { plan, tokens: [] });
       }
+      if (plan) secretsLine = `${secretsLine} ${t('settings.data.trust.done', { n: plan.items.length })}`.trim();
     }
     app.applyBackupState(next, closing);
     // Vault entries no host uses any more after the import (a host id that now points elsewhere, or that is new here), except
@@ -351,7 +423,7 @@
     { id: 'themes', label: t('settings.data.backup.secThemes', { n: parsed.summary.themes }), n: parsed.summary.themes },
     { id: 'workspaces', label: t('settings.data.backup.secWorkspaces', { n: parsed.summary.workspaces, panes: parsed.summary.panes, saved: parsed.summary.saved }), n: parsed.summary.workspaces + parsed.summary.saved },
   ] as { id: BackupSection; label: string; n: number }[]) : []);
-  const canApply = $derived(!!parsed && (anyPicked(parsed.sections, picks) || (!!encCounts?.total && (secretsPick || (addonsPick && encCounts.addons > 0)))));
+  const canApply = $derived(!!parsed && (anyPicked(parsed.sections, picks) || (!!encCounts?.total && (secretsPick || (addonsPick && encCounts.addons > 0) || (tokensPick && encCounts.tokens > 0)))));
 
   function resetAll() {
     if (!armed) {
@@ -410,6 +482,11 @@
   </div>
   {#if eProblem && eProblem !== 'empty'}<small class="bk-note warn">{passMsg(eProblem)}</small>{/if}
   <small class="bk-note">{t('settings.data.enc.exportNote')}</small>
+  {#if tokenEntries.length}
+    <label class="chk"><input type="checkbox" bind:checked={eTokens} /> {t('settings.data.enc.tokensLabel', { n: tokenEntries.length })}</label>
+    {#if eTokens}<p class="s-msg err" role="alert">{t('settings.data.enc.tokensWarn')}</p>{/if}
+  {/if}
+  <small class="bk-note">{t('settings.data.enc.fullNote')}</small>
   <div class="bk-fixed">
     <b>{t('settings.data.fixed.label')}</b>
     {#if targets.encrypted}<code class="fx-path">{targets.encrypted}</code>{:else}<small class="bk-note">{t('settings.data.fixed.none')}</small>{/if}
@@ -467,12 +544,26 @@
           <label class="chk"><input type="checkbox" bind:checked={picks[r.id]} disabled={r.n === 0} /> {r.label}</label>
         {/each}
         {#if enc && encCounts}
-          <label class="chk"><input type="checkbox" bind:checked={secretsPick} disabled={encCounts.total - encCounts.addons === 0} /> {t('settings.data.enc.secSecrets', { n: encCounts.total - encCounts.addons, pw: encCounts.hostPasswords, pp: encCounts.hostPassphrases, keys: encCounts.keyPassphrases })}</label>
+          <label class="chk"><input type="checkbox" bind:checked={secretsPick} disabled={encCounts.total - encCounts.addons - encCounts.tokens === 0} /> {t('settings.data.enc.secSecrets', { n: encCounts.total - encCounts.addons - encCounts.tokens, pw: encCounts.hostPasswords, pp: encCounts.hostPassphrases, keys: encCounts.keyPassphrases })}</label>
           {#if encCounts.addons > 0}
             <label class="chk"><input type="checkbox" bind:checked={addonsPick} /> {t('settings.data.enc.secAddons', { n: encCounts.addons })}</label>
           {/if}
+          {#if encCounts.tokens > 0}
+            <label class="chk"><input type="checkbox" bind:checked={tokensPick} /> {t('settings.data.enc.secTokens', { n: encCounts.tokens })}</label>
+          {/if}
         {/if}
       </div>
+      {#if enc && tokensPick}<p class="bk-note">{t('settings.data.enc.tokensHint')}</p>{/if}
+      {#if enc && enc.full && trustPreview}
+        <div class="trust">
+          <label class="chk"><input type="checkbox" bind:checked={trustPick} /> <b>{t('settings.data.trust.label')}</b></label>
+          <small class="bk-note">{t('settings.data.trust.hint')}</small>
+          <ul>
+            {#each trustPreview as it, i (i)}<li class:warn={(it.kind === 'setting' && (it.key === 'claudeBypass' || it.key === 'mcpExposeLocal')) || (it.kind === 'access' && it.level === 'full') || ((it.kind === 'hostArgs' || it.kind === 'paneArgs') && it.bypass)}>{trustLine(it)}</li>{/each}
+          </ul>
+          {#if trustPick}<p class="s-msg err" role="alert">{t('settings.data.trust.warn')}</p>{/if}
+        </div>
+      {/if}
       {#if enc && addonsPick}<p class="bk-note">{t('settings.data.enc.addonsHint')}</p>{/if}
       {#if enc && secretsPick && encCounts}
         {#if encCounts.hostPasswords + encCounts.hostPassphrases > 0 && !picks.hosts}<p class="bk-note">{t('settings.data.enc.needHosts')}</p>{/if}
@@ -552,6 +643,10 @@
   .enc-pass { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .bk-fixed { display: grid; gap: 6px; padding: 9px 11px; border-radius: 8px; border: 1px dashed var(--border-strong); }
   .fx-path { font-size: 11.5px; overflow-wrap: anywhere; color: var(--text); }
+  .trust { display: grid; gap: 6px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border-strong); }
+  .trust ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 12px; color: var(--text); }
+  .trust li { overflow-wrap: anywhere; }
+  .trust li.warn { color: var(--bad); }
   .bk-toggle { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
   @media (max-width: 560px) { .enc-pass { grid-template-columns: 1fr; } }
 </style>

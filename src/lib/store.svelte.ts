@@ -4024,7 +4024,7 @@ class AppState {
     const st = $state.snapshot({
       settings: this.settings, hosts: this.hosts, accounts: this.accounts, sshOnlyAccounts: this.sshOnlyAccounts, customThemes: this.customThemes,
       workspaces: this.workspaces, activeId: this.activeId, ignoredDirs: this.ignoredDirs, savedWorkspaces: this.savedWorkspaces,
-      accountTags: this.accountTags,
+      accountTags: this.accountTags, closedTabs: this.closedTabs,
     }) as BackupState;
     return st;
   }
@@ -4055,7 +4055,11 @@ class AppState {
     this.accountTags = TG.pruneTags(TG.normalizeTags(next.accountTags ?? this.tagsCopy()), next.accounts, this.sshOnlyAccounts);
     this.workspaces = next.workspaces;
     for (const w of this.workspaces) normalizeLayout(w);
-    if (next.savedWorkspaces) this.savedWorkspaces = SW.normalizeSaved(next.savedWorkspaces);
+    // In memory and already validated for where it came from (a plain file never brings remote panes or conversations):
+    // read `full` like this computer's own state.
+    if (next.savedWorkspaces) this.savedWorkspaces = SW.normalizeSaved(next.savedWorkspaces, { full: true });
+    if (next.closedTabs) this.closedTabs = SW.normalizeClosed(next.closedTabs, { full: true });
+    for (const w of this.workspaces) this.cleanTabLinks(w);
     this.activeId = next.workspaces.some((w) => w.id === next.activeId) ? next.activeId : next.workspaces[0].id;
     // A remote Claude pane whose host now points somewhere else becomes a plain SSH pane (as when the host is edited by hand):
     // its restart must not type an account token into the new server.
