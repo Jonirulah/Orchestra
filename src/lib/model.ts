@@ -488,11 +488,11 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
   return h;
 }
 
-/** What is exported from a host: no internal id or vault flags, and never secrets. Nor `claudeStatus`: only the user turns
- *  it on, on this machine (it makes Orchestra answer that host's terminal output). */
+/** What is exported from a host: no internal id or vault flags, and never secrets. Nor `claudeStatus` or `agentAccess`: only
+ *  the user turns them on, on this machine (one makes Orchestra answer that host's terminal output, the other lets agents use it). */
 export function exportHosts(hosts: Host[]): string {
   const out = hosts.map((h) => {
-    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, ...rest } = h;
+    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, agentAccess: _a, ...rest } = h;
     return rest;
   });
   return JSON.stringify({ orchestraHosts: 1, hosts: out }, null, 2);

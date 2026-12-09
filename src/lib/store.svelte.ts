@@ -67,6 +67,9 @@ import * as HV from './hostview.ts';
 import { RemoteClaudeHub, claudeStatusHost, mergeQuota } from './remoteclaudehub.ts';
 import { cleanCard } from './remoteclaude.ts';
 import { uploadDest } from './imagepaste.ts';
+import { safetyCopyJson } from './safetycopy.ts';
+import { applyDrops, hostEditDrops, lostGrants, sameDestination } from './hostgrants.ts';
+import type { HostDrops } from './hostgrants.ts';
 
 export type { Settings };
 
@@ -915,6 +918,11 @@ class AppState {
   }
 
   persistNow(): void {
+    void be.saveState(this.stateJson());
+  }
+
+  /** The state as `state.json` holds it. */
+  private stateData(): Record<string, unknown> {
     const data = $state.snapshot({
       version: 1, workspaces: this.workspaces, activeId: this.activeId,
       hosts: this.hosts, accounts: this.accounts, sshOnlyAccounts: this.sshOnlyAccounts, settings: this.settings, ignoredDirs: this.ignoredDirs, accountTags: this.accountTags,
@@ -922,7 +930,20 @@ class AppState {
     });
     // A "Sign in" pane must not repeat the login when restored.
     data.workspaces = data.workspaces.map((w) => ({ ...w, panes: w.panes.map((p) => ({ ...p, spec: restorableSpec(p.spec), ...(p.lastSession ? { lastSession: sessionForSave(p.lastSession, this.live[p.id]) } : {}) })) }));
-    void be.saveState(JSON.stringify(data));
+    return data;
+  }
+  private stateJson(): string { return JSON.stringify(this.stateData()); }
+  /** Writes `state.json` now and waits for it (throws if it fails): before a vault entry is written for a host's new
+   *  destination, the state on disk must already have that destination without the old flags. */
+  async persistAndWait(): Promise<void> {
+    window.clearTimeout(this.saveTimer);
+    await be.saveState(this.stateJson());
+  }
+
+  /** Safety copy of the current state before a backup import changes it (faithful; `dropped` flags cleared: safetycopy.ts).
+   *  Returns the copy's path; throws if it could not be written (the import must not go on). */
+  async safetyCopy(dropped: readonly string[] = []): Promise<string> {
+    return be.stateSafetyCopy(safetyCopyJson(this.stateData(), dropped));
   }
 
   /** Options for the tips engine: UI language and dismissals. */
@@ -1237,18 +1258,33 @@ class AppState {
   /** Pushes hosts and panes (no secrets, see mcpsync.ts) to the backend, with a 300 ms delay. */
   syncMcp(): void {
     window.clearTimeout(this.mcpTimer);
-    this.mcpTimer = window.setTimeout(() => {
-      const snap = buildMcpSnapshot({
-        hosts: $state.snapshot(this.hosts) as Host[],
-        workspaces: $state.snapshot(this.workspaces) as Workspace[],
-        live: $state.snapshot(this.live),
-        providers: Object.fromEntries(this.accounts.map((a) => [a.id, providerOf(a)])),
-      });
-      const json = JSON.stringify(snap);
-      if (json === this.mcpLast) return;
-      this.mcpLast = json;
-      void be.mcpSync(snap).catch(() => { this.mcpLast = ''; });
-    }, 300);
+    this.mcpTimer = window.setTimeout(() => { void this.pushMcp(); }, 300);
+  }
+  /** Tells the MCP server the current hosts NOW (no debounce) and waits for it: before a vault entry of a host is written
+   *  for a new destination, agents must already see that host with its new destination and access. Throws if the MCP
+   *  server did not take it (the caller must not write the vault then). */
+  async flushMcp(): Promise<void> {
+    window.clearTimeout(this.mcpTimer);
+    if (!(await this.pushMcp())) throw new Error(t('store.mcpSyncFailed'));
+  }
+  /** False if the snapshot could not be sent. */
+  private async pushMcp(): Promise<boolean> {
+    const snap = buildMcpSnapshot({
+      hosts: $state.snapshot(this.hosts) as Host[],
+      workspaces: $state.snapshot(this.workspaces) as Workspace[],
+      live: $state.snapshot(this.live),
+      providers: Object.fromEntries(this.accounts.map((a) => [a.id, providerOf(a)])),
+    });
+    const json = JSON.stringify(snap);
+    if (json === this.mcpLast) return true;
+    this.mcpLast = json;
+    try {
+      await be.mcpSync(snap);
+      return true;
+    } catch {
+      this.mcpLast = '';
+      return false;
+    }
   }
 
   /** Creates a new account: prepares its folder (shared history) and opens `claude` for the login. */
@@ -2205,11 +2241,33 @@ class AppState {
 
   // ---------- hosts ----------
 
-  saveHost(h: Host): void {
-    const i = this.hosts.findIndex((x) => x.id === h.id);
+  /**
+   * Saves a host. Whoever calls, if its destination changed (hostgrants.ts) what was granted to the old one is dropped here:
+   * the flags of its saved secrets (the vault entries are deleted too, best effort: the host dialog already deleted them and
+   * waited), its agent access (back to `none`), Claude status (off), and its remote Claude panes become plain SSH panes (their
+   * restart would type an account token into the new server). Returns what was dropped. `vaultHandled`: the caller deletes
+   * the dropped vault entries itself and waits for it (the host dialog, which then writes the new secret).
+   */
+  saveHost(next: Host, opts: { vaultHandled?: boolean; quiet?: boolean } = {}): HostDrops {
+    const i = this.hosts.findIndex((x) => x.id === next.id);
+    const old = i >= 0 ? ($state.snapshot(this.hosts[i]) as Host) : undefined;
+    const drops = hostEditDrops(old, next);
+    const h = applyDrops(next, drops);
+    if (!opts.vaultHandled) {
+      for (const kind of ['password', 'passphrase'] as const) {
+        if (drops[kind]) void be.secretDelete(hostSecretKey(h.id, kind)).catch(() => {});
+      }
+    }
     if (i >= 0) this.hosts[i] = h; else this.hosts.push(h);
+    if (drops.destination) {
+      for (const w of this.workspaces) for (const p of w.panes) if (p.ref === h.id && p.remote) this.demote(p, h);
+    }
+    if (old && !opts.quiet && lostGrants(old, drops)) {
+      this.toast(drops.destination ? t('store.toast.hostGrantsDropped', { name: h.name || h.host }) : t('store.toast.hostKeyPassphraseDropped', { name: h.name || h.host }));
+    }
     this.remote.unblock(h.id); // its login may have changed: the agent card may read again
     this.persist();
+    return drops;
   }
   deleteHost(id: string): void {
     this.hosts = this.hosts.filter((h) => h.id !== id);
@@ -2459,6 +2517,45 @@ class AppState {
 
   // ---------- full backup (the composition is pure: see backup.ts) ----------
 
+  /**
+   * Before an import writes any vault entry: the hosts whose agent access it lowers (or that it removes) lose it now, and the
+   * hosts whose entries it deletes or rewrites for another destination (`dropped`, from `staleAfterImport`) lose those flags
+   * now; the state is written and agents are told, waiting for both. So no ssh or agent pairs a host's old address with a
+   * secret written for its new one. Returns the hosts as they were, for `undoPrepareImport` if the import stops. Throws (after
+   * undoing) if the state or the MCP server could not be updated.
+   */
+  async prepareImport(after: readonly Host[], dropped: readonly string[]): Promise<Host[]> {
+    const prev = $state.snapshot(this.hosts) as Host[];
+    const next = new Map(after.map((h) => [h.id, h]));
+    let changed = false;
+    this.hosts = this.hosts.map((h) => {
+      const lower = h.agentAccess !== 'none' && next.get(h.id)?.agentAccess !== h.agentAccess;
+      const pw = !!h.hasPassword && dropped.includes(hostSecretKey(h.id, 'password'));
+      const pp = !!h.hasPassphrase && dropped.includes(hostSecretKey(h.id, 'passphrase'));
+      if (!lower && !pw && !pp) return h;
+      changed = true;
+      const o: Host = { ...h, ...(lower ? { agentAccess: 'none' as const } : {}) };
+      if (pw) delete o.hasPassword;
+      if (pp) delete o.hasPassphrase;
+      return o;
+    });
+    if (!changed) return prev;
+    try {
+      await this.persistAndWait();
+      await this.flushMcp();
+    } catch (e) {
+      await this.undoPrepareImport(prev);
+      throw e;
+    }
+    return prev;
+  }
+  /** The import stopped before writing anything: the hosts go back to what `prepareImport` found. */
+  async undoPrepareImport(prev: Host[]): Promise<void> {
+    this.hosts = prev;
+    this.persist();
+    await this.flushMcp().catch(() => {});
+  }
+
   /** Flat copy of what goes into a backup. */
   backupState(): BackupState {
     return $state.snapshot({
@@ -2474,6 +2571,7 @@ class AppState {
    */
   applyBackupState(next: BackupState, closePanes: readonly string[] = []): void {
     for (const id of closePanes) { this.conn.closed(id); T.dispose(id); delete this.live[id]; }
+    const before = new Map(($state.snapshot(this.hosts) as Host[]).map((h) => [h.id, h]));
     this.customThemes = next.customThemes;
     this.hosts = next.hosts;
     this.accounts = next.accounts;
@@ -2484,6 +2582,13 @@ class AppState {
     this.workspaces = next.workspaces;
     if (next.savedWorkspaces) this.savedWorkspaces = SW.normalizeSaved(next.savedWorkspaces);
     this.activeId = next.workspaces.some((w) => w.id === next.activeId) ? next.activeId : next.workspaces[0].id;
+    // A remote Claude pane whose host now points somewhere else becomes a plain SSH pane (as when the host is edited by hand):
+    // its restart must not type an account token into the new server.
+    for (const w of this.workspaces) for (const p of w.panes) {
+      const b = p.remote && p.ref ? before.get(p.ref) : undefined;
+      const a = b ? this.hosts.find((x) => x.id === b.id) : undefined;
+      if (b && a && !sameDestination(b, a)) this.demote(p, a);
+    }
     for (const w of this.workspaces) for (const p of w.panes) this.refreshSshSpec(p); // as at startup: host panes take their access method
     this.replaceSettings(next.settings);
     // A custom theme with the same id and other colors doesn't change `settings.theme`: apply the theme anyway (if it's the same object, it does nothing).

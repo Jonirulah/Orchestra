@@ -91,12 +91,17 @@ fn source_store() -> FakeStore {
     ])
 }
 
+/// The host entries the frontend says are in use (the hosts' "has a saved secret" flags).
+fn in_use() -> Vec<String> {
+    vec!["host:h-1:password".into(), "host:h-2:passphrase".into(), "host:h-9:password".into()]
+}
+
 fn source_keys() -> FakeKeys {
     FakeKeys::with(&[("id_ed25519", "SHA256:aaaa"), ("other", "SHA256:bbbb")])
 }
 
 fn export() -> Sealed {
-    export_with(&source_store(), &source_keys(), &backup_json(), PASS, FAST).unwrap()
+    export_with(&source_store(), &source_keys(), &backup_json(), &in_use(), PASS, FAST).unwrap()
 }
 
 const ALL_SECRET_VALUES: [&str; 8] =
@@ -125,6 +130,24 @@ fn round_trip_carries_only_allowlisted_secrets_of_this_backup() {
     assert_eq!(back, serde_json::from_str::<serde_json::Value>(&backup_json()).unwrap());
     assert_eq!(d.secrets.len(), 4);
     assert!(d.secrets.iter().all(|s| s.applicable));
+}
+
+#[test]
+fn a_host_entry_travels_only_if_the_host_uses_it_now() {
+    // Entries left under the backup's host ids that the hosts no longer use (no flag): saved for an address the host
+    // may no longer have. They must not travel, or an import would pair them with the host's current address.
+    let store = source_store();
+    store.map.borrow_mut().insert("host:h-1:passphrase".into(), "orphan-of-another-address".into());
+    store.map.borrow_mut().insert("host:h-2:password".into(), "orphan-two".into());
+    let only_h1: Vec<String> = vec!["host:h-1:password".into()];
+    let sealed = export_with(&store, &source_keys(), &backup_json(), &only_h1, PASS, FAST).unwrap();
+    let hosts: Vec<&String> = sealed.secrets.iter().filter(|n| n.starts_with("host:")).collect();
+    assert_eq!(hosts, ["host:h-1:password"]);
+    let d = Importer::default().decrypt(&source_keys(), &sealed.armored, PASS).unwrap();
+    assert!(d.secrets.iter().all(|s| s.key != "host:h-2:passphrase" && s.key != "host:h-1:passphrase" && s.key != "host:h-2:password"));
+    // Nothing in use: no host entry at all (the key passphrase and the addon key are not host entries).
+    let none = export_with(&store, &source_keys(), &backup_json(), &[], PASS, FAST).unwrap();
+    assert!(!none.secrets.iter().any(|n| n.starts_with("host:")));
 }
 
 #[test]
@@ -261,7 +284,7 @@ fn passphrase_rule() {
     }
     assert!(!passphrase_ok(&"abcdefgh".repeat(200)));
     assert_eq!(seal(b"x", "short", FAST).unwrap_err(), err::PASSPHRASE_WEAK);
-    let e = export_with(&source_store(), &source_keys(), &backup_json(), "aaaaaaaaaaaaaaaa", FAST).err();
+    let e = export_with(&source_store(), &source_keys(), &backup_json(), &in_use(), "aaaaaaaaaaaaaaaa", FAST).err();
     assert_eq!(e, Some(err::PASSPHRASE_WEAK));
 }
 
@@ -302,10 +325,10 @@ fn export_refuses_what_is_not_a_plain_backup() {
     let s = source_store();
     let k = source_keys();
     for bad in ["", "[]", "{\"app\":\"other\"}", "not json"] {
-        assert_eq!(export_with(&s, &k, bad, PASS, FAST).err(), Some(err::BACKUP_JSON), "{bad}");
+        assert_eq!(export_with(&s, &k, bad, &in_use(), PASS, FAST).err(), Some(err::BACKUP_JSON), "{bad}");
     }
     let big = format!("{{\"app\":\"orchestra-backup\",\"x\":\"{}\"}}", "a".repeat(MAX_BACKUP_JSON_BYTES));
-    assert_eq!(export_with(&s, &k, &big, PASS, FAST).err(), Some(err::TOO_BIG));
+    assert_eq!(export_with(&s, &k, &big, &in_use(), PASS, FAST).err(), Some(err::TOO_BIG));
 }
 
 // ---------- import and apply ----------
@@ -497,8 +520,8 @@ fn errors_never_contain_the_passphrase_or_a_secret() {
     errors.push(imp.decrypt(&source_keys(), &sealed.armored, "wrong passphrase 123").unwrap_err());
     errors.push(dearmor("garbage").unwrap_err());
     errors.push(open(&file[..10], PASS).unwrap_err());
-    errors.push(export_with(&source_store(), &source_keys(), "nope", PASS, FAST).err().unwrap());
-    errors.push(export_with(&source_store(), &source_keys(), &backup_json(), "aaaaaaaaaaaaaaaaaaaa", FAST).err().unwrap());
+    errors.push(export_with(&source_store(), &source_keys(), "nope", &in_use(), PASS, FAST).err().unwrap());
+    errors.push(export_with(&source_store(), &source_keys(), &backup_json(), &in_use(), "aaaaaaaaaaaaaaaaaaaa", FAST).err().unwrap());
     errors.push(imp.apply(&FakeStore::default(), &source_keys(), "x", &[]).unwrap_err());
     for e in errors {
         assert!(e.starts_with("encbackup:"), "{e}");

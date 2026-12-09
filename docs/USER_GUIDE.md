@@ -159,6 +159,13 @@ instead of starting another one. The pane shows a *kept alive* chip.
    written to the settings file; Orchestra passes it to `ssh` without typing it into the terminal.
 3. To remove it, use **Clear saved secret** and save.
 
+**Changing where a host points.** A saved secret, the agent access and *Claude status* were granted to one server. If you change
+the host's **address, user, port, jump host or authentication method**, the dialog says so and, when you save, Orchestra forgets
+the saved password or passphrase (it is deleted from Credential Manager), sets **Agent access** to *None*, turns **Claude status**
+off and turns its remote Claude panes into plain SSH panes; a message lists it. Type the secret again and choose the access again for
+the new address (you can do it in the same edit). Changing only the **key file** forgets just the key passphrase. Renaming the host,
+its folder, tags, color or notes keeps everything.
+
 You can also reuse a passphrase saved for another key (*Use the passphrase saved for «name»*). Settings → SSH keys lists the keys in
 `~/.ssh` (*passphrase saved* tag, *Forget saved passphrase*), generates an ed25519 key (*Generate a new key*) and installs a public
 key on a server (*Install on server…*).
@@ -1104,6 +1111,17 @@ Settings → Data → **Full backup**.
   ticked sections become the file's; running terminals in replaced workspaces are closed; needs a second click).
 - Only import backups you made yourself: workspace panes **launch the commands stored in the file**. Orchestra warns while
   *Workspaces* is ticked.
+- A backup never brings **Agent access** (MCP): imported hosts keep the level they already have here (same host, same address) or
+  get *None*. Turn it on again by hand in the host dialog.
+- **Safety copy before an import.** Before *Import selected* or *Replace selected* changes anything, Orchestra saves a copy of your
+  current state in `%APPDATA%\dev.orchestra.app\backups\state-<time>.json` (the `backups` folder next to `state.json`; with
+  `ORCHESTRA_DATA_DIR`, inside that folder) and keeps the **last 5**. The result line shows the file's path. If the copy cannot be
+  written, nothing is imported. To go back: quit Orchestra, copy that file over `state.json`, and start Orchestra again.
+- The copy is the same as `state.json`, so treat it the same way: it is **as sensitive as `state.json`** and lives next to it. It holds
+  your custom agent environment variables exactly as you typed them (an `ANTHROPIC_API_KEY` you set there is in it too). Saved
+  passwords, passphrases and tokens are never in it (they stay in Credential Manager), and an import that wrote some is not undone
+  by the copy: hosts the import pointed elsewhere come back without their saved secret, so type it again. A variable you delete
+  from the settings can remain in the last 5 copies; delete the `backups` folder to remove them.
 
 ### Encrypted backup (with saved secrets)
 

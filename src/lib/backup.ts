@@ -10,6 +10,7 @@ import { clampSettings } from './settings.ts';
 import { exportableEnv } from './agentenv.ts';
 import { cleanLevel } from './simode.ts';
 import { cleanOverride } from './statusbar.ts';
+import { hostEditDrops, sameDestination } from './hostgrants.ts';
 import type { Settings } from './settings.ts';
 import { DEFAULT_THEME, MAX_CUSTOM_THEMES, hasTheme } from './themes.ts';
 import type { ThemeDef } from './themes.ts';
@@ -293,7 +294,15 @@ function sanitizeWorkspaces(raw: unknown): WsResult {
 
 // ---------- hosts and accounts ----------
 
-const ACCESS: readonly AgentAccess[] = ['none', 'read', 'ask', 'full'];
+/**
+ * Agent access of a host after an import: the level the SAME host has here (same id and same destination: `hostgrants.ts`),
+ * otherwise `none`. Never the file's value, whatever it says (plain or encrypted file, merge or replace), so an import can
+ * never raise a host's access. This is the one place to change if a trusted source (e.g. a 1:1 restore from an encrypted
+ * backup) is ever allowed to bring the level back.
+ */
+export function importedAccess(local: Host | undefined, fileHost: Host): AgentAccess {
+  return local && local.id === fileHost.id && sameDestination(local, fileHost) ? local.agentAccess : 'none';
+}
 /** An ssh destination starting with "-" would be an ssh option (`-oProxyCommand=…`), not a host. */
 const sshWord = (s: string | undefined): s is string => !!s && !/^-/.test(s) && !/\s/.test(s);
 
@@ -312,7 +321,9 @@ function sanitizeHost(raw: unknown): Host | null {
     tags: Array.isArray(raw.tags) ? raw.tags.map((x) => text(x, 40)).filter((x): x is string => !!x).slice(0, 30) : [],
     host,
     authMethod: raw.authMethod,
-    agentAccess: ACCESS.includes(raw.agentAccess as AgentAccess) ? raw.agentAccess : 'none',
+    // MCP agent access is never taken from a file (it would let a file grant agents `full` on a host): every imported host
+    // starts at `none`, and `importedAccess` puts back the level a host already had HERE (see SECURITY.md, Full backup).
+    agentAccess: 'none',
     tmux: raw.tmux === true ? true : undefined,
     remoteMetrics: raw.remoteMetrics === true ? true : undefined,
     // `claudeStatus` is never imported switched on (nor exported): it makes Orchestra answer terminal output of that
@@ -379,8 +390,8 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
   settings.agentEnv = exportableEnv(state.settings.agentEnv); // own variables: without the ones with secret-looking names
   const hosts = state.hosts.map((h) => {
     const o: Record<string, unknown> = {};
-    // Not `claudeStatus` either: it is never imported switched on (see parseHost), so it isn't exported.
-    for (const k of HOST_KEYS) if (k !== 'hasPassword' && k !== 'hasPassphrase' && k !== 'claudeStatus' && h[k] !== undefined) o[k] = clone(h[k]);
+    // Not `claudeStatus` or `agentAccess` either: they are never imported (see sanitizeHost / importedAccess), so they aren't exported.
+    for (const k of HOST_KEYS) if (k !== 'hasPassword' && k !== 'hasPassphrase' && k !== 'claudeStatus' && k !== 'agentAccess' && h[k] !== undefined) o[k] = clone(h[k]);
     return o as unknown as Host;
   });
   const accounts = state.accounts.map((a) => {
@@ -581,6 +592,7 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
       const oldId = h.id;
       if (byId.has(h.id)) h.id = uid('h');
       hostMap.set(oldId, h.id);
+      h.agentAccess = 'none'; // an added host was never granted anything here (importedAccess)
       state.hosts.push(h); byId.set(h.id, h); byKey.set(hostKey(h), h);
       report.hostsAdded++;
     }
@@ -692,13 +704,15 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
   if (picks.hosts) {
     const old = new Map(current.hosts.map((h) => [h.id, h]));
     // If the host was already there with the same destination, jump host and access method, its saved secret (in the vault, under
-    // that id) is still valid. Not otherwise: a file reusing a host id must not send this host's password to its server, nor to a
-    // jump host it adds (the askpass answers any password prompt of that ssh).
+    // that id) is still valid, and so is its agent access. Not otherwise: a file reusing a host id must not send this host's password
+    // to its server, nor to a jump host it adds (the askpass answers any password prompt of that ssh), nor keep agents' access to it.
     state.hosts = src.hosts.map((h) => {
       const prev = old.get(h.id);
-      if (prev && prev.authMethod === h.authMethod && hostKey(prev) === hostKey(h) && (prev.proxyJump ?? '') === (h.proxyJump ?? '')) {
-        if (prev.hasPassword) h.hasPassword = true;
-        if (prev.hasPassphrase) h.hasPassphrase = true;
+      h.agentAccess = importedAccess(prev, h);
+      const d = hostEditDrops(prev, h); // same rule as editing the host by hand (another key file: not its passphrase)
+      if (prev && !d.destination) {
+        if (prev.hasPassword && !d.password) h.hasPassword = true;
+        if (prev.hasPassphrase && !d.passphrase) h.hasPassphrase = true;
       }
       return h;
     });

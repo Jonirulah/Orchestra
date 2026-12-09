@@ -4,7 +4,7 @@
 // come back to this side. What lives here: the passphrase rule and generator shown on export, recognising an encrypted file,
 // naming and counting the secrets it carries, and planning which secret goes to which vault entry after a merge or replace
 // (Rust checks the plan again). The non-secret half of the file is the plain backup and goes through `parseBackup` as usual.
-import { hostKey } from './backup.ts';
+import { sameDestination } from './hostgrants.ts';
 import type { BackupPicks, BackupState } from './backup.ts';
 import type { Host } from './model.ts';
 
@@ -179,7 +179,7 @@ export function planSecrets(p: PlanInput): SecretItem[] {
     if (!fh || fh.authMethod !== METHOD[c.kind]) continue;
     const tid = p.hostMap[fh.id];
     const target = tid ? p.after.hosts.find((h) => h.id === tid) : undefined;
-    if (!target || target.authMethod !== fh.authMethod || hostKey(target) !== hostKey(fh) || (target.proxyJump ?? '') !== (fh.proxyJump ?? '')) continue;
+    if (!target || !sameDestination(target, fh)) continue;
     const to = `host:${target.id}:${c.kind === 'hostPassword' ? 'password' : 'passphrase'}`;
     if (replace) { out.push({ from: s.key, to, overwrite: true }); continue; }
     const existed = p.before.hosts.find((h) => h.id === target.id);

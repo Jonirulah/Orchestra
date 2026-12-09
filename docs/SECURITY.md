@@ -11,7 +11,8 @@ own services, as they do outside Orchestra.
 
 | Data | Location | Notes |
 |---|---|---|
-| Layout, hosts, accounts, settings | `%APPDATA%\dev.orchestra.app\state.json` | **No secrets.** Hosts store only flags such as "has a saved password". |
+| Layout, hosts, accounts, settings | `%APPDATA%\dev.orchestra.app\state.json` | **No vault secrets.** Hosts store only flags such as "has a saved password". Exception: custom agent environment rows (Settings → Agents, each account) are stored as you type them, so a variable you name `ANTHROPIC_API_KEY` is in this file in plain text. |
+| Safety copies of the state | `…\backups\state-<time>.json` (last 5) | Written before a backup import (see [Full backup](#full-backup-export--import-everything)). A faithful copy of `state.json` (custom environment values included), so **as sensitive as `state.json`**, in the same folder. |
 | SSH passwords / passphrases | Windows Credential Manager, service `dev.orchestra.app` | Write-only from the UI: no command returns a secret to the frontend. The only copy that can leave the vault is the opt-in **encrypted backup** (below), written by the backend. |
 | Usage snapshots | `…\quota\<account>.json` (+ `.raw.txt`, `.query-raw.txt`) | Percentages and reset times only. `.query-raw.txt` is the body of the last usage-query answer (max 4 KB, never the token). |
 | MCP token and client config | `…\mcp\token`, `…\mcp\claude-mcp.json` | Plain text, but both files and the `mcp` folder are restricted to your Windows user with `icacls` (inheritance removed). If that fails, Settings → MCP shows a warning and the files keep the inherited permissions. |
@@ -137,6 +138,41 @@ Remaining limits:
   Origin/Host rules.
 - A denied `read_terminal` tells someone who already guessed a pane id the name of the host that owns it.
 - Regenerating the token invalidates already-open Claude sessions until they restart.
+
+### Changing a host's destination
+
+A saved password or passphrase, the MCP agent access and *Claude status* are granted to **one destination**: the host name, user,
+port, jump host and authentication method. When any of those changes (`src/lib/hostgrants.ts`, `sameDestination`; the host name is
+compared case-insensitively, the user is not, and an empty port is not the same as `22` because the host may be an `~/.ssh/config`
+alias), saving the host:
+
+- deletes both vault entries of the host (`host:<id>:password` and `host:<id>:passphrase`), whatever its flags say, and clears the
+  flags. The host dialog saves in two steps: first the host with its new address and without the dropped grants, written to
+  `state.json` and sent to the MCP server (both awaited; if either fails, the vault is not touched); then it deletes the old entries
+  and writes the new secret; then it saves the final flags and access. If a vault call fails, the new address stays saved without
+  the old grants and the dialog says so; the drops still owed are retried on the next *Save* (a fresh comparison would find the
+  address unchanged). Other callers of `saveHost` apply the same rule (best effort for the vault).
+- sets the agent access to `none` and turns *Claude status* off. In the dialog both snap off on screen as soon as the destination
+  differs, so turning them on again is a choice made with the new address in view.
+- turns the host's remote Claude panes into plain SSH panes (a restart would otherwise type an account token into the new server).
+- tells the MCP server at once (no debounce), before the vault is touched, so no agent can run a command on the old address with
+  the new secret; and `state.json` is written first too, so a crash between the steps never leaves the old address with its flag
+  and the new secret behind it.
+
+Why the key passphrase too: the askpass helper answers any prompt that mentions "passphrase" (`prompt_matches`), and a server can
+show such a prompt itself (keyboard-interactive), so a passphrase saved while the host pointed to one server must not be offered to
+another one. Changing only the key file drops the key passphrase (it unlocked the old key) and keeps the password, the access and
+Claude status. Renaming, folders, tags, color, notes, forwards and the other options keep everything.
+
+Limits: a host that is an `~/.ssh/config` alias can change its real HostName, User or ProxyJump in that file without any edit in
+Orchestra, and nothing is dropped then. Kept-alive remote Claude sessions on the old server are not ended (end them before changing
+the address). `remoteMetrics`, `hostKeyPolicy` and saved forwards stay.
+
+The same rule applies to imports: a restored host keeps its secret flags and its agent access only if it has the same id and the same
+destination here. Before an import writes any vault entry (`prepareImport`), the hosts it lowers lose their agent access and the
+hosts whose entries it deletes or rewrites for another destination lose those flags; the state is written and the MCP server told,
+both awaited (if the import then stops before writing, this is undone). After the import, the vault entries of hosts that now point
+elsewhere (or whose id is new here) are deleted, best effort, except the ones the encrypted import just wrote.
 
 ## The SSH helper
 
@@ -637,6 +673,23 @@ Account tags are capped (30 tags, 100 members, 40-character names without contro
 only members that are Claude accounts of the same file, and on merge every member is mapped through the imported accounts (an id that
 is not one of the file's accounts is dropped, so a file cannot point a tag at an unrelated local account). The local "last used" mark
 of a tag is neither exported nor imported. A host's `claudeStatus` is neither exported nor imported.
+
+**MCP agent access is never imported.** A host's `agentAccess` is not exported any more (nor by *Copy hosts as JSON*), and the
+level in a file, plain or encrypted, older or newer, is ignored: on *Merge* an added host gets `none` and an existing one is not
+touched; on *Replace* a host keeps the level it has **here** only if it has the same id and the same destination
+(`importedAccess` in `backup.ts`), otherwise `none`. So a file can never raise what agents may do on a host. Hosts whose level an
+import lowers lose it before any vault entry is written, and the MCP server is told at once. (A passphrase only proves who knows it,
+not who made the file, so even an encrypted file does not bring the level back.)
+
+**Safety copy.** Before an import (*Merge* or *Replace*) changes anything, the page sends the current state to the backend
+(`state_safety_copy`), which writes it to `<data dir>\backups\state-<13-digit ms>-<nn>.json` (name chosen by the backend, temp file
+then rename) and deletes the oldest files **of that exact name pattern** so 5 remain. If it fails, nothing is imported. It holds what
+`state.json` holds, faithfully: no vault secret (passwords, passphrases and tokens are only flags there), but the custom agent
+environment rows exactly as typed, including any whose value is a secret. So a copy is **as sensitive as `state.json`**; it lives next
+to it, in the same folder with the same permissions, and adds no new place where those values are exposed. A value you delete from
+the settings can stay in the last 5 copies until they are pruned (delete the `backups` folder to drop them at once). It does not undo vault writes, so in the copy the hosts whose entries the import deletes or rewrites for another
+destination have their "has a saved secret" flag cleared: going back to a copy brings those hosts back at their old address without a
+saved secret, never with the secret written for the new address. The newest copy is never the one pruned, even if the clock went back.
 The summary shows a warning while *Workspaces* is ticked (and when hosts carry a remote command or jump host): only import backups you
 made yourself. *Replace* needs the usual second click.
 
@@ -650,7 +703,7 @@ it, chosen by an allowlist of entry names in `src-tauri/src/encbackup.rs` (`clas
 
 | Vault entry | Exported when |
 |---|---|
-| `host:<id>:password`, `host:<id>:passphrase` | `<id>` is a host in this backup |
+| `host:<id>:password`, `host:<id>:passphrase` | `<id>` is a host in this backup and uses that entry now (its "has a saved password / passphrase" flag; the page sends the names in use). An entry left under a host id for an address the host no longer has never travels. |
 | `key:<name>:passphrase` | `~/.ssh/<name>.pub` exists; the file stores that public key's SHA-256 fingerprint |
 | `addon.second-opinion.openrouter` | the Second Opinion OpenRouter key is saved |
 

@@ -16,6 +16,16 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   used. Backups carry the name and color, never the token.
 
 ### Changed
+- **Changing a host's address drops what was granted to the old one.** Saving a host with another address, user, port, jump host
+  or authentication method forgets its saved password or passphrase (deleted from Credential Manager), sets its agent access to
+  *None*, turns *Claude status* off and turns its remote Claude panes into plain SSH panes; the dialog warns before saving and a
+  message says what was dropped. Changing only the key file forgets the key passphrase. Restores follow the same rule, and the
+  encrypted backup only exports the host secrets in use.
+- **Backups never bring MCP agent access.** It is no longer exported, and an import keeps the level a host already has here (same
+  host and address) or sets *None*, plain or encrypted, merge or replace.
+- **Safety copy before an import.** *Import selected* and *Replace selected* first save a copy of the current state in the
+  `backups` folder next to `state.json` (last 5 kept; as sensitive as `state.json`, next to it). If it can't be written,
+  nothing is imported.
 - *Open Claude here → Automatic* keeps its own round-robin pointer, so a remote pick no longer moves the rotation of local
   *Claude · auto*.
 - Removing an account or its token ends the kept-alive sessions that run with it on the server and turns its Claude panes into

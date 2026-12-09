@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { app } from '../lib/store.svelte.ts';
   import { t } from '../lib/i18n.ts';
   import * as be from '../lib/backend.ts';
@@ -8,6 +8,9 @@
   import { folderOrder } from '../lib/hostview.ts';
   import RemoteStatusLine from './RemoteStatusLine.svelte';
   import { validRemoteDir } from '../lib/remotelaunch.ts';
+  import { anyDrop, hostEditDrops, mergeDrops, NO_DROPS } from '../lib/hostgrants.ts';
+  import type { HostDrops } from '../lib/hostgrants.ts';
+  import type { AgentAccess } from '../lib/model.ts';
 
   let h = $state<Host>({ ...app.hostDialog!, tags: [...app.hostDialog!.tags] });
   /** Folders that already exist (in the sidebar order), to suggest them in the «Folder» field. */
@@ -27,7 +30,29 @@
   let busy = $state(false);
   let error = $state('');
   const kind = $derived(h.authMethod === 'password' ? 'password' : 'passphrase');
-  const hasSaved = $derived(!clearSaved && (kind === 'password' ? !!h.hasPassword : !!h.hasPassphrase));
+  /** What saving now would drop: what was granted to the saved host's destination (hostgrants.ts). Against the host as it is
+   *  saved NOW (not when the dialog opened). */
+  const pending = $derived(hostEditDrops(savedHost, cleaned()));
+  // A saved secret about to be dropped is not offered as "Saved": the field asks for the new address's one.
+  const hasSaved = $derived(!clearSaved && !pending[kind] && (kind === 'password' ? !!h.hasPassword : !!h.hasPassphrase));
+
+  // Another destination: agent access and Claude status snap to off on screen (they were granted to the old address), so
+  // turning them on again is a choice made with the new address in view. Back to the saved destination: they come back.
+  let snapped: { access: AgentAccess; claudeStatus: boolean } | null = null;
+  $effect(() => {
+    const moved = pending.destination;
+    untrack(() => {
+      if (moved && !snapped) {
+        snapped = { access: h.agentAccess, claudeStatus: !!h.claudeStatus };
+        h.agentAccess = 'none';
+        h.claudeStatus = false;
+      } else if (!moved && snapped) {
+        if (h.agentAccess === 'none') h.agentAccess = snapped.access;
+        if (!h.claudeStatus) h.claudeStatus = snapped.claudeStatus;
+        snapped = null;
+      }
+    });
+  });
   const privKeys = $derived(keys.filter((k) => k.hasPrivate && k.privatePath));
   const picked = $derived(keys.find((k) => k.privatePath && k.privatePath === h.identityFile?.trim()));
 
@@ -36,10 +61,13 @@
   function pickKey(path: string) { h.identityFile = path || undefined; usePickedPass = false; }
   function clearSecret() { clearSaved = true; newSecret = ''; usePickedPass = false; }
 
-  /** Applies the secret changes in the vault and updates the flags. */
-  async function syncSecrets(): Promise<void> {
+  /** Applies the secret changes in the vault and updates the flags. Dropped entries (another destination or key file) are
+   *  deleted first, whatever their flag says, and waited for: a failure stops the save. */
+  async function syncSecrets(drops: HostDrops): Promise<void> {
     const pwKey = hostSecretKey(h.id, 'password');
     const ppKey = hostSecretKey(h.id, 'passphrase');
+    if (drops.password) { await be.secretDelete(pwKey); h.hasPassword = false; }
+    if (drops.passphrase) { await be.secretDelete(ppKey); h.hasPassphrase = false; }
     // A method that is no longer used leaves no orphan secrets.
     if (h.authMethod !== 'password' && h.hasPassword) { await be.secretDelete(pwKey); h.hasPassword = false; }
     if (h.authMethod !== 'key' && h.hasPassphrase) { await be.secretDelete(ppKey); h.hasPassphrase = false; }
@@ -52,21 +80,11 @@
     newSecret = '';
   }
 
-  async function save() {
-    if (!valid || busy) return;
-    busy = true;
-    error = '';
-    try {
-      await syncSecrets();
-    } catch (e) {
-      error = String(e);
-      busy = false;
-      return;
-    }
-    busy = false;
-    h.tags = tagsText.split(',').map((s) => s.trim()).filter(Boolean);
-    const clean: Host = {
+  /** The host as it is saved: trimmed, empty fields removed. */
+  function cleaned(): Host {
+    return {
       ...h,
+      tags: tagsText.split(',').map((s) => s.trim()).filter(Boolean),
       name: h.name.trim() || h.host.trim(),
       host: h.host.trim(),
       user: h.user?.trim() || undefined,
@@ -78,16 +96,61 @@
       port: h.port ? Number(h.port) : undefined,
       hostKeyPolicy: h.hostKeyPolicy === 'confirm' || h.hostKeyPolicy === 'accept-new' ? h.hostKeyPolicy : undefined,
     };
-    app.saveHost(clean);
+  }
+
+  /** Drops a failed save still owes: after stage 1 the saved host already has the new address, so a retry compares equal and
+   *  would find nothing to drop, yet the old entries may still be in the vault. */
+  let owed: HostDrops = { ...NO_DROPS };
+
+  async function save() {
+    if (!valid || busy) return;
+    busy = true;
+    error = '';
+    const first = cleaned();
+    const old = app.hosts.find((x) => x.id === h.id);
+    const oldSnap = old ? ({ ...old } as Host) : undefined;
+    const drops = mergeDrops(owed, hostEditDrops(old, first));
+    try {
+      if (anyDrop(drops)) {
+        // What was granted to the old destination goes first: the host is saved with its new address, without the dropped
+        // flags, with agent access None and Claude status off; the state is written and agents are told, both awaited. Only
+        // then are the old entries deleted and the new secret written, so neither ssh after a crash nor an agent can pair the
+        // old address with the new address's secret.
+        owed = drops;
+        app.saveHost(first, { vaultHandled: true, quiet: true });
+        snapped = null; // the new address is the saved one now: nothing comes back if the dialog stays open after an error
+        if (drops.password) h.hasPassword = false;
+        if (drops.passphrase) h.hasPassphrase = false;
+        await app.persistAndWait();
+        await app.flushMcp();
+      }
+      await syncSecrets(drops);
+      owed = { ...NO_DROPS };
+    } catch (e) {
+      const msg = String(e instanceof Error ? e.message : e);
+      error = anyDrop(drops) ? t('host.dialog.saveStopped', { error: msg }) : msg;
+      busy = false;
+      return;
+    }
+    busy = false;
+    // Same destination as just saved: nothing more is dropped; the flags and the access chosen on screen are saved.
+    const final = { ...cleaned(), hasPassword: h.hasPassword, hasPassphrase: h.hasPassphrase };
+    app.saveHost(final, { vaultHandled: true });
+    // Tell what stays dropped after the whole edit (a secret or access set again in the same edit is not "lost").
+    if (oldSnap && anyDrop(drops)) {
+      const lost = (!!oldSnap.hasPassword && drops.password && !final.hasPassword) || (!!oldSnap.hasPassphrase && drops.passphrase && !final.hasPassphrase)
+        || (drops.destination && ((oldSnap.agentAccess !== 'none' && final.agentAccess === 'none') || (!!oldSnap.claudeStatus && !final.claudeStatus)));
+      if (lost) app.toast(drops.destination ? t('store.toast.hostGrantsDropped', { name: final.name || final.host }) : t('store.toast.hostKeyPassphraseDropped', { name: final.name || final.host }));
+    }
     app.hostDialog = null;
   }
-  function remove() { app.deleteHost(h.id); app.hostDialog = null; }
+  function remove() { if (busy) return; app.deleteHost(h.id); app.hostDialog = null; }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape') app.hostDialog = null; }} />
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !busy) app.hostDialog = null; }} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="modal-back" onpointerdown={(e) => { if (e.target === e.currentTarget) app.hostDialog = null; }}>
+<div class="modal-back" onpointerdown={(e) => { if (e.target === e.currentTarget && !busy) app.hostDialog = null; }}>
   <div class="modal">
     <h2>{exists ? t('host.dialog.titleEdit') : t('host.dialog.titleNew')}</h2>
     <div class="body">
@@ -152,6 +215,8 @@
             <span class="hint">{t('host.dialog.hostKeyHint')}</span>
           </label>
         {/if}
+        {#if savedHost && pending.destination}<p class="warn" role="status">{t('host.dialog.dropDestination')}</p>
+        {:else if savedHost?.hasPassphrase && pending.passphrase}<p class="warn" role="status">{t('host.dialog.dropKeyFile')}</p>{/if}
         {#if error}<p class="err" role="alert">{error}</p>{/if}
       </div>
       <div class="row2">
@@ -192,7 +257,7 @@
     </div>
     <div class="foot">
       {#if exists}<button class="btn ghost" style="margin-right:auto;color:var(--bad)" onclick={remove}>{t('host.dialog.delete')}</button>{/if}
-      <button class="btn ghost" onclick={() => (app.hostDialog = null)}>{t('host.dialog.cancel')}</button>
+      <button class="btn ghost" disabled={busy} onclick={() => (app.hostDialog = null)}>{t('host.dialog.cancel')}</button>
       <button class="btn primary" disabled={!valid || busy} onclick={save}>{t('host.dialog.save')}</button>
     </div>
   </div>
@@ -211,6 +276,7 @@
   .badge { color: var(--ok, #8fcf7a); font-size: 12px; }
   .chk.small { font-size: 12px; color: var(--muted); }
   .err { color: var(--bad); font-size: 12px; margin: 0; }
+  .warn { color: var(--warn); font-size: 12px; margin: 0; }
   .hint.bad { color: var(--bad); }
   .btn:disabled { opacity: 0.4; pointer-events: none; }
 </style>

@@ -260,10 +260,16 @@ content, and gives colliding entries new ids, remapping pane `ref`s. Replace swa
 not with a window reload: the panes being replaced are disposed (`T.dispose` kills their PTY) and the new ones launch when mounted; a reload
 would leave the old PTYs running in the backend. The `format` number gates future changes (a newer file is refused with a clear message).
 
+Before applying, the page awaits `AppState.safetyCopy()`: the state as `state.json` holds it (faithful; only the secret flags of hosts the
+import moves are cleared: `safetycopy.ts`), goes to the Rust command `state_safety_copy` (`store.rs`), which writes `<data dir>/backups/state-….json` and keeps
+the newest 5; a failure stops the import. Host grants follow `hostgrants.ts` (`sameDestination`, `hostEditDrops`): the same rule
+drives the host dialog, `AppState.saveHost` (any caller), the replace carry of secret flags and agent access (`importedAccess`), and
+the cleanup of stale vault entries after an import (`staleAfterImport`).
+
 ### Encrypted backup (`encbackup.ts` + `encbackup.rs`)
 
 The opt-in encrypted backup wraps the same plain backup. The page builds it with `buildBackup` and sends it with the passphrase to
-`backup_encrypt`; Rust reads the allowlisted vault entries of that backup (`classify`: `host:<id>:*`, `key:<name>:passphrase` bound to
+`backup_encrypt` with the host entries in use (`secretsInUse`); Rust reads the allowlisted vault entries of that backup (`classify`: `host:<id>:*` in use, `key:<name>:passphrase` bound to
 the public-key fingerprint, the Second Opinion key), seals `{v, backup, secrets}` (Argon2id 64 MiB/3/1, XChaCha20-Poly1305, the header
 as associated data, base64 armour) and writes the file behind a native save dialog. `backup_decrypt` returns the plain backup JSON
 (the page runs `parseBackup` on it as on any file) and the secret names; the values wait in Rust behind a single-use token.

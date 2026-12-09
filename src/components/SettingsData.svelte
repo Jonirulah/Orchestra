@@ -13,6 +13,8 @@
     uniqueHostIds, withSecretFlags,
   } from '../lib/encbackup.ts';
   import type { PassProblem, SecretName } from '../lib/encbackup.ts';
+  import { secretsInUse, staleAfterImport } from '../lib/hostgrants.ts';
+  import type { Host } from '../lib/model.ts';
   import Icon from './Icon.svelte';
 
   const IMPORT_EXAMPLE = '{ "fontSize": 14, "theme": "dracula" }'; // i18n-ignore: JSON example
@@ -107,7 +109,7 @@
     eBusy = true;
     eMsg = null;
     try {
-      const r = await be.backupEncrypt(backupJson(), ePass, encBackupFileName());
+      const r = await be.backupEncrypt(backupJson(), ePass, encBackupFileName(), secretsInUse(app.backupState().hosts));
       if (r) {
         eMsg = { ok: true, text: t('settings.data.enc.saved', { path: r.path, n: r.secrets.length }) };
         ePass = '';
@@ -232,8 +234,29 @@
     const { state, report, hostMap } = (mode === 'merge' ? mergeBackup : replaceFromBackup)(cur, sections, chosen);
     // Replacing workspaces: their terminals close and the ones from the file are launched on mount (without reloading the window).
     const closing = mode === 'replace' && chosen.workspaces && sections.workspaces.length ? cur.workspaces.flatMap((w) => w.panes.map((p) => p.id)) : [];
+    // Host vault entries the import deletes or rewrites for another destination (hostgrants.ts).
+    const dropped = chosen.hosts ? staleAfterImport(cur.hosts, state.hosts) : [];
+    // Before anything changes: a copy of the current state (Rust writes it in <data dir>/backups and keeps the last 5), without
+    // the secret flags of those entries. If it can't be written, nothing is imported (the decrypted secrets stay for a retry).
+    let copyPath: string;
+    let prevHosts: Host[];
+    try {
+      copyPath = await app.safetyCopy(dropped);
+    } catch (err) {
+      bMsg = { ok: false, text: t('settings.data.backup.safetyCopyFailed', { error: String(err) }) };
+      return;
+    }
+    // Then, before any vault entry is written: the hosts the import lowers lose their agent access, and the flags of `dropped`
+    // go, on disk and for agents (awaited; undone if the import stops before writing).
+    try {
+      prevHosts = await app.prepareImport(state.hosts, dropped);
+    } catch (err) {
+      bMsg = { ok: false, text: String(err instanceof Error ? err.message : err) };
+      return;
+    }
     // Saved secrets: Rust writes the planned entries (and checks the plan again); the flags are set only for what was written.
     let next = state;
+    let written: string[] = [];
     let secretsLine = '';
     let secretsOk = true;
     if (enc) {
@@ -246,11 +269,13 @@
       if (items.length) {
         try {
           const r = await be.backupApplySecrets(e.token, items);
+          written = r.written;
           next = withSecretFlags(state, r.written);
           secretsLine = t('settings.data.enc.doneSecrets', { written: r.written.length, kept: r.kept.length, skipped: r.mismatched.length });
           if (r.failed.length) { secretsOk = false; secretsLine = `${secretsLine} ${t('settings.data.enc.secretsFailed', { n: r.failed.length })}`; }
         } catch (err) {
           // Nothing was written (Rust checks the whole plan first): import nothing either, so the user can decrypt and retry.
+          await app.undoPrepareImport(prevHosts);
           bMsg = { ok: false, text: t(encErrorKey(err)) };
           discardBackup();
           return;
@@ -260,12 +285,16 @@
       }
     }
     app.applyBackupState(next, closing);
+    // Vault entries no host uses any more after the import (a host id that now points elsewhere, or that is new here), except
+    // what was just written: deleted, best effort (an encrypted export only carries the entries in use anyway).
+    if (chosen.hosts) for (const k of staleAfterImport(cur.hosts, next.hosts, written)) void be.secretDelete(k).catch(() => {});
     const skipped = report.hostsSkipped + report.accountsSkipped + report.themesSkipped + report.workspacesSkipped + report.savedSkipped;
     const vars = { hosts: report.hostsAdded, accounts: report.accountsAdded, themes: report.themesAdded, workspaces: report.workspacesAdded, panes: report.panesAdded, saved: report.savedAdded, skipped };
     const head = t(mode === 'merge' ? 'settings.data.backup.doneMerge' : 'settings.data.backup.doneReplace', vars);
     const withTags = report.tagsAdded + report.tagsMerged > 0 ? `${head} ${t('settings.data.backup.doneTags', { added: report.tagsAdded, merged: report.tagsMerged })}` : head;
     const done = report.settings ? `${withTags} ${t('settings.data.backup.doneSettings')}` : withTags;
-    bMsg = { ok: secretsOk, text: secretsLine ? `${done} ${secretsLine}` : done };
+    const body = secretsLine ? `${done} ${secretsLine}` : done;
+    bMsg = { ok: secretsOk, text: `${body} ${t('settings.data.backup.safetyCopySaved', { path: copyPath })}` };
     discardBackup();
   }
   const sectionRows = $derived(parsed ? ([
@@ -385,6 +414,7 @@
           <span class="bk-t"><b>{t('settings.data.backup.modeReplace')}</b><small>{t('settings.data.backup.modeReplaceHint')}</small></span>
         </button>
       </div>
+      <small class="bk-note">{t('settings.data.backup.safetyCopyNote')}</small>
 
       {#if picks.workspaces && parsed.summary.workspaces + parsed.summary.saved > 0}
         <p class="s-msg err" role="alert">{t('settings.data.backup.warnPanes')}</p>

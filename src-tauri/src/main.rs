@@ -194,6 +194,7 @@ fn main() {
             usage_query::usage_fetch,
             store::load_state,
             store::save_state,
+            store::state_safety_copy,
             store::data_dir,
             store::open_data_dir,
             store::open_account_dir,
