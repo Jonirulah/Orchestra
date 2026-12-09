@@ -6,6 +6,13 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ## [Unreleased]
 
 ### Added
+- **Log in from the Files drawer.** When the Files drawer, a transfer, the text editor, files dropped on an SSH pane, a pasted image
+  or *Show Claude status from this host* need a password, a key passphrase or a 2FA code that is not saved, Orchestra asks in a
+  dialog instead of failing with "needs interactive login". The answer goes only to that connection; a plain password can be saved
+  in the vault once the login works (codes never). Cancel stops that ssh before it sends anything. Hosts behind a jump host,
+  metrics, port forwards and agents keep the previous behaviour. See [SECURITY.md](docs/SECURITY.md#in-app-login-for-background-calls-unreleased).
+- **1Password / agent keys by `.pub`.** A host whose key file is a `.pub` now gets `IdentitiesOnly=yes` with any login method, in
+  the terminal and in background calls, so ssh offers only that agent key.
 - **Machine load in each pane.** Settings → General → **Show machine load in each pane** (off by default) adds a thin line under every
   visible pane with the CPU, RAM and GPU/VRAM of the machine it runs on: this computer for local panes, the server for SSH hosts with
   *Show server metrics in the status bar* on (the same connection the status bar uses, read once per server and only while one of its
@@ -102,6 +109,11 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   *Show this PC's name in encrypted backups*, the PC name, in a readable header that is checked when the file decrypts.
 
 ### Changed
+- **Security: the SSH helper's rules.** For background calls the user started, the askpass helper may now ask you in the app
+  through a channel bound to that one call (it still never answers for a terminal pane, never answers a host-key question and never
+  puts a secret in arguments, environment values or files). A saved key passphrase is no longer given to a server's
+  keyboard-interactive prompt that imitates ssh's passphrase prompt. A server whose host key CHANGED gets its own error in the Files
+  drawer, without the "open a terminal" button.
 - **Emoji and wide characters** take the columns the console and Claude Code give them (Unicode 15 widths by grapheme, with
   `@xterm/addon-unicode-graphemes` instead of `@xterm/addon-unicode11`): `🖥️` and `⚠️` are two columns and full-screen programs
   redraw without leftovers.

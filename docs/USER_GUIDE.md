@@ -142,8 +142,9 @@ search ignores case and accents (`senal` finds *Señal*), and the list is groupe
 - **Quick connect**: type `user@host:port` in the *Connect* box at the top of the sidebar and press Enter. The connection shows
   under **Unsaved** at the top of the SSH list, so its panes get Files, port forwarding and file drops like a saved host. It is
   never saved, exported or shown to agents, and it goes away when its last pane closes (and when Orchestra restarts). Its save
-  button (or right click → *Save host…*) opens the host dialog: save it there to keep it. Remote Claude needs a saved host. Files,
-  forwards and drops log in with your keys or ssh-agent; a server that only takes a password needs the host saved with it.
+  button (or right click → *Save host…*) opens the host dialog: save it there to keep it. Remote Claude needs a saved host. Files
+  and drops log in with your keys or ssh-agent, or ask you for the password in Orchestra (see *Logging in from the Files drawer*);
+  port forwards need keys, ssh-agent or a saved host with its password.
 - **Saved host**: press `+` next to **SSH** (*New host*), fill in the dialog (Name, Group, Host or IP, User, Port, Authentication, Tags,
   Command on connect…) and **Save**. Then click the host in the sidebar, or drag it into a free tile of the grid.
 - Orchestra runs the system `ssh.exe` inside the pane, so ssh-agent, `ProxyJump` and your `~/.ssh/config` apply as usual. The host
@@ -395,6 +396,24 @@ from `~/.ssh/config` do not have it). It uses SFTP over the same `ssh.exe`, keys
   - The conflict check and the save are two steps: a change made on the server in the instant between them is not detected.
   - Saving through a symlink writes to the file it points to; the link stays a link.
   - Line endings (LF or CRLF) and a UTF-8 BOM are kept. A file that mixes line endings is saved with LF, and the editor says so.
+
+**Logging in from the Files drawer.** When the Files drawer, a transfer, the editor, files dropped on a pane, a pasted image or *Show
+Claude status from this host* need a password, a key passphrase or a 2FA code that is not saved, Orchestra asks in a dialog:
+
+- The title names the host; the box shows exactly what ssh or the server asks. Text marked *The server asks* is the server's own
+  words: answer only what you would type in a terminal for that server.
+- Type the answer and press **Log in**. A wrong answer asks again (*That was not accepted*). A code (2FA, OTP) shows as you type;
+  **Show** reveals a password. **Cancel** or **Esc** stops that connection at once, before anything is sent to the server, and
+  other waiting prompts for the same server are skipped for a minute; **Retry** in the drawer asks again.
+- **Save password in the vault** (only for a host whose login is *Password* and has none saved yet): the password is saved once the
+  login works, as if you had typed it in the host dialog. Codes are never saved.
+- If a saved password stopped working, the dialog says so and asks for the current one; change the saved one in the host dialog.
+- Hosts reached through a jump host (yours, or a `ProxyJump` in `~/.ssh/config`) cannot ask here: save the password in the host
+  dialog, or connect with a normal pane. Server metrics, port forwards and agents never open this dialog.
+- An unknown server key is never accepted here: *Open a terminal* and ssh (or Orchestra's fingerprint check) asks you there. A
+  server whose key **changed** is refused with a warning.
+- **1Password and other agent keys:** set the host's key file to the key's `.pub` (for example the one 1Password exports). ssh then
+  offers only that key from the agent, in panes and in every background call, instead of every key the agent holds.
 
 ### Agents: files and long jobs on a host
 
