@@ -12,6 +12,24 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   panes is on screen). Other SSH panes show a hint, never local numbers. The status bar and the footers now share one local sampler,
   which also keeps the bar's disk and network rates right while the Settings preview is open; it is released (with its history) when
   neither uses it any more.
+- **Claude on SSH hosts: folder, name and arguments per pane.** *Open Claude here* → **Folder, name and arguments…** asks for the
+  account, the folder on the server, a name, keep alive, **Skip permissions** and free `claude` arguments (flags with `=` values;
+  the ones Orchestra manages are refused, here and again in Rust). The pane keeps them for every restart, reconnection, account
+  switch, rotation and restore. The host dialog has the defaults a plain click uses (**Skip permissions by default**, **Default
+  claude arguments**; never exported or imported), and the dialog can save its choice as those defaults.
+- **Server's own login**: run the `claude` already signed in on the server, with no token, as a managed pane (resumed, kept
+  alive, restored). Offered in *Open Claude here*, the dialog, the host default and the pane's account chip; never picked by
+  *Automatic*, a tag or a rotation. Same *Run Claude on SSH hosts* opt-in.
+- **Remote panes follow `/clear`, `/resume` and `/rename`** (hosts with *Claude status*): a reconnection or restart resumes the
+  conversation you are in, in its folder, and the pane shows its name.
+- **Restart with a new conversation**: a **+** button in the header of Claude panes, local or on a server (a kept-alive pane gets a
+  new tmux session). It asks for a second click while Claude is working.
+- **Agent variables on servers** (Settings → Agents, off by default, never imported or exported): the agent variables go to the
+  remote Claude inside the token handshake, never on a command line or in a file; names that would change the shell or the launch
+  are never sent. See SECURITY.md (rule change).
+- **Kept-alive sessions** get tmux `mouse on` and a 50 000-line history (on Orchestra's own tmux server only): the wheel scrolls
+  the history instead of reaching Claude as arrow keys. A Claude pane on the alternate screen drops the wheel instead of turning it
+  into arrow keys.
 - **Automatic and 1 + 2 layouts.** *Automatic* follows the number of panes (1, 1|1, 1+2, 2×2, 3×2, 4×2, then 4×3 and 4×4) and
   grows instead of sending a pane to the background; *1 + 2* is one big pane on the left and two stacked on the right. Both are
   in the grid picker, the grid's right-click menu and the command palette. Settings → General → **New workspaces start with**

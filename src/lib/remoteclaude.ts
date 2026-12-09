@@ -155,7 +155,11 @@ export interface ClaudeBar {
   costUsd: number | null;
   branch: string | null;
   sessionId: string | null;
+  /** The conversation's name (`session_name`, set by `/rename`), when Claude reports one. */
+  sessionName: string | null;
   cwd: string | null;
+  /** The folder the conversation belongs to (`workspace.project_dir`), when given. */
+  projectDir: string | null;
   fiveHour: QuotaWindow | null;
   sevenDay: QuotaWindow | null;
 }
@@ -229,7 +233,9 @@ export function parseClaudeBar(data: string): ClaudeBar | null {
     costUsd: cost !== null && cost >= 0 && cost < 1e7 ? cost : null,
     branch: branch === 'HEAD' ? null : branch,
     sessionId,
+    sessionName: str(root.session_name, 80),
     cwd: str(obj(root.workspace)?.current_dir ?? root.cwd, 512),
+    projectDir: str(obj(root.workspace)?.project_dir, 512),
     fiveHour: quotaWindow(limits?.five_hour),
     sevenDay: quotaWindow(limits?.seven_day),
   };

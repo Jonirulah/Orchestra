@@ -38,8 +38,13 @@ const REMOTE_FORBIDDEN: &[char] = &['\'', '"', '$', '\\', '`', '!', '\0', '\n', 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteClaude {
-    /// Vault entry name, `claude-token:<account id>`.
-    pub token_key: String,
+    /// Vault entry name, `claude-token:<account id>`. Exactly one of this and `server_login`.
+    #[serde(default)]
+    pub token_key: Option<String>,
+    /// The server's own login: the `claude` already signed in on the server runs with no token (the handshake then carries only
+    /// the agent variables). Asked for explicitly, so a spec that merely lacks a token entry is refused, never run this way.
+    #[serde(default)]
+    pub server_login: bool,
     /// Folder on the server (`~`, `~/rel` or `/abs`).
     pub cwd: String,
     /// Conversation id (lowercase UUID) chosen by Orchestra: resumed if its transcript exists on the server, created otherwise.
@@ -51,11 +56,20 @@ pub struct RemoteClaude {
     /// Absent = attach to it if it is alive, create it otherwise.
     #[serde(default)]
     pub fresh: bool,
+    /// Extra `claude` arguments chosen by the user (validated by [`validate_claude_args`]), after the conversation ones.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Agent environment variables (Settings -> Agents and the account's own), sent with the handshake, never saved by the
+    /// frontend and never put on a command line (validated by [`validate_remote_env`]).
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
 }
 
 /// Every tmux command of kept-alive panes runs on Orchestra's own tmux server (`-L orchestra`) without the user's config
 /// (`-f /dev/null`): the user's hooks, plugins or extra panes can't move where the typed token lands.
 pub const TMUX: &str = "tmux -L orchestra -f /dev/null";
+/// Lines of history of a kept-alive session's pane (tmux keeps 2000 by default).
+pub const TMUX_HISTORY: u32 = 50_000;
 
 /// `orch-` and 8 lowercase letters or digits: the only thing that goes into a `tmux` command.
 pub fn is_tmux_name(s: &str) -> bool {
@@ -107,6 +121,100 @@ pub fn validate_remote_cwd(cwd: &str) -> Result<String, String> {
     Ok(cwd.to_string())
 }
 
+/// The kept-alive mark (and report) of a session that runs the server's own login: not an account id (`@` is never in one).
+pub const SERVER_LOGIN: &str = "@server";
+
+/// Flags Orchestra manages (the conversation, the mode, where Claude runs) or that would take the pane out of an interactive
+/// Claude. Compared on the part before `=`. Same list as `RESERVED_CLAUDE_FLAGS` in src/lib/claudeargs.ts.
+pub const RESERVED_CLAUDE_FLAGS: &[&str] = &[
+    "--", "--resume", "-r", "--continue", "-c", "--session-id", "--fork-session", "--print", "-p", "--output-format",
+    "--input-format", "--settings", "--help", "-h", "--version", "-v", "--worktree", "-w", "--tmux", "--bg", "--background",
+    "--cloud", "--teleport", "--remote-control", "--from-pr", "--desktop", "--environment", "--bare", "--no-session-persistence",
+    "--remote", "--sdk-url",
+];
+
+/// Extra `claude` arguments of a remote pane. They go into the remote script, each in double quotes after the conversation
+/// arguments, so the rule is an allowlist: at most 32, 1..=200 characters each, only ASCII letters, digits and `. _ , : / = @
+/// + -` (nothing a shell reads inside double quotes, no space, no glob, no `~`), none of [`RESERVED_CLAUDE_FLAGS`], and:
+/// - every argument is a flag (starts with `-`) and a value goes with `=` (`--model=opus`): a bare word would be a `claude`
+///   subcommand (`update`, `mcp`, `setup-token`) or a prompt sent again on every restart;
+/// - a single-dash argument is exactly one flag (`-d`: no `-pc` group, no `-rID` attached value).
+pub fn validate_claude_args(args: &[String]) -> Result<(), String> {
+    if args.len() > 32 {
+        return Err("Too many claude arguments (32 at most).".into());
+    }
+    for a in args {
+        let chars_ok = a.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ',' | ':' | '/' | '=' | '@' | '+' | '-'));
+        if a.is_empty() || a.len() > 200 || !chars_ok {
+            return Err("A claude argument has a character that is not allowed (letters, digits and . _ , : / = @ + - only).".into());
+        }
+        if !a.starts_with('-') {
+            return Err("Each claude argument must be a flag, with its value after = (--model=opus).".into());
+        }
+        let flag = a.split('=').next().unwrap_or(a);
+        if RESERVED_CLAUDE_FLAGS.contains(&flag) {
+            return Err(format!("{flag} is managed by Orchestra (the conversation and the mode): remove it from the arguments."));
+        }
+        if a.starts_with('-') && !a.starts_with("--") && a.len() != 2 {
+            return Err("Give each short claude flag on its own (-d, not -dp).".into());
+        }
+    }
+    Ok(())
+}
+
+/// Most agent variables a launch sends, and the longest `<nonce>:E:NAME=value` line. A canonical-mode tty cuts a longer line
+/// without a word (4095 bytes on Linux, 1024 on macOS and the BSDs), and a cut value would still be exported: the cap keeps
+/// every line whole on all of them.
+pub const ENV_MAX_VARS: usize = 64;
+pub const ENV_MAX_LINE: usize = 1000;
+
+/// Names a remote agent variable may never have, compared in upper case: what the script or the launch relies on (the token,
+/// the folder of the transcript lookup), what changes the shell, the loader or node (an injection point), the terminal, ssh,
+/// tmux, Orchestra's own, and the special or read-only variables of bash and zsh (`export` of a read-only one aborts the
+/// script after the token was read; under zsh `UID`/`USERNAME` change identity).
+fn reserved_env(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    const EXACT: &[&str] = &[
+        TOKEN_ENV, "CLAUDE_CONFIG_DIR", "PATH", "HOME", "SHELL", "USER", "LOGNAME", "USERNAME", "TERM", "IFS", "ENV", "CDPATH",
+        "PS1", "PS2", "PS3", "PS4", "PROMPT_COMMAND", "SHELLOPTS", "BASHOPTS", "GLOBIGNORE", "MAIL", "MAILPATH", "PWD", "OLDPWD",
+        "TMPDIR", "UID", "EUID", "GID", "EGID", "PPID", "STATUS", "ARGV", "RANDOM", "SECONDS", "LINENO", "OPTIND", "OPTARG",
+        "HISTFILE", "HISTSIZE", "SAVEHIST", "FPATH", "MODULE_PATH", "MANPATH", "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH",
+        "PYTHONSTARTUP", "PERL5LIB", "PERL5OPT", "RUBYOPT", "CODEX_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "USERPROFILE",
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "W", "K", "T", "L", "D", "R", "S", "A", "CL",
+    ];
+    EXACT.contains(&n.as_str())
+        || ["LD_", "DYLD_", "SSH_", "TMUX", "ORCHESTRA_", "BASH", "ZSH", "ZDOTDIR", "HIST"].iter().any(|p| n.starts_with(p))
+}
+
+/// In a launch with an account token, the variables that would make Claude use another credential than the account chosen.
+const OTHER_CREDENTIALS: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
+/// The agent variables of a remote launch: at most [`ENV_MAX_VARS`], names `[A-Za-z_][A-Za-z0-9_]*` (at most 128) that are not
+/// reserved (nor, with a `token`, another credential) and appear once (case-insensitively); values of printable ASCII only (a
+/// control byte would act on the server's tty: Ctrl+C, erase, end of file; non-ASCII crosses ConPTY, ssh and tmux untested)
+/// and each line within [`ENV_MAX_LINE`]. Anything wrong refuses the launch: the frontend filters with the same rule
+/// (agentenv.ts `remoteEnv`), so a bad variable here means something bypassed it.
+pub fn validate_remote_env(env: &[(String, String)], token: bool) -> Result<(), String> {
+    if env.len() > ENV_MAX_VARS {
+        return Err("Too many agent variables for a remote Claude.".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (k, v) in env {
+        let name_ok = !k.is_empty()
+            && k.len() <= 128
+            && !k.starts_with(|c: char| c.is_ascii_digit())
+            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let other = token && OTHER_CREDENTIALS.contains(&k.to_ascii_uppercase().as_str());
+        if !name_ok || reserved_env(k) || other || !seen.insert(k.to_ascii_uppercase()) {
+            return Err("An agent variable has a name a remote Claude cannot take.".into());
+        }
+        if !v.bytes().all(|b| (0x20..0x7f).contains(&b)) || 32 + 3 + k.len() + 1 + v.len() + 1 > ENV_MAX_LINE {
+            return Err(format!("The agent variable {k} has a value a remote Claude cannot take (printable ASCII, short lines only)."));
+        }
+    }
+    Ok(())
+}
+
 /// Lowercase UUID (`8-4-4-4-12`), the only thing that becomes a `claude` argument.
 pub fn is_session_id(s: &str) -> bool {
     let parts: Vec<&str> = s.split('-').collect();
@@ -134,8 +242,18 @@ pub fn ready_marker(nonce: &str) -> String {
 /// What Orchestra writes into the PTY after seeing [`ready_marker`]: a bare `\r` first (ends any half line typed during the
 /// login, so it can't glue itself to the token line), the token line and the end line. One write: user keys can't land
 /// in the middle.
-pub fn handshake_payload(nonce: &str, token: &str) -> String {
-    format!("\r{nonce}:T:{token}\r{nonce}.\r")
+/// The agent variables (validated at launch, [`validate_remote_env`]) go first as `<nonce>:E:NAME=value` lines; a launch with
+/// the server's own login has no token line.
+pub fn handshake_payload(nonce: &str, token: Option<&str>, env: &[(String, String)]) -> String {
+    let mut s = String::from("\r");
+    for (k, v) in env {
+        s.push_str(&format!("{nonce}:E:{k}={v}\r"));
+    }
+    if let Some(t) = token {
+        s.push_str(&format!("{nonce}:T:{t}\r"));
+    }
+    s.push_str(&format!("{nonce}.\r"));
+    s
 }
 
 /// Destination of the `cd`: `~` unquoted so it expands, the rest in double quotes.
@@ -158,7 +276,7 @@ fn dq(s: &str) -> String {
 /// Everything that can fail without the token (PATH, `claude` missing, the folder, the transcript lookup) runs BEFORE the
 /// marker, so a failed launch never receives it; the token is exported only on the line that `exec`s `claude`, so no other
 /// program on the server inherits it.
-fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>) -> String {
+fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>, args: &[String], token: bool) -> String {
     let n = nonce;
     // Inside a kept-alive session a failure ends the session (and the attached pane): leave the message on screen first.
     let x = if tmux.is_some() { "sleep 8; exit" } else { "exit" };
@@ -187,18 +305,32 @@ fn inner_script(cwd: &str, session_id: &str, nonce: &str, tmux: Option<&str>) ->
     ));
     // Handshake. Echo off (again: `.bashrc` may have turned it on), and no marker (so no token) if it cannot be turned off.
     s.push_str(&format!("stty -echo 2>/dev/null || {{ echo \"orchestra: cannot turn the terminal echo off; the account token was not sent.\"; {x} 1; }}; "));
-    s.push_str(&format!("printf \"orchestra: delivering the account token...\\r\\n%s%s\" \"ORCH-\" \"{n}\"; T=; "));
+    let what = if token { "the account token" } else { "the agent settings" };
+    s.push_str(&format!("printf \"orchestra: delivering {what}...\\r\\n%s%s\" \"ORCH-\" \"{n}\"; T=; D=; set --; "));
+    // `<nonce>:E:` lines (agent variables) are only collected here, as positional parameters (`set -- "$@" …` appends one word
+    // whatever it holds); they are exported right before `exec`, so nothing else on the server inherits them.
     s.push_str(&format!(
-        "while IFS= read -r L; do case \"$L\" in {n}.) break;; {n}:T:*) T=\"${{L#{n}:T:}}\";; esac; done; "
+        "while IFS= read -r L; do case \"$L\" in {n}.) D=1; break;; {n}:T:*) T=\"${{L#{n}:T:}}\";; {n}:E:*) set -- \"$@\" \"${{L#{n}:E:}}\";; esac; done; "
     ));
     s.push_str("stty echo 2>/dev/null; printf \"\\r\\033[2K\"; unset L; ");
-    s.push_str(&format!("[ -n \"$T\" ] || {{ echo \"orchestra: the account token did not reach the server.\"; {x} 1; }}; "));
+    if token {
+        s.push_str(&format!("[ -n \"$T\" ] || {{ echo \"orchestra: the account token did not reach the server.\"; {x} 1; }}; "));
+    } else {
+        // The server's own login: no token is expected (one that arrives anyway is dropped), only the end line.
+        s.push_str(&format!("T=; [ -n \"$D\" ] || {{ echo \"orchestra: the agent settings did not reach the server.\"; {x} 1; }}; "));
+    }
     if let Some(name) = tmux {
-        // Only a session that got its token is "ready": one left waiting for it (a drop during the handshake) is recreated.
+        // Only a session that got its handshake is "ready": one left waiting for it (a drop during the handshake) is recreated.
         s.push_str(&format!("{TMUX} set-environment -t \"={name}\" ORCHESTRA_READY 1 >/dev/null 2>&1; "));
     }
+    // The agent variables, never evaluated: `export "K=V"`. Names were checked in Rust (`validate_remote_env`); no `case` check
+    // here: its `[!…]` negation is a history event for a csh/tcsh login shell, even inside single quotes, and `[^…]` is not read
+    // by dash. Then only `exec` runs.
+    s.push_str("for W in \"$@\"; do K=\"${W%%=*}\"; [ -n \"$K\" ] && export \"$K=${W#*=}\"; done; unset W K D; set --; ");
+    let extra: String = args.iter().map(|a| format!(" \"{a}\"")).collect();
+    let tok = if token { format!("{TOKEN_ENV}=\"$T\" ") } else { String::new() };
     s.push_str(&format!(
-        "if [ -n \"$R\" ]; then {TOKEN_ENV}=\"$T\" exec \"$CL\" --resume={session_id}; else {TOKEN_ENV}=\"$T\" exec \"$CL\" --session-id {session_id}; fi"
+        "if [ -n \"$R\" ]; then {tok}exec \"$CL\" --resume={session_id}{extra}; else {tok}exec \"$CL\" --session-id {session_id}{extra}; fi"
     ));
     s
 }
@@ -219,14 +351,24 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
         Some(t) if !is_tmux_name(t) => return Err("Invalid tmux session name.".into()),
         t => t,
     };
-    let inner = inner_script(&cwd, &rc.session_id, nonce, tmux);
+    validate_claude_args(&rc.args)?;
+    let token = match (rc.token_key.as_deref(), rc.server_login) {
+        (Some(k), false) if is_token_key(k) => Some(k),
+        (None, true) => None,
+        _ => return Err("Invalid account token name.".into()),
+    };
+    let inner = inner_script(&cwd, &rc.session_id, nonce, tmux, &rc.args, token.is_some());
     let outer = match tmux {
         None => format!(
             "stty -echo 2>/dev/null; mesg n 2>/dev/null; S={}; if command -v bash >/dev/null 2>&1; then exec bash -ic \"$S\"; elif command -v zsh >/dev/null 2>&1; then exec zsh -ic \"$S\"; fi; eval \"$S\"",
             dq(&inner)
         ),
         Some(name) => {
-            let account = account_of(&rc.token_key).ok_or("Invalid account token name.")?;
+            // The session's mark: the id from the token entry actually sent, or the server's own login.
+            let account = match token {
+                Some(k) => account_of(k).ok_or("Invalid account token name.")?,
+                None => SERVER_LOGIN,
+            };
             keep_alive_script(name, account, nonce, &inner, rc.fresh)
         }
     };
@@ -262,14 +404,18 @@ fn keep_alive_script(name: &str, account: &str, nonce: &str, inner: &str, fresh:
     s.push_str(&format!("printf \"\\033]7503;%s;created\\007\" \"{n}\"; "));
     s.push_str(&format!("{TMUX} kill-session {t} >/dev/null 2>&1; S={}; ", dq(inner)));
     s.push_str("if command -v bash >/dev/null 2>&1; then R=\"exec bash -ic \\\"\\$S\\\"\"; elif command -v zsh >/dev/null 2>&1; then R=\"exec zsh -ic \\\"\\$S\\\"\"; else R=\"exec sh -c \\\"\\$S\\\"\"; fi; ");
+    // A pane's history size is fixed when the pane is made (tmux keeps 2000 lines by default), so it is set before the session
+    // exists, in the same tmux command list: `-g` here is the global of Orchestra's own tmux server only (`-L orchestra`).
     s.push_str(&format!(
-        "{TMUX} new-session -d -s {name} -e \"S=$S\" \"$R\" || {{ echo \"orchestra: could not start the tmux session (tmux 3.2 or later is needed).\"; exit 1; }}; "
+        "{TMUX} start-server \";\" set-option -g history-limit {TMUX_HISTORY} \";\" new-session -d -s {name} -e \"S=$S\" \"$R\" || {{ echo \"orchestra: could not start the tmux session (tmux 3.2 or later is needed).\"; exit 1; }}; "
     ));
     s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_ACCOUNT {account} >/dev/null 2>&1; unset S R; "));
     s.push_str("fi; ");
     // Also on reattach: no tmux status bar, OSC sequences of Claude's status line through (DCS passthrough), and Claude's title
     // forwarded to the pane header.
-    for o in ["status off", "allow-passthrough on", "set-titles on", "set-titles-string \"#{pane_title}\""] {
+    // `mouse on`: the wheel scrolls tmux's own history (copy mode) instead of reaching Claude as arrow keys (xterm turns the
+    // wheel into Up/Down on the alternate screen when nobody asked for the mouse).
+    for o in ["status off", "allow-passthrough on", "set-titles on", "set-titles-string \"#{pane_title}\"", "mouse on"] {
         // Options take a pane target: `=name:` (exact session, its current window); a bare `=name` is refused there.
         s.push_str(&format!("{TMUX} set-option -t \"={name}:\" {o} >/dev/null 2>&1; "));
     }
@@ -368,12 +514,21 @@ pub fn launch(
     if spec.program != "ssh" {
         return Err("A remote Claude pane must run ssh.".into());
     }
-    if !is_token_key(&r.token_key) {
-        return Err("Invalid account token name.".into());
+    // Exactly one of a token entry and the server's own login (nothing is read from the vault then). A launch meant for an
+    // account never degrades into the server's login: a missing entry name is refused, and so is a missing token.
+    match (r.token_key.as_deref(), r.server_login) {
+        (Some(key), false) => {
+            if !is_token_key(key) {
+                return Err("Invalid account token name.".into());
+            }
+            if !exists(key) {
+                return Err("This account has no saved token: add one in Settings -> Accounts.".into());
+            }
+        }
+        (None, true) => {}
+        _ => return Err("A remote Claude pane needs either an account token or the server's own login.".into()),
     }
-    if !exists(&r.token_key) {
-        return Err("This account has no saved token: add one in Settings -> Accounts.".into());
-    }
+    validate_remote_env(&r.env, r.token_key.is_some())?;
     let nonce = new_nonce()?;
     let remote = remote_command(&r, &nonce)?;
     spec.args = ssh_args(&spec.args, remote)?;
@@ -384,6 +539,7 @@ pub fn launch(
         watch: if r.tmux.is_some() { MarkerWatch::new_keep_alive(&nonce) } else { MarkerWatch::new(&nonce) },
         nonce,
         token_key: r.token_key,
+        env: r.env,
         deadline: std::time::Instant::now() + WATCH_WINDOW,
         report: None,
     };
@@ -523,7 +679,9 @@ impl MarkerWatch {
             Some(b"created") => Hit::None,
             Some(rest) => {
                 let v = String::from_utf8_lossy(rest);
-                let id = v.strip_prefix("ORCHESTRA_ACCOUNT=").filter(|id| is_token_key(&format!("{TOKEN_KEY_PREFIX}{id}")));
+                let id = v
+                    .strip_prefix("ORCHESTRA_ACCOUNT=")
+                    .filter(|id| *id == SERVER_LOGIN || is_token_key(&format!("{TOKEN_KEY_PREFIX}{id}")));
                 Hit::Report(id.map(str::to_string))
             }
             None => Hit::None,

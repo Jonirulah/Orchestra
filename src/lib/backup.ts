@@ -176,7 +176,7 @@ function scrub<T>(v: T): T {
 
 // If someone adds a field to Host or Account and doesn't list it here, svelte-check says so (the backup would silently lose it).
 const HOST_KEYS = ['id', 'name', 'group', 'tags', 'color', 'host', 'user', 'port', 'authMethod', 'identityFile', 'hasPassword', 'hasPassphrase',
-  'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'claudeStatus', 'forwards', 'claudeDir', 'claudeAccount', 'claudeShared', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
+  'hostKeyPolicy', 'proxyJump', 'command', 'tmux', 'remoteMetrics', 'claudeStatus', 'forwards', 'claudeDir', 'claudeAccount', 'claudeShared', 'claudeArgs', 'notes', 'agentAccess'] as const satisfies readonly (keyof Host)[];
 const ACCOUNT_KEYS = ['id', 'name', 'dir', 'isDefault', 'color', 'provider', 'env', 'si', 'hasToken', 'sameAs'] as const satisfies readonly (keyof Account)[];
 const _hostKeysComplete: Exclude<keyof Host, (typeof HOST_KEYS)[number]> extends never ? true : never = true;
 const _accountKeysComplete: Exclude<keyof Account, (typeof ACCOUNT_KEYS)[number]> extends never ? true : never = true;
@@ -398,6 +398,7 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
   delete settings.remoteClaude; // sends a token to servers: only turned on by hand
   delete settings.hostClickClaude; // makes a click on a host send one: same rule
   delete settings.autoRotateRemote; // makes a limit notice on a host send another account's token there: same rule
+  delete settings.remoteAgentEnv; // sends this computer's agent variables to servers: only turned on by hand
   // Trusting folders and skipping Claude permissions don't travel: they wouldn't be applied on import (importedSettings), so they aren't exported either.
   delete settings.claudeTrustFolder;
   delete settings.claudeBypass;
@@ -406,7 +407,10 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     const o: Record<string, unknown> = {};
     // Not `claudeStatus`, `claudeShared` or `agentAccess` either: they are never imported (see sanitizeHost / importedAccess),
     // so they aren't exported. (`claudeShared` makes a new pane take another pane's account over the one picked: set here only.)
-    for (const k of HOST_KEYS) if (k !== 'hasPassword' && k !== 'hasPassphrase' && k !== 'claudeStatus' && k !== 'claudeShared' && k !== 'agentAccess' && h[k] !== undefined) o[k] = clone(h[k]);
+    // Nor `claudeArgs` (the host's default `claude` arguments, "skip permissions" included): a file must never make a click
+    // on a host run Claude with permissions bypassed. Set on this computer only (and never imported: sanitizeHost has no
+    // `claudeArgs`).
+    for (const k of HOST_KEYS) if (k !== 'hasPassword' && k !== 'hasPassphrase' && k !== 'claudeStatus' && k !== 'claudeShared' && k !== 'claudeArgs' && k !== 'agentAccess' && h[k] !== undefined) o[k] = clone(h[k]);
     return o as unknown as Host;
   });
   const accounts = state.accounts.map((a) => {
@@ -546,7 +550,7 @@ function emptyReport(mode: BackupReport['mode']): BackupReport {
 /** File settings over the current ones: `usageQuery`, `mcpExposeLocal`, `claudeTrustFolder`, `claudeBypass` and `remoteClaude` stay as they are; a custom theme that doesn't exist falls back to the built-in one. */
 function importedSettings(cur: Settings, imp: Settings, themes: readonly ThemeDef[], themeMap: Map<string, string>): Settings {
   // They grant access to data or terminals, or free rein to Claude: only changed by hand (their dialogs or Settings).
-  const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote });
+  const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote, remoteAgentEnv: cur.remoteAgentEnv });
   const mapped = themeMap.get(s.theme);
   if (mapped) s.theme = mapped;
   if (!hasTheme(s.theme, themes)) s.theme = DEFAULT_THEME;
@@ -736,6 +740,7 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
   for (const h of addedHosts) {
     const d = h.claudeAccount;
     if (!d) continue;
+    if ('server' in d) continue; // the server's own login names no id here: kept as it is (no token, no account)
     const to = !picks.accounts ? undefined : 'tag' in d ? tagMap.get(d.tag) : accMap.get(d.account);
     if (to) h.claudeAccount = 'tag' in d ? { tag: to } : { account: to }; else delete h.claudeAccount;
   }
@@ -835,7 +840,8 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
       const d = h.claudeAccount;
       delete h.claudeAccount;
       let to: HostClaude | undefined;
-      if (picks.accounts && d) to = 'tag' in d ? (fileTagsApplied ? d : undefined) : accMap.has(d.account) ? { account: accMap.get(d.account)! } : undefined;
+      if (d && 'server' in d) to = d; // names no id: kept
+      else if (picks.accounts && d) to = 'tag' in d ? (fileTagsApplied ? d : undefined) : accMap.has(d.account) ? { account: accMap.get(d.account)! } : undefined;
       else if (!picks.accounts) to = sameHost.get(h.id)?.claudeAccount;
       if (to) h.claudeAccount = to;
     }

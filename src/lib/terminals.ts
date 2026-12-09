@@ -22,6 +22,8 @@ import type { ClaudeMdColors } from './settings.ts';
 import type { MdPalette } from './mdcolor.ts';
 import { freshRetry, webglLost, webglOk } from './webglretry.ts';
 import type { WebglRetryState } from './webglretry.ts';
+import { swallowWheel } from './wheel.ts';
+import type { RemoteClaudeSpawn } from './remotelaunch.ts';
 
 export interface TermHooks {
   /** The shell reports its folder (OSC 9;9 or OSC 7); already validated. */
@@ -58,6 +60,10 @@ export interface TermHooks {
   spawnEnv?(pane: Pane): Record<string, string> | undefined;
   /** Arguments with the settings of NOW (e.g. Claude's bypass, claudelaunch.ts); never saved in the spec. */
   launchArgs?(pane: Pane, args: string[]): string[];
+  /** Is Claude running in this pane (a local Claude pane or Claude on an SSH host)? Its wheel is guarded (wheel.ts). */
+  claudePane?(id: string): boolean;
+  /** The remote Claude part of the spawn spec for THIS launch (with the agent variables), never saved in the pane. */
+  remoteSpawn?(pane: Pane): RemoteClaudeSpawn | undefined;
   /** Right before launching or relaunching the process (e.g. marking Claude's trusted folder). Must never prevent the launch. */
   beforeSpawn?(pane: Pane): Promise<void>;
 }
@@ -321,6 +327,12 @@ function create(id: string): Entry {
   // larger ones come out as UTF-8 (like mode 1005), which is the only thing ConPTY input accepts. It isn't user text.
   term.onBinary((d) => be.ptyWrite(id, d));
   term.onTitleChange((t) => hooks.onTitle(id, t));
+  // The wheel on the alternate screen of a Claude pane would reach Claude as arrow keys (wheel.ts): dropped there.
+  term.attachCustomWheelEventHandler(() => !swallowWheel({
+    claude: hooks.claudePane?.(id) ?? false,
+    altBuffer: term.buffer.active.type === 'alternate',
+    mouseTracking: term.modes.mouseTrackingMode !== 'none',
+  }));
   term.onBell(() => { if (opts.bell === 'flash') hooks.onBell(id); });
   registerCwdOsc(term, id);
   registerClaudeOsc(term, entry);
@@ -484,6 +496,12 @@ function envOf(pane: Pane): Record<string, string> | undefined {
   return hooks.spawnEnv ? hooks.spawnEnv(pane) : pane.spec.env;
 }
 
+/** The remote Claude part of this launch (only for a pane with `remote`): the hook's copy with the agent variables, or the spec's. */
+function remoteOf(pane: Pane): RemoteClaudeSpawn | undefined {
+  if (!pane.remote) return undefined;
+  return hooks.remoteSpawn ? hooks.remoteSpawn(pane) : pane.spec.remoteClaude;
+}
+
 /** Launches the process with the size already fitted to the pane. */
 export async function launch(pane: Pane): Promise<void> {
   const entry = entries.get(pane.id);
@@ -494,7 +512,7 @@ export async function launch(pane: Pane): Promise<void> {
     await be.ptySpawn({
       id: pane.id, program: pane.spec.program, args: spawnArgs(pane),
       cwd: pane.spec.cwd, env: envOf(pane),
-      cols: entry.term.cols, rows: entry.term.rows, remoteClaude: pane.remote ? pane.spec.remoteClaude : undefined,
+      cols: entry.term.cols, rows: entry.term.rows, remoteClaude: remoteOf(pane),
     });
     await attach(entry);
     hooks.onState(pane.id, 'running');
@@ -535,7 +553,7 @@ export async function restart(pane: Pane, banner?: string): Promise<void> {
   await prepareSpawn(pane);
   await be.ptySpawn({
     id: pane.id, program: pane.spec.program, args: spawnArgs(pane), cwd: pane.spec.cwd,
-    env: envOf(pane), cols: e.term.cols, rows: e.term.rows, remoteClaude: pane.remote ? pane.spec.remoteClaude : undefined,
+    env: envOf(pane), cols: e.term.cols, rows: e.term.rows, remoteClaude: remoteOf(pane),
   });
   await attach(e);
   hooks.onState(pane.id, 'running');

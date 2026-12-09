@@ -75,7 +75,8 @@ area, and say so in the PR. If `cargo test` fails because `orchestra.exe` is run
     carries a secret. Adding a vault entry to its allowlist is a security change: document it in
     [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets). The one exception to
     "environment values" is opt-in remote Claude: an account's `claude setup-token` token is typed by Rust into the pane's SSH
-    session after a nonce handshake and ends up in the environment of that one remote `claude` process (never a local one); see
+    session after a nonce handshake and ends up in the environment of that one remote `claude` process (never a local one); with
+    their own opt-in, the agent variables travel the same way to the same process and nowhere else; see
     [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) for how and for the residual risks.
   - Run child processes with an argument array, never through a shell string; validate anything that could be read as an option
     (a leading `-`, whitespace).

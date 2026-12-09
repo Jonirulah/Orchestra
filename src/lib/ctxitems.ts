@@ -314,6 +314,8 @@ export interface RemoteClaudeMenu {
   keepAlive: boolean;
   /** `null` = the host's default. */
   open(target: ClaudeTarget | null, keepAlive: boolean): void;
+  /** "Folder, name and arguments…": the dialog that asks for them (and the account) before opening. */
+  dialog?(keepAlive: boolean): void;
 }
 
 /** The choices of "Open Claude here": the host's default, automatic (policy), each tag, then each account holding a token.
@@ -323,6 +325,7 @@ export function remoteClaudeChoices(c: RemoteClaudeMenu, keep: boolean): MenuIte
   const limitHint = (a: RemoteClaudeMenu['accounts'][number]): string | undefined =>
     [a.limit, a.sshOnly ? t('ctx.host.sshOnlyHint') : undefined].filter(Boolean).join(' · ') || undefined;
   return tidy([
+    ...(c.dialog ? [{ id: `${id}:options`, label: t('remote.session.ctx.options'), run: () => c.dialog?.(keep) }, sep(`${id}so`)] : []),
     ...(c.hostDefault ? [{ id: `${id}:default`, label: t('ctx.host.openClaudeDefault', { name: c.hostDefault }), run: () => c.open(null, keep) }] : []),
     ...(c.auto ? [{ id: `${id}:auto`, label: t('ctx.host.openClaudeAuto'), run: () => c.open({ kind: 'auto' }, keep) }] : []),
     sep(`${id}s0`),
@@ -331,15 +334,17 @@ export function remoteClaudeChoices(c: RemoteClaudeMenu, keep: boolean): MenuIte
     sep(`${id}s1`),
     // An account that exists only as a token (no folder on this computer) says so; a limited one says until when.
     ...c.accounts.map((a): MenuItem => ({ id: `${id}:${a.id}`, label: a.name, hint: limitHint(a), run: () => c.open({ kind: 'account', id: a.id }, keep) })),
+    sep(`${id}s2`),
+    // The `claude` already signed in on the server: no token is sent (still kept alive, resumed and restored).
+    { id: `${id}:server`, label: t('remote.session.serverLogin'), hint: t('remote.session.serverLoginHint'), run: () => c.open({ kind: 'server' }, keep) },
   ]);
 }
 
-/** "Open Claude here" with its choices; disabled when no account holds a token. */
+/** "Open Claude here" with its choices. With no account holding a token, the server's own login is still there. */
 function remoteClaudeItem(c: RemoteClaudeMenu, keep: boolean): MenuItem {
   const id = keep ? 'claudeKeep' : 'claude';
   const label = keep ? t('ctx.host.openClaudeKeep') : t('ctx.host.openClaude');
-  if (!c.accounts.length) return { id, label, hint: t('ctx.host.openClaudeNoToken'), disabled: true, run: () => {} };
-  return { id, label, children: remoteClaudeChoices(c, keep) };
+  return { id, label, ...(c.accounts.length ? {} : { hint: t('ctx.host.openClaudeNoToken') }), children: remoteClaudeChoices(c, keep) };
 }
 
 /** Right click (or menu key) on a saved host. */

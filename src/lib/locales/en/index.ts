@@ -48,6 +48,7 @@ import history from './history.ts';
 import simode from './simode.ts';
 import agyhooks from './agyhooks.ts'; // agy-x: Orchestra hooks for Antigravity
 import codexhooks from './codexhooks.ts'; // codex-x
+import remoteSession from './remoteSession.ts';
 
 export const en = {
   ...app,
@@ -99,4 +100,5 @@ export const en = {
   ...simode,
   ...agyhooks, // agy-x
   ...codexhooks,
+  ...remoteSession,
 };

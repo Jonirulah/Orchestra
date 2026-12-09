@@ -41,7 +41,10 @@ import type { AccountPolicy, AlertState, Quota } from './policy.ts';
 import * as TG from './acctags.ts';
 import type { AccountTag, TagError, TagPolicy } from './acctags.ts';
 import { buildMcpSnapshot } from './mcpsync.ts';
-import { cleanRemote, launchableAccount, newSessionId, nextRemoteSession, remoteAccountById, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validToken } from './remotelaunch.ts';
+import { SERVER_LOGIN, cleanPaneName, cleanRemote, isServerLogin, launchableAccount, newSessionId, nextRemoteSession, remoteAccountById, remoteClaudeSpec, remoteDirOf, tokenAccounts, tokenKey, validRemoteDir, validToken } from './remotelaunch.ts';
+import type { RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
+import { cleanClaudeArgs } from './claudeargs.ts';
+import { asksBeforeNew, followBar } from './remotefollow.ts';
 import { cleanName, freeId, isSshOnly, normalizeSshOnly, SSH_ONLY_LIMITS } from './sshonly.ts';
 import { pruneSameAs, quotaGroup, quotaGroups, relinkWithout, sameSubscription, shareMarks, shareQuota } from './subgroups.ts';
 import { moveStep, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount } from './remoterotate.ts';
@@ -66,7 +69,7 @@ import { cleanDismissed, dismissedFromState } from './consumption.ts';
 import { FOLLOW_SLUG, claudeThemeFiles } from './claudetheme.ts';
 import { isClaudePane, mdPalette } from './mdcolor.ts';
 import type { MdPalette } from './mdcolor.ts';
-import { cleanEnvRows, setCodeMode, spawnEnv } from './agentenv.ts';
+import { cleanEnvRows, remoteEnv, setCodeMode, spawnEnv } from './agentenv.ts';
 import { isClaudeLaunch, launchArgs, setSubagents, type SubagentEnv } from './claudelaunch.ts';
 import { PANE_ENV, cleanLevel, levelOf, siAvailable, siConfig, siExperimental, siLine, siMenu, withSiSettings, type SiLevel, type SiLineView, type SiSource } from './simode.ts';
 import { codexHookedPane, codexHooksMissing, codexHooksProblem, codexHooksSource, codexOffMenu, codexPane, withCodexHooks, type CodexHooksInfo } from './codexhooks.ts'; // codex-x
@@ -133,9 +136,14 @@ export type OpenReq =
   | { kind: 'quick'; text: string }
   | { kind: 'sshinstall'; hostId: string; pubPath: string }
   /** Claude Code ON a saved host, with that account's `claude setup-token` token (opt-in; see remotelaunch.ts). */
-  | { kind: 'remoteclaude'; hostId: string; accountId: string; keepAlive?: boolean; tagId?: string }
+  | { kind: 'remoteclaude'; hostId: string; accountId: string; keepAlive?: boolean; tagId?: string; opts?: RemoteOpts }
   /** MCP view: sign in to an MCP server with that account (no account = the usual Codex). */
   | { kind: 'mcplogin'; provider: Provider; accountId: string | null; name: string; cwd?: string; hint?: string };
+
+/** "Open Claude here…": this pane's folder, name and `claude` arguments (absent = the host's defaults). */
+export interface RemoteOpts { cwd?: string; name?: string; args?: string[] }
+/** What a remote pane can switch to: an account holding a token, or the server's own login. */
+type SwitchTarget = { id: string; name: string };
 
 class AppState {
   ready = $state(false);
@@ -292,6 +300,14 @@ class AppState {
   private limitFrom = new Map<string, string>();
   /** Remote panes switching account: OSC 7502 ignored until the new process's first output. */
   private barMuted = new Set<string>();
+  /** Remote panes: the last conversation name their Claude reported, and the conversation ids they left on purpose
+   *  (remotefollow.ts). In memory only. */
+  private barNames = new Map<string, string>();
+  private retiredIds = new Map<string, Set<string>>();
+  /** Local Claude panes restarted with a new conversation: the id they left, never taken back from a late scan. */
+  private retiredLocal = new Map<string, string>();
+  /** "Open Claude here…" is open for this host. */
+  openClaudeDialog = $state<{ hostId: string; keepAlive: boolean; canKeep: boolean } | null>(null);
   /** A remote account switch that would cut a running turn or unsent text: the pane shows a strip that asks first. */
   switchAsk = $state<{ paneId: string; accountId: string; name: string; busy: string[]; next?: boolean } | null>(null);
   /** Accounts whose usage-limit notice was seen: id -> epoch s until it resets. Saved in `state.json` (`accountLimits`,
@@ -423,7 +439,7 @@ class AppState {
         onCwd: (id, cwd) => { if (this.live[id]?.cwd !== cwd) this.setLive(id, { cwd }); },
         onProgramStatus: (id, data, win32) => this.remote.status(id, data, win32),
         // While a remote pane switches account, a report still queued from the old process must not be credited to the new one.
-        onClaudeBar: (id, data) => { if (this.barMuted.has(id)) return; const acc = this.remote.bar(id, data); if (acc) this.applyRemoteQuota(acc); },
+        onClaudeBar: (id, data) => { if (this.barMuted.has(id)) return; const acc = this.remote.bar(id, data); if (acc) this.applyRemoteQuota(acc); this.followRemote(id); },
         watchChunks: (id) => this.remotePaneIds.has(id),
         onChunk: (id, b) => this.remoteChunk(id, b),
         trackFolder: () => this.settings.gitTrackFolder,
@@ -431,6 +447,8 @@ class AppState {
         // agents-x (agy-x): agyEnv adds the hook variables of an Antigravity pane whose account has the plugin
         spawnEnv: (pane) => this.agyEnv(pane, this.siEnv(pane, spawnEnv(pane, this.settings.agentEnv, this.accounts))),
         launchArgs: (pane, args) => this.siLaunchArgs(pane, launchArgs(pane, args, { bypass: this.settings.claudeBypass })),
+        remoteSpawn: (pane) => this.remoteSpawnOf(pane),
+        claudePane: (id) => { const p = this.paneById(id); return !!p && (!!p.remote || isClaudeLaunch(p)); },
         beforeSpawn: async (pane) => { await this.agyBeforeSpawn(pane); /* agents-x (agy-x) */ await this.syncSi(); await this.trustClaudeFolder(pane); },
         onInput: (id, data) => {
           this.drafts.set(id, nextDraft(this.drafts.get(id), data, Date.now()));
@@ -546,6 +564,10 @@ class AppState {
       alive.add(a.paneId);
       const pane = this.paneById(a.paneId);
       if (!pane) continue;
+      // "Restart with a new conversation": the old process (still alive for a moment) never hands its id back.
+      const left = this.retiredLocal.get(a.paneId);
+      if (left && left === a.sessionId) continue;
+      if (left) this.retiredLocal.delete(a.paneId);
       this.claudeSeen.add(a.paneId);
       const next = trackSession(pane.lastSession, a);
       if (next) { pane.lastSession = next; changed = true; }
@@ -2104,7 +2126,10 @@ class AppState {
     const pane = this.paneById(paneId);
     if (!pane?.remote) return;
     if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
-    const acc = launchableAccount(this.accounts, this.sshOnlyAccounts, accountId);
+    // The server's own login is a choice too (no token): it has no quota, is in no tag and is never picked by a rotation.
+    const acc: SwitchTarget | undefined = isServerLogin(accountId)
+      ? { id: SERVER_LOGIN, name: t('remote.session.serverLogin') }
+      : launchableAccount(this.accounts, this.sshOnlyAccounts, accountId);
     if (!acc) { this.toast(t('store.toast.noTokenAccount')); return; }
     const mates = this.remoteMates(pane);
     const busy = mates.filter((p) => this.remoteBusyNow(p));
@@ -2177,7 +2202,7 @@ class AppState {
    * - not running or not mounted: only the account changes (the next launch uses it), and a kept-alive session, which holds
    *   the old token, is ended on the server now. An exited pane is never brought back by someone else's switch.
    */
-  private async moveRemote(panes: Pane[], acc: RemoteAccount, tagFor: (p: Pane) => string | undefined, banner?: string, auto = false): Promise<number> {
+  private async moveRemote(panes: Pane[], acc: SwitchTarget, tagFor: (p: Pane) => string | undefined, banner?: string, auto = false): Promise<number> {
     const h = panes[0]?.ref ? this.hosts.find((x) => x.id === panes[0].ref) : undefined;
     if (!h) return 0;
     if (hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn') {
@@ -2404,11 +2429,19 @@ class AppState {
         return this.basePane('ssh', 'server', req.alias, `cfg:${req.alias}`, { program: 'ssh', args: sshAliasArgs(req.alias) });
       case 'remoteclaude': {
         const h = this.hosts.find((x) => x.id === req.hostId);
-        const acc = tokenAccounts(this.accounts, this.sshOnlyAccounts).find((a) => a.id === req.accountId);
-        if (!h || !acc) return null;
-        const remote: Pane['remote'] = { accountId: acc.id, cwd: remoteDirOf(h), sessionId: newSessionId() };
+        // The server's own login (no token) or an account that holds one.
+        const acc = isServerLogin(req.accountId) ? undefined : tokenAccounts(this.accounts, this.sshOnlyAccounts).find((a) => a.id === req.accountId);
+        if (!h || (!acc && !isServerLogin(req.accountId))) return null;
+        // Folder, name and `claude` arguments: what "Open Claude here…" asked for, otherwise the host's defaults.
+        const o = req.opts ?? {};
+        const cwd = o.cwd !== undefined && validRemoteDir(o.cwd) ? o.cwd.trim() : remoteDirOf(h);
+        const remote: RemoteClaudePane = { accountId: acc ? acc.id : SERVER_LOGIN, cwd, sessionId: newSessionId() };
         if (req.keepAlive) remote.tmux = newTmuxName();
-        const pane = this.basePane('ssh', 'bot', t('store.pane.remoteClaude', { name: displayName(acc.name), host: h.name || h.host }), h.id,
+        const args = o.args !== undefined ? cleanClaudeArgs(o.args) : cleanClaudeArgs(h.claudeArgs);
+        if (args) remote.args = args;
+        const name = cleanPaneName(o.name);
+        if (name) remote.name = name;
+        const pane = this.basePane('ssh', 'bot', this.remoteTitleText(remote, h) ?? (h.name || h.host), h.id,
           remoteClaudeSpec(h, remote, this.settings.sshHostKeyPolicy));
         this.paneDests.set(pane.id, dropDest(h));
         pane.remote = remote;
@@ -2556,6 +2589,7 @@ class AppState {
     this.limitWatch.delete(id);
     this.limitReady.delete(id);
     this.forgetRemoteWatch(id);
+    this.barNames.delete(id); this.retiredIds.delete(id); this.retiredLocal.delete(id);
     if (this.switchAsk?.paneId === id) this.switchAsk = null;
     T.dispose(id);
     const ws = this.workspaces.find((w) => w.panes.some((p) => p.id === id)) ?? this.active;
@@ -2625,7 +2659,7 @@ class AppState {
       // without a token keeps the old behaviour: Rust refuses and the pane says why (pasting a token fixes it).
       // Removals end and demote at once (`demoteFor`).
       const r = cleanRemote(p.remote);
-      if (!r || !h || !this.remoteAccountById(r.accountId)) {
+      if (!r || !h || !(isServerLogin(r.accountId) || this.remoteAccountById(r.accountId))) {
         this.demote(p, h);
         if (h && r) {
           this.toast(r.tmux ? t('store.toast.remoteDemotedKept', { host: h.name || h.host, name: r.tmux }) : t('store.toast.remoteDemoted', { host: h.name || h.host }));
@@ -2657,7 +2691,7 @@ class AppState {
    * token (hostclaude.ts `resolveRemote`). Returns 'manual' when automatic was asked for under the manual policy with several
    * accounts: the caller offers the list instead.
    */
-  openRemoteClaude(hostId: string, want: ClaudeTarget | null, keepAlive = false, cell?: { col: number; row: number }): 'manual' | void {
+  openRemoteClaude(hostId: string, want: ClaudeTarget | null, keepAlive = false, cell?: { col: number; row: number }, opts?: RemoteOpts): 'manual' | void {
     if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
     const h = this.hosts.find((x) => x.id === hostId);
     if (!h) return;
@@ -2665,11 +2699,10 @@ class AppState {
     // whatever was picked. Never the tag pointer or the policy's "last" (nothing was chosen).
     // A switch of this host's panes is under way: a new pane now would take the old account and split the host.
     if (h.claudeShared && this.allPanes.some((p) => p.ref === h.id && p.remote && this.rotating.has(p.id))) { this.toast(t('store.toast.paneSwitchBusy')); return; }
-    const shared = h.claudeShared ? sharedAccount(this.allPanes, h.id, (id) => !!launchableAccount(this.accounts, this.sshOnlyAccounts, id)) : undefined;
+    const shared = h.claudeShared ? sharedAccount(this.allPanes, h.id, (id) => isServerLogin(id) || !!launchableAccount(this.accounts, this.sshOnlyAccounts, id)) : undefined;
     if (shared) {
-      const a = this.remoteAccountById(shared.accountId);
-      if (a) this.toast(t('store.toast.hostSharedAccount', { name: displayName(a.name), host: h.name || h.host }));
-      this.open({ kind: 'remoteclaude', hostId, accountId: shared.accountId, keepAlive, ...(shared.tagId ? { tagId: shared.tagId } : {}) }, cell);
+      this.toast(t('store.toast.hostSharedAccount', { name: this.remoteAccountName(shared.accountId), host: h.name || h.host }));
+      this.open({ kind: 'remoteclaude', hostId, accountId: shared.accountId, keepAlive, ...(shared.tagId ? { tagId: shared.tagId } : {}), ...(opts ? { opts } : {}) }, cell);
       return;
     }
     const target = want ?? targetOf(h.claudeAccount);
@@ -2688,13 +2721,14 @@ class AppState {
     if (r.tagId) this.setTags(TG.markUsed(this.tagsCopy(), r.tagId, r.accountId)); // the tag's own pointer
     else if (target.kind === 'auto') this.settings.lastRemoteAccountId = r.accountId;
     if (r.reason && acc) this.toast(t('store.toast.accountPicked', { name: displayName(acc.name), reason: r.reason }));
-    this.open({ kind: 'remoteclaude', hostId, accountId: r.accountId, keepAlive, ...(r.tagId ? { tagId: r.tagId } : {}) }, cell);
+    this.open({ kind: 'remoteclaude', hostId, accountId: r.accountId, keepAlive, ...(r.tagId ? { tagId: r.tagId } : {}), ...(opts ? { opts } : {}) }, cell);
   }
 
   /** The name of a host's default (its tag's or account's), or undefined when it has none (automatic). */
   hostDefaultLabel(h: Pick<Host, 'claudeAccount'>): string | undefined {
     const d = h.claudeAccount;
     if (!d) return undefined;
+    if ('server' in d) return t('remote.session.serverLogin');
     if ('tag' in d) return this.accountTags.find((x) => x.id === d.tag)?.name;
     const a = this.remoteAccountById(d.account);
     return a ? displayName(a.name) : undefined;
@@ -2711,6 +2745,7 @@ class AppState {
       hostDefault: this.hostDefaultLabel(h),
       keepAlive,
       open: (target, keep) => { this.openRemoteClaude(h.id, target, keep); },
+      dialog: (keep) => { this.openClaudeDialog = { hostId: h.id, keepAlive: keep, canKeep: keepAlive }; },
     };
   }
 
@@ -2719,19 +2754,42 @@ class AppState {
     return clickOpensClaude(this.settings, tokenAccounts(this.accounts, this.sshOnlyAccounts).length);
   }
 
+  /** The same for one host: a host whose default is the server's own login opens Claude with no account token at all. */
+  clickOpensClaudeOn(h: Pick<Host, 'claudeAccount'>): boolean {
+    return clickOpensClaude(this.settings, tokenAccounts(this.accounts, this.sshOnlyAccounts).length, false, !!h.claudeAccount && 'server' in h.claudeAccount);
+  }
+
   /** A click on a saved host: Claude with the host's default when `hostClickOpensClaude`, the shell with `shell` (Shift) or
    *  otherwise. 'manual' = the caller offers the account list (automatic under the manual policy). */
   clickHost(hostId: string, shell = false, cell?: { col: number; row: number }): 'manual' | void {
-    if (!shell && this.hostClickOpensClaude) return this.openRemoteClaude(hostId, null, false, cell);
+    const h = this.hosts.find((x) => x.id === hostId);
+    if (!shell && h && this.clickOpensClaudeOn(h)) return this.openRemoteClaude(hostId, null, false, cell);
     this.open({ kind: 'host', id: hostId }, cell);
   }
 
   /** Title of a remote pane: the account its session really runs with when the server said so (display only). */
   private remoteTitle(p: Pane): void {
-    const r = p.remote;
     const h = this.hosts.find((x) => x.id === p.ref);
-    const acc = r && this.remoteAccountById(r.liveAccountId ?? r.accountId);
-    if (r && h && acc) p.title = t('store.pane.remoteClaude', { name: displayName(acc.name), host: h.name || h.host });
+    const title = p.remote && h ? this.remoteTitleText(p.remote, h) : undefined;
+    if (title) p.title = title;
+  }
+
+  /** "<name> @ <host>" when the pane has a name (always with its host: the name may come from the server), otherwise
+   *  "Claude · <account> @ <host>" with the account its session really runs with. */
+  private remoteTitleText(r: RemoteClaudePane, h: Host): string | undefined {
+    const host = h.name || h.host;
+    if (r.name) return t('remote.session.paneTitle', { name: r.name, host });
+    const id = r.liveAccountId ?? r.accountId;
+    if (isServerLogin(id)) return t('store.pane.remoteClaude', { name: t('remote.session.serverLogin'), host });
+    const acc = this.remoteAccountById(id);
+    return acc ? t('store.pane.remoteClaude', { name: displayName(acc.name), host }) : undefined;
+  }
+
+  /** The display name of a remote pane's account (the server's own login included). */
+  remoteAccountName(id: string): string {
+    if (isServerLogin(id)) return t('remote.session.serverLogin');
+    const a = this.remoteAccountById(id);
+    return a ? displayName(a.name) : '';
   }
 
   /** A kept-alive pane reattached and the server said which account its session was born with (Rust checked the nonce). It
@@ -2739,14 +2797,14 @@ class AppState {
   private onRemoteAccount(id: string, account: string | null): void {
     const p = this.paneById(id);
     if (!p?.remote?.tmux) return;
-    const live = liveAccountFor(account, p.remote.accountId, tokenAccounts(this.accounts, this.sshOnlyAccounts).map((a) => a.id));
+    const live = liveAccountFor(account, p.remote.accountId, [...tokenAccounts(this.accounts, this.sshOnlyAccounts).map((a) => a.id), SERVER_LOGIN]);
     if (live === p.remote.liveAccountId) return;
     if (live) p.remote.liveAccountId = live; else delete p.remote.liveAccountId;
     this.remoteTitle(p);
     this.persist();
-    const real = live && this.remoteAccountById(live);
-    const chosen = this.remoteAccountById(p.remote.accountId);
-    if (real && chosen) this.toast(t('store.toast.keptAliveOtherAccount', { real: displayName(real.name), chosen: displayName(chosen.name) }));
+    const real = live ? this.remoteAccountName(live) : '';
+    const chosen = this.remoteAccountName(p.remote.accountId);
+    if (real && chosen) this.toast(t('store.toast.keptAliveOtherAccount', { real, chosen }));
   }
 
   /** "Relaunch with <chosen account>": ends the kept-alive session on the server and starts a new one with the chosen
@@ -2759,6 +2817,113 @@ class AppState {
     this.persist();
     this.conn.userRestarted(id);
     this.restartNow(id, undefined, true);
+  }
+
+  /** The remote part of this launch: the spec's, plus the agent variables when they go to servers (Settings → Agents, off
+   *  by default). The global ones under the pane's local account's own; token-only accounts and the server's own login have
+   *  none of their own. Only in the copy sent to Rust (never saved), filtered like Rust checks them (agentenv.ts remoteEnv). */
+  private remoteSpawnOf(pane: Pane): RemoteClaudeSpawn | undefined {
+    const rc = pane.spec.remoteClaude;
+    if (!rc || !pane.remote || !this.settings.remoteAgentEnv) return rc;
+    const acc = isServerLogin(pane.remote.accountId) ? undefined : this.accountById(pane.remote.accountId);
+    const env = remoteEnv($state.snapshot(this.settings.agentEnv) as EnvRow[], acc?.env, !!rc.tokenKey);
+    return env.length ? { ...rc, env } : rc;
+  }
+
+  /** A status line from a remote pane: it follows the conversation Claude is in (`/clear`, `/resume`) and its name
+   *  (`/rename`). See remotefollow.ts. */
+  private followRemote(id: string): void {
+    const bar = this.remote.takeBar(id);
+    const p = this.paneById(id);
+    if (!bar || !p?.remote) return;
+    const elsewhere = new Set(this.allPanes.filter((o) => o !== p && o.ref === p.ref && o.remote).map((o) => o.remote!.sessionId));
+    // The new process reports the pane's own conversation: the ids it left may be resumed again on purpose from now on.
+    if (bar.sessionId && bar.sessionId === p.remote.sessionId) this.retiredIds.delete(id);
+    const f = followBar(p.remote, bar, { lastName: this.barNames.get(id), openElsewhere: elsewhere, retired: this.retiredIds.get(id) ?? new Set() });
+    if (f.seenName !== undefined) this.barNames.set(id, f.seenName);
+    if (!f.sessionId && !f.cwd && f.name === undefined) return;
+    if (f.sessionId) p.remote.sessionId = f.sessionId;
+    if (f.cwd) p.remote.cwd = f.cwd;
+    if (f.name !== undefined) { if (f.name) p.remote.name = f.name; else delete p.remote.name; this.remoteTitle(p); }
+    this.refreshSshSpec(p, true);
+    this.persist();
+  }
+
+  /** Is a Claude pane we could start over (local Claude kinds that resume, or Claude on a host)? */
+  canNewConversation(p: Pane): boolean {
+    if (p.remote) return this.settings.remoteClaude;
+    const acc = p.kind === 'agent' ? this.accountById(p.ref) : undefined;
+    return !!acc && kindOf(providerOf(acc)).launch.sessions !== 'none';
+  }
+
+  /**
+   * "Restart with a new conversation": Claude (and, kept alive, its tmux session on the server) is closed and a new
+   * conversation starts in the same place, with the same account, folder and arguments. Returns 'busy' without `force` when
+   * Claude is working, or when it can't tell (a remote pane without Claude status): the button then asks for a second click.
+   */
+  async newConversation(id: string, force = false): Promise<'busy' | void> {
+    const p = this.paneById(id);
+    if (!p || !this.canNewConversation(p)) return;
+    const running = !!this.live[id] && this.live[id].state !== 'exited';
+    const status = p.remote ? this.remote.program(id)?.status : this.agents.find((a) => a.paneId === id)?.status;
+    if (!force && asksBeforeNew({ running, status, remote: !!p.remote })) return 'busy';
+    if (!p.remote) {
+      // Local: forget the conversation; the dying process's last scan can't hand it back (`retiredLocal`).
+      if (p.lastSession) this.retiredLocal.set(id, p.lastSession.id);
+      delete p.lastSession;
+      this.claudeSeen.delete(id);
+      this.persist();
+      this.conn.userRestarted(id);
+      this.restartNow(id, t('remote.session.newBanner'));
+      return;
+    }
+    if (!this.lockAll([p])) return;
+    try {
+      const h = p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined;
+      if (!h) return;
+      // The host key first (hosts with a saved secret): cancelled, nothing changes.
+      if (hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn' && !(await this.hostKeyGate(h))) return;
+      await T.drain(id); // a status line still on its way belongs to the old conversation
+      if (this.paneById(id) !== p || !p.remote) return;
+      const old = $state.snapshot(p.remote) as RemoteClaudePane;
+      const retired = this.retiredIds.get(id) ?? new Set<string>();
+      retired.add(old.sessionId);
+      this.retiredIds.set(id, retired);
+      p.remote.sessionId = newSessionId();
+      // Kept alive: a new tmux session (the old one, with the old conversation, is ended on the server), so a failed launch
+      // can never reattach to the old conversation.
+      if (old.tmux) { p.remote.tmux = newTmuxName(); delete p.remote.liveAccountId; this.endOnServer(p, old); }
+      // A name Claude gave the old conversation goes with it (one given in "Open Claude here…" stays).
+      if (old.name && old.name === this.barNames.get(id)) delete p.remote.name;
+      this.barNames.delete(id);
+      this.barMuted.add(id);
+      this.limitWatch.set(id, freshWatch(Date.now() + LIMIT_COOLDOWN_MS));
+      this.limitFrom.delete(id);
+      this.remoteTitle(p);
+      this.conn.userRestarted(id);
+      this.refreshSshSpec(p, true);
+      this.persist();
+      if (!p.remote || !T.has(id)) return; // demoted by the rebuild, or not mounted: its next launch starts the new one
+      try {
+        await T.restart($state.snapshot(p) as Pane, t('remote.session.newBanner'));
+      } catch (e) {
+        // Refused or not spawned: a plain pane goes back to its conversation (Restart resumes it). A kept-alive one can't (its
+        // old session was ended): it keeps the new id and name for its next launch.
+        if (this.paneById(id) === p && p.remote && !old.tmux) {
+          p.remote.sessionId = old.sessionId;
+          if (old.name) p.remote.name = old.name;
+          retired.delete(old.sessionId);
+          this.remoteTitle(p);
+          this.refreshSshSpec(p, true);
+          this.persist();
+        }
+        this.barMuted.delete(id);
+        this.setLive(id, { state: 'exited', code: -1 });
+        this.toast(t('remote.session.newFailed', { error: e instanceof Error ? e.message : String(e) }));
+      }
+    } finally {
+      this.unlockAll([p]);
+    }
   }
 
   /** A remote pane becomes a plain SSH pane of its host (title and icon too). */
@@ -2778,7 +2943,7 @@ class AppState {
       const r = p.remote;
       if (!r || (r.accountId !== id && r.liveAccountId !== id)) continue;
       if (r.tmux) this.endOnServer(p);
-      if (!launchableAccount(this.accounts, this.sshOnlyAccounts, r.accountId)) {
+      if (!isServerLogin(r.accountId) && !launchableAccount(this.accounts, this.sshOnlyAccounts, r.accountId)) {
         this.demote(p, p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined);
       } else if (r.liveAccountId) {
         delete r.liveAccountId; // its session was just ended: the next launch creates one with the chosen account
@@ -2787,16 +2952,17 @@ class AppState {
     }
   }
 
-  private endOnServer(p: Pane): void {
-    if (!p.remote?.tmux) return;
+  private endOnServer(p: Pane, was?: RemoteClaudePane): void {
+    const r0 = was ?? p.remote;
+    if (!r0?.tmux) return;
     // Built here, not through refreshSshSpec: that one turns the pane of a removed account into a plain SSH pane, and the
     // kept-alive Claude of a removed account (which still holds its token on the server) must be ended all the more.
     const h = p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined;
-    const r = cleanRemote($state.snapshot(p.remote));
+    const r = cleanRemote($state.snapshot(r0));
     if (!h || !r?.tmux) return;
     const s = remoteClaudeSpec(h, r, this.settings.sshHostKeyPolicy);
     if (!s.remoteClaude) return;
-    const name = `${p.title} (${p.remote.tmux})`;
+    const name = `${p.title} (${r.tmux})`;
     void be.remoteClaudeEnd({ id: p.id, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude })
       .then((ok) => this.toast(ok ? t('store.toast.keptAliveEnded', { name }) : t('store.toast.keptAliveEndFailed', { name, error: '' })))
       .catch((e) => this.toast(t('store.toast.keptAliveEndFailed', { name, error: String(e) })));
@@ -3171,6 +3337,18 @@ class AppState {
     const q = [...this.quickHosts];
     q[qi] = { ...next, agentAccess: 'none' };
     this.quickHosts = q;
+  }
+
+  /** "Use this folder and these arguments as the host defaults" (Open Claude here…): only those two fields change. */
+  setHostClaudeDefaults(id: string, cwd: string, args: string[]): void {
+    const cur = this.hosts.find((x) => x.id === id);
+    if (!cur) return;
+    const next = { ...($state.snapshot(cur) as Host) };
+    const dir = cwd.trim();
+    if (dir && dir !== '~' && validRemoteDir(dir)) next.claudeDir = dir; else delete next.claudeDir;
+    const clean = cleanClaudeArgs(args);
+    if (clean) next.claudeArgs = clean; else delete next.claudeArgs;
+    this.saveHost(normalizeHost(next), { quiet: true });
   }
   deleteHost(id: string): void {
     this.hosts = this.hosts.filter((h) => h.id !== id);
