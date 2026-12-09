@@ -146,7 +146,9 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>, on_even
     // `download` only returns the bytes if the signature is valid.
     let _ = on_event.send(Progress::Verified);
     update.install(bytes).map_err(|e| classify(&e))?;
-    // Outside Windows the plugin doesn't exit by itself: restart (tauri-plugin-process does the same).
+    // Outside Windows the plugin doesn't exit by itself: restart (tauri-plugin-process does the same). The new copy must
+    // wait for this one's lock, not ask it to show itself (single.rs).
+    crate::single::set_exiting();
     app.restart();
 }
 

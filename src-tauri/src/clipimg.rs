@@ -149,11 +149,12 @@ pub fn cleanup(dir: &Path, now: SystemTime, max_age: Duration) -> usize {
     n
 }
 
-/// Folder of pasted images: `<ORCHESTRA_DATA_DIR>/cache/paste` in isolated mode; otherwise the app cache
-/// (`%LOCALAPPDATA%\dev.orchestra.app\paste`).
+/// Folder of pasted images: `<data dir>/cache/paste` with `ORCHESTRA_DATA_DIR` or in a separate instance (instance.rs);
+/// otherwise the app cache (`%LOCALAPPDATA%\dev.orchestra.app\paste`).
 pub fn paste_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    if let Some(d) = std::env::var_os("ORCHESTRA_DATA_DIR").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(d).join("cache").join("paste"));
+    let inst = crate::instance::current();
+    if inst.data_override.is_some() || !inst.is_default() {
+        return crate::store::base_dir(app).map(|d| d.join("cache").join("paste"));
     }
     app.path().app_cache_dir().map(|d| d.join("paste")).map_err(|e| e.to_string())
 }

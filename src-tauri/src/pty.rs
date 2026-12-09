@@ -288,6 +288,16 @@ pub fn spawn_with(
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
+    // Which Orchestra this is (instance.rs) is never a pane's choice: an environment row (or an imported backup) naming
+    // another instance would make this pane's askpass read that instance's vault. Orchestra's own values win.
+    for k in [crate::instance::ENV_INSTANCE, crate::instance::ENV_DATA_DIR] {
+        match std::env::var_os(k) {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        }
+    }
+    // A separate instance puts its WebView2 profile there (main.rs): a WebView2 app started in a pane must not use it.
+    cmd.env_remove("WEBVIEW2_USER_DATA_FOLDER");
     // If the pane carries the NAME of a vault secret, this exe acts as SSH_ASKPASS.
     // (The UI only sends the name; the value never goes through the environment.)
     // (If the request already brings its own SSH_ASKPASS, e.g. tests, it is respected.)
@@ -498,6 +508,32 @@ mod tests {
         for n in ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "ANTHROPIC_API_KEY", "NO_COLOR", "PATH"] {
             assert!(!is_session_marker(n), "{n}");
         }
+    }
+
+    #[test]
+    fn a_pane_cannot_choose_another_instance_or_orchestras_webview_profile() {
+        // An environment row (or an imported backup's) naming another instance would make this pane's askpass read that
+        // instance's vault. The pane gets the test process's own values (or none), never the row's.
+        let mut sp = spec(&["/c", "echo I[%ORCHESTRA_INSTANCE%] D[%ORCHESTRA_DATA_DIR%] W[%WEBVIEW2_USER_DATA_FOLDER%] K[%ORCH_TEST_KEPT%]"]);
+        sp.env.insert("ORCHESTRA_INSTANCE".into(), "evil".into());
+        sp.env.insert("ORCHESTRA_DATA_DIR".into(), r"C:\evil".into());
+        sp.env.insert("WEBVIEW2_USER_DATA_FOLDER".into(), r"C:\evil-profile".into());
+        sp.env.insert("ORCH_TEST_KEPT".into(), "kept".into());
+        let (tx, rx) = mpsc::channel();
+        let s = spawn(
+            sp,
+            Box::new(move |_id, code| {
+                let _ = tx.send(code);
+            }),
+        )
+        .unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        rx.recv_timeout(Duration::from_secs(15)).expect("did not exit");
+        let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
+        assert!(!out.contains("evil"), "a pane chose the instance or the profile: {out:?}");
+        assert!(out.contains("K[kept]"), "other rows still apply: {out:?}");
     }
 
     #[test]

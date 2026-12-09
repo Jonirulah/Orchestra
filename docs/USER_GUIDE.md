@@ -1240,12 +1240,26 @@ once.
 Fonts (with an installed-on-this-PC check), cursor, scrollback and the rest are in the same tab. Settings → General holds the accent
 color and the language (English / Español / System default).
 
+**Fonts that come with Orchestra.** **Cascadia Code** (the default), **JetBrains Mono** and **Fira Code** are bundled (SIL Open
+Font License), so a terminal looks the same on any PC whether they are installed or not; they are always in the font list. The
+bundled copy is used even when the font is also installed. Cascadia Code is Microsoft's complete file; JetBrains Mono and Fira Code
+cover Latin, Cyrillic, Greek, box drawing and the like;
+other characters (Powerline symbols, Arabic, Hebrew…) come from the next fonts in the list (Cascadia Mono, Consolas…), and italics
+are drawn slanted (a *Nerd Font* variant, which has its own name, is not affected). Emoji and other wide characters take the same number of columns as in the console and in
+Claude Code (Unicode 15 widths by grapheme, so `🖥️` and `⚠️` are two columns), and full-screen programs redraw without leftovers.
+
 ## Backup and restore
 
 Settings → Data → **Full backup**.
 
 - **Export everything → Save to file…** (or **Copy**): one JSON file with your **settings, SSH hosts, accounts (with their
   tags), themes and workspaces** (layout and panes).
+- **Fixed file → Export now**: pick a file once with **Choose file…** (for example `G:\My Drive\Orchestra\orchestra-backup.json`
+  in your Google Drive folder, which Drive then uploads by itself) and from then on **Export now** overwrites it in one click. The
+  file it replaces is kept once as `orchestra-backup.previous.json`. **Change…** picks another file, **Forget** stops using it (the
+  file stays). Orchestra remembers the path itself (in `backup-targets.json` in its data folder); it is not a setting, so a backup or
+  a pasted JSON never changes where it writes. Only `.json` files in an existing folder are accepted, never inside `.ssh`,
+  `.claude…` or similar credential folders.
 - **Not included**: saved passwords and key passphrases (they stay in Windows Credential Manager), your Claude / Codex / opencode
   logins and tokens, the usage-query switch, and the live state of open panes. On the new computer you enter the passwords again and
   sign in to each agent again, or use the encrypted backup below.
@@ -1277,6 +1291,13 @@ Opt-in, next to the plain export: **Encrypted backup, with saved secrets**.
   your host names) or press **Generate** for a random one, then **Save encrypted…** and pick where. The file is
   `orchestra-backup-YYYY-MM-DD.orchbak`. Orchestra never stores the passphrase: write it down somewhere safe, because without it the
   file cannot be opened and nobody can recover it.
+- **Fixed file → Export now** works here too, with its own `.orchbak` file: the passphrase fields above are still required each
+  time (never stored), and the replaced file is kept as `….previous.orchbak`.
+- **Readable header**: the file says when it was exported and, unless you turn off **Show this PC's name in encrypted backups**, on
+  which PC. The import screen shows that before asking for the passphrase (*"Exported 2026-12-09 10:11 UTC on DESKTOP-1, according to
+  its header"*) and confirms it once the file decrypts; a changed header makes decryption fail. Anyone who has the file can read
+  those two things, nothing else. Files made by older versions still open (the date shows after decrypting); older versions of
+  Orchestra cannot open files made by this one.
 - **Import**: **Choose file…** (or paste the file's text) in *Import everything*. Orchestra sees it is encrypted and asks for the
   passphrase; a wrong passphrase or a modified file says so and imports nothing. Then the usual summary and checkboxes appear, plus
   **Saved secrets** with how many of each kind the file has.
@@ -1308,8 +1329,10 @@ JSON*; workspaces and hosts are not included), open the data folder, and **Reset
 | **Server metrics show `n/a`** | Hover the item for the reason: host key not trusted yet (open a normal pane first), needs interactive login, not a Linux server, or the server is unreachable. |
 | **A host with a saved password will not connect after a restart** | Panes restored at startup are not host-key-scanned and fail if the key is no longer in `known_hosts`. Use the pane's restart button to go through the confirmation dialog again. |
 | **Claude/Codex/opencode account says not signed in** | Settings → Accounts → *Sign in*, then *Check sign-in*. Usage bars need a Claude account. |
-| **A second Orchestra cannot start its MCP server** | The server prefers port 47821. If another instance has it, a different port is used and Settings → MCP says so. |
-| **Starting over** | Close Orchestra and move `%APPDATA%\dev.orchestra.app\` aside (or set `ORCHESTRA_DATA_DIR` to an empty folder to try a clean profile). Saved passwords stay in Windows Credential Manager under `dev.orchestra.app`. |
+| **Opening Orchestra again only shows the running window** | Intended: one Orchestra per data folder. A second launch (Start menu, shortcut) brings the running one to the front, also from the tray. If the running one does not answer within 10 seconds, a message says so: quit it from the tray icon (or Task Manager) and open it again. To run a second, separate Orchestra, see the next row. |
+| **Running a second Orchestra (testing, a separate profile)** | Start it with `ORCHESTRA_INSTANCE=<name>` (letters, digits and `-`; data in `%APPDATA%\dev.orchestra.app-<name>`) or with `ORCHESTRA_DATA_DIR` set to a new, empty folder. That instance has its own data, its own saved secrets (Credential Manager service `dev.orchestra.app-<name>`), window profile and paste cache, and shows its name in the title bar, the tray tooltip and a badge in the top bar. A data folder that an older Orchestra already used keeps the normal saved secrets (it is a portable profile, not a separate instance). Its MCP server takes another port when 47821 is taken (Settings → MCP says so). What Orchestra writes into agent accounts (Claude themes, the Antigravity plugin) is per Windows user and shared. |
+| **Starting over** | Close Orchestra and move `%APPDATA%\dev.orchestra.app\` aside (or try a clean profile as a separate instance, row above). Saved passwords stay in Windows Credential Manager under `dev.orchestra.app`. |
+| **F5 or Ctrl+R does nothing outside a terminal** | Intended: reloading the window would close every terminal view. Inside a terminal they still reach the program (Ctrl+R is reverse search in most shells). The browser's own right-click menu (with *Refresh*) is not shown either; text fields keep theirs. |
 
 Found a bug? [Open an issue](../../../issues/new/choose) with your Orchestra version (Settings → Data, bottom of the page), what you
 did and what you expected. Do not paste secrets.

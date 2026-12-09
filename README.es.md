@@ -388,9 +388,12 @@ Notas:
 - Para SSH necesitas el cliente OpenSSH (`ssh.exe`, una característica opcional de Windows que suele venir ya instalada). Para la
   etiqueta de git necesitas `git` en el `PATH`. Para los agentes necesitas la CLI del propio agente (`claude`, `codex`, `opencode`,
   `agy`) en el `PATH`; Second Opinion necesita además Node.js.
-- **Dónde están tus datos:** `%APPDATA%\dev.orchestra.app\` (`state.json`, `quota\`, `mcp\`, `bin\`). Define la variable de entorno
-  `ORCHESTRA_DATA_DIR` con una carpeta para usar esa carpeta en su lugar (útil para uso portátil o para probar sin tocar tus datos).
-  Los secretos viven en el Administrador de credenciales de Windows, con el nombre de servicio `dev.orchestra.app`.
+- **Dónde están tus datos:** `%APPDATA%\dev.orchestra.app\` (`state.json`, `quota\`, `mcp\`, `bin\`). Los secretos viven en el
+  Administrador de credenciales de Windows, con el nombre de servicio `dev.orchestra.app`. Abrir Orchestra otra vez trae al frente
+  el que ya está abierto. `ORCHESTRA_INSTANCE=<nombre>` o `ORCHESTRA_DATA_DIR=<carpeta nueva vacía>` arranca una **instancia aparte**
+  con sus propios datos, secretos guardados (`dev.orchestra.app-<nombre>`) y perfil de ventana, marcada con una etiqueta, que funciona
+  junto a la normal; una carpeta de datos que ya usó una versión anterior sigue siendo una copia portátil de la normal, con sus
+  secretos guardados ([detalles](docs/USER_GUIDE.md#troubleshooting)).
 
 ## Primeros pasos
 
@@ -500,9 +503,9 @@ cd src-tauri; cargo test       # pruebas de Rust (ConPTY real, HTTP local, anali
 La interfaz también funciona en un navegador normal (`npm run dev`, abre http://127.0.0.1:1420/) en **modo demo** con datos falsos,
 que es como se hicieron las capturas.
 
-Para probar una compilación real sin tocar tus datos, define `ORCHESTRA_DATA_DIR` con una carpeta vacía (y
-`WEBVIEW2_USER_DATA_FOLDER` con otra) antes de arrancarla. El servidor MCP prefiere un puerto fijo (47821), así que dos instancias no
-pueden tenerlo a la vez. Los detalles para contribuir están en [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) (en inglés).
+Para probar una compilación real sin tocar tus datos, arráncala con `ORCHESTRA_INSTANCE=qa` (o con `ORCHESTRA_DATA_DIR` apuntando a
+una carpeta vacía): una instancia aparte con sus propios datos, servicio de la bóveda y perfil de WebView2, junto a tu Orchestra
+normal. El servidor MCP prefiere un puerto fijo (47821), así que la segunda instancia usa otro. Los detalles para contribuir están en [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) (en inglés).
 
 ## Estructura del proyecto
 

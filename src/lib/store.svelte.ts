@@ -139,6 +139,8 @@ export type OpenReq =
 
 class AppState {
   ready = $state(false);
+  /** Name of this Orchestra instance (instance.rs); null for the normal one. Shown as a badge in the top bar. */
+  instanceName = $state<string | null>(null);
   shells = $state<be.ShellProfile[]>([]);
   sshConfig = $state<be.SshConfigHost[]>([]);
   profiles = $state<be.ClaudeProfile[]>([]);
@@ -323,6 +325,7 @@ class AppState {
     this.sshConfig = cfg;
     this.profiles = profiles;
     this.home = home;
+    this.instanceName = await be.instanceName().catch(() => null);
     let savedLimits: unknown;
     try {
       const st = raw ? JSON.parse(raw) : null;
@@ -386,6 +389,8 @@ class AppState {
       const sh = shells[0];
       if (sh) this.placeNew(ws, this.shellPane(sh));
     }
+    // A bundled terminal font (src/fonts.css) is loaded before the first xterm measures its cells (at most 3 s).
+    await T.loadTermFont(this.termOptions().fontFamily);
     // Processes from a previous session no longer exist: panes are relaunched when mounted.
     T.initTerminals(
       {

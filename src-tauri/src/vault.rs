@@ -15,7 +15,11 @@ use std::process::Command;
 
 use serde::Serialize;
 
-pub const SERVICE: &str = "dev.orchestra.app";
+/// Credential Manager service of this instance: exactly `dev.orchestra.app` for the normal one, `dev.orchestra.app-<name>`
+/// for a separate instance (instance.rs), so a QA copy never reads or writes the real secrets.
+pub fn service() -> String {
+    crate::instance::current().vault_service()
+}
 /// Variable with the name of the vault key the askpass must return.
 pub const ENV_KEY: &str = "ORCHESTRA_ASKPASS_KEY";
 /// Marker that identifies our exe acting as askpass (ssh invokes it with just the prompt).
@@ -40,7 +44,7 @@ fn valid_key(key: &str) -> Result<(), String> {
 
 fn entry(key: &str) -> Result<keyring::Entry, String> {
     valid_key(key)?;
-    keyring::Entry::new(SERVICE, key).map_err(|e| format!("Credential store unavailable: {e}"))
+    keyring::Entry::new(&service(), key).map_err(|e| format!("Credential store unavailable: {e}"))
 }
 
 pub fn set(key: &str, value: &str) -> Result<(), String> {

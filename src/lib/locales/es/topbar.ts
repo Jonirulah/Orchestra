@@ -1,4 +1,5 @@
 export default {
+  'topbar.instanceTitle': 'Instancia aparte de Orchestra «{name}»: su propia carpeta de datos, secretos guardados y perfil de ventana (ORCHESTRA_INSTANCE / ORCHESTRA_DATA_DIR).',
   'topbar.sidebarTitle': 'Barra lateral (Ctrl+Shift+B)',
   'topbar.renameTitle': 'Doble clic o F2 para renombrar · arrastra para reordenar',
   'topbar.closeWorkspaceTitle': 'Cerrar espacio de trabajo (mata sus terminales)',

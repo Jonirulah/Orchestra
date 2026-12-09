@@ -9,7 +9,7 @@
   import { MAX_INPUT_BYTES, exportTheme, parseTheme, slugOf } from '../lib/themeimport.ts';
   import { t, tn } from '../lib/i18n.ts';
   import { copyText, listFonts } from '../lib/backend.ts';
-  import { firstFamily, groupFonts, type InstalledFont } from '../lib/fontlist.ts';
+  import { firstFamily, groupFonts, isBundledFont, type InstalledFont } from '../lib/fontlist.ts';
   import { isFontInstalled, isMonospaced } from '../lib/fontcheck.ts';
   import Seg from './Seg.svelte';
   import Toggle from './Toggle.svelte';
@@ -25,7 +25,7 @@
   const listed = $derived(new Set([...groups.mono, ...groups.other].map((f) => f.toLowerCase())));
   const currentFont = $derived(firstFamily(s.fontFamily));
   const fontNeedsRestart = $derived(groups.restart.some((f) => f.toLowerCase() === currentFont.toLowerCase()));
-  const fontMissingNow = $derived(!!s.fontFamily && !fontNeedsRestart && !isFontInstalled(currentFont));
+  const fontMissingNow = $derived(!!s.fontFamily && !fontNeedsRestart && !isBundledFont(currentFont) && !isFontInstalled(currentFont));
 
   // «Custom…» shows up if the font is not in the list; once chosen (or while typing in it) it stays even if the text
   // matches a font in the list.

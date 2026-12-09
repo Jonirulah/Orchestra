@@ -81,8 +81,31 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   login and notes.
 - **Nested host folders**: a host's group can be a path (`Work/Prod/EU`), shown as a tree with counts; right click a folder for
   *New subfolder*.
+- **One Orchestra per data folder**: opening Orchestra again brings the running window to the front, also when it is hidden in
+  the tray, instead of starting a second copy on the same state.
+- **Separate instances**: `ORCHESTRA_INSTANCE=<name>` (or `ORCHESTRA_DATA_DIR` pointing at a new, empty folder) runs a separate
+  Orchestra next to the normal one, with its own data folder, saved secrets (Credential Manager service
+  `dev.orchestra.app-<name>`), window profile and paste cache. Its name is shown in the title bar, the tray tooltip and a badge in
+  the top bar. An invalid name refuses to start. The normal Orchestra keeps every name it had, so its saved secrets are found.
+- **Bundled terminal fonts**: Cascadia Code, JetBrains Mono and Fira Code ship with Orchestra (woff2, SIL Open Font License), so a
+  terminal looks the same on any PC; they are always in the font list.
+- **Export now to a fixed file**: Settings → Data → *Choose file…* once (for example in a Google Drive folder), then *Export now*
+  overwrites it in one click, for the plain and the encrypted backup (the passphrase is still asked each time). The replaced file is
+  kept as `.previous`. Orchestra remembers the path itself; backups and pasted settings never change it.
+- **Encrypted backups say when and where they were made** before the passphrase is asked: the export time and, unless you turn off
+  *Show this PC's name in encrypted backups*, the PC name, in a readable header that is checked when the file decrypts.
 
 ### Changed
+- **Emoji and wide characters** take the columns the console and Claude Code give them (Unicode 15 widths by grapheme, with
+  `@xterm/addon-unicode-graphemes` instead of `@xterm/addon-unicode11`): `🖥️` and `⚠️` are two columns and full-screen programs
+  redraw without leftovers.
+- **Nothing reloads the window**: F5, Ctrl+R, Ctrl+Shift+R and the browser's right-click menu (with *Refresh*) are blocked outside
+  the terminals (inside, the keys still reach the program), and a file dropped where nothing takes it no longer replaces the app.
+- **`ORCHESTRA_DATA_DIR` with a new folder is now a separate instance** with its own saved secrets. A folder an older Orchestra
+  already used (it has a `state.json`) is kept as a portable copy of the normal Orchestra and still finds the secrets it saved;
+  `ORCHESTRA_INSTANCE=default` forces that for any folder.
+- **Encrypted backup format 2** (the readable header). Files made by older versions still open; older versions of Orchestra cannot
+  open files made by this one.
 - *Delete folder* on a host folder now moves its hosts and subfolders up one level (a top-level folder's hosts still go to
   *No folder*). An existing group name with `/` in it is now read as nested folders, and folder names are cut to 60 characters
   per level (8 levels, 200 characters in all).

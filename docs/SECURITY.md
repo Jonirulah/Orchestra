@@ -13,7 +13,8 @@ own services, as they do outside Orchestra.
 |---|---|---|
 | Layout, hosts, accounts, settings | `%APPDATA%\dev.orchestra.app\state.json` | **No vault secrets.** Hosts store only flags such as "has a saved password". Exception: custom agent environment rows (Settings → Agents, each account) are stored as you type them, so a variable you name `ANTHROPIC_API_KEY` is in this file in plain text. |
 | Safety copies of the state | `…\backups\state-<time>.json` (last 5) | Written before a backup import (see [Full backup](#full-backup-export--import-everything)). A faithful copy of `state.json` (custom environment values included), so **as sensitive as `state.json`**, in the same folder. |
-| SSH passwords / passphrases | Windows Credential Manager, service `dev.orchestra.app` | Write-only from the UI: no command returns a secret to the frontend. The only copy that can leave the vault is the opt-in **encrypted backup** (below), written by the backend. |
+| SSH passwords / passphrases | Windows Credential Manager, service `dev.orchestra.app` (a separate instance: `dev.orchestra.app-<name>`, see [Separate instances](#separate-instances-and-one-orchestra-per-data-folder)) | Write-only from the UI: no command returns a secret to the frontend. The only copy that can leave the vault is the opt-in **encrypted backup** (below), written by the backend. |
+| Fixed backup files | `…\backup-targets.json` (paths only) | The files *Export now* writes to, chosen in a native save dialog (see [Full backup](#full-backup-export--import-everything)). Not secret; not a setting, so never in a backup. |
 | Usage snapshots | `…\quota\<account>.json` (+ `.raw.txt`, `.query-raw.txt`) | Percentages and reset times only. `.query-raw.txt` is the body of the last usage-query answer (max 4 KB, never the token). |
 | MCP token and client config | `…\mcp\token`, `…\mcp\claude-mcp.json` | Plain text, but both files and the `mcp` folder are restricted to your Windows user with `icacls` (inheritance removed). If that fails, Settings → MCP shows a warning and the files keep the inherited permissions. |
 | MCP audit log | `…\mcp\audit.jsonl` | One line per agent call; rotated at 1 MB. For `run_command` it also holds the command and the first 2 KB of its output. |
@@ -842,7 +843,57 @@ command `claude_session_exists(dir, id)` only checks that `<dir>/projects/*/<id>
 transcript or any credential file. `dir` must be the folder of an account saved in `state.json` (same rule as `open_account_dir`), so the
 interface cannot make the backend look at arbitrary paths, and an id with `..` or separators is rejected before touching the disk.
 
+## Separate instances and one Orchestra per data folder
+
+**Separate instances** (`instance.rs`). `ORCHESTRA_INSTANCE=<name>`, or `ORCHESTRA_DATA_DIR` pointing at a folder that is not the
+normal one, makes a separate Orchestra (a QA copy, a test profile) that shares nothing of Orchestra's own storage with the normal
+one: its data folder (`ORCHESTRA_DATA_DIR`, or `%APPDATA%\dev.orchestra.app-<name>`), its **vault** (Credential Manager service
+`dev.orchestra.app-<name>`), its WebView2 profile (`<data folder>\webview`) and paste cache (`<data folder>\cache\paste`), and its
+single-instance lock. The normal instance keeps exactly the names it always had (`dev.orchestra.app`), so existing secrets are found.
+- A name is 1-32 of `[a-z0-9-]`; anything else **refuses to start** with a message (a typo never falls back to the real profile).
+- A custom data folder keeps its instance name in `<folder>\instance-name`, so it does not change when the folder moves or the drive
+  letter changes. A new, empty folder gets `<folder name>-<6 random hex>`. A folder an older Orchestra already used (it has a
+  `state.json` and no `instance-name`) is a portable profile of the normal instance: it is marked `default` and keeps using the normal
+  vault service, so the secrets it saved there are still found. A damaged `instance-name` refuses to start.
+- The helper processes (ssh's askpass, agent hooks) have no Tauri handle: they inherit Orchestra's `ORCHESTRA_INSTANCE` /
+  `ORCHESTRA_DATA_DIR` and resolve the same instance (a new folder's name is saved before any child starts; if it cannot be
+  saved, Orchestra refuses to start). A pane's environment rows (or an imported backup's) cannot change it:
+  `pty.rs` puts Orchestra's own `ORCHESTRA_INSTANCE` / `ORCHESTRA_DATA_DIR` back over them, so a row cannot point a pane's askpass
+  at another instance's vault (a command typed in the pane's shell can still change its own environment, as any program you run
+  can), and removes `WEBVIEW2_USER_DATA_FOLDER` from every pane (set for a separate instance's window, or by you) so a WebView2
+  app started in a pane does not use Orchestra's profile. A file that cannot be read where `instance-name` should be refuses
+  to start like a damaged one. An Orchestra started from a pane of an instance named by `ORCHESTRA_INSTANCE` inherits that name.
+- Not separated: what Orchestra writes into agent accounts of your Windows user (Claude themes and settings in account folders, the
+  Antigravity plugin), and on SSH hosts the shared `~/.orchestra-jobs` and the `tmux -L orchestra` socket. Use another Windows user
+  (or another `USERPROFILE`) to separate those. Credentials of an instance whose folder you delete stay in Credential Manager under
+  its service name until you remove them there.
+
+**One Orchestra per data folder** (`single.rs`). Two processes on one `state.json` would overwrite each other's state and relaunch
+every pane twice. The first holds `<data folder>\instance.lock` open with no sharing (released by Windows when it exits or crashes,
+whatever path reaches the folder) and listens on `127.0.0.1` on a random port written to `instance.json`. A second launch that cannot
+take the lock connects there, sends `orchestra-show` and exits; the first shows its window. Lines are read with a 64-byte cap and a
+2-second timeout, and the only thing the port does is bring Orchestra's window to the front, so a local program that finds it gains
+nothing else. A copy that is exiting (Quit, an update restart) stops answering, so a launch made meanwhile waits for its lock; a
+copy that does not answer within 10 seconds gets a message, never a second process. If the lock file cannot be opened at all (a
+data folder that cannot be written), Orchestra starts without the check.
+
+**No reload.** A reload of the page would drop every terminal view. The page blocks F5, Ctrl+R, Ctrl+Shift+R and the native
+WebView2 menu (with *Refresh*) everywhere Orchestra shows no menu of its own, except text fields (`reloadguard.ts`), and refuses a
+file dropped where nothing takes it (it would open in place of the app). Release builds also turn WebView2's browser keys off
+(`SetAreBrowserAcceleratorKeysEnabled(false)`: reload, print, find, zoom, dev tools); dev builds keep them for the dev tools.
+
 ## Full backup (export / import everything)
+
+**Fixed file** (*Export now*, `backup_file.rs`). The user picks a file once in the **native save dialog**; the backend validates it
+and remembers it in `backup-targets.json` in the data folder. *Export now* sends no path: the page only says "the plain file" or "the
+encrypted file", so neither the page, a pasted settings JSON nor an imported backup can choose where Orchestra writes. Every write
+validates the path again: absolute (drive letter or `\\server\share`), no `\\?\` / `\\.\` / `\??\` prefix, no `.` or `..` part, no
+alternate data stream (`:`), wildcard or trailing dot/space, no device name (`NUL.json`, `COM1.orchbak`), no credential folder in
+the path (`.ssh`, `.claude*`, `.aws`… the list of the MCP file-transfer gate), a `.json` (plain) or `.orchbak` (encrypted) extension,
+an existing folder, and a target that is not a folder. A remembered entry that no longer passes reads as "none". Only a plain
+Orchestra backup (`app: "orchestra-backup"`) or an encrypted file made by the backend is written: to a new temporary file in the same
+folder (`create_new`, flushed), then renamed over the target; the file it replaces is first copied to `<name>.previous.<ext>`
+(one generation), so an export made by mistake does not destroy the only good copy and the target never stops existing. Errors are fixed codes, never the OS text (which can quote the path).
 
 The backup file is plain JSON in a place you choose, so it is built from allow-lists and contains **no secrets**: no SSH passwords or
 passphrases (they stay in Windows Credential Manager; the `hasPassword` / `hasPassphrase` flags and the vault entry name
@@ -904,16 +955,23 @@ it, chosen by an allowlist of entry names in `src-tauri/src/encbackup.rs` (`clas
 | `addon.second-opinion.openrouter` | the Second Opinion OpenRouter key is saved |
 
 Never exported: temporary (`tmp:`) and test (`test:`) entries, any other name, any other application's credentials (the vault only
-reads the service `dev.orchestra.app`), and agent sign-ins: Claude / Codex / opencode / Antigravity tokens and `.credentials.json`
+reads this instance's service, `dev.orchestra.app` for the normal one), and agent sign-ins: Claude / Codex / opencode / Antigravity tokens and `.credentials.json`
 are not vault entries and are not read. If a future feature stores an agent token in the vault, it must be added to the allowlist on
 purpose (and documented here) to travel.
 
-**Format and crypto** (version 1). The file is ASCII: `-----BEGIN ORCHESTRA ENCRYPTED BACKUP-----`, base64, `-----END …-----`. Inside,
-a 61-byte header (`ORCHBK`, format version, KDF id, Argon2 memory / passes / lanes, a random 16-byte salt, AEAD id, a random 24-byte
-nonce) and the ciphertext with its 16-byte tag. The key is derived from the passphrase (Unicode NFC) with **Argon2id** (v1.3) at
+**Format and crypto** (version 2; version 1 files are still read). The file is ASCII: `-----BEGIN ORCHESTRA ENCRYPTED BACKUP-----`,
+base64, `-----END …-----`. Inside, a 61-byte fixed header (`ORCHBK`, format version, KDF id, Argon2 memory / passes / lanes, a random
+16-byte salt, AEAD id, a random 24-byte nonce), then (version 2) a 2-byte length and a small **public part**, then the ciphertext with
+its 16-byte tag. The public part is JSON with exactly `exportedAt` (UTC, `YYYY-MM-DDTHH:MM:SSZ`) and, unless *Show this PC's name in
+encrypted backups* is off, `device` (the Windows computer name reduced to letters, digits, `-`, `_` and `.`, at most 64). It lets the
+import screen say when and where the file was made **before** the passphrase is asked (`backup_peek`, no key derivation). Reading is
+strict: a length outside 1-512, unknown fields, another date shape or any other character in `device` refuse the file before the KDF
+runs. What is shown before decrypting is **not verified** and the screen says so; once the file decrypts it is, because the public
+part is inside the associated data, so a changed date or name makes decryption fail (tested byte by byte). Nothing secret goes there.
+Orchestra versions before format 2 refuse format 2 files with "made by a newer version". The key is derived from the passphrase (Unicode NFC) with **Argon2id** (v1.3) at
 **64 MiB, 3 passes, 1 lane** (the memory and passes of RFC 9106's second recommended option, which uses 4 lanes; the `argon2`
 crate computes lanes one after another, so 1 lane costs the same time and an attacker gains nothing from parallel lanes), and the JSON payload is encrypted with **XChaCha20-Poly1305**
-with the whole header as associated data, so changing any byte of the header or the body makes decryption fail. Keys, the
+with the whole header (public part included) as associated data, so changing any byte of the header or the body makes decryption fail. Keys, the
 decrypted payload, the normalized passphrase and secret values are kept in `Zeroizing` buffers, wiped when dropped, and the buffers
 that grow are sized up front. This is best effort: JSON parsing of a value with escape sequences, the Credential Manager API (UTF-16
 copies) and the webview make copies that cannot be wiped. Crates: RustCrypto `argon2` and `chacha20poly1305`, `zeroize`, `base64`, `unicode-normalization` (MIT / Apache-2.0).
@@ -925,7 +983,9 @@ or decryption as a command argument and is moved into a wiped buffer at once (be
 make cannot be wiped).
 
 **Secret flow.** No secret value reaches the frontend. Export: the backend reads the allowlisted entries, encrypts and writes the file
-itself behind a native save dialog, and returns only the path and the entry names. Import: the page reads the file text or the
+itself, behind a native save dialog or to the fixed file picked earlier in one (*Export now*: the page sends no path, see
+[Full backup](#full-backup-export--import-everything); the passphrase is still typed each time and never stored), and returns only
+the path and the entry names. Import: the page reads the file text or the
 pasted text (capped at 8 MB, also in the backend) and sends it with the passphrase; the backend refuses an unknown format, a newer version or Argon2 settings outside 19-256 MiB /
 2-10 passes / 1-4 lanes **before** deriving anything, then decrypts and returns the plain backup (validated again by `parseBackup`,
 like any imported file) and the entry **names**. *Discard*, a new file, leaving the Data tab or a decryption that finishes after
@@ -947,7 +1007,8 @@ Credential Manager refuses halfway is reported by name; the entries already writ
 
 **Threat model.** The encrypted backup protects the file **at rest**: someone who copies it (a USB stick, a cloud folder, a mail) gets
 nothing without the passphrase, and must guess it offline at the cost of one Argon2id derivation (64 MiB, 3 passes) per guess, so the
-passphrase strength is what matters. It reveals only its approximate size. It does **not** protect against malware running as your
+passphrase strength is what matters. It reveals its approximate size, when it was exported and, unless turned off, the name of the
+PC that made it (the readable header above). It does **not** protect against malware running as your
 Windows user (which can read the Credential Manager directly) or a compromised Orchestra window, and a lost passphrase cannot be
 recovered. Someone who has both the file and the passphrase has your saved passwords: treat the pair like the passwords themselves.
 An encrypted file is still imported as untrusted data (its panes run commands), so only import backups you made yourself.

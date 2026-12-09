@@ -458,3 +458,10 @@ test('flashTaskbar: on by default, a boolean only, kept when off', () => {
   assert.equal(clampSettings({ flashTaskbar: 'no' }).flashTaskbar, true);
   assert.equal(clampSettings({ flashTaskbar: 0 }).flashTaskbar, true);
 });
+
+test('backupDeviceName: on by default (opt-out), only a boolean', () => {
+  assert.equal(DEFAULTS.backupDeviceName, true);
+  assert.equal(clampSettings({}).backupDeviceName, true);
+  assert.equal(clampSettings({ backupDeviceName: false }).backupDeviceName, false);
+  assert.equal(clampSettings({ backupDeviceName: 'no' }).backupDeviceName, true);
+});

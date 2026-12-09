@@ -365,9 +365,11 @@ Notes:
 - For SSH you need the OpenSSH client (`ssh.exe`, an optional Windows feature that is usually already installed). For the git chip
   you need `git` on the `PATH`. For agents you need the agent's own CLI (`claude`, `codex`, `opencode`, `agy`) on the `PATH`; Second Opinion also
   needs Node.js.
-- **Where your data lives:** `%APPDATA%\dev.orchestra.app\` (`state.json`, `quota\`, `mcp\`, `bin\`). Set the environment variable
-  `ORCHESTRA_DATA_DIR` to a folder to use that folder instead (handy for a portable setup or for testing without touching your own
-  data). Secrets live in the Windows Credential Manager under the service name `dev.orchestra.app`.
+- **Where your data lives:** `%APPDATA%\dev.orchestra.app\` (`state.json`, `quota\`, `mcp\`, `bin\`). Secrets live in the Windows
+  Credential Manager under the service name `dev.orchestra.app`. Opening Orchestra again brings the running one to the front.
+  `ORCHESTRA_INSTANCE=<name>` or `ORCHESTRA_DATA_DIR=<new empty folder>` starts a **separate instance** with its own data, saved
+  secrets (`dev.orchestra.app-<name>`) and window profile, shown by a badge, that runs next to the normal one; a data folder an
+  older version already used stays a portable copy of the normal one, with its saved secrets ([details](docs/USER_GUIDE.md#troubleshooting)).
 
 ## Quick start
 
@@ -470,8 +472,9 @@ cd src-tauri; cargo test       # Rust tests (real ConPTY, loopback HTTP, parsers
 The UI also runs in a plain browser (`npm run dev`, open http://127.0.0.1:1420/) in **demo mode** with fake data, which is how the
 screenshots were made.
 
-To try a real build without touching your own data, set `ORCHESTRA_DATA_DIR` to an empty folder (and `WEBVIEW2_USER_DATA_FOLDER` to
-another one) before starting it. The MCP server prefers a fixed port (47821), so two instances cannot both have it. Contributing
+To try a real build without touching your own data, start it with `ORCHESTRA_INSTANCE=qa` (or `ORCHESTRA_DATA_DIR` set to an empty
+folder): a separate instance with its own data, vault service and WebView2 profile, next to your normal Orchestra. The MCP server
+prefers a fixed port (47821), so the second instance takes another one. Contributing
 details are in [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## Project layout

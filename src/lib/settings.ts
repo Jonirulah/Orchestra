@@ -231,6 +231,9 @@ export interface Settings {
   hostFoldersCollapsed: string[];
   /** Agent accounts Second Opinion was registered in when it was switched off (its switch turns it back on there). */
   soLastTargets: string[];
+  // --- Data ---
+  /** Encrypted backups carry this PC's name in their readable header, shown before the passphrase is asked (encbackup.rs). */
+  backupDeviceName: boolean;
   // --- Internal (not shown in the dialog) ---
   sidebarWidth: number;
   sidebarOpen: boolean;
@@ -340,6 +343,7 @@ export const DEFAULTS: Settings = {
   hostFolders: [],
   hostFoldersCollapsed: [],
   soLastTargets: [],
+  backupDeviceName: true,
   sidebarWidth: 290,
   sidebarOpen: true,
 };
@@ -547,6 +551,7 @@ export function clampSettings(raw: unknown): Settings {
     hostFolders: cleanFolderList(r.hostFolders),
     hostFoldersCollapsed: cleanFolderList(r.hostFoldersCollapsed),
     soLastTargets: cleanFolderList(r.soLastTargets),
+    backupDeviceName: bool(r.backupDeviceName, D.backupDeviceName),
     sidebarWidth: num(r.sidebarWidth, LIMITS.sidebarWidth, D.sidebarWidth),
     sidebarOpen: bool(r.sidebarOpen, D.sidebarOpen),
   };

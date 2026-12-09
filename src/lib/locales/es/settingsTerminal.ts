@@ -1,8 +1,8 @@
 export default {
   'settings.terminal.fontLabel': 'Familia de fuente',
-  'settings.terminal.fontHint': 'Tiene que estar instalada en este ordenador; si no, se usan las fuentes monoespaciadas habituales.',
+  'settings.terminal.fontHint': 'Cascadia Code, JetBrains Mono y Fira Code vienen con Orchestra y se ven igual en cualquier PC; cualquier otra fuente tiene que estar instalada en este ordenador (si no, se usan las monoespaciadas habituales).',
   'settings.terminal.fontCustom': 'Personalizada…',
-  'settings.terminal.fontInstalled': 'Instaladas en este PC',
+  'settings.terminal.fontInstalled': 'Incluidas o instaladas en este PC',
   'settings.terminal.fontMissing': 'No instaladas (instálala antes)',
   'settings.terminal.fontOther': 'Otras fuentes instaladas (no monoespaciadas: las columnas no cuadran)',
   'settings.terminal.fontNew': 'Instaladas con Orchestra abierto (reinícialo)',

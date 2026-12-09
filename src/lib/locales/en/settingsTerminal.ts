@@ -1,8 +1,8 @@
 export default {
   'settings.terminal.fontLabel': 'Font family',
-  'settings.terminal.fontHint': 'Must be installed on this computer; the usual monospace fonts are the fallback.',
+  'settings.terminal.fontHint': 'Cascadia Code, JetBrains Mono and Fira Code come with Orchestra and look the same on any PC; any other font must be installed on this computer (the usual monospace fonts are the fallback).',
   'settings.terminal.fontCustom': 'Custom…',
-  'settings.terminal.fontInstalled': 'Installed on this PC',
+  'settings.terminal.fontInstalled': 'Included or installed on this PC',
   'settings.terminal.fontMissing': 'Not installed (install it first)',
   'settings.terminal.fontOther': 'Other installed fonts (not monospaced: columns will not line up)',
   'settings.terminal.fontNew': 'Installed while Orchestra was open (restart it)',
