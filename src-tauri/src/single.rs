@@ -11,7 +11,7 @@
 //!   worst any local program can do with that port is bring Orchestra's window to the front.
 //! - A copy that is still shutting down (an update relaunch) is waited for: the new one keeps trying the lock for a while.
 //!   If the running copy never answers, a message says so and this one exits: never two processes on one data folder.
-//!   Modelled on Whip's `crates/core/src/single.rs` (same author, MIT), with a lock file instead of a pid check.
+//!   The same pattern as Whip's single-instance check, with a lock file instead of a pid check.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};

@@ -24,9 +24,12 @@ SSH, the vault or the MCP server; use `npm run tauri dev` for those.
 Low on disk space on `C:`? Point the caches elsewhere before building, for example
 `$env:CARGO_HOME='D:\cache\cargo'; $env:npm_config_cache='D:\cache\npm'` (optionally `CARGO_TARGET_DIR` too).
 
-To try the real app without touching your own data, set `ORCHESTRA_DATA_DIR` to an empty folder (and `WEBVIEW2_USER_DATA_FOLDER` to
-another one) before starting it. Changing `APPDATA` does not isolate anything: Tauri asks Windows for the folder. The MCP server
-prefers port 47821, so two instances cannot both have it.
+To try the real app without touching your own data, start it as a separate instance: `$env:ORCHESTRA_INSTANCE='qa'` (data in
+`%APPDATA%\dev.orchestra.app-qa`) or `ORCHESTRA_DATA_DIR` set to an empty folder. It gets its own data folder, Credential Manager
+service (`dev.orchestra.app-<name>`), WebView2 profile and paste cache, a badge with its name, and runs next to your normal
+Orchestra (`src-tauri/src/instance.rs`). Changing `APPDATA` does not isolate anything: Tauri asks Windows for the folder. The MCP
+server prefers port 47821, so the second instance takes another one. Things Orchestra writes into agent accounts of your Windows user
+(Claude themes, the Antigravity plugin) are not separated: use another `USERPROFILE` too for those.
 
 ## Scripts and checks
 

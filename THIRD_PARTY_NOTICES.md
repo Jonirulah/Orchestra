@@ -3,6 +3,22 @@
 Orchestra reuses or adapts code from the projects below. Each notice is kept as its license requires. The bundled Windows
 console host (`conpty.dll`, `OpenConsole.exe`) has its own notice in [src-tauri/vendor/conpty/LICENSE](src-tauri/vendor/conpty/LICENSE).
 
+## Bundled fonts
+
+The terminal fonts in `src/fonts.css` are shipped as woff2 subsets taken unmodified from the Fontsource npm packages
+`@fontsource/cascadia-code` 5.3.0, `@fontsource-variable/jetbrains-mono` 5.3.0 and `@fontsource/fira-code` 5.3.0 (the Google Fonts
+builds). All three are licensed under the SIL Open Font License 1.1; the full texts with each copyright notice are in
+[licenses/fonts/](licenses/fonts/):
+
+- **Cascadia Code**: Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name Cascadia Code
+  ([CascadiaCode-OFL.txt](licenses/fonts/CascadiaCode-OFL.txt)).
+- **JetBrains Mono**: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+  ([JetBrainsMono-OFL.txt](licenses/fonts/JetBrainsMono-OFL.txt)).
+- **Fira Code**: Copyright (c) 2014, The Fira Code Project Authors (https://github.com/tonsky/FiraCode)
+  ([FiraCode-OFL.txt](licenses/fonts/FiraCode-OFL.txt)).
+
+The fonts are not sold on their own and keep their names as distributed.
+
 ## Agentrium
 
 The usage-limit notice patterns and the reset-time parsing in `src/lib/autorotate.ts` (`LIMIT_PATTERNS`, `findUsageLimitLine`,

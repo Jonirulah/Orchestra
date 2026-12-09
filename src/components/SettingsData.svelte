@@ -387,7 +387,7 @@
   <small class="bk-note">{t('settings.data.backup.exportNote')}</small>
   <div class="bk-fixed">
     <b>{t('settings.data.fixed.label')}</b>
-    <code class="s-path" class:none={!targets.plain}>{targets.plain ?? t('settings.data.fixed.none')}</code>
+    {#if targets.plain}<code class="fx-path">{targets.plain}</code>{:else}<small class="bk-note">{t('settings.data.fixed.none')}</small>{/if}
     <div class="s-actions">
       <button class="btn primary" disabled={!targets.plain || fBusy} onclick={exportPlainNow}>{t('settings.data.fixed.exportNow')}</button>
       <button class="btn" onclick={() => pickFixed('plain')}>{targets.plain ? t('settings.data.fixed.change') : t('settings.data.fixed.choose')}</button>
@@ -412,7 +412,7 @@
   <small class="bk-note">{t('settings.data.enc.exportNote')}</small>
   <div class="bk-fixed">
     <b>{t('settings.data.fixed.label')}</b>
-    <code class="s-path" class:none={!targets.encrypted}>{targets.encrypted ?? t('settings.data.fixed.none')}</code>
+    {#if targets.encrypted}<code class="fx-path">{targets.encrypted}</code>{:else}<small class="bk-note">{t('settings.data.fixed.none')}</small>{/if}
     <div class="s-actions">
       <button class="btn primary" disabled={!targets.encrypted || !!eProblem || eBusy} onclick={() => saveEncrypted(true)}>{t('settings.data.fixed.exportNow')}</button>
       <button class="btn" onclick={() => pickFixed('encrypted')}>{targets.encrypted ? t('settings.data.fixed.change') : t('settings.data.fixed.choose')}</button>
@@ -551,8 +551,7 @@
   .bk-note.warn { color: var(--warn, var(--text)); }
   .enc-pass { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .bk-fixed { display: grid; gap: 6px; padding: 9px 11px; border-radius: 8px; border: 1px dashed var(--border-strong); }
-  .bk-fixed .s-path { font-size: 11.5px; overflow-wrap: anywhere; }
-  .bk-fixed .s-path.none { color: var(--muted); font-style: italic; }
+  .fx-path { font-size: 11.5px; overflow-wrap: anywhere; color: var(--text); }
   .bk-toggle { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
   @media (max-width: 560px) { .enc-pass { grid-template-columns: 1fr; } }
 </style>

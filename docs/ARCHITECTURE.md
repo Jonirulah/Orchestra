@@ -37,6 +37,12 @@ atomically.
   (`conpty_bundle.rs`); `portable-pty` then picks the loaded module. `ORCHESTRA_CONPTY=bundled|system` forces either;
   the choice and any failure go to `<data>/conpty.log`. The bundled host also sends `ESC[c` (DA1) at start and waits
   up to 1 s for the answer: xterm answers, a Rust test that only answers `ESC[6n` pays that second.
+- Character widths: `@xterm/addon-unicode-graphemes` (Unicode 15 by grapheme cluster), so an emoji with a variation selector
+  (`🖥️`) is two columns as ConPTY and Claude Code count it. Terminal fonts: `src/fonts.css` bundles Cascadia Code, JetBrains Mono
+  and Fira Code (woff2 subsets from `@fontsource`, OFL) under their own family names, after `local()` faces that take the
+  characters the subsets lack from an installed copy. xterm measures its cell when it is created or its font changes, so
+  `terminals.loadTermFont` loads every face of a bundled family first (at startup before the first xterm, and before a font change
+  is applied); `fontlist.ts` lists the bundled ones as always available.
 
 ## Claude accounts
 
@@ -299,10 +305,23 @@ new pane there the open one's account. The limit trigger of remote panes is the 
   folder per drop; the store remembers, per pane, the destination it was launched for and what it uploaded, and deletes it when
   the pane closes (grouped per server).
 
+## Instances, single instance, reload guard (`instance.rs`, `single.rs`, `reloadguard.ts`)
+
+- `instance.rs` decides which Orchestra the process is, once, at the top of `main()` (after the askpass / hook early exits, which
+  resolve it from the environment `main()` left them): the normal one, or a separate instance named by `ORCHESTRA_INSTANCE` or by a
+  custom `ORCHESTRA_DATA_DIR` (its name saved in `<folder>/instance-name`; a folder an older version used is the normal instance).
+  It gives the data folder (`store::base_dir`), the vault service (`vault::service`), the WebView2 profile (via
+  `WEBVIEW2_USER_DATA_FOLDER`, set before the window exists and removed from pane environments) and the paste cache, and the page
+  shows its name (`instance_info`). The normal instance keeps every name it had.
+- `single.rs`: one process per data folder. The first holds `instance.lock` (no sharing) and listens on a random loopback port
+  written to `instance.json`; a second launch asks it to show its window and exits (it waits up to 10 s for a copy that is closing).
+- The page blocks reload keys, the native menu and stray drops (`reloadguard.ts`, listeners in `App.svelte`); release builds turn
+  WebView2's browser keys off (`no_browser_keys` in `main.rs`).
+
 ## SSH vault (`vault.rs`)
 
-Secrets are stored in the Windows Credential Manager (`keyring` crate, service `dev.orchestra.app`) and are write-only from
-the UI. To log in without typing, the Orchestra executable doubles as an `SSH_ASKPASS` helper (`--askpass`): the PTY environment
+Secrets are stored in the Windows Credential Manager (`keyring` crate, service `dev.orchestra.app`; a separate instance uses
+`dev.orchestra.app-<name>`, see below) and are write-only from the UI. To log in without typing, the Orchestra executable doubles as an `SSH_ASKPASS` helper (`--askpass`): the PTY environment
 holds only the *name* of the credential, never the secret. A key manager lists `~/.ssh/*.pub`, generates ed25519 keys and
 installs a public key on a server.
 
@@ -334,11 +353,20 @@ the cleanup of stale vault entries after an import (`staleAfterImport`).
 The opt-in encrypted backup wraps the same plain backup. The page builds it with `buildBackup` and sends it with the passphrase to
 `backup_encrypt` with the host entries in use (`secretsInUse`); Rust reads the allowlisted vault entries of that backup (`classify`: `host:<id>:*` in use, `key:<name>:passphrase` bound to
 the public-key fingerprint, the Second Opinion key), seals `{v, backup, secrets}` (Argon2id 64 MiB/3/1, XChaCha20-Poly1305, the header
-as associated data, base64 armour) and writes the file behind a native save dialog. `backup_decrypt` returns the plain backup JSON
+as associated data, base64 armour) and writes the file behind a native save dialog, or to the fixed file (`backup_file.rs`, below).
+Format 2 puts a small public part (export time, optional PC name) after the fixed header, inside the associated data:
+`backup_peek` reads it before the passphrase is asked; format 1 files are still read. `backup_decrypt` returns the plain backup JSON
 (the page runs `parseBackup` on it as on any file) and the secret names; the values wait in Rust behind a single-use token.
 After `mergeBackup` / `replaceFromBackup` (which also return the host id map), `planSecrets` maps each secret to the host it belongs to,
 `backup_apply_secrets` checks and writes the plan, and `withSecretFlags` sets `hasPassword` / `hasPassphrase` for what was written
 before the store applies the state. Rules and threat model: [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets).
+
+### Fixed backup files (`backup_file.rs`)
+
+*Export now* writes the plain or the encrypted backup to a file picked once in a native save dialog. Rust validates and remembers the
+path (`backup-targets.json` in the data folder); the page only names the kind (`backup_write_plain(json)`, `backup_encrypt(…, fixed)`),
+so no page code or imported data chooses where Orchestra writes. Writes go to a new temp file renamed over the target, keeping the
+replaced one as `<name>.previous.<ext>`.
 
 ## Internationalization
 

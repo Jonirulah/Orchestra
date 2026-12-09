@@ -511,6 +511,33 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_cannot_choose_another_instance_or_orchestras_webview_profile() {
+        // An environment row (or an imported backup's) naming another instance would make this pane's askpass read that
+        // instance's vault. The test process has neither variable, so the pane must not have them either.
+        assert!(std::env::var_os(crate::instance::ENV_INSTANCE).is_none() && std::env::var_os(crate::instance::ENV_DATA_DIR).is_none());
+        let mut sp = spec(&["/c", "echo I[%ORCHESTRA_INSTANCE%] D[%ORCHESTRA_DATA_DIR%] W[%WEBVIEW2_USER_DATA_FOLDER%] K[%ORCH_TEST_KEPT%]"]);
+        sp.env.insert("ORCHESTRA_INSTANCE".into(), "evil".into());
+        sp.env.insert("ORCHESTRA_DATA_DIR".into(), r"C:\evil".into());
+        sp.env.insert("WEBVIEW2_USER_DATA_FOLDER".into(), r"C:\evil-profile".into());
+        sp.env.insert("ORCH_TEST_KEPT".into(), "kept".into());
+        let (tx, rx) = mpsc::channel();
+        let s = spawn(
+            sp,
+            Box::new(move |_id, code| {
+                let _ = tx.send(code);
+            }),
+        )
+        .unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        rx.recv_timeout(Duration::from_secs(15)).expect("did not exit");
+        let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
+        assert!(!out.contains("evil"), "a pane chose the instance or the profile: {out:?}");
+        assert!(out.contains("K[kept]"), "other rows still apply: {out:?}");
+    }
+
+    #[test]
     fn a_new_pane_does_not_inherit_another_sessions_markers() {
         std::env::set_var("CLAUDE_CODE_CHILD_SESSION", "canary-marker");
         std::env::set_var("ORCH_TEST_USER_CONFIG", "canary-config");
