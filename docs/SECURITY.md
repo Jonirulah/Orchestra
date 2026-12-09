@@ -12,7 +12,7 @@ own services, as they do outside Orchestra.
 | Data | Location | Notes |
 |---|---|---|
 | Layout, hosts, accounts, settings | `%APPDATA%\dev.orchestra.app\state.json` | **No vault secrets.** Hosts store only flags such as "has a saved password". Exception: custom agent environment rows (Settings → Agents, each account) are stored as you type them, so a variable you name `ANTHROPIC_API_KEY` is in this file in plain text. |
-| Safety copies of the state | `…\backups\state-<time>.json` (last 5) | Written before a backup import (see [Full backup](#full-backup-export--import-everything)). Same content as `state.json` without the secret-named environment rows. |
+| Safety copies of the state | `…\backups\state-<time>.json` (last 5) | Written before a backup import (see [Full backup](#full-backup-export--import-everything)). A faithful copy of `state.json` (custom environment values included), so **as sensitive as `state.json`**, in the same folder. |
 | SSH passwords / passphrases | Windows Credential Manager, service `dev.orchestra.app` | Write-only from the UI: no command returns a secret to the frontend. The only copy that can leave the vault is the opt-in **encrypted backup** (below), written by the backend. |
 | Usage snapshots | `…\quota\<account>.json` (+ `.raw.txt`, `.query-raw.txt`) | Percentages and reset times only. `.query-raw.txt` is the body of the last usage-query answer (max 4 KB, never the token). |
 | MCP token and client config | `…\mcp\token`, `…\mcp\claude-mcp.json` | Plain text, but both files and the `mcp` folder are restricted to your Windows user with `icacls` (inheritance removed). If that fails, Settings → MCP shows a warning and the files keep the inherited permissions. |
@@ -684,9 +684,10 @@ not who made the file, so even an encrypted file does not bring the level back.)
 **Safety copy.** Before an import (*Merge* or *Replace*) changes anything, the page sends the current state to the backend
 (`state_safety_copy`), which writes it to `<data dir>\backups\state-<13-digit ms>-<nn>.json` (name chosen by the backend, temp file
 then rename) and deletes the oldest files **of that exact name pattern** so 5 remain. If it fails, nothing is imported. It holds what
-`state.json` holds (no vault secret: passwords, passphrases and tokens are only flags there), minus the custom environment rows whose
-name looks like a secret (`isSecretEnv`, as in the backup file), so a key you later delete from the settings does not linger in the
-last 5 copies. It does not undo vault writes, so in the copy the hosts whose entries the import deletes or rewrites for another
+`state.json` holds, faithfully: no vault secret (passwords, passphrases and tokens are only flags there), but the custom agent
+environment rows exactly as typed, including any whose value is a secret. So a copy is **as sensitive as `state.json`**; it lives next
+to it, in the same folder with the same permissions, and adds no new place where those values are exposed. A value you delete from
+the settings can stay in the last 5 copies until they are pruned (delete the `backups` folder to drop them at once). It does not undo vault writes, so in the copy the hosts whose entries the import deletes or rewrites for another
 destination have their "has a saved secret" flag cleared: going back to a copy brings those hosts back at their old address without a
 saved secret, never with the secret written for the new address. The newest copy is never the one pruned, even if the clock went back.
 The summary shows a warning while *Workspaces* is ticked (and when hosts carry a remote command or jump host): only import backups you

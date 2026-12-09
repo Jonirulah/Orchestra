@@ -260,8 +260,8 @@ content, and gives colliding entries new ids, remapping pane `ref`s. Replace swa
 not with a window reload: the panes being replaced are disposed (`T.dispose` kills their PTY) and the new ones launch when mounted; a reload
 would leave the old PTYs running in the backend. The `format` number gates future changes (a newer file is refused with a clear message).
 
-Before applying, the page awaits `AppState.safetyCopy()`: the state as `state.json` holds it, minus secret-named environment rows
-(`safetycopy.ts`), goes to the Rust command `state_safety_copy` (`store.rs`), which writes `<data dir>/backups/state-….json` and keeps
+Before applying, the page awaits `AppState.safetyCopy()`: the state as `state.json` holds it (faithful; only the secret flags of hosts the
+import moves are cleared: `safetycopy.ts`), goes to the Rust command `state_safety_copy` (`store.rs`), which writes `<data dir>/backups/state-….json` and keeps
 the newest 5; a failure stops the import. Host grants follow `hostgrants.ts` (`sameDestination`, `hostEditDrops`): the same rule
 drives the host dialog, `AppState.saveHost` (any caller), the replace carry of secret flags and agent access (`importedAccess`), and
 the cleanup of stale vault entries after an import (`staleAfterImport`).

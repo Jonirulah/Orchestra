@@ -1116,10 +1116,12 @@ Settings → Data → **Full backup**.
 - **Safety copy before an import.** Before *Import selected* or *Replace selected* changes anything, Orchestra saves a copy of your
   current state in `%APPDATA%\dev.orchestra.app\backups\state-<time>.json` (the `backups` folder next to `state.json`; with
   `ORCHESTRA_DATA_DIR`, inside that folder) and keeps the **last 5**. The result line shows the file's path. If the copy cannot be
-  written, nothing is imported. To go back: quit Orchestra, copy that file over `state.json`, and start Orchestra again. The copy
-  holds no saved passwords, passphrases or tokens (they stay in Credential Manager, and an import that wrote some is not undone by
-  the copy: hosts the import pointed elsewhere come back without their saved secret, so type it again), and custom agent environment variables whose name looks like a secret (`…_TOKEN`, `…_KEY`, `…PASSWORD…`) are left out
-  of it: type those again after going back.
+  written, nothing is imported. To go back: quit Orchestra, copy that file over `state.json`, and start Orchestra again.
+- The copy is the same as `state.json`, so treat it the same way: it is **as sensitive as `state.json`** and lives next to it. It holds
+  your custom agent environment variables exactly as you typed them (an `ANTHROPIC_API_KEY` you set there is in it too). Saved
+  passwords, passphrases and tokens are never in it (they stay in Credential Manager), and an import that wrote some is not undone
+  by the copy: hosts the import pointed elsewhere come back without their saved secret, so type it again. A variable you delete
+  from the settings can remain in the last 5 copies; delete the `backups` folder to remove them.
 
 ### Encrypted backup (with saved secrets)
 

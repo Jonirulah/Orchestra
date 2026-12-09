@@ -51,7 +51,7 @@ export default {
   'settings.data.backup.modeMergeHint': 'Se conservan los hosts, cuentas, temas y espacios que ya tienes; los que coinciden (mismo id, mismo host/usuario/puerto o misma carpeta de cuenta) se saltan. Los ajustes marcados sustituyen a los tuyos.',
   'settings.data.backup.modeReplace': 'Reemplazar: las secciones marcadas pasan a ser las del archivo',
   'settings.data.backup.modeReplaceHint': 'Tus hosts, cuentas, temas, espacios de trabajo y ajustes actuales de las secciones marcadas se sobrescriben. Las terminales en marcha de los espacios reemplazados se cierran.',
-  'settings.data.backup.safetyCopyNote': 'Antes de importar, Orchestra guarda una copia de tu estado actual en la carpeta backups, junto a state.json (se conservan las 5 últimas). La copia no lleva contraseñas, frases de paso ni tokens guardados: siguen en el Administrador de credenciales de Windows.',
+  'settings.data.backup.safetyCopyNote': 'Antes de importar, Orchestra guarda una copia de tu estado actual en la carpeta backups, junto a state.json (se conservan las 5 últimas). Es tan sensible como state.json: guarda tus variables de entorno de agentes tal como las escribiste. Nunca lleva contraseñas, frases de paso ni tokens guardados: siguen en el Administrador de credenciales de Windows.',
   'settings.data.backup.warnPanes': 'Ojo: los paneles de los espacios de trabajo lanzarán los comandos guardados en el archivo. Importa solo copias que hayas hecho tú.',
   'settings.data.backup.warnHosts': 'Hosts del archivo que ejecutan un comando remoto o un salto al conectar: {n}.',
   'settings.data.backup.dropped': 'Descartados por no ser válidos: {panes} (paneles), {hosts} (hosts).',

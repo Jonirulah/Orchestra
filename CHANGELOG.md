@@ -24,7 +24,7 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - **Backups never bring MCP agent access.** It is no longer exported, and an import keeps the level a host already has here (same
   host and address) or sets *None*, plain or encrypted, merge or replace.
 - **Safety copy before an import.** *Import selected* and *Replace selected* first save a copy of the current state in the
-  `backups` folder next to `state.json` (last 5 kept; secret-named environment variables left out). If it can't be written,
+  `backups` folder next to `state.json` (last 5 kept; as sensitive as `state.json`, next to it). If it can't be written,
   nothing is imported.
 - *Open Claude here → Automatic* keeps its own round-robin pointer, so a remote pick no longer moves the rotation of local
   *Claude · auto*.

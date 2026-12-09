@@ -104,8 +104,8 @@ fn prune_safety_copies(dir: &std::path::Path, newest: &std::path::Path, keep: us
 }
 
 /// Safety copy of the state before a backup import changes it: `<data dir>\backups\state-….json`, the newest
-/// `SAFETY_COPIES_KEPT` kept. The frontend sends the state it has in memory (what `state.json` is about to hold), without the
-/// custom environment rows whose names look like secrets; vault secrets are never in the state.
+/// `SAFETY_COPIES_KEPT` kept. The frontend sends the state it has in memory (what `state.json` is about to hold), faithfully:
+/// as sensitive as `state.json`, next to it. Vault secrets are never in the state.
 #[tauri::command]
 pub fn state_safety_copy(app: AppHandle, json: String) -> Result<String, String> {
     let dir = base_dir(&app)?.join("backups");

@@ -940,7 +940,7 @@ class AppState {
     await be.saveState(this.stateJson());
   }
 
-  /** Safety copy of the current state before a backup import changes it (no secret-named environment rows: safetycopy.ts).
+  /** Safety copy of the current state before a backup import changes it (faithful; `dropped` flags cleared: safetycopy.ts).
    *  Returns the copy's path; throws if it could not be written (the import must not go on). */
   async safetyCopy(dropped: readonly string[] = []): Promise<string> {
     return be.stateSafetyCopy(safetyCopyJson(this.stateData(), dropped));
