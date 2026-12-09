@@ -115,7 +115,9 @@ in there and without installing anything.
 
 **A click opens Claude.** While remote Claude is on and at least one account holds a token, a click on a saved host (or Enter
 on it in the command palette, Ctrl+Shift+P) opens Claude there; **Shift+click**, **Shift+Enter** in the palette or the menu's **Connect (shell)** open the shell.
-Dragging a host onto the grid still opens a shell. Turn it off in Settings → Agents → *Clicking a host opens Claude*. Which
+Dragging a host onto the grid still opens a shell. Turning remote Claude on also turns on Settings → Agents → *Clicking a host
+opens Claude* (the confirmation says so); turn it off there to keep clicks as shells. If remote Claude was already on before this
+version, the setting starts **off**, so updating never changes what a click does: turn it on there if you want it. Which
 account a click uses is the host's **Claude accounts** choice in its dialog: *Automatic* (default: the account policy), a tag or
 one account. *Open Claude here* lists that choice first (*Host default (…)*). With the *Manual* policy and *Automatic* as the host's
 choice, a click shows the list of accounts instead. A host whose key is not known yet fails in `ssh` with nothing sent: Shift+click

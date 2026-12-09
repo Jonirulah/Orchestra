@@ -38,7 +38,7 @@ import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, agyAccountsToAdd, checkable, shouldR
 import type { ProviderEntry } from './providers.ts';
 import { clampIntervalMin, queryTargets, toEntry } from './usageQuery.ts';
 import type { QueryEntry, UsageResult } from './usageQuery.ts';
-import { DEFAULTS, TERMINAL_KEYS, clampSettings, fontStack, hexAlpha, resetSection } from './settings.ts';
+import { DEFAULTS, TERMINAL_KEYS, clampSettings, settingPatch, fontStack, hexAlpha, resetSection } from './settings.ts';
 import type { SectionId, Settings, WindowEffect } from './settings.ts';
 import { glassAlpha, windowLook } from './glass.ts';
 import { cleanOverride } from './statusbar.ts';
@@ -2651,7 +2651,7 @@ class AppState {
     this.persist();
   }
 
-  setting<K extends keyof Settings>(key: K, value: Settings[K]): void { this.patchSettings({ [key]: value } as Partial<Settings>); }
+  setting<K extends keyof Settings>(key: K, value: Settings[K]): void { this.patchSettings(settingPatch(this.settings, key, value)); }
 
   resetSettingsSection(section: SectionId): void { this.replaceSettings(resetSection($state.snapshot(this.settings) as Settings, section)); }
 

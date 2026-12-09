@@ -125,7 +125,8 @@ export interface Settings {
    *  Off by default; never imported from a pasted JSON or a backup. */
   remoteClaude: boolean;
   /** With `remoteClaude` on and an account holding a token, a click on a saved host opens Claude there (the host's default
-   *  account or tag); Shift+click, Shift+Enter in the palette and "Connect (shell)" open the shell. No effect otherwise. */
+   *  account or tag); Shift+click, Shift+Enter in the palette and "Connect (shell)" open the shell. No effect otherwise.
+   *  Turned on whenever remote Claude is turned on; off for states that had remote Claude on before it existed. */
   hostClickClaude: boolean;
   /** Auto-compact when idle (experimental, off by default). */
   autoCompact: boolean;
@@ -482,7 +483,9 @@ export function clampSettings(raw: unknown): Settings {
     usageQueryMin: num(r.usageQueryMin, LIMITS.usageQueryMin, D.usageQueryMin),
     usageRenew: bool(r.usageRenew, D.usageRenew),
     remoteClaude: bool(r.remoteClaude, D.remoteClaude),
-    hostClickClaude: bool(r.hostClickClaude, D.hostClickClaude),
+    // Migration: a state from before this setting that already had remote Claude on gets it OFF, so updating never turns a
+    // click into a token send by itself. Turning remote Claude on from now on sets it on (store `setting`).
+    hostClickClaude: bool(r.hostClickClaude, r.hostClickClaude === undefined && r.remoteClaude === true ? false : D.hostClickClaude),
     autoCompact: bool(r.autoCompact, D.autoCompact),
     autoCompactCtxK: num(r.autoCompactCtxK, LIMITS.autoCompactCtxK, D.autoCompactCtxK),
     autoCompactAfterMin: num(r.autoCompactAfterMin, LIMITS.autoCompactAfterMin, D.autoCompactAfterMin),
@@ -548,6 +551,14 @@ export function resetSection(cur: Settings, section: SectionId): Settings {
 export type ImportResult =
   | { ok: true; settings: Settings; applied: string[]; ignored: string[] }
   | { ok: false; error: string };
+
+/** What changing one setting writes: turning remote Claude on (always through its confirmation, which says so) also turns
+ *  "Clicking a host opens Claude" on. */
+export function settingPatch<K extends keyof Settings>(cur: Pick<Settings, 'remoteClaude'>, key: K, value: Settings[K]): Partial<Settings> {
+  const patch = { [key]: value } as Partial<Settings>;
+  if (key === 'remoteClaude' && value === true && !cur.remoteClaude) patch.hostClickClaude = true;
+  return patch;
+}
 
 /** Settings that neither a pasted JSON nor a backup change: they grant access or free rein, only changed by hand. */
 export const NEVER_IMPORTED_KEYS = ['usageQuery', 'claudeTrustFolder', 'claudeBypass', 'remoteClaude', 'hostClickClaude'] as const;

@@ -11,7 +11,7 @@ import { tokenAccounts } from './remotelaunch.ts';
 import type { Account, Host } from './model.ts';
 import { ALL_PICKS, buildBackup, mergeBackup, parseBackup, pruneHostDefaults, replaceFromBackup, serializeBackup } from './backup.ts';
 import type { BackupPicks, BackupState } from './backup.ts';
-import { DEFAULTS, parseImport } from './settings.ts';
+import { DEFAULTS, clampSettings, parseImport, settingPatch } from './settings.ts';
 import { hostMenu, remoteClaudeChoices } from './ctxitems.ts';
 import type { HostMenuCtx, RemoteClaudeMenu } from './ctxitems.ts';
 import { setLocale } from './i18n.ts';
@@ -249,4 +249,16 @@ test('pruneHostDefaults: a default naming a removed tag, a removed account or a 
       host('d', { claudeAccount: { account: 'acc-s' } }), host('e', { claudeAccount: { account: 'acc-c' } })],
   });
   assert.deepEqual(pruneHostDefaults(st).map((h) => h.claudeAccount), [{ tag: 'tag-1' }, undefined, undefined, { account: 'acc-s' }, { account: 'acc-c' }]);
+});
+
+test('migration: a state that already had remote Claude on gets "Clicking a host opens Claude" OFF; turning remote Claude on sets it ON', () => {
+  assert.equal(clampSettings({ remoteClaude: true }).hostClickClaude, false, 'upgrade with remote Claude on: no silent change');
+  assert.equal(clampSettings({ remoteClaude: false }).hostClickClaude, true, 'remote Claude off: on, ready for when it is turned on');
+  assert.equal(clampSettings({}).hostClickClaude, true);
+  assert.equal(clampSettings({ remoteClaude: true, hostClickClaude: true }).hostClickClaude, true, 'a saved value wins');
+  assert.equal(clampSettings({ remoteClaude: true, hostClickClaude: false }).hostClickClaude, false);
+  assert.deepEqual(settingPatch({ remoteClaude: false }, 'remoteClaude', true), { remoteClaude: true, hostClickClaude: true });
+  assert.deepEqual(settingPatch({ remoteClaude: true }, 'remoteClaude', true), { remoteClaude: true }, 'already on: the user\'s choice stays');
+  assert.deepEqual(settingPatch({ remoteClaude: true }, 'remoteClaude', false), { remoteClaude: false });
+  assert.deepEqual(settingPatch({ remoteClaude: false }, 'fontSize', 14), { fontSize: 14 });
 });

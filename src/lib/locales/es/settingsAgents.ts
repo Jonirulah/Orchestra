@@ -124,5 +124,6 @@ export default {
   'settings.agents.remoteHint': "Añade \"Abrir Claude aquí\" a los hosts guardados y un campo de token a las cuentas de Claude. Desactivado por defecto.",
   'settings.agents.remoteConfirmTitle': "¿Enviar tokens de cuenta a tus servidores?",
   'settings.agents.remoteConfirmBody': "Cada cuenta puede guardar un token de larga duración hecho con `claude setup-token`, en el Administrador de credenciales de Windows. Al abrir Claude en un host, Orchestra teclea ese token en la sesión SSH solo cuando el script del servidor lo pide (sin eco, nunca en argumentos ni en un fichero), y acaba en el entorno de ese proceso `claude` remoto. Cualquiera con root en el servidor, cualquier proceso de tu usuario allí y los comandos que ejecute Claude pueden leerlo. Úsalo solo con hosts de confianza; la clave del host ya tiene que ser conocida.",
+  'settings.agents.remoteConfirmClick': "A partir de entonces, un clic en un host guardado abre Claude allí con el token de una cuenta (Mayús+clic abre el shell); puedes cambiarlo en Ajustes → Agentes → «Un clic en un host abre Claude».",
   'settings.agents.remoteConfirm': "Activar",
 } as const;

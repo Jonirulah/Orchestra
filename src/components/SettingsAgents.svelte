@@ -248,6 +248,7 @@
     <div class="lbl">
       <b>{t('settings.agents.remoteConfirmTitle')}</b>
       <small>{t('settings.agents.remoteConfirmBody')}</small>
+      <small>{t('settings.agents.remoteConfirmClick')}</small>
     </div>
     <div class="uq-acts">
       <button class="btn primary" onclick={() => { confirmingRemote = false; app.setting('remoteClaude', true); }}>{t('settings.agents.remoteConfirm')}</button>
