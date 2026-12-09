@@ -105,6 +105,15 @@ function claudeHome(withSession = true) {
   if (withSession) fs.writeFileSync(path.join(home, 'sessions', `${process.pid}.json`), JSON.stringify({ sessionId: SID, cwd: os.tmpdir() }));
   return home;
 }
+/** A path as the privacy filter shows it: the home folder (os.homedir(), the OS account's, HOME, USERPROFILE) as "~". Written here on
+ *  purpose instead of importing the filter, so that the test does not check the filter against itself. */
+function shownPath(p) {
+  const homes = [os.homedir(), os.userInfo().homedir, process.env.HOME, process.env.USERPROFILE].filter((h) => h && path.isAbsolute(h)).map((h) => h.replace(/[\\/]+$/, '')).sort((a, b) => b.length - a.length);
+  for (const h of homes) {
+    if (p.length > h.length && p.slice(0, h.length).toLowerCase() === h.toLowerCase() && /[\\/]/.test(p[h.length])) return '~' + p.slice(h.length);
+  }
+  return p;
+}
 function project() {
   const base = path.join(ROOT, 'node_modules', '.cache');
   fs.mkdirSync(base, { recursive: true });
@@ -136,7 +145,9 @@ test('agy through the bundle: the live file grows during the call, has start/ste
     assert.equal(start.label, 'Gemini 4 Neon');
     assert.equal(start.provider, 'agy');
     assert.equal(start.question, 'What is the secret word? Mail me at [email]');
-    assert.equal(start.folder, fs.realpathSync.native(folder));
+    // Every string of the live file goes through the privacy filter, which writes the home folder as "~". The project
+    // sits in this checkout: on CI that is outside the home (D:\a\...), on a developer's machine it is usually inside.
+    assert.equal(start.folder, shownPath(fs.realpathSync.native(folder)));
     assert.ok(start.chars > 100 && start.images === 0);
     assert.deepEqual(ev.filter((e) => e.type === 'step').map((e) => `${e.kind}:${e.text ?? e.tokens ?? e.account}`), ['account:default', 'thinking:83', 'tool:read note.txt']);
     assert.match(ev.filter((e) => e.type === 'answer' && !e.final).map((e) => e.text).join(''), /is PELICAN\.\n$/);

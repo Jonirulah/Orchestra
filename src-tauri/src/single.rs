@@ -276,7 +276,12 @@ mod tests {
             .as_u64()
             .unwrap() as u16;
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        writeln!(s, "{}", "x".repeat(10_000)).unwrap();
+        // The copy stops reading an over-long line and hangs up with the rest unread, so this write may end in a reset
+        // (10054) if the hang-up comes first: that is the copy doing its job, not a failure of the test.
+        if let Err(e) = writeln!(s, "{}", "x".repeat(10_000)) {
+            use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+            assert!(matches!(e.kind(), ConnectionReset | ConnectionAborted | BrokenPipe), "{e}");
+        }
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         writeln!(s, "orchestra-hide").unwrap();
         std::thread::sleep(Duration::from_millis(150));

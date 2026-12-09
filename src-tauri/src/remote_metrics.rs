@@ -575,6 +575,9 @@ struct Shared {
     guard: ChildGuard,
     snap: Mutex<Snap>,
     spawns: AtomicU64,
+    /// How many times a hidden window dropped the link (`reap`). The watcher compares it across one ssh run: a kill
+    /// from a drop is not a failure, even when the window came back before the watcher saw the ssh exit.
+    drops: AtomicU64,
     /// Last hour of valid server samples (charts panel). Dies with the monitor.
     hist: Mutex<Ring>,
 }
@@ -607,6 +610,9 @@ fn supervise(sh: Arc<Shared>, launcher: Arc<dyn Launcher>, dest: Dest) {
         if sh.stop.load(Ordering::Relaxed) {
             return;
         }
+        // Read before `suspend`: `reap` sets `suspend` before it counts the drop, so a count read here that already
+        // includes a drop also sees `suspend` and waits.
+        let drops = sh.drops.load(Ordering::SeqCst);
         if sh.suspend.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(200));
             continue;
@@ -633,7 +639,8 @@ fn supervise(sh: Arc<Shared>, launcher: Arc<dyn Launcher>, dest: Dest) {
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         sh.guard.set(child);
-        if sh.stop.load(Ordering::Relaxed) || sh.suspend.load(Ordering::Relaxed) {
+        // A drop that came while it started (its kill found no child) still ends this run.
+        if sh.stop.load(Ordering::Relaxed) || sh.suspend.load(Ordering::Relaxed) || sh.drops.load(Ordering::SeqCst) != drops {
             sh.guard.kill();
         }
         // The script over stdin; the pipe stays open while the child lives.
@@ -703,7 +710,8 @@ fn supervise(sh: Arc<Shared>, launcher: Arc<dyn Launcher>, dest: Dest) {
         if sh.stop.load(Ordering::Relaxed) {
             return;
         }
-        if sh.suspend.load(Ordering::Relaxed) || sh.restart.load(Ordering::Relaxed) {
+        // A drop killed it: back to the top, which waits while hidden (`suspend` may already be clear again).
+        if sh.suspend.load(Ordering::Relaxed) || sh.restart.load(Ordering::Relaxed) || sh.drops.load(Ordering::SeqCst) != drops {
             continue;
         }
         std::thread::sleep(Duration::from_millis(50)); // let the stderr thread drain the last bit
@@ -798,6 +806,7 @@ impl Manager {
             guard: ChildGuard::default(),
             snap: Mutex::new(Snap { st: St::Connecting, reason: None, kind: None, sample: None, last_line: None }),
             spawns: AtomicU64::new(0),
+            drops: AtomicU64::new(0),
             hist: Mutex::new(Ring::new()),
         });
         let (sh, l, dd) = (shared.clone(), self.launcher.clone(), d.clone());
@@ -879,6 +888,7 @@ impl Manager {
                 g.dropped = true;
                 for m in g.mons.values() {
                     m.shared.suspend.store(true, Ordering::Relaxed);
+                    m.shared.drops.fetch_add(1, Ordering::SeqCst);
                     m.shared.guard.kill();
                 }
             }
@@ -1413,6 +1423,22 @@ mod tests {
         assert!(wait_for(|| sh.guard.exited(), 5000), "hidden: the link is released");
         m.set_hidden(false);
         assert!(wait_for(|| f.n.load(Ordering::SeqCst) >= 2, 15_000), "on return it reconnects");
+        assert!(wait_for(|| m.snapshot(&k).state == "ok", 15_000));
+        m.shutdown();
+    }
+
+    /// Back before the watcher noticed the drop's kill (the test above waited for the exit, which made this rare: it
+    /// failed about once in 50 runs under load). The watcher must still see that the kill was the drop's, not a failure
+    /// of ssh (a killed ssh exits with 1 and no stderr: "ssh failed", which is not retried).
+    #[test]
+    fn back_right_after_the_drop_still_reconnects() {
+        let (m, f) = mgr(5000);
+        let k = m.start(dest(), 3).unwrap();
+        assert!(wait_for(|| m.snapshot(&k).state == "ok", 15_000));
+        m.set_hidden(true);
+        m.reap(Instant::now() + Duration::from_secs(1));
+        m.set_hidden(false);
+        assert!(wait_for(|| f.n.load(Ordering::SeqCst) >= 2, 15_000), "on return it reconnects: {:?}", m.snapshot(&k));
         assert!(wait_for(|| m.snapshot(&k).state == "ok", 15_000));
         m.shutdown();
     }
