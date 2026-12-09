@@ -87,4 +87,10 @@ export default {
   'host.dialog.save': 'Save',
   'host.dialog.claudeDirLabel': "Claude folder on this host",
   'host.dialog.claudeDirHint': "Where \"Open Claude here\" starts Claude Code: ~, ~/folder or /folder (no quotes, $, \\, ` or !). Empty = ~.",
+  'host.dialog.claudeAccountLabel': "Claude accounts",
+  'host.dialog.claudeAccountAuto': "Automatic (account policy)",
+  'host.dialog.claudeAccountTags': "Tags",
+  'host.dialog.claudeAccountAccounts': "Accounts with a token",
+  'host.dialog.claudeAccountNoToken': "{name} (no token)",
+  'host.dialog.claudeAccountHint': "What a click on this host and plain \"Open Claude here\" use: the account policy, a tag (its queue and policy, among its members that hold a token) or one account.",
 } as const;

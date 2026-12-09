@@ -64,4 +64,11 @@ export default {
   'ctx.host.openClaudeNoToken': "no account with a token",
   'ctx.host.openClaudeKeep': "Open Claude here, kept alive (tmux)",
   'ctx.host.sshOnlyHint': "token only",
+  'ctx.host.openClaudeDefault': "Host default ({name})",
+  'ctx.host.openClaudeTag': "Tag «{tag}»",
+  'ctx.host.connectShell': 'Connect (shell)',
+  'ctx.host.connectShellHint': 'Shift+click',
+  'ctx.account.clearLimit': 'Clear limit mark',
+  'ctx.limit.until': 'limited until {time}',
+  'ctx.limit.limited': 'limited',
 } as const;

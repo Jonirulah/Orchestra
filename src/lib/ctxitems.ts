@@ -10,6 +10,7 @@ import type { HostsSort } from './hostview.ts';
 import { sep, tidy } from './ctxmenu.ts';
 import type { MenuItem } from './ctxmenu.ts';
 import { t, tk } from './i18n.ts';
+import type { ClaudeTarget } from './hostclaude.ts';
 
 export interface AccountMenuCtx {
   account: Account;
@@ -28,6 +29,8 @@ export interface AccountMenuCtx {
   openFolder(): void;
   copyPath(): void;
   remove(): void;
+  /** A usage-limit notice marked the account as limited: offers to clear that mark (e.g. it was wrong, or the plan changed). */
+  clearLimit?: () => void;
 }
 
 /** An account's menu. Only offers what exists for its provider (Claude has no session check). */
@@ -45,6 +48,7 @@ export function accountMenu(c: AccountMenuCtx): MenuItem[] {
   if (kind.sessionStatus) {
     items.push({ id: 'check', label: c.checking ? t('ctx.account.checking') : t('ctx.account.check'), disabled: c.checking, run: c.check });
   }
+  if (c.clearLimit) items.push({ id: 'clearLimit', label: t('ctx.account.clearLimit'), run: c.clearLimit });
   items.push(
     sep('s1'),
     { id: 'rename', label: t('ctx.account.rename'), hint: c.renameHint, run: c.rename },
@@ -236,8 +240,10 @@ export interface HostMenuCtx {
   files?: () => void;
   /** "Forward a port…" (SSH tunnel). Without it, it doesn't show. */
   forward?: () => void;
-  /** "Open Claude here" (remote Claude, opt-in). Without it, it doesn't show. `auto` = the account policy is not manual. */
-  claude?: { accounts: readonly { id: string; name: string; sshOnly?: boolean }[]; auto: boolean; keepAlive: boolean; open(accountId: string | null, keepAlive: boolean): void };
+  /** "Open Claude here" (remote Claude, opt-in). Without it, it doesn't show. */
+  claude?: RemoteClaudeMenu;
+  /** A plain click on the host opens Claude: "Connect" says it is the shell and that Shift+click does it. */
+  clickClaude?: boolean;
   /** Current folder ('' = no folder). */
   folder: string;
   /** Named folders, in the order they're shown. */
@@ -254,27 +260,53 @@ export interface HostMenuCtx {
   remove(): void;
 }
 
-/** "Open Claude here": automatic (policy) and one entry per account holding a token; disabled when there is none. */
-/** `keep`: the "kept alive" variant (Claude in a tmux session on the server). */
-function remoteClaudeItem(c: NonNullable<HostMenuCtx['claude']>, keep: boolean): MenuItem {
+/** What "Open Claude here" offers on a host. */
+export interface RemoteClaudeMenu {
+  /** Accounts that hold a token, in the usual order. `limit`: text shown when it is limited or exhausted ("until Mon 14:30"). */
+  accounts: readonly { id: string; name: string; sshOnly?: boolean; limit?: string }[];
+  /** Account tags with at least one member that holds a token (the others could not open anything here). */
+  tags: readonly { id: string; name: string }[];
+  /** The account policy is not manual: "Automatic" is offered. */
+  auto: boolean;
+  /** The host's own default (a tag's or account's name), when it has one: offered first, it is what a click opens. */
+  hostDefault?: string;
+  keepAlive: boolean;
+  /** `null` = the host's default. */
+  open(target: ClaudeTarget | null, keepAlive: boolean): void;
+}
+
+/** The choices of "Open Claude here": the host's default, automatic (policy), each tag, then each account holding a token.
+ *  `keep`: the "kept alive" variant. Also what a click shows when it has to ask (automatic under the manual policy). */
+export function remoteClaudeChoices(c: RemoteClaudeMenu, keep: boolean): MenuItem[] {
+  const id = keep ? 'claudeKeep' : 'claude';
+  const limitHint = (a: RemoteClaudeMenu['accounts'][number]): string | undefined =>
+    [a.limit, a.sshOnly ? t('ctx.host.sshOnlyHint') : undefined].filter(Boolean).join(' · ') || undefined;
+  return tidy([
+    ...(c.hostDefault ? [{ id: `${id}:default`, label: t('ctx.host.openClaudeDefault', { name: c.hostDefault }), run: () => c.open(null, keep) }] : []),
+    ...(c.auto ? [{ id: `${id}:auto`, label: t('ctx.host.openClaudeAuto'), run: () => c.open({ kind: 'auto' }, keep) }] : []),
+    sep(`${id}s0`),
+    // A tag picks among its members that hold a token, with its own queue and policy.
+    ...c.tags.map((tg): MenuItem => ({ id: `${id}:tag:${tg.id}`, label: t('ctx.host.openClaudeTag', { tag: tg.name }), run: () => c.open({ kind: 'tag', id: tg.id }, keep) })),
+    sep(`${id}s1`),
+    // An account that exists only as a token (no folder on this computer) says so; a limited one says until when.
+    ...c.accounts.map((a): MenuItem => ({ id: `${id}:${a.id}`, label: a.name, hint: limitHint(a), run: () => c.open({ kind: 'account', id: a.id }, keep) })),
+  ]);
+}
+
+/** "Open Claude here" with its choices; disabled when no account holds a token. */
+function remoteClaudeItem(c: RemoteClaudeMenu, keep: boolean): MenuItem {
   const id = keep ? 'claudeKeep' : 'claude';
   const label = keep ? t('ctx.host.openClaudeKeep') : t('ctx.host.openClaude');
   if (!c.accounts.length) return { id, label, hint: t('ctx.host.openClaudeNoToken'), disabled: true, run: () => {} };
-  return {
-    id,
-    label,
-    children: [
-      ...(c.auto ? [{ id: `${id}:auto`, label: t('ctx.host.openClaudeAuto'), run: () => c.open(null, keep) }, sep(`${id}s`)] : []),
-      // An account that exists only as a token (no folder on this computer) says so.
-      ...c.accounts.map((a): MenuItem => ({ id: `${id}:${a.id}`, label: a.name, ...(a.sshOnly ? { hint: t('ctx.host.sshOnlyHint') } : {}), run: () => c.open(a.id, keep) })),
-    ],
-  };
+  return { id, label, children: remoteClaudeChoices(c, keep) };
 }
 
 /** Right click (or menu key) on a saved host. */
 export function hostMenu(c: HostMenuCtx): MenuItem[] {
   return tidy([
-    { id: 'connect', label: t('ctx.host.connect'), run: c.connect },
+    c.clickClaude
+      ? { id: 'connect', label: t('ctx.host.connectShell'), hint: t('ctx.host.connectShellHint'), run: c.connect }
+      : { id: 'connect', label: t('ctx.host.connect'), run: c.connect },
     ...(c.files ? [{ id: 'files', label: t('files.explore'), run: c.files }] : []),
     ...(c.forward ? [{ id: 'forward', label: t('ports.ctx.forward'), run: c.forward }] : []),
     ...(c.claude ? [remoteClaudeItem(c.claude, false)] : []),

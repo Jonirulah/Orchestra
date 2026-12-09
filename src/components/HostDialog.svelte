@@ -7,10 +7,12 @@
   import type { Host } from '../lib/model.ts';
   import { folderOrder } from '../lib/hostview.ts';
   import RemoteStatusLine from './RemoteStatusLine.svelte';
-  import { validRemoteDir } from '../lib/remotelaunch.ts';
+  import { tokenAccounts, validRemoteDir } from '../lib/remotelaunch.ts';
   import { anyDrop, hostEditDrops, mergeDrops, NO_DROPS } from '../lib/hostgrants.ts';
   import type { HostDrops } from '../lib/hostgrants.ts';
   import type { AgentAccess } from '../lib/model.ts';
+  import { displayName } from '../lib/model.ts';
+  import { isSshOnly } from '../lib/sshonly.ts';
 
   let h = $state<Host>({ ...app.hostDialog!, tags: [...app.hostDialog!.tags] });
   /** Folders that already exist (in the sidebar order), to suggest them in the «Folder» field. */
@@ -20,6 +22,23 @@
   /** The status line block talks to the SAVED host (its login and secrets are the ones in the vault). */
   const savedHost = $derived(app.hosts.find((x) => x.id === h.id));
   const claudeDirOk = $derived(!h.claudeDir?.trim() || validRemoteDir(h.claudeDir));
+
+  // ---- "Claude accounts": automatic, a tag or an account (what a click and plain "Open Claude here" use) ----
+  /** Select value: '' = automatic, `tag:<id>`, `acc:<id>`. */
+  const defaultValue = (d: Host['claudeAccount']): string => (!d ? '' : 'tag' in d ? `tag:${d.tag}` : `acc:${d.account}`);
+  let claudePick = $state(defaultValue(h.claudeAccount));
+  const pickTokenAccounts = $derived(tokenAccounts(app.accounts, app.sshOnlyAccounts));
+  /** Tags with a member that holds a token (the others could not open anything on a host), plus the saved one. */
+  const pickTags = $derived(app.accountTags.filter((tg) => tg.accounts.some((id) => pickTokenAccounts.some((a) => a.id === id))
+    || (h.claudeAccount && 'tag' in h.claudeAccount && h.claudeAccount.tag === tg.id)));
+  /** The saved account when it no longer holds a token: still listed, so opening the dialog doesn't change it silently. */
+  const savedAccount = $derived(h.claudeAccount && 'account' in h.claudeAccount && !pickTokenAccounts.some((a) => a.id === (h.claudeAccount as { account: string }).account)
+    ? app.remoteAccountById(h.claudeAccount.account) : undefined);
+  function claudeAccountOf(v: string): Host['claudeAccount'] {
+    if (v.startsWith('tag:')) return { tag: v.slice(4) };
+    if (v.startsWith('acc:')) return { account: v.slice(4) };
+    return undefined;
+  }
   const valid = $derived(h.host.trim().length > 0 && claudeDirOk);
 
   // ---- access (password / key): the UI only WRITES secrets, never reads them ----
@@ -93,6 +112,7 @@
       proxyJump: h.proxyJump?.trim() || undefined,
       command: h.command?.trim() || undefined,
       claudeDir: h.claudeDir?.trim() && h.claudeDir.trim() !== '~' ? h.claudeDir.trim() : undefined,
+      claudeAccount: claudeAccountOf(claudePick),
       port: h.port ? Number(h.port) : undefined,
       hostKeyPolicy: h.hostKeyPolicy === 'confirm' || h.hostKeyPolicy === 'accept-new' ? h.hostKeyPolicy : undefined,
     };
@@ -235,6 +255,23 @@
       {#if app.settings.remoteClaude}
         <label class="field"><span>{t('host.dialog.claudeDirLabel')}</span><input bind:value={h.claudeDir} placeholder="~" spellcheck="false" aria-invalid={!claudeDirOk} /></label>
         <span class="hint" class:bad={!claudeDirOk}>{t('host.dialog.claudeDirHint')}</span>
+        <label class="field"><span>{t('host.dialog.claudeAccountLabel')}</span>
+          <select bind:value={claudePick}>
+            <option value="">{t('host.dialog.claudeAccountAuto')}</option>
+            {#if pickTags.length}
+              <optgroup label={t('host.dialog.claudeAccountTags')}>
+                {#each pickTags as tg (tg.id)}<option value={`tag:${tg.id}`}>{tg.name}</option>{/each}
+              </optgroup>
+            {/if}
+            <optgroup label={t('host.dialog.claudeAccountAccounts')}>
+              {#each pickTokenAccounts as a (a.id)}
+                <option value={`acc:${a.id}`}>{displayName(a.name)}{isSshOnly(a) ? ` · ${t('ctx.host.sshOnlyHint')}` : ''}</option>
+              {/each}
+              {#if savedAccount}<option value={`acc:${savedAccount.id}`}>{t('host.dialog.claudeAccountNoToken', { name: displayName(savedAccount.name) })}</option>{/if}
+            </optgroup>
+          </select>
+          <span class="hint">{t('host.dialog.claudeAccountHint')}</span>
+        </label>
       {/if}
       <div class="field"><span>{t('host.dialog.colorLabel')}</span>
         <div class="colors">

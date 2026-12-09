@@ -249,7 +249,8 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   Orchestra teclea el token en la sesión SSH tras un intercambio (sin eco), nunca en argumentos, ficheros ni en el estado; no se instala
   nada en el servidor. Lee los [riesgos](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) antes de activarlo.
   Opcionalmente *mantenido vivo* en una sesión tmux del servidor, para que sobreviva a una conexión caída o a cerrar Orchestra. Una
-  cuenta también puede ser **solo un token** (sin carpeta ni sesión en este equipo), usada solo para esto.
+  cuenta también puede ser **solo un token** (sin carpeta ni sesión en este equipo), usada solo para esto. Cada host puede tener su
+  propia cuenta o **etiqueta de cuentas**, y un clic en el host abre Claude allí con ella (Mayús+clic: el shell).
 - Gestor de claves SSH: lista las claves de `~/.ssh`, genera una clave ed25519, copia la clave pública e instálala en un servidor.
 - **Reconexión automática** con espera creciente cuando se cae una sesión ya establecida (barra con cuenta atrás, *Reconectar
   ya*, *Cancelar*) e **insignia de latencia** en la cabecera de cada panel SSH (verde / ámbar / rojo; el tooltip da última,
@@ -283,7 +284,8 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   cómo añadir uno se explica en la [guía de usuario](docs/USER_GUIDE.md#adding-an-agent).
 - Elige o cambia la cuenta por terminal; al cambiar, se relanza la conversación del panel con la otra cuenta.
 - **Cambio de cuenta al llegar al límite** (opcional): cuando un terminal de Claude muestra su aviso de límite, su conversación
-  sigue en la siguiente cuenta libre (desactivado por defecto).
+  sigue en la siguiente cuenta libre, dentro de la etiqueta del panel si se abrió con una (desactivado por defecto). Las marcas de
+  límite sobreviven a un reinicio y los menús de cuentas las muestran.
 - Las conversaciones de Claude **se retoman tras reiniciar** (`claude --resume <id>`).
 - **Opciones de arranque de Claude**: no preguntar la confianza de la carpeta, arrancar saltando permisos y limitar los
   subagentes (todo opcional).

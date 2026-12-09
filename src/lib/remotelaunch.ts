@@ -37,6 +37,21 @@ export interface RemoteClaudeSpawn {
   fresh?: boolean;
 }
 
+/** A host's default for "Open Claude here" and a click on the host: one tag, or one account (absent = automatic). Saved by
+ *  id; it only narrows the choice among the accounts that hold a token (hostclaude.ts). */
+export type HostClaude = { tag: string } | { account: string };
+
+/** Saved or imported value -> a valid default, or undefined (= automatic). Exactly one key, `tag` or `account`, a simple id. */
+export function cleanHostClaude(v: unknown): HostClaude | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const r = v as Record<string, unknown>;
+  const keys = Object.keys(r);
+  if (keys.length !== 1) return undefined;
+  if (keys[0] === 'tag' && typeof r.tag === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/.test(r.tag)) return { tag: r.tag };
+  if (keys[0] === 'account' && typeof r.account === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(r.account)) return { account: r.account };
+  return undefined;
+}
+
 /** Vault entry name of an account's token. */
 export function tokenKey(accountId: string): string {
   return `${TOKEN_KEY_PREFIX}${accountId}`;

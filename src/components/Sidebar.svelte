@@ -22,12 +22,10 @@
   import { files } from '../lib/files.svelte.ts';
   import { forwards } from '../lib/forwards.svelte.ts';
   import { isMenuKey } from '../lib/ctxmenu.ts';
-  import { accountsViewMenu, hostFolderMenu, hostMenu, hostsViewMenu, sidebarMenu } from '../lib/ctxitems.ts';
+  import { accountsViewMenu, hostFolderMenu, hostMenu, hostsViewMenu, remoteClaudeChoices, sidebarMenu } from '../lib/ctxitems.ts';
   import { UNGROUPED, buildHostView, canStepHost, folderOf, folderOrder } from '../lib/hostview.ts';
   import type { Host } from '../lib/model.ts';
   import { accountMenuFor } from '../lib/ctxaccount.ts';
-  import { tokenAccounts } from '../lib/remotelaunch.ts';
-  import { isSshOnly } from '../lib/sshonly.ts';
   import * as be from '../lib/backend.ts';
 
   let quick = $state('');
@@ -190,18 +188,21 @@
       connect: () => app.open({ kind: 'host', id: h.id }),
       files: () => void files.open(h.id),
       forward: () => forwards.openDialog(h.id),
-      claude: app.settings.remoteClaude ? {
-        accounts: tokenAccounts(app.accounts, app.sshOnlyAccounts).map((a) => ({ id: a.id, name: displayName(a.name), sshOnly: isSshOnly(a) })),
-        auto: app.settings.accountPolicy !== 'manual',
-        keepAlive: be.inTauri, // the browser demo has no server to keep anything alive on
-        open: (id, keep) => app.openRemoteClaude(h.id, id, keep),
-      } : undefined,
+      // keepAlive: the browser demo has no server to keep anything alive on
+      claude: app.settings.remoteClaude ? app.remoteClaudeMenu(h, be.inTauri) : undefined,
+      clickClaude: app.hostClickOpensClaude,
       edit: () => editHost(h),
       up: () => stepHost(h, -1), down: () => stepHost(h, 1),
       moveTo: (f) => app.moveHostTo(h.id, f, null),
       moveToNew: () => { const f = app.newHostFolder(); app.moveHostTo(h.id, f, null); startFolderRename(f); },
       remove: () => app.deleteHost(h.id),
     });
+  }
+  /** Click on a host row: Claude with the host's default when that is on, the shell with Shift (or when it is off). When
+   *  automatic would need the manual policy to pick, the account list opens at the row instead. */
+  function hostClick(ev: MouseEvent, h: Host) {
+    const el = ev.currentTarget as HTMLElement;
+    if (app.clickHost(h.id, ev.shiftKey) === 'manual') ctxmenu.openBelow(el, remoteClaudeChoices(app.remoteClaudeMenu(h, false), false));
   }
   function hostCtx(ev: MouseEvent, h: Host) { ctxmenu.openFromEvent(ev, hostMenuFor(h), ev.currentTarget as HTMLElement); }
   function hostKey(ev: KeyboardEvent, h: Host) {
@@ -370,12 +371,13 @@
             <span class="txt"><span class="name">{t('sidebar.accounts.auto')}</span><span class="sub">{POLICIES.find((p) => p.id === app.settings.accountPolicy)?.label}</span></span>
           </button>
           <!-- Account tags (acctags.ts): open with the tag's own queue and policy instead of the global one -->
-          {#each app.accountTags as tg (tg.id)}
+          {#each app.localTags as tg (tg.id)}
+            {@const n = tg.accounts.filter((id) => app.accountById(id)).length}
             <button class="item auto" onclick={() => app.openAuto(undefined, tg.id)} title={t('sidebar.accounts.tagTitle', { tag: tg.name })}>
               <span class="ico" style="color:var(--accent)"><Icon name="swap" /></span>
-              <span class="txt"><span class="name">{tg.name}</span><span class="sub">{tg.accounts.length === 1
+              <span class="txt"><span class="name">{tg.name}</span><span class="sub">{n === 1
                 ? t('sidebar.accounts.tagSubOne', { policy: tagPolicyLabel(tg.policy) })
-                : t('sidebar.accounts.tagSubMany', { policy: tagPolicyLabel(tg.policy), n: tg.accounts.length })}</span></span>
+                : t('sidebar.accounts.tagSubMany', { policy: tagPolicyLabel(tg.policy), n })}</span></span>
             </button>
           {/each}
           {:else}<!-- the usual loose launcher; with a «Default Codex» account it is redundant (buildAccountView already omits it) -->
@@ -436,7 +438,7 @@
             <button class="item" data-host={h.id} draggable="true" class:lifted={drag?.kind === 'host' && drag.id === h.id}
               ondragstart={(e) => hostDragStart(e, h)} ondragend={dragEnd}
               oncontextmenu={(e) => hostCtx(e, h)} onkeydown={(e) => hostKey(e, h)}
-              onclick={() => app.open({ kind: 'host', id: h.id })} title={t('sidebar.ssh.hostTitle')}>
+              onclick={(e) => hostClick(e, h)} title={app.hostClickOpensClaude ? t('sidebar.ssh.hostTitleClaude', { name: app.hostDefaultLabel(h) ?? t('sidebar.ssh.hostAuto') }) : t('sidebar.ssh.hostTitle')}>
               <span class="dot sq" style:background={h.color || 'var(--info)'}></span>
               <span class="txt">
                 <span class="name">{h.name || h.host}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>

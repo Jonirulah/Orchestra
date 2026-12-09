@@ -10,7 +10,7 @@ import { providerOf } from './model.ts';
 import type { Account } from './model.ts';
 import { kindOf } from './agentkinds.ts';
 import { exhausted, fmtDuration, nextReset, pressure } from './policy.ts';
-import type { Candidate, Pick, Quota, Window } from './policy.ts';
+import type { Candidate, Pick, PolicyAccount, Quota, Window } from './policy.ts';
 import { t } from './i18n.ts';
 
 /** `in-order` exists only for tags: the global list has no user-controlled order, a tag's queue does. */
@@ -24,6 +24,9 @@ export interface AccountTag {
   /** The queue: member account ids in the tag's own order. */
   accounts: string[];
   policy: TagPolicy;
+  /** "Rotate on usage limit" for panes opened with this tag. Absent = on; only `false` is saved. The global switch
+   *  (`autoRotateOnLimit`) still has to be on: it is the master switch for every pane. */
+  rotate?: false;
   /** Last account opened through this tag (round-robin and tie rotation). Local only: never exported in a backup. */
   last?: string;
 }
@@ -99,6 +102,7 @@ export function normalizeTags(raw: unknown, opts: { keepLast?: boolean } = {}): 
     }
     const policy = (TAG_POLICY_IDS as readonly unknown[]).includes(r.policy) ? (r.policy as TagPolicy) : DEFAULT_TAG_POLICY;
     const tag: AccountTag = { id, name, accounts, policy };
+    if (r.rotate === false) tag.rotate = false;
     if (opts.keepLast !== false && goodId(r.last)) tag.last = r.last;
     names.add(nameKey(name));
     ids.add(id);
@@ -107,11 +111,12 @@ export function normalizeTags(raw: unknown, opts: { keepLast?: boolean } = {}): 
   return out;
 }
 
-const isClaude = (a: Account): boolean => kindOf(providerOf(a)).usage === 'claude';
+const isClaude = (a: PolicyAccount): boolean => kindOf(providerOf(a)).usage === 'claude';
 
-/** Members that are existing Claude accounts only; a `last` that is no longer a member is cleared. Returns new objects. */
-export function pruneTags(tags: readonly AccountTag[], accounts: readonly Account[]): AccountTag[] {
-  const claude = new Set(accounts.filter(isClaude).map((a) => a.id));
+/** Members that are existing Claude accounts only: folder ones and token-only ones (`sshOnly`, always Claude). A `last` that is
+ *  no longer a member is cleared. Returns new objects. */
+export function pruneTags(tags: readonly AccountTag[], accounts: readonly Account[], sshOnly: readonly { id: string }[]): AccountTag[] {
+  const claude = new Set([...accounts.filter(isClaude).map((a) => a.id), ...sshOnly.map((a) => a.id)]);
   return tags.map((tg) => {
     const out: AccountTag = { ...tg, accounts: tg.accounts.filter((id) => claude.has(id)) };
     if (!out.last || !out.accounts.includes(out.last)) delete out.last;
@@ -151,6 +156,19 @@ export function setTagPolicy(tags: readonly AccountTag[], id: string, policy: Ta
   return tags.map((x) => (x.id === id ? { ...x, policy } : x));
 }
 
+/** The tag's "rotate on usage limit" switch (on = the field is absent). */
+export function setTagRotate(tags: readonly AccountTag[], id: string, on: boolean): AccountTag[] {
+  return tags.map((x) => {
+    if (x.id !== id) return x;
+    const out: AccountTag = { ...x };
+    if (on) delete out.rotate; else out.rotate = false;
+    return out;
+  });
+}
+
+/** Does a pane of this tag rotate on its own when it hits a usage limit? Both switches must be on. */
+export const tagRotates = (tag: { rotate?: false }, globalOn: boolean): boolean => globalOn && tag.rotate !== false;
+
 /** Adds the account at the END of the queue, or removes it. */
 export function setMember(tags: readonly AccountTag[], id: string, accountId: string, on: boolean): AccountTag[] {
   return tags.map((x) => {
@@ -184,6 +202,13 @@ export function shiftMember(tags: readonly AccountTag[], id: string, accountId: 
   });
 }
 
+/** A pane's tag after the user picks an account by hand: kept when the account is a member of that tag (rotation goes on inside
+ *  it), dropped otherwise, so rotation never brings the pane back to the tag the user left on purpose. */
+export function tagAfterSwitch(tags: readonly AccountTag[], tagId: string | undefined, accountId: string): string | undefined {
+  if (!tagId) return undefined;
+  return tags.find((x) => x.id === tagId)?.accounts.includes(accountId) ? tagId : undefined;
+}
+
 /** Records the account opened through the tag (for round-robin and tie rotation). */
 export function markUsed(tags: readonly AccountTag[], id: string, accountId: string): AccountTag[] {
   return tags.map((x) => (x.id === id && x.accounts.includes(accountId) ? { ...x, last: accountId } : x));
@@ -200,7 +225,7 @@ export function freesAt(q: Quota | undefined, now: number): number {
   return exhausted(q, now) ? Infinity : now;
 }
 
-export interface TagPick extends Pick {
+export interface TagPick<A extends PolicyAccount = Account> extends Pick<A> {
   /** Every free member was exhausted: this is the one that frees up first. */
   exhausted: boolean;
 }
@@ -224,17 +249,17 @@ export interface ChooseOpts {
  * If no member has quota data at all, `most-free` and `reset-soonest` fall back to round-robin.
  * Pure: the caller records the choice (`markUsed`). The rotation on a limit can call it with `exclude: [current]`.
  */
-export function chooseForTag(tag: AccountTag, cands: readonly Candidate[], now: number, opts: ChooseOpts = {}): TagPick | null {
+export function chooseForTag<A extends PolicyAccount = Account>(tag: AccountTag, cands: readonly Candidate<A>[], now: number, opts: ChooseOpts = {}): TagPick<A> | null {
   const order = [...new Set(tag.accounts)]; // the input may not be normalized
   const byId = new Map(cands.map((c) => [c.acc.id, c]));
   const skip = new Set(opts.exclude ?? []);
-  const queue: Candidate[] = [];
+  const queue: Candidate<A>[] = [];
   for (const id of order) {
     const c = byId.get(id);
     if (c && c.loggedIn && isClaude(c.acc) && !skip.has(id) && !queue.includes(c)) queue.push(c);
   }
   if (!queue.length) return null;
-  const pos = (c: Candidate) => queue.indexOf(c);
+  const pos = (c: Candidate<A>) => queue.indexOf(c);
 
   const free = queue.filter((c) => !exhausted(c.quota, now));
   if (!free.length) {
@@ -250,15 +275,15 @@ export function chooseForTag(tag: AccountTag, cands: readonly Candidate[], now: 
   const start = [opts.after, tag.last].map((id) => (id ? order.indexOf(id) : -1)).find((i) => i >= 0) ?? -1;
   const ring = start < 0 ? free : [...order.slice(start + 1), ...order.slice(0, start + 1)]
     .map((id) => free.find((c) => c.acc.id === id))
-    .filter((c): c is Candidate => !!c);
-  const turn = (c: Candidate) => ring.indexOf(c);
-  const pick = (c: Candidate, reason: string): TagPick => ({ acc: c.acc, reason, exhausted: false });
+    .filter((c): c is Candidate<A> => !!c);
+  const turn = (c: Candidate<A>) => ring.indexOf(c);
+  const pick = (c: Candidate<A>, reason: string): TagPick<A> => ({ acc: c.acc, reason, exhausted: false });
 
   if (tag.policy === 'in-order') return pick(free[0], t('policy.reason.inOrder'));
 
-  const hasData = (c: Candidate) => isFinite(pressure(c.quota, now));
+  const hasData = (c: Candidate<A>) => isFinite(pressure(c.quota, now));
   if (tag.policy === 'most-free' && free.some(hasData)) {
-    const p = (c: Candidate) => (hasData(c) ? Math.round(pressure(c.quota, now)) : 0);
+    const p = (c: Candidate<A>) => (hasData(c) ? Math.round(pressure(c.quota, now)) : 0);
     const best = [...free].sort((a, b) => p(a) - p(b) || turn(a) - turn(b))[0];
     return pick(best, t('policy.reason.mostFree', { pct: p(best) }));
   }

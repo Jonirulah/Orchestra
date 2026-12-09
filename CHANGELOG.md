@@ -11,9 +11,21 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   login terminal opens and nothing runs on this computer. The account is offered only in a saved host's *Open Claude here*
   (marked *token only*; also for *Automatic*, which picks by your account policy among the accounts with a token) and is listed
   in Settings → Accounts in its own section, *Token only · SSH hosts*. It never appears in local terminals, *Claude · auto*,
-  switching account on a usage limit, the sidebar's usage bars, the usage query or account tags. Its usage, when a remote pane
-  reports it, is kept in memory only. Removing it deletes its token. With the setting off the accounts stay saved but can't be
-  used. Backups carry the name and color, never the token.
+  switching account on a usage limit, the sidebar's usage bars or the usage query. Removing it deletes its token. With the
+  setting off the accounts stay saved but can't be used. Backups carry the name and color, never the token.
+- **A click on a saved host opens Claude there** (with *Run Claude on SSH hosts* on and an account holding a token). Shift+click,
+  Shift+Enter in the command palette (Ctrl+Shift+P) or *Connect (shell)* open the shell. Settings → Agents → *Clicking a host opens Claude* turns it off.
+  It is turned on when you turn remote Claude on (the confirmation says so). **Updating does not change what a click does:** if
+  remote Claude was already on, the new setting starts off; turn it on in Settings → Agents.
+- **Claude accounts per host**: the host dialog chooses what a click and *Open Claude here* use: *Automatic* (the account
+  policy), a tag or one account. It travels in backups, mapped to the file's own accounts and tags.
+- **Account tags on SSH hosts**: *Open Claude here* offers each tag, and tags can hold token-only accounts (marked in the tag
+  editor). On a host a tag picks among its members that hold a token; a local terminal still uses only its folder members.
+- **Panes remember their tag**: for a local Claude pane, rotation on a usage limit stays inside it (remote panes keep the tag
+  for a later remote rotation). Each tag has its own *Rotate on usage limit* switch, and a local Claude pane opened with a tag
+  has **Next account in tag** in its header.
+- **Limit marks in the account menus**: the pane's account switcher and *Open Claude here* mark limited or exhausted accounts
+  and when they free up. *Clear limit mark* (an account's menu; token-only accounts in Settings → Accounts) removes a wrong one.
 
 ### Changed
 - **Changing a host's address drops what was granted to the old one.** Saving a host with another address, user, port, jump host
@@ -26,6 +38,10 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - **Safety copy before an import.** *Import selected* and *Replace selected* first save a copy of the current state in the
   `backups` folder next to `state.json` (last 5 kept; as sensitive as `state.json`, next to it). If it can't be written,
   nothing is imported.
+- The limit an account hit (seen on screen) and the usage a remote Claude reported are kept across restarts (`state.json`), so
+  the rotation and the menus still know them. A limit notice seen earlier now also counts for *Claude · auto* and tags.
+- Switching a pane's account by hand, *Next account in tag* and the rotation on a limit can no longer run at the same time on one
+  pane.
 - *Open Claude here → Automatic* keeps its own round-robin pointer, so a remote pick no longer moves the rotation of local
   *Claude · auto*.
 - Removing an account or its token ends the kept-alive sessions that run with it on the server and turns its Claude panes into

@@ -37,7 +37,7 @@ export function remotePaneAccount(p: Pick<Pane, 'spec' | 'remote'> | undefined, 
   return id && claudeAccountIds.includes(id) ? id : null;
 }
 
-/** Remote quota of one account (kept in memory only; never written to the quota files). `at` in epoch s. */
+/** Remote quota of one account (never written to the quota files; saved in `state.json` `accountLimits`, acclimits.ts). `at` in epoch s. */
 export interface RemoteQuota { fiveHour?: QuotaWindow; sevenDay?: QuotaWindow; at: number }
 
 /** The file quota (status line wrapper / usage query) with the remote one on top when the remote one is newer. */
@@ -117,6 +117,26 @@ export class RemoteClaudeHub {
   }
 
   remoteQuota(accountId: string): RemoteQuota | undefined { return this.quota.get(accountId); }
+
+  /** What was saved from a previous run (already validated, acclimits.ts). A report that arrived meanwhile is newer: kept. */
+  seedQuota(saved: Readonly<Record<string, RemoteQuota>>): void {
+    for (const [id, q] of Object.entries(saved)) {
+      const cur = this.quota.get(id);
+      if (!cur || cur.at < q.at) this.quota.set(id, q);
+    }
+  }
+
+  /** Keeps only these reports (validated): accounts missing from `kept` lose theirs (startup, after a backup restore). */
+  replaceQuota(kept: Readonly<Record<string, RemoteQuota>>): void {
+    for (const id of [...this.quota.keys()]) if (!(id in kept)) this.quota.delete(id);
+    this.seedQuota(kept);
+  }
+
+  /** Every account's last remote report, to save (no secret: percentages and times). */
+  quotaSnapshot(): Record<string, RemoteQuota> { return Object.fromEntries(this.quota); }
+
+  /** The account was removed: its remote usage goes too. */
+  dropQuota(accountId: string): void { this.quota.delete(accountId); }
 
   /** The pane exited, restarted or closed: everything it said is forgotten (its probe limit too). */
   forget(paneId: string): void {

@@ -87,4 +87,10 @@ export default {
   'host.dialog.save': 'Guardar',
   'host.dialog.claudeDirLabel': "Carpeta de Claude en este host",
   'host.dialog.claudeDirHint': "Dónde arranca Claude Code \"Abrir Claude aquí\": ~, ~/carpeta o /carpeta (sin comillas, $, \\, ` ni !). Vacío = ~.",
+  'host.dialog.claudeAccountLabel': "Cuentas de Claude",
+  'host.dialog.claudeAccountAuto': "Automática (política de cuentas)",
+  'host.dialog.claudeAccountTags': "Etiquetas",
+  'host.dialog.claudeAccountAccounts': "Cuentas con token",
+  'host.dialog.claudeAccountNoToken': "{name} (sin token)",
+  'host.dialog.claudeAccountHint': "Lo que usan un clic en este host y \"Abrir Claude aquí\" a secas: la política de cuentas, una etiqueta (su cola y su política, entre sus miembros con token) o una cuenta.",
 } as const;

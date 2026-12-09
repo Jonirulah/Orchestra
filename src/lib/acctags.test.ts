@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addTag, chooseForTag, cleanTagName, freesAt, markUsed, moveInQueue, normalizeTags, pruneTags, removeTag, renameTag, setMember,
-  setTagPolicy, shiftMember, TAG_LIMITS,
+  setTagPolicy, setTagRotate, shiftMember, tagAfterSwitch, tagRotates, TAG_LIMITS,
 } from './acctags.ts';
 import type { AccountTag, TagPolicy } from './acctags.ts';
 import type { Candidate, Quota } from './policy.ts';
@@ -128,11 +128,11 @@ test('normalizeTags caps tags, names and members', () => {
 test('pruneTags keeps existing Claude accounts only and clears a dangling last', () => {
   const accounts = [acc('a'), acc('b'), acc('cx', 'codex')];
   const tags: AccountTag[] = [{ id: 't', name: 'T', accounts: ['gone', 'cx', 'b', 'a'], policy: 'round-robin', last: 'gone' }];
-  const out = pruneTags(tags, accounts);
+  const out = pruneTags(tags, accounts, []);
   assert.deepEqual(out[0].accounts, ['b', 'a']);
   assert.equal(out[0].last, undefined);
   assert.deepEqual(tags[0].accounts, ['gone', 'cx', 'b', 'a'], 'input untouched');
-  assert.equal(pruneTags([{ ...tags[0], last: 'a' }], accounts)[0].last, 'a');
+  assert.equal(pruneTags([{ ...tags[0], last: 'a' }], accounts, [])[0].last, 'a');
 });
 
 // ---------- editing ----------
@@ -229,4 +229,38 @@ test('duplicate ids in an unnormalized queue do not break the choice', () => {
   const cs = [cand('a'), cand('b')];
   assert.equal(pickId(tag('round-robin', ['a', 'a', 'b'], 'a'), cs), 'b');
   assert.equal(pickId(tag('in-order', ['b', 'b', 'a']), cs), 'b');
+});
+
+// ---------- rotation switch, switching by hand, token-only members ----------
+
+test('the tag rotation switch: absent = on; only `false` is kept; both switches must be on', () => {
+  const [a, b] = normalizeTags([{ id: 't1', name: 'A', accounts: [], policy: 'in-order', rotate: false }, { id: 't2', name: 'B', accounts: [], policy: 'in-order', rotate: 'no' }]);
+  assert.equal(a.rotate, false);
+  assert.ok(!('rotate' in b), 'garbage = on');
+  const off = setTagRotate([a, b], 't2', false);
+  assert.equal(off[1].rotate, false);
+  assert.ok(!('rotate' in setTagRotate(off, 't2', true)[1]));
+  assert.equal(tagRotates({}, true), true);
+  assert.equal(tagRotates({ rotate: false }, true), false, 'the tag off');
+  assert.equal(tagRotates({}, false), false, 'the global switch is the master switch');
+});
+
+test('tagAfterSwitch: a member keeps the tag; an account outside it (or no tag) drops it', () => {
+  const tags: AccountTag[] = [{ id: 't1', name: 'T', accounts: ['a', 'b'], policy: 'in-order' }];
+  assert.equal(tagAfterSwitch(tags, 't1', 'b'), 't1');
+  assert.equal(tagAfterSwitch(tags, 't1', 'c'), undefined);
+  assert.equal(tagAfterSwitch(tags, 'gone', 'a'), undefined);
+  assert.equal(tagAfterSwitch(tags, undefined, 'a'), undefined);
+});
+
+test('chooseForTag never picks a member that is not a candidate, whatever the policy (how the store keeps token-only members out of a local launch)', () => {
+  // The tag lists a token-only account first; a local launch passes only folder accounts as candidates.
+  for (const p of ['most-free', 'in-order', 'round-robin', 'reset-soonest'] as const) {
+    const tg: AccountTag = { id: 't', name: 'T', accounts: ['s1', 'a', 'b'], policy: p, last: 'b' };
+    for (let i = 0; i < 4; i++) assert.notEqual(pickId(tg, [cand('a'), cand('b')], { after: ['a', 'b', 's1', undefined][i] }), 's1', p);
+  }
+  // A remote launch passes token holders of either kind, typed as such: the token-only one can be picked there.
+  const s1 = { id: 's1', name: 'S1', provider: 'claude', sshOnly: true as const, color: '#fff' };
+  const pick = chooseForTag({ id: 't', name: 'T', accounts: ['s1', 'a'], policy: 'in-order' }, [{ acc: s1, loggedIn: true }, { acc: acc('a'), loggedIn: true }], NOW);
+  assert.equal(pick?.acc.id, 's1');
 });

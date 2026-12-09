@@ -4,6 +4,8 @@ export default {
   'pane.account.switchTitle': 'Switch the subscription of this terminal',
   'pane.account.menuHead': 'Switch subscription · relaunches with {flag}',
   'pane.account.notLoggedIn': 'not logged in',
+  'pane.nextInTagTitle': 'Next account in tag «{tag}»: continue now on its next free account (resumes the conversation if that account has a copy)',
+  'pane.nextInTagConfirm': 'Busy: click again',
   'pane.searchTitle': 'Search (Ctrl+Shift+F)',
   'pane.restartTitle': 'Restart',
   'pane.restoreTitle': 'Restore',

@@ -4,6 +4,8 @@ export default {
   'pane.account.switchTitle': 'Cambiar la suscripción de este terminal',
   'pane.account.menuHead': 'Cambiar de suscripción · se relanza con {flag}',
   'pane.account.notLoggedIn': 'sin sesión iniciada',
+  'pane.nextInTagTitle': 'Siguiente cuenta de la etiqueta «{tag}»: sigue ahora en su siguiente cuenta libre (retoma la conversación si esa cuenta tiene copia)',
+  'pane.nextInTagConfirm': 'Ocupado: pulsa otra vez',
   'pane.searchTitle': 'Buscar (Ctrl+Shift+F)',
   'pane.restartTitle': 'Reiniciar',
   'pane.restoreTitle': 'Restaurar',

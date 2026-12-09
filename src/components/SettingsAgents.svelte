@@ -248,11 +248,22 @@
     <div class="lbl">
       <b>{t('settings.agents.remoteConfirmTitle')}</b>
       <small>{t('settings.agents.remoteConfirmBody')}</small>
+      <small>{t('settings.agents.remoteConfirmClick')}</small>
     </div>
     <div class="uq-acts">
       <button class="btn primary" onclick={() => { confirmingRemote = false; app.setting('remoteClaude', true); }}>{t('settings.agents.remoteConfirm')}</button>
       <button class="btn ghost" onclick={() => (confirmingRemote = false)}>{t('settings.usage.cancel')}</button>
     </div>
+  </div>
+{/if}
+
+{#if s.remoteClaude}
+  <div class="s-row">
+    <div class="lbl">
+      <b>{t('settings.agents.hostClickLabel')}</b>
+      <small>{t('settings.agents.hostClickHint')}</small>
+    </div>
+    <div class="ctl"><Toggle value={s.hostClickClaude} label={t('settings.agents.hostClickLabel')} onchange={(v) => app.setting('hostClickClaude', v)} /></div>
   </div>
 {/if}
 

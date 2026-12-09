@@ -8,6 +8,8 @@
 //   only scrollback (the old screen after a relaunch, the conversation `--resume` draws again, the replay when re-attaching)
 //   never switches the account.
 import { exhausted, pickAccount } from './policy.ts';
+import { chooseForTag } from './acctags.ts';
+import type { AccountTag } from './acctags.ts';
 import type { AccountPolicy, Candidate, Quota } from './policy.ts';
 import type { Account } from './model.ts';
 
@@ -143,6 +145,29 @@ export function nextAccountOnLimit(
   const chosen = marked.find((c) => c.acc.id === pick.acc.id);
   if (pick.acc.id !== fromId && chosen && !exhausted(chosen.quota, now)) return { kind: 'switch', acc: pick.acc, reason: pick.reason };
   const soonest = marked.filter((c) => c.loggedIn).map((c) => ({ acc: c.acc, at: freesAt(c.quota, now) })).sort((a, b) => a.at - b.at)[0];
+  return { kind: 'none', soonest };
+}
+
+/**
+ * Same as `nextAccountOnLimit`, but inside a tag: the tag's queue and policy (`chooseForTag`) among its members in `cands`,
+ * never `fromId` nor anything in `exclude` (e.g. accounts without a copy of the conversation), and never an exhausted one
+ * (by quota or by a notice in `limitedUntil`). The caller decides which accounts are candidates (local panes: folder accounts).
+ * When no other member is free it says which of them frees up first (none: no other signed-in member).
+ */
+export function nextAccountInTag(
+  tag: AccountTag, cands: readonly Candidate[], fromId: string,
+  limitedUntil: Readonly<Record<string, number>>, now: number, exclude: readonly string[] = [],
+): RotationChoice {
+  const marked = cands.map((c): Candidate => {
+    const until = c.acc.id === fromId ? (limitedUntil[fromId] ?? now + DEFAULT_LIMIT_MS / 1000) : limitedUntil[c.acc.id];
+    return { ...c, quota: withLimitNotice(c.quota, until, now) };
+  });
+  const pick = chooseForTag(tag, marked, now, { exclude: [fromId, ...exclude], after: fromId });
+  if (pick && !pick.exhausted) return { kind: 'switch', acc: pick.acc, reason: pick.reason };
+  // Which OTHER member frees up first (the pane's own account is the one that just hit its limit).
+  const members = new Set(tag.accounts);
+  const soonest = marked.filter((c) => c.loggedIn && members.has(c.acc.id) && c.acc.id !== fromId)
+    .map((c) => ({ acc: c.acc, at: freesAt(c.quota, now) })).sort((a, b) => a.at - b.at)[0];
   return { kind: 'none', soonest };
 }
 
