@@ -542,6 +542,23 @@ too, and one more action sends it:
   The host row's **Claude here** button (shown on hover while remote Claude is on) follows the same rule and adds no path: it
   launches the host's default in one click only where a click on the row would (`clickOpensClaudeOn`); otherwise it opens the
   *Open Claude here* choices, and Shift+click opens the *Folder, name and arguments…* dialog (`hostrow.ts` `claudeButtonAction`).
+  The **New session** dialog (+ Session, `Ctrl+Shift+N`, the palette, an empty cell; it is also that *Folder, name and
+  arguments…* dialog) adds no launch path either: it builds a plan (`newsession.ts` `planOf`, only from choices on screen) and
+  `runNewSession` runs it through `launchRemoteClaude` (the body of `openRemoteClaude`) / `openRemoteAgent` / `openAuto` / `open`, so the shared-account, tag, policy and login
+  rules, the opt-in and the Rust checks all apply. What it adds is a **remembered choice** (`newSessionLast`): the last place and,
+  per place, what, folder, account and keep alive. So `Ctrl+Shift+N` then Enter can open Claude with a token on the remembered
+  host. That is still a deliberate open of a dialog that shows the host and the account, like *Folder, name and arguments…*
+  (which already preselected the host's default); on a host, its own default account and folder come before the remembered ones.
+  Guards: Enter opens only from a text field inside the dialog, not repeated, never in the first 400 ms after the dialog appears
+  (keys typed ahead for a terminal), never while the conversation list, the folder browser, a host-key, SSH or MCP approval
+  prompt, the palette or Settings is open; `Ctrl+Shift+N` does nothing over another dialog; what opens is the plan on screen when
+  Open was pressed (the fields are locked while a local folder is checked, and nothing opens if the dialog closed meanwhile). The memory is internal: never exported in a backup (plain or encrypted), never taken from a backup
+  or a pasted settings JSON (`importedSettings`, `parseImport` keep this computer's), and cleaned field by field on load. It holds
+  no secret and no arguments (the bypass flag is never remembered; arguments start from the host's defaults each time).
+  *Resume one…* checks again at launch that the conversation is not open in another pane (locally in any account, as their
+  `projects` folders are linked) and, on a host, the dialog lists the kept-alive sessions when a conversation is picked: one held
+  by another pane or a saved or closed tab is refused, a free one is reattached by name (`isTmuxName`, checked again at launch),
+  sending nothing while it is ready; if that list can't be read the resume is refused.
 
 Why this is acceptable: every one of these paths ends in the same launch as before (`open({ kind: 'remoteclaude' })`), with the
 same Rust checks: the setting, a `claude-token:` entry, the exact `ssh` argument shape, and `StrictHostKeyChecking=yes`, so a
@@ -705,7 +722,7 @@ a pane on it never rotates. Its id, `@server`, can't be an account id (`isAccoun
 account, backup or vault entry name can stand for it. A kept-alive session born with it is marked `ORCHESTRA_ACCOUNT=@server`
 (display only, as before).
 
-**`claude` arguments.** "Open Claude here…" and the host dialog take extra `claude` arguments ("skip permissions" is
+**`claude` arguments.** "Open Claude here…" (the New session dialog on a host) and the host dialog take extra `claude` arguments ("skip permissions" is
 `--dangerously-skip-permissions` in that list). They end up inside the remote `sh -c`, so Rust (`validate_claude_args`) checks them
 again at every launch: at most 32; each a flag (a bare word would be a `claude` subcommand such as `update` or `setup-token`, or a
 prompt sent again on every restart), its value after `=`; only ASCII letters, digits and `. _ , : / = @ + -` (nothing a shell reads

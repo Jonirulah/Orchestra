@@ -203,6 +203,19 @@ pub fn home_dir() -> String {
         .unwrap_or_default()
 }
 
+/// Is `path` an existing folder, given as a full path? The New session dialog asks before opening a pane there (a typed or
+/// remembered folder may be gone). Only answers yes or no: nothing is read or created. Off the main thread: a network path that
+/// doesn't answer must not freeze the window.
+#[tauri::command]
+pub async fn dir_exists(path: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || is_full_dir(&path)).await.unwrap_or(false)
+}
+
+fn is_full_dir(path: &str) -> bool {
+    let p = std::path::Path::new(path);
+    path.len() <= 1024 && !path.chars().any(char::is_control) && p.is_absolute() && p.is_dir()
+}
+
 /// Opens an http(s) URL in the default browser. No shell in between.
 #[tauri::command]
 pub fn open_url(url: String) -> Result<(), String> {
@@ -219,4 +232,27 @@ pub fn open_url(url: String) -> Result<(), String> {
 #[tauri::command]
 pub fn set_close_to_tray(prefs: State<'_, Prefs>, enabled: bool) {
     prefs.close_to_tray.store(enabled, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod dir_exists_tests {
+    use super::is_full_dir;
+
+    #[test]
+    fn only_full_paths_of_existing_folders() {
+        let tmp = std::env::temp_dir();
+        let dir = tmp.to_string_lossy().into_owned();
+        assert!(is_full_dir(&dir));
+        // A file is not a folder; a missing folder, a relative path or one with a control character are refused.
+        let file = tmp.join(format!("orchestra-dir-exists-{}.txt", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        assert!(!is_full_dir(&file.to_string_lossy()));
+        let _ = std::fs::remove_file(&file);
+        assert!(!is_full_dir(&tmp.join("orchestra-no-such-folder-x9").to_string_lossy()));
+        assert!(!is_full_dir("."));
+        assert!(!is_full_dir("src"));
+        assert!(!is_full_dir(""));
+        assert!(!is_full_dir(&format!("{dir}\n")));
+        assert!(!is_full_dir(&format!("{dir}\u{7}")));
+    }
 }

@@ -6,6 +6,17 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ## [Unreleased]
 
 ### Added
+- **New session dialog.** A **+ Session** button in the top bar, `Ctrl+Shift+N`, *New session…* in the command palette and in
+  every empty cell open one dialog for a new pane: **Where** (this PC or a saved host), **What** (Claude Code, the other agents
+  you have accounts for, plain Codex, a shell; on a host Claude, Codex, opencode or the SSH shell), the **folder** (*Choose…*: the
+  folder picker here, a small folder browser over SFTP on a host), the **name** (the folder's, numbered when one with that name is
+  open), the **conversation** (new, or *Resume one…* from the saved ones in that folder; on a host, one still running kept alive
+  is reattached), the **account** (automatic, a tag or an account; on a host the same choices as *Open Claude here*, the server's
+  own login and its login accounts included), **keep alive**, **skip permissions** and the **arguments** (on a host, starting from
+  its defaults). It remembers the last place and, per place, what, folder, account and keep alive, so a repeat is just Enter (a
+  host's own default account and folder still come first). Choices that can't be used say why (for example *remote Claude is off
+  in Settings → Agents*). It replaces the *Folder, name and arguments…* dialog of *Open Claude here*, which now opens it preset to
+  that host. Ported from Whip.
 - **Country flags for SSH hosts.** Each host in the sidebar (saved hosts, quick connections and the *From ~/.ssh/config* list) shows the flag of the
   country its address is in; the flag's tooltip gives the country, the network (`AS13335 · Cloudflare, Inc.`) and the address.
   Where a host really goes is asked to ssh itself (`ssh -G`, which reads the config and never connects); the host name it gives is
@@ -200,6 +211,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   *Show this PC's name in encrypted backups*, the PC name, in a readable header that is checked when the file decrypts.
 
 ### Changed
+- The conversation picker (a Claude pane's history button) now also marks a local conversation as open when a pane of another
+  account has it: accounts share `~/.claude/projects`, so opening it again would put two Claudes on one transcript.
 - **Double-click on a file in the Files drawer opens it in the editor** (files of up to 2 MB; binary or non-UTF-8 files show
   *Download instead*), as Enter does; bigger files are still downloaded, and the download button downloads any file.
 - **Terminals stay responsive under heavy output.** A pane's output is merged before it reaches the window instead of going as one

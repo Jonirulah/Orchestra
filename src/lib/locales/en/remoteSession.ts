@@ -1,5 +1,5 @@
 export default {
-  // Claude on SSH hosts: folder, name and arguments per pane, the server's own login, new conversation (remotelaunch.ts, OpenClaudeDialog.svelte)
+  // Claude on SSH hosts: folder, name and arguments per pane, the server's own login, new conversation (remotelaunch.ts, NewSessionDialog.svelte)
   'remote.session.serverLogin': "Server's own login",
   'remote.session.serverLoginHint': 'the claude already signed in on the server · no token',
   'remote.session.paneTitle': '{name} @ {host}',
@@ -8,15 +8,10 @@ export default {
   'remote.session.newTitle': 'Restart with a new conversation',
   'remote.session.newConfirm': 'Claude may be working · new conversation?',
   'remote.session.ctx.options': 'Folder, name and arguments…',
-  'remote.session.dialog.title': 'Open Claude on {host}',
-  'remote.session.dialog.account': 'Account',
   'remote.session.dialog.hostDefault': 'Host default ({name})',
   'remote.session.dialog.auto': 'Automatic (account policy)',
   'remote.session.dialog.tag': 'Tag: {tag}',
-  'remote.session.dialog.folder': 'Folder on the server',
   'remote.session.dialog.folderHint': '~, ~/folder or /folder, without quotes, $, \\, ` or !',
-  'remote.session.dialog.name': 'Name',
-  'remote.session.dialog.namePlaceholder': 'optional; Claude\'s /rename changes it too',
   'remote.session.dialog.keepAlive': 'Keep alive (tmux): it survives a dropped connection and closing Orchestra',
   'remote.session.dialog.skip': 'Skip permissions (--dangerously-skip-permissions)',
   'remote.session.dialog.args': 'claude arguments',

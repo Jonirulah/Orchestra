@@ -403,6 +403,7 @@ These work even while a terminal has the focus. They cannot be rebound yet. The 
 | `Ctrl+Shift+P` | Command palette |
 | `Ctrl+Shift+B` | Show / hide the sidebar |
 | `Esc` | Close the open dialog |
+| `Ctrl+Shift+N` | New session (where, what, folder, account…) |
 | `Ctrl+Shift+T` | New terminal (first shell) |
 | `Ctrl+Shift+W` | Close the focused pane |
 | `Ctrl+Shift+Enter` | Maximize / restore the focused pane |

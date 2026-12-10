@@ -481,6 +481,7 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
   delete settings.hostClickClaude; // makes a click on a host send one: same rule
   delete settings.autoRotateRemote; // makes a limit notice on a host send another account's token there: same rule
   delete settings.remoteAgentEnv; // sends this computer's agent variables to servers: only turned on by hand
+  delete settings.newSessionLast; // the New session dialog's last host and account: this PC's own, never in a file
   // Trusting folders and skipping Claude permissions don't travel: they wouldn't be applied on import (importedSettings), so they aren't exported either.
   delete settings.claudeTrustFolder;
   delete settings.claudeBypass;
@@ -687,7 +688,8 @@ function emptyReport(mode: BackupReport['mode']): BackupReport {
 /** File settings over the current ones: `usageQuery`, `mcpExposeLocal`, `claudeTrustFolder`, `claudeBypass` and `remoteClaude` stay as they are; a custom theme that doesn't exist falls back to the built-in one. */
 function importedSettings(cur: Settings, imp: Settings, themes: readonly ThemeDef[], themeMap: Map<string, string>): Settings {
   // They grant access to data or terminals, or free rein to Claude: only changed by hand (their dialogs or Settings).
-  const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote, remoteAgentEnv: cur.remoteAgentEnv });
+  const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote, remoteAgentEnv: cur.remoteAgentEnv, newSessionLast: cur.newSessionLast });
+  // `newSessionLast`: the New session dialog's last choice names this PC's hosts and accounts: never taken from a file (`cur`'s, or none).
   const mapped = themeMap.get(s.theme);
   if (mapped) s.theme = mapped;
   if (!hasTheme(s.theme, themes)) s.theme = DEFAULT_THEME;

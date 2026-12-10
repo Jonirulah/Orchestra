@@ -190,6 +190,9 @@
 
   <span class="grow"></span>
 
+  <button class="btn primary newsess" title={t('new.session.buttonTitle')} aria-keyshortcuts="Control+Shift+N" onclick={() => app.openNewSession()}>
+    <Icon name="plus" size={13} /> {t('new.session.button')}
+  </button>
   {#if app.instanceName}<span class="inst" title={t('topbar.instanceTitle', { name: app.instanceName })}>{app.instanceName}</span>{/if}
   <UpdateChip />
   <button class="btn" class:on={app.mcpOpen} aria-pressed={app.mcpOpen} title={t('mcp.view.openTitle')} onclick={() => { app.mcpOpen = !app.mcpOpen; if (app.mcpOpen) app.consumptionOpen = false; }}>

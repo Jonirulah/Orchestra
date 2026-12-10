@@ -51,6 +51,7 @@
     k.push({ label: t('palette.layoutAuto'), icon: 'grid', run: () => app.setLayoutId('auto') });
     k.push({ label: t('palette.layoutOneTwo'), icon: 'grid', run: () => app.setLayoutId('1+2') });
     for (const p of PRESETS) k.push({ label: t('palette.layout', { cols: p.cols, rows: p.rows }), icon: 'grid', run: () => app.setLayout(p.cols, p.rows) });
+    k.push({ label: t('palette.newSession'), hint: 'Ctrl+Shift+N', icon: 'plus', run: () => app.openNewSession() });
     k.push({ label: t('palette.newHost'), icon: 'plus', run: () => app.newHost() });
     k.push({ label: t('palette.addAccount'), icon: 'user', run: () => (app.accountDialog = true) });
     k.push({ label: t('palette.newWorkspace'), icon: 'plus', run: () => app.addWorkspace() });

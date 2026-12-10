@@ -55,6 +55,18 @@ atomically.
   `terminals.loadTermFont` loads every face of a bundled family first (at startup before the first xterm, and before a font change
   is applied); `fontlist.ts` lists the bundled ones as always available.
 
+### New session dialog (`newsession.ts`, `NewSessionDialog.svelte`)
+
+One dialog opens any new pane (`app.newSession`, from the top bar, `Ctrl+Shift+N`, the palette, an empty cell or a host's
+*Folder, name and arguments…* with `preset`). `newsession.ts` is pure: the choices per place (`localWhats`, `remoteWhats`,
+`localAccountChoices`, `remoteAccountChoices` over `remoteClaudeMenu`), the first draft (`initialDraft`: a host's own defaults,
+then the remembered choice), the name (`suggestName` numbered against `paneNames` of every open pane; a numbered suggestion goes
+in as `autoName`, so Claude's title still replaces it), and the launch plan (`planOf`, only from choices on screen). The store's
+`runNewSession` runs a plan through the existing paths (`open`, `openAuto`, `launchRemoteClaude`, `openRemoteAgent`) and checks a
+resumed conversation and a reattached tmux session again. The last choice is `settings.newSessionLast` (internal: cleaned by
+`cleanMemory`, never exported or imported). `ConversationPicker.svelte` has a pick mode for *Resume one…*
+(`listFolderConversations`), the remote folder browser uses `sftp_list`, and a local folder is checked with `dir_exists`.
+
 ## Claude accounts
 
 An account is a `CLAUDE_CONFIG_DIR`: `~/.claude` plus any `~/.claude-*`. Identity is read from `.claude.json → oauthAccount`.
@@ -285,7 +297,7 @@ closed. Security model: [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-accoun
 
 Session options: `pane.remote` also keeps `args` (extra `claude` arguments, `claudeargs.ts`, checked again by
 `remote_launch::validate_claude_args`) and `name`; `build('remoteclaude')` takes them from "Open Claude here…"
-(`OpenClaudeDialog.svelte`, `RemoteOpts`) or the host's `claudeDir` / `claudeArgs`. `accountId` may be `SERVER_LOGIN` (`@server`): the
+(the New session dialog, `NewSessionDialog.svelte` + `newsession.ts` → `runNewSession`, `RemoteOpts`) or the host's `claudeDir` / `claudeArgs`. `accountId` may be `SERVER_LOGIN` (`@server`): the
 spec then carries `serverLogin: true` and no `tokenKey`, and Rust's handshake sends no token line. The agent variables
 (`agentenv.ts` `remoteEnv`, opt-in `remoteAgentEnv`) are added by the `remoteSpawn` hook of `terminals.ts` to the copy of
 `spec.remoteClaude` sent to `pty_spawn` (never saved), validated by `validate_remote_env`, kept in the `pty::Handshake` and typed as

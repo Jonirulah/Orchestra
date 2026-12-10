@@ -9,6 +9,7 @@ export default {
   'shortcuts.toggleSidebar': 'Show / hide the sidebar',
   'shortcuts.nextWaiting': 'Go to the next agent waiting for you',
   'shortcuts.closeDialog': 'Close the open dialog',
+  'shortcuts.newSession': 'New session (where, what, folder, account…)',
   'shortcuts.newTerminal': 'New terminal (first shell)',
   'shortcuts.closePane': 'Close the focused pane',
   'shortcuts.maximizePane': 'Maximize / restore the focused pane',

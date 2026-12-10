@@ -9,7 +9,7 @@
   import PaneMetricsHost from './components/PaneMetricsHost.svelte';
   import HostDialog from './components/HostDialog.svelte';
   import HostImport from './components/HostImport.svelte';
-  import OpenClaudeDialog from './components/OpenClaudeDialog.svelte';
+  import NewSessionDialog from './components/NewSessionDialog.svelte';
   import ConversationPicker from './components/ConversationPicker.svelte';
   import KeptSessionsDialog from './components/KeptSessionsDialog.svelte';
   import AccountDialog from './components/AccountDialog.svelte';
@@ -96,7 +96,8 @@
   </div>
   {#if app.hostDialog}<HostDialog />{/if}
   {#if app.hostImport}<HostImport />{/if}
-  {#if app.openClaudeDialog && app.hosts.some((h) => h.id === app.openClaudeDialog?.hostId)}<OpenClaudeDialog />{/if}
+  <!-- Re-mounted with what it was opened for; a host preset that is gone closes it (newsession.ts never retargets it). -->
+  {#if app.newSession && (!app.newSession.preset.place || app.hosts.some((h) => h.id === app.newSession?.preset.place))}{#key app.newSession}<NewSessionDialog />{/key}{/if}
   {#if app.conversationPicker && app.paneById(app.conversationPicker.paneId)}<ConversationPicker />{/if}
   {#if app.keptDialog && app.hosts.some((h) => h.id === app.keptDialog?.hostId)}<KeptSessionsDialog />{/if}
   {#if app.settingsOpen}<SettingsDialog />{/if}

@@ -2,6 +2,7 @@ export default {
   'palette.placeholder': 'Abrir terminal, host, cuenta, distribución o ir a un panel…',
   'palette.empty': 'Sin coincidencias',
   'palette.hostClaudeHint': 'Enter: Claude · Mayús+Enter: shell',
+  'palette.newSession': 'Nueva sesión…',
   'palette.hostManual': 'Elige la cuenta: clic derecho en el host → Abrir Claude aquí, o dale una cuenta por defecto en sus ajustes',
   'palette.layout': 'Distribución {cols} × {rows}',
   'palette.newHost': 'Nuevo host SSH…',
