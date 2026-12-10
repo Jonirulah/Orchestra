@@ -6,14 +6,15 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ## [Unreleased]
 
 ### Added
-- **Country flags for SSH hosts.** Each host in the sidebar (saved hosts and the *From ~/.ssh/config* list) shows the flag of the
+- **Country flags for SSH hosts.** Each host in the sidebar (saved hosts, quick connections and the *From ~/.ssh/config* list) shows the flag of the
   country its address is in; the flag's tooltip gives the country, the network (`AS13335 · Cloudflare, Inc.`) and the address.
   Where a host really goes is asked to ssh itself (`ssh -G`, which reads the config and never connects); the host name it gives is
   resolved with the system resolver (a DNS query, as when ssh connects) and the address is looked up in the DB-IP Lite databases
   built into the app; no address goes to any geolocation service. Hosts behind a jump host, hosts `ssh -G` can't answer for, every
   host while the ssh config has `Match exec` or `CanonicalizeHostname` (ssh -G would run or resolve something), and local names (single-label, `.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`) are not resolved and get nothing. Private,
   Tailscale, loopback and link-local addresses get a neutral network mark. Failed names back off (15 min → 1 h → 6 h → 24 h);
-  nothing is looked up while the sidebar is hidden. On by default; Settings → SSH keys → *Host list*.
+  only rows on screen are looked up (none while the sidebar or the SSH section is hidden or folded, none in a folded host folder).
+  On by default; Settings → SSH keys → *Host list*.
   Flags: `country-flag-icons` (MIT), loaded on demand. Data: IP Geolocation by DB-IP (CC BY 4.0), refreshed by
   `scripts/geoip-update.mjs` before each release.
 - **Arrange the sidebar.** Settings → General → **Sidebar sections**: show or hide Active agents, Accounts, SSH hosts and Local

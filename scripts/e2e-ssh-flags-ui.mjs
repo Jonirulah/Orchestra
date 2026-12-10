@@ -1,9 +1,11 @@
 // TOOL (ssh-flags branch): starts an ISOLATED Orchestra (own data folder, WebView2 folder, and ssh config through
 // ORCHESTRA_SSH_CONFIG / ORCHESTRA_SSH_SYSTEM_CONFIG, which the flags also pass to `ssh -G -F`) with test SSH hosts, waits for
-// the sidebar's country flags and checks each one, takes screenshots, then folds the SSH section, hides the sidebar and turns the
-// setting off with real clicks (Settings → SSH keys), counting the geo_lookup calls the page makes meanwhile (none must be made).
-// The window is moved off the screens (x = -4000). It connects to no host: the only traffic is the system resolver's DNS queries
-// for github.com, dns.google and no-such-host.invalid (`ssh -G` reads the test config and exits).
+// the sidebar's country flags and checks each one, takes screenshots, then folds host folders (nested ones too), hides the SSH
+// section through the sidebar layout, folds it, hides the sidebar and turns the setting off with real clicks (Settings → SSH
+// keys), counting the geo_lookup calls the page makes meanwhile and the names they carry (none for a row that isn't shown).
+// The window is moved off the screens (x = -4000). It connects to no remote host: the only traffic is the system resolver's DNS
+// queries for github.com, dns.google and the two .invalid names (`ssh -G` reads the test config and exits), plus one quick
+// connection typed in the sidebar to 127.0.0.1 port 1 (refused at once; it never leaves this PC).
 // Needs an exe built WITH the DB-IP databases and the test-only switch: node scripts/geoip-update.mjs, then
 // npx tauri build -- --features e2e-ssh-config (a release exe ignores ORCHESTRA_SSH_CONFIG and would read your real ~/.ssh).
 // Usage: node scripts/e2e-ssh-flags-ui.mjs <orchestra.exe> <work folder> [<screenshot folder> | --no-shots]
@@ -49,6 +51,10 @@ const HOSTS = [
   host('h-bad', 'gone-server', 'no-such-host.invalid'),
   host('h-jump', 'via-jump', '8.8.8.8', { proxyJump: 'bastion.example.com' }),
   host('h-wild', 'wildcard-jump', 'dns.google'),
+  // Nested folders (lab, lab/deep): a public address and a name that never resolves (so it is retried while it is shown).
+  host('h-lab', 'lab-box', '1.0.0.1', { group: 'lab' }),
+  host('h-quad9', 'quad9', '9.9.9.9', { group: 'lab/deep' }),
+  host('h-deepbad', 'deep-gone', 'deep-gone.invalid', { group: 'lab/deep' }),
 ];
 fs.writeFileSync(P('data/state.json'), JSON.stringify({
   version: 1, activeId: 'ws-ui', hosts: HOSTS, ignoredDirs: [], customThemes: [], savedWorkspaces: [], accounts: [],
@@ -87,9 +93,10 @@ try {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
     window.__watched = true;
     window.__geoCalls = 0;
+    window.__geoBodies = [];
     const realFetch = window.fetch;
     window.fetch = (url, init) => {
-      if (String(url).includes('/geo_lookup')) window.__geoCalls++;
+      if (String(url).includes('/geo_lookup')) { window.__geoCalls++; window.__geoBodies.push(String(init?.body ?? '')); }
       return realFetch(url, init);
     };
     const realNow = Date.now.bind(Date);
@@ -122,7 +129,7 @@ try {
   // The lookups run in the background: wait until the four public hosts have a loaded flag (or 15 s).
   for (let i = 0; i < 60; i++) {
     m = await marks();
-    if (['cloudflare-dns', 'github', 'cloudflare-v6', 'google-dns'].every((k) => m[k]?.loaded)) break;
+    if (['cloudflare-dns', 'github', 'cloudflare-v6', 'google-dns', 'lab-box', 'quad9'].every((k) => m[k]?.loaded)) break;
     await sleep(250);
   }
   await sleep(400);
@@ -139,6 +146,9 @@ try {
   check('ProxyJump host: nothing (not even resolved)', m['via-jump'], null);
   check('ssh config alias with ProxyJump: nothing', m['behind-bastion'], null);
   check('dns.google saved host, jump from the wildcard block Host *.google: nothing', m['wildcard-jump'], null);
+  check('host in a folder: a flag', m['lab-box'], (g) => g?.kind === 'flag' && g.loaded && /\n1\.0\.0\.1$/.test(g.title));
+  check('host in a nested folder (lab/deep): a flag, AS19281 Quad9', m['quad9'], (g) => g?.kind === 'flag' && g.loaded && /AS19281/.test(g.title));
+  check('unresolvable name in a nested folder: nothing', m['deep-gone'], null);
   check('the flag is an SVG image, not an emoji', await ev(`[...document.querySelectorAll('aside.side img.geo.flag')].every((i) => /\\.svg(\\?|$)/.test(i.src) || i.src.startsWith('data:image/svg'))`), true);
   check('names stay visible (no row overflows)', await ev(`[...document.querySelectorAll('aside.side .nrow')].every((r) => r.scrollWidth <= r.clientWidth + 1)`), true);
 
@@ -188,8 +198,58 @@ try {
     await sleep(realSec * 1000);
     return ev('(() => { const n = window.__geoCalls; window.__setTimeK(1); return n; })()');
   };
-  // Positive control: with the sidebar shown, the failed name (no-such-host.invalid) is retried within the hour (15 min backoff).
-  check('sidebar shown: failed names are retried (geo_lookup calls in 1 h of page time)', await callsIn(6), (x) => x > 0);
+  // Calls in `realSec` seconds of page time that carry each of `names`: { total, <name>: n }.
+  const asksIn = async (realSec, names, k = 600) => {
+    await ev('window.__geoBodies = [], 0');
+    const total = await callsIn(realSec, k);
+    const bodies = await ev('window.__geoBodies');
+    return Object.fromEntries([['total', total], ...names.map((x) => [x, bodies.filter((b) => b.includes(JSON.stringify(x))).length])]);
+  };
+  const BAD = ['no-such-host.invalid', 'deep-gone.invalid'];
+  // Positive control: with the sidebar shown, the failed names are retried within the hour (15 min backoff), the one in the
+  // nested folder too.
+  check('sidebar shown: failed names are retried, the nested folder\'s too (calls in 1 h of page time)', await asksIn(6, BAD), (x) => x[BAD[0]] > 0 && x[BAD[1]] > 0);
+  // Fold the nested folder lab/deep (real click on its header): its rows go, and its failed name is no longer asked for.
+  const folder = (f) => `document.querySelector('aside.side button.fold[data-folder="${f}"]')`;
+  await click(folder('lab/deep'));
+  await sleep(400);
+  check('nested folder lab/deep folded (real click): its rows are gone, lab-box stays', await marks(), (x) => !('quad9' in x) && !('deep-gone' in x) && x['lab-box']?.kind === 'flag');
+  // A day of page time (k = 15000): every wanted name is due at least once in it (the longest backoff is 24 h), so the other
+  // failed name, still shown, is the control.
+  const DAY = 15000;
+  check('nested folder folded: its failed name is not asked for in a day of page time (the shown one is)', await asksIn(6, BAD, DAY), (x) => x[BAD[0]] > 0 && x[BAD[1]] === 0);
+  // Unfold it, fold the parent lab: lab/deep is not even in the view.
+  await click(folder('lab/deep'));
+  await click(folder('lab'));
+  await sleep(400);
+  check('parent folder lab folded: no lab/deep header, no rows under it', await ev(`!${folder('lab/deep')} && ![...document.querySelectorAll('aside.side .nrow .name')].some((n) => ['lab-box', 'quad9', 'deep-gone'].includes(n.textContent.trim()))`), true);
+  check('parent folder folded: the nested failed name is not asked for in a day of page time (the shown one is)', await asksIn(6, BAD, DAY), (x) => x[BAD[0]] > 0 && x[BAD[1]] === 0);
+  await click(folder('lab'));
+  await sleep(400);
+  check('folders unfolded again: the nested flag is back', (await marks())['quad9']?.kind, 'flag');
+  check('folders unfolded again: the nested failed name is asked for again', await asksIn(6, BAD, DAY), (x) => x[BAD[1]] > 0);
+  // Hide the SSH section through the sidebar layout (right click on its header → Hide section), then show it again from the
+  // sidebar's own menu (right click on an empty spot → Show hidden sections).
+  const rclick = async (sel) => { const c = await center(sel); if (!c) throw new Error('not found: ' + sel); for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: c[0], y: c[1], button: 'right', clickCount: 1 }); await sleep(300); };
+  const menuItem = (label) => `[...document.querySelectorAll('.cm .mi')].find((b) => b.querySelector('.l')?.textContent.trim() === ${JSON.stringify(label)})`;
+  const sshHeadSel = `[...document.querySelectorAll('aside.side .sec-h')].find((b) => b.textContent.trim() === 'SSH')`;
+  await rclick(sshHeadSel);
+  await click(menuItem('Hide section'));
+  await sleep(400);
+  check('SSH section hidden through the layout (real right click → Hide section): no header, no host row', await ev(`!${sshHeadSel} && !document.querySelector('aside.side .nrow')`), true);
+  check('SSH section hidden: saved in the sidebar layout', JSON.parse(fs.readFileSync(P('data/state.json'), 'utf8')).settings?.sidebarLayout?.hidden, (h) => Array.isArray(h) && h.includes('ssh'));
+  check('SSH section hidden: no geo_lookup in a day of page time', await callsIn(6, DAY), 0);
+  await rclick(`document.querySelector('aside.side .brand b')`);
+  await click(menuItem('Show hidden sections (1)'));
+  await sleep(400);
+  check('SSH section shown again (sidebar menu → Show hidden sections): rows and flags back', (await marks())['cloudflare-dns']?.kind, 'flag');
+  // A quick connection typed in the sidebar (Enter): an unsaved host row like the others, with its mark (loopback here).
+  await click(`document.querySelector('aside.side .inputs input:nth-of-type(2)')`);
+  await send('Input.insertText', { text: '127.0.0.1:1' });
+  await key('Enter', 'Enter', 13);
+  let qm = null;
+  for (let i = 0; i < 40 && !qm; i++) { qm = (await marks())['127.0.0.1:1'] ?? null; if (!qm) await sleep(250); }
+  check('quick connection 127.0.0.1:1: its unsaved row shows the network mark (loopback)', qm, (g) => g?.kind === 'net' && /^This computer \(loopback\)\n127\.0\.0\.1$/.test(g.title));
   // Editing the ssh config takes effect at the next re-check (geo_config_stamp changes, every entry is asked again):
   // a block that sends github.com through a jump host removes its flag; taking it out brings the flag back.
   // (Rewriting the file in place keeps the ACL set above.)

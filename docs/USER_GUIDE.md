@@ -428,7 +428,7 @@ Both live in Settings → SSH keys and are **on by default**.
 
 ### Country flags
 
-Each SSH host in the sidebar (saved hosts and the *From ~/.ssh/config* list) shows the **flag of the country** its address is in,
+Each SSH host in the sidebar (saved hosts, unsaved quick connections and the *From ~/.ssh/config* list) shows the **flag of the country** its address is in,
 next to the name. Hover the flag for the country, the network that owns the address (`AS13335 · Cloudflare, Inc.`) and the address
 itself. Flags appear a moment after the list, as the lookups finish.
 
@@ -445,7 +445,8 @@ itself. Flags appear a moment after the list, as the lookups finish.
   `.internal`, `.localdomain`). Names that don't resolve and addresses the database doesn't know show nothing too.
 - With several addresses, the first one the resolver returns is used (the one `ssh` tries first; `AddressFamily inet` / `inet6`
   is respected). Results are kept for a day. A name that doesn't resolve is tried again after 15 minutes, then 1 hour, 6 hours and
-  once a day; editing the host, or your ssh config files, checks it again at once. Nothing is looked up while the sidebar is hidden or the setting is off.
+  once a day; editing the host, or your ssh config files, checks it again at once. Only the rows on screen are looked up: nothing while the sidebar is hidden, the SSH section is hidden or
+  folded, or the setting is off, and nothing for hosts in a folded folder or hidden by the filter.
 - Turn it off in Settings → SSH keys → *Host list* → **Show country flags for SSH hosts**. The hint there says which month the
   database is from. Country data: [IP Geolocation by DB-IP](https://db-ip.com)
   ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
