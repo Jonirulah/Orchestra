@@ -1,5 +1,5 @@
 //! How `ssh` would reach a host name, as far as the sidebar's country flags need to know (geoip.rs): the effective
-//! `HostName`, whether a `ProxyJump` / `ProxyCommand` applies and the `AddressFamily`, taken from `~/.ssh/config` the
+//! `HostName`, whether a `ProxyJump` / `ProxyCommand` applies and the `AddressFamily`, taken from `~/.ssh/config` (then the system-wide ssh_config) the
 //! way ssh reads it: `Host` patterns (with `*`, `?` and `!negation`), first value wins, `Include` files followed.
 //!
 //! Conservative on purpose: whatever cannot be evaluated without running something (`Match exec`, `Match user`,
