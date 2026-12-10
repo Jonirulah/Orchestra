@@ -29,8 +29,9 @@ class GeoFlags {
 
   private async run(): Promise<void> {
     const batches = namesToLookup(this.wanted, this.entries, this.inflight, Date.now());
-    await Promise.all(batches.map(async (batch) => {
-      for (const n of batch) this.inflight.add(n);
+    for (const batch of batches) for (const n of batch) this.inflight.add(n);
+    // One batch at a time: a long host list never has more than one call (8 DNS lookups) going at once.
+    for (const batch of batches) {
       try {
         const res = await be.geoLookup(batch);
         const now = Date.now();
@@ -47,7 +48,7 @@ class GeoFlags {
       } finally {
         for (const n of batch) this.inflight.delete(n);
       }
-    }));
+    }
   }
 }
 
