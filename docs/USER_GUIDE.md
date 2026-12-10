@@ -504,6 +504,8 @@ from `~/.ssh/config` do not have it). It uses SFTP over the same `ssh.exe`, keys
 - Browse, go up, type a path, filter by name, show hidden files, refresh.
 - **Upload…** or drop files from Explorer onto the drawer; download a file to your Downloads folder (*Show in folder* afterwards).
 - New folder, rename and delete (asks first). Transfers show progress and can be cancelled.
+- **Double-click** (or **Enter**) enters a folder and opens a file of up to 2 MB in the editor below; a bigger file is
+  downloaded. The download button in the selection bar still downloads any file.
 - **Edit** (the text-file button in the selection bar, one file selected) opens a UTF-8 text file of up to 2 MB in a simple
   editor: a dot in the header marks unsaved changes, **Ctrl+S** or *Save* writes it, *Cancel* or **Esc** closes it (asking first if
   there are unsaved changes). Binary files, files that are not UTF-8 and bigger files are refused, with a *Download instead*

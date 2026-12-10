@@ -15,6 +15,13 @@ export function canEdit(e: Pick<Entry, 'isDir' | 'size'>): boolean {
   return !e.isDir && e.size >= 0 && e.size <= MAX_EDIT;
 }
 
+/** What a double-click (or Enter) on a list entry does: enter a folder, open a file in the editor when it fits, else download it.
+ *  A binary or non-UTF-8 file within the size cap still opens the editor, which refuses it and offers *Download instead*. */
+export function openAction(e: Pick<Entry, 'isDir' | 'size'>): 'enter' | 'edit' | 'download' {
+  if (e.isDir) return 'enter';
+  return canEdit(e) ? 'edit' : 'download';
+}
+
 export type Eol = 'lf' | 'crlf' | 'mixed';
 
 /** Line endings of the file as read: only CRLF, only LF (or none), or a mix (lone CR counts as a mix). */

@@ -15,7 +15,7 @@
   import type { Clash, Entry, SortKey, Transfer } from '../lib/sftp.ts';
   import Icon from './Icon.svelte';
   import FileEditor from './FileEditor.svelte';
-  import { canEdit } from '../lib/sftpedit.ts';
+  import { canEdit, openAction } from '../lib/sftpedit.ts';
 
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
 
@@ -107,7 +107,9 @@
   function go(p: string) { if (p.trim()) void load(p.trim()); }
 
   function open(e: Entry) {
-    if (e.isDir) go(joinPath(path, e.name));
+    const act = openAction(e);
+    if (act === 'enter') go(joinPath(path, e.name));
+    else if (act === 'edit') editing = joinPath(path, e.name);
     else if (host) void files.download(host, joinPath(path, e.name), e.name);
   }
 
