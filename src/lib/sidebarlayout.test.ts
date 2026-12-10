@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_SIDEBAR_LAYOUT, SIDEBAR_SECTIONS, applySidebarPreset, canMoveSection, cleanSidebarLayout, defaultSidebarLayout, moveSection,
-  setSectionHidden, shownSections, sidebarPresetOf, toggleSectionCollapsed, usageBoxRows,
+  sectionFolded, sectionOpen, setSectionHidden, shownSections, sidebarPresetOf, toggleSectionCollapsed, usageBoxRows,
 } from './sidebarlayout.ts';
 import type { SidebarLayout } from './sidebarlayout.ts';
 import { DEFAULTS, SECTION_KEYS, clampSettings, parseImport, resetSection } from './settings.ts';
@@ -98,6 +98,21 @@ test('fold state toggles per section and Background has none', () => {
   assert.deepEqual(toggleSectionCollapsed(a, 'ssh').collapsed, []);
   const l = L();
   assert.equal(toggleSectionCollapsed(l, 'background'), l);
+});
+
+test('sectionOpen: rows painted only when the section is shown and not folded; the filter unfolds, never unhides', () => {
+  const none = { agents: 0, parked: 0 };
+  assert.equal(sectionOpen(L(), 'ssh', none, false), true);
+  assert.equal(sectionOpen(L({ hidden: ['ssh'] }), 'ssh', none, false), false, 'hidden through the layout');
+  assert.equal(sectionOpen(L({ hidden: ['ssh'] }), 'ssh', none, true), false, 'typing in the filter never shows a hidden section');
+  assert.equal(sectionOpen(L({ collapsed: ['ssh'] }), 'ssh', none, false), false, 'folded');
+  assert.equal(sectionOpen(L({ collapsed: ['ssh'] }), 'ssh', none, true), true, 'folded, but the filter shows its results');
+  assert.equal(sectionOpen(L({ hidden: ['accounts'], collapsed: ['local'] }), 'ssh', none, false), true, 'other sections play no part');
+  assert.equal(sectionOpen(applySidebarPreset(L(), 'servers'), 'ssh', none, false), true, 'the servers preset keeps SSH');
+  assert.equal(sectionOpen(L(), 'agents', none, false), false, 'Active agents with no agents is not painted');
+  assert.equal(sectionFolded(L({ collapsed: ['ssh'] }), 'ssh', false), true);
+  assert.equal(sectionFolded(L({ collapsed: ['ssh'] }), 'ssh', true), false);
+  assert.equal(sectionFolded(L({ collapsed: ['accounts'] }), 'ssh', false), false);
 });
 
 test('move: swaps with the neighbour; at the edges nothing moves', () => {

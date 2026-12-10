@@ -47,6 +47,31 @@ export function geoWantOfCfg(c: CfgEntry, cfg: readonly CfgEntry[]): GeoWant {
   return { name, rev: name === null ? '' : JSON.stringify(c) };
 }
 
+/** The host rows the sidebar's SSH section paints right now (Sidebar.svelte), each list already trimmed by the filter. */
+export interface SidebarHostRows {
+  /** Unsaved quick connections (quickhost.ts). */
+  quick: readonly Host[];
+  /** The folder view (hostview.ts `buildHostView`): a folded folder's hosts are not painted; folders under a folded one are
+   *  not in it at all. */
+  folders: readonly { hosts: readonly Host[]; collapsed: boolean }[];
+  /** The "From ~/.ssh/config" rows. */
+  cfgRows: readonly CfgEntry[];
+}
+
+/**
+ * What the sidebar wants looked up: one entry per painted host row (saved and quick hosts by id, config aliases by alias),
+ * none for a row that isn't painted. `rows` null = nothing painted (setting off, SSH section hidden or folded).
+ */
+export function sidebarGeoWants(rows: SidebarHostRows | null, cfg: readonly CfgEntry[]): { hosts: Map<string, GeoWant>; cfg: Map<string, GeoWant> } {
+  const hosts = new Map<string, GeoWant>();
+  const aliases = new Map<string, GeoWant>();
+  if (!rows) return { hosts, cfg: aliases };
+  for (const h of rows.quick) hosts.set(h.id, geoWantOfHost(h, cfg));
+  for (const f of rows.folders) if (!f.collapsed) for (const h of f.hosts) hosts.set(h.id, geoWantOfHost(h, cfg));
+  for (const c of rows.cfgRows) aliases.set(c.alias, geoWantOfCfg(c, cfg));
+  return { hosts, cfg: aliases };
+}
+
 // ---------- address classes ----------
 
 /** `public` = may have a country; the rest never get a flag. `cgnat` = 100.64.0.0/10 (Tailscale's IPv4 range). */

@@ -16,7 +16,7 @@
   import AgyBars from './AgyBars.svelte';
   import HostFlag from './HostFlag.svelte';
   import SidebarUsage from './SidebarUsage.svelte';
-  import { UNCOLLAPSIBLE, UNHIDEABLE, canMoveSection, moveSection, setSectionHidden, shownSections, toggleSectionCollapsed } from '../lib/sidebarlayout.ts';
+  import { UNCOLLAPSIBLE, UNHIDEABLE, canMoveSection, moveSection, sectionFolded, sectionOpen, setSectionHidden, shownSections, toggleSectionCollapsed } from '../lib/sidebarlayout.ts';
   import type { SidebarSection } from '../lib/sidebarlayout.ts';
   import { POLICIES } from '../lib/policy.ts';
   import { tagPolicyLabel } from '../lib/acctags.ts';
@@ -38,7 +38,7 @@
   import { accountMenuFor } from '../lib/ctxaccount.ts';
   import * as be from '../lib/backend.ts';
   import { geo } from '../lib/geo.svelte.ts';
-  import { geoWantOfCfg, geoWantOfHost, type GeoWant } from '../lib/geoflag.ts';
+  import { sidebarGeoWants } from '../lib/geoflag.ts';
   import { closeNeedsSecondClick, sessionsByHost, stateTone } from '../lib/hostsessions.ts';
   import type { HostSessionRow } from '../lib/hostsessions.ts';
 
@@ -73,7 +73,7 @@
   // ---------- sections: which show, in which order, folded (sidebarlayout.ts; the `sidebarLayout` setting) ----------
   const layout = $derived(app.settings.sidebarLayout);
   /** Folded, unless something is typed in the filter (a match must never hide in a section folded weeks ago). */
-  const isFolded = (id: SidebarSection) => !q && layout.collapsed.includes(id);
+  const isFolded = (id: SidebarSection) => sectionFolded(layout, id, !!q);
   /** While filtering every section is open: a click would change the saved state without showing it, so it does nothing. */
   const toggle = (id: SidebarSection) => { if (!q) app.setSidebarLayout(toggleSectionCollapsed(layout, id)); };
   /** Duration of an animation; 0 if the system asks for reduced motion. */
@@ -124,16 +124,13 @@
   const showHidden = () => app.setSidebarLayout({ ...layout, hidden: [] });
   // Country flags (geoflag.ts): the target each host is reached at; looked up in the background, the list never waits.
   const flags = $derived(app.settings.sshFlags);
-  // Only the rows on screen: none while the SSH section is hidden or folded (sidebarlayout.ts), none in a folded folder at any
-  // depth (buildHostView leaves those out) or hidden by the filter.
-  const geoOn = $derived(flags && shown.includes('ssh') && !isFolded('ssh'));
-  const hostGeo = $derived(geoOn
-    ? new Map([...quickShown, ...hostView.flatMap((f) => (f.collapsed ? [] : f.hosts))].map((h) => [h.id, geoWantOfHost(h, app.sshConfig)]))
-    : new Map<string, GeoWant>());
-  const cfgGeo = $derived(geoOn ? new Map(cfgHosts.map((c) => [c.alias, geoWantOfCfg(c, app.sshConfig)])) : new Map<string, GeoWant>());
+  // Only the rows on screen (geoflag.ts sidebarGeoWants): none while the SSH section is hidden or folded (sidebarlayout.ts),
+  // none in a folded folder at any depth or hidden by the filter; quick connections like saved hosts.
+  const geoOn = $derived(flags && sectionOpen(layout, 'ssh', { agents: app.agents.length, parked: parked.length }, !!q));
+  const geoWants = $derived(sidebarGeoWants(geoOn ? { quick: quickShown, folders: hostView, cfgRows: cfgHosts } : null, app.sshConfig));
   // Unmounted (sidebar hidden) = nothing wanted: the lookups stop until it shows again.
   $effect(() => {
-    geo.want([...hostGeo.values(), ...cfgGeo.values()]);
+    geo.want([...geoWants.hosts.values(), ...geoWants.cfg.values()]);
     return () => geo.want([]);
   });
   /** A section header's menu: fold, move (past the sections not shown, so it always moves visibly), hide, layout settings. */
@@ -500,7 +497,7 @@
                 oncontextmenu={(e) => quickCtx(e, h)} onclick={() => app.open({ kind: 'host', id: h.id })} title={t('sidebar.ssh.unsavedTitle')}>
                 <span class="dot sq quick"></span>
                 <span class="txt">
-                  <span class="nrow"><span class="name">{h.name || h.host}</span>{#if flags}<HostFlag name={hostGeo.get(h.id)?.name ?? null} />{/if}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
+                  <span class="nrow"><span class="name">{h.name || h.host}</span>{#if flags}<HostFlag name={geoWants.hosts.get(h.id)?.name ?? null} />{/if}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
                   <span class="sub">{sess.length ? sessionText(sess[0]) : ''}</span>
                 </span>
               </button>
@@ -551,7 +548,7 @@
               onclick={(e) => hostClick(e, h)} title={app.clickOpensClaudeOn(h) ? t('sidebar.ssh.hostTitleClaude', { name: app.hostDefaultLabel(h) ?? t('sidebar.ssh.hostAuto') }) : t('sidebar.ssh.hostTitle')}>
               <span class="dot sq" style:background={h.color || 'var(--info)'}></span>
               <span class="txt">
-                <span class="nrow"><span class="name">{h.name || h.host}</span>{#if flags}<HostFlag name={hostGeo.get(h.id)?.name ?? null} />{/if}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
+                <span class="nrow"><span class="name">{h.name || h.host}</span>{#if flags}<HostFlag name={geoWants.hosts.get(h.id)?.name ?? null} />{/if}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
                 <span class="sub">{h.user ? h.user + '@' : ''}{h.host}{h.port ? ':' + h.port : ''}{h.tmux ? ' · tmux' : ''}</span> <!-- i18n-ignore -->
               </span>
             </button>
@@ -598,7 +595,7 @@
         <button class="item" draggable="true" ondragstart={(e) => dragStart(e, { kind: 'sshconfig', alias: h.alias })}
           onclick={() => app.open({ kind: 'sshconfig', alias: h.alias })} title={t('sidebar.ssh.fromConfigTitle')}>
           <span class="dot sq" style:background="var(--faint)"></span>
-          <span class="txt"><span class="nrow"><span class="name">{h.alias}</span>{#if flags}<HostFlag name={cfgGeo.get(h.alias)?.name ?? null} />{/if}{#if app.hostDot('cfg:' + h.alias)}<span class="hdot {app.hostDot('cfg:' + h.alias)}" title={app.hostDot('cfg:' + h.alias) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span><span class="sub">{h.user ? h.user + '@' : ''}{h.hostname ?? ''} · ssh config</span></span>
+          <span class="txt"><span class="nrow"><span class="name">{h.alias}</span>{#if flags}<HostFlag name={geoWants.cfg.get(h.alias)?.name ?? null} />{/if}{#if app.hostDot('cfg:' + h.alias)}<span class="hdot {app.hostDot('cfg:' + h.alias)}" title={app.hostDot('cfg:' + h.alias) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span><span class="sub">{h.user ? h.user + '@' : ''}{h.hostname ?? ''} · ssh config</span></span>
         </button>
       {/each}
       {#if !anyHost && !cfgHosts.length}

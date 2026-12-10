@@ -68,6 +68,16 @@ export function shownSections(l: SidebarLayout, now: { agents: number; parked: n
   return l.order.filter((id) => !l.hidden.includes(id) && (id !== 'agents' || now.agents > 0) && (id !== 'background' || now.parked > 0));
 }
 
+/** Folded to its header right now: never while the filter has text (a match must never hide in a section folded weeks ago). */
+export function sectionFolded(l: SidebarLayout, id: SidebarSection, filtering: boolean): boolean {
+  return !filtering && l.collapsed.includes(id);
+}
+
+/** The section's rows are painted: it is shown and not folded (the sidebar's country flags look up only those rows). */
+export function sectionOpen(l: SidebarLayout, id: SidebarSection, now: { agents: number; parked: number }, filtering: boolean): boolean {
+  return shownSections(l, now).includes(id) && !sectionFolded(l, id, filtering);
+}
+
 /** Where `id` would land moving one step in `dir`, skipping the sections in `skip` (those not shown, so a click in the
  *  sidebar always moves it visibly). -1 = it can't move. */
 function target(order: readonly SidebarSection[], id: SidebarSection, dir: -1 | 1, skip: readonly SidebarSection[]): number {

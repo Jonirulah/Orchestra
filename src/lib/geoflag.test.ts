@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BACKOFF_MS, NET_CLASSES, TTL_OK_MS, asnLine, classifyIp, countryName, flagView, geoTargetOfCfg, geoTargetOfHost, geoWantOfCfg,
-  geoWantOfHost, flagFile, isStale, namesToLookup, nextEntry, type GeoEntry, type GeoResult,
+  geoWantOfHost, flagFile, isStale, namesToLookup, nextEntry, sidebarGeoWants, type GeoEntry, type GeoResult,
 } from './geoflag.ts';
+import { buildHostView, hostMatches } from './hostview.ts';
+import { quickHostFor } from './quickhost.ts';
 import type { Host } from './model.ts';
 import { setLocale } from './i18n.ts';
 import type { CfgEntry } from './latency.ts';
@@ -88,6 +90,46 @@ test('geoWantOf*: rev changes when the host or its ~/.ssh/config entry is edited
   assert.notEqual(geoWantOfHost(h, [{ alias: 'prod', hostname: '198.51.100.1' }]).rev, a.rev, 'alias edited');
   assert.deepEqual(geoWantOfHost({ ...h, proxyJump: 'b' }, cfg), { name: null, rev: '' });
   assert.equal(geoWantOfCfg({ alias: 'prod' }, cfg).name, 'prod');
+});
+
+// ---------- which rows want a lookup (the sidebar's SSH section) ----------
+
+const H = (id: string, host: string, group?: string, extra: Partial<Host> = {}): Host =>
+  ({ id, name: id, tags: [], host, authMethod: 'agent', agentAccess: 'none', ...(group ? { group } : {}), ...extra });
+const SAVED = [H('top', '1.1.1.1'), H('lab', '1.0.0.1', 'lab'), H('deep', '9.9.9.9', 'lab/deep'), H('deeper', '8.8.8.8', 'lab/deep/x'),
+  H('jumpy', '8.8.4.4', 'lab', { proxyJump: 'bastion' })];
+/** The rows Sidebar.svelte paints with these folders folded and this filter text (the same calls it makes). */
+const rowsOf = (collapsed: string[], q = '', quick: Host[] = []) => ({
+  quick: quick.filter((h) => hostMatches(h, q)),
+  folders: buildHostView(SAVED, { sort: 'manual', folders: [], collapsed, text: q }),
+  cfgRows: cfg.filter((c) => !q || c.alias.toLowerCase().includes(q)),
+});
+const wanted = (r: ReturnType<typeof sidebarGeoWants>) => [...r.hosts].filter(([, w]) => w.name).map(([id]) => id).sort();
+
+test('sidebarGeoWants: every painted host row, nothing for a folded folder at any depth', () => {
+  assert.deepEqual(wanted(sidebarGeoWants(rowsOf([]), cfg)), ['deep', 'deeper', 'lab', 'top']);
+  assert.equal(sidebarGeoWants(rowsOf([]), cfg).hosts.get('jumpy')?.name, null, 'painted, but its own ProxyJump: no name');
+  assert.deepEqual(wanted(sidebarGeoWants(rowsOf(['lab/deep']), cfg)), ['lab', 'top'], 'nested folder folded: it and its subfolders');
+  assert.deepEqual(wanted(sidebarGeoWants(rowsOf(['lab/deep/x']), cfg)), ['deep', 'lab', 'top'], 'deepest folder folded');
+  assert.deepEqual(wanted(sidebarGeoWants(rowsOf(['lab']), cfg)), ['top'], 'top folder folded: everything under it');
+  assert.ok(!sidebarGeoWants(rowsOf(['lab']), cfg).hosts.has('deep'), 'not even an entry for a row that is not painted');
+  // The filter opens every folder (its results are shown): a match inside a folded folder is painted, the rest is not.
+  assert.deepEqual(wanted(sidebarGeoWants(rowsOf(['lab'], '9.9.9'), cfg)), ['deep']);
+});
+
+test('sidebarGeoWants: quick connections follow the saved-host rules; config rows by alias; null = nothing', () => {
+  const qa = quickHostFor('root@1.2.3.4:2222', [], () => 'q-a')!.host;
+  const qj = quickHostFor('inner', [], () => 'q-j')!.host; // an alias whose config entry has a ProxyJump
+  const all = sidebarGeoWants(rowsOf([], '', [qa, qj]), cfg);
+  assert.equal(all.hosts.get('q-a')?.name, 'root@1.2.3.4', 'what ssh is given, as for a saved host (the port plays no part)');
+  assert.equal(all.hosts.get('q-j')?.name, null, 'behind its alias\'s ProxyJump: no lookup');
+  assert.equal(sidebarGeoWants(rowsOf([], '', [{ ...qa, proxyJump: 'b' }]), cfg).hosts.get('q-a')?.name, null, 'its own ProxyJump');
+  assert.ok(!sidebarGeoWants(rowsOf([], '9.9.9', [qa]), cfg).hosts.has('q-a'), 'hidden by the filter');
+  assert.deepEqual([...all.cfg.keys()], cfg.map((c) => c.alias));
+  assert.equal(all.cfg.get('inner')?.name, null);
+  assert.equal(all.cfg.get('prod')?.name, 'prod');
+  const off = sidebarGeoWants(null, cfg);
+  assert.equal(off.hosts.size + off.cfg.size, 0, 'setting off or section not open: nothing at all');
 });
 
 const res = (p: Partial<GeoResult>): GeoResult => ({ name: 'n', ip: null, country: null, asn: null, org: null, error: null, ...p });
