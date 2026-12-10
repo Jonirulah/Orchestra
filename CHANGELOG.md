@@ -169,6 +169,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   *Show this PC's name in encrypted backups*, the PC name, in a readable header that is checked when the file decrypts.
 
 ### Changed
+- **Double-click on a file in the Files drawer opens it in the editor** (files of up to 2 MB; binary or non-UTF-8 files show
+  *Download instead*), as Enter does; bigger files are still downloaded, and the download button downloads any file.
 - **Security: the SSH helper's rules.** For background calls the user started, the askpass helper may now ask you in the app
   through a channel bound to that one call (it still never answers for a terminal pane, never answers a host-key question and never
   puts a secret in arguments, environment values or files). A saved key passphrase is no longer given to a server's
