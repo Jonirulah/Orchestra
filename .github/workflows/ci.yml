@@ -34,6 +34,12 @@ jobs:
       - name: Build the web UI
         run: npm run build
 
+      # DB-IP Lite databases of the SSH country flags (embedded by build.rs; not committed). Without them the Rust
+      # build still works and the real-database test is skipped.
+      - name: Fetch the IP databases
+        run: node scripts/geoip-update.mjs
+        continue-on-error: true # a DB-IP outage must not fail CI
+
       # Real ConPTY, loopback HTTP and Credential Manager tests: the runner is headless, so a
       # failure here that does not reproduce locally is most likely an environment limit.
       - name: Rust tests

@@ -3,11 +3,11 @@
 // The build embeds them in the executable (build.rs), so the country flags of the SSH sidebar work offline and no host
 // address ever leaves the PC. The .mmdb files are NOT committed (≈18 MB, refreshed monthly): release.mjs runs this script.
 //
-// Usage: node scripts/geoip-update.mjs [--month YYYY-MM] [--dir <folder>] [--if-older <days>]
+// Usage: node scripts/geoip-update.mjs [--month YYYY-MM] [--dir <folder>] [--keep-current]
 //   --month      month of the release to fetch (default: the current UTC month, falling back to the previous one;
 //                DB-IP publishes the new month during its first days)
 //   --dir        where to write (default <repo>/src-tauri/geoip)
-//   --if-older   do nothing when the installed databases are from a month that started less than <days> days ago
+//   --keep-current  do nothing when the databases in --dir are already the current month's (release.mjs uses it)
 //
 // Attribution required by the licence: "IP Geolocation by DB-IP" with a link to https://db-ip.com (shown in Settings → SSH
 // and in THIRD_PARTY_NOTICES.md).
@@ -48,11 +48,6 @@ export function checkMmdb(buf, type) {
   if (buf.length < 1024 * 1024) throw new Error(`suspiciously small database (${buf.length} bytes)`);
 }
 
-/** Days since the first day of "YYYY-MM" (UTC). */
-export function daysSinceMonthStart(month, now = new Date()) {
-  const [y, mo] = month.split('-').map(Number);
-  return (now.getTime() - Date.UTC(y, mo - 1, 1)) / 86_400_000;
-}
 
 async function fetchGz(url) {
   const r = await fetch(url, { redirect: 'follow' });
@@ -69,10 +64,9 @@ async function main() {
   const opt = (name, d) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : d; };
   const dir = opt('dir', join(ROOT, 'src-tauri', 'geoip'));
   const sourcePath = join(dir, 'SOURCE.json');
-  const ifOlder = opt('if-older');
-  if (ifOlder !== undefined && existsSync(sourcePath) && FILES.every((f) => existsSync(join(dir, f.local)))) {
+  if (argv.includes('--keep-current') && existsSync(sourcePath) && FILES.every((f) => existsSync(join(dir, f.local)))) {
     const src = JSON.parse(readFileSync(sourcePath, 'utf8'));
-    if (daysSinceMonthStart(src.month) < Number(ifOlder)) {
+    if (src.month === monthOf(new Date())) {
       console.log(`GeoIP databases are current (DB-IP Lite ${src.month}); nothing to do.`);
       return;
     }

@@ -413,6 +413,18 @@ timeout clamped to 1–10 s). It opens a TCP connection and closes it **without 
 listener receives nothing), returns only a time or a generic error (`timeout` / `unreachable` / `invalid`) and logs nothing. Hosts
 behind a jump host are never probed. Turn it off with *Latency badge* (polling stops at once).
 
+## Country flags of SSH hosts
+
+`geo_lookup` (src-tauri/src/geoip.rs) gives the sidebar a country and a network (ASN) for each SSH host name. It is **entirely
+local**: the name the host connects to (its address, or the `HostName` of its `~/.ssh/config` alias) is resolved with the system
+resolver, the same lookup `ssh` makes when it connects, and the address is looked up in the DB-IP Lite country and ASN databases
+(CC BY 4.0) that the build embeds in the executable (`scripts/geoip-update.mjs`, refreshed at release time). Nothing is connected to,
+**no address is sent to a geolocation service** and no host is logged. Hosts behind `ProxyJump` / `ProxyCommand` are not resolved
+at all (the local resolver says nothing about the real destination). Private, loopback, link-local, Tailscale/CGNAT (100.64.0.0/10,
+fd7a:115c:a1e0::/48) and reserved addresses are classified in the UI and never get a flag. At most 64 names per call, 8 resolutions
+in parallel, 6 s per call; errors are generic (`invalid` | `unresolved` | `timeout`). Results live in memory only (a day, or ten
+minutes for a failure). Turn it off in Settings → SSH keys → *Show country flags for SSH hosts*.
+
 ## SSH auto-reconnect
 
 Re-runs the pane's own, already-approved launch spec through the normal Restart path, so the host-key policy and askpass flow are

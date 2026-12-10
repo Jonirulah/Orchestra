@@ -174,6 +174,22 @@ Both live in Settings → SSH keys and are **on by default**.
   above*, *Samples kept*, *Failures before red*, *Show the unit*. It opens and closes a connection without sending data, and hosts
   reached through a jump host are not measured.
 
+### Country flags
+
+Each SSH host in the sidebar (saved hosts and the *From ~/.ssh/config* list) shows the **flag of the country** its address is in,
+next to the name. Hover the flag for the country, the network that owns the address (`AS13335 · Cloudflare, Inc.`) and the address
+itself. Flags appear a moment after the list, as the lookups finish.
+
+- It is worked out **on this PC**: the host name (or the `HostName` of its `~/.ssh/config` alias) is resolved like `ssh` does, and the
+  address is looked up in the DB-IP Lite database that ships with Orchestra. No address is sent anywhere.
+- Private addresses (LAN), Tailscale (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), this computer (`127.0.0.1`, `::1`) and link-local
+  ones show a small **network mark** instead, with the kind of address in its tooltip. Hosts reached through a jump host
+  (`ProxyJump` / `ProxyCommand`), names that don't resolve and addresses the database doesn't know show nothing.
+- With several addresses, the first IPv4 one is used (else the first IPv6). Results are kept for a day (ten minutes for a name that
+  didn't resolve); editing a host's address looks it up again.
+- Turn it off in Settings → SSH keys → *Host list* → **Show country flags for SSH hosts**. The hint there says which month the
+  database is from. Country data: [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0).
+
 ### Server metrics in the status bar
 
 In the host dialog, tick **Show server metrics in the status bar**. Then, while a pane of that host is open, the status bar shows the

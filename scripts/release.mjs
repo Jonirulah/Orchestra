@@ -14,6 +14,7 @@
 //   --repo <owner/repo>    default Jonirulah/Orchestra
 //   --product <name>       productName of the build (default Orchestra; test builds use another one so they don't overwrite the real install)
 //   --binary <name>        exe name without .exe (default orchestra)
+//   --skip-geoip           do not refresh the DB-IP Lite databases (they must still be in src-tauri/geoip/)
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -60,6 +61,14 @@ if (currentVersion(read('package.json')) !== version) die('package.json does not
 
 // 3) Build and sign (tauri build signs the installer if it sees TAURI_SIGNING_PRIVATE_KEY).
 if (!flag('skip-build')) {
+  // IP databases of the SSH country flags (build.rs embeds them): this month's DB-IP Lite, and never a release without them.
+  if (!flag('skip-geoip')) {
+    const g = spawnSync(process.execPath, [join(ROOT, 'scripts', 'geoip-update.mjs'), '--keep-current'], { cwd: ROOT, stdio: 'inherit' });
+    if (g.status !== 0) die('could not refresh the GeoIP databases (scripts/geoip-update.mjs); --skip-geoip to reuse the ones in src-tauri/geoip/');
+  }
+  for (const f of ['dbip-country-lite.mmdb', 'dbip-asn-lite.mmdb']) {
+    if (!existsSync(join(ROOT, 'src-tauri', 'geoip', f))) die(`missing src-tauri/geoip/${f}: run node scripts/geoip-update.mjs`);
+  }
   const pwFile = `${keyPath}.password`;
   const env = {
     ...process.env,

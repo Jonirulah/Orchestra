@@ -3,6 +3,17 @@
 All notable changes to Orchestra are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/) (0.x: anything may change between minor versions).
 
+## [Unreleased]
+
+### Added
+- **Country flags for SSH hosts.** Each host in the sidebar (saved hosts and the *From ~/.ssh/config* list) shows the flag of the
+  country its address is in; the flag's tooltip gives the country, the network (`AS13335 · Cloudflare, Inc.`) and the address.
+  Worked out locally: the name (or its `~/.ssh/config` `HostName`) is resolved with the system resolver and looked up in the DB-IP
+  Lite databases built into the app; no address is sent to a geolocation service. Private, Tailscale, loopback and link-local
+  addresses get a neutral network mark, hosts behind a jump host get nothing. On by default; Settings → SSH keys → *Host list*.
+  Flags: `country-flag-icons` (MIT), loaded on demand. Data: IP Geolocation by DB-IP (CC BY 4.0), refreshed by
+  `scripts/geoip-update.mjs` before each release.
+
 ## [0.6.2] - 2026-12-08
 
 Second Opinion tells the agent when to consult by itself, and the Super Intelligence level that enforces nothing is now

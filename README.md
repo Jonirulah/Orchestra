@@ -238,6 +238,9 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   badge** in every SSH pane header (green / amber / red; tooltip with last, min, avg, max and loss). Both are on by default and every
   number is adjustable. A dropped SSH pane is veiled with its state (reconnecting, attempt N, or gave up and why) and, when it comes
   back, a separator marks how long it was down.
+- A **country flag** next to each SSH host in the sidebar; hover it for the country, the network (`AS13335 · Cloudflare, Inc.`) and
+  the address. Worked out on your PC from a database built into the app, nothing is looked up online; private and Tailscale
+  addresses get a small network mark instead, hosts behind a jump host get nothing. On by default (Settings → SSH keys).
 - **Files** (SFTP) drawer per SSH pane: browse, filter, upload (button or drop), download, create folders, rename and delete, with
   progress and cancel, and **edit** text files up to 2 MB in place (saved atomically when the server allows it, and it asks
   before overwriting a change made on the server meanwhile). It talks SFTP over the same `ssh.exe`, so keys, vault and jump hosts work the same.
@@ -417,6 +420,8 @@ it starts (for example `agy usage` for the Antigravity quota bars, or an MCP ser
 - **Second Opinion** (off by default) sends the consult (question, files, and, depending on the mode, the session transcript or
   the change) to the advisors you enabled: through their own CLIs, or to OpenRouter, OpenAI or a local server. The privacy
   filter described in [Super Intelligence](#super-intelligence-your-agent-talks-it-over-with-other-models) runs first.
+- **Country flags of SSH hosts** are worked out locally: the host name is resolved with the system resolver (as `ssh` does when it
+  connects) and looked up in the DB-IP Lite databases built into Orchestra. No address is sent to a geolocation service.
 - **The state file (`state.json`) holds no secrets**: layout, hosts, accounts and settings only.
 - **SSH passwords and passphrases** go to the Windows Credential Manager; no command returns them to the UI.
 - **Claude / Codex / opencode / Antigravity credentials are never copied or modified.** By default Orchestra does not read Claude's OAuth tokens;
@@ -436,6 +441,7 @@ Tools, "Desktop development with C++"), and the WebView2 runtime.
 
 ```powershell
 npm install
+node scripts/geoip-update.mjs                  # optional: IP databases for the SSH country flags (not in git)
 npm run tauri dev                              # development with hot reload
 npm run build                                  # build the web UI only (output in dist/)
 npx tauri build --debug --no-bundle            # debug executable, no installer
