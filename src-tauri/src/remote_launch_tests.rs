@@ -407,6 +407,43 @@ fn a_kept_alive_watch_only_sends_after_its_created_report() {
 }
 
 
+/// Feeds `stream` cut at the given points; returns every hit and whether `created` was seen.
+fn feed_cut(stream: &[u8], cuts: &[usize], keep_alive: bool) -> (Vec<Hit>, bool) {
+    let mut w = if keep_alive { MarkerWatch::new_keep_alive(NONCE) } else { MarkerWatch::new(NONCE) };
+    let (mut hits, mut created, mut at) = (Vec::new(), false, 0);
+    for &c in cuts.iter().chain([stream.len()].iter()) {
+        let h = w.feed(&stream[at..c]);
+        created |= w.take_created();
+        if h != Hit::None {
+            hits.push(h);
+        }
+        at = c;
+    }
+    (hits, created)
+}
+
+#[test]
+fn the_watch_gives_the_same_answer_however_the_output_is_cut_or_merged() {
+    // The reader feeds the watch every raw ConPTY read; how reads are cut depends on timing, and the output delivery merges
+    // them for the window only. Whatever the cut (one read, any two pieces, byte by byte) the answer must be the same.
+    let kept = format!(
+        "\x1b[2Jdecoy ORCH-ffffffffffffffffffffffffffffffff\x1b]0;t\x07\x1b]7503;{NONCE};created\x07\r\n\x1b[31mORCH-{NONCE}\x1b[0m\r\nORCH-{NONCE}"
+    );
+    let report = format!("\x1b(Bwelcome\x1b]7503;{NONCE};ORCHESTRA_ACCOUNT=acc-b\x07\r\nORCH-{NONCE}");
+    for (stream, keep_alive, want, want_created) in [
+        (kept.as_bytes(), true, Hit::Ready, true),
+        (report.as_bytes(), false, Hit::Report(Some("acc-b".into()), false), false),
+    ] {
+        let whole = feed_cut(stream, &[], keep_alive);
+        assert_eq!(whole, (vec![want.clone()], want_created), "in one read");
+        for i in 1..stream.len() {
+            assert_eq!(feed_cut(stream, &[i], keep_alive), whole, "cut at byte {i}");
+        }
+        let bytes: Vec<usize> = (1..stream.len()).collect();
+        assert_eq!(feed_cut(stream, &bytes, keep_alive), whole, "byte by byte");
+    }
+}
+
 // ---------- session options (claude arguments, server's own login, agent variables) ----------
 
 fn sv(a: &[&str]) -> Vec<String> {
