@@ -261,6 +261,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   comes, instead of fixed timeouts (it timed out once on CI).
 
 ### Fixed
+- **The armed close button of a pane went blank under the mouse**: after the first click, *Close?* was painted red on red while
+  the pointer stayed on it (`.iconbtn.danger:hover` beat `.iconbtn.armed`). It now keeps its dark text.
 - **Server metrics come back after a hidden window.** When the window came back just as Orchestra was releasing the metrics link
   (hidden for over a minute), the server's metrics could stay at *unavailable: ssh failed* until the pane was reopened
   (Windows: a killed ssh exits with code 1 and was taken for a failure).
