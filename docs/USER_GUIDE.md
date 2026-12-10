@@ -167,6 +167,8 @@ The **layers** button next to the tabs lists your saved tabs and, below them, th
   port forwards need keys, ssh-agent or a saved host with its password.
 - **Saved host**: press `+` next to **SSH** (*New host*), fill in the dialog (Name, Group, Host or IP, User, Port, Authentication, Tags,
   Command on connect…) and **Save**. Then click the host in the sidebar, or drag it into a free tile of the grid.
+- Panes with a lot of output weigh less on the others: while output pours in, Orchestra merges a pane's output into a few updates
+  per frame, and it sends the first bytes after a pause (such as the echo of what you type) at once.
 - Orchestra runs the system `ssh.exe` inside the pane, so ssh-agent, `ProxyJump` and your `~/.ssh/config` apply as usual. The host
   dialog has a *Jump host (ProxyJump)* field and an optional persistent **tmux** session (after a dropped connection you pick up
   where you left off).
