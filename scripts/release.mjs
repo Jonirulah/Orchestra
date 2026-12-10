@@ -23,6 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { FILES, bumpContents, currentVersion } from './bump-version.mjs';
 import { buildLatestJson, githubAssetUrl, installerName, notesFromChangelog } from './latest-json.mjs';
+import { FILES as GEOIP_FILES, missingFromExe } from './geoip-update.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -59,16 +60,17 @@ if (!flag('no-bump')) {
 }
 if (currentVersion(read('package.json')) !== version) die('package.json does not have the requested version (--no-bump without bumping it?)');
 
-// 3) Build and sign (tauri build signs the installer if it sees TAURI_SIGNING_PRIVATE_KEY).
+// 3) IP databases of the SSH country flags (build.rs embeds them): this month's DB-IP Lite, and never a release without
+//    them, built or reused (--skip-build). After the build the exe itself is checked (step 4).
+if (!flag('skip-build') && !flag('skip-geoip')) {
+  const g = spawnSync(process.execPath, [join(ROOT, 'scripts', 'geoip-update.mjs'), '--keep-current'], { cwd: ROOT, stdio: 'inherit' });
+  if (g.status !== 0) die('could not refresh the GeoIP databases (scripts/geoip-update.mjs); --skip-geoip to reuse the ones in src-tauri/geoip/');
+}
+const geoipPath = (f) => join(ROOT, 'src-tauri', 'geoip', f.local);
+for (const f of GEOIP_FILES) if (!existsSync(geoipPath(f))) die(`missing src-tauri/geoip/${f.local}: run node scripts/geoip-update.mjs`);
+
+// 4) Build and sign (tauri build signs the installer if it sees TAURI_SIGNING_PRIVATE_KEY).
 if (!flag('skip-build')) {
-  // IP databases of the SSH country flags (build.rs embeds them): this month's DB-IP Lite, and never a release without them.
-  if (!flag('skip-geoip')) {
-    const g = spawnSync(process.execPath, [join(ROOT, 'scripts', 'geoip-update.mjs'), '--keep-current'], { cwd: ROOT, stdio: 'inherit' });
-    if (g.status !== 0) die('could not refresh the GeoIP databases (scripts/geoip-update.mjs); --skip-geoip to reuse the ones in src-tauri/geoip/');
-  }
-  for (const f of ['dbip-country-lite.mmdb', 'dbip-asn-lite.mmdb']) {
-    if (!existsSync(join(ROOT, 'src-tauri', 'geoip', f))) die(`missing src-tauri/geoip/${f}: run node scripts/geoip-update.mjs`);
-  }
   const pwFile = `${keyPath}.password`;
   const env = {
     ...process.env,
@@ -84,13 +86,15 @@ if (!flag('skip-build')) {
   if (r.status !== 0) die(`tauri build exited with code ${r.status}`);
 }
 
-// 4) Artifacts.
+// 5) Artifacts.
 const nsisDir = join(target, 'release', 'bundle', 'nsis');
 const setup = installerName(version, product);
 const setupPath = join(nsisDir, setup);
 const sigPath = `${setupPath}.sig`;
 const exePath = join(target, 'release', `${binary}.exe`);
 for (const p of [setupPath, sigPath, exePath]) if (!existsSync(p)) die(`missing ${p}`);
+const notEmbedded = missingFromExe(readFileSync(exePath), Object.fromEntries(GEOIP_FILES.map((f) => [f.local, readFileSync(geoipPath(f))])));
+if (notEmbedded.length) die(`${exePath} does not embed ${notEmbedded.join(', ')} (built without them, or with other copies): rebuild`);
 mkdirSync(outDir, { recursive: true });
 const portable = `${product}_${version}_x64-portable.exe`;
 copyFileSync(setupPath, join(outDir, setup));

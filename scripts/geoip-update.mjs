@@ -48,6 +48,15 @@ export function checkMmdb(buf, type) {
   if (buf.length < 1024 * 1024) throw new Error(`suspiciously small database (${buf.length} bytes)`);
 }
 
+/**
+ * Which of the databases are NOT embedded in a built executable: each must appear byte for byte (build.rs embeds the
+ * files with include_bytes!, uncompressed). Only counting the "MaxMind.com" metadata marker would not do: the maxminddb
+ * crate carries that marker as a constant, so an exe without the data has it once.
+ */
+export function missingFromExe(exe, dbs) {
+  return Object.entries(dbs).filter(([, db]) => db.length === 0 || exe.indexOf(db) < 0).map(([name]) => name);
+}
+
 
 async function fetchGz(url) {
   const r = await fetch(url, { redirect: 'follow' });

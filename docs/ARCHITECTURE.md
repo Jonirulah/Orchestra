@@ -316,17 +316,29 @@ stored Host / `cfg:` alias / quick-connect args, dedupe by `host:port`, ring buf
   tail at exit time and never loops. It goes through the same restart path as the Restart button (host-key gate, askpass,
   `refreshSshSpec`). Within a streak quick failures keep retrying with backoff until the cap; a session that stays up resets it.
 
-## Country flags of SSH hosts (`geoflag.ts`, `geo.svelte.ts`, `HostFlag.svelte`, `geoip.rs`)
+## Country flags of SSH hosts (`geoflag.ts`, `geocache.ts`, `geo.svelte.ts`, `HostFlag.svelte`, `geoip.rs`, `sshroute.rs`)
 
-- **Target.** `geoflag.ts` (pure, `node --test`) picks the name to look up with the same resolution as the latency badge
-  (`resolveSshTarget`: stored Host, `~/.ssh/config` alias → `HostName`); jump hosts get none. It also classifies the resolved address
-  (LAN, Tailscale/CGNAT, loopback, link-local, reserved → a neutral mark, never a flag) and builds the tooltip (`Intl.DisplayNames`).
-- **Lookup.** `geo_lookup` (Rust) resolves each name with the system resolver (first IPv4, else first IPv6) and reads the country and
-  ASN from the DB-IP Lite MaxMind databases that `build.rs` embeds with `include_bytes!` when `src-tauri/geoip/*.mmdb` exist
-  (`scripts/geoip-update.mjs`; cfg `geoip_country` / `geoip_asn`). Embedded rather than a Tauri resource so the portable exe has them
-  too. ≤ 64 names, ≤ 8 threads, 6 s deadline, generic errors. Nothing goes on the network but the DNS query.
-- **Cache.** `geo.svelte.ts` keeps results in memory per name (24 h, 10 min for a failure), batches the names the sidebar wants and
-  re-checks staleness every 5 min. Flags are `country-flag-icons` 3x2 SVGs, one lazy Vite asset per country (`flagassets.ts`).
+- **Target.** `geoflag.ts` (pure, `node --test`) sends the name as typed (a saved host's address or a `~/.ssh/config` alias,
+  lowercased); a saved host with its own ProxyJump, or an alias with ProxyJump / ProxyCommand, gets none. It also classifies the
+  returned address (LAN, Tailscale/CGNAT, loopback, link-local, reserved, NAT64 by its IPv4 → a neutral mark, never a flag) and builds
+  the tooltip (`Intl.DisplayNames`).
+- **Route.** `sshroute.rs` reads `~/.ssh/config` like ssh (Host patterns with `*`, `?`, `!negation`, first value wins, `Include` followed
+  in place) and works out a name's `HostName` (`%h`), ProxyJump / ProxyCommand (`none` = off) and `AddressFamily`. `Match host`,
+  `originalhost` and `all` are evaluated; anything it can't evaluate without running or guessing (`Match exec/user/...`, an unreadable
+  Include, another `%` token, canonicalisation) marks the name unsure. `ssh -G` is never run. `geoip::plan`: behind a jump → `jump`,
+  unsure → `skipped`, single-label or `.local` / `.lan` / `.home.arpa` / `.internal` / `.localdomain` → `skipped` (they'd be broadcast by
+  LLMNR / mDNS). None of those reach the resolver.
+- **Lookup.** `geo_lookup` (Rust) resolves the rest with the system resolver and takes the first address in its order (ssh's first try;
+  only IPv4 / IPv6 with `AddressFamily inet` / `inet6`), then reads country and ASN from the DB-IP Lite MaxMind databases that
+  `build.rs` embeds with `include_bytes!` when `src-tauri/geoip/*.mmdb` exist (`scripts/geoip-update.mjs`; cfg `geoip_country` /
+  `geoip_asn`; only the folder and the files present are `rerun-if-changed`). Embedded rather than a Tauri resource so the portable exe
+  has them too; `release.mjs` checks the built exe contains both. ≤ 64 names, ≤ 8 threads, 6 s deadline, generic errors. Nothing goes
+  on the network but the DNS query.
+- **Cache.** `geocache.ts` (pure, clock / timer / backend injected) keeps results in a `Map` per name: an address for 24 h; failures back
+  off 15 min, 1 h, 6 h, 24 h; a failed refresh keeps the previous address; `jump` / `skipped` are re-checked every 15 min (no DNS).
+  Editing the host (its `rev` changes) retries at once. One batch in flight; each batch is worked out from the names wanted at that
+  moment, so `want([])` (setting off, or the Sidebar unmounting: its `$effect` cleans up) stops the lookups and the 5-min re-check.
+  `geo.svelte.ts` makes it reactive. Flags are `country-flag-icons` 3x2 SVGs, one lazy Vite asset per country (`flagassets.ts`).
 
 ## Status bar (`metrics.rs`, `statusbar.ts`, `StatusBar.svelte`)
 
@@ -447,6 +459,6 @@ Phase 1: local panes only (`pane.kind !== 'ssh'`). The design has three independ
 src/            Svelte app (components/, lib/)
 src-tauri/src/  main.rs, pty.rs, shells.rs, sshcfg.rs, accounts.rs, agents.rs, tokens.rs,
                 quota.rs, usage_query.rs, providers.rs, mcp.rs, vault.rs, idle.rs, store.rs, commands.rs,
-                net.rs, geoip.rs, metrics.rs, remote_metrics.rs, git.rs, subtranscript.rs
+                net.rs, geoip.rs, sshroute.rs, metrics.rs, remote_metrics.rs, git.rs, subtranscript.rs
 docs/           ARCHITECTURE.md, SECURITY.md, DESIGN.md (design notes), screenshots/
 ```
