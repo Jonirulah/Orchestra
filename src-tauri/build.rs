@@ -23,7 +23,10 @@ fn geoip() {
             println!("cargo:rustc-cfg={cfg}");
             println!("cargo:rustc-env={env}={}", p.display());
         } else {
-            println!("cargo:warning=GeoIP database {file} missing: SSH country flags disabled in this build (run `node scripts/geoip-update.mjs`)");
+            println!(
+                "cargo:warning=GeoIP database {file} missing: SSH country flags disabled in this build (`npm run tauri …` fetches it \
+                 unless offline; or run `node scripts/geoip-update.mjs`)"
+            );
         }
     }
 }

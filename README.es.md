@@ -498,7 +498,7 @@ Studio Build Tools, «Desarrollo de escritorio con C++») y el runtime de WebVie
 
 ```powershell
 npm install
-node scripts/geoip-update.mjs                  # opcional: bases de datos de IP para las banderas SSH (no están en git)
+node scripts/geoip-update.mjs                  # bases de datos de IP para las banderas SSH (no están en git; `npm run tauri` las baja)
 npm run tauri dev                              # desarrollo con recarga en caliente
 npm run build                                  # solo la interfaz web (salida en dist/)
 npx tauri build --debug --no-bundle            # ejecutable de depuración, sin instalador

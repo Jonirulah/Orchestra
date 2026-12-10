@@ -466,7 +466,7 @@ Tools, "Desktop development with C++"), and the WebView2 runtime.
 
 ```powershell
 npm install
-node scripts/geoip-update.mjs                  # optional: IP databases for the SSH country flags (not in git)
+node scripts/geoip-update.mjs                  # IP databases for the SSH country flags (not in git; `npm run tauri` fetches them)
 npm run tauri dev                              # development with hot reload
 npm run build                                  # build the web UI only (output in dist/)
 npx tauri build --debug --no-bundle            # debug executable, no installer

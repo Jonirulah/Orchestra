@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkMmdb, isMain, missingFromExe, monthOf, prevMonth, sourceProblem, testOnlyIn, urlOf } from './geoip-update.mjs';
+import { checkMmdb, isMain, missingFromExe, monthOf, prevMonth, run, sourceProblem, testOnlyIn, urlOf } from './geoip-update.mjs';
 import { FIXTURES } from './geoip-fixture.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -83,4 +84,78 @@ test('sourceProblem: the update must have run and written this month (or the las
 test('testOnlyIn: a release exe must not carry the test-only ssh config switches', () => {
   assert.deepEqual(testOnlyIn(Buffer.from('....MZ code ORCHESTRA_DATA_DIR ....')), []);
   assert.deepEqual(testOnlyIn(Buffer.from('xx ORCHESTRA_SSH_CONFIG yy ORCHESTRA_SSH_SYSTEM_CONFIG')), ['ORCHESTRA_SSH_CONFIG', 'ORCHESTRA_SSH_SYSTEM_CONFIG']);
+});
+
+// ---------- --soft (local builds: package.json `pretauri`) ----------
+const fakeDb = (type) => Buffer.concat([Buffer.alloc(1100 * 1024, 1), Buffer.from([0xab, 0xcd, 0xef]), Buffer.from(`MaxMind.com ${type}`)]);
+const DEC = new Date(Date.UTC(2026, 11, 10));
+function softRig(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'orchestra-geoip-soft-'));
+  for (const [n, b] of Object.entries(files ?? {})) writeFileSync(join(dir, n), b);
+  const calls = [], logs = [], warns = [];
+  const deps = (get) => ({ now: () => DEC, log: (m) => logs.push(m), warn: (m) => warns.push(m), fetchGz: async (url) => { calls.push(url); return get(url); } });
+  return { dir, calls, logs, warns, deps, done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+const goodGet = (url) => fakeDb(url.includes('asn') ? 'DBIP-ASN-Lite' : 'DBIP-Country-Lite');
+function sourceFor(month, bufs) {
+  return JSON.stringify({ month, files: Object.fromEntries(Object.entries(bufs).map(([n, b]) => [n, { sha256: createHash('sha256').update(b).digest('hex') }])) });
+}
+
+test('--soft: recent databases that match SOURCE.json are kept without a single request', async () => {
+  for (const month of ['2026-12', '2026-11']) {
+    const bufs = { 'dbip-country-lite.mmdb': fakeDb('DBIP-Country-Lite'), 'dbip-asn-lite.mmdb': fakeDb('DBIP-ASN-Lite') };
+    const r = softRig({ ...bufs, 'SOURCE.json': sourceFor(month, bufs) });
+    try {
+      assert.equal(await run(['--soft', '--dir', r.dir], r.deps(goodGet)), 0);
+      assert.deepEqual(r.calls, [], `no request with ${month}'s files`);
+      assert.deepEqual(r.warns, []);
+    } finally { r.done(); }
+  }
+});
+
+test('--soft: missing, old or altered databases are fetched', async () => {
+  const bufs = { 'dbip-country-lite.mmdb': fakeDb('DBIP-Country-Lite'), 'dbip-asn-lite.mmdb': fakeDb('DBIP-ASN-Lite') };
+  for (const [what, files] of [
+    ['missing', {}],
+    ['old', { ...bufs, 'SOURCE.json': sourceFor('2026-09', bufs) }],
+    ['altered', { ...bufs, 'SOURCE.json': sourceFor('2026-12', { ...bufs, 'dbip-asn-lite.mmdb': Buffer.from('other') }) }],
+  ]) {
+    const r = softRig(files);
+    try {
+      assert.equal(await run(['--soft', '--dir', r.dir], r.deps(goodGet)), 0, what);
+      assert.equal(r.calls.length, 2, what);
+      assert.equal(JSON.parse(readFileSync(join(r.dir, 'SOURCE.json'), 'utf8')).month, '2026-12', what);
+      assert.deepEqual(r.warns, [], what);
+    } finally { r.done(); }
+  }
+});
+
+test('--soft: offline or a bad file is one warning and exit 0, and nothing is written; without --soft it fails', async () => {
+  const offline = () => { throw new TypeError('fetch failed'); };
+  const bad = () => Buffer.from('<html>error page</html>');
+  for (const get of [offline, bad]) {
+    const r = softRig({});
+    try {
+      assert.equal(await run(['--soft', '--dir', r.dir], r.deps(get)), 0);
+      assert.equal(r.warns.length, 1);
+      assert.match(r.warns[0], /^WARNING: GeoIP databases not updated .*no SSH country flags/);
+      assert.equal(existsSync(join(r.dir, 'SOURCE.json')), false);
+      await assert.rejects(run(['--dir', r.dir], r.deps(get)));
+    } finally { r.done(); }
+  }
+});
+
+test('--soft as a process: an unreachable server ends in exit 0 with one warning line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orchestra-geoip-soft-'));
+  try {
+    const script = fileURLToPath(new URL('./geoip-update.mjs', import.meta.url));
+    const r = spawnSync(process.execPath, [script, '--soft', '--dir', dir, '--base-url', 'http://127.0.0.1:9'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.stderr.trim().split('\n').filter(Boolean).length, 1, r.stderr);
+    assert.match(r.stderr, /WARNING: GeoIP databases not updated/);
+    const strict = spawnSync(process.execPath, [script, '--dir', dir, '--base-url', 'http://127.0.0.1:9'], { encoding: 'utf8' });
+    assert.equal(strict.status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -21,9 +21,12 @@ npm run dev                # UI only, in a browser, demo mode with fake data (ht
 Demo mode (`src/lib/backend.ts` returns fake data when Tauri is absent) is the fastest way to work on the UI. It cannot exercise PTYs,
 SSH, the vault or the MCP server; use `npm run tauri dev` for those.
 
-The country flags of SSH hosts need the DB-IP Lite databases, which are not in git (about 18 MB, new each month):
-`node scripts/geoip-update.mjs` downloads them to `src-tauri/geoip/`, and the next Rust build embeds them. Without them everything
-builds and works, just with no flags (cargo prints a warning and the real-database test is skipped). `scripts/geoip-fixture.mjs`
+The country flags of SSH hosts need the DB-IP Lite databases, which are not in git (about 18 MB, new each month).
+`npm run tauri …` (dev or build) fetches them first into `src-tauri/geoip/` (`pretauri`: `node scripts/geoip-update.mjs --keep-current --soft`):
+no network at all while the ones there are this month's or last month's, and offline or on a bad download it prints one warning
+and the build goes on. `npx tauri …` skips that hook: run `node scripts/geoip-update.mjs` by hand. The next Rust build embeds
+them. Without them everything builds and works, just with no flags (cargo prints a warning and the real-database test is skipped).
+`scripts/release.mjs` always runs the strict update and refuses a release without this month's (or last month's) files. `scripts/geoip-fixture.mjs`
 regenerates the tiny test databases in `src-tauri/src/fixtures/`.
 
 Low on disk space on `C:`? Point the caches elsewhere before building, for example

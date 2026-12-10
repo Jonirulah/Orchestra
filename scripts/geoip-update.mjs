@@ -3,11 +3,16 @@
 // The build embeds them in the executable (build.rs), so the country flags of the SSH sidebar work offline and no host
 // address ever leaves the PC. The .mmdb files are NOT committed (≈18 MB, refreshed monthly): release.mjs runs this script.
 //
-// Usage: node scripts/geoip-update.mjs [--month YYYY-MM] [--dir <folder>] [--keep-current]
+// Usage: node scripts/geoip-update.mjs [--month YYYY-MM] [--dir <folder>] [--keep-current] [--soft]
 //   --month      month of the release to fetch (default: the current UTC month, falling back to the previous one;
 //                DB-IP publishes the new month during its first days)
 //   --dir        where to write (default <repo>/src-tauri/geoip)
 //   --keep-current  do nothing when the databases in --dir are already the current month's (release.mjs uses it)
+//   --soft       for local builds (`npm run tauri …` runs it first, package.json `pretauri`): no network at all while the
+//                databases in --dir are this month's or last month's and match SOURCE.json; otherwise it tries to fetch
+//                them, and if that fails (offline, a bad file) it prints one warning and exits 0, so a build never breaks
+//                for it (build.rs then builds without flags). release.mjs never uses it.
+//   --base-url   where the files are (tests only; default https://download.db-ip.com/free)
 //
 // Attribution required by the licence: "IP Geolocation by DB-IP" with a link to https://db-ip.com (shown in Settings → SSH
 // and in THIRD_PARTY_NOTICES.md).
@@ -34,7 +39,8 @@ export function prevMonth(m) {
   const [y, mo] = m.split('-').map(Number);
   return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
 }
-export const urlOf = (remote, month) => `https://download.db-ip.com/free/${remote}-${month}.mmdb.gz`;
+export const BASE_URL = 'https://download.db-ip.com/free';
+export const urlOf = (remote, month, base = BASE_URL) => `${base}/${remote}-${month}.mmdb.gz`;
 
 /**
  * Checks that a buffer is a MaxMind DB of the expected type: it must have the metadata marker near the end and the
@@ -98,8 +104,11 @@ export function isMain(metaUrl, argv1 = process.argv[1], platform = process.plat
   return platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
+/** Per file: the country database is ≈ 8 MB gzipped. Without a cap a stalled connection would hold up a build. */
+const FETCH_MS = 120_000;
+
 async function fetchGz(url) {
-  const r = await fetch(url, { redirect: 'follow' });
+  const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(FETCH_MS) });
   if (!r.ok) {
     const e = new Error(`HTTP ${r.status} for ${url}`);
     e.status = r.status;
@@ -108,30 +117,63 @@ async function fetchGz(url) {
   return gunzipSync(Buffer.from(await r.arrayBuffer()));
 }
 
-async function main() {
-  const argv = process.argv.slice(2);
+/** SOURCE.json of a folder, or null. */
+function readSource(dir) {
+  try {
+    return JSON.parse(readFileSync(join(dir, 'SOURCE.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The script itself: 0 = done (or, with --soft, given up with a warning), 1 = failed. `deps` lets the tests run it without
+ * the network (fetchGz) and at a fixed date (now).
+ */
+export async function run(argv, deps = {}) {
+  const { fetchGz: get = fetchGz, now = () => new Date(), log = console.log, warn = console.warn } = deps;
   const opt = (name, d) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : d; };
+  const soft = argv.includes('--soft');
   const dir = opt('dir', join(ROOT, 'src-tauri', 'geoip'));
+  const base = opt('base-url', BASE_URL);
   const sourcePath = join(dir, 'SOURCE.json');
-  if (argv.includes('--keep-current') && existsSync(sourcePath) && FILES.every((f) => existsSync(join(dir, f.local)))) {
-    const src = JSON.parse(readFileSync(sourcePath, 'utf8'));
-    if (src.month === monthOf(new Date())) {
-      console.log(`GeoIP databases are current (DB-IP Lite ${src.month}); nothing to do.`);
-      return;
+  const present = FILES.every((f) => existsSync(join(dir, f.local)));
+  if (soft && present) {
+    // This month's or last month's files, untouched since they were fetched: nothing to do, no request.
+    const problem = sourceProblem(readSource(dir), Object.fromEntries(FILES.map((f) => [f.local, readFileSync(join(dir, f.local))])), now());
+    if (!problem) {
+      log(`GeoIP databases are recent enough for a local build (DB-IP Lite ${readSource(dir).month}).`);
+      return 0;
     }
   }
-  const asked = opt('month');
-  if (asked && !/^\d{4}-\d{2}$/.test(asked)) throw new Error('--month must be YYYY-MM');
-  const months = asked ? [asked] : [monthOf(new Date()), prevMonth(monthOf(new Date()))];
+  if (argv.includes('--keep-current') && present) {
+    const src = readSource(dir);
+    if (src?.month === monthOf(now())) {
+      log(`GeoIP databases are current (DB-IP Lite ${src.month}); nothing to do.`);
+      return 0;
+    }
+  }
+  try {
+    await fetchAll(opt('month'), dir, base, get, now, soft ? () => {} : log);
+    return 0;
+  } catch (e) {
+    if (!soft) throw e;
+    warn(`WARNING: GeoIP databases not updated (${e.message}): ${present ? 'keeping the ones in ' + dir : 'this build will have no SSH country flags'}.`);
+    return 0;
+  }
+}
 
+async function fetchAll(asked, dir, base, get, now, log) {
+  if (asked && !/^\d{4}-\d{2}$/.test(asked)) throw new Error('--month must be YYYY-MM');
+  const months = asked ? [asked] : [monthOf(now()), prevMonth(monthOf(now()))];
   let lastErr;
   for (const month of months) {
     try {
       const bufs = [];
       for (const f of FILES) {
-        const url = urlOf(f.remote, month);
-        console.log(`> ${url}`);
-        const buf = await fetchGz(url);
+        const url = urlOf(f.remote, month, base);
+        log(`> ${url}`);
+        const buf = await get(url);
         checkMmdb(buf, f.type);
         bufs.push(buf);
       }
@@ -144,19 +186,19 @@ async function main() {
         files[f.local] = { bytes: bufs[i].length, sha256: createHash('sha256').update(bufs[i]).digest('hex') };
       });
       const source = { provider: 'DB-IP Lite (https://db-ip.com)', licence: 'CC BY 4.0', month, files };
-      writeFileSync(sourcePath, `${JSON.stringify(source, null, 2)}\n`, 'utf8');
+      writeFileSync(join(dir, 'SOURCE.json'), `${JSON.stringify(source, null, 2)}\n`, 'utf8');
       console.log(`GeoIP databases: DB-IP Lite ${month} in ${dir}`);
       for (const [n, v] of Object.entries(files)) console.log(`  ${n}  ${(v.bytes / 1048576).toFixed(1)} MB  sha256 ${v.sha256}`);
       return;
     } catch (e) {
       lastErr = e;
       if (e.status !== 404) break; // only "not published yet" falls back to the previous month
-      console.log(`  not published yet (${month})`);
+      log(`  not published yet (${month})`);
     }
   }
   throw lastErr;
 }
 
 if (isMain(import.meta.url)) {
-  main().catch((e) => { console.error(`ERROR: ${e.message}`); process.exit(1); });
+  run(process.argv.slice(2)).then((code) => process.exit(code), (e) => { console.error(`ERROR: ${e.message}`); process.exit(1); });
 }
