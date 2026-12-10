@@ -175,12 +175,10 @@ pub async fn list_fonts() -> Vec<crate::fonts::FontFamily> {
 
 #[tauri::command]
 pub fn ssh_config_hosts() -> Vec<sshcfg::SshHost> {
-    let Some(home) = home() else {
+    let Some((file, ..)) = crate::sshroute::user_config_path() else {
         return vec![];
     };
-    std::fs::read_to_string(home.join(".ssh").join("config"))
-        .map(|t| sshcfg::parse(&t))
-        .unwrap_or_default()
+    std::fs::read_to_string(file).map(|t| sshcfg::parse(&t)).unwrap_or_default()
 }
 
 fn home() -> Option<std::path::PathBuf> {

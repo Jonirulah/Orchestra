@@ -58,6 +58,33 @@ fn unquote(s: &str) -> &str {
     s.trim().trim_matches('"')
 }
 
+/// Arguments of a line as ssh splits them: whitespace, except inside double quotes (which are removed).
+fn words(s: &str) -> Vec<String> {
+    let (mut out, mut cur, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for c in s.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        out.push(cur);
+    }
+    out
+}
+
 /// Parses a config text. `include(path pattern)` returns the text of each file the pattern names (`Err` = exists
 /// but unreadable); it is called with the depth so a loop of Includes ends.
 pub fn parse_with(text: &str, depth: usize, include: &dyn Fn(&str, usize) -> Vec<Result<String, ()>>) -> Vec<Item> {
@@ -65,11 +92,11 @@ pub fn parse_with(text: &str, depth: usize, include: &dyn Fn(&str, usize) -> Vec
     for raw in text.lines() {
         let Some((key, val)) = split_kv(raw) else { continue };
         match key.as_str() {
-            "host" => out.push(Item::Host(val.split_whitespace().map(|p| unquote(p).to_ascii_lowercase()).collect())),
+            "host" => out.push(Item::Host(words(&val).iter().map(|p| p.to_ascii_lowercase()).collect())),
             "match" => out.push(Item::Match(val)),
             "include" => {
                 let mut files = Vec::new();
-                for pat in val.split_whitespace().map(unquote) {
+                for pat in words(&val).iter().map(String::as_str) {
                     if depth >= MAX_DEPTH {
                         files.push(Err(()));
                         continue;
@@ -86,15 +113,22 @@ pub fn parse_with(text: &str, depth: usize, include: &dyn Fn(&str, usize) -> Vec
     out
 }
 
-/// The user's `~/.ssh/config` (USERPROFILE, else HOME), Includes followed. Empty when there is none.
+/// The ssh config file Orchestra reads: `~/.ssh/config` (USERPROFILE, else HOME), or the file in `ORCHESTRA_SSH_CONFIG`
+/// (isolated test profiles, like ORCHESTRA_DATA_DIR). Returns (file, home, folder for relative Includes).
+pub fn user_config_path() -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let home: PathBuf = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?.into();
+    if let Some(f) = std::env::var_os("ORCHESTRA_SSH_CONFIG").filter(|v| !v.is_empty()).map(PathBuf::from) {
+        let dir = f.parent().map(Path::to_path_buf).unwrap_or_else(|| home.join(".ssh"));
+        return Some((f, home, dir));
+    }
+    let dir = home.join(".ssh");
+    Some((dir.join("config"), home, dir))
+}
+
+/// The user's ssh config, Includes followed. Empty when there is none.
 pub fn load_user() -> Vec<Item> {
-    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from) else {
-        return vec![];
-    };
-    let Ok(text) = std::fs::read_to_string(home.join(".ssh").join("config")) else {
-        return vec![];
-    };
-    let ssh_dir = home.join(".ssh");
+    let Some((file, home, ssh_dir)) = user_config_path() else { return vec![] };
+    let Ok(text) = std::fs::read_to_string(&file) else { return vec![] };
     parse_with(&text, 0, &|pat, _| read_include(&home, &ssh_dir, pat))
 }
 
@@ -188,7 +222,7 @@ fn cap(a: Act, ceiling: Act) -> Act {
 /// `Match` line: `all`, `host` and `originalhost` are evaluated; anything else (exec, user, localuser, localnetwork,
 /// canonical, final, tagged…) is "maybe". All criteria must hold, so one that surely fails makes the block inactive.
 fn match_line(args: &str, name: &str, route: &Route) -> Act {
-    let toks: Vec<&str> = args.split_whitespace().map(unquote).collect();
+    let toks = words(args);
     let mut result = Act::Yes;
     let mut i = 0;
     while i < toks.len() {

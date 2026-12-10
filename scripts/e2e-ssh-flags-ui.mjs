@@ -1,26 +1,34 @@
-// TOOL (ssh-flags branch): starts an ISOLATED Orchestra (own data folder and WebView2 folder) with test SSH hosts and a test
-// ~/.ssh/config list (see SHORTCUT below), waits for the sidebar's country flags and checks each one, takes screenshots, then
-// turns the setting off with real clicks (Settings → SSH keys) and checks the flags are gone. The window is moved off the screens
-// (x = -4000). It connects to no host: the only traffic is the system resolver's DNS queries for github.com and dns.google.
+// TOOL (ssh-flags branch): starts an ISOLATED Orchestra (own data folder, WebView2 folder and ssh config through
+// ORCHESTRA_SSH_CONFIG) with test SSH hosts, waits for the sidebar's country flags and checks each one, takes screenshots,
+// then hides the sidebar and turns the setting off with real clicks (Settings → SSH keys), counting the geo_lookup calls the
+// page makes meanwhile (none must be made). The window is moved off the screens (x = -4000). It connects to no host: the only
+// traffic is the system resolver's DNS queries for github.com, dns.google and no-such-host.invalid.
 // Needs an exe built WITH the DB-IP databases (node scripts/geoip-update.mjs, then npx tauri build).
-// Usage: node scripts/e2e-ssh-flags-ui.mjs <orchestra.exe> <work folder> [<screenshot folder>]
+// Usage: node scripts/e2e-ssh-flags-ui.mjs <orchestra.exe> <work folder> [<screenshot folder> | --no-shots]
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const [exe, work, shots = work] = process.argv.slice(2);
+const [exe, work, shotsArg = work] = process.argv.slice(2);
+const shots = shotsArg === '--no-shots' ? null : shotsArg;
 if (!exe || !work) { console.error('usage: e2e-ssh-flags-ui.mjs <exe> <workdir> [<shots dir>]'); process.exit(2); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
 fs.rmSync(work, { recursive: true, force: true });
 for (const d of ['data', 'wv']) fs.mkdirSync(P(d), { recursive: true });
-fs.mkdirSync(shots, { recursive: true });
-// What ssh_config_hosts (sshcfg.rs) would return for:  Host google-dns / HostName dns.google / User admin  and
-// Host behind-bastion / HostName 8.8.4.4 / ProxyJump bastion.example.com.
-const SSH_CONFIG = [
-  { alias: 'google-dns', hostname: 'dns.google', user: 'admin' },
-  { alias: 'behind-bastion', hostname: '8.8.4.4', proxyJump: 'bastion.example.com' },
-];
+if (shots) fs.mkdirSync(shots, { recursive: true });
+// The test ~/.ssh/config: two aliases for the sidebar list, and a wildcard block that sends every *.google name through a
+// jump host (so a saved host "dns.google" must NOT be resolved, while the alias google-dns, matched by its own name, is).
+const SSH_CONFIG = `Host google-dns
+    HostName dns.google
+    User admin
+Host behind-bastion
+    HostName 8.8.4.4
+    ProxyJump bastion.example.com
+Host *.google
+    ProxyJump bastion.example.com
+`;
+fs.writeFileSync(P('ssh_config'), SSH_CONFIG);
 const host = (id, name, h, extra = {}) => ({ id, name, host: h, tags: [], authMethod: 'agent', agentAccess: 'none', ...extra });
 const HOSTS = [
   host('h-cf', 'cloudflare-dns', '1.1.1.1', { user: 'root' }),
@@ -30,6 +38,7 @@ const HOSTS = [
   host('h-ts', 'tailnet-box', '100.101.102.103'),
   host('h-bad', 'gone-server', 'no-such-host.invalid'),
   host('h-jump', 'via-jump', '8.8.8.8', { proxyJump: 'bastion.example.com' }),
+  host('h-wild', 'wildcard-jump', 'dns.google'),
 ];
 fs.writeFileSync(P('data/state.json'), JSON.stringify({
   version: 1, activeId: 'ws-ui', hosts: HOSTS, ignoredDirs: [], customThemes: [], savedWorkspaces: [], accounts: [],
@@ -39,7 +48,7 @@ fs.writeFileSync(P('data/state.json'), JSON.stringify({
 const env = {};
 for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|NO_COLOR|ORCHESTRA_|TERM$|WEBVIEW2_)/i.test(k)) env[k] = v;
 Object.assign(env, {
-  ORCHESTRA_DATA_DIR: P('data'), ORCHESTRA_HISTORY_INDEX: 'off', WEBVIEW2_USER_DATA_FOLDER: P('wv'),
+  ORCHESTRA_DATA_DIR: P('data'), ORCHESTRA_HISTORY_INDEX: 'off', WEBVIEW2_USER_DATA_FOLDER: P('wv'), ORCHESTRA_SSH_CONFIG: P('ssh_config'),
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9351',
 });
 
@@ -56,30 +65,37 @@ try {
   ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); } });
   const send = (method, params = {}) => new Promise((r) => { const id = ++n; pend.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
   const ev = async (x) => (await send('Runtime.evaluate', { expression: x, returnByValue: true, awaitPromise: true })).result?.result?.value;
-  // SHORTCUT: the app's ~/.ssh/config list (command ssh_config_hosts) is answered with SSH_CONFIG instead of the user's real
-  // file, by a script that runs before the app (then a reload). Pointing USERPROFILE at a test folder (what
-  // ssh_config_hosts reads) stops WebView2 from opening the debugging port. The rest of the path is real: geoflag.ts resolves
-  // the alias to its HostName and geoip.rs resolves and looks that up.
-  // Tauri's invoke and __TAURI_INTERNALS__ are read-only, but its IPC goes through the page's fetch (ipc-protocol.js), so the
-  // answer to that one command is given there, in the format the IPC expects.
+  // A script that runs before the app (then a reload) watches the page's fetch, which carries Tauri's IPC
+  // (ipc-protocol.js): every geo_lookup call is counted, nothing is changed.
+  // SHORTCUT: it also gives the page a clock that can run faster (window.__setTimeK): Date.now and the timers of a minute or
+  // more (the 5-minute re-check) follow it, so "an hour later" takes seconds. Only switched on around the counting steps.
   // First load finished before the reload (a reload in the middle of the start-up can leave the page half-built).
   for (let i = 0; i < 80 && !(await ev('document.readyState === "complete" && !!document.querySelector("aside.side")')); i++) await sleep(250);
   await sleep(500);
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
-    const CFG = ${JSON.stringify(SSH_CONFIG)};
+    window.__watched = true;
+    window.__geoCalls = 0;
     const realFetch = window.fetch;
     window.fetch = (url, init) => {
-      if (String(url).includes('/ssh_config_hosts')) {
-        window.__cfgServed = (window.__cfgServed || 0) + 1;
-        return Promise.resolve(new Response(JSON.stringify(CFG), { headers: { 'Content-Type': 'application/json', 'Tauri-Response': 'ok' } }));
-      }
+      if (String(url).includes('/geo_lookup')) window.__geoCalls++;
       return realFetch(url, init);
+    };
+    const realNow = Date.now.bind(Date);
+    let K = 1, baseReal = realNow(), baseVirt = baseReal;
+    const vnow = () => baseVirt + (realNow() - baseReal) * K;
+    Date.now = vnow;
+    window.__setTimeK = (k) => { baseVirt = vnow(); baseReal = realNow(); K = k; };
+    const realSetInterval = window.setInterval.bind(window);
+    window.setInterval = (fn, ms, ...a) => {
+      if (!(ms >= 60000)) return realSetInterval(fn, ms, ...a);
+      let last = vnow();
+      return realSetInterval(() => { if (vnow() - last >= ms) { last = vnow(); fn(...a); } }, 100);
     };
   })()` });
   await send('Page.reload', {});
   await sleep(1000);
-  for (let i = 0; i < 80 && !(await ev('(window.__cfgServed ?? 0) > 0 && !!document.querySelector("aside.side")')); i++) await sleep(250);
+  for (let i = 0; i < 80 && !(await ev('window.__watched === true && !!document.querySelector("aside.side")')); i++) await sleep(250);
   const w = await send('Browser.getWindowForTarget');
   await send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: 'normal' } });
   await send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { left: -4000, top: 0, width: 1280, height: 860 } });
@@ -90,7 +106,7 @@ try {
     return [r.querySelector('.name').textContent.trim(), g ? { kind: g.classList.contains('flag') ? 'flag' : 'net', alt: g.getAttribute('alt'),
       title: g.getAttribute('title'), loaded: g.tagName === 'IMG' ? g.complete && g.naturalWidth > 0 : null } : null];
   }))`);
-  check('the test ssh config list was served', await ev('window.__cfgServed ?? 0'), (x) => x > 0);
+  check('the page is watched (geo_lookup calls counted)', await ev('window.__watched === true'), true);
   let m = {};
   // The lookups run in the background: wait until the four public hosts have a loaded flag (or 15 s).
   for (let i = 0; i < 60; i++) {
@@ -99,17 +115,19 @@ try {
     await sleep(250);
   }
   await sleep(400);
-  const flagOf = (k) => m[k]?.kind === 'flag' && m[k].loaded ? m[k].alt : null;
   check('1.1.1.1: a flag, ASN 13335 Cloudflare and the IP in the tooltip', m['cloudflare-dns'], (g) => g?.kind === 'flag' && g.loaded && /AS13335 · Cloudflare/.test(g.title) && /\n1\.1\.1\.1$/.test(g.title));
   check('github.com: a flag with an AS line', m['github'], (g) => g?.kind === 'flag' && g.loaded && /\nAS\d+ · /.test(g.title));
   check('IPv6 literal: a flag, ASN 13335', m['cloudflare-v6'], (g) => g?.kind === 'flag' && g.loaded && /AS13335/.test(g.title) && /2606:4700:4700::1111$/.test(g.title));
-  check('ssh config alias (HostName dns.google): US flag', flagOf('google-dns'), 'US');
-  check('ssh config alias tooltip names the country', m['google-dns']?.title?.split('\n')[0], 'United States');
+  // dns.google has A and AAAA records; the address shown is the first the resolver gives (the one ssh tries first), and its
+  // country in DB-IP Lite depends on which one and on the month: only the network (Google's AS15169) is fixed.
+  check('ssh config alias (HostName dns.google): a flag, AS15169 Google', m['google-dns'], (g) => g?.kind === 'flag' && g.loaded && /\nAS15169 · Google/.test(g.title));
+  check('ssh config alias tooltip names a country', m['google-dns']?.title?.split('\n')[0], (x) => typeof x === 'string' && x.length > 2 && !/^AS/.test(x));
   check('192.168.1.10: network mark, LAN tooltip, no flag', m['nas'], (g) => g?.kind === 'net' && /^Private network \(LAN\)\n192\.168\.1\.10$/.test(g.title));
   check('100.101.102.103: network mark, Tailscale/CGNAT tooltip', m['tailnet-box'], (g) => g?.kind === 'net' && /Tailscale/.test(g.title));
   check('unresolvable name: nothing', m['gone-server'], null);
   check('ProxyJump host: nothing (not even resolved)', m['via-jump'], null);
   check('ssh config alias with ProxyJump: nothing', m['behind-bastion'], null);
+  check('dns.google saved host, jump from the wildcard block Host *.google: nothing', m['wildcard-jump'], null);
   check('the flag is an SVG image, not an emoji', await ev(`[...document.querySelectorAll('aside.side img.geo.flag')].every((i) => /\\.svg(\\?|$)/.test(i.src) || i.src.startsWith('data:image/svg'))`), true);
   check('names stay visible (no row overflows)', await ev(`[...document.querySelectorAll('aside.side .nrow')].every((r) => r.scrollWidth <= r.clientWidth + 1)`), true);
 
@@ -123,6 +141,7 @@ try {
     if (await ev('!!' + h)) await click(h);
   }
   const shot = async (file, clip) => {
+    if (!shots) return;
     const r = await send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
     fs.writeFileSync(path.join(shots, file), Buffer.from(r.result.data, 'base64'));
   };
@@ -152,6 +171,20 @@ try {
   await shot('tooltips-flags.png', aside);
   await ev(`document.getElementById('tipdemo')?.remove()`);
 
+  // geo_lookup calls made in `realSec` seconds with the page clock running `k` times faster.
+  const callsIn = async (realSec, k = 600) => {
+    await ev('window.__geoCalls = 0, window.__setTimeK(' + k + '), 0');
+    await sleep(realSec * 1000);
+    return ev('(() => { const n = window.__geoCalls; window.__setTimeK(1); return n; })()');
+  };
+  // Positive control: with the sidebar shown, the failed name (no-such-host.invalid) is retried within the hour (15 min backoff).
+  check('sidebar shown: failed names are retried (geo_lookup calls in 1 h of page time)', await callsIn(6), (x) => x > 0);
+  const sideToggle = '[...document.querySelectorAll("button")].find((b) => b.title === "Sidebar (Ctrl+Shift+B)")';
+  await click(sideToggle);
+  await sleep(400);
+  check('sidebar hidden (real click on the top bar button)', await ev('!document.querySelector("aside.side")'), true);
+  check('sidebar hidden: no geo_lookup in 1 h of page time', await callsIn(6), 0);
+
   // Settings → SSH keys: the toggle, the database month and the attribution; then turn it off with a real click.
   await key(',', 'Comma', 188, 2); // Ctrl+,
   await sleep(600);
@@ -161,6 +194,8 @@ try {
   check('settings: the toggle is on by default', await ev(sw + '?.getAttribute("aria-checked")'), 'true');
   const hint = await ev(`[...document.querySelectorAll('small')].find((s) => s.textContent.includes('IP Geolocation by DB-IP'))?.textContent ?? null`);
   check('settings: the hint names the database month and credits DB-IP', hint, (h) => /Database from \d{4}-\d{2}-\d{2}\./.test(h ?? '') && /IP Geolocation by DB-IP/.test(h));
+  check('settings: CC BY 4.0 licence link next to the attribution', await ev(`[...document.querySelectorAll('small a')].find((a) => a.getAttribute('href') === 'https://creativecommons.org/licenses/by/4.0/')?.textContent ?? null`), 'CC BY 4.0 licence');
+  check('settings: the hint says the name goes to the DNS server', hint, (h) => /system resolver/.test(h ?? '') && /DNS server/.test(h));
   // Only the flags group: the rest of this tab lists the real keys in this PC's ~/.ssh.
   const grp = await ev(`(() => { const row = ${sw}.closest('.s-row'); const h = row.previousElementSibling; h.scrollIntoView({ block: 'center' });
     const a = h.getBoundingClientRect(), b = row.getBoundingClientRect(); return { x: Math.min(a.x, b.x) - 8, y: a.y - 8, width: Math.max(a.right, b.right) - Math.min(a.x, b.x) + 16, height: b.bottom - a.y + 16 }; })()`);
@@ -170,7 +205,12 @@ try {
   check('settings: saved off', JSON.parse(fs.readFileSync(P('data/state.json'), 'utf8')).settings?.sshFlags, false);
   await key('Escape', 'Escape', 27);
   await sleep(500);
+  check('sidebar hidden + setting off: no geo_lookup in 2 h of page time', await callsIn(12), 0);
+  await click(sideToggle);
+  await sleep(600);
+  check('sidebar shown again', await ev('!!document.querySelector("aside.side")'), true);
   check('turned off: no flag or mark in the sidebar', await ev(`document.querySelectorAll('aside.side .geo').length`), 0);
+  check('sidebar shown + setting off: no geo_lookup in 1 h of page time', await callsIn(6), 0);
   ws.close();
 } catch (e) {
   out.ok = false; out.error = String(e?.stack ?? e);

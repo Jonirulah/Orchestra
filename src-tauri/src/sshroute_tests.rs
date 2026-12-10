@@ -126,3 +126,30 @@ fn glob_basics() {
     assert!(glob("*.corp", "x.y.corp"));
     assert!(!glob("*.corp", "corp"));
 }
+
+#[test]
+fn load_user_reads_the_file_and_its_includes_from_disk() {
+    let dir = std::env::temp_dir().join(format!("orch-sshroute-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("conf.d")).unwrap();
+    std::fs::write(dir.join("config"), "Include conf.d/*.conf\nHost web\n    HostName 192.0.2.10\n").unwrap();
+    std::fs::write(dir.join("conf.d").join("corp.conf"), "Host *.corp\n    ProxyJump bastion\n").unwrap();
+    std::fs::write(dir.join("conf.d").join("other.txt"), "Host *\n    ProxyJump never\n").unwrap();
+    // Only this test sets the variable (nothing else in the tests reads the user's config).
+    std::env::set_var("ORCHESTRA_SSH_CONFIG", dir.join("config"));
+    let items = load_user();
+    std::env::remove_var("ORCHESTRA_SSH_CONFIG");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(route(&items, "db.corp").via_proxy(), "relative Include with a glob, from the config's folder");
+    assert!(!route(&items, "web").via_proxy(), "*.conf only: other.txt is not read");
+    assert_eq!(route(&items, "web").hostname.as_deref(), Some("192.0.2.10"));
+}
+
+#[test]
+fn quoted_arguments_stay_one_word() {
+    assert_eq!(words(r#"exec "check host" host *.corp"#), vec!["exec", "check host", "host", "*.corp"]);
+    assert_eq!(words(r#"  "a b"c  d "" "#), vec!["a bc", "d", ""]);
+    // `host` inside the quoted exec command is not a criterion: the line stays unknown, so the jump makes it unsure.
+    let x = r("Match exec \"ping host\" foo\n    ProxyJump b\n", "x.com");
+    assert!(x.unsure, "{x:?}");
+    assert!(r("Host \"*.corp\"\n    ProxyJump b\n", "a.corp").via_proxy());
+}
