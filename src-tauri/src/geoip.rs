@@ -1,11 +1,16 @@
 //! `geo_lookup`: country and network (ASN) of the SSH hosts in the sidebar, for the flag next to each one.
 //!
-//! Fully local. The name is resolved with the system resolver (what `ssh` itself does when connecting) and the address is
-//! looked up in the DB-IP Lite databases embedded in the executable at build time (build.rs, scripts/geoip-update.mjs;
-//! CC BY 4.0). No address is ever sent to a geolocation service. Nothing is connected to, and no host is logged.
+//! The name is first taken through `~/.ssh/config` the way ssh reads it (sshroute.rs): a name that ssh reaches through
+//! `ProxyJump` / `ProxyCommand`, or whose route can't be worked out safely, is not resolved at all. Then its `HostName`
+//! is resolved with the system resolver, as ssh does when it connects (so the name does go to the DNS server, like
+//! every ssh connection), except single-label and local-only names (.local, .lan, .home.arpa, .internal, .localdomain),
+//! which would be broadcast on the LAN (LLMNR / mDNS). The address is looked up in the DB-IP Lite databases embedded in
+//! the executable at build time (build.rs, scripts/geoip-update.mjs; CC BY 4.0): no address is sent to a geolocation
+//! service. Nothing is connected to, and no host is logged.
 //!
-//! Errors are generic ('invalid' | 'unresolved' | 'timeout'), never the OS text. Whether an address is private, loopback,
-//! Tailscale… is decided by the UI (src/lib/geoflag.ts): this only reports what the address is and what the databases say.
+//! Errors are generic ('invalid' | 'jump' | 'skipped' | 'unresolved' | 'timeout'), never the OS text. Whether an address
+//! is private, loopback, Tailscale… is decided by the UI (src/lib/geoflag.ts): this reports the address and what the
+//! databases say about it.
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, ToSocketAddrs};
@@ -80,25 +85,85 @@ pub fn parse_ip_literal(s: &str) -> Option<IpAddr> {
     s.parse::<IpAddr>().ok().map(|ip| ip.to_canonical())
 }
 
-/// Several A/AAAA records: the first IPv4, else the first IPv6 (deterministic: the resolver's order).
-pub fn pick(addrs: impl IntoIterator<Item = IpAddr>) -> Option<IpAddr> {
-    let all: Vec<IpAddr> = addrs.into_iter().map(|a| a.to_canonical()).collect();
-    all.iter().find(|a| a.is_ipv4()).or_else(|| all.first()).copied()
+/// `AddressFamily` of the ssh config: which addresses ssh would try.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Family {
+    Any,
+    V4,
+    V6,
 }
 
-fn resolve(name: &str) -> Result<IpAddr, &'static str> {
-    if !crate::net::valid_host(name) {
+/// Several A/AAAA records: the first one in the resolver's order (the one ssh tries first), of the family ssh is limited
+/// to if the config says so.
+pub fn pick(addrs: impl IntoIterator<Item = IpAddr>, family: Family) -> Option<IpAddr> {
+    addrs.into_iter().map(|a| a.to_canonical()).find(|a| match family {
+        Family::Any => true,
+        Family::V4 => a.is_ipv4(),
+        Family::V6 => a.is_ipv6(),
+    })
+}
+
+/// Names that only exist on the local network: resolving them broadcasts the name (LLMNR / mDNS), so they are skipped.
+pub fn local_only(host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    !h.contains('.')
+        || ["local", "lan", "home.arpa", "internal", "localdomain"]
+            .iter()
+            .any(|s| h == *s || h.ends_with(&format!(".{s}")))
+}
+
+/// What to resolve for a name as typed (saved host address or ~/.ssh/config alias), after the config: the host name
+/// and the address family, or why not ('invalid' | 'jump' | 'skipped').
+pub fn plan(cfg: &[crate::sshroute::Item], name: &str) -> Result<(String, Family), &'static str> {
+    let name = name.trim().to_ascii_lowercase();
+    if name.is_empty() || name.len() > 255 || name.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("invalid");
     }
-    if let Some(ip) = parse_ip_literal(name) {
-        return Ok(ip);
+    let r = crate::sshroute::route(cfg, &name);
+    if r.unsure {
+        return Err("skipped");
     }
-    // A name with ':' that isn't an IP (or a bracketed thing) can't be a DNS name.
-    if name.contains([':', '[', ']', '%']) {
-        return Err("invalid");
+    if r.via_proxy() {
+        return Err("jump");
     }
-    let addrs = (name, 0u16).to_socket_addrs().map_err(|_| "unresolved")?;
-    pick(addrs.map(|a| a.ip())).ok_or("unresolved")
+    let host = match r.hostname.as_deref() {
+        Some(h) => crate::sshroute::expand_hostname(h, &name).ok_or("skipped")?.to_ascii_lowercase(),
+        None => name,
+    };
+    if parse_ip_literal(&host).is_none() {
+        if !crate::net::valid_host(&host) || host.contains([':', '[', ']', '%']) {
+            return Err("invalid");
+        }
+        if local_only(&host) {
+            return Err("skipped");
+        }
+    }
+    let family = match r.address_family.as_deref().map(str::to_ascii_lowercase).as_deref() {
+        Some("inet") => Family::V4,
+        Some("inet6") => Family::V6,
+        _ => Family::Any,
+    };
+    Ok((host, family))
+}
+
+/// The system resolver (getaddrinfo, the one ssh uses). `host` comes from `plan`.
+fn resolve(host: &str, family: Family) -> Result<IpAddr, &'static str> {
+    if let Some(ip) = parse_ip_literal(host) {
+        return pick([ip], family).ok_or("unresolved");
+    }
+    let addrs = (host, 0u16).to_socket_addrs().map_err(|_| "unresolved")?;
+    pick(addrs.map(|a| a.ip()), family).ok_or("unresolved")
+}
+
+/// NAT64 (64:ff9b::/96): the address is an IPv4 one behind a translator; the databases know the IPv4.
+fn geo_address(ip: IpAddr) -> IpAddr {
+    if let IpAddr::V6(v6) = ip {
+        let o = v6.octets();
+        if o[..12] == [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] {
+            return IpAddr::V4(std::net::Ipv4Addr::new(o[12], o[13], o[14], o[15]));
+        }
+    }
+    ip
 }
 
 fn valid_iso(c: &str) -> bool {
@@ -107,6 +172,7 @@ fn valid_iso(c: &str) -> bool {
 
 /// Country code, ASN and organisation of an address, from whichever databases are present.
 pub fn lookup_ip<S: AsRef<[u8]>>(dbs: &Dbs<S>, ip: IpAddr) -> (Option<String>, Option<u32>, Option<String>) {
+    let ip = geo_address(ip);
     let country = dbs
         .country
         .as_ref()
@@ -137,12 +203,17 @@ fn one<S: AsRef<[u8]>>(dbs: &Dbs<S>, name: String, resolved: Result<IpAddr, &'st
     }
 }
 
-/// All names, resolved in parallel (≤ 8 threads) within `deadline`; same order as the input.
+/// Resolver used by `lookup_all`: the system one, or a fake in tests.
+pub type Resolver = fn(&str, Family) -> Result<IpAddr, &'static str>;
+
+/// All names, planned through the ssh config and resolved in parallel (≤ 8 threads) within `deadline`; same order as
+/// the input.
 pub fn lookup_all<S: AsRef<[u8]> + Sync>(
     dbs: &Dbs<S>,
+    cfg: &[crate::sshroute::Item],
     names: Vec<String>,
     deadline: Duration,
-    resolver: fn(&str) -> Result<IpAddr, &'static str>,
+    resolver: Resolver,
 ) -> Result<Vec<GeoResult>, String> {
     if names.len() > MAX_NAMES {
         return Err("too many names".into());
@@ -152,21 +223,28 @@ pub fn lookup_all<S: AsRef<[u8]> + Sync>(
         return Ok(vec![]);
     }
     let names: Vec<String> = names.into_iter().map(|s| s.chars().take(255).collect()).collect();
-    let queue: Arc<Mutex<VecDeque<(usize, String)>>> = Arc::new(Mutex::new(names.iter().cloned().enumerate().collect()));
+    let mut out: Vec<Option<Result<IpAddr, &'static str>>> = vec![None; n];
+    let mut jobs = VecDeque::new();
+    for (i, name) in names.iter().enumerate() {
+        match plan(cfg, name) {
+            Ok((host, family)) => jobs.push_back((i, host, family)),
+            Err(e) => out[i] = Some(Err(e)),
+        }
+    }
+    let queue: Arc<Mutex<VecDeque<(usize, String, Family)>>> = Arc::new(Mutex::new(jobs));
     let (tx, rx) = mpsc::channel::<(usize, Result<IpAddr, &'static str>)>();
-    for _ in 0..n.min(MAX_THREADS) {
+    for _ in 0..queue.lock().len().min(MAX_THREADS) {
         let (q, tx) = (queue.clone(), tx.clone());
         std::thread::spawn(move || loop {
             let job = q.lock().pop_front();
-            let Some((i, name)) = job else { break };
-            if tx.send((i, resolver(&name))).is_err() {
+            let Some((i, host, family)) = job else { break };
+            if tx.send((i, resolver(&host, family))).is_err() {
                 break; // the call already gave up waiting
             }
         });
     }
     drop(tx);
     let end = Instant::now() + deadline;
-    let mut out: Vec<Option<Result<IpAddr, &'static str>>> = vec![None; n];
     while out.iter().any(|r| r.is_none()) {
         match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
             Ok((i, r)) => out[i] = Some(r),
@@ -198,7 +276,7 @@ fn epoch_date(secs: u64) -> Option<String> {
 
 #[tauri::command]
 pub async fn geo_lookup(names: Vec<String>) -> Result<Vec<GeoResult>, String> {
-    tauri::async_runtime::spawn_blocking(move || lookup_all(embedded(), names, DEADLINE, resolve))
+    tauri::async_runtime::spawn_blocking(move || lookup_all(embedded(), &crate::sshroute::load_user(), names, DEADLINE, resolve))
         .await
         .map_err(|_| "lookup failed".to_string())?
 }
