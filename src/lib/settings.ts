@@ -192,6 +192,9 @@ export interface Settings {
   latencyFailsBad: number;
   /** "42 ms" (true) or just "42" (false). */
   latencyShowUnit: boolean;
+  /** Country flag next to each SSH host in the sidebar, with the network (ASN) in its tooltip. Local lookup only:
+   *  system resolver + the DB-IP Lite databases built into the app (geoflag.ts, geoip.rs). */
+  sshFlags: boolean;
   // --- Git (chip with the branch in the pane header; local panes only) ---
   /** Show the git branch chip in the header of local panes. */
   gitChip: boolean;
@@ -308,6 +311,7 @@ export const DEFAULTS: Settings = {
   latencySamples: 30,
   latencyFailsBad: 3,
   latencyShowUnit: true,
+  sshFlags: true,
   gitChip: true,
   gitCounts: true,
   gitIntervalSec: 5,
@@ -377,6 +381,7 @@ export const SECTION_KEYS = {
     'sshAutoReconnect', 'sshReconnectMaxAttempts', 'sshReconnectFirstDelaySec', 'sshReconnectFactor', 'sshReconnectMaxDelaySec',
     'sshReconnectMinUpSec', 'sshReconnectCodes', 'sshReconnectFlash',
     'latencyBadge', 'latencyIntervalSec', 'latencyTimeoutSec', 'latencyWarnMs', 'latencyBadMs', 'latencySamples', 'latencyFailsBad', 'latencyShowUnit',
+    'sshFlags',
   ],
 } as const satisfies Record<string, readonly (keyof Settings)[]>;
 export type SectionId = keyof typeof SECTION_KEYS;
@@ -509,6 +514,7 @@ export function clampSettings(raw: unknown): Settings {
     latencySamples: num(r.latencySamples, LIMITS.latencySamples, D.latencySamples),
     latencyFailsBad: num(r.latencyFailsBad, LIMITS.latencyFailsBad, D.latencyFailsBad),
     latencyShowUnit: bool(r.latencyShowUnit, D.latencyShowUnit),
+    sshFlags: bool(r.sshFlags, D.sshFlags),
     gitChip: bool(r.gitChip, D.gitChip),
     gitCounts: bool(r.gitCounts, D.gitCounts),
     gitIntervalSec: num(r.gitIntervalSec, LIMITS.gitIntervalSec, D.gitIntervalSec),

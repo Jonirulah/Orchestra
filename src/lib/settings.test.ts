@@ -294,6 +294,7 @@ test('ssh connection settings: documented defaults', () => {
   assert.equal(DEFAULTS.sshReconnectFlash, true);
   assert.equal(DEFAULTS.latencyBadge, true);
   assert.equal(DEFAULTS.latencyShowUnit, true);
+  assert.equal(DEFAULTS.sshFlags, true, 'country flags are local: on by default');
 });
 
 test('ssh connection settings: every number is clamped to its range, junk falls back to the default, old states load with defaults', () => {
@@ -308,13 +309,14 @@ test('ssh connection settings: every number is clamped to its range, junk falls 
   assert.equal(clampSettings({ sshReconnectFactor: 1.46 }).sshReconnectFactor, 1.5, 'factor keeps one decimal');
   assert.equal(clampSettings({ sshReconnectMaxAttempts: 0 }).sshReconnectMaxAttempts, 0, '0 = unlimited is allowed');
   const old: Record<string, unknown> = { ...DEFAULTS };
-  for (const k of [...Object.keys(NUM_RANGES), 'sshAutoReconnect', 'sshReconnectCodes', 'sshReconnectFlash', 'latencyBadge', 'latencyShowUnit']) delete old[k];
+  for (const k of [...Object.keys(NUM_RANGES), 'sshAutoReconnect', 'sshReconnectCodes', 'sshReconnectFlash', 'latencyBadge', 'latencyShowUnit', 'sshFlags']) delete old[k];
   const s = clampSettings(old) as unknown as Record<string, unknown>;
   for (const [k, [, , def]] of Object.entries(NUM_RANGES)) assert.equal(s[k], def, k);
+  assert.equal(s.sshFlags, true, 'a state saved before the flags existed gets them on');
 });
 
 test('ssh connection settings: booleans and the exit-code choice reject junk', () => {
-  for (const k of ['sshAutoReconnect', 'sshReconnectFlash', 'latencyBadge', 'latencyShowUnit'] as const) {
+  for (const k of ['sshAutoReconnect', 'sshReconnectFlash', 'latencyBadge', 'latencyShowUnit', 'sshFlags'] as const) {
     const d = DEFAULTS[k];
     assert.equal(clampSettings({ [k]: !d })[k], !d, k);
     for (const bad of ['yes', 1, 0, null, {}]) assert.equal(clampSettings({ [k]: bad })[k], d, `${k} ${String(bad)}`);
@@ -344,13 +346,13 @@ test('Reset section (SSH) restores every reconnect/latency setting and nothing o
   const cur = clampSettings({
     sshAutoReconnect: false, sshReconnectMaxAttempts: 0, sshReconnectFirstDelaySec: 9, sshReconnectFactor: 3, sshReconnectMaxDelaySec: 100,
     sshReconnectMinUpSec: 0, sshReconnectCodes: '255', sshReconnectFlash: false, latencyBadge: false, latencyIntervalSec: 30, latencyTimeoutSec: 7,
-    latencyWarnMs: 10, latencyBadMs: 20, latencySamples: 100, latencyFailsBad: 9, latencyShowUnit: false, fontSize: 20, sshHostKeyPolicy: 'accept-new',
+    latencyWarnMs: 10, latencyBadMs: 20, latencySamples: 100, latencyFailsBad: 9, latencyShowUnit: false, sshFlags: false, fontSize: 20, sshHostKeyPolicy: 'accept-new',
   });
   const r = resetSection(cur, 'sshkeys');
   assert.deepEqual({ ...r, fontSize: 0 }, { ...DEFAULTS, fontSize: 0 });
   assert.equal(r.fontSize, 20);
   for (const k of Object.keys(NUM_RANGES)) assert.ok(SECTION_KEYS.sshkeys.includes(k as never), k);
-  for (const k of ['sshAutoReconnect', 'sshReconnectCodes', 'sshReconnectFlash', 'latencyBadge', 'latencyShowUnit']) assert.ok(SECTION_KEYS.sshkeys.includes(k as never), k);
+  for (const k of ['sshAutoReconnect', 'sshReconnectCodes', 'sshReconnectFlash', 'latencyBadge', 'latencyShowUnit', 'sshFlags']) assert.ok(SECTION_KEYS.sshkeys.includes(k as never), k);
 });
 
 test('ssh connection settings can be imported (and are validated on the way in)', () => {

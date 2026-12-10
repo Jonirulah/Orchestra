@@ -15,3 +15,8 @@ dev.ps1
 .vscode/
 .idea/
 Thumbs.db
+
+# DB-IP Lite databases for the SSH country flags (scripts/geoip-update.mjs; embedded at build time, not committed)
+src-tauri/geoip/*.mmdb
+src-tauri/geoip/*.tmp
+src-tauri/geoip/SOURCE.json

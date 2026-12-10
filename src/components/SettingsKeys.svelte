@@ -63,7 +63,9 @@
     try { keys = await be.sshKeysList(); } catch (e) { msg = { ok: false, text: String(e) }; }
     loading = false;
   }
-  onMount(() => { void load(); });
+  onMount(() => { void load(); void be.geoStatus().then((g) => (geoDb = g)).catch(() => {}); });
+  /** Which IP databases this build carries (country flags of SSH hosts). */
+  let geoDb = $state<be.GeoStatus | null>(null);
 
   async function generate() {
     if (!nameOk || busy) return;
@@ -170,6 +172,15 @@
     <div class="ctl"><Toggle value={s.sshReconnectFlash} label={t('settings.keys.reconnectFlashLabel')} onchange={(v) => app.setting('sshReconnectFlash', v)} /></div>
   </div>
 {/if}
+
+<h4 class="grp">{t('settings.keys.flagsTitle')}</h4>
+<div class="s-row">
+  <div class="lbl"><b>{t('settings.keys.flagsLabel')}</b>
+    <small>{t('settings.keys.flagsHint')}
+      {#if geoDb}{geoDb.country ? t('settings.keys.flagsDb', { date: geoDb.built ?? '?' }) : t('settings.keys.flagsNoDb')}{/if}
+      <a href="https://db-ip.com" onclick={(e) => { e.preventDefault(); be.openUrl('https://db-ip.com'); }}>{t('settings.keys.flagsCredit')}</a></small></div>
+  <div class="ctl"><Toggle value={s.sshFlags} label={t('settings.keys.flagsLabel')} onchange={(v) => app.setting('sshFlags', v)} /></div>
+</div>
 
 <h4 class="grp">{t('settings.keys.latencyTitle')}</h4>
 <div class="s-row">

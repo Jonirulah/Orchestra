@@ -52,4 +52,12 @@ export default {
   'sidebar.ssh.hostTitle': 'Connect · drag onto the grid to open it there, or among the hosts to reorder (Alt+↑/↓)',
   'sidebar.ssh.folderCount': '{n} hosts in this folder',
   'sidebar.ssh.fromConfigHead': 'From ~/.ssh/config',
+  // Neutral mark instead of a flag (geoflag.ts): first line of its tooltip, the address goes below.
+  'sidebar.ssh.geo.net.lan': 'Private network (LAN)',
+  'sidebar.ssh.geo.net.cgnat': 'Tailscale or carrier-grade NAT (100.64.0.0/10)',
+  'sidebar.ssh.geo.net.tailscale': 'Tailscale',
+  'sidebar.ssh.geo.net.loopback': 'This computer (loopback)',
+  'sidebar.ssh.geo.net.linklocal': 'Link-local address',
+  'sidebar.ssh.geo.net.reserved': 'Reserved or documentation address',
+  'sidebar.ssh.geo.netAria': 'Private network',
 } as const;

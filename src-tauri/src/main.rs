@@ -14,6 +14,7 @@ mod conpty_bundle;
 mod consumption;
 mod encbackup; // encrypted full backup: the plain one plus Orchestra's vault secrets
 mod fonts;
+mod geoip; // country flag + ASN of SSH hosts, from the embedded DB-IP Lite databases (local only)
 mod git;
 mod glass;
 mod guard;
@@ -140,6 +141,8 @@ fn main() {
             commands::home_dir,
             commands::open_url,
             net::net_ping,
+            geoip::geo_lookup,
+            geoip::geo_status,
             git::git_info,
             git::git_available,
             commands::set_close_to_tray,

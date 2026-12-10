@@ -110,6 +110,12 @@ const NONE: LatencyTarget = { kind: 'none' };
 const JUMP: LatencyTarget = { kind: 'jump' };
 const via = (c?: CfgEntry) => !!(c?.proxyJump?.trim() || c?.proxyCommand?.trim());
 
+/** Address behind a host name or ~/.ssh/config alias (HostName, Port; ProxyJump / ProxyCommand = jump). Also used by
+ *  the sidebar's country flags (geoflag.ts), so both features agree on which address a host is. */
+export function resolveSshTarget(name: string, explicitPort: number | undefined, cfg: readonly CfgEntry[]): LatencyTarget {
+  return resolve(name, explicitPort, cfg);
+}
+
 function resolve(name: string, explicitPort: number | undefined, cfg: readonly CfgEntry[]): LatencyTarget {
   const key = name.replace(/^\[(.*)\]$/, '$1');
   const c = cfg.find((x) => x.alias.toLowerCase() === key.toLowerCase());

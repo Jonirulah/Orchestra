@@ -52,4 +52,11 @@ export default {
   'sidebar.ssh.hostTitle': 'Conectar · arrástralo a la rejilla para abrirlo allí, o entre los hosts para reordenar (Alt+↑/↓)',
   'sidebar.ssh.folderCount': '{n} hosts en esta carpeta',
   'sidebar.ssh.fromConfigHead': 'De ~/.ssh/config',
+  'sidebar.ssh.geo.net.lan': 'Red privada (LAN)',
+  'sidebar.ssh.geo.net.cgnat': 'Tailscale o NAT de operador (100.64.0.0/10)',
+  'sidebar.ssh.geo.net.tailscale': 'Tailscale',
+  'sidebar.ssh.geo.net.loopback': 'Este equipo (loopback)',
+  'sidebar.ssh.geo.net.linklocal': 'Dirección de enlace local',
+  'sidebar.ssh.geo.net.reserved': 'Dirección reservada o de documentación',
+  'sidebar.ssh.geo.netAria': 'Red privada',
 } as const;

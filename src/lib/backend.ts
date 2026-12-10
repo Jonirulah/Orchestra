@@ -9,6 +9,7 @@ import type { ClaudeThemeFile } from './claudetheme.ts';
 import type { WindowEffect } from './settings.ts';
 import { demoAccounts, demoMcpBase, demoMcpDef, demoQuery, DEMO_CODEX_DEFAULT } from './demodata.ts';
 import type { KindDetect } from './agentkinds.ts';
+import type { GeoResult } from './geoflag.ts';
 import { demoScanReport, demoSessionReport, demoAdvice, demoReport } from './consumptiondemo.ts';
 
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -458,6 +459,30 @@ export async function netPing(targets: { id: string; host: string; port: number 
   return targets.map((t, i) => fail
     ? { id: t.id, ms: null, error: 'timeout' as const }
     : { id: t.id, ms: Math.max(1, centre + (((demoPingCalls.n * 7 + i * 13) % 41) - 20) * (centre > 100 ? 0.2 : 0.5)), error: null });
+}
+
+/**
+ * Country + network of SSH host names, for the sidebar flags (geoip.rs). Local only: system resolver and the DB-IP Lite
+ * databases built into the app; nothing is connected to and no address leaves the PC. `error` is generic:
+ * 'invalid' | 'unresolved' | 'timeout'. At most 64 names per call.
+ */
+export async function geoLookup(names: string[]): Promise<GeoResult[]> {
+  if (inTauri) return invoke<GeoResult[]>('geo_lookup', { names });
+  // Demo: a few fixed answers (no DNS in the browser); IP literals are echoed with no country.
+  const demo: Record<string, Partial<GeoResult>> = {
+    '10.0.0.5': { ip: '10.0.0.5' },
+    'github.com': { ip: '140.82.121.4', country: 'US', asn: 36459, org: 'GitHub, Inc.' },
+    '1.1.1.1': { ip: '1.1.1.1', country: 'AU', asn: 13335, org: 'Cloudflare, Inc.' },
+  };
+  return names.map((name) => {
+    const d = demo[name] ?? (/^[\d.]+$|:/.test(name) ? { ip: name } : { error: 'unresolved' });
+    return { name, ip: null, country: null, asn: null, org: null, error: null, ...d };
+  });
+}
+/** Which databases this build carries (Settings hint). The browser demo has none. */
+export interface GeoStatus { country: boolean; asn: boolean; built: string | null }
+export async function geoStatus(): Promise<GeoStatus> {
+  return inTauri ? invoke<GeoStatus>('geo_status') : { country: false, asn: false, built: null };
 }
 
 if (!inTauri && typeof window !== 'undefined') {

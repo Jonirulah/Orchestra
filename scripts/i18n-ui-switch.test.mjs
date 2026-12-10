@@ -24,6 +24,7 @@ const SAME = new Set([
   'agents.live.title', // «Second Opinion» (addon name)
   'agents.live.error', // «Error» is the same word
   'agents.live.tokens', // «{inp}→{out} tokens»
+  'sidebar.ssh.geo.net.tailscale', // «Tailscale» (product name)
 ]);
 
 test('there are keys for the UI areas', () => {
