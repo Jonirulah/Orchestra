@@ -54,6 +54,8 @@ export default {
   'ctx.hostsView.sort.manual': 'Manual order (drag to rearrange)',
   'ctx.hostsView.sort.name': 'Name (A to Z)',
   'ctx.hostsView.newFolder': 'New folder',
+  'ctx.hostsView.showConfig': 'Show hosts from ~/.ssh/config',
+  'ctx.configHosts.hide': 'Hide these hosts',
   'ctx.hostFolder.newSub': 'New subfolder',
   'ctx.host.save': 'Save host…',
   'ctx.hostFolder.expand': 'Expand',

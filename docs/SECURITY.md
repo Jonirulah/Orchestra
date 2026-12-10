@@ -539,6 +539,9 @@ too, and one more action sends it:
   so, and off after updating a state that already had remote Claude on, so an update never makes a click send a token) opens Claude there with the host's default, so it **sends a token without a
   menu**. Shift+click, Shift+Enter in the command palette (Ctrl+Shift+P) and *Connect (shell)* open the shell. Like `remoteClaude`, this setting is never
   imported from a pasted JSON or a backup (`NEVER_IMPORTED_KEYS`) and is not exported (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). Dragging a host onto the grid stays a shell.
+  The host row's **Claude here** button (shown on hover while remote Claude is on) follows the same rule and adds no path: it
+  launches the host's default in one click only where a click on the row would (`clickOpensClaudeOn`); otherwise it opens the
+  *Open Claude here* choices, and Shift+click opens the *Folder, name and arguments…* dialog (`hostrow.ts` `claudeButtonAction`).
 
 Why this is acceptable: every one of these paths ends in the same launch as before (`open({ kind: 'remoteclaude' })`), with the
 same Rust checks: the setting, a `claude-token:` entry, the exact `ssh` argument shape, and `StrictHostKeyChecking=yes`, so a
