@@ -42,6 +42,7 @@ export default {
   'lifecycle.picker.current': 'abierta aquí',
   'lifecycle.picker.elsewhere': 'abierta en otro panel',
   'lifecycle.picker.openHere': 'Abrir aquí',
+  'lifecycle.picker.pick': 'Reanudar esta',
   'lifecycle.picker.openNew': 'Panel nuevo',
   'lifecycle.picker.busy': 'Claude puede estar trabajando aquí: abrir otra conversación corta ese turno.',
   'lifecycle.picker.busyGo': 'Abrir igualmente',

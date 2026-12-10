@@ -88,6 +88,41 @@ with `copilot login`; only its usual folder is offered) and **Qwen Code** (`qwen
 `QWEN_HOME`). They get an account and panes, nothing else: no entry in the agents tree (their process names are not documented, so
 none is listed), no usage, hooks, MCP column or session check.
 
+## New session
+
+**+ Session** in the top bar (or `Ctrl+Shift+N`, *New session…* in the command palette, or *New session…* in an empty cell)
+opens one dialog for any new pane. It opens in the current tab (in that cell when opened from an empty cell).
+
+- **Where**: *This PC* or one of your saved hosts.
+- **What**: here, *Claude Code*, each other agent you have an account for (Codex, opencode, Antigravity…), *Codex · your own
+  login* when no Codex account is the default one, and each shell. On a host, *Claude Code*, *Codex* and *opencode* (each with
+  its own login on the server, as *Open Codex here*) and *Shell (SSH)*. A choice that can't be used is greyed out and the line
+  under it says why: no Claude account yet, or *remote Claude is off in Settings → Agents*.
+- **Project folder**: *Choose…* opens the folder picker here; on a host it lists the server's folders over SFTP (folders Orchestra
+  can't pass to the server, with quotes, `$`, `\`, `` ` `` or `!` in their path, are shown but can't be picked). Here the folder is a
+  full path (empty: the agents' folder from Settings → Agents, or your home folder) and must exist; on a host the usual
+  `~`, `~/app` or `/srv/app`. A shell's folder is optional; an SSH shell starts in the server's home folder.
+- **Name**: empty means the folder's name, numbered (`api 2`) when a pane with that name is open; the title Claude gives the
+  conversation replaces it later. A name you type stays, as if you had renamed the pane.
+- **Conversation** (Claude): *new*, or **Resume one…** lists the saved conversations of that folder (the same list as the
+  pane's history button) and the pane continues the one you pick. Conversations open in another pane can't be picked. Here it
+  needs one account chosen by hand (automatic and tags choose the account when the pane opens). On a host, if the conversation
+  is still running in a kept-alive session no pane has, the new pane reattaches to it (keep alive on, arguments as it was
+  started); one that a saved or closed tab holds is refused, with the tab's name.
+- **Account** (Claude): here *Automatic* (the account policy), a tag, or an account. On a host the same choices as *Open Claude
+  here*: the host's default, *Automatic*, tags, the accounts that can launch there (including login accounts) and **Server's own
+  login**. A host that shares one account among its Claude panes, with one already open, shows that account instead. Another
+  agent here asks which of its accounts.
+- **Keep alive (tmux)**, **Skip permissions** and **claude arguments** on a host, starting from the host's defaults, with *Use this
+  folder and these arguments as the host defaults* (see [Folder, name and arguments of one pane](#folder-name-and-arguments-of-one-pane)).
+  On this PC Claude has no per-pane arguments: skipping permissions is Settings → Agents → *Bypass permissions*, for every local pane.
+
+The dialog remembers the last place and, for each place, what you opened, the folder, the account (per kind) and keep alive, so
+opening the same thing again is `Ctrl+Shift+N`, Enter. On a host its own default account and Claude folder still come first.
+This memory stays on this computer: it is not in backups and not in the settings you copy as JSON. Enter only opens from a text
+field, never in the first moment after the dialog appears (keys you typed ahead for a terminal don't launch anything) and never
+while the conversation list or the folder browser is open.
+
 ## Workspaces and the grid
 
 Each tab at the top is a workspace: a grid of panes with its own layout.
@@ -222,7 +257,7 @@ choice, a click shows the list of accounts instead. A host whose key is not know
 to connect once and accept the key.
 
 **Codex and opencode on a server.** Right-click a saved host → *Open Claude here* (or *…, kept alive*) → **Open Codex here** or
-**Open opencode here**, or choose the **Agent** in *Folder, name and arguments…* (folder, name, keep alive and the agent's own
+**Open opencode here**, or choose it as **What** in the [New session](#new-session) dialog (folder, name, keep alive and the agent's own
 flags, such as `--model=gpt-5`). They run with **their own login on the server**: sign in there once (`codex login`, or
 `opencode auth login` / `/connect`), in the pane or a shell; Orchestra sends no account or token. Orchestra learns which
 conversation a pane started from the server a few seconds after you send a message, and resumes it on reconnect, restart,
@@ -291,7 +326,9 @@ folder doesn't exist or no token arrives, the pane says so in one line and nothi
 
 #### Folder, name and arguments of one pane
 
-Right-click the host → **Open Claude here** → **Folder, name and arguments…** (also under *kept alive*). The dialog asks for:
+Right-click the host → **Open Claude here** → **Folder, name and arguments…** (also under *kept alive*), or Shift+click its
+**Claude here** button. It opens the [New session](#new-session) dialog with that host and Claude already chosen. For Claude on a
+host it asks for:
 
 - **Account**: the host default, *Automatic*, a tag, an account, or **Server's own login** (below).
 - **Folder on the server** (`~`, `~/app`, `/srv/app`), starting from the host's.

@@ -204,6 +204,7 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             commands::claude_theme_set,
             commands::ssh_config_hosts,
             commands::home_dir,
+            commands::dir_exists,
             commands::open_url,
             net::net_ping,
             geoip::geo_lookup,

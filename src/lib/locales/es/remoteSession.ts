@@ -1,5 +1,5 @@
 export default {
-  // Claude en hosts SSH: carpeta, nombre y argumentos por panel, el login propio del servidor, conversación nueva (remotelaunch.ts, OpenClaudeDialog.svelte)
+  // Claude en hosts SSH: carpeta, nombre y argumentos por panel, el login propio del servidor, conversación nueva (remotelaunch.ts, NewSessionDialog.svelte)
   'remote.session.serverLogin': 'Login propio del servidor',
   'remote.session.serverLoginHint': 'el claude que ya tiene sesión en el servidor · sin token',
   'remote.session.paneTitle': '{name} @ {host}',
@@ -8,15 +8,10 @@ export default {
   'remote.session.newTitle': 'Reiniciar con una conversación nueva',
   'remote.session.newConfirm': 'Claude puede estar trabajando · ¿conversación nueva?',
   'remote.session.ctx.options': 'Carpeta, nombre y argumentos…',
-  'remote.session.dialog.title': 'Abrir Claude en {host}',
-  'remote.session.dialog.account': 'Cuenta',
   'remote.session.dialog.hostDefault': 'Por defecto del host ({name})',
   'remote.session.dialog.auto': 'Automática (política de cuentas)',
   'remote.session.dialog.tag': 'Etiqueta: {tag}',
-  'remote.session.dialog.folder': 'Carpeta en el servidor',
   'remote.session.dialog.folderHint': '~, ~/carpeta o /carpeta, sin comillas, $, \\, ` ni !',
-  'remote.session.dialog.name': 'Nombre',
-  'remote.session.dialog.namePlaceholder': 'opcional; el /rename de Claude también lo cambia',
   'remote.session.dialog.keepAlive': 'Mantener viva (tmux): sobrevive a un corte de conexión y a cerrar Orchestra',
   'remote.session.dialog.skip': 'Saltar permisos (--dangerously-skip-permissions)',
   'remote.session.dialog.args': 'Argumentos de claude',

@@ -26,6 +26,8 @@ import { SI_DEFAULT_FILES, SI_DEFAULT_GLOBS, SI_DEFAULT_LINES, SI_LEVELS, SI_LIM
 import type { SiLevel, SiTrigger } from './simode.ts';
 import { cleanSidebarLayout, defaultSidebarLayout } from './sidebarlayout.ts';
 import type { SidebarLayout } from './sidebarlayout.ts';
+import { cleanMemory } from './newsession.ts';
+import type { NewSessionMemory } from './newsession.ts';
 
 /** Must match `version` in src-tauri/tauri.conf.json (a test watches it). */
 export const APP_VERSION = '0.6.2';
@@ -265,6 +267,9 @@ export interface Settings {
   /** Last account "Open Claude here → Automatic" picked (round-robin and ties among the accounts with a token). Its own
    *  pointer, so a remote pick (maybe a token-only account) never moves the local rotation. */
   lastRemoteAccountId?: string;
+  /** The New session dialog's last choice (newsession.ts): the place and, per place, what, folder, account and keep alive, so a
+   *  repeat is just Enter. Internal: never exported in a backup nor taken from one (it names hosts and accounts of this PC). */
+  newSessionLast?: NewSessionMemory;
 }
 
 export const DEFAULTS: Settings = {
@@ -598,6 +603,8 @@ export function clampSettings(raw: unknown): Settings {
   if (s.latencyBadMs <= s.latencyWarnMs) s.latencyBadMs = s.latencyWarnMs + 1; // warn ≤ 2000 < 5000: always fits
   if (typeof r.lastAccountId === 'string' && r.lastAccountId) s.lastAccountId = r.lastAccountId.slice(0, 100);
   if (typeof r.lastRemoteAccountId === 'string' && r.lastRemoteAccountId) s.lastRemoteAccountId = r.lastRemoteAccountId.slice(0, 100);
+  const ns = cleanMemory(r.newSessionLast);
+  if (ns) s.newSessionLast = ns;
   return s;
 }
 
@@ -640,6 +647,8 @@ export function parseImport(text: string, cur: Settings): ImportResult {
   const ignored = Object.keys(raw).filter((k) => !known.has(k) || NEVER_IMPORTED.includes(k));
   if (!applied.length) return { ok: false, error: t('store.import.noKnownSettings') };
   const merged = { ...cur, ...raw, usageQuery: cur.usageQuery, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote, remoteAgentEnv: cur.remoteAgentEnv };
+  // The New session dialog's last choice is this PC's own (its hosts and accounts): never from a pasted JSON.
+  if (cur.newSessionLast) merged.newSessionLast = cur.newSessionLast; else delete (merged as Record<string, unknown>).newSessionLast;
   return { ok: true, settings: clampSettings(merged), applied, ignored };
 }
 

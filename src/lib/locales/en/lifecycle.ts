@@ -43,6 +43,7 @@ export default {
   'lifecycle.picker.elsewhere': 'open in another pane',
   'lifecycle.picker.openHere': 'Open here',
   'lifecycle.picker.openNew': 'New pane',
+  'lifecycle.picker.pick': 'Resume this one',
   'lifecycle.picker.busy': 'Claude may be working here: opening another conversation cuts that turn.',
   'lifecycle.picker.busyGo': 'Open anyway',
   'lifecycle.picker.close': 'Close',

@@ -1,17 +1,28 @@
 <script lang="ts">
   // The saved conversations of a Claude pane's folder, here or on its server (plan F3.5): open one in this pane or in a new
   // pane next to it. A conversation another pane has open can't be opened again (two Claudes on one transcript).
-  import { onMount } from 'svelte';
+  // Pick mode (`pick`, the New session dialog's "Resume one…"): the conversations of a folder with no pane yet; a click picks
+  // one and hands it back (`onpick`).
+  import { onMount, untrack } from 'svelte';
   import { app } from '../lib/store.svelte.ts';
   import { t } from '../lib/i18n.ts';
   import { conversationPlace, conversationTitle, filterConversations } from '../lib/conversations.ts';
   import { fmtDate } from '../lib/sftp.ts';
   import type { ConversationRow } from '../lib/backend.ts';
 
-  const paneId = app.conversationPicker!.paneId;
-  const pane = app.paneById(paneId)!;
-  const host = pane.remote ? app.hosts.find((h) => h.id === pane.ref) : undefined;
-  const folder = app.pickerFolder(pane);
+  let { pick, onpick, onclose }: {
+    pick?: { where: { hostId: string } | { accountId: string }; cwd: string };
+    onpick?: (c: ConversationRow) => void;
+    onclose?: () => void;
+  } = $props();
+
+  // What it lists is fixed when it opens (the dialog re-mounts it for another folder).
+  const pk = untrack(() => pick);
+  const paneId = pk ? '' : app.conversationPicker!.paneId;
+  const pane = pk ? undefined : app.paneById(paneId)!;
+  const hostId = pk ? ('hostId' in pk.where ? pk.where.hostId : undefined) : pane?.remote ? pane.ref : undefined;
+  const host = hostId ? app.hosts.find((h) => h.id === hostId) : undefined;
+  const folder = pk ? pk.cwd : app.pickerFolder(pane!);
   let rows = $state<ConversationRow[] | null>(null);
   let missing = $state(false);
   let error = $state('');
@@ -19,17 +30,17 @@
   let ask = $state<string | null>(null);
   let input = $state<HTMLInputElement>();
   const shown = $derived(rows ? filterConversations(rows, query) : []);
-  const here = $derived(app.conversationOf(pane));
-  const elsewhere = $derived(app.conversationsOpenElsewhere(pane));
+  const here = $derived(pane ? app.conversationOf(pane) : undefined);
+  const elsewhere = $derived(pane ? app.conversationsOpenElsewhere(pane) : pk ? app.conversationsOpenOn(pk.where) : new Set<string>());
 
   onMount(() => {
     input?.focus();
-    app.listConversations(paneId)
+    (pk ? app.listFolderConversations(pk.where, pk.cwd) : app.listConversations(paneId))
       .then((l) => { rows = l.conversations; missing = l.missingFolder; })
       .catch((e) => { error = e instanceof Error ? e.message : String(e); rows = []; });
   });
 
-  function close() { app.conversationPicker = null; }
+  function close() { if (onclose) onclose(); else app.conversationPicker = null; }
   async function open(c: ConversationRow, where: 'here' | 'new', force = false) {
     const r = await app.openConversation(paneId, c.id, where, force);
     if (r === 'busy') { ask = c.id; return; }
@@ -68,8 +79,12 @@
                 {/if}
               </div>
               <div class="acts">
-                <button class="btn small" disabled={place !== 'free'} onclick={() => void open(c, 'here')}>{t('lifecycle.picker.openHere')}</button>
-                <button class="btn small" disabled={place !== 'free'} onclick={() => void open(c, 'new')}>{t('lifecycle.picker.openNew')}</button>
+                {#if onpick}
+                  <button class="btn small" disabled={place !== 'free'} onclick={() => onpick(c)}>{t('lifecycle.picker.pick')}</button>
+                {:else}
+                  <button class="btn small" disabled={place !== 'free'} onclick={() => void open(c, 'here')}>{t('lifecycle.picker.openHere')}</button>
+                  <button class="btn small" disabled={place !== 'free'} onclick={() => void open(c, 'new')}>{t('lifecycle.picker.openNew')}</button>
+                {/if}
               </div>
             </li>
           {/each}

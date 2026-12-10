@@ -25,6 +25,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
   {
     titleKey: 'shortcuts.groupPanes',
     items: [
+      { keys: 'Ctrl+Shift+N', whatKey: 'shortcuts.newSession' },
       { keys: 'Ctrl+Shift+T', whatKey: 'shortcuts.newTerminal' },
       { keys: 'Ctrl+Shift+W', whatKey: 'shortcuts.closePane' },
       { keys: 'Ctrl+Shift+Enter', whatKey: 'shortcuts.maximizePane' },

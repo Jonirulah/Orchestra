@@ -176,6 +176,10 @@ export async function sshConfigHosts(): Promise<SshConfigHost[]> {
   return invoke('ssh_config_hosts');
 }
 export async function homeDir(): Promise<string> { return inTauri ? invoke('home_dir') : 'C:\\Users\\demo'; }
+/** Is it an existing folder, given as a full path (commands.rs `dir_exists`)? The demo says yes to any path under C:\Users\demo. */
+export async function dirExists(path: string): Promise<boolean> {
+  return inTauri ? invoke<boolean>('dir_exists', { path }) : /^C:\\Users\\demo(?:\\|$)/i.test(path);
+}
 export async function loadState(): Promise<string | null> {
   if (!inTauri) return localStorage.getItem('orchestra-state');
   return invoke('load_state');

@@ -111,6 +111,9 @@
         <span>{t('grid.empty.add')}</span>
         <small>{t('grid.empty.dragHint')}</small>
       </button>
+      <div class="quick">
+        <button class="qchip auto" onclick={() => app.openNewSession({}, c)} title={t('new.session.buttonTitle')}>{t('palette.newSession')}</button>
+      </div>
       {#if app.accounts.length}
         <div class="quick">
           {#each app.accounts as a (a.id)}

@@ -430,6 +430,7 @@ Funcionan aunque un terminal tenga el foco. Todavía no se pueden reasignar. La 
 | `Ctrl+Shift+P` | Paleta de comandos |
 | `Ctrl+Shift+B` | Mostrar / ocultar la barra lateral |
 | `Esc` | Cerrar el diálogo abierto |
+| `Ctrl+Shift+N` | Nueva sesión (dónde, qué, carpeta, cuenta…) |
 | `Ctrl+Shift+T` | Terminal nuevo (primer shell) |
 | `Ctrl+Shift+W` | Cerrar el panel enfocado |
 | `Ctrl+Shift+Enter` | Maximizar / restaurar el panel enfocado |

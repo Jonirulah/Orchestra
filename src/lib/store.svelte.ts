@@ -75,6 +75,7 @@ import { cleanOverride } from './statusbar.ts';
 import { playSound } from './sounds.ts';
 import type { ItemId } from './statusbar.ts';
 import { hostPaneCount, hostPanesIn } from './hostsessions.ts';
+import * as NS from './newsession.ts';
 import { canDeleteHost } from './hostrow.ts';
 import { DEFAULT_THEME, MAX_CUSTOM_THEMES, hasTheme, resolveTheme } from './themes.ts';
 import type { ThemeDef } from './themes.ts';
@@ -141,15 +142,17 @@ export interface HostKeyPrompt {
   busy?: boolean;
 }
 
+/** `name`: the pane's own name from the New session dialog (as a double-click on its title would give it); `cwd` for a shell or
+ *  plain Codex: the folder it starts in (the home folder otherwise). */
 export type OpenReq =
-  | { kind: 'shell'; id: string }
-  | { kind: 'host'; id: string }
+  | { kind: 'shell'; id: string; cwd?: string; name?: string }
+  | { kind: 'host'; id: string; name?: string }
   | { kind: 'sshconfig'; alias: string }
   /** `tagId`: opened through that account tag (the pane remembers it for rotation). */
-  | { kind: 'claude'; accountId: string; resume?: boolean; cwd?: string; tagId?: string; resumeId?: string }
-  | { kind: 'codex' }
+  | { kind: 'claude'; accountId: string; resume?: boolean; cwd?: string; tagId?: string; resumeId?: string; name?: string; autoName?: boolean }
+  | { kind: 'codex'; cwd?: string; name?: string }
   /** Codex or opencode account (or any): `login` = its sign-in instead of the agent. */
-  | { kind: 'account'; accountId: string; login?: boolean; cwd?: string }
+  | { kind: 'account'; accountId: string; login?: boolean; cwd?: string; name?: string }
   | { kind: 'quick'; text: string }
   | { kind: 'sshinstall'; hostId: string; pubPath: string }
   /** Claude Code ON a saved host, with that account's `claude setup-token` token (opt-in; see remotelaunch.ts). */
@@ -165,7 +168,8 @@ function freshRemote(r: RemoteClaudePane): RemoteClaudePane {
   return { ...rest, sessionId: newSessionId(), ...(r.tmux ? { tmux: newTmuxName() } : {}), ...(r.agent ? { agentSince: Date.now() } : {}) };
 }
 
-export interface RemoteOpts { cwd?: string; name?: string; args?: string[]; sessionId?: string; tmux?: string; agent?: RemoteAgentKind }
+/** `autoName`: a numbered suggestion from the New session dialog, kept as the name Claude gave the pane (its title replaces it). */
+export interface RemoteOpts { cwd?: string; name?: string; autoName?: string; args?: string[]; sessionId?: string; tmux?: string; agent?: RemoteAgentKind }
 /** What a remote pane can switch to: an account holding a token, or the server's own login. */
 type SwitchTarget = { id: string; name: string };
 
@@ -358,8 +362,24 @@ class AppState {
   keptDialog = $state<{ hostId: string } | null>(null);
   /** Panes opened from the picker: their first launch resumes the chosen conversation even with "Resume conversations" off. */
   private forcedResume = new Set<string>();
-  /** "Open Claude here…" is open for this host. */
-  openClaudeDialog = $state<{ hostId: string; keepAlive: boolean; canKeep: boolean } | null>(null);
+  /** The New session dialog is open (NewSessionDialog.svelte, newsession.ts): from "+ Session", Ctrl+Shift+N, the palette, an
+   *  empty cell (`cell`), or a host's "Folder, name and arguments…" (`preset`: that host, Claude, the menu's keep alive). */
+  newSession = $state<{ preset: NS.Preset; canKeep: boolean; cell?: { col: number; row: number } } | null>(null);
+  /** Opens the New session dialog. Keep alive is only offered in the app (the browser demo has no server). */
+  openNewSession(preset: NS.Preset = {}, cell?: { col: number; row: number }): void {
+    this.newSession = { preset, canKeep: be.inTauri, ...(cell ? { cell } : {}) };
+  }
+  /** The New session dialog's last choice (settings.ts `newSessionLast`: internal, never in a backup). */
+  rememberNewSession(m: NS.NewSessionMemory | undefined): void {
+    if (!m) return;
+    this.settings.newSessionLast = m;
+    this.persist();
+  }
+  /** Some dialog is open (Ctrl+Shift+N doesn't open another one over it). */
+  get anyModalOpen(): boolean {
+    return !!(this.newSession || this.paletteOpen || this.settingsOpen || this.hostDialog || this.hostImport || this.accountDialog || this.hostKeyPrompt
+      || this.conversationPicker || this.keptDialog || this.sshPrompts.length || this.mcpApprovals.length);
+  }
   /** A remote account switch that would cut a running turn or unsent text: the pane shows a strip that asks first. */
   switchAsk = $state<{ paneId: string; accountId: string; name: string; busy: string[]; next?: boolean } | null>(null);
   /** Accounts whose usage-limit notice was seen: id -> epoch s until it resets. Saved in `state.json` (`accountLimits`,
@@ -1796,26 +1816,28 @@ class AppState {
     this.agyTimer = window.setInterval(tick, 60_000);
   }
 
-  /** Opens Claude with the account dictated by the chosen policy, or by a tag's queue and policy when `tagId` is given. */
-  openAuto(target?: { col: number; row: number }, tagId?: string): void {
+  /** Opens Claude with the account dictated by the chosen policy, or by a tag's queue and policy when `tagId` is given.
+   *  `opts`: the folder and name from the New session dialog. Returns whether a pane was opened (no account to pick: a notice). */
+  openAuto(target?: { col: number; row: number }, tagId?: string, opts: NS.NameReq & { cwd?: string } = {}): boolean {
     const now = Date.now() / 1000;
     // A limit notice seen earlier (also before a restart) counts like a full window.
     const cands = this.claudeAccounts.map((acc) => ({ acc, loggedIn: !!this.profileOf(acc)?.loggedIn, quota: withLimitNotice(this.quota[acc.id], this.marks[acc.id], now) }));
     let pick;
     if (tagId) {
       const tag = this.accountTags.find((x) => x.id === tagId);
-      if (!tag) return;
+      if (!tag) return false;
       // Token-only members are not candidates here (they have no folder): only the folder ones.
       pick = TG.chooseForTag($state.snapshot(tag) as AccountTag, cands, now);
-      if (!pick) { this.toast(t('store.toast.tagNoAccount', { tag: tag.name })); return; }
+      if (!pick) { this.toast(t('store.toast.tagNoAccount', { tag: tag.name })); return false; }
       this.setTags(TG.markUsed(this.tagsCopy(), tag.id, pick.acc.id)); // the tag's own pointer; the global one stays as it was
     } else {
       pick = pickAccount(this.settings.accountPolicy, cands, this.settings.lastAccountId, now);
-      if (!pick) { this.toast(t('store.toast.noAccountLoggedIn')); return; }
+      if (!pick) { this.toast(t('store.toast.noAccountLoggedIn')); return false; }
       this.settings.lastAccountId = pick.acc.id;
     }
     this.toast(t('store.toast.accountPicked', { name: displayName(pick.acc.name), reason: pick.reason }));
-    this.open({ kind: 'claude', accountId: pick.acc.id, ...(tagId ? { tagId } : {}) }, target);
+    this.open({ kind: 'claude', accountId: pick.acc.id, ...(tagId ? { tagId } : {}), ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.name ? { name: opts.name, autoName: opts.autoName } : {}) }, target);
+    return true;
   }
 
   /** Status bar list of the active tab: a custom list, or `undefined` to go back to the global one. */
@@ -2706,10 +2728,30 @@ class AppState {
   }
 
   private build(req: OpenReq): Pane | null {
+    const pane = this.buildPane(req);
+    // The New session dialog's name: the same as renaming the pane by hand right after (remote panes take theirs in `opts`). A
+    // numbered suggestion ("api 2") is the name Claude gave it instead, so the conversation's own title still replaces it.
+    const name = 'name' in req ? cleanUserName(req.name) : req.kind === 'remoteclaude' ? cleanUserName(req.opts?.autoName) : undefined;
+    if (pane && name) {
+      const auto = req.kind === 'remoteclaude' || ('autoName' in req && req.autoName === true);
+      if (auto && (pane.remote || this.isClaudePane(pane))) pane.autoName = name;
+      else if (!pane.remote) {
+        if (!this.isClaudePane(pane) && pane.baseTitle === undefined) pane.baseTitle = pane.title;
+        pane.name = name;
+      }
+      this.retitle(pane);
+    }
+    return pane;
+  }
+
+  private buildPane(req: OpenReq): Pane | null {
     switch (req.kind) {
       case 'shell': {
         const sh = this.shells.find((s) => s.id === req.id);
-        return sh ? this.shellPane(sh) : null;
+        if (!sh) return null;
+        const pane = this.shellPane(sh);
+        if (req.cwd?.trim()) pane.spec = { ...pane.spec, cwd: req.cwd.trim() };
+        return pane;
       }
       case 'host': {
         const h = this.hostById(req.id);
@@ -2781,11 +2823,11 @@ class AppState {
         return pane;
       }
       case 'codex':
-        return this.basePane('agent', 'bot', 'Codex', 'codex', codexSpec({ cwd: this.home || undefined }));
+        return this.basePane('agent', 'bot', 'Codex', 'codex', codexSpec({ cwd: req.cwd?.trim() || this.home || undefined }));
       case 'account': {
         const acc = this.accountById(req.accountId);
         if (!acc) return null;
-        if (providerOf(acc) === 'claude') return this.build({ kind: 'claude', accountId: acc.id, cwd: req.cwd });
+        if (providerOf(acc) === 'claude') return this.buildPane({ kind: 'claude', accountId: acc.id, cwd: req.cwd });
         const title = req.login ? t('store.pane.signIn', { name: accountTitle(acc) }) : accountTitle(acc);
         return this.basePane('agent', 'bot', title, acc.id,
           providerSpec(acc, { cwd: req.cwd ?? (this.settings.agentCwd || this.home || undefined), login: req.login, agyExe: this.providers?.antigravityExe }));
@@ -2801,7 +2843,7 @@ class AppState {
         const q = quickHostFor(req.text, this.quickHosts, () => uid('q'));
         if (!q) return null;
         if (!q.reused) this.quickHosts = [...this.quickHosts, q.host];
-        return this.build({ kind: 'host', id: q.host.id });
+        return this.buildPane({ kind: 'host', id: q.host.id });
       }
     }
   }
@@ -3040,18 +3082,23 @@ class AppState {
    * accounts: the caller offers the list instead.
    */
   openRemoteClaude(hostId: string, want: ClaudeTarget | null, keepAlive = false, cell?: { col: number; row: number }, opts?: RemoteOpts): 'manual' | void {
-    if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
+    return this.launchRemoteClaude(hostId, want, keepAlive, cell, opts) === 'manual' ? 'manual' : undefined;
+  }
+  /** `openRemoteClaude` with the outcome: 'opened' (asked to open: the host key check may still stop it), 'manual', or 'failed'
+   *  (a notice said why: remote Claude off, no account, a tag with nobody, a switch under way). */
+  private launchRemoteClaude(hostId: string, want: ClaudeTarget | null, keepAlive = false, cell?: { col: number; row: number }, opts?: RemoteOpts): 'opened' | 'manual' | 'failed' {
+    if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return 'failed'; }
     const h = this.hosts.find((x) => x.id === hostId);
-    if (!h) return;
+    if (!h) return 'failed';
     // "All Claude panes on this host share one account": with one open there, a new pane takes its account (and tag),
     // whatever was picked. Never the tag pointer or the policy's "last" (nothing was chosen).
     // A switch of this host's panes is under way: a new pane now would take the old account and split the host.
-    if (h.claudeShared && this.allPanes.some((p) => p.ref === h.id && p.remote && this.rotating.has(p.id))) { this.toast(t('store.toast.paneSwitchBusy')); return; }
+    if (h.claudeShared && this.allPanes.some((p) => p.ref === h.id && p.remote && this.rotating.has(p.id))) { this.toast(t('store.toast.paneSwitchBusy')); return 'failed'; }
     const shared = h.claudeShared ? sharedAccount(this.allPanes, h.id, (id) => isServerLogin(id) || !!this.launchableOn(id, h)) : undefined;
     if (shared) {
       this.toast(t('store.toast.hostSharedAccount', { name: this.remoteAccountName(shared.accountId), host: h.name || h.host }));
       this.open({ kind: 'remoteclaude', hostId, accountId: shared.accountId, keepAlive, ...(shared.tagId ? { tagId: shared.tagId } : {}), ...(opts ? { opts } : {}) }, cell);
-      return;
+      return 'opened';
     }
     const target = want ?? targetOf(h.claudeAccount);
     // One account asked for: any that can launch here. Automatic or a tag: what Orchestra may pick by itself.
@@ -3064,13 +3111,14 @@ class AppState {
       if (r.error === 'manual') return 'manual';
       this.toast(r.error === 'tagEmpty' ? t('store.toast.tagNoTokenAccount', { tag: r.tag ?? '' })
         : r.error === 'tagGone' ? t('store.toast.tagGone') : t('store.toast.noTokenAccount'));
-      return;
+      return 'failed';
     }
     const acc = accs.find((a) => a.id === r.accountId);
     if (r.tagId) this.setTags(TG.markUsed(this.tagsCopy(), r.tagId, r.accountId)); // the tag's own pointer
     else if (target.kind === 'auto') this.settings.lastRemoteAccountId = r.accountId;
     if (r.reason && acc) this.toast(t('store.toast.accountPicked', { name: displayName(acc.name), reason: r.reason }));
     this.open({ kind: 'remoteclaude', hostId, accountId: r.accountId, keepAlive, ...(r.tagId ? { tagId: r.tagId } : {}), ...(opts ? { opts } : {}) }, cell);
+    return 'opened';
   }
 
   /** "Open Codex here" / "Open opencode here" (plan F6.2): the agent with its own login on the server. Behind the same *Run
@@ -3079,6 +3127,81 @@ class AppState {
     if (!this.settings.remoteClaude) { this.toast(t('store.toast.remoteClaudeOff')); return; }
     if (!this.hosts.some((x) => x.id === hostId)) return;
     this.open({ kind: 'remoteclaude', hostId, accountId: SERVER_LOGIN, keepAlive, opts: { ...(opts ?? {}), agent } }, cell);
+  }
+
+  /** The account a new Claude pane on host `hostId` will take whatever is picked ("All Claude panes on this host share one
+   *  account", with one already open there), or undefined. The New session dialog shows it instead of the account list. */
+  sharedPickOn(hostId: string): { accountId: string; tagId?: string } | undefined {
+    const h = this.hosts.find((x) => x.id === hostId);
+    if (!h?.claudeShared) return undefined;
+    return sharedAccount(this.allPanes, h.id, (id) => isServerLogin(id) || !!this.launchableOn(id, h));
+  }
+
+  /**
+   * Runs what the New session dialog asked for (newsession.ts `planOf`) through the paths that already exist, so every rule about
+   * accounts, tags, the policy, shared hosts and tokens applies unchanged. A conversation to resume is checked again here: a real
+   * id, not open in another pane (locally in any account: their `projects` folders are usually linked), and on a host not held by
+   * a kept-alive session another pane or a saved or closed tab owns (two Claudes on one transcript). Returns 'opened', or why
+   * nothing opened: 'manual' (automatic under the manual policy), 'taken', 'off' (remote Claude was turned off meanwhile),
+   * 'gone' (its host, account, tag or shell is gone) or 'failed' (a notice said why). The dialog stays open unless 'opened'.
+   */
+  runNewSession(plan: NS.LaunchPlan, cell?: { col: number; row: number }): 'opened' | 'manual' | 'taken' | 'off' | 'gone' | 'failed' {
+    const nm = (p: NS.NameReq) => (p.name ? { name: p.name, ...(p.autoName ? { autoName: true } : {}) } : {});
+    switch (plan.kind) {
+      case 'local-claude': {
+        const { target } = plan;
+        const at = plan.cwd ? { cwd: plan.cwd } : {};
+        if (target.kind === 'account') {
+          const acc = this.accountById(target.id);
+          if (!acc || providerOf(acc) !== 'claude') return 'gone';
+          if (plan.resumeId && (!isRemoteSessionId(plan.resumeId) || this.conversationsOpenOn({ accountId: acc.id }).has(plan.resumeId))) return 'taken';
+          this.open({ kind: 'claude', accountId: acc.id, ...at, ...nm(plan), ...(plan.resumeId ? { resumeId: plan.resumeId } : {}) }, cell);
+          return 'opened';
+        }
+        if (target.kind === 'tag' && !this.localTags.some((x) => x.id === target.id)) return 'gone';
+        if (target.kind === 'auto' && this.settings.accountPolicy === 'manual') return 'manual';
+        if (target.kind !== 'auto' && target.kind !== 'tag') return 'gone';
+        return this.openAuto(cell, target.kind === 'tag' ? target.id : undefined, { ...at, ...nm(plan) }) ? 'opened' : 'failed';
+      }
+      case 'local-account': {
+        const acc = this.accountById(plan.accountId);
+        if (!acc || providerOf(acc) === 'claude') return 'gone';
+        this.open({ kind: 'account', accountId: acc.id, ...(plan.cwd ? { cwd: plan.cwd } : {}), ...(plan.name ? { name: plan.name } : {}) }, cell);
+        return 'opened';
+      }
+      case 'local-codex':
+        this.open({ kind: 'codex', ...(plan.cwd ? { cwd: plan.cwd } : {}), ...(plan.name ? { name: plan.name } : {}) }, cell);
+        return 'opened';
+      case 'local-shell':
+        if (!this.shells.some((s) => s.id === plan.shellId)) return 'gone';
+        this.open({ kind: 'shell', id: plan.shellId, ...(plan.cwd ? { cwd: plan.cwd } : {}), ...(plan.name ? { name: plan.name } : {}) }, cell);
+        return 'opened';
+      case 'remote-shell':
+        if (!this.hosts.some((x) => x.id === plan.hostId)) return 'gone';
+        this.open({ kind: 'host', id: plan.hostId, ...(plan.name ? { name: plan.name } : {}) }, cell);
+        return 'opened';
+      case 'remote-agent':
+        if (!this.settings.remoteClaude) return 'off';
+        if (!this.hosts.some((x) => x.id === plan.hostId)) return 'gone';
+        this.openRemoteAgent(plan.hostId, plan.agent, plan.keep, cell, { cwd: plan.cwd, args: plan.args, ...this.remoteName(plan) });
+        return 'opened';
+      case 'remote-claude': {
+        if (!this.settings.remoteClaude) return 'off';
+        if (!this.hosts.some((x) => x.id === plan.hostId)) return 'gone';
+        if (plan.sessionId && (!isRemoteSessionId(plan.sessionId) || this.conversationsOpenOn({ hostId: plan.hostId }).has(plan.sessionId))) return 'taken';
+        if (plan.tmux && (!isTmuxName(plan.tmux) || !plan.keep || this.keptOwner(plan.hostId, plan.tmux) || this.keptInTab(plan.hostId, plan.tmux))) return 'taken';
+        const r = this.launchRemoteClaude(plan.hostId, plan.target, plan.keep, cell, {
+          cwd: plan.cwd, args: plan.args, ...this.remoteName(plan), ...(plan.sessionId ? { sessionId: plan.sessionId } : {}), ...(plan.tmux ? { tmux: plan.tmux } : {}),
+        });
+        if (r !== 'opened') return r;
+        if (plan.saveDefaults) this.setHostClaudeDefaults(plan.hostId, plan.cwd, plan.args);
+        return 'opened';
+      }
+    }
+  }
+  /** A remote pane's name from the dialog: typed = its own (`remote.name`), numbered = the name Claude gave it. */
+  private remoteName(p: NS.NameReq): Pick<RemoteOpts, 'name' | 'autoName'> {
+    return p.name ? (p.autoName ? { autoName: p.name } : { name: p.name }) : {};
   }
 
   /** The panes of host `hostId`'s server (same destination) other than `except` that hold an agent conversation id. */
@@ -3152,7 +3275,7 @@ class AppState {
       keepAlive,
       open: (target, keep) => { this.openRemoteClaude(h.id, target, keep); },
       openAgent: (agent, keep) => { this.openRemoteAgent(h.id, agent, keep); },
-      dialog: (keep) => { this.openClaudeDialog = { hostId: h.id, keepAlive: keep, canKeep: keepAlive }; },
+      dialog: (keep) => { this.openNewSession({ place: h.id, what: 'claude', keep: keep && keepAlive }); },
     };
   }
 
@@ -3545,10 +3668,19 @@ class AppState {
 
   /** Conversations other panes have open: on the same host (remote), or in the same account folder (local). */
   conversationsOpenElsewhere(p: Pane): Set<string> {
-    // The same keys as restoring a tab (savedws.ts `convKeys`): a remote conversation by its server's destination, so two
-    // saved hosts for one server count as one.
-    const pre = p.remote ? `r|${p.ref ? this.destOf(p.ref) ?? '' : ''}|` : `l|${p.ref ?? ''}|`;
-    return new Set(this.openConversations(p.id).flatMap(SW.convKeys).filter((k) => k.startsWith(pre)).map((k) => k.slice(pre.length)));
+    return p.remote ? this.conversationsOpenOn({ hostId: p.ref ?? '' }, p.id) : this.conversationsOpenOn({ accountId: p.ref ?? '' }, p.id);
+  }
+  /** Conversations open in any pane (but `except`): on host `hostId`'s server, or on this PC. The same keys as restoring a tab
+   *  (savedws.ts `convKeys`): a remote conversation by its server's destination, so two saved hosts for one server count as one;
+   *  a local one in ANY account, since accounts link their `projects` folder to ~/.claude's (accounts.rs `prepare`), so one
+   *  transcript can be reached from several accounts. */
+  conversationsOpenOn(where: { hostId: string } | { accountId: string }, except?: string): Set<string> {
+    const keys = this.openConversations(except).flatMap(SW.convKeys);
+    if ('hostId' in where) {
+      const pre = `r|${this.destOf(where.hostId) ?? ''}|`;
+      return new Set(keys.filter((k) => k.startsWith(pre)).map((k) => k.slice(pre.length)));
+    }
+    return new Set(keys.filter((k) => k.startsWith('l|')).map((k) => k.slice(k.lastIndexOf('|') + 1)));
   }
 
   /** The pane's own conversation now. */
@@ -3560,16 +3692,21 @@ class AppState {
   async listConversations(paneId: string): Promise<be.ConversationListing> {
     const p = this.paneById(paneId);
     if (!p || !this.canPickConversation(p)) return { conversations: [], missingFolder: false };
+    return p.remote ? this.listFolderConversations({ hostId: p.ref ?? '' }, p.remote.cwd) : this.listFolderConversations({ accountId: p.ref ?? '' }, this.pickerFolder(p));
+  }
+  /** The saved conversations of a folder: on host `hostId` (one `ssh` with no terminal, after the host key check), or in local
+   *  account `accountId`'s folder. Also the New session dialog's "Resume one…". */
+  async listFolderConversations(where: { hostId: string } | { accountId: string }, cwd: string): Promise<be.ConversationListing> {
     let raw: be.ConversationListing;
-    if (p.remote) {
-      const h = this.hosts.find((x) => x.id === p.ref);
-      if (!h) return { conversations: [], missingFolder: false };
+    if ('hostId' in where) {
+      const h = this.hosts.find((x) => x.id === where.hostId);
+      if (!h || !this.settings.remoteClaude || !validRemoteDir(cwd)) return { conversations: [], missingFolder: false };
       if (hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn' && !(await this.hostKeyGate(h))) throw new Error('hostkey');
-      raw = await be.remoteConversations(uploadDest(h), p.remote.cwd);
+      raw = await be.remoteConversations(uploadDest(h), cwd.trim());
     } else {
-      const acc = this.accountById(p.ref);
-      if (!acc) return { conversations: [], missingFolder: false };
-      raw = await be.claudeConversations(acc.dir, this.pickerFolder(p));
+      const acc = this.accountById(where.accountId);
+      if (!acc || providerOf(acc) !== 'claude' || !cwd.trim()) return { conversations: [], missingFolder: false };
+      raw = await be.claudeConversations(acc.dir, cwd.trim());
     }
     return { conversations: cleanConversations(raw?.conversations), missingFolder: raw?.missingFolder === true };
   }
@@ -4845,6 +4982,8 @@ class AppState {
       if (sh) this.open({ kind: 'shell', id: sh.id });
       return true;
     }
+    // New session: not over another dialog (an Enter typed for that one must never land in this one).
+    if (ctrl && ev.shiftKey && ev.code === 'KeyN') { if (!ev.repeat && !this.anyModalOpen) this.openNewSession(); return true; }
     if (ctrl && ev.shiftKey && ev.code === 'KeyF' && id) { window.dispatchEvent(new CustomEvent('orchestra-search', { detail: id })); return true; }
     if (ctrl && !ev.shiftKey && (ev.code === 'PageDown' || ev.code === 'PageUp')) { this.cycleWorkspace(ev.code === 'PageDown' ? 1 : -1); return true; }
     // Tab and pane moves: not while typing in a field (renaming a tab, searching a pane), where these keys edit text. A terminal's
