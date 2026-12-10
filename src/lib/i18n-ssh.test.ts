@@ -13,6 +13,7 @@ const MINE = /^(host\.dialog|settings\.keys|hostkey\.confirm|store\.pane\.instal
 // The same in both languages on purpose.
 const SAME = new Set([
   'host.dialog.colorLabel',        // "Color" is spelled the same
+  'settings.keys.flagsCredit',     // "IP Geolocation by DB-IP": attribution wording of the DB-IP Lite licence
 ]);
 const vars = (s: string) => [...new Set([...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort();
 const keys = (Object.keys(en) as (keyof typeof en)[]).filter((k) => MINE.test(k));

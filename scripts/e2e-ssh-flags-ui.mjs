@@ -148,7 +148,7 @@ try {
     box.appendChild(note); document.body.appendChild(box);
   })()`);
   await sleep(200);
-  const aside = await ev(`(() => { const r = document.querySelector('aside.side').getBoundingClientRect(); return { x: 0, y: r.y, width: Math.min(innerWidth, r.width + 260), height: r.height }; })()`);
+  const aside = await ev(`(() => { const r = document.querySelector('aside.side').getBoundingClientRect(); return { x: 0, y: r.y, width: Math.min(innerWidth, r.width + 200), height: r.height }; })()`);
   await shot('tooltips-flags.png', aside);
   await ev(`document.getElementById('tipdemo')?.remove()`);
 

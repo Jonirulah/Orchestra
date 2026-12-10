@@ -63,7 +63,7 @@ export default {
   'settings.keys.flagsHint': 'Una bandera pequeña junto a cada host de la barra lateral; pasa el ratón por encima para ver el país, la red (ASN) y la dirección. Se calcula en este PC: el nombre se resuelve como lo hace ssh y se busca en una base de datos que viene con Orchestra, así que no se envía ninguna dirección a ningún sitio. Los hosts a los que se llega por un salto no llevan bandera; las direcciones privadas y de Tailscale llevan una marca de red.',
   'settings.keys.flagsDb': 'Base de datos de {date}.',
   'settings.keys.flagsNoDb': 'Esta compilación no trae la base de datos de IP, así que no se muestran banderas.',
-  'settings.keys.flagsCredit': 'Geolocalización IP de DB-IP',
+  'settings.keys.flagsCredit': 'IP Geolocation by DB-IP', // attribution wording required by the DB-IP Lite licence, kept in English
   'settings.keys.latencyTitle': 'Insignia de latencia',
   'settings.keys.latencyLabel': 'Mostrar la latencia en los paneles SSH',
   'settings.keys.latencyHint': 'Una insignia en la cabecera del panel con el tiempo de conexión TCP al puerto SSH del host. Solo abre y cierra una conexión con los hosts de tus propios paneles SSH; no envía datos. Los hosts a los que se llega por un salto no se miden.',
