@@ -200,7 +200,9 @@
     }
     app.hostDialog = null;
   }
-  function remove() { if (busy) return; app.deleteHost(h.id); app.hostDialog = null; }
+  /** Panes open on this host (hibernated, detached and held ones too): while there is any, Delete is refused (store `deleteHost`). */
+  const openSessions = $derived(exists ? app.hostPaneCount(h.id) : 0);
+  function remove() { if (busy) return; if (app.deleteHost(h.id)) app.hostDialog = null; }
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !busy) app.hostDialog = null; }} />
@@ -358,7 +360,12 @@
       </label>
     </div>
     <div class="foot">
-      {#if exists}<button class="btn ghost" style="margin-right:auto;color:var(--bad)" onclick={remove}>{t('host.dialog.delete')}</button>{/if}
+      {#if exists}
+        <span class="del">
+          <button class="btn ghost" style="color:var(--bad)" aria-disabled={openSessions > 0} aria-describedby={openSessions ? 'host-del-why' : undefined} onclick={remove}>{t('host.dialog.delete')}</button>
+          {#if openSessions}<span id="host-del-why" class="hint">{t('sidebar.ssh.act.removeBusy', { n: openSessions })}</span>{/if}
+        </span>
+      {/if}
       <button class="btn ghost" disabled={busy} onclick={() => (app.hostDialog = null)}>{t('host.dialog.cancel')}</button>
       <button class="btn primary" disabled={!valid || busy} onclick={save}>{t('host.dialog.save')}</button>
     </div>
@@ -366,6 +373,9 @@
 </div>
 
 <style>
+  .del { margin-right: auto; display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto; }
+  .del .hint { font-size: 11.5px; }
+  .del [aria-disabled='true'] { opacity: .55; cursor: not-allowed; }
   .chk { display: flex; gap: 8px; align-items: center; color: var(--text); }
   .colors { display: flex; gap: 7px; }
   .sw { width: 22px; height: 22px; border-radius: 6px; border: 2px solid transparent; }

@@ -6,8 +6,13 @@ import {
 } from './hostrow.ts';
 import type { ConfigHostsMode, ConfigHostsNow } from './hostrow.ts';
 import { DEFAULTS, clampSettings } from './settings.ts';
-import { configHostsMenu, hostsViewMenu } from './ctxitems.ts';
-import type { HostsViewMenuCtx } from './ctxitems.ts';
+import { configHostsMenu, hostMenu, hostsViewMenu } from './ctxitems.ts';
+import type { HostMenuCtx, HostsViewMenuCtx } from './ctxitems.ts';
+import { canDeleteHost } from './hostrow.ts';
+import { hostPaneCount, hostPanesIn } from './hostsessions.ts';
+import { keptSessions } from './savedws.ts';
+import type { SavedWorkspace } from './savedws.ts';
+import { readFileSync } from 'node:fs';
 import type { MenuItem } from './ctxmenu.ts';
 import { setLocale } from './i18n.ts';
 
@@ -220,4 +225,88 @@ test('empty text never shows next to the fold header or the hidden note', () => 
 // Every mode is handled (a new one would need its own row in these tests).
 test('modes: exactly show, collapsed, hidden', () => {
   assert.deepEqual([...CONFIG_HOSTS_MODES], ['show', 'collapsed', 'hidden'] satisfies ConfigHostsMode[]);
+});
+
+// ---------- deleting a host: one rule for the row's button, the context menu and the host dialog ----------
+
+test('every pane on the host counts: hibernated, detached, held and parked ones too, in every tab', () => {
+  const ws = [
+    { panes: [
+      { kind: 'ssh', ref: 'h1' },
+      { kind: 'ssh', ref: 'h1', sleep: 'hibernated' },
+      { kind: 'agent', ref: 'h1' }, // a local agent whose account id happens to look like the host's: not a session on it
+      { kind: 'ssh', ref: 'h2' },
+    ] },
+    { panes: [
+      { kind: 'ssh', ref: 'h1', sleep: 'detached', remote: { tmux: 'orch-1' } },
+      { kind: 'ssh', ref: 'h1', held: 'elsewhere' },
+      { kind: 'ssh', ref: 'h1', parked: true },
+    ] },
+  ];
+  assert.equal(hostPaneCount(ws, 'h1'), 5);
+  assert.equal(hostPaneCount(ws, 'h2'), 1);
+  assert.equal(hostPaneCount(ws, 'h3'), 0);
+  assert.equal(hostPaneCount([], 'h1'), 0);
+});
+
+test('canDeleteHost: only with no pane open; the row button follows the same rule', () => {
+  assert.equal(canDeleteHost(0), true);
+  assert.equal(canDeleteHost(1), false);
+  assert.equal(canDeleteHost(3), false);
+});
+
+const menuBase: HostMenuCtx = { folder: '', folders: [], canUp: false, canDown: false, connect() {}, edit() {}, up() {}, down() {}, moveTo() {}, moveToNew() {}, remove() {} };
+
+test('context menu: "Delete" is disabled with panes open and says why; it has nothing to run', () => {
+  let removed = 0;
+  const busy = hostMenu({ ...menuBase, openSessions: 2, remove: () => removed++ }).find((i) => i.id === 'remove');
+  assert.ok(busy);
+  assert.equal(busy.disabled, true);
+  assert.equal(busy.hint, 'Close its open sessions first (2)');
+  assert.equal(busy.run, undefined);
+  assert.equal(busy.confirm, undefined);
+  const free = hostMenu({ ...menuBase, openSessions: 0, remove: () => removed++ }).find((i) => i.id === 'remove');
+  assert.ok(free && !free.disabled && free.confirm, 'no panes: the usual two-click delete');
+  free.run?.();
+  assert.equal(removed, 1);
+  // Not given (other callers): the usual item.
+  assert.ok(!hostMenu(menuBase).find((i) => i.id === 'remove')?.disabled);
+});
+
+test('the store refuses on its own: deleteHost checks the open panes before removing anything, and every caller goes through it', () => {
+  const store = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
+  const body = store.slice(store.indexOf('  deleteHost(id: string): boolean {'), store.indexOf('// ---------- hosts: folders'));
+  assert.ok(body.length > 0, 'deleteHost found');
+  const guard = body.indexOf('if (!canDeleteHost(n))');
+  const filter = body.indexOf('this.hosts = this.hosts.filter');
+  const secrets = body.indexOf('secretDelete');
+  assert.ok(guard > 0 && body.slice(guard, filter).includes('return false;'), 'refuses and returns');
+  assert.ok(guard < filter && guard < secrets, 'the check comes before the host or its secrets go');
+  assert.ok(body.includes('const n = this.hostPaneCount(id);'));
+  assert.ok(store.includes('hostPaneCount(id: string): number { return hostPaneCount(this.workspaces, id); }'), 'counts every tab');
+  // The dialog closes only when it was deleted; the sidebar's menu gets the count; the row deletes only through the store.
+  const dialog = readFileSync(new URL('../components/HostDialog.svelte', import.meta.url), 'utf8');
+  assert.ok(dialog.includes('if (app.deleteHost(h.id)) app.hostDialog = null;'));
+  const side = readFileSync(new URL('../components/Sidebar.svelte', import.meta.url), 'utf8');
+  assert.ok(side.includes('openSessions: app.hostPaneCount(h.id),'));
+  assert.ok(side.includes('if (!app.deleteHost(h.id)) return;'), 'the row moves focus only after a real delete');
+  // deleteHost is the only code that removes one host (a backup Replace swaps the whole list: see SECURITY.md).
+  const others = store.split('this.hosts = this.hosts.filter').length - 1;
+  assert.equal(others, 1, 'only deleteHost removes a saved host');
+});
+
+test('saved and closed tabs never block a delete, but their kept-alive sessions on that host are named', () => {
+  const sw = (panes: Record<string, unknown>[]) => ({ id: 's', name: 'S', savedAt: 0, cols: [1], rows: [1], panes } as unknown as SavedWorkspace);
+  const tabs = [
+    sw([{ kind: 'ssh', title: 'api', ref: 'h1', remote: { tmux: 'orch-a' } }, { kind: 'ssh', title: 'web', ref: 'h2', remote: { tmux: 'orch-b' } }, { kind: 'ssh', title: 'sh', ref: 'h1' }, { kind: 'agent', title: 'local', ref: 'h1', remote: { tmux: 'orch-z' } }]),
+    sw([{ kind: 'ssh', title: 'db', ref: 'h1', remote: { tmux: 'orch-c' } }]),
+  ];
+  assert.deepEqual(keptSessions(hostPanesIn(tabs, 'h1')), ['api (orch-a)', 'db (orch-c)']);
+  assert.deepEqual(keptSessions(hostPanesIn(tabs, 'h3')), []);
+  assert.equal(tabs[0].panes.length, 4, 'the tabs themselves are untouched');
+  const store = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
+  const body = store.slice(store.indexOf('  deleteHost(id: string): boolean {'), store.indexOf('// ---------- hosts: folders'));
+  assert.ok(body.includes('SW.keptSessions(hostPanesIn([...this.savedWorkspaces, ...this.closedTabs], id))'), 'both lists are looked at');
+  assert.ok(body.indexOf('hostDeletedKept') > body.indexOf('this.hosts = this.hosts.filter'), 'only after a real delete');
+  assert.ok(body.includes("if (kept.length) this.toast(t('store.toast.hostDeletedKept', { name: h.name || h.host, names: kept.join(', ') }));"), 'the notice is shown when there is any');
 });

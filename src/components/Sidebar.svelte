@@ -307,6 +307,7 @@
       up: () => stepHost(h, -1), down: () => stepHost(h, 1),
       moveTo: (f) => app.moveHostTo(h.id, f, null),
       moveToNew: () => { const f = app.newHostFolder(); app.moveHostTo(h.id, f, null); startFolderRename(f); },
+      openSessions: app.hostPaneCount(h.id),
       remove: () => app.deleteHost(h.id),
     });
   }
@@ -352,7 +353,7 @@
     const wrap = (ev.currentTarget as HTMLElement).closest('.item-wrap');
     const near = (wrap?.nextElementSibling ?? wrap?.previousElementSibling)?.querySelector<HTMLElement>('.hrow > .item');
     armedDel = rowRemoveClick(armedDel, h.id, (sessions[h.id] ?? []).length, () => {
-      app.deleteHost(h.id);
+      if (!app.deleteHost(h.id)) return;
       if (near) void tick().then(() => near.focus());
     });
     clearTimeout(delTimer);

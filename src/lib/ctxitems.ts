@@ -356,6 +356,8 @@ export interface HostMenuCtx {
   moveTo(folder: string): void;
   /** Creates a folder and puts the host in it. */
   moveToNew(): void;
+  /** Panes open on the host (hostsessions.ts `hostPaneCount`): with any, "Delete" is disabled and says why. */
+  openSessions?: number;
   remove(): void;
 }
 
@@ -436,7 +438,9 @@ export function hostMenu(c: HostMenuCtx): MenuItem[] {
       ],
     },
     sep('s2'),
-    { id: 'remove', label: t('ctx.host.remove'), danger: true, confirm: t('ctx.confirm'), run: c.remove },
+    c.openSessions
+      ? { id: 'remove', label: t('ctx.host.remove'), danger: true, disabled: true, hint: t('sidebar.ssh.act.removeBusy', { n: c.openSessions }) }
+      : { id: 'remove', label: t('ctx.host.remove'), danger: true, confirm: t('ctx.confirm'), run: c.remove },
   ]);
 }
 

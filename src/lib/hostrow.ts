@@ -106,11 +106,15 @@ export function claudeButtonClick(shift: boolean, direct: boolean, act: { dialog
   else if (step === 'choices' || act.launch() === 'manual') act.choices();
 }
 
-/** Delete from the row's button only while the host has no pane open: deleting it then would drop those panes' sessions from the
- *  sidebar, and a kept-alive one could no longer be ended on the server. The context menu and the host dialog are unchanged. */
-export function rowCanRemove(openSessions: number): boolean {
+/** A host can be deleted only while it has no pane open (hostsessions.ts `hostPaneCount`: hibernated, detached and held panes
+ *  count too). Deleting it then would drop those panes' sessions from the sidebar, and a kept-alive one could no longer be ended
+ *  on the server. The one rule for every way to delete it: the row's button, its context menu and the host dialog (the store's
+ *  `deleteHost` refuses on its own, whatever the caller checked). */
+export function canDeleteHost(openSessions: number): boolean {
   return openSessions === 0;
 }
+/** The row's Delete button (the same rule). */
+export const rowCanRemove = canDeleteHost;
 
 /** A click on a row's Delete: refused with panes open; the first click arms it (returns the armed host), the second on the same
  *  host deletes it (returns null). `armed` is the host armed now, if any. */

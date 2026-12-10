@@ -74,6 +74,8 @@ import { glassAlpha, windowLook } from './glass.ts';
 import { cleanOverride } from './statusbar.ts';
 import { playSound } from './sounds.ts';
 import type { ItemId } from './statusbar.ts';
+import { hostPaneCount, hostPanesIn } from './hostsessions.ts';
+import { canDeleteHost } from './hostrow.ts';
 import { DEFAULT_THEME, MAX_CUSTOM_THEMES, hasTheme, resolveTheme } from './themes.ts';
 import type { ThemeDef } from './themes.ts';
 import { sanitizeCustomThemes, sanitizeName, withUniqueIds } from './themeimport.ts';
@@ -4563,11 +4565,28 @@ class AppState {
     if (clean) next.claudeArgs = clean; else delete next.claudeArgs;
     this.saveHost(normalizeHost(next), { quiet: true });
   }
-  deleteHost(id: string): void {
-    this.hosts = this.hosts.filter((h) => h.id !== id);
+  /** Panes open on a saved host, in every tab and in any state (hibernated, detached and held included). */
+  hostPaneCount(id: string): number { return hostPaneCount(this.workspaces, id); }
+  /** Deletes a saved host. Refused (with a notice that says why) while it has any pane open (hostrow.ts `canDeleteHost`): every
+   *  way to delete a host comes here, so none can leave a kept-alive tmux session on the server with no way to end it.
+   *  Returns whether it was deleted. */
+  deleteHost(id: string): boolean {
+    const h = this.hosts.find((x) => x.id === id);
+    if (!h) return false;
+    const n = this.hostPaneCount(id);
+    if (!canDeleteHost(n)) {
+      this.toast(t(n === 1 ? 'store.toast.hostDeleteBusyOne' : 'store.toast.hostDeleteBusyMany', { name: h.name || h.host, n }));
+      return false;
+    }
+    this.hosts = this.hosts.filter((x) => x.id !== id);
     // Its secrets are deleted from Credential Manager (best effort).
     for (const kind of ['password', 'passphrase'] as const) void be.secretDelete(hostSecretKey(id, kind)).catch(() => {});
+    // Saved and recently closed tabs don't block it (nothing there runs), but a kept-alive session one of their panes names
+    // keeps running on the server: name them, as forgetting a closed tab does.
+    const kept = SW.keptSessions(hostPanesIn([...this.savedWorkspaces, ...this.closedTabs], id));
+    if (kept.length) this.toast(t('store.toast.hostDeletedKept', { name: h.name || h.host, names: kept.join(', ') }));
     this.persist();
+    return true;
   }
 
   // ---------- hosts: folders and order (pure logic in hostview.ts) ----------
