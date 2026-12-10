@@ -31,11 +31,11 @@ atomically.
   reconnecting view sees no gaps or duplicates. Output travels as raw bytes over a Tauri `Channel`.
 - Output is merged before it reaches the window (`pty.rs`, ported from Whip). Each `Channel` message is a script the window thread
   evaluates (from 1 KiB on, plus a fetch round trip through it), and ConPTY hands `ssh` output over in reads of a few KB, so five
-  panes redrawing at full speed sent ~2300 messages per second and typing in any pane waited behind them. Each session has a
+  panes redrawing at full speed sent ~1800-2300 messages per second and typing in any pane waited behind them. Each session has a
   reader thread (PTY → token handshake on every raw read → queue) and a deliverer thread (queue → ring + `Channel`): the first chunk
-  after a pause goes out at once, so a key's echo never waits; during a burst chunks are merged and sent at most every 6 ms
-  (`OUTPUT_GAP`, at most 256 KiB each). The ring and the `Channel` move together on the deliverer, so the reattach rule above
-  holds (the ring lags the PTY by at most the gap). When the process ends, the watcher closes the pseudo-console and waits (up to
+  after a pause goes out at once, so a key's echo in a quiet pane does not wait; during a burst chunks are merged and sent at most
+  every 6 ms (`OUTPUT_GAP`; about 256 KiB at most, the cap plus one read). The ring and the `Channel` move together on the deliverer, so the reattach rule above
+  holds (the ring lags the PTY by about the gap). When the process ends, the watcher closes the pseudo-console and waits (up to
   1 s) for the deliverer to hand over the last output before the session reads as finished and `pty-exit` is emitted.
   Benchmark by hand: `perf_output_delivery_over_ssh` (an ignored test; a throwaway sshd, see its comment).
 - ConPTY sends a cursor-position query (`ESC[6n`) and blocks until it is answered; in the app xterm answers, in Rust tests the

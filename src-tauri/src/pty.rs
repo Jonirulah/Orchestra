@@ -18,10 +18,10 @@ const RING_CAP: usize = 2 * 1024 * 1024;
 
 /// Minimum gap between two deliveries of one pane's output to the window. Every delivery is a Tauri `Channel` message, and
 /// each one is a script evaluated through the window thread (payloads of 1 KiB or more also make a fetch round trip through
-/// it). ConPTY hands `ssh` output over in reads of a few KB: five panes redrawing at full speed sent ~2300 messages per second,
-/// and typing in any pane waited behind them (echo p50 ~300 ms, measured; see docs/ARCHITECTURE.md). The first chunk after a
-/// pause goes out at once, so a key's echo never waits; during a burst what arrives is merged and sent at most every
-/// `OUTPUT_GAP`. Ported from Whip (crates/pty/src/host.rs).
+/// it). ConPTY hands `ssh` output over in reads of a few KB: five panes redrawing at full speed sent ~1800-2300 messages per
+/// second, and typing in any pane waited behind them (echo p50 290-500 ms, measured; see docs/ARCHITECTURE.md). The first chunk
+/// after a pause goes out at once, so a key's echo in a quiet pane does not wait; during a burst what arrives is merged and sent
+/// at most every `OUTPUT_GAP`. Ported from Whip (crates/pty/src/host.rs).
 const OUTPUT_GAP: Duration = Duration::from_millis(6);
 /// Cap of one merged delivery (xterm parses one message in one go: a huge one would stall every pane's rendering).
 const OUTPUT_MAX: usize = 256 * 1024;
