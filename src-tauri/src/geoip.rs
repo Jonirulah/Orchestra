@@ -231,9 +231,10 @@ pub fn lookup_all<S: AsRef<[u8]> + Sync>(
             Err(e) => out[i] = Some(Err(e)),
         }
     }
+    let workers = jobs.len().min(MAX_THREADS);
     let queue: Arc<Mutex<VecDeque<(usize, String, Family)>>> = Arc::new(Mutex::new(jobs));
     let (tx, rx) = mpsc::channel::<(usize, Result<IpAddr, &'static str>)>();
-    for _ in 0..queue.lock().len().min(MAX_THREADS) {
+    for _ in 0..workers {
         let (q, tx) = (queue.clone(), tx.clone());
         std::thread::spawn(move || loop {
             let job = q.lock().pop_front();
