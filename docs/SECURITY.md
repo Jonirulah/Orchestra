@@ -441,7 +441,9 @@ How the token travels (`src-tauri/src/remote_launch.rs`, `pty.rs`):
    off again (and exits without a marker if it can't), prints the ready marker `ORCH-<nonce>` (written in two pieces in the script,
    so the command line never holds it whole) and reads lines until `<nonce>.`.
 5. The pane's PTY reader watches the output for that exact marker (escape sequences and line breaks removed, so a wrap in a narrow
-   pane doesn't hide it), once, for at most 10 minutes. On the hit, a thread checks that **this same process** is still the pane's
+   pane doesn't hide it), once, for at most 10 minutes. It sees every raw read as it comes, however the output is later merged for
+   the window, and only after handing that read on for display: if the pane's output can no longer be delivered, the reader stops
+   and nothing is ever sent (unchanged rule; the merging is described in ARCHITECTURE.md). On the hit, a thread checks that **this same process** is still the pane's
    live one (not replaced by a restart or an account switch, not finished), reads the token from the vault and writes
    `\r<nonce>:T:<token>\r<nonce>.\r` into that PTY in one write. Without a token it writes only `<nonce>.`.
 6. The script keeps the line in an unexported shell variable, turns the echo back on, erases the marker line and runs

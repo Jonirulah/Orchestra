@@ -181,6 +181,10 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ### Changed
 - **Double-click on a file in the Files drawer opens it in the editor** (files of up to 2 MB; binary or non-UTF-8 files show
   *Download instead*), as Enter does; bigger files are still downloaded, and the download button downloads any file.
+- **Terminals stay responsive under heavy output.** A pane's output is merged before it reaches the window (the first bytes after
+  a pause still go at once, so typing is never held back), instead of one message per read. With five SSH panes redrawing at full
+  speed, a key's echo in another pane went from ~300 ms (p50) to ~23 ms and the window from ~12 to ~140 frames per second
+  (measured, see the pull request). A process's exit notice now waits until its last output has been handed to the window.
 - **Security: the SSH helper's rules.** For background calls the user started, the askpass helper may now ask you in the app
   through a channel bound to that one call (it still never answers for a terminal pane, never answers a host-key question and never
   puts a secret in arguments, environment values or files). A saved key passphrase is no longer given to a server's

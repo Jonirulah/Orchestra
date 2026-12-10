@@ -7,14 +7,61 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Deserialize;
 
 const RING_CAP: usize = 2 * 1024 * 1024;
+
+/// Minimum gap between two deliveries of one pane's output to the window. Every delivery is a Tauri `Channel` message, and
+/// each one is a script evaluated through the window thread (payloads of 1 KiB or more also make a fetch round trip through
+/// it). ConPTY hands `ssh` output over in reads of a few KB: five panes redrawing at full speed sent ~2300 messages per second,
+/// and typing in any pane waited behind them (echo p50 ~300 ms, measured; see docs/ARCHITECTURE.md). The first chunk after a
+/// pause goes out at once, so a key's echo never waits; during a burst what arrives is merged and sent at most every
+/// `OUTPUT_GAP`. Ported from Whip (crates/pty/src/host.rs).
+const OUTPUT_GAP: Duration = Duration::from_millis(6);
+/// Cap of one merged delivery (xterm parses one message in one go: a huge one would stall every pane's rendering).
+const OUTPUT_MAX: usize = 256 * 1024;
+/// After the process ends and the pseudo-console is closed: how long the exit notice waits for the last output to be delivered.
+const DELIVER_MAX: Duration = Duration::from_secs(1);
+
+/// How much longer the deliverer may wait for more output before sending the `held` bytes it has; `None` = send now.
+/// Nothing sent yet, or the last send was `OUTPUT_GAP` ago or more: now (a key's echo after a pause never waits). Full: now.
+fn wait_budget(last_send: Option<Instant>, now: Instant, held: usize) -> Option<Duration> {
+    if held >= OUTPUT_MAX {
+        return None;
+    }
+    let left = (last_send? + OUTPUT_GAP).checked_duration_since(now)?;
+    (!left.is_zero()).then_some(left)
+}
+
+/// Deliverer loop: merges the reader's chunks (in order, nothing dropped) and hands each batch to `out`, with `OUTPUT_GAP`
+/// between batches. Returns when the reader is gone and everything it sent was delivered.
+fn deliver(rx: mpsc::Receiver<Vec<u8>>, mut out: impl FnMut(Vec<u8>)) {
+    let mut last_send: Option<Instant> = None;
+    while let Ok(first) = rx.recv() {
+        let mut batch = first;
+        loop {
+            // What is already queued always joins (no wait).
+            while batch.len() < OUTPUT_MAX {
+                match rx.try_recv() {
+                    Ok(more) => batch.extend_from_slice(&more),
+                    Err(_) => break,
+                }
+            }
+            let Some(wait) = wait_budget(last_send, Instant::now(), batch.len()) else { break };
+            match rx.recv_timeout(wait) {
+                Ok(more) => batch.extend_from_slice(&more),
+                Err(_) => break, // the gap is over, or the reader is gone: send what there is
+            }
+        }
+        out(batch);
+        last_send = Some(Instant::now());
+    }
+}
 
 fn d_cols() -> u16 {
     120
@@ -132,16 +179,17 @@ impl Session {
         }
     }
 
-    fn push_out(&self, chunk: &[u8]) {
+    /// Ring and destination move together under one lock (see `attach`). Only the deliverer thread calls it.
+    fn push_out(&self, batch: Vec<u8>) {
         let mut o = self.out.lock();
-        o.buf.extend(chunk.iter().copied());
+        o.buf.extend(batch.iter().copied());
         let over = o.buf.len().saturating_sub(RING_CAP);
         if over > 0 {
             o.buf.drain(..over);
         }
         if !self.superseded.load(Ordering::SeqCst) {
             if let Some(s) = &o.sink {
-                s.data(chunk.to_vec());
+                s.data(batch);
             }
         }
     }
@@ -353,7 +401,21 @@ pub fn spawn_with(
         handshake: Mutex::new(handshake),
     });
 
-    // Reader thread: PTY -> ring -> destination.
+    // Deliverer thread: merged reader chunks -> ring -> destination (see `OUTPUT_GAP`). Says `delivered` when it is done.
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let (delivered_tx, delivered) = mpsc::channel::<()>();
+    {
+        let s = session.clone();
+        std::thread::Builder::new()
+            .name(format!("pty-out-{}", spec.id))
+            .spawn(move || {
+                deliver(rx, |batch| s.push_out(batch));
+                let _ = delivered_tx.send(());
+            })
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Reader thread: PTY -> token handshake (every raw read, before any merging) -> deliverer.
     {
         let s = session.clone();
         let mut reader = reader;
@@ -365,7 +427,9 @@ pub fn spawn_with(
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            s.push_out(&buf[..n]);
+                            if tx.send(buf[..n].to_vec()).is_err() {
+                                break;
+                            }
                             match s.handshake_hit(&buf[..n]) {
                                 Some(HandshakeStep::Send(nonce, key, env)) => {
                                     // Own thread: a write into ConPTY can block while its output is not being read.
@@ -385,6 +449,7 @@ pub fn spawn_with(
                         }
                     }
                 }
+                // `tx` drops here: the deliverer sends what is left and finishes.
             })
             .map_err(|e| e.to_string())?;
     }
@@ -401,8 +466,11 @@ pub fn spawn_with(
                     Err(_) => -1,
                 };
                 std::thread::sleep(Duration::from_millis(250));
-                *s.exit.lock() = Some(code);
                 s.master.lock().take(); // closes the pseudo-console: the reader exits
+                // The last output reaches the ring and the destination before the session reads as finished and before the
+                // exit notice (bounded: a reader that never ends must not hold the exit).
+                let _ = delivered.recv_timeout(DELIVER_MAX);
+                *s.exit.lock() = Some(code);
                 if !s.superseded.load(Ordering::SeqCst) {
                     on_exit(id, code);
                 }
@@ -436,6 +504,117 @@ impl PtyManager {
             .lock()
             .values()
             .any(|s| s.exit_code().is_none())
+    }
+}
+
+/// Output delivery (no PTY): the send-now-or-wait decision and the merging loop.
+#[cfg(test)]
+mod deliver_tests {
+    use super::*;
+
+    #[test]
+    fn a_chunk_after_a_pause_or_the_first_one_goes_out_at_once() {
+        let now = Instant::now();
+        assert_eq!(wait_budget(None, now, 1), None, "the first output of a pane waited");
+        assert_eq!(wait_budget(Some(now - OUTPUT_GAP), now, 1), None, "a key's echo after the gap waited");
+        assert_eq!(wait_budget(Some(now - Duration::from_secs(5)), now, 1), None, "a key's echo after a pause waited");
+    }
+
+    #[test]
+    fn during_a_burst_the_wait_ends_at_the_previous_send_plus_the_gap() {
+        let now = Instant::now();
+        let last = now - Duration::from_millis(2);
+        // The deadline is fixed by the last send, not by the newest chunk: output every few ms forever still goes out.
+        assert_eq!(wait_budget(Some(last), now, 10), Some(OUTPUT_GAP - Duration::from_millis(2)));
+        assert_eq!(wait_budget(Some(now), now, 10), Some(OUTPUT_GAP));
+        let later = now + Duration::from_millis(3);
+        assert_eq!(wait_budget(Some(last), later, 10), Some(OUTPUT_GAP - Duration::from_millis(5)));
+    }
+
+    #[test]
+    fn a_full_batch_goes_out_without_waiting_for_the_gap() {
+        let now = Instant::now();
+        assert_eq!(wait_budget(Some(now), now, OUTPUT_MAX), None);
+        assert_eq!(wait_budget(Some(now), now, OUTPUT_MAX - 1), Some(OUTPUT_GAP));
+    }
+
+    /// Runs `deliver` over `chunks` already queued (the reader already gone): what each send carried.
+    fn run_queued(chunks: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        for c in chunks {
+            tx.send(c).unwrap();
+        }
+        drop(tx);
+        let mut sent = Vec::new();
+        deliver(rx, |b| sent.push(b));
+        sent
+    }
+
+    #[test]
+    fn a_burst_of_small_chunks_goes_out_in_one_send_in_order_and_whole() {
+        let chunks: Vec<Vec<u8>> = (0..2000).map(|i| format!("chunk {i:04} with some padding like ConPTY\r\n").into_bytes()).collect();
+        let expected = chunks.concat();
+        let sent = run_queued(chunks);
+        assert_eq!(sent.concat(), expected, "bytes lost, duplicated or reordered");
+        assert_eq!(sent.len(), 1, "2000 queued chunks in {} sends", sent.len());
+    }
+
+    #[test]
+    fn a_batch_never_grows_past_the_cap_by_more_than_one_chunk() {
+        let chunk = vec![b'x'; 16 * 1024];
+        let chunks: Vec<Vec<u8>> = (0..64u8).map(|i| { let mut c = chunk.clone(); c[0] = i; c }).collect(); // 1 MiB
+        let expected = chunks.concat();
+        let sent = run_queued(chunks);
+        assert_eq!(sent.concat(), expected);
+        assert!(sent.len() >= 4, "1 MiB in {} sends", sent.len());
+        assert!(sent.iter().all(|b| b.len() <= OUTPUT_MAX + chunk.len()), "{:?}", sent.iter().map(Vec::len).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn steady_output_is_merged_and_sends_keep_the_gap_and_nothing_is_lost_at_the_end() {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let started = Instant::now();
+        let producer = std::thread::spawn(move || {
+            let mut all = Vec::new();
+            for i in 0..300u32 {
+                let c = format!("{i};").into_bytes();
+                all.extend_from_slice(&c);
+                tx.send(c).unwrap();
+                std::thread::sleep(Duration::from_micros(500));
+            }
+            all // `tx` drops here: the deliverer must still send the tail
+        });
+        let mut sent: Vec<(Instant, Vec<u8>)> = Vec::new();
+        deliver(rx, |b| sent.push((Instant::now(), b)));
+        let all = producer.join().unwrap();
+        let got: Vec<u8> = sent.iter().flat_map(|(_, b)| b.clone()).collect();
+        assert_eq!(got, all, "bytes lost, duplicated or reordered");
+        assert!(sent.len() < 300 / 2, "300 chunks in {} sends: not merged", sent.len());
+        // Never starved: output that keeps coming still goes out (at least one send per 50 ms of streaming, loosely).
+        let streamed = sent.last().unwrap().0 - started;
+        assert!(sent.len() as u128 >= streamed.as_millis() / 50, "{} sends in {streamed:?}: held back while output kept coming", sent.len());
+        // The last send may come early: the reader went away and what is left goes at once.
+        for w in sent[..sent.len() - 1].windows(2) {
+            assert!(w[1].0 - w[0].0 >= OUTPUT_GAP, "two sends {:?} apart", w[1].0 - w[0].0);
+        }
+    }
+
+    #[test]
+    fn keys_typed_after_a_pause_each_go_out_alone() {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let (got_tx, got_rx) = mpsc::channel::<(Instant, Vec<u8>)>();
+        let d = std::thread::spawn(move || deliver(rx, |b| { let _ = got_tx.send((Instant::now(), b)); }));
+        for key in [b"a", b"b", b"c"] {
+            std::thread::sleep(OUTPUT_GAP * 5);
+            let t0 = Instant::now();
+            tx.send(key.to_vec()).unwrap();
+            let (at, b) = got_rx.recv_timeout(Duration::from_secs(2)).expect("the echo never went out");
+            assert_eq!(b, key.to_vec(), "a key's echo was merged with something else");
+            // Loose bound (a loaded runner): the exact rule is `a_chunk_after_a_pause_or_the_first_one_goes_out_at_once`.
+            assert!(at - t0 < Duration::from_millis(500), "a key's echo waited {:?}", at - t0);
+        }
+        drop(tx);
+        d.join().unwrap();
     }
 }
 
@@ -838,5 +1017,199 @@ mod tests {
         assert!(out.contains(&format!("ORCH-{NONCE}")), "the ready marker was printed: {out:?}");
         assert!(calls.lock().is_empty(), "the vault was read after a reattach report");
         assert_eq!(*reports.lock(), vec![Some("acc-b".to_string())]);
+    }
+
+    // ---------- output delivery through a real ConPTY (see `OUTPUT_GAP`) ----------
+
+    #[test]
+    fn the_last_output_reaches_the_sink_before_the_exit_notice_and_the_exit_is_not_held() {
+        let sink = Arc::new(Timed(Mutex::new((Vec::new(), Vec::new()))));
+        let at_exit = Arc::new(Mutex::new(None::<(Vec<u8>, std::time::Instant)>));
+        let (s2, a2) = (sink.clone(), at_exit.clone());
+        let (tx, rx) = mpsc::channel();
+        let s = spawn(
+            spec(&["/c", "for /L %i in (1,1,3000) do @echo line %i & echo LAST-LINE"]),
+            Box::new(move |_id, _code| {
+                *a2.lock() = Some((s2.0.lock().1.clone(), std::time::Instant::now()));
+                let _ = tx.send(());
+            }),
+        )
+        .unwrap();
+        s.attach(sink.clone());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !String::from_utf8_lossy(&sink.0.lock().1).contains("[6n") && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        s.write(b"\x1b[1;1R").unwrap();
+        rx.recv_timeout(Duration::from_secs(60)).expect("did not exit");
+        let (seen, exit_at) = at_exit.lock().take().unwrap();
+        let g = sink.0.lock();
+        assert!(String::from_utf8_lossy(&seen).contains("LAST-LINE"), "the exit notice came before the last output");
+        assert_eq!(seen, g.1, "output reached the sink after the exit notice");
+        // The watcher waits 250 ms and then for the deliverer: a deliverer that never finishes (the reader's sender kept
+        // alive somewhere) would hold every exit for DELIVER_MAX.
+        let last = g.0.last().unwrap().0;
+        assert!(exit_at - last < Duration::from_millis(900), "exit notice {:?} after the last output", exit_at - last);
+    }
+
+    #[test]
+    fn every_reattach_mid_burst_gets_the_stream_once_without_gaps_or_duplicates() {
+        let (tx, rx) = mpsc::channel();
+        let s = spawn(
+            spec(&["/c", "for /L %i in (1,1,8000) do @echo line %i"]),
+            Box::new(move |_id, code| {
+                let _ = tx.send(code);
+            }),
+        )
+        .unwrap();
+        let first = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(first.clone());
+        answer_cursor(&s, &first);
+        // A webview reload / a pane moved while output pours in: the UI attaches again and again.
+        let mut sinks = vec![first];
+        while rx.try_recv().is_err() {
+            std::thread::sleep(Duration::from_millis(15));
+            let next = Arc::new(Collect(Mutex::new(vec![])));
+            s.attach(next.clone());
+            sinks.push(next);
+            assert!(sinks.len() < 4000, "did not exit");
+        }
+        let full = s.tail_bytes(RING_CAP);
+        assert!(String::from_utf8_lossy(&full).contains("line 8000"));
+        assert!(full.len() < RING_CAP, "the ring wrapped: the test needs less output");
+        assert!(sinks.len() > 3, "too few reattaches to mean anything");
+        // Each destination got the history at its attach and then live output: always a prefix of the whole stream.
+        for (i, k) in sinks.iter().enumerate() {
+            let got = k.0.lock();
+            assert!(full.starts_with(&got), "attach #{i}: {} bytes that are not the stream's start", got.len());
+        }
+        assert_eq!(*sinks.last().unwrap().0.lock(), full, "the last destination missed output");
+    }
+
+    /// A destination that breaks on the deliverer thread (the window's side failing).
+    struct Broken;
+    impl Sink for Broken {
+        fn data(&self, _b: Vec<u8>) {
+            if std::thread::current().name().is_some_and(|n| n.starts_with("pty-out")) {
+                panic!("planted: the destination failed");
+            }
+        }
+    }
+
+    #[test]
+    fn if_the_output_cannot_be_delivered_the_handshake_stops_and_the_token_is_never_read() {
+        // Fail closed, as before the deliverer existed (then a failing destination ended the reader): nobody can see this
+        // pane, so the marker that follows must never make Rust read and type the token.
+        let script = format!("ping -n 3 127.0.0.1 >nul & echo ORCH-{NONCE} & ping -n 3 127.0.0.1 >nul");
+        let (calls, read) = recorder();
+        let s = spawn_with(spec(&["/c", &script]), Some(armed()), Box::new(|_, _| {}), read).unwrap();
+        s.attach(Arc::new(Broken));
+        std::thread::sleep(Duration::from_millis(700));
+        let _ = s.write(b"\x1b[1;1R"); // ConPTY's cursor query, answered blind
+        std::thread::sleep(Duration::from_secs(6));
+        s.kill();
+        assert!(calls.lock().is_empty(), "the token was read for a pane whose output goes nowhere");
+    }
+
+    // ---------- output delivery benchmark (by hand: a real sshd; see docs/ARCHITECTURE.md) ----------
+
+    /// Records every delivery: when, and how many bytes.
+    struct Timed(Mutex<(Vec<(std::time::Instant, usize)>, Vec<u8>)>);
+    impl Sink for Timed {
+        fn data(&self, b: Vec<u8>) {
+            let mut g = self.0.lock();
+            g.0.push((std::time::Instant::now(), b.len()));
+            g.1.extend(b);
+        }
+    }
+
+    /// A throwaway sshd with python3 and `~/tui.py`: `ORCHESTRA_E2E_PERF=<port>`, `ORCHESTRA_E2E_PERF_USER`,
+    /// `ORCHESTRA_E2E_PERF_KEY` (private key file) and `ORCHESTRA_E2E_PERF_KH` (its own known_hosts file).
+    fn perf_ssh(cmd: &str) -> SpawnSpec {
+        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("missing {k}"));
+        let (port, user, key, kh) = (var("ORCHESTRA_E2E_PERF"), var("ORCHESTRA_E2E_PERF_USER"), var("ORCHESTRA_E2E_PERF_KEY"), var("ORCHESTRA_E2E_PERF_KH"));
+        let (key, kh) = (key.as_str(), kh.as_str());
+        let mut sp = spec(&[]);
+        sp.program = r"C:\Windows\System32\OpenSSH\ssh.exe".into();
+        sp.cols = 120;
+        sp.rows = 40;
+        sp.args = ["-F", "none", "-tt", "-i", key, "-o", &format!("UserKnownHostsFile={kh}"), "-o", "BatchMode=yes", "-p", &port, &format!("{user}@127.0.0.1"), cmd]
+            .iter().map(|s| s.to_string()).collect();
+        sp
+    }
+
+    fn wait_for(s: &Session, sink: &Timed, needle: &str, secs: u64) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(secs);
+        let mut answered = false;
+        loop {
+            let text = String::from_utf8_lossy(&sink.0.lock().1).to_string();
+            if !answered && text.contains("[6n") {
+                let _ = s.write(b"\x1b[1;1R");
+                answered = true;
+            }
+            if text.contains(needle) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "no {needle:?} in {:?}", &text[text.len().saturating_sub(300)..]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn report(name: &str, sink: &Timed, from: usize) {
+        let g = sink.0.lock();
+        let d = &g.0[from..];
+        let bytes: usize = d.iter().map(|x| x.1).sum();
+        let secs = (d.last().unwrap().0 - d[0].0).as_secs_f64().max(1e-3);
+        let mut sizes: Vec<usize> = d.iter().map(|x| x.1).collect();
+        sizes.sort_unstable();
+        let small = sizes.iter().filter(|&&n| n < 1024).count();
+        let mut gaps: Vec<f64> = d.windows(2).map(|w| (w[1].0 - w[0].0).as_secs_f64() * 1000.0).collect();
+        gaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let g = |p: f64| gaps.get(((gaps.len() as f64 * p) as usize).min(gaps.len().saturating_sub(1))).copied().unwrap_or(0.0);
+        eprintln!(
+            "PERF {name}: {} deliveries, {bytes} bytes in {secs:.2} s = {:.0} deliveries/s, median {} B, {small} under 1 KiB (eval path); gap between deliveries p10 {:.1} / p50 {:.1} / p90 {:.1} ms",
+            d.len(), d.len() as f64 / secs, sizes[sizes.len() / 2], g(0.1), g(0.5), g(0.9)
+        );
+    }
+
+    #[test]
+    #[ignore = "needs a real sshd: ORCHESTRA_E2E_PERF"]
+    fn perf_output_delivery_over_ssh() {
+        for (name, cmd, done) in [
+            ("flood (seq 1 300000)", "seq 1 300000; echo FLOOD-DONE", "FLOOD-DONE"),
+            ("tui (600 redraws, 5 ms apart)", "python3 tui.py 600 0.005", "TUI-DONE"),
+        ] {
+            let s = spawn_with(perf_ssh(cmd), None, Box::new(|_, _| {}), Arc::new(|_| None)).unwrap();
+            let sink = Arc::new(Timed(Mutex::new((Vec::new(), Vec::new()))));
+            s.attach(sink.clone());
+            wait_for(&s, &sink, done, 60);
+            report(name, &sink, 0);
+            s.kill();
+        }
+        // Echo: one key at a time into a remote `cat`, from the write to the echoed byte arriving at the sink.
+        let s = spawn_with(perf_ssh("echo READY; cat"), None, Box::new(|_, _| {}), Arc::new(|_| None)).unwrap();
+        let sink = Arc::new(Timed(Mutex::new((Vec::new(), Vec::new()))));
+        s.attach(sink.clone());
+        wait_for(&s, &sink, "READY", 30);
+        std::thread::sleep(Duration::from_millis(500));
+        let mut lat = Vec::new();
+        for i in 0..60u8 {
+            let key = b'a' + (i % 26);
+            let before = sink.0.lock().1.len();
+            let t0 = std::time::Instant::now();
+            s.write(&[key]).unwrap();
+            loop {
+                if sink.0.lock().1[before..].contains(&key) {
+                    break;
+                }
+                assert!(t0.elapsed() < Duration::from_secs(5), "no echo");
+                std::thread::yield_now();
+            }
+            lat.push(t0.elapsed().as_secs_f64() * 1000.0);
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        lat.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        eprintln!("PERF echo: p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms", lat[lat.len() / 2], lat[lat.len() * 95 / 100], lat[lat.len() - 1]);
+        s.kill();
     }
 }
