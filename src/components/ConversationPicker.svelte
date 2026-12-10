@@ -49,7 +49,7 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape') close(); }} />
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !app.hostKeyPrompt && !app.sshPrompts.length) close(); }} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="modal-back" onpointerdown={(e) => { if (e.target === e.currentTarget) close(); }}>

@@ -2,7 +2,7 @@
   // New session (+ Session, Ctrl+Shift+N, the palette, an empty cell, a host's "Folder, name and arguments…"): where, what, folder,
   // name, conversation, account, keep alive and arguments of ONE pane. The decisions are in newsession.ts; the launch goes through
   // the store's usual paths (`runNewSession`), so the rules about accounts and tokens are the ones that already apply.
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/store.svelte.ts';
   import { t } from '../lib/i18n.ts';
   import * as be from '../lib/backend.ts';
@@ -101,13 +101,13 @@
   function setPlace(p: Place) {
     const d = draftFor(p, ctx);
     place = p; what = d.what; cwd = d.cwd; account = d.account; keep = d.keep;
-    argsInput = argsFor(p, d.what); saveDefaults = false; clearResume(); closeBrowse(); error = '';
+    argsInput = argsFor(p, d.what); saveDefaults = false; clearResume(); closeBrowse(); error = ''; missing = false;
   }
   function setWhat(w: What) {
     what = w;
     account = accountFor(place, w, ctx, ctx.memory?.per[place]?.accounts?.[w]);
     argsInput = argsFor(place, w); if (w !== 'claude') saveDefaults = false;
-    clearResume(); error = '';
+    clearResume(); error = ''; missing = false;
   }
   function clearResume() { resume = null; attach = null; }
 
@@ -164,9 +164,10 @@
   // ---------- name ----------
   const taken = $derived(app.workspaces.flatMap((w) => w.panes.flatMap((p) => paneNames(p, app.home || undefined))));
   const fallback = $derived(local
-    ? (whats.find((c) => c.value === what)?.label ?? '')
+    ? (what === 'codex' ? 'Codex' : what.startsWith('shell:') ? (app.shells.find((s) => `shell:${s.id}` === what)?.name ?? '') : (whats.find((c) => c.value === what)?.label ?? '')) // i18n-ignore: product name
     : shell ? (host ? host.name || host.host : '') : remoteAgent ? agentName(remoteAgent) : t('new.session.what.claude'));
-  const suggestion = $derived(suggestName({ cwd, fallback, taken, home: app.home || undefined, title: resume?.title, noFolder: shell && !local }));
+  // Only Claude and the agents on a host are named after their folder; a shell or a local agent is named after what runs.
+  const suggestion = $derived(suggestName({ cwd, fallback, taken, home: app.home || undefined, title: resume?.title, noFolder: shell || (local && !claude) }));
 
   // ---------- conversation ----------
   const canResume = $derived(claude && folderOk && !!cwd.trim() && (local ? !!resumeAccount(account) : app.settings.remoteClaude));
@@ -175,23 +176,30 @@
     picking = false;
     resume = { id: c.id, ...(conversationTitle(c) ? { title: conversationTitle(c)! } : {}) };
     attach = null;
+    error = '';
     if (local || !host) return;
-    // On a host, the conversation may still run in a kept-alive session: reattach to it (never a second Claude on it).
+    // On a host, the conversation may still run in a kept-alive session: reattach to it (never a second Claude on it). If the
+    // sessions can't be listed, the resume is refused rather than risk a second Claude on a live transcript.
+    const hostId = host.id;
+    const still = () => place === hostId && resume?.id === c.id;
     checking = true;
     try {
-      const l = await app.listKept(host.id);
+      const l = await app.listKept(hostId);
+      if (!still()) return;
       const s = l.sessions.find((x) => x.sessionId === c.id);
       if (s) {
-        const tab = app.keptInTab(host.id, s.name);
-        if (app.keptOwner(host.id, s.name)) { clearResume(); error = t('new.session.err.taken'); }
+        const tab = app.keptInTab(hostId, s.name);
+        if (app.keptOwner(hostId, s.name)) { clearResume(); error = t('new.session.err.taken'); }
         else if (tab) { clearResume(); error = t('new.session.convTakenTab', { name: tab.name }); }
         else if (s.ready && req.canKeep) { attach = s.name; keep = true; }
       }
-    } catch { /* no tmux, or the listing failed: a plain resume (the launch reattaches nothing) */ } finally { checking = false; }
+    } catch (e) {
+      if (still()) { clearResume(); error = t('new.session.convKeptFailed', { error: e instanceof Error ? e.message : String(e) }); }
+    } finally { checking = false; }
   }
 
   // ---------- open ----------
-  const overlay = $derived(picking || !!browse || !!app.hostKeyPrompt || app.sshPrompts.length > 0);
+  const overlay = $derived(picking || !!browse || !!app.hostKeyPrompt || app.sshPrompts.length > 0 || app.mcpApprovals.length > 0 || app.paletteOpen || app.settingsOpen);
   const plan = $derived(planOf({
     place, what, cwd, account, keep, whats, accounts, args: usesArgs ? parsed.args : [], canKeep: req.canKeep,
     ...(resume ? { resumeId: resume.id } : {}), ...(attach ? { attach } : {}),
@@ -201,16 +209,26 @@
 
   async function open() {
     if (!valid || !plan) { if (!plan) error = t('new.session.err.cantOpen'); return; }
+    // What is opened is what was on screen when Open was pressed (the fields are disabled while busy).
+    const p = plan;
+    const draft = { place, what, cwd, account, keep };
+    const isShared = !!shared;
     error = '';
     busy = true;
     try {
       // A local folder is checked first: a pane can't start in a folder that isn't there.
-      if (local && plan.kind !== 'local-codex' && 'cwd' in plan && plan.cwd && !(await be.dirExists(plan.cwd))) { missing = true; error = t('new.session.err.folderMissing'); return; }
-      const r = app.runNewSession(plan, req.cell);
+      if (local && 'cwd' in p && p.cwd && !(await be.dirExists(p.cwd))) { missing = true; return; }
+      // Closed or changed meanwhile (a slow network folder): nothing opens.
+      if (app.newSession !== req || plan !== p) return;
+      const r = app.runNewSession(p, req.cell);
       if (r !== 'opened') { error = ERR[r]; return; }
-      app.rememberNewSession(remember(app.settings.newSessionLast, place, memoryOf({ place, what, cwd, account, keep }, !shared)));
+      app.rememberNewSession(remember(app.settings.newSessionLast, draft.place, memoryOf(draft, !isShared)));
       close();
-    } finally { busy = false; }
+    } finally {
+      busy = false;
+      // The locked fields dropped the focus: back to the name, so Enter works again after a refusal.
+      if (app.newSession === req) void tick().then(() => nameField?.focus());
+    }
   }
   function close() { app.newSession = null; }
   const ERR = {
@@ -219,12 +237,15 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Escape') {
-      if (picking || app.hostKeyPrompt || app.sshPrompts.length) return; // that one closes first
+      // Another dialog on top closes first.
+      if (picking || app.hostKeyPrompt || app.sshPrompts.length || app.mcpApprovals.length || app.paletteOpen || app.settingsOpen) return;
       if (browse) { closeBrowse(); return; }
       close();
       return;
     }
     const target = e.target as HTMLInputElement | null;
+    // Only an Enter typed in this dialog (never one meant for the palette, a terminal or another dialog).
+    if (!dialogEl || !target || !dialogEl.contains(target)) return;
     if (enterOpens({ key: e.key, targetType: target?.tagName === 'INPUT' ? target.type : undefined, isComposing: e.isComposing, repeat: e.repeat },
       { overlay, valid, sinceOpenMs: Date.now() - openedAt })) { e.preventDefault(); void open(); }
   }
@@ -239,8 +260,11 @@
     untrack(() => { if (!pickable(list, what)) { const w = list.find((c) => !c.why)?.value; if (w) setWhat(w); } });
   });
 
-  let firstField = $state<HTMLElement>();
-  onMount(() => firstField?.focus());
+  let dialogEl = $state<HTMLElement>();
+  let nameField = $state<HTMLInputElement>();
+  // The name field first, so Ctrl+Shift+N, Enter opens the remembered choice (Enter is ignored for its first 400 ms: keys typed
+  // ahead for a terminal never launch anything).
+  onMount(() => nameField?.focus());
 
   const accountHint = $derived(shared ? t('new.session.accountShared', { name: app.remoteAccountName(shared.accountId) })
     : account === 'auto' ? t('new.session.accountHint.auto') : account.startsWith('tag:') ? t('new.session.accountHint.tag')
@@ -254,12 +278,12 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="modal-back" onpointerdown={(e) => { if (e.target === e.currentTarget && !overlay) close(); }}>
-  <div class="modal ns" role="dialog" aria-modal="true" aria-labelledby="ns-title">
+  <div class="modal ns" role="dialog" aria-modal="true" aria-labelledby="ns-title" bind:this={dialogEl}>
     <h2 id="ns-title">{t('new.session.title')}</h2>
-    <div class="body">
+    <fieldset class="body" disabled={busy}>
       <div class="row2">
         <label class="field"><span>{t('new.session.where')}</span>
-          <select bind:this={firstField} value={place} onchange={(e) => setPlace(e.currentTarget.value)}>
+          <select value={place} onchange={(e) => setPlace(e.currentTarget.value)}>
             <option value={LOCAL}>{t('new.session.thisPc')}</option>
             {#each app.hosts as h (h.id)}<option value={h.id}>{h.group ? `${h.group} / ` : ''}{h.name || h.host}</option>{/each}
           </select>
@@ -270,7 +294,7 @@
           </select>
         </label>
       </div>
-      {#each whats.filter((c) => c.why) as c (c.value)}<span class="hint">{t('new.session.whyOff', { what: c.label, why: c.why ?? '' })}</span>{/each}
+      {#each [...new Set(whats.filter((c) => c.why).map((c) => c.why ?? ''))] as why (why)}<span class="hint">{t('new.session.whyOff', { what: whats.filter((c) => c.why === why).map((c) => c.label).join(', '), why })}</span>{/each}
 
       {#if needsFolder || local}
         <label class="field"><span>{shell ? t('new.session.folderOptional') : t('new.session.folder')}</span>
@@ -282,7 +306,7 @@
           </span>
         </label>
         <span class="hint" class:bad={!folderOk || missing}>
-          {#if missing}{t('new.session.folderMissing')}{:else if local}{folderOk ? t('new.session.folderLocalHint', { dir: app.settings.agentCwd || app.home }) : t('new.session.folderBad')}{:else}{t('remote.session.dialog.folderHint')}{/if}
+          {#if missing}{t('new.session.folderMissing')}{:else if local}{folderOk ? t('new.session.folderLocalHint', { dir: shell || what === 'codex' ? app.home : app.settings.agentCwd || app.home }) : t('new.session.folderBad')}{:else}{t('remote.session.dialog.folderHint')}{/if}
         </span>
         {#if browse && host}
           <div class="browse" role="group" aria-label={t('new.session.browse.title', { host: host.name || host.host })}>
@@ -310,9 +334,9 @@
       {/if}
 
       <label class="field"><span>{t('new.session.name')}</span>
-        <input type="text" bind:value={typedName} maxlength="80" placeholder={suggestion.name} />
+        <input type="text" bind:this={nameField} bind:value={typedName} maxlength="80" placeholder={suggestion.name} />
       </label>
-      <span class="hint">{t('new.session.nameHint')}</span>
+      {#if !shell}<span class="hint">{t('new.session.nameHint')}</span>{/if}
 
       {#if claude}
         <div class="field"><span>{t('new.session.conversation')}</span>
@@ -355,7 +379,7 @@
       {:else if local && claude}
         <span class="hint">{t('new.session.skipLocal', { state: app.settings.claudeBypass ? t('new.session.skipOn') : t('new.session.skipOff') })} {t('new.session.argsLocal')}</span>
       {/if}
-    </div>
+    </fieldset>
     <div class="foot">
       {#if error}<span class="err" role="alert">{error}</span>{/if}
       <button class="btn ghost" type="button" onclick={close}>{t('remote.session.dialog.cancel')}</button>
@@ -370,6 +394,7 @@
 
 <style>
   .ns { width: min(560px, calc(100vw - 32px)); }
+  fieldset.body { border: 0; margin: 0; min-width: 0; }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .inrow { display: flex; gap: 6px; align-items: center; min-width: 0; text-transform: none; letter-spacing: normal; }
   .inrow input { flex: 1; min-width: 0; }

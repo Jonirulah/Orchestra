@@ -377,7 +377,9 @@ class AppState {
   }
   /** Some dialog is open (Ctrl+Shift+N doesn't open another one over it). */
   get anyModalOpen(): boolean {
-    return !!(this.newSession || this.paletteOpen || this.settingsOpen || this.hostDialog || this.hostImport || this.accountDialog || this.hostKeyPrompt
+    // A New session preset to a host that is gone is not shown (App.svelte): it doesn't count.
+    const ns = !!this.newSession && (!this.newSession.preset.place || this.hosts.some((h) => h.id === this.newSession?.preset.place));
+    return !!(ns || this.paletteOpen || this.settingsOpen || this.hostDialog || this.hostImport || this.accountDialog || this.hostKeyPrompt
       || this.conversationPicker || this.keptDialog || this.sshPrompts.length || this.mcpApprovals.length);
   }
   /** A remote account switch that would cut a running turn or unsent text: the pane shows a strip that asks first. */
@@ -4983,7 +4985,7 @@ class AppState {
       return true;
     }
     // New session: not over another dialog (an Enter typed for that one must never land in this one).
-    if (ctrl && ev.shiftKey && ev.code === 'KeyN') { if (!ev.repeat && !this.anyModalOpen) this.openNewSession(); return true; }
+    if (ctrl && ev.shiftKey && ev.code === 'KeyN') { if (!ev.repeat && !this.anyModalOpen && !document.querySelector('.modal-back')) this.openNewSession(); return true; }
     if (ctrl && ev.shiftKey && ev.code === 'KeyF' && id) { window.dispatchEvent(new CustomEvent('orchestra-search', { detail: id })); return true; }
     if (ctrl && !ev.shiftKey && (ev.code === 'PageDown' || ev.code === 'PageUp')) { this.cycleWorkspace(ev.code === 'PageDown' ? 1 : -1); return true; }
     // Tab and pane moves: not while typing in a field (renaming a tab, searching a pane), where these keys edit text. A terminal's

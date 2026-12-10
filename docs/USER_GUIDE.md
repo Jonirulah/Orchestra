@@ -100,15 +100,17 @@ opens one dialog for any new pane. It opens in the current tab (in that cell whe
   under it says why: no Claude account yet, or *remote Claude is off in Settings → Agents*.
 - **Project folder**: *Choose…* opens the folder picker here; on a host it lists the server's folders over SFTP (folders Orchestra
   can't pass to the server, with quotes, `$`, `\`, `` ` `` or `!` in their path, are shown but can't be picked). Here the folder is a
-  full path (empty: the agents' folder from Settings → Agents, or your home folder) and must exist; on a host the usual
+  full path and must exist (it starts as the last folder used here, or the agents' folder from Settings → Agents; empty: that
+  folder for an agent, your home folder for a shell or plain Codex); on a host the usual
   `~`, `~/app` or `/srv/app`. A shell's folder is optional; an SSH shell starts in the server's home folder.
-- **Name**: empty means the folder's name, numbered (`api 2`) when a pane with that name is open; the title Claude gives the
-  conversation replaces it later. A name you type stays, as if you had renamed the pane.
+- **Name**: empty means the folder's name (for a shell or a local agent, its own name), numbered (`api 2`) when a pane with that
+  name is open; the title Claude gives the conversation replaces it later. A name you type stays, as if you had renamed the pane.
 - **Conversation** (Claude): *new*, or **Resume one…** lists the saved conversations of that folder (the same list as the
   pane's history button) and the pane continues the one you pick. Conversations open in another pane can't be picked. Here it
   needs one account chosen by hand (automatic and tags choose the account when the pane opens). On a host, if the conversation
-  is still running in a kept-alive session no pane has, the new pane reattaches to it (keep alive on, arguments as it was
-  started); one that a saved or closed tab holds is refused, with the tab's name.
+  is still running in a kept-alive session no pane has, the new pane reattaches to it (keep alive on; it keeps running as it
+  was started, and the arguments shown apply to later restarts); one that another pane or a saved or closed tab holds is
+  refused, with the tab's name, and so is the resume when the server's kept-alive sessions can't be listed.
 - **Account** (Claude): here *Automatic* (the account policy), a tag, or an account. On a host the same choices as *Open Claude
   here*: the host's default, *Automatic*, tags, the accounts that can launch there (including login accounts) and **Server's own
   login**. A host that shares one account among its Claude panes, with one already open, shows that account instead. Another
@@ -119,8 +121,8 @@ opens one dialog for any new pane. It opens in the current tab (in that cell whe
 
 The dialog remembers the last place and, for each place, what you opened, the folder, the account (per kind) and keep alive, so
 opening the same thing again is `Ctrl+Shift+N`, Enter. On a host its own default account and Claude folder still come first.
-This memory stays on this computer: it is not in backups and not in the settings you copy as JSON. Enter only opens from a text
-field, never in the first moment after the dialog appears (keys you typed ahead for a terminal don't launch anything) and never
+This memory stays on this computer: it is not in backups and not in the settings you copy as JSON. The cursor starts in the
+*Name* field. Enter only opens from a text field of the dialog, never in the first moment after the dialog appears (keys you typed ahead for a terminal don't launch anything) and never
 while the conversation list or the folder browser is open.
 
 ## Workspaces and the grid

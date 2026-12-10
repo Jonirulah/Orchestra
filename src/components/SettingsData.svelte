@@ -39,10 +39,12 @@
   });
 
   const snapshot = () => $state.snapshot(app.settings);
+  /** What "Copy as JSON" gives: the settings without the New session dialog's memory (this PC's hosts and accounts). */
+  const copyable = () => { const s = snapshot() as Record<string, unknown>; delete s.newSessionLast; return s; };
 
   async function copyJson() {
     try {
-      await be.copyText(JSON.stringify(snapshot(), null, 2));
+      await be.copyText(JSON.stringify(copyable(), null, 2));
       msg = { ok: true, text: t('settings.data.copied') };
     } catch (e) {
       msg = { ok: false, text: t('settings.data.copyFailed', { error: String(e) }) };

@@ -39,9 +39,10 @@ export default {
   'new.session.convHintNew': 'Una conversación nueva. Puedes reanudar una de las guardadas en esa carpeta.',
   'new.session.convHintResume': 'Sigue donde se quedó.',
   'new.session.convHintAttach': 'Sigue en marcha en el servidor (mantenida viva): te reenganchas a ella tal como está.',
-  'new.session.convNeedsAccount': 'Elige una cuenta para reanudar una conversación: automático y las etiquetas eligen la cuenta al abrir.',
+  'new.session.convNeedsAccount': 'Elige una cuenta para reanudar una conversación: Automática y las etiquetas eligen la cuenta al abrir.',
   'new.session.convNeedsFolder': 'Elige antes una carpeta válida.',
   'new.session.convChecking': 'Mirando las sesiones mantenidas vivas en el servidor…',
+  'new.session.convKeptFailed': 'No se pudieron mirar las sesiones mantenidas vivas del servidor ({error}), así que no se reanuda: un segundo Claude sobre una conversación en marcha se pelearía con ella. Vuelve a intentarlo o empieza una nueva.',
   'new.session.convTakenTab': 'La sesión mantenida viva de esa conversación es de la pestaña guardada o cerrada «{name}»: vuelve a abrir esa pestaña.',
   'new.session.account': 'Cuenta',
   'new.session.accountHint.auto': 'La política de cuentas elige una al abrir (Ajustes → Cuentas).',
@@ -64,6 +65,5 @@ export default {
   'new.session.err.off': 'Claude remoto está desactivado en Ajustes → Agentes.',
   'new.session.err.gone': 'Ese host, cuenta, etiqueta o shell ya no está: vuelve a elegir.',
   'new.session.err.failed': 'No se pudo abrir: el aviso dice por qué.',
-  'new.session.err.folderMissing': 'Esta carpeta no existe en este PC.',
   'new.session.err.cantOpen': 'Falta algo arriba o no es válido.',
 } as const;

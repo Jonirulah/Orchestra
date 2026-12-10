@@ -2,7 +2,7 @@
 // folder, the name, the conversation, the account, keep alive and the arguments, in one dialog (NewSessionDialog.svelte). Also
 // what "Open Claude here → Folder, name and arguments…" opens, with the host preset. Ported from Whip's NewSessionDialog.
 // Pure module (no Svelte or Tauri): tested with node --test. It only decides; the store launches through the paths that
-// already exist (`open`, `openAuto`, `openRemoteClaude`, `openRemoteAgent`), so every rule about who may send a token stays
+// already exist (`open`, `openAuto`, `launchRemoteClaude` (the body of `openRemoteClaude`), `openRemoteAgent`), so every rule about who may send a token stays
 // where it was.
 
 import { folderName, cleanUserName } from './panename.ts';

@@ -330,7 +330,8 @@ test('the launch re-checks a resumed conversation and a reattached session befor
   // remote Claude on.
   assert.equal(runBody.split("if (!this.settings.remoteClaude) return 'off';").length - 1, 2);
   assert.ok(runBody.includes('this.launchRemoteClaude(plan.hostId, plan.target, plan.keep, cell, {'));
-  assert.ok(runBody.indexOf("if (r !== 'opened') return r;") < runBody.indexOf('this.setHostClaudeDefaults('), 'host defaults saved only after a launch');
+  const gate = runBody.indexOf("if (r !== 'opened') return r;");
+  assert.ok(gate > 0 && gate < runBody.indexOf('this.setHostClaudeDefaults('), 'host defaults saved only after a launch');
   assert.ok(runBody.includes("if (target.kind === 'auto' && this.settings.accountPolicy === 'manual') return 'manual';"));
 });
 
@@ -340,8 +341,8 @@ test('a local conversation counts as open in any account (their projects folders
 });
 
 test('Ctrl+Shift+N never opens over another dialog, nor on a held key', () => {
-  assert.ok(store.includes("if (ctrl && ev.shiftKey && ev.code === 'KeyN') { if (!ev.repeat && !this.anyModalOpen) this.openNewSession(); return true; }"));
-  const any = store.slice(store.indexOf('  get anyModalOpen(): boolean {'), store.indexOf('  get anyModalOpen(): boolean {') + 400);
+  assert.ok(store.includes("if (ctrl && ev.shiftKey && ev.code === 'KeyN') { if (!ev.repeat && !this.anyModalOpen && !document.querySelector('.modal-back')) this.openNewSession(); return true; }"));
+  const any = store.slice(store.indexOf('  get anyModalOpen(): boolean {'), store.indexOf('  get anyModalOpen(): boolean {') + 900);
   for (const k of ['this.newSession', 'this.paletteOpen', 'this.settingsOpen', 'this.hostDialog', 'this.hostKeyPrompt', 'this.conversationPicker', 'this.sshPrompts.length']) assert.ok(any.includes(k), k);
 });
 
@@ -353,9 +354,23 @@ test('"Folder, name and arguments…" on a host is this dialog, preset to that h
 
 test('the dialog: Enter goes through enterOpens with the overlays, and the memory is written only after a launch', () => {
   const dlg = readFileSync(new URL('../components/NewSessionDialog.svelte', import.meta.url), 'utf8');
-  assert.ok(dlg.includes('const overlay = $derived(picking || !!browse || !!app.hostKeyPrompt || app.sshPrompts.length > 0);'));
+  assert.ok(dlg.includes('const overlay = $derived(picking || !!browse || !!app.hostKeyPrompt || app.sshPrompts.length > 0 || app.mcpApprovals.length > 0 || app.paletteOpen || app.settingsOpen);'));
+  assert.ok(dlg.includes('if (!dialogEl || !target || !dialogEl.contains(target)) return;'), 'only an Enter typed in this dialog');
   assert.ok(dlg.includes('{ overlay, valid, sinceOpenMs: Date.now() - openedAt })'));
   const openFn = dlg.slice(dlg.indexOf('  async function open() {'), dlg.indexOf('  function close() {'));
-  assert.ok(openFn.indexOf("if (r !== 'opened') { error = ERR[r]; return; }") < openFn.indexOf('app.rememberNewSession('));
-  assert.ok(openFn.indexOf('be.dirExists(plan.cwd)') < openFn.indexOf('app.runNewSession('), 'a local folder is checked first');
+  const gate = openFn.indexOf("if (r !== 'opened') { error = ERR[r]; return; }");
+  assert.ok(gate > 0 && gate < openFn.indexOf('app.rememberNewSession('), 'remembered only after a launch');
+  const dir = openFn.indexOf('be.dirExists(p.cwd)');
+  assert.ok(dir > 0 && dir < openFn.indexOf('app.runNewSession('), 'a local folder is checked first');
+  const still = openFn.indexOf('if (app.newSession !== req || plan !== p) return;');
+  assert.ok(still > dir && still < openFn.indexOf('app.runNewSession(p, req.cell)'), 'nothing opens if it closed or changed during the check');
+  // A picked conversation on a host: the kept-alive list must be read, or the resume is refused.
+  const pick = dlg.slice(dlg.indexOf('  async function picked('), dlg.indexOf('  // ---------- open ----------'));
+  assert.ok(pick.includes("if (still()) { clearResume(); error = t('new.session.convKeptFailed'"));
+});
+
+test('"Copy as JSON" leaves the memory out', () => {
+  const data = readFileSync(new URL('../components/SettingsData.svelte', import.meta.url), 'utf8');
+  assert.ok(data.includes('delete s.newSessionLast;'));
+  assert.ok(data.includes('await be.copyText(JSON.stringify(copyable(), null, 2));'));
 });

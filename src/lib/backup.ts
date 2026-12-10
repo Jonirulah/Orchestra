@@ -689,8 +689,7 @@ function emptyReport(mode: BackupReport['mode']): BackupReport {
 function importedSettings(cur: Settings, imp: Settings, themes: readonly ThemeDef[], themeMap: Map<string, string>): Settings {
   // They grant access to data or terminals, or free rein to Claude: only changed by hand (their dialogs or Settings).
   const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote, remoteAgentEnv: cur.remoteAgentEnv, newSessionLast: cur.newSessionLast });
-  // The New session dialog's last choice names this PC's hosts and accounts: never taken from a file (`cur`'s, or none).
-  if (!cur.newSessionLast) delete s.newSessionLast;
+  // `newSessionLast`: the New session dialog's last choice names this PC's hosts and accounts: never taken from a file (`cur`'s, or none).
   const mapped = themeMap.get(s.theme);
   if (mapped) s.theme = mapped;
   if (!hasTheme(s.theme, themes)) s.theme = DEFAULT_THEME;

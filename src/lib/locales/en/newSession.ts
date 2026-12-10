@@ -42,6 +42,7 @@ export default {
   'new.session.convNeedsAccount': 'Pick one account to resume a conversation: automatic and tags choose the account when it opens.',
   'new.session.convNeedsFolder': 'Choose a valid folder first.',
   'new.session.convChecking': 'Checking the kept-alive sessions on the server…',
+  'new.session.convKeptFailed': 'Could not check the kept-alive sessions on the server ({error}), so it is not resumed: a second Claude on a running conversation would fight it. Try again, or start a new one.',
   'new.session.convTakenTab': 'That conversation\'s kept-alive session belongs to the saved or closed tab "{name}": reopen that tab instead.',
   'new.session.account': 'Account',
   'new.session.accountHint.auto': 'The account policy picks one when it opens (Settings → Accounts).',
@@ -64,6 +65,5 @@ export default {
   'new.session.err.off': 'Remote Claude is off in Settings → Agents.',
   'new.session.err.gone': 'That host, account, tag or shell is gone: pick again.',
   'new.session.err.failed': 'It could not open: the notice says why.',
-  'new.session.err.folderMissing': 'This folder does not exist on this PC.',
   'new.session.err.cantOpen': 'Something above is missing or not valid.',
 } as const;
