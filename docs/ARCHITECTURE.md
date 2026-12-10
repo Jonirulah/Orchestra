@@ -37,7 +37,8 @@ atomically.
   every 6 ms (`OUTPUT_GAP`; about 256 KiB at most, the cap plus one read). The ring and the `Channel` move together on the deliverer, so the reattach rule above
   holds (the ring lags the PTY by about the gap). When the process ends, the watcher closes the pseudo-console and waits (up to
   1 s) for the deliverer to hand over the last output before the session reads as finished and `pty-exit` is emitted.
-  Benchmark by hand: `perf_output_delivery_over_ssh` (an ignored test; a throwaway sshd, see its comment).
+  Benchmark by hand: `perf_output_delivery_over_ssh` (an ignored test; a throwaway sshd running `scripts/perf-tui.py`, see its
+  comment).
 - ConPTY sends a cursor-position query (`ESC[6n`) and blocks until it is answered; in the app xterm answers, in Rust tests the
   test answers.
 - On Windows 10 (build < 22000) the system console host predates mouse support in ConPTY, so Orchestra uses its own:

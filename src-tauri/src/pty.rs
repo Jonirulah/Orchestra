@@ -1158,7 +1158,7 @@ mod tests {
         }
     }
 
-    /// A throwaway sshd with python3 and `~/tui.py`: `ORCHESTRA_E2E_PERF=<port>`, `ORCHESTRA_E2E_PERF_USER`,
+    /// A throwaway sshd with python3 and `scripts/perf-tui.py` copied to `~/tui.py`: `ORCHESTRA_E2E_PERF=<port>`, `ORCHESTRA_E2E_PERF_USER`,
     /// `ORCHESTRA_E2E_PERF_KEY` (private key file) and `ORCHESTRA_E2E_PERF_KH` (its own known_hosts file).
     fn perf_ssh(cmd: &str) -> SpawnSpec {
         let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("missing {k}"));
