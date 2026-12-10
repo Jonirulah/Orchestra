@@ -379,6 +379,10 @@ double-click.
   backups, imports). The manual order is still the `hosts` array plus the `hostFolders` list, now read as a tree (siblings in order
   of first appearance, walked depth first). Folders move among their siblings with their subtree; reparenting is a rename of the
   path.
+- **Sidebar rows** (`hostrow.ts`, pure): which buttons a host row has (saved: Claude here, Shell, Edit, Delete; quick: Shell,
+  Save), what a click on *Claude here* does (`clickOpensClaudeOn` decides between a launch and the choices menu) and the row's
+  Delete guard (refused while the host has open panes). It also decides how the `~/.ssh/config` hosts paint (`sshConfigView`:
+  shown, folded or hidden; header, rows, the hidden-count note and the empty text), with the sidebar filter opening a folded list.
 - **Quick connections** (`quickhost.ts`): `user@host:port` makes a Host record in `AppState.quickHosts`, a list nothing persists,
   exports or sends to the MCP server. `hostById` / `allHosts` give the by-id lookups (Files, forwards, metrics, latency, drops)
   both lists; everything that saves or exports reads `hosts`. Remote Claude reads only `hosts`. Saving moves the record to

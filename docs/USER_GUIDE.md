@@ -177,6 +177,17 @@ The **layers** button next to the tabs lists your saved tabs and, below them, th
   alive in tmux). Click one to go to it (switching tab and bringing it out of the background). Its × closes it; for a kept-alive
   session it ends it on the server, and always asks for a second click. The count with the arrow next to the host folds the list.
   `~/.ssh/config` aliases are not listed.
+- **Buttons on a host row**: hover a saved host (or Tab to it) for **Claude here** (`+`, only with remote Claude on), **Shell**
+  (`>_`), **Edit** and **Delete**. *Claude here* opens the host's default when a click on the row would (*Clicking a host opens
+  Claude* on and an account that can launch there); otherwise it lists the choices of *Open Claude here*. Shift+click (or
+  Shift+Enter) opens *Folder, name and arguments…*, and right-click lists every choice. *Delete* asks for a second click and
+  is off while the host has open sessions (close them first). Right-click on the other buttons
+  opens the host's menu. An unsaved quick connection shows **Shell** next to its save button.
+- **Hosts from ~/.ssh/config** are listed at the end, under *From ~/.ssh/config* (without a header when you have no saved
+  host). Click the header to fold them, or right-click it for *Hide these hosts*; the SSH menu's *Show hosts from ~/.ssh/config*
+  brings them back. While you type in the filter a folded list opens (clicking its header does nothing then), and a hidden one
+  stays hidden with a line that says how many of its hosts match and a *Show* button. Import from ~/.ssh/config keeps working
+  while they are hidden, and the command palette still lists them.
 
 ### Run Claude on a server (opt-in)
 
@@ -446,7 +457,8 @@ itself. Flags appear a moment after the list, as the lookups finish.
 - With several addresses, the first one the resolver returns is used (the one `ssh` tries first; `AddressFamily inet` / `inet6`
   is respected). Results are kept for a day. A name that doesn't resolve is tried again after 15 minutes, then 1 hour, 6 hours and
   once a day; editing the host, or your ssh config files, checks it again at once. Only the rows on screen are looked up: nothing while the sidebar is hidden, the SSH section is hidden or
-  folded, or the setting is off, and nothing for hosts in a folded folder or hidden by the filter.
+  folded, or the setting is off, and nothing for hosts in a folded folder or hidden by the filter (nor for the *From
+  ~/.ssh/config* hosts while that list is folded or hidden).
 - Turn it off in Settings → SSH keys → *Host list* → **Show country flags for SSH hosts**. The hint there says which month the
   database is from. Country data: [IP Geolocation by DB-IP](https://db-ip.com)
   ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).

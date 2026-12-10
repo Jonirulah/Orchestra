@@ -539,6 +539,9 @@ too, and one more action sends it:
   so, and off after updating a state that already had remote Claude on, so an update never makes a click send a token) opens Claude there with the host's default, so it **sends a token without a
   menu**. Shift+click, Shift+Enter in the command palette (Ctrl+Shift+P) and *Connect (shell)* open the shell. Like `remoteClaude`, this setting is never
   imported from a pasted JSON or a backup (`NEVER_IMPORTED_KEYS`) and is not exported (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)). Dragging a host onto the grid stays a shell.
+  The host row's **Claude here** button (shown on hover while remote Claude is on) follows the same rule and adds no path: it
+  launches the host's default in one click only where a click on the row would (`clickOpensClaudeOn`); otherwise it opens the
+  *Open Claude here* choices, and Shift+click opens the *Folder, name and arguments…* dialog (`hostrow.ts` `claudeButtonAction`).
 
 Why this is acceptable: every one of these paths ends in the same launch as before (`open({ kind: 'remoteclaude' })`), with the
 same Rust checks: the setting, a `claude-token:` entry, the exact `ssh` argument shape, and `StrictHostKeyChecking=yes`, so a
@@ -949,7 +952,8 @@ fd7a:115c:a1e0::/48) and reserved addresses are classified in the UI and never g
 parallel, 6 s per call; errors are generic (`invalid` | `jump` | `skipped` | `unresolved` | `timeout`). Results live in memory only:
 a day for an address; failures are retried after 15 min, 1 h, 6 h and then once a day (editing the host retries at once). Nothing is
 looked up while the sidebar is hidden, the SSH section is hidden or folded, or the setting is off; hosts in a folded folder (at any
-depth) or hidden by the filter are not looked up either. Turn it off in Settings → SSH keys → *Show country flags for SSH hosts*.
+depth), hidden by the filter, or in the *From ~/.ssh/config* list while it is folded or hidden (`sshConfigView`) are not looked
+up either. Turn it off in Settings → SSH keys → *Show country flags for SSH hosts*.
 
 ## SSH auto-reconnect
 

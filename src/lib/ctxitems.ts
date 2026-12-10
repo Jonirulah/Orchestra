@@ -256,6 +256,10 @@ export interface HostsViewMenuCtx {
   /** Hosts in ~/.ssh/config (0 = "Import from ~/.ssh/config" disabled). */
   configHosts: number;
   hostCount: number;
+  /** Hosts from ~/.ssh/config are listed (shown or folded; false = hidden). */
+  configShown: boolean;
+  /** Shows or hides them (the `sshConfigView` setting). */
+  toggleConfig(): void;
   setSort(s: HostsSort): void;
   newFolder(): void;
   /** Opens the ~/.ssh/config import dialog. */
@@ -274,10 +278,28 @@ export function hostsViewMenu(c: HostsViewMenuCtx): MenuItem[] {
       children: HOSTS_SORTS.map((s) => ({ id: `sort:${s}`, label: tk(`ctx.hostsView.sort.${s}`), checked: c.sort === s, run: () => c.setSort(s) })),
     },
     { id: 'newFolder', label: t('ctx.hostsView.newFolder'), run: c.newFolder },
+    // Stays offered with no config hosts while they are hidden, so the setting can always be turned back.
+    ...(c.configHosts || !c.configShown ? [{ id: 'showConfig', label: t('ctx.hostsView.showConfig'), checked: c.configShown, run: c.toggleConfig }] : []),
     sep('s1'),
     { id: 'import', label: t('sidebar.ssh.importConfig'), disabled: !c.configHosts, run: c.importConfig },
     { id: 'importFile', label: t('sidebar.ssh.importFile'), run: c.importFile },
     { id: 'export', label: t('sidebar.ssh.export'), disabled: !c.hostCount, run: c.exportHosts },
+  ]);
+}
+
+export interface ConfigHostsMenuCtx {
+  collapsed: boolean;
+  /** Folding is offered (not while the sidebar filter has text: everything shows open then). */
+  canToggle: boolean;
+  toggle(): void;
+  hide(): void;
+}
+
+/** Right click (or menu key) on the "From ~/.ssh/config" header: fold or unfold, or hide them (the SSH menu shows them again). */
+export function configHostsMenu(c: ConfigHostsMenuCtx): MenuItem[] {
+  return tidy([
+    ...(c.canToggle ? [{ id: 'toggle', label: c.collapsed ? t('ctx.hostFolder.expand') : t('ctx.hostFolder.collapse'), run: c.toggle }] : []),
+    { id: 'hide', label: t('ctx.configHosts.hide'), run: c.hide },
   ]);
 }
 

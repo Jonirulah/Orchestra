@@ -13,6 +13,8 @@ import { HIBERNATE_CHOICES } from './lifecycle.ts';
 import { ACCOUNTS_FILTERS, ACCOUNTS_SORTS } from './accountview.ts';
 import type { AccountsFilter, AccountsSort } from './accountview.ts';
 import { HOSTS_SORTS, cleanFolderList } from './hostview.ts';
+import { CONFIG_HOSTS_MODES } from './hostrow.ts';
+import type { ConfigHostsMode } from './hostrow.ts';
 import type { HostsSort } from './hostview.ts';
 import { DEFAULT_ITEMS, DEFAULT_INTERVAL, DEFAULT_RM_INTERVAL, INTERVAL_LIMITS, RM_INTERVAL_LIMITS, cleanInterval, cleanItems, cleanRmInterval } from './statusbar.ts';
 import type { ItemId } from './statusbar.ts';
@@ -249,6 +251,8 @@ export interface Settings {
   hostFolders: string[];
   /** Folders collapsed in the sidebar. */
   hostFoldersCollapsed: string[];
+  /** Hosts read from ~/.ssh/config, at the end of the SSH section: shown, folded under their header, or hidden (hostrow.ts). */
+  sshConfigView: ConfigHostsMode;
   /** Agent accounts Second Opinion was registered in when it was switched off (its switch turns it back on there). */
   soLastTargets: string[];
   // --- Data ---
@@ -368,6 +372,7 @@ export const DEFAULTS: Settings = {
   hostsSort: 'manual',
   hostFolders: [],
   hostFoldersCollapsed: [],
+  sshConfigView: 'show',
   soLastTargets: [],
   backupDeviceName: true,
   sidebarWidth: 290,
@@ -583,6 +588,7 @@ export function clampSettings(raw: unknown): Settings {
     hostsSort: oneOf(r.hostsSort, HOSTS_SORTS, D.hostsSort),
     hostFolders: cleanFolderList(r.hostFolders),
     hostFoldersCollapsed: cleanFolderList(r.hostFoldersCollapsed),
+    sshConfigView: oneOf(r.sshConfigView, CONFIG_HOSTS_MODES, D.sshConfigView),
     soLastTargets: cleanFolderList(r.soLastTargets),
     backupDeviceName: bool(r.backupDeviceName, D.backupDeviceName),
     sidebarWidth: num(r.sidebarWidth, LIMITS.sidebarWidth, D.sidebarWidth),

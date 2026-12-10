@@ -31,7 +31,8 @@
   import { files } from '../lib/files.svelte.ts';
   import { forwards } from '../lib/forwards.svelte.ts';
   import { isMenuKey } from '../lib/ctxmenu.ts';
-  import { accountsViewMenu, hostFolderMenu, hostMenu, hostsViewMenu, remoteClaudeChoices, sectionMenu, sidebarMenu, unsavedHostMenu } from '../lib/ctxitems.ts';
+  import { accountsViewMenu, configHostsMenu, hostFolderMenu, hostMenu, hostsViewMenu, remoteClaudeChoices, sectionMenu, sidebarMenu, unsavedHostMenu } from '../lib/ctxitems.ts';
+  import { anythingAbove, claudeButtonClick, configHostsView, configRowsPainted, hostRowActions, rowCanRemove, rowRemoveClick, toggleConfigHosts, toggleConfigHostsShown } from '../lib/hostrow.ts';
   import { UNGROUPED, buildHostView, canStepFolder, canStepHost, folderOf, folderOrder, hostMatches } from '../lib/hostview.ts';
   import { parseQuickTarget } from '../lib/quickhost.ts';
   import type { Host } from '../lib/model.ts';
@@ -94,6 +95,30 @@
   /** «No folder» gets a header only if there are named folders (otherwise the list is flat as before). */
   const hasNamed = $derived(shownFolders.length > 0);
   const cfgHosts = $derived(app.sshConfig.filter((h) => match(h.alias, h.hostname, h.user)));
+  // ~/.ssh/config hosts: shown, folded under their header or hidden (hostrow.ts; the `sshConfigView` setting).
+  const cfgMode = $derived(app.settings.sshConfigView);
+  const cfgView = $derived(configHostsView(cfgMode, { total: app.sshConfig.length, matching: cfgHosts.length, anySaved: anythingAbove(anyHost, quickShown.length), filtering: !!q }));
+  const setCfgMode = (m: typeof cfgMode) => app.setting('sshConfigView', m);
+  /** A folded list still says when one of its hosts has a dropped connection (the dot its row would show). */
+  const cfgDot = $derived.by(() => {
+    if (cfgView.open) return undefined;
+    const dots = cfgHosts.map((h) => app.hostDot('cfg:' + h.alias));
+    return dots.includes('red') ? 'red' : dots.find(Boolean);
+  });
+  /** Hiding removes the header that had focus (and showing, the note's button): focus goes to what takes their place. */
+  function hideCfg() { setCfgMode('hidden'); void refocus('[data-sshmenu]'); }
+  function showCfg() { setCfgMode('show'); void refocus('.fold.cfg, [data-cfg]'); }
+  function cfgMenu() {
+    return configHostsMenu({
+      collapsed: cfgMode === 'collapsed', canToggle: cfgView.canToggle,
+      toggle: () => setCfgMode(toggleConfigHosts(cfgMode)),
+      hide: hideCfg,
+    });
+  }
+  function cfgCtx(ev: MouseEvent) { ctxmenu.openFromEvent(ev, cfgMenu(), ev.currentTarget as HTMLElement); }
+  function cfgKey(ev: KeyboardEvent) {
+    if (isMenuKey(ev)) { ev.preventDefault(); ctxmenu.openBelow(ev.currentTarget as HTMLElement, cfgMenu()); }
+  }
   // Accounts view: provider filter + grouping + order (accountview.ts, pure). `app.accounts` is not touched.
   const counts = $derived(providerCounts(app.accounts));
   const provList = $derived(PROVIDERS.filter((p) => counts[p] > 0));
@@ -125,9 +150,10 @@
   // Country flags (geoflag.ts): the target each host is reached at; looked up in the background, the list never waits.
   const flags = $derived(app.settings.sshFlags);
   // Only the rows on screen (geoflag.ts sidebarGeoWants): none while the SSH section is hidden or folded (sidebarlayout.ts),
-  // none in a folded folder at any depth or hidden by the filter; quick connections like saved hosts.
+  // none in a folded folder at any depth or hidden by the filter; quick connections like saved hosts; the ~/.ssh/config hosts
+  // only while their own list is open (not folded or hidden: `sshConfigView`).
   const geoOn = $derived(flags && sectionOpen(layout, 'ssh', { agents: app.agents.length, parked: parked.length }, !!q));
-  const geoWants = $derived(sidebarGeoWants(geoOn ? { quick: quickShown, folders: hostView, cfgRows: cfgHosts } : null, app.sshConfig));
+  const geoWants = $derived(sidebarGeoWants(geoOn ? { quick: quickShown, folders: hostView, cfgRows: configRowsPainted(cfgView, cfgHosts) } : null, app.sshConfig));
   // Unmounted (sidebar hidden) = nothing wanted: the lookups stop until it shows again.
   $effect(() => {
     geo.want([...geoWants.hosts.values(), ...geoWants.cfg.values()]);
@@ -173,6 +199,7 @@
   function openSshMenu(ev: MouseEvent) {
     ctxmenu.openBelow(ev.currentTarget as HTMLElement, hostsViewMenu({
       sort: app.settings.hostsSort, configHosts: app.sshConfig.length, hostCount: app.hosts.length,
+      configShown: cfgMode !== 'hidden', toggleConfig: () => setCfgMode(toggleConfigHostsShown(cfgMode)),
       setSort: (v) => app.setting('hostsSort', v),
       newFolder: () => startFolderRename(app.newHostFolder()),
       importConfig: doImport, importFile: () => (app.hostImport = 'file'), exportHosts: doExport,
@@ -180,14 +207,13 @@
   }
   /** Save a quick connection: the host dialog with its data; saving there makes it a saved host (same id). */
   const saveQuick = (h: Host) => (app.hostDialog = { ...$state.snapshot(h) as Host, tags: [...h.tags] });
-  function quickCtx(ev: MouseEvent, h: Host) {
-    ctxmenu.openFromEvent(ev, unsavedHostMenu({
-      connect: () => app.open({ kind: 'host', id: h.id }),
-      files: () => void files.open(h.id),
-      forward: () => forwards.openDialog(h.id),
-      save: () => saveQuick(h),
-    }), ev.currentTarget as HTMLElement);
-  }
+  const quickMenuFor = (h: Host) => unsavedHostMenu({
+    connect: () => app.open({ kind: 'host', id: h.id }),
+    files: () => void files.open(h.id),
+    forward: () => forwards.openDialog(h.id),
+    save: () => saveQuick(h),
+  });
+  function quickCtx(ev: MouseEvent, h: Host) { ctxmenu.openFromEvent(ev, quickMenuFor(h), ev.currentTarget as HTMLElement); }
 
   // ---------- hosts: folders, dragging and keyboard ----------
   /** With text in the filter there is no reordering (the list is trimmed): dragging only opens in the grid. */
@@ -290,6 +316,50 @@
     const el = ev.currentTarget as HTMLElement;
     if (app.clickHost(h.id, ev.shiftKey) === 'manual') ctxmenu.openBelow(el, remoteClaudeChoices(app.remoteClaudeMenu(h, false), false));
   }
+  // ---------- host row buttons (hostrow.ts): Claude here, Shell, Edit, Delete; a quick connection's Shell and Save ----------
+  /** Shift: "Folder, name and arguments…". Otherwise the host's default only where a click on the row would open it
+   *  (`clickOpensClaudeOn`); elsewhere the choices of "Open Claude here", so the button never sends a token in one click when a
+   *  row click wouldn't. When automatic would need the manual policy to pick, the choices open too (as for a row click). */
+  function claudeHere(ev: MouseEvent, h: Host) {
+    const el = ev.currentTarget as HTMLElement;
+    const menu = app.remoteClaudeMenu(h, be.inTauri);
+    claudeButtonClick(ev.shiftKey, app.clickOpensClaudeOn(h), {
+      dialog: () => menu.dialog?.(false),
+      launch: () => app.openRemoteClaude(h.id, null, false),
+      choices: () => ctxmenu.openBelow(el, remoteClaudeChoices(menu, false)),
+    });
+  }
+  /** Right click (or menu key) on "Claude here": every choice of "Open Claude here" (account, tag, the server's login, the dialog). */
+  function claudeCtx(ev: MouseEvent, h: Host) {
+    ev.stopPropagation();
+    ctxmenu.openFromEvent(ev, remoteClaudeChoices(app.remoteClaudeMenu(h, be.inTauri), false), ev.currentTarget as HTMLElement);
+  }
+  function claudeKey(ev: KeyboardEvent, h: Host) {
+    if (isMenuKey(ev)) { ev.preventDefault(); ctxmenu.openBelow(ev.currentTarget as HTMLElement, remoteClaudeChoices(app.remoteClaudeMenu(h, be.inTauri), false)); }
+  }
+  /** Right click on the other buttons: the row's own menu. The row takes focus first, so the menu gives it back to the row. */
+  function actsCtx(ev: MouseEvent, menu: () => ReturnType<typeof hostMenuFor>) {
+    const row = (ev.currentTarget as HTMLElement).closest('.hrow')?.querySelector<HTMLElement>(':scope > .item') ?? (ev.currentTarget as HTMLElement);
+    row.focus();
+    ctxmenu.openFromEvent(ev, menu(), row);
+  }
+  /** Delete from the row: always a second click (whatever «confirm on close» says), with its own timer; leaving the row or the
+   *  button disarms it. Never while the host has panes open (rowCanRemove). */
+  let armedDel = $state<string | null>(null);
+  let delTimer = 0;
+  function removeHost(ev: MouseEvent, h: Host) {
+    // After a delete, focus goes to the next row (or the previous one at the end), not to the page.
+    const wrap = (ev.currentTarget as HTMLElement).closest('.item-wrap');
+    const near = (wrap?.nextElementSibling ?? wrap?.previousElementSibling)?.querySelector<HTMLElement>('.hrow > .item');
+    armedDel = rowRemoveClick(armedDel, h.id, (sessions[h.id] ?? []).length, () => {
+      app.deleteHost(h.id);
+      if (near) void tick().then(() => near.focus());
+    });
+    clearTimeout(delTimer);
+    if (armedDel) delTimer = window.setTimeout(() => (armedDel = null), 2600);
+  }
+  const disarmDel = (id: string) => { if (armedDel === id) { armedDel = null; clearTimeout(delTimer); } };
+
   function hostCtx(ev: MouseEvent, h: Host) { ctxmenu.openFromEvent(ev, hostMenuFor(h), ev.currentTarget as HTMLElement); }
   function hostKey(ev: KeyboardEvent, h: Host) {
     if (ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
@@ -479,7 +549,7 @@
     <div class="sec" oncontextmenu={(e) => secCtx(e, 'ssh')}>
       <button class="sec-h" aria-expanded={!isFolded('ssh')} onclick={() => toggle('ssh')} onkeydown={(e) => secKey(e, 'ssh')}><span class="chev" class:closed={isFolded('ssh')}><Icon name="down" size={12} /></span> SSH</button>
       <span class="sshbtns">
-        <button class="iconbtn" class:viewon={app.settings.hostsSort !== 'manual'} title={t('sidebar.ssh.menuTitle')} aria-label={t('sidebar.ssh.menuTitle')} aria-haspopup="menu" onclick={openSshMenu}><Icon name="sort" /></button>
+        <button class="iconbtn" data-sshmenu class:viewon={app.settings.hostsSort !== 'manual' || (cfgMode === 'hidden' && app.sshConfig.length > 0)} title={t('sidebar.ssh.menuTitle')} aria-label={t('sidebar.ssh.menuTitle')} aria-haspopup="menu" onclick={openSshMenu}><Icon name="sort" /></button>
         <button class="iconbtn" title={t('sidebar.ssh.newTitle')} onclick={() => app.newHost()}><Icon name="plus" /></button>
       </span>
     </div>
@@ -501,7 +571,16 @@
                   <span class="sub">{sess.length ? sessionText(sess[0]) : ''}</span>
                 </span>
               </button>
-              <button class="iconbtn edit save" title={t('sidebar.ssh.saveTitle')} aria-label={t('sidebar.ssh.saveTitle')} onclick={() => saveQuick(h)}><Icon name="save" size={13} /></button>
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <span class="hacts" oncontextmenu={(e) => actsCtx(e, () => quickMenuFor(h))}>
+                {#each hostRowActions({ quick: true, remoteClaude: app.settings.remoteClaude }) as act (act)}
+                  {#if act === 'shell'}
+                    <button class="iconbtn hbtn" title={t('sidebar.ssh.act.shell')} aria-label={t('sidebar.ssh.act.shell')} onclick={() => app.open({ kind: 'host', id: h.id })}><Icon name="terminal" size={13} /></button>
+                  {:else if act === 'save'}
+                    <button class="iconbtn save" title={t('sidebar.ssh.saveTitle')} aria-label={t('sidebar.ssh.saveTitle')} onclick={() => saveQuick(h)}><Icon name="save" size={13} /></button>
+                  {/if}
+                {/each}
+              </span>
             </div>
           </div>
         {/each}
@@ -541,7 +620,8 @@
           <div class="item-wrap" animate:flip={{ duration: dur(160) }} in:fly={{ x: -10, duration: dur(150) }}
             class:drop-before={markOf(h.id) === 'before'} class:drop-after={markOf(h.id) === 'after'}
             ondragover={(e) => overHost(e, f.name, f.hosts, i)}>
-            <div class="hrow" class:hassess={sess.length > 0}>
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="hrow" class:hassess={sess.length > 0} onmouseleave={() => disarmDel(h.id)}>
             <button class="item" data-host={h.id} draggable="true" class:lifted={drag?.kind === 'host' && drag.id === h.id}
               ondragstart={(e) => hostDragStart(e, h)} ondragend={dragEnd}
               oncontextmenu={(e) => hostCtx(e, h)} onkeydown={(e) => hostKey(e, h)}
@@ -552,13 +632,36 @@
                 <span class="sub">{h.user ? h.user + '@' : ''}{h.host}{h.port ? ':' + h.port : ''}{h.tmux ? ' · tmux' : ''}</span> <!-- i18n-ignore -->
               </span>
             </button>
-            {#if sess.length}
-              <button class="iconbtn sesstog" aria-expanded={shown} title={t('sidebar.ssh.session.toggle', { n: sess.length })} aria-label={t('sidebar.ssh.session.toggle', { n: sess.length })}
-                onclick={() => (foldedSessions[h.id] = !foldedSessions[h.id])}>
-                <span class="scount">{sess.length}</span><span class="chev" class:closed={!shown}><Icon name="down" size={11} /></span>
-              </button>
-            {/if}
-            <button class="iconbtn edit" title={t('sidebar.ssh.editTitle')} onclick={() => editHost(h)}><Icon name="edit" size={13} /></button>
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <span class="hacts" class:arming={armedDel === h.id} oncontextmenu={(e) => actsCtx(e, () => hostMenuFor(h))}>
+              {#each hostRowActions({ quick: false, remoteClaude: app.settings.remoteClaude }) as act (act)}
+                {#if act === 'claude'}
+                  {@const direct = app.clickOpensClaudeOn(h)}
+                  <button class="iconbtn hbtn" title={direct ? t('sidebar.ssh.act.claude', { name: app.hostDefaultLabel(h) ?? t('sidebar.ssh.hostAuto') }) : t('sidebar.ssh.act.claudePick')}
+                    aria-label={t('sidebar.ssh.act.claudeAria')} aria-haspopup={direct ? undefined : 'menu'}
+                    onclick={(e) => claudeHere(e, h)} oncontextmenu={(e) => claudeCtx(e, h)} onkeydown={(e) => claudeKey(e, h)}><Icon name="plus" size={13} /></button>
+                {:else if act === 'shell'}
+                  <button class="iconbtn hbtn" title={t('sidebar.ssh.act.shell')} aria-label={t('sidebar.ssh.act.shell')} onclick={() => app.open({ kind: 'host', id: h.id })}><Icon name="terminal" size={13} /></button>
+                {:else if act === 'edit'}
+                  <button class="iconbtn hbtn" title={t('sidebar.ssh.editTitle')} aria-label={t('sidebar.ssh.editTitle')} onclick={() => editHost(h)}><Icon name="edit" size={13} /></button>
+                {:else if act === 'remove'}
+                  {@const can = rowCanRemove(sess.length)}
+                  {@const label = armedDel === h.id ? t('sidebar.ssh.act.removeArmed', { name: h.name || h.host }) : t('sidebar.ssh.act.remove')}
+                  <button class="iconbtn hbtn del" class:armed={armedDel === h.id} aria-disabled={!can} aria-label={label}
+                    title={can ? label : t('sidebar.ssh.act.removeBusy', { n: sess.length })} aria-describedby={can ? undefined : `delwhy-${h.id}`}
+                    onclick={(e) => removeHost(e, h)} onblur={() => disarmDel(h.id)}>
+                    {#if armedDel === h.id}{t('sidebar.ssh.act.removeConfirm')}{:else}<Icon name="trash" size={13} />{/if}
+                  </button>
+                  {#if !can}<span id="delwhy-{h.id}" class="sronly">{t('sidebar.ssh.act.removeBusy', { n: sess.length })}</span>{/if}
+                {/if}
+              {/each}
+              {#if sess.length}
+                <button class="iconbtn sesstog" aria-expanded={shown} title={t('sidebar.ssh.session.toggle', { n: sess.length })} aria-label={t('sidebar.ssh.session.toggle', { n: sess.length })}
+                  onclick={() => (foldedSessions[h.id] = !foldedSessions[h.id])}>
+                  <span class="scount">{sess.length}</span><span class="chev" class:closed={!shown}><Icon name="down" size={11} /></span>
+                </button>
+              {/if}
+            </span>
             </div>
             {#if shown}
               <div class="sessions" role="list" aria-label={t('sidebar.ssh.session.listAria', { host: h.name || h.host })} transition:slide={{ duration: dur(120) }}>
@@ -590,16 +693,33 @@
           <span class="fname">{t('sidebar.ssh.folder.none')}</span><span class="fcount">0</span>
         </div>
       {/if}
-      {#if cfgHosts.length && anyHost}<div class="fold none cfg">{t('sidebar.ssh.fromConfigHead')}</div>{/if}
-      {#each cfgHosts as h (h.alias)}
-        <button class="item" draggable="true" ondragstart={(e) => dragStart(e, { kind: 'sshconfig', alias: h.alias })}
-          onclick={() => app.open({ kind: 'sshconfig', alias: h.alias })} title={t('sidebar.ssh.fromConfigTitle')}>
-          <span class="dot sq" style:background="var(--faint)"></span>
-          <span class="txt"><span class="nrow"><span class="name">{h.alias}</span>{#if flags}<HostFlag name={geoWants.cfg.get(h.alias)?.name ?? null} />{/if}{#if app.hostDot('cfg:' + h.alias)}<span class="hdot {app.hostDot('cfg:' + h.alias)}" title={app.hostDot('cfg:' + h.alias) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span><span class="sub">{h.user ? h.user + '@' : ''}{h.hostname ?? ''} · ssh config</span></span>
+      {#if cfgView.header === 'fold'}
+        <button class="fold cfg" class:inert={!cfgView.canToggle} aria-expanded={cfgView.open} title={cfgView.canToggle ? t('sidebar.ssh.fromConfigFoldTitle') : t('sidebar.ssh.fromConfigFilterTitle')}
+          onclick={() => { if (cfgView.canToggle) setCfgMode(toggleConfigHosts(cfgMode)); }} oncontextmenu={cfgCtx} onkeydown={cfgKey}>
+          <span class="chev" class:closed={!cfgView.open}><Icon name="down" size={11} /></span>
+          <span class="fname">{t('sidebar.ssh.fromConfigHead')}{#if cfgDot}<span class="hdot {cfgDot}" title={cfgDot === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
+          <span class="fcount">{q && cfgHosts.length !== app.sshConfig.length ? `${cfgHosts.length}/${app.sshConfig.length}` : app.sshConfig.length}</span>
         </button>
-      {/each}
-      {#if !anyHost && !cfgHosts.length}
+      {/if}
+      {#if cfgView.open}
+       <div class="foldbody" transition:slide={{ duration: dur(150) }}>
+        {#each cfgHosts as h (h.alias)}
+          <button class="item" data-cfg draggable="true" ondragstart={(e) => dragStart(e, { kind: 'sshconfig', alias: h.alias })}
+            onclick={() => app.open({ kind: 'sshconfig', alias: h.alias })} title={t('sidebar.ssh.fromConfigTitle')}>
+            <span class="dot sq" style:background="var(--faint)"></span>
+            <span class="txt"><span class="nrow"><span class="name">{h.alias}</span>{#if flags}<HostFlag name={geoWants.cfg.get(h.alias)?.name ?? null} />{/if}{#if app.hostDot('cfg:' + h.alias)}<span class="hdot {app.hostDot('cfg:' + h.alias)}" title={app.hostDot('cfg:' + h.alias) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span><span class="sub">{h.user ? h.user + '@' : ''}{h.hostname ?? ''} · ssh config</span></span>
+          </button>
+        {/each}
+       </div>
+      {/if}
+      {#if cfgView.empty}
         <div class="empty">{t('sidebar.ssh.empty')}</div>
+      {/if}
+      {#if cfgView.note}
+        <div class="cfgnote">
+          <span>{t('sidebar.ssh.configHidden', { n: cfgView.note })}</span>
+          <button type="button" class="linkbtn" onclick={showCfg}>{t('sidebar.ssh.configShow')}</button>
+        </div>
       {/if}
      </div>
     {/if}
@@ -705,8 +825,29 @@
   .item-wrap { position: relative; }
   .hrow { position: relative; }
   .sub.donesub { color: var(--ok); }
-  .hrow.hassess .item { padding-right: 62px; }
-  .sesstog { position: absolute; right: 34px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; min-width: 0; }
+  .hrow.hassess .item { padding-right: 44px; }
+  /* A host row's buttons, over the row's right end. The hover ones (Claude here, Shell, Edit, Delete) show on hover or keyboard
+     focus, on an opaque strip so the text under them doesn't show through; the session count and a quick host's Save always.
+     The row keeps its hover look while the pointer is on the strip. */
+  .hacts { position: absolute; right: 6px; top: 1px; bottom: 1px; padding-right: 2px; display: flex; align-items: center; gap: 0; border-radius: 0 6px 6px 0; }
+  .hacts .iconbtn { width: 20px; min-width: 20px; height: 22px; }
+  .hacts .iconbtn.save { width: 24px; height: 24px; }
+  .hacts .hbtn { opacity: 0; }
+  .hrow:hover .hacts, .hrow:has(:focus-visible) .hacts { background: var(--raise); box-shadow: -10px 0 8px -4px var(--raise); }
+  .hrow:hover .hbtn, .hrow:has(:focus-visible) .hbtn, .hbtn.armed { opacity: 1; }
+  .hrow:hover > .item, .hrow:has(:focus-visible) > .item { background: var(--raise); }
+  .hrow:hover > .item { transform: translateX(2px); }
+  .hrow:hover > .item::before { transform: scaleY(1); }
+  .hostlist.dragging .hrow:hover > .item { transform: none; }
+  .hacts.arming .hbtn:not(.armed) { display: none; }
+  .hbtn.del:hover { color: var(--bad); }
+  .hbtn.del[aria-disabled='true'] { cursor: default; }
+  .hbtn.del[aria-disabled='true']:hover { color: inherit; }
+  .hrow:hover .hbtn.del[aria-disabled='true'], .hrow:has(:focus-visible) .hbtn.del[aria-disabled='true'] { opacity: 0.35; }
+  .hacts .hbtn.armed { width: auto; background: var(--bad); color: #1a0a0b; font-weight: 600; font-size: 11px; padding: 0 6px; }
+  .hostlist.dragging .hbtn { visibility: hidden; }
+  .sronly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .hacts .sesstog { width: auto; display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; min-width: 0; }
   .sesstog .scount { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .sessions { margin: 0 6px 3px 22px; border-left: 1px solid var(--border); }
   .srow { display: flex; align-items: center; gap: 2px; padding-left: 6px; }
@@ -786,6 +927,12 @@
   .fcount { font-variant-numeric: tabular-nums; font-size: 10px; letter-spacing: 0; padding: 0 6px; border-radius: 999px; background: var(--raise); color: var(--muted); }
   .fold.none { cursor: default; }
   .fold.cfg { text-transform: none; letter-spacing: 0.02em; }
+  .fold.cfg.inert { cursor: default; }
+  .cfgnote { display: flex; align-items: center; gap: 8px; padding: 4px 14px; color: var(--faint); font-size: 11px; }
+  .cfgnote span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .linkbtn { flex: none; color: var(--accent); font-size: 11px; padding: 1px 4px; border-radius: 4px; }
+  .linkbtn:hover { background: var(--raise); }
+  .linkbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .fold.unsaved { gap: 6px; }
   .dot.quick { background: transparent; border: 1.5px dashed var(--muted); }
   .item-wrap .save { opacity: 1; color: var(--accent); }
