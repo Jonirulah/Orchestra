@@ -24,6 +24,7 @@ const SAME = new Set([
   'agents.live.title', // «Second Opinion» (addon name)
   'agents.live.error', // «Error» is the same word
   'agents.live.tokens', // «{inp}→{out} tokens»
+  'sidebar.usage.five', 'sidebar.usage.seven', // «5 H» / «7 D» column heads (h, d in both)
 ]);
 
 test('there are keys for the UI areas', () => {

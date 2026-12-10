@@ -67,6 +67,8 @@ import type { ProviderEntry } from './providers.ts';
 import { clampIntervalMin, queryTargets, toEntry } from './usageQuery.ts';
 import type { QueryEntry, UsageResult } from './usageQuery.ts';
 import { DEFAULTS, TERMINAL_KEYS, clampSettings, settingPatch, fontStack, hexAlpha, resetSection } from './settings.ts';
+import { cleanSidebarLayout } from './sidebarlayout.ts';
+import type { SidebarLayout } from './sidebarlayout.ts';
 import type { SectionId, Settings, WindowEffect } from './settings.ts';
 import { glassAlpha, windowLook } from './glass.ts';
 import { cleanOverride } from './statusbar.ts';
@@ -4799,6 +4801,15 @@ class AppState {
 
   setFontSize(n: number): void { this.setting('fontSize', n); }
   toggleSidebar(): void { this.settings.sidebarOpen = !this.settings.sidebarOpen; this.persist(); }
+  /** Sidebar sections and quota footer (sidebarlayout.ts). Its own setter: a collapse click must not re-apply every setting
+   *  the way `setting()` does (that compares objects by reference, so it would re-apply the terminal options too). */
+  setSidebarLayout(l: SidebarLayout): void { this.settings.sidebarLayout = cleanSidebarLayout(l); this.persist(); }
+  /** Opens Settings → General at the sidebar layout card. */
+  openSidebarLayout(): void {
+    this.settingsTab = 'general';
+    this.settingsOpen = true;
+    window.setTimeout(() => document.getElementById('sidebar-layout-settings')?.scrollIntoView({ block: 'start' }), 60);
+  }
 
   handleShortcut(ev: KeyboardEvent): boolean {
     const ws = this.active;

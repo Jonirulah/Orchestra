@@ -14,6 +14,9 @@
   import NeedsAttention from './NeedsAttention.svelte';
   import UsageBars from './UsageBars.svelte';
   import AgyBars from './AgyBars.svelte';
+  import SidebarUsage from './SidebarUsage.svelte';
+  import { UNCOLLAPSIBLE, UNHIDEABLE, canMoveSection, moveSection, setSectionHidden, shownSections, toggleSectionCollapsed } from '../lib/sidebarlayout.ts';
+  import type { SidebarSection } from '../lib/sidebarlayout.ts';
   import { POLICIES } from '../lib/policy.ts';
   import { tagPolicyLabel } from '../lib/acctags.ts';
   import { PROVIDERS, accountTitle, displayName, providerOf } from '../lib/model.ts';
@@ -27,7 +30,7 @@
   import { files } from '../lib/files.svelte.ts';
   import { forwards } from '../lib/forwards.svelte.ts';
   import { isMenuKey } from '../lib/ctxmenu.ts';
-  import { accountsViewMenu, hostFolderMenu, hostMenu, hostsViewMenu, remoteClaudeChoices, sidebarMenu, unsavedHostMenu } from '../lib/ctxitems.ts';
+  import { accountsViewMenu, hostFolderMenu, hostMenu, hostsViewMenu, remoteClaudeChoices, sectionMenu, sidebarMenu, unsavedHostMenu } from '../lib/ctxitems.ts';
   import { UNGROUPED, buildHostView, canStepFolder, canStepHost, folderOf, folderOrder, hostMatches } from '../lib/hostview.ts';
   import { parseQuickTarget } from '../lib/quickhost.ts';
   import type { Host } from '../lib/model.ts';
@@ -64,7 +67,11 @@
     const st = tk(`sidebar.ssh.session.state.${r.state}`);
     return r.kept ? t('sidebar.ssh.session.kept', { state: st }) : st;
   };
-  let collapsed = $state<Record<string, boolean>>({});
+  // ---------- sections: which show, in which order, folded (sidebarlayout.ts; the `sidebarLayout` setting) ----------
+  const layout = $derived(app.settings.sidebarLayout);
+  /** Folded, unless something is typed in the filter (a match must never hide in a section folded weeks ago). */
+  const isFolded = (id: SidebarSection) => !q && layout.collapsed.includes(id);
+  const toggle = (id: SidebarSection) => app.setSidebarLayout(toggleSectionCollapsed(layout, id));
   /** Duration of an animation; 0 if the system asks for reduced motion. */
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
 
@@ -109,6 +116,24 @@
   const reqOf = (a: Account): OpenReq => (providerOf(a) === 'claude' ? { kind: 'claude', accountId: a.id } : { kind: 'account', accountId: a.id });
   const shells = $derived(app.shells.filter((s) => match(s.name)));
   const parked = $derived(app.active.panes.filter((p) => p.parked));
+  const shown = $derived(shownSections(layout, { agents: app.agents.length, parked: parked.length }));
+  const showHidden = () => app.setSidebarLayout({ ...layout, hidden: [] });
+  /** A section header's menu: fold, move (past the hidden ones, so it always moves visibly), hide, layout settings. */
+  function sectionMenuFor(id: SidebarSection) {
+    return sectionMenu({
+      collapsible: !UNCOLLAPSIBLE.includes(id), collapsed: layout.collapsed.includes(id), hideable: !UNHIDEABLE.includes(id),
+      canUp: canMoveSection(layout, id, -1, layout.hidden), canDown: canMoveSection(layout, id, 1, layout.hidden),
+      toggle: () => toggle(id),
+      up: () => app.setSidebarLayout(moveSection(layout, id, -1, layout.hidden)),
+      down: () => app.setSidebarLayout(moveSection(layout, id, 1, layout.hidden)),
+      hide: () => app.setSidebarLayout(setSectionHidden(layout, id, true)),
+      layout: () => app.openSidebarLayout(),
+    });
+  }
+  function secCtx(ev: MouseEvent, id: SidebarSection) { ctxmenu.openFromEvent(ev, sectionMenuFor(id), ev.currentTarget as HTMLElement); }
+  function secKey(ev: KeyboardEvent, id: SidebarSection) {
+    if (isMenuKey(ev)) { ev.preventDefault(); ctxmenu.openBelow(ev.currentTarget as HTMLElement, sectionMenuFor(id)); }
+  }
 
   function dragStart(ev: DragEvent, req: OpenReq) {
     ev.dataTransfer?.setData('application/x-orchestra-open', JSON.stringify(req));
@@ -121,7 +146,6 @@
     app.open({ kind: 'quick', text: quick });
     quick = '';
   }
-  const toggle = (k: string) => (collapsed[k] = !collapsed[k]);
 
   // SSH section menu: order, new folder, import / export
   const importable = $derived(
@@ -326,39 +350,26 @@
       importable,
       importHosts: doImport,
       settings: () => (app.settingsOpen = true),
+      layout: () => app.openSidebarLayout(),
+      hiddenCount: layout.hidden.length,
+      showHidden,
     }));
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside class="side" oncontextmenu={sideCtx}>
-  <div class="brand">
-    <span class="brandlogo"><Logo size={24} /></span>
-    <b>Orchestra</b>
-    <span class="grow"></span>
-    <button class="iconbtn" title={t('sidebar.paletteTitle')} onclick={() => (app.paletteOpen = true)}><Icon name="search" /></button>
-    <button class="iconbtn" title={t('sidebar.settingsTitle')} onclick={() => (app.settingsOpen = true)}><Icon name="gear" /></button>
-  </div>
-
-  <div class="inputs">
-    <input placeholder={t('sidebar.filterPlaceholder')} bind:value={app.filter} />
-    <input placeholder={t('sidebar.connectPlaceholder')} bind:value={quick} onkeydown={submitQuick} />
-  </div>
-
-  <div class="scroll">
-    <!-- NEEDS ATTENTION (only if some agent is waiting) -->
-    <NeedsAttention />
-    <!-- ACTIVE AGENTS -->
-    {#if app.agents.length}
+<!-- ACTIVE AGENTS (only shown while there are agents: shownSections) -->
+{#snippet secAgents()}
       <div class="sec">
-        <button class="sec-h" onclick={() => toggle('act')}><span class="chev" class:closed={collapsed.act}><Icon name="down" size={12} /></span> {t('sidebar.activeAgents', { n: app.agents.length })}</button>
+        <button class="sec-h" aria-expanded={!isFolded('agents')} onclick={() => toggle('agents')} oncontextmenu={(e) => secCtx(e, 'agents')} onkeydown={(e) => secKey(e, 'agents')}><span class="chev" class:closed={isFolded('agents')}><Icon name="down" size={12} /></span> {t('sidebar.activeAgents', { n: app.agents.length })}</button>
       </div>
-      {#if !collapsed.act}<div class="collapse" transition:slide={{ duration: dur(180) }}><AgentTree /></div>{/if}
-    {/if}
+      {#if !isFolded('agents')}<div class="collapse" transition:slide={{ duration: dur(180) }}><AgentTree /></div>{/if}
+{/snippet}
 
-    <!-- ACCOUNTS -->
+
+<!-- ACCOUNTS -->
+{#snippet secAccounts()}
     <div class="sec">
-      <button class="sec-h" onclick={() => toggle('ag')}><span class="chev" class:closed={collapsed.ag}><Icon name="down" size={12} /></span> {t('sidebar.accounts.title')}</button>
+      <button class="sec-h" aria-expanded={!isFolded('accounts')} onclick={() => toggle('accounts')} oncontextmenu={(e) => secCtx(e, 'accounts')} onkeydown={(e) => secKey(e, 'accounts')}><span class="chev" class:closed={isFolded('accounts')}><Icon name="down" size={12} /></span> {t('sidebar.accounts.title')}</button>
       <span class="sshbtns">
         {#if app.claudeAccounts.length || app.agyAccounts.length}
           <button class="iconbtn" class:spin={app.usageRefreshing} disabled={app.usageRefreshing}
@@ -369,7 +380,7 @@
         <button class="iconbtn" title={t('sidebar.accounts.addTitle')} onclick={() => (app.accountDialog = true)}><Icon name="plus" /></button>
       </span>
     </div>
-    {#if !collapsed.ag}
+    {#if !isFolded('accounts')}
      <div class="collapse" transition:slide={{ duration: dur(180) }}>
       {#if provList.length >= 2}
         <div class="chips" role="group" aria-label={t('sidebar.accounts.filterAria')}>
@@ -441,16 +452,18 @@
       {/each}
      </div>
     {/if}
+{/snippet}
 
-    <!-- SSH -->
+<!-- SSH -->
+{#snippet secSsh()}
     <div class="sec">
-      <button class="sec-h" onclick={() => toggle('ssh')}><span class="chev" class:closed={collapsed.ssh}><Icon name="down" size={12} /></span> SSH</button>
+      <button class="sec-h" aria-expanded={!isFolded('ssh')} onclick={() => toggle('ssh')} oncontextmenu={(e) => secCtx(e, 'ssh')} onkeydown={(e) => secKey(e, 'ssh')}><span class="chev" class:closed={isFolded('ssh')}><Icon name="down" size={12} /></span> SSH</button>
       <span class="sshbtns">
         <button class="iconbtn" class:viewon={app.settings.hostsSort !== 'manual'} title={t('sidebar.ssh.menuTitle')} aria-label={t('sidebar.ssh.menuTitle')} aria-haspopup="menu" onclick={openSshMenu}><Icon name="sort" /></button>
         <button class="iconbtn" title={t('sidebar.ssh.newTitle')} onclick={() => app.newHost()}><Icon name="plus" /></button>
       </span>
     </div>
-    {#if !collapsed.ssh}
+    {#if !isFolded('ssh')}
      <!-- svelte-ignore a11y_no_static_element_interactions -->
      <div class="collapse hostlist" class:dragging={!!drag} transition:slide={{ duration: dur(180) }} ondragleave={leaveList} ondrop={doDrop}>
       {#if quickShown.length}
@@ -570,12 +583,14 @@
       {/if}
      </div>
     {/if}
+{/snippet}
 
-    <!-- LOCAL -->
+<!-- LOCAL -->
+{#snippet secLocal()}
     <div class="sec">
-      <button class="sec-h" onclick={() => toggle('loc')}><span class="chev" class:closed={collapsed.loc}><Icon name="down" size={12} /></span> {t('sidebar.local.title')}</button>
+      <button class="sec-h" aria-expanded={!isFolded('local')} onclick={() => toggle('local')} oncontextmenu={(e) => secCtx(e, 'local')} onkeydown={(e) => secKey(e, 'local')}><span class="chev" class:closed={isFolded('local')}><Icon name="down" size={12} /></span> {t('sidebar.local.title')}</button>
     </div>
-    {#if !collapsed.loc}
+    {#if !isFolded('local')}
      <div class="collapse" transition:slide={{ duration: dur(180) }}>
       {#each shells as s (s.id)}
         <button class="item" draggable="true" ondragstart={(e) => dragStart(e, { kind: 'shell', id: s.id })} onclick={() => app.open({ kind: 'shell', id: s.id })} in:fly={{ x: -10, duration: dur(150) }}>
@@ -585,10 +600,12 @@
       {/each}
      </div>
     {/if}
+{/snippet}
 
-    <!-- BACKGROUND -->
-    {#if parked.length}
-      <div class="sec"><span class="sec-h"><Icon name="layers" size={12} /> {t('sidebar.background.title', { n: parked.length })}</span></div>
+<!-- BACKGROUND (only shown while a pane is parked: shownSections; never hidden or folded) -->
+{#snippet secBackground()}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="sec" oncontextmenu={(e) => secCtx(e, 'background')}><span class="sec-h bg"><Icon name="layers" size={12} /> {t('sidebar.background.title', { n: parked.length })}</span></div>
       {#each parked as p (p.id)}
         <div class="item-wrap" in:fly={{ x: -10, duration: dur(150) }}>
           <button class="item" onclick={() => app.unpark(p.id)} title={t('sidebar.background.bringTitle')}>
@@ -600,8 +617,46 @@
           </button>
         </div>
       {/each}
+    
+{/snippet}
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<aside class="side" oncontextmenu={sideCtx}>
+  <div class="brand">
+    <span class="brandlogo"><Logo size={24} /></span>
+    <b>Orchestra</b>
+    <span class="grow"></span>
+    <button class="iconbtn" title={t('sidebar.paletteTitle')} onclick={() => (app.paletteOpen = true)}><Icon name="search" /></button>
+    <button class="iconbtn" title={t('sidebar.settingsTitle')} onclick={() => (app.settingsOpen = true)}><Icon name="gear" /></button>
+  </div>
+
+  <div class="inputs">
+    <input placeholder={t('sidebar.filterPlaceholder')} bind:value={app.filter} />
+    <!-- Quick connect makes an unsaved host row in the SSH section: without that section it would have nowhere to show -->
+    {#if !layout.hidden.includes('ssh')}<input placeholder={t('sidebar.connectPlaceholder')} bind:value={quick} onkeydown={submitQuick} />{/if}
+  </div>
+
+  <div class="scroll">
+    <!-- NEEDS ATTENTION (only if some agent is waiting) -->
+    <NeedsAttention />
+    <!-- The sections, in the user's order (Settings → General → Sidebar sections) -->
+    {#each shown as sec (sec)}
+      {#if sec === 'agents'}{@render secAgents()}
+      {:else if sec === 'accounts'}{@render secAccounts()}
+      {:else if sec === 'ssh'}{@render secSsh()}
+      {:else if sec === 'local'}{@render secLocal()}
+      {:else}{@render secBackground()}{/if}
+    {/each}
+    {#if !shown.length && layout.hidden.length}
+      <div class="allhidden">
+        <span>{t('sidebar.layout.allHidden')}</span>
+        <button type="button" class="btn" onclick={showHidden}>{t('ctx.side.showHidden', { n: layout.hidden.length })}</button>
+        <button type="button" class="btn ghost" onclick={() => app.openSidebarLayout()}>{t('ctx.side.layout')}</button>
+      </div>
     {/if}
   </div>
+  <!-- Quota footer (optional, off by default): pinned under the scrolling list -->
+  {#if layout.usageBox}<SidebarUsage />{/if}
 </aside>
 
 <style>
@@ -680,6 +735,7 @@
   .hdot.red { color: var(--bad); background: color-mix(in srgb, var(--bad) 18%, transparent); }
   .sub { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .empty { color: var(--muted); font-size: 12px; padding: 6px 14px; }
+  .allhidden { display: grid; justify-items: start; gap: 8px; padding: 14px; color: var(--muted); font-size: 12px; }
   .sshbtns { display: inline-flex; gap: 2px; }
   .iconbtn.viewon { color: var(--accent); }
   .iconbtn.spin :global(svg) { animation: orch-acc-spin 0.9s linear infinite; }

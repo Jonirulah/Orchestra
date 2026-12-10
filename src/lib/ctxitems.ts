@@ -166,6 +166,11 @@ export interface SidebarMenuCtx {
   importable: number;
   importHosts(): void;
   settings(): void;
+  /** Settings → General, at the sidebar layout card. */
+  layout?: () => void;
+  /** Sections the user hid: with any, "Show hidden sections" brings them all back. */
+  hiddenCount?: number;
+  showHidden?: () => void;
 }
 
 /** Menu of the sidebar background (where there is no row). */
@@ -175,7 +180,36 @@ export function sidebarMenu(c: SidebarMenuCtx): MenuItem[] {
     { id: 'newHost', label: t('ctx.side.newHost'), run: c.newHost },
     { id: 'import', label: c.importable ? t('ctx.side.importCount', { n: c.importable }) : t('ctx.side.import'), disabled: !c.importable, run: c.importHosts },
     sep('s1'),
+    ...(c.hiddenCount && c.showHidden ? [{ id: 'showHidden', label: t('ctx.side.showHidden', { n: c.hiddenCount }), run: c.showHidden }] : []),
+    ...(c.layout ? [{ id: 'layout', label: t('ctx.side.layout'), run: c.layout }] : []),
     { id: 'settings', label: t('ctx.side.settings'), hint: 'Ctrl+,', run: c.settings },
+  ]);
+}
+
+export interface SectionMenuCtx {
+  /** Can fold (Background can't). */
+  collapsible: boolean;
+  collapsed: boolean;
+  /** Can be hidden (Background can't: it is the only list of parked panes). */
+  hideable: boolean;
+  canUp: boolean;
+  canDown: boolean;
+  toggle(): void;
+  up(): void;
+  down(): void;
+  hide(): void;
+  layout(): void;
+}
+
+/** Right click on a sidebar section header: fold, move, hide, and the layout settings. */
+export function sectionMenu(c: SectionMenuCtx): MenuItem[] {
+  return tidy([
+    ...(c.collapsible ? [{ id: 'toggle', label: c.collapsed ? t('ctx.section.expand') : t('ctx.section.collapse'), run: c.toggle }] : []),
+    { id: 'up', label: t('ctx.section.up'), disabled: !c.canUp, run: c.up },
+    { id: 'down', label: t('ctx.section.down'), disabled: !c.canDown, run: c.down },
+    ...(c.hideable ? [{ id: 'hide', label: t('ctx.section.hide'), run: c.hide }] : []),
+    sep('s1'),
+    { id: 'layout', label: t('ctx.side.layout'), run: c.layout },
   ]);
 }
 

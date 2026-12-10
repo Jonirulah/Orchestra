@@ -6,6 +6,16 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ## [Unreleased]
 
 ### Added
+- **Arrange the sidebar.** Settings → General → **Sidebar sections**: show or hide Active agents, Accounts, SSH hosts and Local
+  terminals, and reorder them (Background can be moved but not hidden: it is the only list of parked panes, and it still only shows
+  while one exists). Right-click a section header for *Collapse*, *Move up* / *Move down*, *Hide section* and *Sidebar layout…*;
+  right-click an empty part of the sidebar for *Show hidden sections*. Which sections are collapsed is now kept across restarts.
+  The layout is a normal setting: *Reset section* in General restores it (keeping what is collapsed), and it travels in plain and
+  encrypted backups. The default is today's sidebar.
+- **Quota footer in the sidebar** (off by default): a compact box pinned at the bottom with one line per Claude account Orchestra has
+  usage data for (folder accounts and SSH-only ones; linked accounts share a line), its 5 h and 7 d bars, and the refresh button.
+  Click it to open Settings → Accounts. Hidden while no account has data. The **Servers + quota** preset shows only the SSH hosts
+  with this box below them.
 - **Codex and opencode on SSH hosts.** *Open Codex here* / *Open opencode here* (and the *Agent* choice in *Open Claude here…*)
   run them on the server with their own login there: folder, name, flags, kept alive, hibernation by hand and restore like Claude. Orchestra
   learns each pane's conversation from the server and resumes it (`codex resume <id>`, `opencode --session <id>`). Nothing is
