@@ -400,8 +400,13 @@ fn real_ssh_g_decides_jump_or_lookup() {
     // ProxyCommand and ProxyJump share one slot: the first one set wins, "none" included.
     let t15 = b"Host x.invalid\n    ProxyCommand none\n    ProxyJump b.invalid\n";
     through_real_ssh(&ssh, "t15", t15, "x.invalid", Want::Resolve("x.invalid"));
+    // `ProxyJump none` holding the slot against a later ProxyCommand depends on the OpenSSH version (9.5p2: it does;
+    // the client on the GitHub Windows runners: it doesn't). Whatever this ssh says is what Orchestra must follow.
     let t16 = b"Host x.invalid\n    ProxyJump none\nHost *\n    ProxyCommand nc %h %p\n";
-    through_real_ssh(&ssh, "t16", t16, "x.invalid", Want::Resolve("x.invalid"));
+    let t16_dir = temp_config("t16probe", &[("config", t16)]);
+    let t16_jumps = crate::sshroute::ssh_g(&ssh, Some(&t16_dir.join("config")), "x.invalid").unwrap().via_proxy();
+    let _ = std::fs::remove_dir_all(&t16_dir);
+    through_real_ssh(&ssh, "t16", t16, "x.invalid", if t16_jumps { Want::Jump } else { Want::Resolve("x.invalid") });
     let t15_jump = b"Host x.invalid\n    ProxyJump b.invalid\n    ProxyCommand none\n";
     through_real_ssh(&ssh, "t15b", t15_jump, "x.invalid", Want::Jump);
     // `Match user` sees the user of `user@host`, as when Orchestra connects.
