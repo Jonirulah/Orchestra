@@ -71,7 +71,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 }
 .iconbtn:hover { color: var(--text); background: #2a313b; }
 .iconbtn.danger:hover { color: var(--bad); }
-.iconbtn.armed { color: #1a0a0b; background: var(--bad); width: auto; padding: 0 8px; font-size: 11px; font-weight: 600; }
+/* `.armed:hover` too: `.iconbtn.danger:hover` is more specific and would paint the text red on red. */
+.iconbtn.armed, .iconbtn.armed:hover { color: #1a0a0b; background: var(--bad); width: auto; padding: 0 8px; font-size: 11px; font-weight: 600; }
 
 .modal-back {
   position: fixed; inset: 0; background: rgba(5, 6, 8, 0.6); display: grid; place-items: start center;
