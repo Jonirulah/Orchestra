@@ -595,7 +595,12 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
   happens when you remove the pane's account or its token, or the account the session was born with (see
   [Token-only accounts](#token-only-accounts)). Closing Orchestra, a lost connection or a restart do not end it. Panes dropped by *Replace* in a backup restore or by closing a whole
   tab are not ended (a closed tab waits in *Recently closed* to reattach them; see [Saved tabs](#saved-tabs-and-closed-tabs)), nor is a
-  session whose end failed (no network, or a typed-password host), nor that of a held pane you remove: list leftovers on the server with
+  session whose end failed (no network, or a typed-password host), nor that of a held pane you remove. A saved host can't be deleted
+  while any of its panes is open in any tab (hibernated, detached and held ones included; `deleteHost` refuses whatever the caller,
+  so the row button, the context menu and the host dialog all do), so deleting a host never takes it from a pane that would need
+  it to end its session; kept-alive sessions named only by saved or recently closed tabs don't block it and are listed in a notice
+  when the host is deleted. Two older paths are unchanged: *Replace* in a backup restore swaps the whole host list, and changing a
+  host's address in its dialog turns its remote panes into plain SSH panes; neither ends a kept-alive session on the old server. List leftovers on the server with
   `tmux -L orchestra ls` and end them with `tmux -L orchestra kill-session -t <name>`.
 - **Unattended token delivery.** If the server rebooted, an automatic reconnection (exit 255) finds no session and creates a new
   one, so it sends the token again without you clicking, to the same host with the same checks.

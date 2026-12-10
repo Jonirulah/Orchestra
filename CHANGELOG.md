@@ -261,6 +261,12 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   comes, instead of fixed timeouts (it timed out once on CI).
 
 ### Fixed
+- **A host with open sessions can't be deleted from its menu or its dialog either.** Only the row's Delete button refused it;
+  *Delete* in the host's right-click menu and in the host dialog still deleted it, which could leave a kept-alive tmux session
+  (with an account token in its environment) running on the server with no way to end it from Orchestra. Now every way refuses
+  while the host has any pane open in any tab (hibernated, detached and not yet opened panes count too) and says why: the menu item
+  is disabled with the count, the dialog's *Delete* explains it. Saved and recently closed tabs don't block a delete; if their panes
+  name kept-alive sessions on that host, a notice lists them.
 - **Server metrics come back after a hidden window.** When the window came back just as Orchestra was releasing the metrics link
   (hidden for over a minute), the server's metrics could stay at *unavailable: ssh failed* until the pane was reopened
   (Windows: a killed ssh exits with code 1 and was taken for a failure).
