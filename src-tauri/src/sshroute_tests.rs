@@ -83,6 +83,9 @@ fn includes_that_cannot_be_expanded_safely_make_every_name_unsure() {
         ("token", "Include %d/x\n"),
         ("env", "Include ${HOME}/x\n"),
         ("rooted", "Include \\x\\y\n"),
+        ("unc", "Include \\\\127.0.0.1\\nosuchshare\\x\n"),
+        ("unc2", "Include //127.0.0.1/nosuchshare/x\n"),
+        ("device", "Include \\\\.\\pipe\\x\n"),
     ] {
         assert_eq!(verdict(tag, &[(".ssh/config", line.as_bytes())]), Some("include"), "{line}");
     }
@@ -101,6 +104,8 @@ fn canonicalization_makes_every_name_unsure() {
     assert_eq!(verdict("canon", &[(".ssh/config", b"Host x\n    CanonicalizeHostname yes\n")]), Some("canonicalize"));
     assert_eq!(verdict("canon2", &[(".ssh/config", b"Include c\n"), (".ssh/c", b"canonicalizehostname=always\n")]), Some("canonicalize"));
     assert_eq!(verdict("canon3", &[(".ssh/config", b"CanonicalizeHostname no\nCanonicalizeHostname=\"false\"\n")]), None);
+    // Without CanonicalizeHostname, CanonicalizePermittedCNAMEs alone makes `ssh -G` resolve the name (OpenSSH 9.5p2).
+    assert_eq!(verdict("cnames", &[(".ssh/config", b"Host x\n  CanonicalizePermittedCNAMEs *.a.example:*.b.example\n")]), Some("canonicalize"));
 }
 
 #[cfg(windows)]

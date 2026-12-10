@@ -6,7 +6,8 @@
 //! So before it is ever run, `scan` reads the user's and the system's config files and EVERY file they could include: a
 //! superset of what ssh reads (Includes in inactive blocks too, globs matched case-insensitively and with dotfiles,
 //! symlinks followed, files read lossily, BOM stripped). If any `Match` line mentions `exec`, any `CanonicalizeHostname`
-//! is not `no`, or an Include can't be expanded safely, `ssh -G` is not run and nothing is looked up, for any host. The
+//! is not `no`, `CanonicalizePermittedCNAMEs` appears at all (alone it makes `ssh -G` resolve the name: measured with
+//! OpenSSH 9.5p2), or an Include can't be expanded safely, `ssh -G` is not run and nothing is looked up, for any host. The
 //! scan is cached until one of the files (or folders) it looked at changes size or modification time.
 //!
 //! sshcfg.rs is the other reader: it lists the concrete aliases for the sidebar.
@@ -199,6 +200,9 @@ fn scan_file(w: &mut Walk, path: &Path, bases: &[PathBuf], depth: usize) {
                 return w.fail("canonicalize");
             }
         }
+        if lc.contains("canonicalizepermittedcnames") {
+            return w.fail("canonicalize");
+        }
         let (key, rest) = keyword(line);
         if key == "include" {
             for pat in include_patterns(rest) {
@@ -287,6 +291,10 @@ fn include(w: &mut Walk, pat: &str, bases: &[PathBuf], depth: usize) {
         vec![w.home.join(rest)]
     } else if pat.starts_with('~') {
         return w.fail("include"); // ~user
+    } else if cfg!(windows) && pat.starts_with(['/', '\\']) {
+        // \\server\share (the scan itself would open an SMB connection), \\?\ and \\.\ device paths, or rooted
+        // without a drive: not read.
+        return w.fail("include");
     } else if Path::new(pat).is_absolute() {
         vec![PathBuf::from(pat)]
     } else if pat.starts_with(['/', '\\']) || pat.contains(':') {
