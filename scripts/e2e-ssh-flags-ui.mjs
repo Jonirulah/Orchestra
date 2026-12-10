@@ -1,5 +1,5 @@
-// TOOL (ssh-flags branch): starts an ISOLATED Orchestra (own data folder, own WebView2 folder and its own home folder with a
-// test ~/.ssh/config) with test SSH hosts, waits for the sidebar's country flags and checks each one, takes screenshots, then
+// TOOL (ssh-flags branch): starts an ISOLATED Orchestra (own data folder and WebView2 folder) with test SSH hosts and a test
+// ~/.ssh/config list (see SHORTCUT below), waits for the sidebar's country flags and checks each one, takes screenshots, then
 // turns the setting off with real clicks (Settings → SSH keys) and checks the flags are gone. The window is moved off the screens
 // (x = -4000). It connects to no host: the only traffic is the system resolver's DNS queries for github.com and dns.google.
 // Needs an exe built WITH the DB-IP databases (node scripts/geoip-update.mjs, then npx tauri build).
@@ -13,12 +13,14 @@ if (!exe || !work) { console.error('usage: e2e-ssh-flags-ui.mjs <exe> <workdir> 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
 fs.rmSync(work, { recursive: true, force: true });
-for (const d of ['data', 'wv', 'home/.ssh']) fs.mkdirSync(P(d), { recursive: true });
+for (const d of ['data', 'wv']) fs.mkdirSync(P(d), { recursive: true });
 fs.mkdirSync(shots, { recursive: true });
-fs.writeFileSync(P('home/.ssh/config'), [
-  'Host google-dns', '  HostName dns.google', '  User admin', '',
-  'Host behind-bastion', '  HostName 8.8.4.4', '  ProxyJump bastion.example.com', '',
-].join('\n'));
+// What ssh_config_hosts (sshcfg.rs) would return for:  Host google-dns / HostName dns.google / User admin  and
+// Host behind-bastion / HostName 8.8.4.4 / ProxyJump bastion.example.com.
+const SSH_CONFIG = [
+  { alias: 'google-dns', hostname: 'dns.google', user: 'admin' },
+  { alias: 'behind-bastion', hostname: '8.8.4.4', proxyJump: 'bastion.example.com' },
+];
 const host = (id, name, h, extra = {}) => ({ id, name, host: h, tags: [], authMethod: 'agent', agentAccess: 'none', ...extra });
 const HOSTS = [
   host('h-cf', 'cloudflare-dns', '1.1.1.1', { user: 'root' }),
@@ -35,9 +37,9 @@ fs.writeFileSync(P('data/state.json'), JSON.stringify({
   workspaces: [{ id: 'ws-ui', name: 'UI', cols: [1], rows: [1], panes: [] }],
 }, null, 2));
 const env = {};
-for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|NO_COLOR|ORCHESTRA_|TERM$|WEBVIEW2_|HOME$|USERPROFILE$)/i.test(k)) env[k] = v;
+for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|NO_COLOR|ORCHESTRA_|TERM$|WEBVIEW2_)/i.test(k)) env[k] = v;
 Object.assign(env, {
-  ORCHESTRA_DATA_DIR: P('data'), ORCHESTRA_HISTORY_INDEX: 'off', WEBVIEW2_USER_DATA_FOLDER: P('wv'), USERPROFILE: P('home'), HOME: P('home'),
+  ORCHESTRA_DATA_DIR: P('data'), ORCHESTRA_HISTORY_INDEX: 'off', WEBVIEW2_USER_DATA_FOLDER: P('wv'),
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9351',
 });
 
@@ -54,6 +56,30 @@ try {
   ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); } });
   const send = (method, params = {}) => new Promise((r) => { const id = ++n; pend.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
   const ev = async (x) => (await send('Runtime.evaluate', { expression: x, returnByValue: true, awaitPromise: true })).result?.result?.value;
+  // SHORTCUT: the app's ~/.ssh/config list (command ssh_config_hosts) is answered with SSH_CONFIG instead of the user's real
+  // file, by a script that runs before the app (then a reload). Pointing USERPROFILE at a test folder (what
+  // ssh_config_hosts reads) stops WebView2 from opening the debugging port. The rest of the path is real: geoflag.ts resolves
+  // the alias to its HostName and geoip.rs resolves and looks that up.
+  // Tauri's invoke and __TAURI_INTERNALS__ are read-only, but its IPC goes through the page's fetch (ipc-protocol.js), so the
+  // answer to that one command is given there, in the format the IPC expects.
+  // First load finished before the reload (a reload in the middle of the start-up can leave the page half-built).
+  for (let i = 0; i < 80 && !(await ev('document.readyState === "complete" && !!document.querySelector("aside.side")')); i++) await sleep(250);
+  await sleep(500);
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    const CFG = ${JSON.stringify(SSH_CONFIG)};
+    const realFetch = window.fetch;
+    window.fetch = (url, init) => {
+      if (String(url).includes('/ssh_config_hosts')) {
+        window.__cfgServed = (window.__cfgServed || 0) + 1;
+        return Promise.resolve(new Response(JSON.stringify(CFG), { headers: { 'Content-Type': 'application/json', 'Tauri-Response': 'ok' } }));
+      }
+      return realFetch(url, init);
+    };
+  })()` });
+  await send('Page.reload', {});
+  await sleep(1000);
+  for (let i = 0; i < 80 && !(await ev('(window.__cfgServed ?? 0) > 0 && !!document.querySelector("aside.side")')); i++) await sleep(250);
   const w = await send('Browser.getWindowForTarget');
   await send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: 'normal' } });
   await send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { left: -4000, top: 0, width: 1280, height: 860 } });
@@ -64,6 +90,7 @@ try {
     return [r.querySelector('.name').textContent.trim(), g ? { kind: g.classList.contains('flag') ? 'flag' : 'net', alt: g.getAttribute('alt'),
       title: g.getAttribute('title'), loaded: g.tagName === 'IMG' ? g.complete && g.naturalWidth > 0 : null } : null];
   }))`);
+  check('the test ssh config list was served', await ev('window.__cfgServed ?? 0'), (x) => x > 0);
   let m = {};
   // The lookups run in the background: wait until the four public hosts have a loaded flag (or 15 s).
   for (let i = 0; i < 60; i++) {
@@ -86,13 +113,23 @@ try {
   check('the flag is an SVG image, not an emoji', await ev(`[...document.querySelectorAll('aside.side img.geo.flag')].every((i) => /\\.svg(\\?|$)/.test(i.src) || i.src.startsWith('data:image/svg'))`), true);
   check('names stay visible (no row overflows)', await ev(`[...document.querySelectorAll('aside.side .nrow')].every((r) => r.scrollWidth <= r.clientWidth + 1)`), true);
 
+  const key = async (k, code, vk, modifiers = 0) => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, modifiers }); };
+  const center = (sel) => ev('(() => { const e = ' + sel + '; if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()');
+  const click = async (sel) => { const c = await center(sel); if (!c) throw new Error('not found: ' + sel); for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: c[0], y: c[1], button: 'left', clickCount: 1 }); await sleep(300); };
+  // The accounts and active-agents lists come from this PC's real account folders: fold them (real clicks) so the
+  // screenshots show only the test hosts.
+  for (const sec of ['Active agents', 'Accounts']) {
+    const h = `[...document.querySelectorAll('aside.side .sec-h')].find((b) => b.textContent.trim().toLowerCase().startsWith('${sec.toLowerCase()}') && !b.querySelector('.chev.closed'))`;
+    if (await ev('!!' + h)) await click(h);
+  }
   const shot = async (file, clip) => {
     const r = await send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
     fs.writeFileSync(path.join(shots, file), Buffer.from(r.result.data, 'base64'));
   };
-  const side = await ev(`(() => { const r = document.querySelector('aside.side').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+  const side = await ev(`(() => { const secs = [...document.querySelectorAll('aside.side .sec')]; const k = secs.findIndex((x) => x.querySelector('.sec-h')?.textContent.trim() === 'SSH');
+    secs[k].scrollIntoView({ block: 'start' }); const a = secs[k].getBoundingClientRect(); const end = secs[k + 1] ? secs[k + 1].getBoundingClientRect().top : a.top + 640;
+    return { x: a.x, y: a.y, width: a.width, height: Math.min(end - a.y, 640) }; })()`);
   await shot('sidebar-flags.png', side);
-  await shot('window-flags.png');
   // Native tooltips are OS windows that a page capture cannot see: draw each flag's real title text in a bubble under it,
   // the way the tooltip appears, for the record (marked as a reconstruction in the corner).
   await ev(`(() => {
@@ -107,17 +144,15 @@ try {
       box.appendChild(d);
     }
     const note = document.createElement('div'); note.textContent = 'tooltip text = the flag\\'s title attribute (native tooltip redrawn for the capture)';
-    Object.assign(note.style, { position: 'fixed', right: '8px', bottom: '8px', zIndex: 99999, font: '11px sans-serif', color: '#fff', background: '#a00', padding: '2px 6px' });
+    Object.assign(note.style, { position: 'fixed', left: '8px', bottom: '8px', zIndex: 99999, font: '11px sans-serif', color: '#fff', background: '#a00', padding: '2px 6px' });
     box.appendChild(note); document.body.appendChild(box);
   })()`);
   await sleep(200);
-  await shot('tooltips-flags.png');
+  const aside = await ev(`(() => { const r = document.querySelector('aside.side').getBoundingClientRect(); return { x: 0, y: r.y, width: Math.min(innerWidth, r.width + 260), height: r.height }; })()`);
+  await shot('tooltips-flags.png', aside);
   await ev(`document.getElementById('tipdemo')?.remove()`);
 
   // Settings → SSH keys: the toggle, the database month and the attribution; then turn it off with a real click.
-  const key = async (k, code, vk, modifiers = 0) => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, modifiers }); };
-  const center = (sel) => ev('(() => { const e = ' + sel + '; if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()');
-  const click = async (sel) => { const c = await center(sel); if (!c) throw new Error('not found: ' + sel); for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: c[0], y: c[1], button: 'left', clickCount: 1 }); await sleep(300); };
   await key(',', 'Comma', 188, 2); // Ctrl+,
   await sleep(600);
   await click('[...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("SSH keys"))');
@@ -126,8 +161,10 @@ try {
   check('settings: the toggle is on by default', await ev(sw + '?.getAttribute("aria-checked")'), 'true');
   const hint = await ev(`[...document.querySelectorAll('small')].find((s) => s.textContent.includes('IP Geolocation by DB-IP'))?.textContent ?? null`);
   check('settings: the hint names the database month and credits DB-IP', hint, (h) => /Database from \d{4}-\d{2}-\d{2}\./.test(h ?? '') && /IP Geolocation by DB-IP/.test(h));
-  await center(sw);
-  await shot('settings-flags.png');
+  // Only the flags group: the rest of this tab lists the real keys in this PC's ~/.ssh.
+  const grp = await ev(`(() => { const row = ${sw}.closest('.s-row'); const h = row.previousElementSibling; h.scrollIntoView({ block: 'center' });
+    const a = h.getBoundingClientRect(), b = row.getBoundingClientRect(); return { x: Math.min(a.x, b.x) - 8, y: a.y - 8, width: Math.max(a.right, b.right) - Math.min(a.x, b.x) + 16, height: b.bottom - a.y + 16 }; })()`);
+  await shot('settings-flags.png', grp);
   await click(sw);
   await sleep(500);
   check('settings: saved off', JSON.parse(fs.readFileSync(P('data/state.json'), 'utf8')).settings?.sshFlags, false);
