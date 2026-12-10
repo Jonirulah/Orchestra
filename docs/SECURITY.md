@@ -421,12 +421,13 @@ sees the name); the country and network are then looked up **locally** in the DB
 the build embeds in the executable (`scripts/geoip-update.mjs`, refreshed at release time). **No address is sent to any geolocation
 service**, nothing is connected to and no host is logged.
 
-Before resolving anything the name is taken through `~/.ssh/config` the way ssh reads it (src-tauri/src/sshroute.rs): `Host`
+Before resolving anything the name is taken through `~/.ssh/config`, and then the system-wide `%PROGRAMDATA%\ssh\ssh_config`,
+the way ssh reads them (src-tauri/src/sshroute.rs): `Host`
 patterns with `*`, `?` and `!negation` in first-match-wins order, `Include` files followed in place, `Match host` / `originalhost` /
 `all` evaluated, `HostName` with `%h`. A name ssh reaches through `ProxyJump` / `ProxyCommand` (a saved host's own jump, an alias, or
 a wildcard block such as `Host *.corp`) is **not resolved**: a local lookup would leak an internal name and say nothing about the
 real destination. When the route depends on something that can't be evaluated without running or guessing (`Match exec`,
-`Match user`, an unreadable `Include`, other `%` tokens, `CanonicalizeHostname`), the names it could cover are not resolved either;
+`Match user`, an unreadable `Include` or config file, other `%` tokens, `CanonicalizeHostname`), the names it could cover are not resolved either;
 `ssh -G` is never run. Single-label names and names under `.local`, `.lan`, `.home.arpa`, `.internal` and `.localdomain` are not
 resolved (Windows would broadcast them with LLMNR / mDNS) and show nothing.
 

@@ -322,7 +322,7 @@ stored Host / `cfg:` alias / quick-connect args, dedupe by `host:port`, ring buf
   lowercased); a saved host with its own ProxyJump, or an alias with ProxyJump / ProxyCommand, gets none. It also classifies the
   returned address (LAN, Tailscale/CGNAT, loopback, link-local, reserved, NAT64 by its IPv4 → a neutral mark, never a flag) and builds
   the tooltip (`Intl.DisplayNames`).
-- **Route.** `sshroute.rs` reads `~/.ssh/config` like ssh (Host patterns with `*`, `?`, `!negation`, first value wins, `Include` followed
+- **Route.** `sshroute.rs` reads `~/.ssh/config` and then `%PROGRAMDATA%\ssh\ssh_config` like ssh (Host patterns with `*`, `?`, `!negation`, first value wins, `Include` followed
   in place) and works out a name's `HostName` (`%h`), ProxyJump / ProxyCommand (`none` = off) and `AddressFamily`. `Match host`,
   `originalhost` and `all` are evaluated; anything it can't evaluate without running or guessing (`Match exec/user/...`, an unreadable
   Include, another `%` token, canonicalisation) marks the name unsure. `ssh -G` is never run. `geoip::plan`: behind a jump → `jump`,

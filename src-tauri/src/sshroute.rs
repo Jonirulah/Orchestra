@@ -125,11 +125,38 @@ pub fn user_config_path() -> Option<(PathBuf, PathBuf, PathBuf)> {
     Some((dir.join("config"), home, dir))
 }
 
-/// The user's ssh config, Includes followed. Empty when there is none.
+/// The system-wide ssh config, read by ssh after the user's (first value still wins): `%PROGRAMDATA%\ssh\ssh_config` on
+/// Windows, `/etc/ssh/ssh_config` elsewhere; `ORCHESTRA_SSH_SYSTEM_CONFIG` points elsewhere (tests). Returns (file, folder
+/// for relative Includes).
+pub fn system_config_path() -> Option<(PathBuf, PathBuf)> {
+    let f: PathBuf = match std::env::var_os("ORCHESTRA_SSH_SYSTEM_CONFIG").filter(|v| !v.is_empty()) {
+        Some(f) => f.into(),
+        None if cfg!(windows) => PathBuf::from(std::env::var_os("PROGRAMDATA")?).join("ssh").join("ssh_config"),
+        None => PathBuf::from("/etc/ssh/ssh_config"),
+    };
+    let dir = f.parent()?.to_path_buf();
+    Some((f, dir))
+}
+
+/// One config file, Includes followed. Missing = nothing; there but unreadable = a marker that makes every name unsure.
+fn load_file(file: &Path, home: &Path, dir: &Path) -> Vec<Item> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => parse_with(&text, 0, &|pat, _| read_include(home, dir, pat)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        Err(_) => vec![Item::Include(vec![Err(())])],
+    }
+}
+
+/// The user's ssh config and then the system-wide one, Includes followed. Empty when there is none.
 pub fn load_user() -> Vec<Item> {
     let Some((file, home, ssh_dir)) = user_config_path() else { return vec![] };
-    let Ok(text) = std::fs::read_to_string(&file) else { return vec![] };
-    parse_with(&text, 0, &|pat, _| read_include(&home, &ssh_dir, pat))
+    let mut items = load_file(&file, &home, &ssh_dir);
+    if let Some((sys, sys_dir)) = system_config_path() {
+        // Lines of the system file come after the user's and start with no Host block open, like ssh's second file.
+        items.push(Item::Host(vec!["*".into()]));
+        items.extend(load_file(&sys, &home, &sys_dir));
+    }
+    items
 }
 
 /// Files of an `Include` pattern: `~/` = home, relative = in ~/.ssh; `*` / `?` only in the file name (a wildcard in a

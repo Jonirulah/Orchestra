@@ -134,14 +134,25 @@ fn load_user_reads_the_file_and_its_includes_from_disk() {
     std::fs::write(dir.join("config"), "Include conf.d/*.conf\nHost web\n    HostName 192.0.2.10\n").unwrap();
     std::fs::write(dir.join("conf.d").join("corp.conf"), "Host *.corp\n    ProxyJump bastion\n").unwrap();
     std::fs::write(dir.join("conf.d").join("other.txt"), "Host *\n    ProxyJump never\n").unwrap();
-    // Only this test sets the variable (nothing else in the tests reads the user's config).
+    // The system-wide file: read after the user's (first value wins), its relative Includes from its own folder.
+    std::fs::create_dir_all(dir.join("sys")).unwrap();
+    std::fs::write(dir.join("sys").join("ssh_config"), "Include sys.d/*\nHost web\n    HostName 198.51.100.1\n").unwrap();
+    std::fs::create_dir_all(dir.join("sys").join("sys.d")).unwrap();
+    std::fs::write(dir.join("sys").join("sys.d").join("jump"), "Host *.managed\n    ProxyJump gw\n").unwrap();
+    // Only this test sets these variables (nothing else in the tests reads the real config files).
     std::env::set_var("ORCHESTRA_SSH_CONFIG", dir.join("config"));
+    std::env::set_var("ORCHESTRA_SSH_SYSTEM_CONFIG", dir.join("sys").join("ssh_config"));
     let items = load_user();
+    std::env::set_var("ORCHESTRA_SSH_SYSTEM_CONFIG", dir.join("sys"));
+    let unreadable = load_user(); // a folder: there, but can't be read as a file
     std::env::remove_var("ORCHESTRA_SSH_CONFIG");
+    std::env::remove_var("ORCHESTRA_SSH_SYSTEM_CONFIG");
     let _ = std::fs::remove_dir_all(&dir);
     assert!(route(&items, "db.corp").via_proxy(), "relative Include with a glob, from the config's folder");
     assert!(!route(&items, "web").via_proxy(), "*.conf only: other.txt is not read");
-    assert_eq!(route(&items, "web").hostname.as_deref(), Some("192.0.2.10"));
+    assert_eq!(route(&items, "web").hostname.as_deref(), Some("192.0.2.10"), "the user's file wins");
+    assert!(route(&items, "pc.managed").via_proxy(), "a jump set only in the system-wide config");
+    assert!(route(&unreadable, "x.example").unsure, "a system config that can't be read: nothing is resolved");
 }
 
 #[test]
