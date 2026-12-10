@@ -181,7 +181,7 @@ The **layers** button next to the tabs lists your saved tabs and, below them, th
   (`>_`), **Edit** and **Delete**. *Claude here* opens the host's default when a click on the row would (*Clicking a host opens
   Claude* on and an account that can launch there); otherwise it lists the choices of *Open Claude here*. Shift+click (or
   Shift+Enter) opens *Folder, name and arguments…*, and right-click lists every choice. *Delete* asks for a second click and
-  is off while the host has open sessions (close them first, or use *Delete host* in its menu). Right-click on the other buttons
+  is off while the host has open sessions (close them first). Right-click on the other buttons
   opens the host's menu. An unsaved quick connection shows **Shell** next to its save button.
 - **Hosts from ~/.ssh/config** are listed at the end, under *From ~/.ssh/config* (without a header when you have no saved
   host). Click the header to fold them, or right-click it for *Hide these hosts*; the SSH menu's *Show hosts from ~/.ssh/config*

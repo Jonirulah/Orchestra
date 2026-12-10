@@ -47,7 +47,8 @@ export function configHostsView(mode: ConfigHostsMode, now: ConfigHostsNow): Con
     open: rows && (mode === 'show' || now.filtering),
     canToggle: header === 'fold' && !now.filtering,
     note,
-    // With a filter typed the section says nothing when nothing matches, as today; the note says it all when it shows.
+    // Only when the section really has nothing: not while filtering (no match just shows nothing, like the other sections), not
+    // under a quick connection, and not next to the note (it says why the list is empty).
     empty: !now.anySaved && !rows && !now.filtering && note === 0,
   };
 }
@@ -91,8 +92,30 @@ export function claudeButtonAction(shift: boolean, direct: boolean): 'dialog' | 
   return shift ? 'dialog' : direct ? 'default' : 'choices';
 }
 
+/** Run a click on "Claude here" with the store's actions: the dialog, a launch with the host's default (which may answer
+ *  'manual': the policy has to pick, so the choices open instead), or the choices. */
+export function claudeButtonClick(shift: boolean, direct: boolean, act: { dialog(): void; launch(): 'manual' | void; choices(): void }): void {
+  const step = claudeButtonAction(shift, direct);
+  if (step === 'dialog') act.dialog();
+  else if (step === 'choices' || act.launch() === 'manual') act.choices();
+}
+
 /** Delete from the row's button only while the host has no pane open: deleting it then would drop those panes' sessions from the
  *  sidebar, and a kept-alive one could no longer be ended on the server. The context menu and the host dialog are unchanged. */
 export function rowCanRemove(openSessions: number): boolean {
   return openSessions === 0;
+}
+
+/** A click on a row's Delete: refused with panes open; the first click arms it (returns the armed host), the second on the same
+ *  host deletes it (returns null). `armed` is the host armed now, if any. */
+export function rowRemoveClick(armed: string | null, hostId: string, openSessions: number, remove: () => void): string | null {
+  if (!rowCanRemove(openSessions)) return armed === hostId ? null : armed;
+  if (armed !== hostId) return hostId;
+  remove();
+  return null;
+}
+
+/** Is something painted above the ~/.ssh/config hosts (a saved host or folder, or a quick connection)? */
+export function anythingAbove(savedPainted: boolean, quickShown: number): boolean {
+  return savedPainted || quickShown > 0;
 }

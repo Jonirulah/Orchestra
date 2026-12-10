@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CONFIG_HOSTS_MODES, claudeButtonAction, configHostsView, hostRowActions, rowCanRemove, toggleConfigHosts, toggleConfigHostsShown,
+  CONFIG_HOSTS_MODES, anythingAbove, claudeButtonAction, claudeButtonClick, configHostsView, hostRowActions, rowCanRemove, rowRemoveClick,
+  toggleConfigHosts, toggleConfigHostsShown,
 } from './hostrow.ts';
 import type { ConfigHostsMode, ConfigHostsNow } from './hostrow.ts';
 import { DEFAULTS, clampSettings } from './settings.ts';
@@ -158,8 +159,46 @@ test('Delete from the row: only with no pane open on the host (a kept-alive sess
 });
 
 test('anything above them counts: a quick connection alone gives them their fold header too', () => {
-  // The caller passes anySaved = saved hosts or folders painted, or quick connections listed.
-  assert.equal(configHostsView('show', now({ anySaved: true })).header, 'fold');
+  assert.equal(anythingAbove(false, 0), false);
+  assert.equal(anythingAbove(true, 0), true);
+  assert.equal(anythingAbove(false, 1), true);
+  assert.equal(configHostsView('show', now({ anySaved: anythingAbove(false, 1) })).header, 'fold');
+  assert.equal(configHostsView('show', now({ anySaved: anythingAbove(false, 1) })).empty, false);
+});
+
+const claudeRun = (shift: boolean, direct: boolean, launchAnswer?: 'manual') => {
+  const calls: string[] = [];
+  claudeButtonClick(shift, direct, {
+    dialog: () => calls.push('dialog'),
+    launch: () => { calls.push('launch'); return launchAnswer; },
+    choices: () => calls.push('choices'),
+  });
+  return calls;
+};
+
+test('Claude button click: launches only when direct; never launches otherwise (the token path stays the row click\'s)', () => {
+  assert.deepEqual(claudeRun(false, true), ['launch']);
+  assert.deepEqual(claudeRun(false, false), ['choices']);
+  assert.deepEqual(claudeRun(true, true), ['dialog']);
+  assert.deepEqual(claudeRun(true, false), ['dialog']);
+  // The policy has to pick (automatic under the manual policy): the choices open right after.
+  assert.deepEqual(claudeRun(false, true, 'manual'), ['launch', 'choices']);
+});
+
+test('Delete click: arms, then deletes on the second click of the same host; never with panes open', () => {
+  let removed = 0;
+  const rm = () => removed++;
+  assert.equal(rowRemoveClick(null, 'h1', 0, rm), 'h1');
+  assert.equal(removed, 0);
+  assert.equal(rowRemoveClick('h2', 'h1', 0, rm), 'h1'); // another host was armed: this one arms, nothing deleted
+  assert.equal(removed, 0);
+  assert.equal(rowRemoveClick('h1', 'h1', 0, rm), null);
+  assert.equal(removed, 1);
+  // Panes open: never armed, never deleted (even if it was armed before they opened).
+  assert.equal(rowRemoveClick(null, 'h1', 2, rm), null);
+  assert.equal(rowRemoveClick('h1', 'h1', 1, rm), null);
+  assert.equal(rowRemoveClick('h2', 'h1', 1, rm), 'h2');
+  assert.equal(removed, 1);
 });
 
 test('empty text never shows next to the fold header or the hidden note', () => {

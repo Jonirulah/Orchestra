@@ -20,8 +20,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - **Buttons on SSH host rows.** Hovering (or tabbing to) a saved host shows **Claude here** (with remote Claude on: the host's
   default where a click on the row would open it, otherwise the *Open Claude here* choices; Shift+click for *Folder, name and
   arguments…*; right-click for every choice), **Shell**, **Edit** and **Delete** (a second click confirms; not while the host has
-  open sessions, which stay in its menu). An unsaved quick connection gets **Shell** next to its save button. The open-sessions
-  count now sits at the row's right end.
+  open sessions). An unsaved quick connection gets **Shell** next to its save button. The open-sessions count now sits at the
+  row's right end.
 - **Fold or hide the hosts from ~/.ssh/config.** Their header at the end of the SSH section now folds like a host folder (click,
   keyboard, right-click for *Collapse* / *Hide these hosts*), and the SSH menu (*Sort, folders, import / export*) has *Show hosts
   from ~/.ssh/config*. While you type in the filter a folded list opens; a hidden one stays hidden, and a line says how many of

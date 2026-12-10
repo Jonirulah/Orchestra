@@ -32,7 +32,7 @@
   import { forwards } from '../lib/forwards.svelte.ts';
   import { isMenuKey } from '../lib/ctxmenu.ts';
   import { accountsViewMenu, configHostsMenu, hostFolderMenu, hostMenu, hostsViewMenu, remoteClaudeChoices, sectionMenu, sidebarMenu, unsavedHostMenu } from '../lib/ctxitems.ts';
-  import { claudeButtonAction, configHostsView, hostRowActions, rowCanRemove, toggleConfigHosts, toggleConfigHostsShown } from '../lib/hostrow.ts';
+  import { anythingAbove, claudeButtonClick, configHostsView, hostRowActions, rowCanRemove, rowRemoveClick, toggleConfigHosts, toggleConfigHostsShown } from '../lib/hostrow.ts';
   import { UNGROUPED, buildHostView, canStepFolder, canStepHost, folderOf, folderOrder, hostMatches } from '../lib/hostview.ts';
   import { parseQuickTarget } from '../lib/quickhost.ts';
   import type { Host } from '../lib/model.ts';
@@ -97,10 +97,14 @@
   const cfgHosts = $derived(app.sshConfig.filter((h) => match(h.alias, h.hostname, h.user)));
   // ~/.ssh/config hosts: shown, folded under their header or hidden (hostrow.ts; the `sshConfigView` setting).
   const cfgMode = $derived(app.settings.sshConfigView);
-  const cfgView = $derived(configHostsView(cfgMode, { total: app.sshConfig.length, matching: cfgHosts.length, anySaved: anyHost || quickShown.length > 0, filtering: !!q }));
+  const cfgView = $derived(configHostsView(cfgMode, { total: app.sshConfig.length, matching: cfgHosts.length, anySaved: anythingAbove(anyHost, quickShown.length), filtering: !!q }));
   const setCfgMode = (m: typeof cfgMode) => app.setting('sshConfigView', m);
   /** A folded list still says when one of its hosts has a dropped connection (the dot its row would show). */
-  const cfgDot = $derived(cfgView.open ? undefined : cfgHosts.map((h) => app.hostDot('cfg:' + h.alias)).find((d) => d === 'red') ?? cfgHosts.map((h) => app.hostDot('cfg:' + h.alias)).find(Boolean));
+  const cfgDot = $derived.by(() => {
+    if (cfgView.open) return undefined;
+    const dots = cfgHosts.map((h) => app.hostDot('cfg:' + h.alias));
+    return dots.includes('red') ? 'red' : dots.find(Boolean);
+  });
   /** Hiding removes the header that had focus (and showing, the note's button): focus goes to what takes their place. */
   function hideCfg() { setCfgMode('hidden'); void refocus('[data-sshmenu]'); }
   function showCfg() { setCfgMode('show'); void refocus('.fold.cfg, [data-cfg]'); }
@@ -319,9 +323,11 @@
   function claudeHere(ev: MouseEvent, h: Host) {
     const el = ev.currentTarget as HTMLElement;
     const menu = app.remoteClaudeMenu(h, be.inTauri);
-    const act = claudeButtonAction(ev.shiftKey, app.clickOpensClaudeOn(h));
-    if (act === 'dialog') { menu.dialog?.(false); return; }
-    if (act === 'choices' || app.openRemoteClaude(h.id, null, false) === 'manual') ctxmenu.openBelow(el, remoteClaudeChoices(menu, false));
+    claudeButtonClick(ev.shiftKey, app.clickOpensClaudeOn(h), {
+      dialog: () => menu.dialog?.(false),
+      launch: () => app.openRemoteClaude(h.id, null, false),
+      choices: () => ctxmenu.openBelow(el, remoteClaudeChoices(menu, false)),
+    });
   }
   /** Right click (or menu key) on "Claude here": every choice of "Open Claude here" (account, tag, the server's login, the dialog). */
   function claudeCtx(ev: MouseEvent, h: Host) {
@@ -331,21 +337,26 @@
   function claudeKey(ev: KeyboardEvent, h: Host) {
     if (isMenuKey(ev)) { ev.preventDefault(); ctxmenu.openBelow(ev.currentTarget as HTMLElement, remoteClaudeChoices(app.remoteClaudeMenu(h, be.inTauri), false)); }
   }
-  /** Right click on the other buttons: the row's own menu (focus goes back to the row afterwards). */
+  /** Right click on the other buttons: the row's own menu. The row takes focus first, so the menu gives it back to the row. */
   function actsCtx(ev: MouseEvent, menu: () => ReturnType<typeof hostMenuFor>) {
     const row = (ev.currentTarget as HTMLElement).closest('.hrow')?.querySelector<HTMLElement>(':scope > .item') ?? (ev.currentTarget as HTMLElement);
+    row.focus();
     ctxmenu.openFromEvent(ev, menu(), row);
   }
   /** Delete from the row: always a second click (whatever «confirm on close» says), with its own timer; leaving the row or the
    *  button disarms it. Never while the host has panes open (rowCanRemove). */
   let armedDel = $state<string | null>(null);
   let delTimer = 0;
-  function removeHost(h: Host) {
-    if (!rowCanRemove((sessions[h.id] ?? []).length)) return;
-    if (armedDel === h.id) { armedDel = null; clearTimeout(delTimer); app.deleteHost(h.id); return; }
-    armedDel = h.id;
+  function removeHost(ev: MouseEvent, h: Host) {
+    // After a delete, focus goes to the next row (or the previous one at the end), not to the page.
+    const wrap = (ev.currentTarget as HTMLElement).closest('.item-wrap');
+    const near = (wrap?.nextElementSibling ?? wrap?.previousElementSibling)?.querySelector<HTMLElement>('.hrow > .item');
+    armedDel = rowRemoveClick(armedDel, h.id, (sessions[h.id] ?? []).length, () => {
+      app.deleteHost(h.id);
+      if (near) void tick().then(() => near.focus());
+    });
     clearTimeout(delTimer);
-    delTimer = window.setTimeout(() => (armedDel = null), 2600);
+    if (armedDel) delTimer = window.setTimeout(() => (armedDel = null), 2600);
   }
   const disarmDel = (id: string) => { if (armedDel === id) { armedDel = null; clearTimeout(delTimer); } };
 
@@ -625,8 +636,9 @@
             <span class="hacts" class:arming={armedDel === h.id} oncontextmenu={(e) => actsCtx(e, () => hostMenuFor(h))}>
               {#each hostRowActions({ quick: false, remoteClaude: app.settings.remoteClaude }) as act (act)}
                 {#if act === 'claude'}
-                  <button class="iconbtn hbtn" title={app.clickOpensClaudeOn(h) ? t('sidebar.ssh.act.claude', { name: app.hostDefaultLabel(h) ?? t('sidebar.ssh.hostAuto') }) : t('sidebar.ssh.act.claudePick')}
-                    aria-label={t('sidebar.ssh.act.claudeAria')} aria-haspopup="menu"
+                  {@const direct = app.clickOpensClaudeOn(h)}
+                  <button class="iconbtn hbtn" title={direct ? t('sidebar.ssh.act.claude', { name: app.hostDefaultLabel(h) ?? t('sidebar.ssh.hostAuto') }) : t('sidebar.ssh.act.claudePick')}
+                    aria-label={t('sidebar.ssh.act.claudeAria')} aria-haspopup={direct ? undefined : 'menu'}
                     onclick={(e) => claudeHere(e, h)} oncontextmenu={(e) => claudeCtx(e, h)} onkeydown={(e) => claudeKey(e, h)}><Icon name="plus" size={13} /></button>
                 {:else if act === 'shell'}
                   <button class="iconbtn hbtn" title={t('sidebar.ssh.act.shell')} aria-label={t('sidebar.ssh.act.shell')} onclick={() => app.open({ kind: 'host', id: h.id })}><Icon name="terminal" size={13} /></button>
@@ -634,11 +646,13 @@
                   <button class="iconbtn hbtn" title={t('sidebar.ssh.editTitle')} aria-label={t('sidebar.ssh.editTitle')} onclick={() => editHost(h)}><Icon name="edit" size={13} /></button>
                 {:else if act === 'remove'}
                   {@const can = rowCanRemove(sess.length)}
-                  {@const label = !can ? t('sidebar.ssh.act.removeBusy', { n: sess.length }) : armedDel === h.id ? t('sidebar.ssh.act.removeArmed', { name: h.name || h.host }) : t('sidebar.ssh.act.remove')}
-                  <button class="iconbtn hbtn del" class:armed={armedDel === h.id} aria-disabled={!can} title={label} aria-label={label}
-                    onclick={() => removeHost(h)} onblur={() => disarmDel(h.id)}>
+                  {@const label = armedDel === h.id ? t('sidebar.ssh.act.removeArmed', { name: h.name || h.host }) : t('sidebar.ssh.act.remove')}
+                  <button class="iconbtn hbtn del" class:armed={armedDel === h.id} aria-disabled={!can} aria-label={label}
+                    title={can ? label : t('sidebar.ssh.act.removeBusy', { n: sess.length })} aria-describedby={can ? undefined : `delwhy-${h.id}`}
+                    onclick={(e) => removeHost(e, h)} onblur={() => disarmDel(h.id)}>
                     {#if armedDel === h.id}{t('sidebar.ssh.act.removeConfirm')}{:else}<Icon name="trash" size={13} />{/if}
                   </button>
+                  {#if !can}<span id="delwhy-{h.id}" class="sronly">{t('sidebar.ssh.act.removeBusy', { n: sess.length })}</span>{/if}
                 {/if}
               {/each}
               {#if sess.length}
@@ -680,7 +694,7 @@
         </div>
       {/if}
       {#if cfgView.header === 'fold'}
-        <button class="fold cfg" aria-expanded={cfgView.open} title={t('sidebar.ssh.fromConfigFoldTitle')}
+        <button class="fold cfg" class:inert={!cfgView.canToggle} aria-expanded={cfgView.open} title={cfgView.canToggle ? t('sidebar.ssh.fromConfigFoldTitle') : t('sidebar.ssh.fromConfigFilterTitle')}
           onclick={() => { if (cfgView.canToggle) setCfgMode(toggleConfigHosts(cfgMode)); }} oncontextmenu={cfgCtx} onkeydown={cfgKey}>
           <span class="chev" class:closed={!cfgView.open}><Icon name="down" size={11} /></span>
           <span class="fname">{t('sidebar.ssh.fromConfigHead')}{#if cfgDot}<span class="hdot {cfgDot}" title={cfgDot === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
@@ -817,18 +831,22 @@
      The row keeps its hover look while the pointer is on the strip. */
   .hacts { position: absolute; right: 6px; top: 1px; bottom: 1px; padding-right: 2px; display: flex; align-items: center; gap: 0; border-radius: 0 6px 6px 0; }
   .hacts .iconbtn { width: 20px; min-width: 20px; height: 22px; }
+  .hacts .iconbtn.save { width: 24px; height: 24px; }
   .hacts .hbtn { opacity: 0; }
   .hrow:hover .hacts, .hrow:has(:focus-visible) .hacts { background: var(--raise); box-shadow: -10px 0 8px -4px var(--raise); }
   .hrow:hover .hbtn, .hrow:has(:focus-visible) .hbtn, .hbtn.armed { opacity: 1; }
-  .hrow:hover > .item { background: var(--raise); }
+  .hrow:hover > .item, .hrow:has(:focus-visible) > .item { background: var(--raise); }
+  .hrow:hover > .item { transform: translateX(2px); }
   .hrow:hover > .item::before { transform: scaleY(1); }
+  .hostlist.dragging .hrow:hover > .item { transform: none; }
   .hacts.arming .hbtn:not(.armed) { display: none; }
   .hbtn.del:hover { color: var(--bad); }
   .hbtn.del[aria-disabled='true'] { cursor: default; }
   .hbtn.del[aria-disabled='true']:hover { color: inherit; }
-  .hrow:hover .hbtn.del[aria-disabled='true'] { opacity: 0.35; }
+  .hrow:hover .hbtn.del[aria-disabled='true'], .hrow:has(:focus-visible) .hbtn.del[aria-disabled='true'] { opacity: 0.35; }
   .hacts .hbtn.armed { width: auto; background: var(--bad); color: #1a0a0b; font-weight: 600; font-size: 11px; padding: 0 6px; }
   .hostlist.dragging .hbtn { visibility: hidden; }
+  .sronly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .hacts .sesstog { width: auto; display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; min-width: 0; }
   .sesstog .scount { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .sessions { margin: 0 6px 3px 22px; border-left: 1px solid var(--border); }
@@ -909,6 +927,7 @@
   .fcount { font-variant-numeric: tabular-nums; font-size: 10px; letter-spacing: 0; padding: 0 6px; border-radius: 999px; background: var(--raise); color: var(--muted); }
   .fold.none { cursor: default; }
   .fold.cfg { text-transform: none; letter-spacing: 0.02em; }
+  .fold.cfg.inert { cursor: default; }
   .cfgnote { display: flex; align-items: center; gap: 8px; padding: 4px 14px; color: var(--faint); font-size: 11px; }
   .cfgnote span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .linkbtn { flex: none; color: var(--accent); font-size: 11px; padding: 1px 4px; border-radius: 4px; }
