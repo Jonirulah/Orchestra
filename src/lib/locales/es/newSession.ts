@@ -65,5 +65,5 @@ export default {
   'new.session.err.off': 'Claude remoto está desactivado en Ajustes → Agentes.',
   'new.session.err.gone': 'Ese host, cuenta, etiqueta o shell ya no está: vuelve a elegir.',
   'new.session.err.failed': 'No se pudo abrir: el aviso dice por qué.',
-  'new.session.err.cantOpen': 'Falta algo arriba o no es válido.',
+  'new.session.err.cantOpen': 'Falta algo arriba, no es válido o ha cambiado: revísalo y vuelve a pulsar Abrir.',
 } as const;

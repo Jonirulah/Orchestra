@@ -65,5 +65,5 @@ export default {
   'new.session.err.off': 'Remote Claude is off in Settings → Agents.',
   'new.session.err.gone': 'That host, account, tag or shell is gone: pick again.',
   'new.session.err.failed': 'It could not open: the notice says why.',
-  'new.session.err.cantOpen': 'Something above is missing or not valid.',
+  'new.session.err.cantOpen': 'Something above is missing, not valid or changed: check it and press Open again.',
 } as const;

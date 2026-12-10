@@ -3668,7 +3668,7 @@ class AppState {
     return p.remote ? p.remote.cwd : p.spec.cwd ?? '';
   }
 
-  /** Conversations other panes have open: on the same host (remote), or in the same account folder (local). */
+  /** Conversations other panes have open: on the same server (remote), or in any local account (`conversationsOpenOn`). */
   conversationsOpenElsewhere(p: Pane): Set<string> {
     return p.remote ? this.conversationsOpenOn({ hostId: p.ref ?? '' }, p.id) : this.conversationsOpenOn({ accountId: p.ref ?? '' }, p.id);
   }

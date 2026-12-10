@@ -211,6 +211,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   *Show this PC's name in encrypted backups*, the PC name, in a readable header that is checked when the file decrypts.
 
 ### Changed
+- The conversation picker (a Claude pane's history button) now also marks a local conversation as open when a pane of another
+  account has it: accounts share `~/.claude/projects`, so opening it again would put two Claudes on one transcript.
 - **Double-click on a file in the Files drawer opens it in the editor** (files of up to 2 MB; binary or non-UTF-8 files show
   *Download instead*), as Enter does; bigger files are still downloaded, and the download button downloads any file.
 - **Terminals stay responsive under heavy output.** A pane's output is merged before it reaches the window instead of going as one

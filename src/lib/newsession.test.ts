@@ -362,7 +362,8 @@ test('the dialog: Enter goes through enterOpens with the overlays, and the memor
   assert.ok(gate > 0 && gate < openFn.indexOf('app.rememberNewSession('), 'remembered only after a launch');
   const dir = openFn.indexOf('be.dirExists(p.cwd)');
   assert.ok(dir > 0 && dir < openFn.indexOf('app.runNewSession('), 'a local folder is checked first');
-  const still = openFn.indexOf('if (app.newSession !== req || plan !== p) return;');
+  const still = openFn.indexOf('if (JSON.stringify(plan) !== JSON.stringify(p)) {');
+  assert.ok(openFn.includes('if (app.newSession !== req) return;'));
   assert.ok(still > dir && still < openFn.indexOf('app.runNewSession(p, req.cell)'), 'nothing opens if it closed or changed during the check');
   // A picked conversation on a host: the kept-alive list must be read, or the resume is refused.
   const pick = dlg.slice(dlg.indexOf('  async function picked('), dlg.indexOf('  // ---------- open ----------'));

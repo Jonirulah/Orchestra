@@ -218,8 +218,9 @@
     try {
       // A local folder is checked first: a pane can't start in a folder that isn't there.
       if (local && 'cwd' in p && p.cwd && !(await be.dirExists(p.cwd))) { missing = true; return; }
-      // Closed or changed meanwhile (a slow network folder): nothing opens.
-      if (app.newSession !== req || plan !== p) return;
+      // Closed meanwhile (a slow network folder): nothing opens. Changed meanwhile: nothing opens either, and it says so.
+      if (app.newSession !== req) return;
+      if (JSON.stringify(plan) !== JSON.stringify(p)) { error = t('new.session.err.cantOpen'); return; }
       const r = app.runNewSession(p, req.cell);
       if (r !== 'opened') { error = ERR[r]; return; }
       app.rememberNewSession(remember(app.settings.newSessionLast, draft.place, memoryOf(draft, !isShared)));
