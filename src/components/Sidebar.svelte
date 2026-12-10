@@ -61,8 +61,12 @@
   const cfgHosts = $derived(app.sshConfig.filter((h) => match(h.alias, h.hostname, h.user)));
   // Country flags (geoflag.ts): the name each host resolves to; looked up in the background, the list never waits.
   const flags = $derived(app.settings.sshFlags);
-  const hostGeo = $derived(flags ? new Map(app.hosts.map((h) => [h.id, geoWantOfHost(h, app.sshConfig)])) : new Map<string, GeoWant>());
-  const cfgGeo = $derived(flags ? new Map(app.sshConfig.map((c) => [c.alias, geoWantOfCfg(c, app.sshConfig)])) : new Map<string, GeoWant>());
+  // Only the rows on screen: none while the SSH section is folded, none in a folded folder or hidden by the filter.
+  const geoOn = $derived(flags && !collapsed.ssh);
+  const hostGeo = $derived(geoOn
+    ? new Map(hostView.flatMap((f) => (f.collapsed ? [] : f.hosts)).map((h) => [h.id, geoWantOfHost(h, app.sshConfig)]))
+    : new Map<string, GeoWant>());
+  const cfgGeo = $derived(geoOn ? new Map(cfgHosts.map((c) => [c.alias, geoWantOfCfg(c, app.sshConfig)])) : new Map<string, GeoWant>());
   // Unmounted (sidebar hidden or folded) = nothing wanted: the lookups stop until it shows again.
   $effect(() => {
     geo.want([...hostGeo.values(), ...cfgGeo.values()]);

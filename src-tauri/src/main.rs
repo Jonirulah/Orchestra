@@ -47,7 +47,7 @@ mod si_tree;
 mod shells;
 mod so_live;
 mod sshcfg;
-mod sshroute; // effective ~/.ssh/config route of a name (Host patterns, Match, Include) for the country flags
+mod sshroute; // how ssh would reach a host (ssh -G, guarded by a scan of the config files), for the country flags
 mod store;
 mod subtranscript;
 mod tokens;
@@ -144,6 +144,7 @@ fn main() {
             net::net_ping,
             geoip::geo_lookup,
             geoip::geo_status,
+            geoip::geo_config_stamp,
             git::git_info,
             git::git_available,
             commands::set_close_to_tray,

@@ -12,10 +12,10 @@
 // Attribution required by the licence: "IP Geolocation by DB-IP" with a link to https://db-ip.com (shown in Settings → SSH
 // and in THIRD_PARTY_NOTICES.md).
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -57,6 +57,46 @@ export function missingFromExe(exe, dbs) {
   return Object.entries(dbs).filter(([, db]) => db.length === 0 || exe.indexOf(db) < 0).map(([name]) => name);
 }
 
+/**
+ * Whether the databases in a folder are the ones the update script fetched: SOURCE.json (written last, after both
+ * files) names this month or the previous one (the script falls back to it while DB-IP has not published yet), and
+ * each file's sha256 is the one recorded there. Returns what is wrong, or null. release.mjs runs it after the update.
+ */
+export function sourceProblem(source, dbs, now = new Date()) {
+  if (!source || typeof source.month !== 'string') return 'no SOURCE.json (the update did not run)';
+  const ok = [monthOf(now), prevMonth(monthOf(now))];
+  if (!ok.includes(source.month)) return `the databases are from ${source.month}, not ${ok.join(' or ')}`;
+  for (const [name, buf] of Object.entries(dbs)) {
+    const want = source.files?.[name]?.sha256;
+    if (!want) return `SOURCE.json does not list ${name}`;
+    if (createHash('sha256').update(buf).digest('hex') !== want) return `${name} is not the file SOURCE.json describes`;
+  }
+  return null;
+}
+
+/** Names that only test builds carry (src-tauri feature e2e-ssh-config, or a debug build): a release exe must not. */
+export const TEST_ONLY_MARKERS = ['ORCHESTRA_SSH_CONFIG', 'ORCHESTRA_SSH_SYSTEM_CONFIG'];
+export function testOnlyIn(exe) {
+  return TEST_ONLY_MARKERS.filter((m) => exe.indexOf(Buffer.from(m)) >= 0);
+}
+
+/**
+ * Whether a module is the script node was started with. Compares real paths (symlinks, junctions, `..` resolved), and
+ * on Windows without regard to case, so `node e:\repo\scripts\x.mjs` or a path through a junction still counts.
+ */
+export function isMain(metaUrl, argv1 = process.argv[1], platform = process.platform) {
+  if (!argv1) return false;
+  const real = (p) => {
+    try {
+      return realpathSync.native(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  const a = real(fileURLToPath(metaUrl));
+  const b = real(resolve(argv1));
+  return platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
 
 async function fetchGz(url) {
   const r = await fetch(url, { redirect: 'follow' });
@@ -117,6 +157,6 @@ async function main() {
   throw lastErr;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta.url)) {
   main().catch((e) => { console.error(`ERROR: ${e.message}`); process.exit(1); });
 }

@@ -462,9 +462,10 @@ export async function netPing(targets: { id: string; host: string; port: number 
 }
 
 /**
- * Country + network of SSH host names, for the sidebar flags (geoip.rs). Local only: system resolver and the DB-IP Lite
- * databases built into the app; nothing is connected to and no address leaves the PC. `error` is generic:
- * 'invalid' | 'unresolved' | 'timeout'. At most 64 names per call.
+ * Country + network of SSH targets (`host` or `user@host`, as given to ssh), for the sidebar flags (geoip.rs): `ssh -G`
+ * says where ssh would connect, the system resolver gives the address and the DB-IP Lite databases built into the app
+ * place it. Nothing is connected to and no address goes to a geolocation service. `error` is generic:
+ * 'invalid' | 'jump' | 'skipped' | 'unresolved' | 'timeout'. At most 64 targets per call.
  */
 export async function geoLookup(names: string[]): Promise<GeoResult[]> {
   if (inTauri) return invoke<GeoResult[]>('geo_lookup', { names });
@@ -478,6 +479,10 @@ export async function geoLookup(names: string[]): Promise<GeoResult[]> {
     const d = demo[name] ?? (/^[\d.]+$|:/.test(name) ? { ip: name } : { error: 'unresolved' });
     return { name, ip: null, country: null, asn: null, org: null, error: null, ...d };
   });
+}
+/** Changes whenever ~/.ssh/config or a file it includes does (geoip.rs): the flags are then looked up again. */
+export async function geoConfigStamp(): Promise<string> {
+  return inTauri ? invoke<string>('geo_config_stamp') : '';
 }
 /** Which databases this build carries (Settings hint). The browser demo has none. */
 export interface GeoStatus { country: boolean; asn: boolean; built: string | null }

@@ -1,121 +1,182 @@
-// sshroute.rs tests: effective route of a name through Host patterns, Match and Include, without touching the disk.
+// sshroute.rs tests: the scan that decides whether `ssh -G` may run (on temp folders, paths passed in, no environment
+// variables), and the reading of `ssh -G` output. The real ssh is run in geoip_tests.rs (`real_ssh_*`).
 use super::*;
 
-fn no_include(_: &str, _: usize) -> Vec<Result<String, ()>> {
-    vec![]
-}
-fn items(text: &str) -> Vec<Item> {
-    parse_with(text, 0, &no_include)
-}
-fn r(text: &str, name: &str) -> Route {
-    route(&items(text), name)
-}
-
-#[test]
-fn wildcard_host_block_with_a_jump_covers_matching_names() {
-    let cfg = "Host *.corp\n    ProxyJump bastion\nHost *\n    User me\n";
-    assert!(r(cfg, "db1.corp").via_proxy(), "db1.corp only goes through the bastion");
-    assert!(r(cfg, "DB1.CORP").via_proxy(), "patterns are case-insensitive");
-    assert!(!r(cfg, "example.com").via_proxy());
-    assert!(!r(cfg, "corp").via_proxy());
-}
-
-#[test]
-fn negation_and_question_mark() {
-    let cfg = "Host 10.0.?.* !10.0.9.*\n    ProxyCommand nc -x proxy:1080 %h %p\n";
-    assert!(r(cfg, "10.0.1.5").via_proxy());
-    assert!(!r(cfg, "10.0.9.5").via_proxy(), "negated pattern wins");
-    assert!(!r(cfg, "10.0.11.5").via_proxy(), "? is exactly one character");
-    // A block with only negations never matches (ssh).
-    assert!(!r("Host !foo\n    ProxyJump b\n", "bar").via_proxy());
-}
-
-#[test]
-fn first_value_wins_and_none_turns_the_jump_off() {
-    let cfg = "Host direct.corp\n    ProxyJump none\nHost *.corp\n    ProxyJump bastion\n    HostName %h.internal.example\n";
-    let d = r(cfg, "direct.corp");
-    assert!(!d.via_proxy(), "the first ProxyJump (none) wins");
-    assert_eq!(d.hostname.as_deref(), Some("%h.internal.example"));
-    assert!(r(cfg, "other.corp").via_proxy());
-}
-
-#[test]
-fn global_lines_before_any_host_apply_to_everyone() {
-    let x = r("ProxyJump gw\nHost a\n    HostName 1.2.3.4\n", "a");
-    assert!(x.via_proxy());
-    assert_eq!(x.hostname.as_deref(), Some("1.2.3.4"));
-}
-
-#[test]
-fn match_host_and_all_are_evaluated_the_rest_is_unsure() {
-    let cfg = "Match host *.corp\n    ProxyJump bastion\n";
-    assert!(r(cfg, "x.corp").via_proxy());
-    assert_eq!(r(cfg, "x.com"), Route::default());
-    assert!(r("Match all\n    ProxyJump b\n", "x.com").via_proxy());
-    assert!(!r("Match !host *.corp\n    ProxyJump b\n", "x.corp").via_proxy());
-    // exec / user / localnetwork can't be evaluated without running or guessing: unsure for every name.
-    for m in ["Match exec \"test -f /x\"", "Match user root", "Match localnetwork 10.0.0.0/8", "Match final", "Match canonical all"] {
-        let x = r(&format!("{m}\n    ProxyJump b\n"), "x.com");
-        assert!(x.unsure, "{m}");
+/// A fake home with `.ssh/config` and other files (relative path, bytes); returns the home.
+fn home_with(tag: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let home = std::env::temp_dir().join(format!("orchestra-sshscan-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    for (rel, body) in files {
+        let f = home.join(rel);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, body).unwrap();
     }
-    // A Match that sets nothing that routes is harmless.
-    assert!(!r("Match exec \"x\"\n    User root\n", "x.com").unsure);
-    // A sure-false criterion makes the whole line false even next to an unknown one.
-    assert!(!r("Match host *.corp exec \"x\"\n    ProxyJump b\n", "x.com").unsure);
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    home
+}
+/// The real layout: `~/.ssh/config` and a system file in `<home>/sys/ssh_config`.
+fn paths(home: &Path) -> ConfigPaths {
+    paths_for(home.to_path_buf(), None, home.join("sys").join("ssh_config"))
+}
+fn verdict(tag: &str, files: &[(&str, &[u8])]) -> Option<&'static str> {
+    let home = home_with(tag, files);
+    let v = scan(&paths(&home)).unsure;
+    let _ = std::fs::remove_dir_all(&home);
+    v
+}
+const EXEC: &[u8] = b"Match host x exec \"cmd /c exit 0\"\n    ProxyJump b\n";
+
+#[test]
+fn a_plain_config_is_safe_for_ssh_g() {
+    let cfg = b"Host *.corp !DIRECT.corp\n    ProxyJump bastion\nMatch final host x\n    User me\nInclude conf.d/*.conf\n# Match exec \"commented out\"\n  \t# Match exec too\nCanonicalizeHostname no\n";
+    assert_eq!(verdict("plain", &[(".ssh/config", cfg), (".ssh/conf.d/a.conf", b"Host a\n    HostName 1.2.3.4\n")]), None);
+    assert_eq!(verdict("none", &[]), None, "no config at all");
 }
 
 #[test]
-fn match_host_against_original_and_hostname_must_agree() {
-    let cfg = "Host short\n    HostName long.corp\nMatch host *.corp\n    ProxyJump b\n";
-    assert!(r(cfg, "short").unsure, "matches the HostName but not the typed name: depends on ssh's pass");
+fn match_exec_anywhere_makes_every_name_unsure() {
+    assert_eq!(verdict("top", &[(".ssh/config", EXEC)]), Some("exec"));
+    // In an Include of an Include (relative Includes are taken from ~/.ssh, whatever file they are in).
+    let v = verdict("nested", &[(".ssh/config", b"Include one\n"), (".ssh/one", b"Include deep/two\n"), (".ssh/deep/two", EXEC)]);
+    assert_eq!(v, Some("exec"));
+    // Inside a block that can't apply to any name we know of: still followed.
+    assert_eq!(verdict("inactive", &[(".ssh/config", b"Host nomatch.never\n    Include sub\n"), (".ssh/sub", EXEC)]), Some("exec"));
+    // Odd spellings ssh still takes.
+    assert_eq!(verdict("eq", &[(".ssh/config", b"MATCH=EXEC \"x\"\n")]), Some("exec"));
+    assert_eq!(verdict("neg", &[(".ssh/config", b"Match !exec \"x\" host y\n")]), Some("exec"));
+    // In the system-wide file.
+    assert_eq!(verdict("sys", &[("sys/ssh_config", b"Include extra\n"), ("sys/extra", EXEC)]), Some("exec"));
 }
 
 #[test]
-fn includes_are_followed_in_place_and_unreadable_ones_make_it_unsure() {
-    let inc = |p: &str, _: usize| -> Vec<Result<String, ()>> {
-        match p {
-            "corp.conf" => vec![Ok("Host *.corp\n    ProxyJump bastion\n".into())],
-            "broken.conf" => vec![Err(())],
-            _ => vec![],
-        }
-    };
-    let it = parse_with("Include corp.conf\nHost *\n    User me\n", 0, &inc);
-    assert!(route(&it, "a.corp").via_proxy());
-    assert!(!route(&it, "a.com").via_proxy());
-    let it = parse_with("Include broken.conf\n", 0, &inc);
-    assert!(route(&it, "a.com").unsure, "an unreadable include at the top covers every name");
-    let it = parse_with("Host *.corp\n    Include broken.conf\n", 0, &inc);
-    assert!(route(&it, "a.corp").unsure);
-    assert!(!route(&it, "a.com").unsure, "inside a Host block it only covers that block's names");
-    // After the Include the enclosing block is active again (ssh restores it).
-    let it = parse_with("Host *.corp\n    Include missing.conf\n    ProxyJump b\n", 0, &inc);
-    assert!(route(&it, "a.corp").via_proxy());
+fn include_globs_are_wider_than_ssh_dotfiles_and_any_case() {
+    // `*` reaches dotfiles here (ssh's glob would skip them; wider is safe).
+    assert_eq!(verdict("dot", &[(".ssh/config", b"Include conf.d/*\n"), (".ssh/conf.d/.hidden", EXEC)]), Some("exec"));
+    // The pattern's case does not matter.
+    assert_eq!(verdict("case", &[(".ssh/config", b"Include conf.d/*.CONF\n"), (".ssh/conf.d/x.conf", EXEC)]), Some("exec"));
+    // Wildcards in folder names, `~/`, absolute paths and quoted names with spaces.
+    assert_eq!(verdict("dirs", &[(".ssh/config", b"Include */x.conf\n"), (".ssh/team/x.conf", EXEC)]), Some("exec"));
+    assert_eq!(verdict("tilde", &[(".ssh/config", b"Include ~/other/cfg\n"), ("other/cfg", EXEC)]), Some("exec"));
+    let home = home_with("abs", &[("abs/cfg", EXEC)]);
+    std::fs::write(home.join(".ssh").join("config"), format!("Include \"{}\"\n", home.join("abs").join("cfg").display())).unwrap();
+    assert_eq!(scan(&paths(&home)).unsure, Some("exec"), "absolute");
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(verdict("quoted", &[(".ssh/config", b"Include \"my dir/x\"\n"), (".ssh/my dir/x", EXEC)]), Some("exec"));
+    // A trailing comment is not cut off before the files are looked for.
+    assert_eq!(verdict("comment", &[(".ssh/config", b"Include a # b\n"), (".ssh/b", EXEC)]), Some("exec"));
 }
 
 #[test]
-fn include_loops_stop() {
-    let inc = |_: &str, _: usize| -> Vec<Result<String, ()>> { vec![Ok("Include self\n".into())] };
-    let it = parse_with("Include self\n", 0, &inc);
-    assert!(route(&it, "x").unsure, "past the depth limit = unknown");
+fn a_bom_or_bytes_that_are_not_utf8_do_not_hide_an_include() {
+    assert_eq!(verdict("bom", &[(".ssh/config", b"\xef\xbb\xbfInclude sub\n"), (".ssh/sub", EXEC)]), Some("exec"));
+    let latin1 = b"# caf\xe9\nHost caf\xe9\n    HostName 1.2.3.4\nInclude sub\n";
+    assert_eq!(verdict("latin1", &[(".ssh/config", latin1), (".ssh/sub", EXEC)]), Some("exec"));
+    assert_eq!(verdict("latin1-ok", &[(".ssh/config", latin1), (".ssh/sub", b"Host z\n")]), None, "and is otherwise fine");
 }
 
 #[test]
-fn canonicalization_is_unsure() {
-    assert!(r("CanonicalizeHostname yes\n", "x").unsure);
-    assert!(!r("CanonicalizeHostname no\n", "x").unsure);
+fn includes_that_cannot_be_expanded_safely_make_every_name_unsure() {
+    for (tag, line) in [
+        ("bracket", "Include conf.d/[ab]*\n"),
+        ("braces", "Include {a,b}\n"),
+        ("user", "Include ~admin/.ssh/x\n"),
+        ("token", "Include %d/x\n"),
+        ("env", "Include ${HOME}/x\n"),
+        ("rooted", "Include \\x\\y\n"),
+    ] {
+        assert_eq!(verdict(tag, &[(".ssh/config", line.as_bytes())]), Some("include"), "{line}");
+    }
+    // Nesting past ssh's limit (a file that includes itself).
+    assert_eq!(verdict("loop", &[(".ssh/config", b"Include config\n")]), Some("depth"));
+    // There but unreadable (a folder where a file should be).
+    let home = home_with("unreadable", &[("sys/ssh_config/x", b"")]);
+    assert_eq!(scan(&paths(&home)).unsure, Some("unreadable"));
+    let _ = std::fs::remove_dir_all(&home);
+    // Missing included files are just nothing, as in ssh.
+    assert_eq!(verdict("missing", &[(".ssh/config", b"Include nope nope.d/*\n")]), None);
 }
 
 #[test]
-fn address_family_is_reported() {
-    assert_eq!(r("Host v6\n    AddressFamily inet6\n", "v6").address_family.as_deref(), Some("inet6"));
+fn canonicalization_makes_every_name_unsure() {
+    assert_eq!(verdict("canon", &[(".ssh/config", b"Host x\n    CanonicalizeHostname yes\n")]), Some("canonicalize"));
+    assert_eq!(verdict("canon2", &[(".ssh/config", b"Include c\n"), (".ssh/c", b"canonicalizehostname=always\n")]), Some("canonicalize"));
+    assert_eq!(verdict("canon3", &[(".ssh/config", b"CanonicalizeHostname no\nCanonicalizeHostname=\"false\"\n")]), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn symlinked_includes_are_followed() {
+    let home = home_with("link", &[("target/x.conf", EXEC), (".ssh/config", b"Include conf.d/*\n")]);
+    std::fs::create_dir_all(home.join(".ssh").join("conf.d")).unwrap();
+    if std::os::windows::fs::symlink_file(home.join("target").join("x.conf"), home.join(".ssh").join("conf.d").join("x.conf")).is_err() {
+        eprintln!("symlinked_includes_are_followed: no symlink privilege here, skipped");
+        let _ = std::fs::remove_dir_all(&home);
+        return;
+    }
+    assert_eq!(scan(&paths(&home)).unsure, Some("exec"));
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]
-fn hostname_tokens() {
-    assert_eq!(expand_hostname("%h.example.com", "db1").as_deref(), Some("db1.example.com"));
-    assert_eq!(expand_hostname("100%%", "x").as_deref(), Some("100%"));
-    assert_eq!(expand_hostname("%r.example.com", "x"), None);
-    assert_eq!(expand_hostname("plain", "x").as_deref(), Some("plain"));
+fn the_cached_scan_notices_an_edit_to_an_included_file() {
+    let home = home_with("cache", &[(".ssh/config", b"Include conf.d/*\n"), (".ssh/conf.d/a", b"Host a\n")]);
+    let p = paths(&home);
+    let first = scan_cached(&p);
+    assert_eq!(first.unsure, None);
+    assert!(Arc::ptr_eq(&first, &scan_cached(&p)), "unchanged files: the same scan");
+    std::fs::write(home.join(".ssh").join("conf.d").join("a"), EXEC).unwrap();
+    let second = scan_cached(&p);
+    assert_eq!(second.unsure, Some("exec"), "edited include");
+    assert_ne!(first.fingerprint, second.fingerprint);
+    // A new file in a globbed folder, and a system file that appears, count too.
+    std::fs::write(home.join(".ssh").join("conf.d").join("a"), b"Host a\n").unwrap();
+    let third = scan_cached(&p);
+    std::fs::write(home.join(".ssh").join("conf.d").join("b"), b"Host b\n").unwrap();
+    assert_ne!(third.fingerprint, scan_cached(&p).fingerprint, "new file");
+    let fourth = scan_cached(&p);
+    std::fs::create_dir_all(home.join("sys")).unwrap();
+    std::fs::write(home.join("sys").join("ssh_config"), b"Host s\n").unwrap();
+    assert_ne!(fourth.fingerprint, scan_cached(&p).fingerprint, "system file created");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn config_paths_for_a_test_profile() {
+    let p = paths_for(PathBuf::from("H"), Some(PathBuf::from("W").join("ssh_config")), PathBuf::from("S").join("ssh_config"));
+    assert_eq!(p.ssh_f(), Some(PathBuf::from("W").join("ssh_config").as_path()), "a test file goes to ssh -G with -F");
+    assert_eq!(p.user_bases, [PathBuf::from("H").join(".ssh"), PathBuf::from("W")]);
+    assert_eq!(p.system_bases, [PathBuf::from("S")]);
+    let real = paths_for(PathBuf::from("H"), None, PathBuf::from("S").join("ssh_config"));
+    assert_eq!(real.ssh_f(), None, "the real ~/.ssh/config: plain ssh -G, as when connecting");
+    assert_eq!(real.user, PathBuf::from("H").join(".ssh").join("config"));
+}
+
+#[test]
+fn ssh_g_output_is_read() {
+    // As printed by OpenSSH 9.5 (Windows), trimmed; CRLF line ends.
+    let out = "host db\r\nuser me\r\nhostname db.corp.invalid\r\nport 22\r\naddressfamily inet\r\nproxycommand nc %h %p\r\nproxyjump none\r\nhostname ignored\r\n";
+    let g = parse_ssh_g(out);
+    assert_eq!(g.hostname.as_deref(), Some("db.corp.invalid"), "first line wins");
+    assert_eq!(g.address_family.as_deref(), Some("inet"));
+    assert_eq!(g.proxy_command.as_deref(), Some("nc %h %p"));
+    assert_eq!(g.proxy_jump.as_deref(), Some("none"));
+    assert!(g.via_proxy());
+    let direct = parse_ssh_g("hostname 192.0.2.8\naddressfamily any\nproxyjump none\n");
+    assert!(!direct.via_proxy(), "none = no jump");
+    assert!(!parse_ssh_g("").via_proxy());
+    assert_eq!(parse_ssh_g("hostnamex y\n").hostname, None, "whole keyword only");
+    assert!(parse_ssh_g("proxyjump b.invalid\n").via_proxy());
+}
+
+#[test]
+fn only_safe_targets_reach_ssh() {
+    for ok in ["host", "user@host", "a@b@host", "2001:db8::1", "DIRECT.corp"] {
+        assert!(safe_target(ok), "{ok}");
+    }
+    for bad in ["", "-oProxyCommand=x", "a b", "a\tb", "a\nb", "a\u{7}b"] {
+        assert!(!safe_target(bad), "{bad:?}");
+    }
+    assert!(!safe_target(&"x".repeat(256)));
 }
 
 #[test]
@@ -125,42 +186,5 @@ fn glob_basics() {
     assert!(!glob("a*b?d", "axxbd"));
     assert!(glob("*.corp", "x.y.corp"));
     assert!(!glob("*.corp", "corp"));
-}
-
-#[test]
-fn load_user_reads_the_file_and_its_includes_from_disk() {
-    let dir = std::env::temp_dir().join(format!("orch-sshroute-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("conf.d")).unwrap();
-    std::fs::write(dir.join("config"), "Include conf.d/*.conf\nHost web\n    HostName 192.0.2.10\n").unwrap();
-    std::fs::write(dir.join("conf.d").join("corp.conf"), "Host *.corp\n    ProxyJump bastion\n").unwrap();
-    std::fs::write(dir.join("conf.d").join("other.txt"), "Host *\n    ProxyJump never\n").unwrap();
-    // The system-wide file: read after the user's (first value wins), its relative Includes from its own folder.
-    std::fs::create_dir_all(dir.join("sys")).unwrap();
-    std::fs::write(dir.join("sys").join("ssh_config"), "Include sys.d/*\nHost web\n    HostName 198.51.100.1\n").unwrap();
-    std::fs::create_dir_all(dir.join("sys").join("sys.d")).unwrap();
-    std::fs::write(dir.join("sys").join("sys.d").join("jump"), "Host *.managed\n    ProxyJump gw\n").unwrap();
-    // Only this test sets these variables (nothing else in the tests reads the real config files).
-    std::env::set_var("ORCHESTRA_SSH_CONFIG", dir.join("config"));
-    std::env::set_var("ORCHESTRA_SSH_SYSTEM_CONFIG", dir.join("sys").join("ssh_config"));
-    let items = load_user();
-    std::env::set_var("ORCHESTRA_SSH_SYSTEM_CONFIG", dir.join("sys"));
-    let unreadable = load_user(); // a folder: there, but can't be read as a file
-    std::env::remove_var("ORCHESTRA_SSH_CONFIG");
-    std::env::remove_var("ORCHESTRA_SSH_SYSTEM_CONFIG");
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(route(&items, "db.corp").via_proxy(), "relative Include with a glob, from the config's folder");
-    assert!(!route(&items, "web").via_proxy(), "*.conf only: other.txt is not read");
-    assert_eq!(route(&items, "web").hostname.as_deref(), Some("192.0.2.10"), "the user's file wins");
-    assert!(route(&items, "pc.managed").via_proxy(), "a jump set only in the system-wide config");
-    assert!(route(&unreadable, "x.example").unsure, "a system config that can't be read: nothing is resolved");
-}
-
-#[test]
-fn quoted_arguments_stay_one_word() {
-    assert_eq!(words(r#"exec "check host" host *.corp"#), vec!["exec", "check host", "host", "*.corp"]);
-    assert_eq!(words(r#"  "a b"c  d "" "#), vec!["a bc", "d", ""]);
-    // `host` inside the quoted exec command is not a criterion: the line stays unknown, so the jump makes it unsure.
-    let x = r("Match exec \"ping host\" foo\n    ProxyJump b\n", "x.com");
-    assert!(x.unsure, "{x:?}");
-    assert!(r("Host \"*.corp\"\n    ProxyJump b\n", "a.corp").via_proxy());
+    assert!(glob("*", ".hidden"), "dotfiles too");
 }

@@ -1,28 +1,31 @@
 // Country flag (+ network in the tooltip) next to each SSH host in the sidebar. Pure module (no Svelte or Tauri):
-// tested with node --test. The lookup is done by src-tauri/src/geoip.rs (route through ~/.ssh/config, system resolver,
-// embedded DB-IP Lite databases); this decides WHICH name is asked for, how the returned address is classified, what is
-// shown and when an entry is due again. The cache itself: geocache.ts. See docs/SECURITY.md.
+// tested with node --test. The lookup is done by src-tauri/src/geoip.rs (`ssh -G` for the route, system resolver,
+// embedded DB-IP Lite databases); this decides WHICH target is asked for, how the returned address is classified, what
+// is shown and when an entry is due again. The cache itself: geocache.ts. See docs/SECURITY.md.
 import type { Host } from './model.ts';
 import { validHost, type CfgEntry } from './latency.ts';
 import { tk } from './i18n.ts';
 
 // ---------- which name ----------
 
-const cfgOf = (name: string, cfg: readonly CfgEntry[]) => cfg.find((c) => c.alias.toLowerCase() === name);
+const cfgOf = (name: string, cfg: readonly CfgEntry[]) => cfg.find((c) => c.alias.toLowerCase() === name.toLowerCase());
 const viaProxy = (c?: Pick<CfgEntry, 'proxyJump' | 'proxyCommand'>) =>
   [c?.proxyJump, c?.proxyCommand].some((v) => !!v?.trim() && v.trim().toLowerCase() !== 'none');
 
 /**
- * Name to ask the backend about for a saved host: its address AS TYPED (an address, a host name or a ~/.ssh/config
- * alias), lowercased. The backend takes it through ~/.ssh/config like ssh does (HostName, wildcard Host blocks, Match,
- * Include). `null` when the saved host has its own ProxyJump, when its alias has a ProxyJump / ProxyCommand (the local
- * resolver says nothing about the real destination) or when it is not a valid host. Also the cache key.
+ * Target to ask the backend about for a saved host: what Orchestra passes to ssh when connecting (`user@host` or
+ * `host`, the host AS TYPED: an address, a host name or a ~/.ssh/config alias). The case is kept, because ssh's Host
+ * patterns are case-sensitive. The backend asks `ssh -G` how ssh would reach it. `null` when the saved host has its own
+ * ProxyJump, when its alias has a ProxyJump / ProxyCommand (the local resolver says nothing about the real destination)
+ * or when it is not a valid host. Also the cache key.
  */
-export function geoTargetOfHost(h: Pick<Host, 'host' | 'proxyJump'>, cfg: readonly CfgEntry[]): string | null {
+export function geoTargetOfHost(h: Pick<Host, 'host' | 'proxyJump'> & Partial<Pick<Host, 'user'>>, cfg: readonly CfgEntry[]): string | null {
   if (h.proxyJump?.trim()) return null;
-  const name = h.host.trim().replace(/^\[(.*)\]$/, '$1').toLowerCase();
-  if (!validHost(name) || viaProxy(cfgOf(name, cfg))) return null;
-  return name;
+  const host = h.host.trim();
+  const user = h.user?.trim() ?? '';
+  if (!validHost(host) || viaProxy(cfgOf(host.replace(/^\[(.*)\]$/, '$1'), cfg))) return null;
+  if (user && (user.startsWith('-') || /[\s\u0000-\u001f\u007f]/.test(user))) return null;
+  return user ? `${user}@${host}` : host;
 }
 
 /** Same for an alias of the "From ~/.ssh/config" list. */
@@ -36,7 +39,7 @@ export interface GeoWant { name: string | null; rev: string }
 
 export function geoWantOfHost(h: Host, cfg: readonly CfgEntry[]): GeoWant {
   const name = geoTargetOfHost(h, cfg);
-  return { name, rev: name === null ? '' : JSON.stringify([h, cfgOf(name, cfg) ?? null]) };
+  return { name, rev: name === null ? '' : JSON.stringify([h, cfgOf(h.host.trim(), cfg) ?? null]) };
 }
 
 export function geoWantOfCfg(c: CfgEntry, cfg: readonly CfgEntry[]): GeoWant {
@@ -175,16 +178,16 @@ export function isStale(e: GeoEntry | undefined, now: number): boolean {
   return !e || now >= e.due || e.at > now;
 }
 
-/** Names to ask the backend for: unique, due, not in flight; in batches of `batch` (geoip.rs MAX_NAMES). */
+/** Names to ask the backend for: unique and due; in batches of `batch` (geoip.rs MAX_NAMES). */
 export function namesToLookup(
-  wanted: Iterable<string | null>, get: (name: string) => GeoEntry | undefined, inflight: ReadonlySet<string>, now: number, batch = 64,
+  wanted: Iterable<string | null>, get: (name: string) => GeoEntry | undefined, now: number, batch = 64,
 ): string[][] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const n of wanted) {
     if (!n || seen.has(n)) continue;
     seen.add(n);
-    if (!inflight.has(n) && isStale(get(n), now)) out.push(n);
+    if (isStale(get(n), now)) out.push(n);
   }
   const batches: string[][] = [];
   for (let i = 0; i < out.length; i += batch) batches.push(out.slice(i, i + batch));

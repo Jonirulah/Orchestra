@@ -1,5 +1,5 @@
 // The sidebar's country-flag lookups (logic in geocache.ts and geoflag.ts, lookup in geoip.rs), made reactive.
-// The sidebar renders at once; entries fill in as the answers come. Cache in memory, per looked-up name.
+// The sidebar renders at once; entries fill in as the answers come. Cache in memory, per target.
 import { untrack } from 'svelte';
 import * as be from './backend.ts';
 import { GeoCache } from './geocache.ts';
@@ -10,6 +10,7 @@ class GeoFlags {
   private version = $state(0);
   private cache = new GeoCache({
     lookup: (names) => be.geoLookup(names),
+    stamp: () => be.geoConfigStamp(),
     now: () => Date.now(),
     every: (fn, ms) => {
       const t = setInterval(fn, ms);

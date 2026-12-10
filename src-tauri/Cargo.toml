@@ -45,6 +45,11 @@ unicode-normalization = "0.1"
 # Country flag + ASN of SSH hosts (geoip.rs): reads the embedded DB-IP Lite databases (MaxMind DB format). ISC.
 maxminddb = { version = "0.33", default-features = false }
 
+[features]
+# ORCHESTRA_SSH_CONFIG / ORCHESTRA_SSH_SYSTEM_CONFIG in a release-style exe, for scripts/e2e-ssh-flags-ui.mjs only.
+# scripts/release.mjs refuses an exe built with it.
+e2e-ssh-config = []
+
 [profile.dev]
 debug = 0
 incremental = true

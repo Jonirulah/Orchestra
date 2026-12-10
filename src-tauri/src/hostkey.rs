@@ -173,15 +173,15 @@ fn quiet(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
-struct Ran {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-    timed_out: bool,
+pub(crate) struct Ran {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub timed_out: bool,
 }
 
 /// Runs with optional stdin and a hard time limit (kills the process if it overruns).
-fn run(mut cmd: Command, stdin: Option<&str>, secs: u64) -> Result<Ran, String> {
+pub(crate) fn run(mut cmd: Command, stdin: Option<&str>, secs: u64) -> Result<Ran, String> {
     quiet(&mut cmd);
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())

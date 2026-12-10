@@ -10,6 +10,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMain } from './geoip-update.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const OUT = join(ROOT, 'src-tauri', 'src', 'fixtures');
@@ -125,7 +126,7 @@ export const FIXTURES = {
   ], 'DBIP-ASN-Lite'),
 };
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta.url)) {
   const check = process.argv.includes('--check');
   let bad = 0;
   for (const [name, buf] of Object.entries(FIXTURES)) {

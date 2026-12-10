@@ -112,38 +112,32 @@ pub fn local_only(host: &str) -> bool {
             .any(|s| h == *s || h.ends_with(&format!(".{s}")))
 }
 
-/// What to resolve for a name as typed (saved host address or ~/.ssh/config alias), after the config: the host name
-/// and the address family, or why not ('invalid' | 'jump' | 'skipped').
-pub fn plan(cfg: &[crate::sshroute::Item], name: &str) -> Result<(String, Family), &'static str> {
-    let name = name.trim().to_ascii_lowercase();
-    if name.is_empty() || name.len() > 255 || name.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("invalid");
-    }
-    let r = crate::sshroute::route(cfg, &name);
-    if r.unsure {
-        return Err("skipped");
-    }
-    if r.via_proxy() {
+/// What to resolve for a target, from what `ssh -G` said about it: the host name and the address family, or why not
+/// ('invalid' | 'jump' | 'skipped'). `typed_host` is the host part of the target, used if ssh printed no HostName.
+pub fn plan(g: &crate::sshroute::SshG, typed_host: &str) -> Result<(String, Family), &'static str> {
+    if g.via_proxy() {
         return Err("jump");
     }
-    let host = match r.hostname.as_deref() {
-        Some(h) => crate::sshroute::expand_hostname(h, &name).ok_or("skipped")?.to_ascii_lowercase(),
-        None => name,
-    };
+    let host = g.hostname.as_deref().unwrap_or(typed_host).trim().to_ascii_lowercase();
     if parse_ip_literal(&host).is_none() {
-        if !crate::net::valid_host(&host) || host.contains([':', '[', ']', '%']) {
+        if host.is_empty() || !crate::net::valid_host(&host) || host.contains([':', '[', ']', '%']) {
             return Err("invalid");
         }
         if local_only(&host) {
             return Err("skipped");
         }
     }
-    let family = match r.address_family.as_deref().map(str::to_ascii_lowercase).as_deref() {
+    let family = match g.address_family.as_deref().map(str::to_ascii_lowercase).as_deref() {
         Some("inet") => Family::V4,
         Some("inet6") => Family::V6,
         _ => Family::Any,
     };
     Ok((host, family))
+}
+
+/// Host part of a target as Orchestra passes it to ssh (`user@host` splits at the last '@', as ssh does).
+pub fn target_host(target: &str) -> &str {
+    target.rsplit_once('@').map_or(target, |(_, h)| h)
 }
 
 /// The system resolver (getaddrinfo, the one ssh uses). `host` comes from `plan`.
@@ -204,13 +198,16 @@ fn one<S: AsRef<[u8]>>(dbs: &Dbs<S>, name: String, resolved: Result<IpAddr, &'st
 }
 
 /// Resolver used by `lookup_all`: the system one, or a fake in tests.
-pub type Resolver = fn(&str, Family) -> Result<IpAddr, &'static str>;
+pub type Resolver = Arc<dyn Fn(&str, Family) -> Result<IpAddr, &'static str> + Send + Sync>;
+/// What ssh would do with a target (`ssh -G`), or a fake in tests. Err = ssh could not tell (missing, failed, too slow).
+pub type Router = Arc<dyn Fn(&str) -> Result<crate::sshroute::SshG, ()> + Send + Sync>;
 
-/// All names, planned through the ssh config and resolved in parallel (≤ 8 threads) within `deadline`; same order as
-/// the input.
+/// All targets, each routed through `ssh -G` and resolved, in parallel (≤ 8 threads) within `deadline`; same order as
+/// the input. `unsure`: the ssh config can't be handed to `ssh -G` safely (sshroute::scan), so nothing is looked up.
 pub fn lookup_all<S: AsRef<[u8]> + Sync>(
     dbs: &Dbs<S>,
-    cfg: &[crate::sshroute::Item],
+    unsure: bool,
+    router: Router,
     names: Vec<String>,
     deadline: Duration,
     resolver: Resolver,
@@ -222,30 +219,43 @@ pub fn lookup_all<S: AsRef<[u8]> + Sync>(
     if n == 0 {
         return Ok(vec![]);
     }
+    let end = Instant::now() + deadline;
     let names: Vec<String> = names.into_iter().map(|s| s.chars().take(255).collect()).collect();
     let mut out: Vec<Option<Result<IpAddr, &'static str>>> = vec![None; n];
     let mut jobs = VecDeque::new();
     for (i, name) in names.iter().enumerate() {
-        match plan(cfg, name) {
-            Ok((host, family)) => jobs.push_back((i, host, family)),
-            Err(e) => out[i] = Some(Err(e)),
+        if !crate::sshroute::safe_target(name) || target_host(name).is_empty() {
+            out[i] = Some(Err("invalid"));
+        } else if unsure {
+            out[i] = Some(Err("skipped"));
+        } else {
+            jobs.push_back((i, name.clone()));
         }
     }
     let workers = jobs.len().min(MAX_THREADS);
-    let queue: Arc<Mutex<VecDeque<(usize, String, Family)>>> = Arc::new(Mutex::new(jobs));
+    let queue: Arc<Mutex<VecDeque<(usize, String)>>> = Arc::new(Mutex::new(jobs));
     let (tx, rx) = mpsc::channel::<(usize, Result<IpAddr, &'static str>)>();
     for _ in 0..workers {
-        let (q, tx) = (queue.clone(), tx.clone());
+        let (q, tx, router, resolver) = (queue.clone(), tx.clone(), router.clone(), resolver.clone());
         std::thread::spawn(move || loop {
+            // Past the deadline the call has already answered 'timeout': no new ssh or DNS work.
+            if Instant::now() >= end {
+                break;
+            }
             let job = q.lock().pop_front();
-            let Some((i, host, family)) = job else { break };
-            if tx.send((i, resolver(&host, family))).is_err() {
+            let Some((i, target)) = job else { break };
+            let r = match router(&target) {
+                Err(()) => Err("skipped"),
+                // ssh -G may have taken up to its own cap: no DNS query once the call has answered.
+                Ok(_) if Instant::now() >= end => break,
+                Ok(g) => plan(&g, target_host(&target)).and_then(|(host, family)| resolver(&host, family)),
+            };
+            if tx.send((i, r)).is_err() {
                 break; // the call already gave up waiting
             }
         });
     }
     drop(tx);
-    let end = Instant::now() + deadline;
     while out.iter().any(|r| r.is_none()) {
         match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
             Ok((i, r)) => out[i] = Some(r),
@@ -275,11 +285,32 @@ fn epoch_date(secs: u64) -> Option<String> {
     Some(format!("{y:04}-{m:02}-{d:02}"))
 }
 
+/// The real router: `ssh -G` (the `ssh` on PATH, as for connecting) with the user's config, or the test file with `-F`.
+fn ssh_router(config: Option<std::path::PathBuf>) -> Router {
+    Arc::new(move |target: &str| crate::sshroute::ssh_g(std::path::Path::new("ssh"), config.as_deref(), target))
+}
+
 #[tauri::command]
 pub async fn geo_lookup(names: Vec<String>) -> Result<Vec<GeoResult>, String> {
-    tauri::async_runtime::spawn_blocking(move || lookup_all(embedded(), &crate::sshroute::load_user(), names, DEADLINE, resolve))
-        .await
-        .map_err(|_| "lookup failed".to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = crate::sshroute::config_paths();
+        let scan = paths.as_ref().map(crate::sshroute::scan_cached);
+        let unsure = scan.as_ref().is_none_or(|s| s.unsure.is_some());
+        let router = ssh_router(paths.as_ref().and_then(|p| p.ssh_f()).map(Into::into));
+        lookup_all(embedded(), unsure, router, names, DEADLINE, Arc::new(resolve))
+    })
+    .await
+    .map_err(|_| "lookup failed".to_string())?
+}
+
+/// Changes whenever one of the ssh config files does (sshroute::scan): the UI then looks every host up again.
+#[tauri::command]
+pub async fn geo_config_stamp() -> String {
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::sshroute::config_paths().map(|p| crate::sshroute::scan_cached(&p).fingerprint.clone()).unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]

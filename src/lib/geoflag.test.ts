@@ -16,12 +16,17 @@ const cfg: CfgEntry[] = [
   { alias: 'Web', hostname: 'Web.Example.COM' },
 ];
 
-test('geoTargetOfHost: the name as typed (the backend applies ~/.ssh/config), ProxyJump -> nothing, lowercased', () => {
+test('geoTargetOfHost: what ssh is given (the backend asks ssh -G), case kept, ProxyJump -> nothing', () => {
   assert.equal(geoTargetOfHost({ host: '1.1.1.1' }, cfg), '1.1.1.1');
-  assert.equal(geoTargetOfHost({ host: 'GitHub.com' }, cfg), 'github.com');
-  assert.equal(geoTargetOfHost({ host: '[2001:db8::1]' }, cfg), '2001:db8::1');
+  assert.equal(geoTargetOfHost({ host: 'GitHub.com' }, cfg), 'GitHub.com', 'ssh Host patterns are case-sensitive');
+  assert.equal(geoTargetOfHost({ host: ' [2001:db8::1] ' }, cfg), '[2001:db8::1]', 'as ssh gets it');
   assert.equal(geoTargetOfHost({ host: 'prod' }, cfg), 'prod', 'an alias goes as is: Host patterns match the typed name');
-  assert.equal(geoTargetOfHost({ host: 'Web' }, cfg), 'web');
+  assert.equal(geoTargetOfHost({ host: 'Web' }, cfg), 'Web');
+  assert.equal(geoTargetOfHost({ host: 'srv.example', user: 'admin' }, cfg), 'admin@srv.example', 'user@host, as when connecting');
+  assert.equal(geoTargetOfHost({ host: 'srv.example', user: ' ' }, cfg), 'srv.example');
+  assert.equal(geoTargetOfHost({ host: 'srv.example', user: '-oProxyCommand=x' }, cfg), null);
+  assert.equal(geoTargetOfHost({ host: 'srv.example', user: 'a b' }, cfg), null);
+  assert.equal(geoTargetOfHost({ host: 'WEB' }, [{ alias: 'web', proxyJump: 'b' }]), null, 'the alias pre-filter ignores case (it only ever skips)');
   assert.equal(geoTargetOfHost({ host: 'noname' }, cfg), 'noname');
   assert.equal(geoTargetOfHost({ host: 'x.example.com', proxyJump: 'none' }, cfg), null, 'the vault ProxyJump field: any value');
   assert.equal(geoTargetOfHost({ host: 'nojump' }, [{ alias: 'nojump', proxyJump: 'none' }]), 'nojump', 'ssh_config "none" = no jump');
@@ -143,14 +148,14 @@ test('isStale: due time, clock going back = stale', () => {
   assert.equal(isStale({ at: now + 60_000, due: now + TTL_OK_MS, ip: '1.1.1.1' }, now), true);
 });
 
-test('namesToLookup: unique, skips fresh and in-flight ones, nulls ignored, batched', () => {
+test('namesToLookup: unique, skips fresh ones, nulls ignored, batched', () => {
   const now = 10 * TTL_OK_MS;
   const cache = new Map<string, GeoEntry>([['fresh', { at: now - 1000, due: now + 1000, ip: '1.1.1.1' }], ['old', { at: 0, due: 0, ip: '1.1.1.1' }]]);
   const get = (n: string) => cache.get(n);
-  assert.deepEqual(namesToLookup(['a', null, 'a', 'fresh', 'old', 'busy', 'b'], get, new Set(['busy']), now), [['a', 'old', 'b']]);
-  assert.deepEqual(namesToLookup([], get, new Set(), now), []);
+  assert.deepEqual(namesToLookup(['a', null, 'a', 'fresh', 'old', 'b'], get, now), [['a', 'old', 'b']]);
+  assert.deepEqual(namesToLookup([], get, now), []);
   const many = Array.from({ length: 130 }, (_, i) => `h${i}`);
-  const b = namesToLookup(many, () => undefined, new Set(), now);
+  const b = namesToLookup(many, () => undefined, now);
   assert.deepEqual(b.map((x) => x.length), [64, 64, 2]);
   assert.equal(b.flat().join(), many.join());
 });
