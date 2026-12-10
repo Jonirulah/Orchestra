@@ -401,6 +401,13 @@ pub fn spawn_with(
         handshake: Mutex::new(handshake),
     });
 
+    // A thread that cannot be created leaves a process nobody watches: it is killed and its pseudo-console closed.
+    let failed = |e: std::io::Error| {
+        session.kill();
+        session.master.lock().take();
+        format!("Could not start the terminal: {e}")
+    };
+
     // Deliverer thread: merged reader chunks -> ring -> destination (see `OUTPUT_GAP`). Says `delivered` when it is done.
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let (delivered_tx, delivered) = mpsc::channel::<()>();
@@ -412,7 +419,7 @@ pub fn spawn_with(
                 deliver(rx, |batch| s.push_out(batch));
                 let _ = delivered_tx.send(());
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(failed)?;
     }
 
     // Reader thread: PTY -> token handshake (every raw read, before any merging) -> deliverer.
@@ -451,7 +458,7 @@ pub fn spawn_with(
                 }
                 // `tx` drops here: the deliverer sends what is left and finishes.
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(failed)?;
     }
 
     // Watcher thread: waits for the child, lets the output drain and closes the ConPTY.
@@ -475,7 +482,7 @@ pub fn spawn_with(
                     on_exit(id, code);
                 }
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(failed)?;
     }
 
     Ok(session)
@@ -576,11 +583,15 @@ mod deliver_tests {
         let started = Instant::now();
         let producer = std::thread::spawn(move || {
             let mut all = Vec::new();
+            // One chunk per millisecond, spun (a sleep could round up to the 15.6 ms Windows tick and space them out).
             for i in 0..300u32 {
                 let c = format!("{i};").into_bytes();
                 all.extend_from_slice(&c);
                 tx.send(c).unwrap();
-                std::thread::sleep(Duration::from_micros(500));
+                let next = started + Duration::from_millis(u64::from(i) + 1);
+                while Instant::now() < next {
+                    std::hint::spin_loop();
+                }
             }
             all // `tx` drops here: the deliverer must still send the tail
         });
@@ -1021,35 +1032,50 @@ mod tests {
 
     // ---------- output delivery through a real ConPTY (see `OUTPUT_GAP`) ----------
 
+    /// Records deliveries like `Timed`, and whether the session already read as finished when each one arrived.
+    struct ExitWatch(Timed, Mutex<Option<Arc<Session>>>, AtomicBool);
+    impl Sink for ExitWatch {
+        fn data(&self, b: Vec<u8>) {
+            if self.1.lock().as_ref().is_some_and(|s| s.exit_code().is_some()) {
+                self.2.store(true, Ordering::SeqCst);
+            }
+            self.0.data(b);
+        }
+    }
+
     #[test]
     fn the_last_output_reaches_the_sink_before_the_exit_notice_and_the_exit_is_not_held() {
-        let sink = Arc::new(Timed(Mutex::new((Vec::new(), Vec::new()))));
+        let watch = Arc::new(ExitWatch(Timed(Mutex::new((Vec::new(), Vec::new()))), Mutex::new(None), AtomicBool::new(false)));
         let at_exit = Arc::new(Mutex::new(None::<(Vec<u8>, std::time::Instant)>));
-        let (s2, a2) = (sink.clone(), at_exit.clone());
+        let (w2, a2) = (watch.clone(), at_exit.clone());
         let (tx, rx) = mpsc::channel();
         let s = spawn(
-            spec(&["/c", "for /L %i in (1,1,3000) do @echo line %i & echo LAST-LINE"]),
+            spec(&["/c", "(for /L %i in (1,1,3000) do @echo line %i) & echo LAST-LINE"]),
             Box::new(move |_id, _code| {
-                *a2.lock() = Some((s2.0.lock().1.clone(), std::time::Instant::now()));
+                *a2.lock() = Some(((w2.0).0.lock().1.clone(), std::time::Instant::now()));
                 let _ = tx.send(());
             }),
         )
         .unwrap();
-        s.attach(sink.clone());
+        *watch.1.lock() = Some(s.clone());
+        s.attach(watch.clone());
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !String::from_utf8_lossy(&sink.0.lock().1).contains("[6n") && std::time::Instant::now() < deadline {
+        while !String::from_utf8_lossy(&(watch.0).0.lock().1).contains("[6n") && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
         s.write(b"\x1b[1;1R").unwrap();
         rx.recv_timeout(Duration::from_secs(60)).expect("did not exit");
+        std::thread::sleep(Duration::from_millis(300)); // anything late would land now
+        watch.1.lock().take(); // (the session holds this sink: break the cycle)
         let (seen, exit_at) = at_exit.lock().take().unwrap();
-        let g = sink.0.lock();
+        let g = (watch.0).0.lock();
         assert!(String::from_utf8_lossy(&seen).contains("LAST-LINE"), "the exit notice came before the last output");
         assert_eq!(seen, g.1, "output reached the sink after the exit notice");
+        assert!(!watch.2.load(Ordering::SeqCst), "the session read as finished while its output was still being delivered");
         // The watcher waits 250 ms and then for the deliverer: a deliverer that never finishes (the reader's sender kept
-        // alive somewhere) would hold every exit for DELIVER_MAX.
+        // alive somewhere) would hold every exit for DELIVER_MAX (about 1250 ms here).
         let last = g.0.last().unwrap().0;
-        assert!(exit_at - last < Duration::from_millis(900), "exit notice {:?} after the last output", exit_at - last);
+        assert!(exit_at - last < Duration::from_millis(1100), "exit notice {:?} after the last output", exit_at - last);
     }
 
     #[test]
@@ -1101,14 +1127,23 @@ mod tests {
         // Fail closed, as before the deliverer existed (then a failing destination ended the reader): nobody can see this
         // pane, so the marker that follows must never make Rust read and type the token.
         let script = format!("ping -n 3 127.0.0.1 >nul & echo ORCH-{NONCE} & ping -n 3 127.0.0.1 >nul");
-        let (calls, read) = recorder();
-        let s = spawn_with(spec(&["/c", &script]), Some(armed()), Box::new(|_, _| {}), read).unwrap();
-        s.attach(Arc::new(Broken));
-        std::thread::sleep(Duration::from_millis(700));
-        let _ = s.write(b"\x1b[1;1R"); // ConPTY's cursor query, answered blind
-        std::thread::sleep(Duration::from_secs(6));
-        s.kill();
-        assert!(calls.lock().is_empty(), "the token was read for a pane whose output goes nowhere");
+        let run = |sink: Arc<dyn Sink>| {
+            let (calls, read) = recorder();
+            let s = spawn_with(spec(&["/c", &script]), Some(armed()), Box::new(|_, _| {}), read).unwrap();
+            s.attach(sink);
+            // ConPTY's cursor query, answered blind (the broken sink can't show it); repeats are harmless.
+            for _ in 0..3 {
+                std::thread::sleep(Duration::from_millis(400));
+                let _ = s.write(b"\x1b[1;1R");
+            }
+            std::thread::sleep(Duration::from_secs(5));
+            s.kill();
+            let n = calls.lock().len();
+            n
+        };
+        // Control: the same launch with a working destination does read the token (so the case below is not vacuous).
+        assert_eq!(run(Arc::new(Collect(Mutex::new(vec![])))), 1, "control: the marker was not seen");
+        assert_eq!(run(Arc::new(Broken)), 0, "the token was read for a pane whose output goes nowhere");
     }
 
     // ---------- output delivery benchmark (by hand: a real sshd; see docs/ARCHITECTURE.md) ----------
@@ -1133,7 +1168,9 @@ mod tests {
         sp.program = r"C:\Windows\System32\OpenSSH\ssh.exe".into();
         sp.cols = 120;
         sp.rows = 40;
-        sp.args = ["-F", "none", "-tt", "-i", key, "-o", &format!("UserKnownHostsFile={kh}"), "-o", "BatchMode=yes", "-p", &port, &format!("{user}@127.0.0.1"), cmd]
+        // Only that key (never the agent's), only that known_hosts (no spaces in its path), no ~/.ssh/config.
+        sp.args = ["-F", "none", "-tt", "-i", key, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", &format!("UserKnownHostsFile={kh}"),
+            "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-p", &port, &format!("{user}@127.0.0.1"), cmd]
             .iter().map(|s| s.to_string()).collect();
         sp
     }
@@ -1150,7 +1187,7 @@ mod tests {
             if text.contains(needle) {
                 return;
             }
-            assert!(std::time::Instant::now() < deadline, "no {needle:?} in {:?}", &text[text.len().saturating_sub(300)..]);
+            assert!(std::time::Instant::now() < deadline, "no {needle:?} in {:?}", text.char_indices().rev().nth(299).map_or(&text[..], |(i, _)| &text[i..]));
             std::thread::sleep(Duration::from_millis(2));
         }
     }
