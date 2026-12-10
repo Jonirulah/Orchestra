@@ -22,6 +22,8 @@ import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
 import { SI_DEFAULT_FILES, SI_DEFAULT_GLOBS, SI_DEFAULT_LINES, SI_LEVELS, SI_LIMITS, cleanGlobs, cleanTrigger } from './simode.ts';
 import type { SiLevel, SiTrigger } from './simode.ts';
+import { cleanSidebarLayout, defaultSidebarLayout } from './sidebarlayout.ts';
+import type { SidebarLayout } from './sidebarlayout.ts';
 
 /** Must match `version` in src-tauri/tauri.conf.json (a test watches it). */
 export const APP_VERSION = '0.6.2';
@@ -66,6 +68,8 @@ export interface Settings {
   paneMetrics: boolean;
   /** Look for new versions on GitHub at startup and every 6 h (see updatecheck.ts). */
   autoUpdate: boolean;
+  /** Sidebar sections (shown, order, collapsed) and the quota footer (sidebarlayout.ts). */
+  sidebarLayout: SidebarLayout;
   // --- Terminal ---
   /** Name of a font (or a CSS list if custom). */
   fontFamily: string;
@@ -272,6 +276,7 @@ export const DEFAULTS: Settings = {
   remoteMetricsInterval: DEFAULT_RM_INTERVAL,
   paneMetrics: false,
   autoUpdate: true,
+  sidebarLayout: defaultSidebarLayout(),
   fontFamily: 'Cascadia Code',
   fontSize: 13,
   lineHeight: 1.12,
@@ -410,7 +415,7 @@ export const LIMITS = {
 
 /** Keys that "Reset section" resets in each section with settings. */
 export const SECTION_KEYS = {
-  general: ['closeToTray', 'confirmClose', 'autosaveTabs', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'paneMetrics', 'autoUpdate'],
+  general: ['closeToTray', 'confirmClose', 'autosaveTabs', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'paneMetrics', 'autoUpdate', 'sidebarLayout'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
   agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'flashTaskbar', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'hibernateMinutes', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
@@ -481,6 +486,7 @@ export function clampSettings(raw: unknown): Settings {
     remoteMetricsInterval: cleanRmInterval(r.remoteMetricsInterval),
     paneMetrics: bool(r.paneMetrics, D.paneMetrics),
     autoUpdate: bool(r.autoUpdate, D.autoUpdate),
+    sidebarLayout: cleanSidebarLayout(r.sidebarLayout),
     fontFamily: cleanFont(r.fontFamily, D.fontFamily),
     fontSize: num(r.fontSize, LIMITS.fontSize, D.fontSize),
     lineHeight: num(r.lineHeight, LIMITS.lineHeight, D.lineHeight, 2),
@@ -587,6 +593,9 @@ export function clampSettings(raw: unknown): Settings {
 export function resetSection(cur: Settings, section: SectionId): Settings {
   const out: Settings = { ...cur };
   for (const k of SECTION_KEYS[section]) (out as unknown as Record<string, unknown>)[k] = DEFAULTS[k];
+  // DEFAULTS is shared: the layout gets its own copy (a later change must never write into DEFAULTS). What is collapsed is
+  // not a setting one resets: it stays.
+  if (out.sidebarLayout !== cur.sidebarLayout) out.sidebarLayout = { ...cleanSidebarLayout(out.sidebarLayout), collapsed: [...cleanSidebarLayout(cur.sidebarLayout).collapsed] };
   return out;
 }
 

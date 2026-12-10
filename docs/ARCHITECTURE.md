@@ -137,6 +137,14 @@ The old loose "Codex (ChatGPT)" launcher (`{kind: 'codex'}`, panes with `ref: 'c
 and palette entries hide once a *Default Codex* account exists. Sign-in panes (`{kind: 'account', login: true}`) are ordinary agent
 panes whose command is the login; like any pane they are relaunched when Orchestra restarts.
 
+**Sidebar layout** (`sidebarlayout.ts`, pure): the `sidebarLayout` setting holds the section order (every section once), the hidden
+and collapsed ones and the quota footer switch. `cleanSidebarLayout` drops unknown ids and duplicates and puts a missing section back
+next to its default neighbour, so a backup from a newer or older version never loses or invents one; Background is never hidden or
+collapsed (it is the only list of parked panes). `shownSections` is what `Sidebar.svelte` paints, in order (each section is a snippet);
+the store writes the layout through `setSidebarLayout`, not `setting()`, so a collapse click doesn't re-apply every setting.
+`usageBoxRows` builds the quota footer (`SidebarUsage.svelte`) from `app.quota`, the same merged quota the Accounts section shows (quota
+file, usage query, remote Claude), one line per subscription group; it never fetches.
+
 **Account list view** (`accountview.ts`, pure): the sidebar's Accounts section can be filtered by provider (chips, plus a menu from the
 sort button), grouped by provider (headings appear only when two or more providers have accounts) and sorted (`manual` = stored order,
 `name`, `free` = lowest `policy.pressure`, `reset` = earliest `policy.nextReset`; the last two only rank Claude accounts with data, everything

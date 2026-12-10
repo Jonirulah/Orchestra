@@ -5,7 +5,7 @@ Task-oriented recipes for Orchestra 0.1.0. Menu and button names are written as 
 [README](../README.md); for how things work inside, [ARCHITECTURE.md](ARCHITECTURE.md); for what is stored where,
 [SECURITY.md](SECURITY.md).
 
-Contents: [Accounts](#accounts) · [Workspaces and the grid](#workspaces-and-the-grid) · [SSH](#ssh) · [Status bar](#status-bar) · [Git chip](#git-branch-chip-and-folder-tracking) ·
+Contents: [Accounts](#accounts) · [Workspaces and the grid](#workspaces-and-the-grid) · [SSH](#ssh) · [Sidebar layout](#sidebar-layout) · [Status bar](#status-bar) · [Git chip](#git-branch-chip-and-folder-tracking) ·
 [Agents](#agents-subagents-and-usage) · [MCP view](#mcp-view) · [Consumption](#consumption) · [Themes](#themes) · [Backup and restore](#backup-and-restore) ·
 [Troubleshooting](#troubleshooting)
 
@@ -576,6 +576,37 @@ local port if that one is busy). The ports chip in the pane header lists the tun
 The pane is veiled with its state: reconnecting (attempt N, with the countdown), or *gave up* with the cause (login rejected, host
 key, network unreachable, refused, timeout…) and **Restart** / **Close**. When it comes back, a separator line in the terminal says
 when it reconnected and how long it was down.
+
+## Sidebar layout
+
+Settings → General → **Sidebar sections** lists the sidebar's sections in their order: tick to show, arrows to reorder.
+
+- **Active agents** only appears while an agent runs, and **Background** only while a pane is parked. Background can be moved but
+  not hidden: it is the only list of parked panes.
+- **Quota at the bottom** pins a compact box under the sections: one line per Claude account with usage data (folder accounts and
+  SSH-only ones; accounts linked as the same subscription share a line), with its 5 h and 7 d bars and percentages. Hover a line
+  for the reset times and any model limits; click it to open Settings → Accounts. The refresh button is the Accounts section's one.
+  The box stays hidden until some account has usage data (see [Usage bars](#usage-bars)).
+- **Presets**: *Servers + quota* shows only the SSH hosts with the quota box below them; *Default* brings back the usual sidebar.
+  Neither changes what is collapsed.
+
+Right-click a section header for *Collapse* / *Expand*, *Move up* / *Move down*, *Hide section* and *Sidebar layout…*. Right-click an
+empty part of the sidebar for *Show hidden sections* and *Sidebar layout…*. When hidden sections leave nothing to show, the sidebar
+shows the same two as buttons. Which sections are collapsed is remembered across restarts; while you type in the filter, collapsed sections open so no
+match is hidden (hidden sections stay hidden).
+
+What hiding a section takes away, and where it still is:
+
+- **Accounts**: the account rows, *Claude · auto*, the tag launchers and the usage bars. Accounts still open from the command palette
+  (Ctrl+Shift+P) and from the chips of an empty pane; Settings → Accounts manages them; the quota box can show their usage.
+- **SSH hosts**: the host rows with their menu (edit, files, port forwarding, kept-alive sessions, *Open Claude here*), folders,
+  open sessions and the *Connect* box. Hosts still open from the command palette; *New SSH host* is in the palette and in the
+  sidebar's right-click menu.
+- **Local terminals**: the shell list. Shells still open from the command palette and from an empty pane.
+- **Active agents**: the agent tree. Agents waiting for you still show in *Needs attention* at the top.
+
+The layout is a normal setting: *Reset section* in Settings → General restores it (keeping what is collapsed), and it travels in
+backups with the other settings.
 
 ## Status bar
 

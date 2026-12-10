@@ -11,6 +11,7 @@
   import type { WindowEffect } from '../lib/settings.ts';
   import SettingsStatusBar from './SettingsStatusBar.svelte';
   import SettingsUpdates from './SettingsUpdates.svelte';
+  import SettingsSidebar from './SettingsSidebar.svelte';
 
   const s = $derived(app.settings);
   // Layouts a new tab can start with (gridlayout.ts LAYOUT_IDS): Automatic, 1+2 and the uniform presets.
@@ -128,6 +129,9 @@
 
 <!-- Bottom status bar (own component: SettingsStatusBar.svelte) -->
 <SettingsStatusBar />
+
+<!-- Sidebar sections and quota footer (own component: SettingsSidebar.svelte) -->
+<SettingsSidebar />
 
 <style>
   .note { color: var(--warn); }
