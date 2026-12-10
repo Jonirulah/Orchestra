@@ -450,9 +450,10 @@ pruebes) hablan con sus propios servicios.
   pasa el filtro de privacidad descrito en [Super Intelligence](#super-intelligence-tu-agente-lo-discute-con-otros-modelos).
 - **Las banderas de los hosts SSH**: el nombre del host se resuelve con el resolvedor del sistema, así que llega a tu servidor DNS
   igual que cuando `ssh` se conecta; luego la dirección se busca en local en las bases de datos DB-IP Lite que vienen dentro de
-  Orchestra. Ninguna dirección va a ningún servicio de geolocalización. Los nombres que `~/.ssh/config` manda por un salto y los
-  nombres locales que se difundirían por la red local (de una sola parte, `.local`, `.lan`, `.home.arpa`, `.internal`,
-  `.localdomain`) no se resuelven.
+  Orchestra. Ninguna dirección va a ningún servicio de geolocalización. Adónde va cada host se le pregunta al propio `ssh`
+  (`ssh -G`, que lee la configuración y nunca se conecta). Los nombres que `~/.ssh/config` manda por un salto y los nombres
+  locales que se difundirían por la red local (de una sola parte, `.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`) no
+  se resuelven; si la configuración de ssh usa `Match exec` o `CanonicalizeHostname`, no se ejecuta `ssh -G` y no se busca nada.
 - **El archivo de estado (`state.json`) no contiene secretos**: solo diseño, hosts, cuentas y ajustes.
 - **Las contraseñas y frases de paso SSH** van al Administrador de credenciales de Windows; ningún comando las devuelve a la interfaz.
 - **Las credenciales de Claude / Codex / opencode / Antigravity nunca se copian ni se modifican.** Por defecto Orchestra no lee los tokens OAuth de

@@ -424,8 +424,10 @@ it starts (for example `agy usage` for the Antigravity quota bars, or an MCP ser
   filter described in [Super Intelligence](#super-intelligence-your-agent-talks-it-over-with-other-models) runs first.
 - **Country flags of SSH hosts**: the host name is resolved with the system resolver, so it reaches your DNS server as it does when
   `ssh` connects; the address is then looked up locally in the DB-IP Lite databases built into Orchestra. No address goes to any
-  geolocation service. Names that `~/.ssh/config` sends through a jump host, and local names that would be broadcast on the LAN
-  (single-label, `.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`), are not resolved at all.
+  geolocation service. Where a host goes is asked to `ssh` itself (`ssh -G`, which reads the config and never connects). Names that
+  `~/.ssh/config` sends through a jump host, and local names that would be broadcast on the LAN (single-label, `.local`, `.lan`,
+  `.home.arpa`, `.internal`, `.localdomain`), are not resolved at all; if the ssh config uses `Match exec` or
+  `CanonicalizeHostname`, `ssh -G` is not run and nothing is looked up.
 - **The state file (`state.json`) holds no secrets**: layout, hosts, accounts and settings only.
 - **SSH passwords and passphrases** go to the Windows Credential Manager; no command returns them to the UI.
 - **Claude / Codex / opencode / Antigravity credentials are never copied or modified.** By default Orchestra does not read Claude's OAuth tokens;

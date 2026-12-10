@@ -1,17 +1,22 @@
-// TOOL (ssh-flags branch): starts an ISOLATED Orchestra (own data folder, WebView2 folder and ssh config through
-// ORCHESTRA_SSH_CONFIG) with test SSH hosts, waits for the sidebar's country flags and checks each one, takes screenshots,
-// then hides the sidebar and turns the setting off with real clicks (Settings → SSH keys), counting the geo_lookup calls the
-// page makes meanwhile (none must be made). The window is moved off the screens (x = -4000). It connects to no host: the only
-// traffic is the system resolver's DNS queries for github.com, dns.google and no-such-host.invalid.
-// Needs an exe built WITH the DB-IP databases (node scripts/geoip-update.mjs, then npx tauri build).
+// TOOL (ssh-flags branch): starts an ISOLATED Orchestra (own data folder, WebView2 folder, and ssh config through
+// ORCHESTRA_SSH_CONFIG / ORCHESTRA_SSH_SYSTEM_CONFIG, which the flags also pass to `ssh -G -F`) with test SSH hosts, waits for
+// the sidebar's country flags and checks each one, takes screenshots, then folds the SSH section, hides the sidebar and turns the
+// setting off with real clicks (Settings → SSH keys), counting the geo_lookup calls the page makes meanwhile (none must be made).
+// The window is moved off the screens (x = -4000). It connects to no host: the only traffic is the system resolver's DNS queries
+// for github.com, dns.google and no-such-host.invalid (`ssh -G` reads the test config and exits).
+// Needs an exe built WITH the DB-IP databases and the test-only switch: node scripts/geoip-update.mjs, then
+// npx tauri build -- --features e2e-ssh-config (a release exe ignores ORCHESTRA_SSH_CONFIG and would read your real ~/.ssh).
 // Usage: node scripts/e2e-ssh-flags-ui.mjs <orchestra.exe> <work folder> [<screenshot folder> | --no-shots]
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { testOnlyIn } from './geoip-update.mjs';
 
 const [exe, work, shotsArg = work] = process.argv.slice(2);
 const shots = shotsArg === '--no-shots' ? null : shotsArg;
 if (!exe || !work) { console.error('usage: e2e-ssh-flags-ui.mjs <exe> <workdir> [<shots dir>]'); process.exit(2); }
+// Without the switch the app would list (and screenshot) this PC's real ~/.ssh/config.
+if (testOnlyIn(fs.readFileSync(exe)).length < 2) { console.error(`${exe} was not built with --features e2e-ssh-config`); process.exit(2); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
 fs.rmSync(work, { recursive: true, force: true });
@@ -29,6 +34,11 @@ Host *.google
     ProxyJump bastion.example.com
 `;
 fs.writeFileSync(P('ssh_config'), SSH_CONFIG);
+// The system-wide config the app scans next to it: empty, so this PC's %PROGRAMDATA%\ssh\ssh_config plays no part.
+fs.writeFileSync(P('ssh_system_config'), '');
+// Windows ssh refuses a config file others can write to (`ssh -G -F` would fail and nothing would be looked up).
+const icacls = spawnSync('icacls', [P('ssh_config'), '/inheritance:r', '/grant:r', `${process.env.USERNAME}:F`], { stdio: 'ignore' });
+if (icacls.status !== 0) { console.error('icacls failed on the test ssh_config'); process.exit(2); }
 const host = (id, name, h, extra = {}) => ({ id, name, host: h, tags: [], authMethod: 'agent', agentAccess: 'none', ...extra });
 const HOSTS = [
   host('h-cf', 'cloudflare-dns', '1.1.1.1', { user: 'root' }),
@@ -49,6 +59,7 @@ const env = {};
 for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|NO_COLOR|ORCHESTRA_|TERM$|WEBVIEW2_)/i.test(k)) env[k] = v;
 Object.assign(env, {
   ORCHESTRA_DATA_DIR: P('data'), ORCHESTRA_HISTORY_INDEX: 'off', WEBVIEW2_USER_DATA_FOLDER: P('wv'), ORCHESTRA_SSH_CONFIG: P('ssh_config'),
+  ORCHESTRA_SSH_SYSTEM_CONFIG: P('ssh_system_config'),
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9351',
 });
 
@@ -179,6 +190,15 @@ try {
   };
   // Positive control: with the sidebar shown, the failed name (no-such-host.invalid) is retried within the hour (15 min backoff).
   check('sidebar shown: failed names are retried (geo_lookup calls in 1 h of page time)', await callsIn(6), (x) => x > 0);
+  // Fold the SSH section (real click on its header): its rows are not on screen, so nothing of them is looked up.
+  const sshHead = `[...document.querySelectorAll('aside.side .sec-h')].find((b) => b.textContent.trim() === 'SSH')`;
+  await click(sshHead);
+  await sleep(400);
+  check('SSH section folded (real click): no host row shown', await ev(`[...document.querySelectorAll('aside.side .nrow .name')].some((n) => n.textContent.trim() === 'cloudflare-dns')`), false);
+  check('SSH section folded: no geo_lookup in 1 h of page time', await callsIn(6), 0);
+  await click(sshHead);
+  await sleep(400);
+  check('SSH section unfolded again: rows and flags back', (await marks())['cloudflare-dns']?.kind, 'flag');
   const sideToggle = '[...document.querySelectorAll("button")].find((b) => b.title === "Sidebar (Ctrl+Shift+B)")';
   await click(sideToggle);
   await sleep(400);

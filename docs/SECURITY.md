@@ -421,14 +421,19 @@ sees the name); the country and network are then looked up **locally** in the DB
 the build embeds in the executable (`scripts/geoip-update.mjs`, refreshed at release time). **No address is sent to any geolocation
 service**, nothing is connected to and no host is logged.
 
-Before resolving anything the name is taken through `~/.ssh/config`, and then the system-wide `%PROGRAMDATA%\ssh\ssh_config`,
-the way ssh reads them (src-tauri/src/sshroute.rs): `Host`
-patterns with `*`, `?` and `!negation` in first-match-wins order, `Include` files followed in place, `Match host` / `originalhost` /
-`all` evaluated, `HostName` with `%h`. A name ssh reaches through `ProxyJump` / `ProxyCommand` (a saved host's own jump, an alias, or
-a wildcard block such as `Host *.corp`) is **not resolved**: a local lookup would leak an internal name and say nothing about the
-real destination. When the route depends on something that can't be evaluated without running or guessing (`Match exec`,
-`Match user`, an unreadable `Include` or config file, other `%` tokens, `CanonicalizeHostname`), the names it could cover are not resolved either;
-`ssh -G` is never run. Single-label names and names under `.local`, `.lan`, `.home.arpa`, `.internal` and `.localdomain` are not
+Before resolving anything Orchestra **asks ssh itself** how it would reach the host (src-tauri/src/sshroute.rs): it runs
+`ssh -G <target>` with the same `ssh` and the same target a connection uses. `ssh -G` reads the configuration (`~/.ssh/config`,
+the system `%PROGRAMDATA%\ssh\ssh_config`, their `Include`s, `Host` and `Match` blocks), prints the result and exits: it **never
+connects**. Orchestra takes `hostname`, `proxyjump`, `proxycommand` and `addressfamily` from it. A target ssh reaches through
+`ProxyJump` / `ProxyCommand` (a saved host's own jump, an alias, or a wildcard block such as `Host *.corp`) is **not resolved**: a
+local lookup would leak an internal name and say nothing about the real destination. If `ssh -G` fails, times out (3 s) or ssh
+is missing, the name is not resolved either.
+
+`ssh -G` would run the commands of `Match exec` lines and, with `CanonicalizeHostname`, make DNS queries of its own. So Orchestra
+first scans the config files itself, more widely than ssh reads them (every `Include`, also inside inactive blocks; globs in any
+case and with dotfiles; symlinks; any encoding). If any `Match` line mentions `exec`, `CanonicalizeHostname` is on anywhere, or an
+`Include` can't be followed safely (brackets, `~user`, `%` / `$` tokens, an unreadable file or folder, more than 16 levels),
+**`ssh -G` is not run and no host is looked up at all** until the config changes. Single-label names and names under `.local`, `.lan`, `.home.arpa`, `.internal` and `.localdomain` are not
 resolved (Windows would broadcast them with LLMNR / mDNS) and show nothing.
 
 The address used is the first the resolver returns (the one `ssh` tries first), only IPv4 or only IPv6 when `AddressFamily` says so;

@@ -32,9 +32,10 @@ Low on disk space on `C:`? Point the caches elsewhere before building, for examp
 To try the real app without touching your own data, set `ORCHESTRA_DATA_DIR` to an empty folder (and `WEBVIEW2_USER_DATA_FOLDER` to
 another one) before starting it. Changing `APPDATA` does not isolate anything: Tauri asks Windows for the folder. The MCP server
 prefers port 47821, so two instances cannot both have it. For tests only, `ORCHESTRA_SSH_CONFIG` (and `ORCHESTRA_SSH_SYSTEM_CONFIG`)
-make Orchestra read another ssh config for the *From ~/.ssh/config* list and the country flags' routing
-(`scripts/e2e-ssh-flags-ui.mjs` uses them); `ssh` itself still reads `~/.ssh/config`, so with them set the sidebar no longer matches
-what a connection does.
+make Orchestra read another ssh config for the *From ~/.ssh/config* list and the country flags (the flags pass the same file to
+`ssh -G -F`); connections still use `~/.ssh/config`. They exist only in debug builds and in builds with the cargo feature
+`e2e-ssh-config` (`npx tauri build -- --features e2e-ssh-config`, what `scripts/e2e-ssh-flags-ui.mjs` needs); `scripts/release.mjs`
+refuses an exe that carries them.
 
 ## Scripts and checks
 

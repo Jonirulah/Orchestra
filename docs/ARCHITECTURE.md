@@ -318,15 +318,20 @@ stored Host / `cfg:` alias / quick-connect args, dedupe by `host:port`, ring buf
 
 ## Country flags of SSH hosts (`geoflag.ts`, `geocache.ts`, `geo.svelte.ts`, `HostFlag.svelte`, `geoip.rs`, `sshroute.rs`)
 
-- **Target.** `geoflag.ts` (pure, `node --test`) sends the name as typed (a saved host's address or a `~/.ssh/config` alias,
-  lowercased); a saved host with its own ProxyJump, or an alias with ProxyJump / ProxyCommand, gets none. It also classifies the
+- **Target.** `geoflag.ts` (pure, `node --test`) sends the target as Orchestra passes it to ssh (`user@host` for a saved host,
+  the alias for a `~/.ssh/config` entry; case kept, since ssh's `Host` matching is case-sensitive); a saved host with its own
+  ProxyJump, or an alias the sidebar list already knows has ProxyJump / ProxyCommand, gets none. It also classifies the
   returned address (LAN, Tailscale/CGNAT, loopback, link-local, reserved, NAT64 by its IPv4 → a neutral mark, never a flag) and builds
   the tooltip (`Intl.DisplayNames`).
-- **Route.** `sshroute.rs` reads `~/.ssh/config` and then `%PROGRAMDATA%\ssh\ssh_config` like ssh (Host patterns with `*`, `?`, `!negation`, first value wins, `Include` followed
-  in place) and works out a name's `HostName` (`%h`), ProxyJump / ProxyCommand (`none` = off) and `AddressFamily`. `Match host`,
-  `originalhost` and `all` are evaluated; anything it can't evaluate without running or guessing (`Match exec/user/...`, an unreadable
-  Include, another `%` token, canonicalisation) marks the name unsure. `ssh -G` is never run. `geoip::plan`: behind a jump → `jump`,
-  unsure → `skipped`, single-label or `.local` / `.lan` / `.home.arpa` / `.internal` / `.localdomain` → `skipped` (they'd be broadcast by
+- **Route.** ssh itself decides: `sshroute::ssh_g` runs `ssh -G [-F file] -- <target>` (the `ssh` on PATH, as a connection;
+  3 s cap, `CREATE_NO_WINDOW`), which prints the configuration ssh would use and never connects; `hostname`, `proxyjump`,
+  `proxycommand` and `addressfamily` are read from it. A failed, timed-out or missing ssh means `skipped`. Because `ssh -G` runs
+  `Match exec` commands and canonicalises names with DNS, it is only run when `sshroute::scan` finds neither in the user config,
+  the system `%PROGRAMDATA%\ssh\ssh_config` and every file they could `Include` (a superset of what ssh reads: Includes in
+  inactive blocks, globs case-insensitive and with dotfiles, symlinks followed, lossy UTF-8, BOM stripped; an Include it can't
+  expand safely, an unreadable file or depth > 16 also stops it). Otherwise every name is `skipped`. The scan is cached on the
+  sizes and modification times of what it read; its fingerprint (`geo_config_stamp`) tells the UI to re-check every entry after
+  an edit. `geoip::plan`: behind a jump → `jump`, unsure → `skipped`, single-label or `.local` / `.lan` / `.home.arpa` / `.internal` / `.localdomain` → `skipped` (they'd be broadcast by
   LLMNR / mDNS). None of those reach the resolver.
 - **Lookup.** `geo_lookup` (Rust) resolves the rest with the system resolver and takes the first address in its order (ssh's first try;
   only IPv4 / IPv6 with `AddressFamily inet` / `inet6`), then reads country and ASN from the DB-IP Lite MaxMind databases that
@@ -336,7 +341,8 @@ stored Host / `cfg:` alias / quick-connect args, dedupe by `host:port`, ring buf
   on the network but the DNS query.
 - **Cache.** `geocache.ts` (pure, clock / timer / backend injected) keeps results in a `Map` per name: an address for 24 h; failures back
   off 15 min, 1 h, 6 h, 24 h; a failed refresh keeps the previous address; `jump` / `skipped` are re-checked every 15 min (no DNS).
-  Editing the host (its `rev` changes) retries at once. One batch in flight; each batch is worked out from the names wanted at that
+  Editing the host (its `rev` changes) or the ssh config files (the scan fingerprint, polled every 5 min) re-checks it at once, good
+  entries too, and an answer that was in flight across such a change is asked again. One batch in flight; each batch is worked out from the names wanted at that
   moment, so `want([])` (setting off, or the Sidebar unmounting: its `$effect` cleans up) stops the lookups and the 5-min re-check.
   `geo.svelte.ts` makes it reactive. Flags are `country-flag-icons` 3x2 SVGs, one lazy Vite asset per country (`flagassets.ts`).
 

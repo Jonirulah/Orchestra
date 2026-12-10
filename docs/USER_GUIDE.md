@@ -185,13 +185,15 @@ itself. Flags appear a moment after the list, as the lookups finish.
   Orchestra: no address is sent to any geolocation service.
 - Private addresses (LAN), Tailscale (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), this computer (`127.0.0.1`, `::1`) and link-local
   ones show a small **network mark** instead, with the kind of address in its tooltip.
+- To know where a host really goes, Orchestra asks `ssh` itself (`ssh -G`, which reads your config and never connects).
 - Nothing is shown, and **nothing is resolved**, for hosts reached through a jump host (`ProxyJump` / `ProxyCommand`, including
-  wildcard blocks such as `Host *.corp` in `~/.ssh/config`), for names whose route depends on a `Match` or `Include` Orchestra can't
-  evaluate safely, and for local names that would be broadcast on your network (single-label names, `.local`, `.lan`, `.home.arpa`,
+  wildcard blocks such as `Host *.corp` in `~/.ssh/config`), for hosts `ssh -G` can't answer for, for **every** host while your ssh
+  config (or a file it includes) has a `Match exec` line or `CanonicalizeHostname`, or an `Include` Orchestra can't follow safely,
+  and for local names that would be broadcast on your network (single-label names, `.local`, `.lan`, `.home.arpa`,
   `.internal`, `.localdomain`). Names that don't resolve and addresses the database doesn't know show nothing too.
 - With several addresses, the first one the resolver returns is used (the one `ssh` tries first; `AddressFamily inet` / `inet6`
   is respected). Results are kept for a day. A name that doesn't resolve is tried again after 15 minutes, then 1 hour, 6 hours and
-  once a day; editing the host tries it again at once. Nothing is looked up while the sidebar is hidden or the setting is off.
+  once a day; editing the host, or your ssh config files, checks it again at once. Nothing is looked up while the sidebar is hidden or the setting is off.
 - Turn it off in Settings → SSH keys → *Host list* → **Show country flags for SSH hosts**. The hint there says which month the
   database is from. Country data: [IP Geolocation by DB-IP](https://db-ip.com)
   ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).

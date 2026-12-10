@@ -1,8 +1,10 @@
 //! `geo_lookup`: country and network (ASN) of the SSH hosts in the sidebar, for the flag next to each one.
 //!
-//! The name is first taken through `~/.ssh/config` the way ssh reads it (sshroute.rs): a name that ssh reaches through
-//! `ProxyJump` / `ProxyCommand`, or whose route can't be worked out safely, is not resolved at all. Then its `HostName`
-//! is resolved with the system resolver, as ssh does when it connects (so the name does go to the DNS server, like
+//! Each target (`host` or `user@host`, as Orchestra passes it to ssh) is first given to ssh itself: `ssh -G <target>`
+//! (sshroute.rs) prints the configuration ssh would use and exits without connecting. A target that ssh reaches through
+//! `ProxyJump` / `ProxyCommand`, whose `ssh -G` fails or times out, or any target at all while the config has `Match exec`,
+//! `CanonicalizeHostname` or an Include that can't be followed safely, is not resolved. Otherwise the `hostname` ssh
+//! printed is resolved with the system resolver, as ssh does when it connects (so the name does go to the DNS server, like
 //! every ssh connection), except single-label and local-only names (.local, .lan, .home.arpa, .internal, .localdomain),
 //! which would be broadcast on the LAN (LLMNR / mDNS). The address is looked up in the DB-IP Lite databases embedded in
 //! the executable at build time (build.rs, scripts/geoip-update.mjs; CC BY 4.0): no address is sent to a geolocation
