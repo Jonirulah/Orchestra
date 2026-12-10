@@ -316,6 +316,18 @@ stored Host / `cfg:` alias / quick-connect args, dedupe by `host:port`, ring buf
   tail at exit time and never loops. It goes through the same restart path as the Restart button (host-key gate, askpass,
   `refreshSshSpec`). Within a streak quick failures keep retrying with backoff until the cap; a session that stays up resets it.
 
+## Country flags of SSH hosts (`geoflag.ts`, `geo.svelte.ts`, `HostFlag.svelte`, `geoip.rs`)
+
+- **Target.** `geoflag.ts` (pure, `node --test`) picks the name to look up with the same resolution as the latency badge
+  (`resolveSshTarget`: stored Host, `~/.ssh/config` alias → `HostName`); jump hosts get none. It also classifies the resolved address
+  (LAN, Tailscale/CGNAT, loopback, link-local, reserved → a neutral mark, never a flag) and builds the tooltip (`Intl.DisplayNames`).
+- **Lookup.** `geo_lookup` (Rust) resolves each name with the system resolver (first IPv4, else first IPv6) and reads the country and
+  ASN from the DB-IP Lite MaxMind databases that `build.rs` embeds with `include_bytes!` when `src-tauri/geoip/*.mmdb` exist
+  (`scripts/geoip-update.mjs`; cfg `geoip_country` / `geoip_asn`). Embedded rather than a Tauri resource so the portable exe has them
+  too. ≤ 64 names, ≤ 8 threads, 6 s deadline, generic errors. Nothing goes on the network but the DNS query.
+- **Cache.** `geo.svelte.ts` keeps results in memory per name (24 h, 10 min for a failure), batches the names the sidebar wants and
+  re-checks staleness every 5 min. Flags are `country-flag-icons` 3x2 SVGs, one lazy Vite asset per country (`flagassets.ts`).
+
 ## Status bar (`metrics.rs`, `statusbar.ts`, `StatusBar.svelte`)
 
 Bottom bar, mounted only while `statusBar` is on. `StatusBar.svelte` calls the Rust command `metrics_sample` every `statusBarInterval`
@@ -435,6 +447,6 @@ Phase 1: local panes only (`pane.kind !== 'ssh'`). The design has three independ
 src/            Svelte app (components/, lib/)
 src-tauri/src/  main.rs, pty.rs, shells.rs, sshcfg.rs, accounts.rs, agents.rs, tokens.rs,
                 quota.rs, usage_query.rs, providers.rs, mcp.rs, vault.rs, idle.rs, store.rs, commands.rs,
-                net.rs, metrics.rs, remote_metrics.rs, git.rs, subtranscript.rs
+                net.rs, geoip.rs, metrics.rs, remote_metrics.rs, git.rs, subtranscript.rs
 docs/           ARCHITECTURE.md, SECURITY.md, DESIGN.md (design notes), screenshots/
 ```
