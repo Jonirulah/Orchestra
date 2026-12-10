@@ -589,8 +589,8 @@ Settings → General → **Sidebar sections** lists the sidebar's sections in th
   Neither changes what is collapsed.
 
 Right-click a section header for *Collapse* / *Expand*, *Move up* / *Move down*, *Hide section* and *Sidebar layout…*. Right-click an
-empty part of the sidebar for *Show hidden sections* and *Sidebar layout…*. With every section hidden the sidebar shows the same two
-buttons. Which sections are collapsed is remembered across restarts; while you type in the filter, collapsed sections open so no
+empty part of the sidebar for *Show hidden sections* and *Sidebar layout…*. When hidden sections leave nothing to show, the sidebar
+shows the same two as buttons. Which sections are collapsed is remembered across restarts; while you type in the filter, collapsed sections open so no
 match is hidden (hidden sections stay hidden).
 
 What hiding a section takes away, and where it still is:

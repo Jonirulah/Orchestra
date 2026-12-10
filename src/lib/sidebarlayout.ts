@@ -55,8 +55,9 @@ export function cleanSidebarLayout(v: unknown): SidebarLayout {
   }
   return {
     order,
-    hidden: knownList(r.hidden).filter((x) => !UNHIDEABLE.includes(x)),
-    collapsed: knownList(r.collapsed).filter((x) => !UNCOLLAPSIBLE.includes(x)),
+    // In the default order (a set, not a list): the same layout always compares equal (presets).
+    hidden: SIDEBAR_SECTIONS.filter((x) => knownList(r.hidden).includes(x) && !UNHIDEABLE.includes(x)),
+    collapsed: SIDEBAR_SECTIONS.filter((x) => knownList(r.collapsed).includes(x) && !UNCOLLAPSIBLE.includes(x)),
     usageBox: r.usageBox === true,
   };
 }
@@ -152,9 +153,12 @@ export function usageBoxRows<A extends { id: string; name: string; color: string
     const g = groups.find((x) => x.includes(a.id));
     const members = g ? accounts.filter((x) => g.includes(x.id)) : [a];
     members.forEach((x) => done.add(x.id));
-    const q = quota[a.id];
+    // The freshest quota among the members with a window (linked accounts share one, but a new link is only re-shared by
+    // the next poll).
+    const q = members.map((x) => quota[x.id]).filter((x): x is Quota => !!x && !!(x.fiveHour || x.sevenDay))
+      .sort((x, y) => (y.at ?? 0) - (x.at ?? 0))[0];
     const v = usageViews(q, now);
-    if (!v || (!v.five && !v.seven)) continue;
+    if (!v) continue; // no 5 h or 7 d window (a model limit alone has no column)
     out.push({ id: a.id, names: members.map((x) => x.name), color: a.color, at: q?.at, five: v.five, seven: v.seven, models: v.extras });
   }
   return out;

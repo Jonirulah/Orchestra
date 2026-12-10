@@ -5,7 +5,7 @@
   import { app } from '../lib/store.svelte.ts';
   import { t } from '../lib/i18n.ts';
   import { displayName } from '../lib/model.ts';
-  import { staleTip } from '../lib/usageQuery.ts';
+  import { STALE_SEC, agoText, staleTip } from '../lib/usageQuery.ts';
   import { usageBoxRows } from '../lib/sidebarlayout.ts';
   import type { UsageBoxRow } from '../lib/sidebarlayout.ts';
   import type { WindowView } from '../lib/policy.ts';
@@ -14,7 +14,14 @@
   // Folder accounts in their sidebar order, then the SSH-only ones (their quota comes only from remote Claude).
   const accounts = $derived([...app.claudeAccounts, ...app.sshOnlyAccounts].map((a) => ({ id: a.id, name: displayName(a.name), color: a.color })));
   const rows = $derived(usageBoxRows(accounts, app.quota, app.nowSec, app.subGroups));
-  const staleOf = (r: UsageBoxRow) => staleTip(r.at, app.usageStatus[r.id], app.nowSec);
+  /** As the Accounts bars (expired token, old data); and for an account the usage query never asked (SSH-only ones, or the
+   *  query off), data older than the same threshold, since a remote report survives restarts and would look current. */
+  function staleOf(r: UsageBoxRow): string {
+    const e = app.usageStatus[r.id];
+    if (e) return staleTip(r.at, e, app.nowSec);
+    const age = r.at === undefined ? 0 : app.nowSec - r.at;
+    return age >= STALE_SEC ? t('usage.bars.lastData', { ago: agoText(age) }) : '';
+  }
 
   const pct = (v: WindowView | null) => (v ? `${Math.round(v.pct)}%` : t('sidebar.usage.noData'));
   function tipOf(r: UsageBoxRow): string {
@@ -27,7 +34,7 @@
     const stale = staleOf(r);
     return [...lines, ...(stale ? [stale] : []), t('sidebar.usage.openTitle')].join('\n');
   }
-  const ariaOf = (r: UsageBoxRow) => `${r.names.join(', ')}: ${t('sidebar.usage.five')} ${pct(r.five)}, ${t('sidebar.usage.seven')} ${pct(r.seven)}`;
+  const ariaOf = (r: UsageBoxRow) => `${r.names.join(', ')}: ${t('sidebar.usage.fiveTip')} ${pct(r.five)}, ${t('sidebar.usage.sevenTip')} ${pct(r.seven)}`;
   function openAccounts() {
     app.settingsTab = 'accounts';
     app.settingsOpen = true;
@@ -49,9 +56,10 @@
   <section class="ubox" aria-label={t('sidebar.usage.aria')}>
     <div class="uhead">
       <span class="ut">{t('sidebar.usage.title')}</span>
-      <button type="button" class="iconbtn rf" class:spin={app.usageRefreshing} disabled={app.usageRefreshing}
+      <!-- Only folder accounts can be refreshed from here (SSH-only ones only learn from their remote panes) -->
+      {#if app.claudeAccounts.length}<button type="button" class="iconbtn rf" class:spin={app.usageRefreshing} disabled={app.usageRefreshing}
         title={app.usageRefreshing ? t('sidebar.accounts.refreshing') : t('sidebar.accounts.refreshTitle')}
-        aria-label={t('sidebar.accounts.refreshTitle')} onclick={() => void app.refreshUsage()}><Icon name="refresh" size={12} /></button>
+        aria-label={t('sidebar.accounts.refreshTitle')} onclick={() => void app.refreshUsage()}><Icon name="refresh" size={12} /></button>{/if}
       <span class="grow"></span>
       <span class="col">{t('sidebar.usage.five')}</span>
       <span class="col">{t('sidebar.usage.seven')}</span>

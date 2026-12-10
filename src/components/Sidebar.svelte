@@ -71,7 +71,8 @@
   const layout = $derived(app.settings.sidebarLayout);
   /** Folded, unless something is typed in the filter (a match must never hide in a section folded weeks ago). */
   const isFolded = (id: SidebarSection) => !q && layout.collapsed.includes(id);
-  const toggle = (id: SidebarSection) => app.setSidebarLayout(toggleSectionCollapsed(layout, id));
+  /** While filtering every section is open: a click would change the saved state without showing it, so it does nothing. */
+  const toggle = (id: SidebarSection) => { if (!q) app.setSidebarLayout(toggleSectionCollapsed(layout, id)); };
   /** Duration of an animation; 0 if the system asks for reduced motion. */
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
 
@@ -118,14 +119,16 @@
   const parked = $derived(app.active.panes.filter((p) => p.parked));
   const shown = $derived(shownSections(layout, { agents: app.agents.length, parked: parked.length }));
   const showHidden = () => app.setSidebarLayout({ ...layout, hidden: [] });
-  /** A section header's menu: fold, move (past the hidden ones, so it always moves visibly), hide, layout settings. */
+  /** A section header's menu: fold, move (past the sections not shown, so it always moves visibly), hide, layout settings. */
   function sectionMenuFor(id: SidebarSection) {
+    // Past every section not painted right now (hidden, or Active agents / Background with nothing in them).
+    const skip = layout.order.filter((x) => !shown.includes(x));
     return sectionMenu({
-      collapsible: !UNCOLLAPSIBLE.includes(id), collapsed: layout.collapsed.includes(id), hideable: !UNHIDEABLE.includes(id),
-      canUp: canMoveSection(layout, id, -1, layout.hidden), canDown: canMoveSection(layout, id, 1, layout.hidden),
+      collapsible: !UNCOLLAPSIBLE.includes(id) && !q, collapsed: isFolded(id), hideable: !UNHIDEABLE.includes(id),
+      canUp: canMoveSection(layout, id, -1, skip), canDown: canMoveSection(layout, id, 1, skip),
       toggle: () => toggle(id),
-      up: () => app.setSidebarLayout(moveSection(layout, id, -1, layout.hidden)),
-      down: () => app.setSidebarLayout(moveSection(layout, id, 1, layout.hidden)),
+      up: () => app.setSidebarLayout(moveSection(layout, id, -1, skip)),
+      down: () => app.setSidebarLayout(moveSection(layout, id, 1, skip)),
       hide: () => app.setSidebarLayout(setSectionHidden(layout, id, true)),
       layout: () => app.openSidebarLayout(),
     });
@@ -359,8 +362,9 @@
 
 <!-- ACTIVE AGENTS (only shown while there are agents: shownSections) -->
 {#snippet secAgents()}
-      <div class="sec">
-        <button class="sec-h" aria-expanded={!isFolded('agents')} onclick={() => toggle('agents')} oncontextmenu={(e) => secCtx(e, 'agents')} onkeydown={(e) => secKey(e, 'agents')}><span class="chev" class:closed={isFolded('agents')}><Icon name="down" size={12} /></span> {t('sidebar.activeAgents', { n: app.agents.length })}</button>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="sec" oncontextmenu={(e) => secCtx(e, 'agents')}>
+        <button class="sec-h" aria-expanded={!isFolded('agents')} onclick={() => toggle('agents')} onkeydown={(e) => secKey(e, 'agents')}><span class="chev" class:closed={isFolded('agents')}><Icon name="down" size={12} /></span> {t('sidebar.activeAgents', { n: app.agents.length })}</button>
       </div>
       {#if !isFolded('agents')}<div class="collapse" transition:slide={{ duration: dur(180) }}><AgentTree /></div>{/if}
 {/snippet}
@@ -368,8 +372,9 @@
 
 <!-- ACCOUNTS -->
 {#snippet secAccounts()}
-    <div class="sec">
-      <button class="sec-h" aria-expanded={!isFolded('accounts')} onclick={() => toggle('accounts')} oncontextmenu={(e) => secCtx(e, 'accounts')} onkeydown={(e) => secKey(e, 'accounts')}><span class="chev" class:closed={isFolded('accounts')}><Icon name="down" size={12} /></span> {t('sidebar.accounts.title')}</button>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="sec" oncontextmenu={(e) => secCtx(e, 'accounts')}>
+      <button class="sec-h" aria-expanded={!isFolded('accounts')} onclick={() => toggle('accounts')} onkeydown={(e) => secKey(e, 'accounts')}><span class="chev" class:closed={isFolded('accounts')}><Icon name="down" size={12} /></span> {t('sidebar.accounts.title')}</button>
       <span class="sshbtns">
         {#if app.claudeAccounts.length || app.agyAccounts.length}
           <button class="iconbtn" class:spin={app.usageRefreshing} disabled={app.usageRefreshing}
@@ -456,8 +461,9 @@
 
 <!-- SSH -->
 {#snippet secSsh()}
-    <div class="sec">
-      <button class="sec-h" aria-expanded={!isFolded('ssh')} onclick={() => toggle('ssh')} oncontextmenu={(e) => secCtx(e, 'ssh')} onkeydown={(e) => secKey(e, 'ssh')}><span class="chev" class:closed={isFolded('ssh')}><Icon name="down" size={12} /></span> SSH</button>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="sec" oncontextmenu={(e) => secCtx(e, 'ssh')}>
+      <button class="sec-h" aria-expanded={!isFolded('ssh')} onclick={() => toggle('ssh')} onkeydown={(e) => secKey(e, 'ssh')}><span class="chev" class:closed={isFolded('ssh')}><Icon name="down" size={12} /></span> SSH</button>
       <span class="sshbtns">
         <button class="iconbtn" class:viewon={app.settings.hostsSort !== 'manual'} title={t('sidebar.ssh.menuTitle')} aria-label={t('sidebar.ssh.menuTitle')} aria-haspopup="menu" onclick={openSshMenu}><Icon name="sort" /></button>
         <button class="iconbtn" title={t('sidebar.ssh.newTitle')} onclick={() => app.newHost()}><Icon name="plus" /></button>
@@ -587,8 +593,9 @@
 
 <!-- LOCAL -->
 {#snippet secLocal()}
-    <div class="sec">
-      <button class="sec-h" aria-expanded={!isFolded('local')} onclick={() => toggle('local')} oncontextmenu={(e) => secCtx(e, 'local')} onkeydown={(e) => secKey(e, 'local')}><span class="chev" class:closed={isFolded('local')}><Icon name="down" size={12} /></span> {t('sidebar.local.title')}</button>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="sec" oncontextmenu={(e) => secCtx(e, 'local')}>
+      <button class="sec-h" aria-expanded={!isFolded('local')} onclick={() => toggle('local')} onkeydown={(e) => secKey(e, 'local')}><span class="chev" class:closed={isFolded('local')}><Icon name="down" size={12} /></span> {t('sidebar.local.title')}</button>
     </div>
     {#if !isFolded('local')}
      <div class="collapse" transition:slide={{ duration: dur(180) }}>
@@ -672,6 +679,7 @@
   .chev.closed { transform: rotate(-90deg); }
   .sec-h { cursor: pointer; transition: color 0.12s; }
   .sec-h:hover { color: var(--text); }
+  .sec-h.bg, .sec-h.bg:hover { cursor: default; color: var(--muted); }
   .grow { flex: 1; }
   .inputs { display: grid; gap: 6px; padding: 4px 10px 8px; }
   .inputs input { font-size: 12px; padding: 5px 8px; transition: border-color 0.15s, box-shadow 0.15s; }

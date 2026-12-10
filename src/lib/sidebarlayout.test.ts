@@ -111,7 +111,7 @@ test('move: swaps with the neighbour; at the edges nothing moves', () => {
   assert.equal(canMoveSection(l, 'background', 1), false);
 });
 
-test('move from the sidebar skips the hidden sections, so a click always moves it visibly', () => {
+test('move with a skip list: past the hidden sections (the sidebar passes every section not shown)', () => {
   const l = L({ hidden: ['accounts'] });
   // SSH up past the hidden Accounts: it lands above the next shown one, Active agents.
   assert.deepEqual(moveSection(l, 'ssh', -1, l.hidden).order, ['ssh', 'agents', 'accounts', 'local', 'background']);
@@ -279,4 +279,32 @@ test('sidebar background menu: «Show hidden sections» only when something is h
   const m = sidebarMenu({ ...base, hiddenCount: 2 });
   assert.ok(m.find((i) => i.id === 'showHidden')!.label.includes('2'));
   assert.ok(m.some((i) => i.id === 'layout'));
+});
+
+test('move from the sidebar also skips sections not painted now (no agents, nothing parked)', () => {
+  const l = L();
+  const shown = shownSections(l, { agents: 0, parked: 0 });
+  const skip = l.order.filter((x) => !shown.includes(x));
+  // Accounts is the first one painted: «Move up» would only swap with the invisible Active agents.
+  assert.equal(canMoveSection(l, 'accounts', -1, skip), false);
+  // Local is the last one painted: nothing visible below it.
+  assert.equal(canMoveSection(l, 'local', 1, skip), false);
+  assert.deepEqual(moveSection(l, 'local', -1, skip).order, ['agents', 'accounts', 'local', 'ssh', 'background']);
+});
+
+test('clean keeps hidden and collapsed as sets in the default order, so presets still match an imported layout', () => {
+  const c = cleanSidebarLayout({ order: ['ssh', 'agents', 'accounts', 'local', 'background'], hidden: ['local', 'agents', 'accounts'], collapsed: ['local', 'ssh'], usageBox: true });
+  assert.deepEqual(c.hidden, ['agents', 'accounts', 'local']);
+  assert.deepEqual(c.collapsed, ['ssh', 'local']);
+  assert.equal(sidebarPresetOf(c), 'servers');
+});
+
+test('footer rows: a linked group shows its freshest quota, even when only a later member has one', () => {
+  const rows = usageBoxRows([acc('a', 'Main'), acc('b', 'Work')], { b: q(70, 20) }, NOW, [['a', 'b']]);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].names, ['Main', 'Work']);
+  assert.equal(rows[0].five?.pct, 70);
+  const older = { ...q(10, 10), at: NOW - 500 };
+  const newer = { ...q(50, 50), at: NOW - 5 };
+  assert.equal(usageBoxRows([acc('a'), acc('b')], { a: older, b: newer }, NOW, [['a', 'b']])[0].five?.pct, 50);
 });
