@@ -30,7 +30,7 @@
   import { tokenAccounts } from '../lib/remotelaunch.ts';
   import * as be from '../lib/backend.ts';
   import { geo } from '../lib/geo.svelte.ts';
-  import { geoTargetOfCfg, geoTargetOfHost } from '../lib/geoflag.ts';
+  import { geoWantOfCfg, geoWantOfHost, type GeoWant } from '../lib/geoflag.ts';
 
   let quick = $state('');
   let armedClose = $state<string | null>(null);
@@ -61,9 +61,13 @@
   const cfgHosts = $derived(app.sshConfig.filter((h) => match(h.alias, h.hostname, h.user)));
   // Country flags (geoflag.ts): the name each host resolves to; looked up in the background, the list never waits.
   const flags = $derived(app.settings.sshFlags);
-  const hostGeo = $derived(flags ? new Map(app.hosts.map((h) => [h.id, geoTargetOfHost(h, app.sshConfig)])) : new Map<string, string | null>());
-  const cfgGeo = $derived(flags ? new Map(app.sshConfig.map((c) => [c.alias, geoTargetOfCfg(c, app.sshConfig)])) : new Map<string, string | null>());
-  $effect(() => { geo.want([...hostGeo.values(), ...cfgGeo.values()]); });
+  const hostGeo = $derived(flags ? new Map(app.hosts.map((h) => [h.id, geoWantOfHost(h, app.sshConfig)])) : new Map<string, GeoWant>());
+  const cfgGeo = $derived(flags ? new Map(app.sshConfig.map((c) => [c.alias, geoWantOfCfg(c, app.sshConfig)])) : new Map<string, GeoWant>());
+  // Unmounted (sidebar hidden or folded) = nothing wanted: the lookups stop until it shows again.
+  $effect(() => {
+    geo.want([...hostGeo.values(), ...cfgGeo.values()]);
+    return () => geo.want([]);
+  });
   // Accounts view: provider filter + grouping + order (accountview.ts, pure). `app.accounts` is not touched.
   const counts = $derived(providerCounts(app.accounts));
   const provList = $derived(PROVIDERS.filter((p) => counts[p] > 0));
@@ -446,7 +450,7 @@
               onclick={() => app.open({ kind: 'host', id: h.id })} title={t('sidebar.ssh.hostTitle')}>
               <span class="dot sq" style:background={h.color || 'var(--info)'}></span>
               <span class="txt">
-                <span class="nrow"><span class="name">{h.name || h.host}</span>{#if flags}<HostFlag name={hostGeo.get(h.id) ?? null} />{/if}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
+                <span class="nrow"><span class="name">{h.name || h.host}</span>{#if flags}<HostFlag name={hostGeo.get(h.id)?.name ?? null} />{/if}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
                 <span class="sub">{h.user ? h.user + '@' : ''}{h.host}{h.port ? ':' + h.port : ''}{h.tmux ? ' · tmux' : ''}</span> <!-- i18n-ignore -->
               </span>
             </button>
@@ -468,7 +472,7 @@
         <button class="item" draggable="true" ondragstart={(e) => dragStart(e, { kind: 'sshconfig', alias: h.alias })}
           onclick={() => app.open({ kind: 'sshconfig', alias: h.alias })} title={t('sidebar.ssh.fromConfigTitle')}>
           <span class="dot sq" style:background="var(--faint)"></span>
-          <span class="txt"><span class="nrow"><span class="name">{h.alias}</span>{#if flags}<HostFlag name={cfgGeo.get(h.alias) ?? null} />{/if}{#if app.hostDot('cfg:' + h.alias)}<span class="hdot {app.hostDot('cfg:' + h.alias)}" title={app.hostDot('cfg:' + h.alias) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span><span class="sub">{h.user ? h.user + '@' : ''}{h.hostname ?? ''} · ssh config</span></span>
+          <span class="txt"><span class="nrow"><span class="name">{h.alias}</span>{#if flags}<HostFlag name={cfgGeo.get(h.alias)?.name ?? null} />{/if}{#if app.hostDot('cfg:' + h.alias)}<span class="hdot {app.hostDot('cfg:' + h.alias)}" title={app.hostDot('cfg:' + h.alias) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span><span class="sub">{h.user ? h.user + '@' : ''}{h.hostname ?? ''} · ssh config</span></span>
         </button>
       {/each}
       {#if !anyHost && !cfgHosts.length}

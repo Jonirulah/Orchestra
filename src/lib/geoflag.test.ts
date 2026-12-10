@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  NET_CLASSES, TTL_FAIL_MS, TTL_OK_MS, asnLine, classifyIp, countryName, entryOf, flagView, geoTargetOfCfg, geoTargetOfHost,
-  flagFile, isStale, namesToLookup, type GeoEntry, type GeoResult,
+  BACKOFF_MS, NET_CLASSES, TTL_OK_MS, asnLine, classifyIp, countryName, flagView, geoTargetOfCfg, geoTargetOfHost, geoWantOfCfg,
+  geoWantOfHost, flagFile, isStale, namesToLookup, nextEntry, type GeoEntry, type GeoResult,
 } from './geoflag.ts';
+import type { Host } from './model.ts';
 import { setLocale } from './i18n.ts';
 import type { CfgEntry } from './latency.ts';
 
@@ -15,13 +16,15 @@ const cfg: CfgEntry[] = [
   { alias: 'Web', hostname: 'Web.Example.COM' },
 ];
 
-test('geoTargetOfHost: plain address, alias -> HostName, ProxyJump -> nothing, lowercased', () => {
+test('geoTargetOfHost: the name as typed (the backend applies ~/.ssh/config), ProxyJump -> nothing, lowercased', () => {
   assert.equal(geoTargetOfHost({ host: '1.1.1.1' }, cfg), '1.1.1.1');
   assert.equal(geoTargetOfHost({ host: 'GitHub.com' }, cfg), 'github.com');
   assert.equal(geoTargetOfHost({ host: '[2001:db8::1]' }, cfg), '2001:db8::1');
-  assert.equal(geoTargetOfHost({ host: 'prod' }, cfg), '203.0.113.7', 'a vault host whose address is a ~/.ssh/config alias');
-  assert.equal(geoTargetOfHost({ host: 'web' }, cfg), 'web.example.com', 'alias match is case-insensitive');
-  assert.equal(geoTargetOfHost({ host: 'noname' }, cfg), 'noname', 'alias without HostName: the alias itself');
+  assert.equal(geoTargetOfHost({ host: 'prod' }, cfg), 'prod', 'an alias goes as is: Host patterns match the typed name');
+  assert.equal(geoTargetOfHost({ host: 'Web' }, cfg), 'web');
+  assert.equal(geoTargetOfHost({ host: 'noname' }, cfg), 'noname');
+  assert.equal(geoTargetOfHost({ host: 'x.example.com', proxyJump: 'none' }, cfg), null, 'the vault ProxyJump field: any value');
+  assert.equal(geoTargetOfHost({ host: 'nojump' }, [{ alias: 'nojump', proxyJump: 'none' }]), 'nojump', 'ssh_config "none" = no jump');
   assert.equal(geoTargetOfHost({ host: 'x.example.com', proxyJump: 'bastion' }, cfg), null);
   assert.equal(geoTargetOfHost({ host: 'x.example.com', proxyJump: '  ' }, cfg), 'x.example.com', 'blank ProxyJump = none');
   assert.equal(geoTargetOfHost({ host: 'inner' }, cfg), null, 'alias with ProxyJump');
@@ -31,7 +34,7 @@ test('geoTargetOfHost: plain address, alias -> HostName, ProxyJump -> nothing, l
 });
 
 test('geoTargetOfCfg: the "From ~/.ssh/config" list', () => {
-  assert.equal(geoTargetOfCfg({ alias: 'prod' }, cfg), '203.0.113.7');
+  assert.equal(geoTargetOfCfg({ alias: 'prod' }, cfg), 'prod');
   assert.equal(geoTargetOfCfg({ alias: 'inner' }, cfg), null);
   assert.equal(geoTargetOfCfg({ alias: 'viaprox' }, cfg), null);
 });
@@ -71,64 +74,114 @@ test('classifyIp: IPv6 ranges, mapped IPv4 and odd forms', () => {
   }
 });
 
-const res = (p: Partial<GeoResult>): GeoResult => ({ name: 'n', ip: null, country: null, asn: null, org: null, error: null, ...p });
-
-test('entryOf: keeps only well-formed fields; errors become a failure', () => {
-  assert.deepEqual(entryOf(res({ ip: '1.1.1.1', country: 'AU', asn: 13335, org: 'Cloudflare, Inc.' }), 5),
-    { at: 5, ip: '1.1.1.1', country: 'AU', asn: 13335, org: 'Cloudflare, Inc.' });
-  assert.deepEqual(entryOf(res({ ip: '1.1.1.1', country: 'zz1', asn: 0 }), 5), { at: 5, ip: '1.1.1.1' });
-  assert.deepEqual(entryOf(res({ error: 'unresolved' }), 7), { at: 7, failed: true });
-  assert.deepEqual(entryOf(res({ ip: '1.1.1.1', error: 'timeout' }), 7), { at: 7, failed: true });
+test('geoWantOf*: rev changes when the host or its ~/.ssh/config entry is edited', () => {
+  const h = { id: '1', name: 'p', tags: [], host: 'prod', authMethod: 'agent', agentAccess: 'none' } as unknown as Host;
+  const a = geoWantOfHost(h, cfg);
+  assert.equal(a.name, 'prod');
+  assert.equal(geoWantOfHost({ ...h }, cfg).rev, a.rev);
+  assert.notEqual(geoWantOfHost({ ...h, user: 'root' }, cfg).rev, a.rev);
+  assert.notEqual(geoWantOfHost(h, [{ alias: 'prod', hostname: '198.51.100.1' }]).rev, a.rev, 'alias edited');
+  assert.deepEqual(geoWantOfHost({ ...h, proxyJump: 'b' }, cfg), { name: null, rev: '' });
+  assert.equal(geoWantOfCfg({ alias: 'prod' }, cfg).name, 'prod');
 });
 
-test('isStale: a day for found addresses, 10 minutes for failures, clock going back = stale', () => {
+const res = (p: Partial<GeoResult>): GeoResult => ({ name: 'n', ip: null, country: null, asn: null, org: null, error: null, ...p });
+
+const MIN = 60_000;
+
+test('nextEntry: keeps only well-formed fields; a day for an address', () => {
+  assert.deepEqual(nextEntry(undefined, res({ ip: '1.1.1.1', country: 'AU', asn: 13335, org: 'Cloudflare, Inc.' }), 5),
+    { at: 5, due: 5 + TTL_OK_MS, ip: '1.1.1.1', country: 'AU', asn: 13335, org: 'Cloudflare, Inc.' });
+  assert.deepEqual(nextEntry(undefined, res({ ip: '1.1.1.1', country: 'zz1', asn: 0 }), 5), { at: 5, due: 5 + TTL_OK_MS, ip: '1.1.1.1' });
+  assert.deepEqual(nextEntry(undefined, res({ ip: '1.1.1.1', error: 'timeout' }), 7), { at: 7, due: 7 + 15 * MIN, failed: true, fails: 1 });
+});
+
+test('nextEntry: failures back off 15 min, 1 h, 6 h, then a day at most', () => {
+  assert.deepEqual(BACKOFF_MS, [15 * MIN, 60 * MIN, 360 * MIN, 1440 * MIN]);
+  let e: GeoEntry | undefined;
+  const waits: number[] = [];
+  for (let i = 0, now = 0; i < 6; i++) {
+    e = nextEntry(e, res({ error: 'unresolved' }), now);
+    waits.push((e.due - now) / MIN);
+    now = e.due;
+  }
+  assert.deepEqual(waits, [15, 60, 360, 1440, 1440, 1440]);
+  assert.equal(e!.failed, true);
+  // A success resets it.
+  e = nextEntry(e, res({ ip: '1.1.1.1' }), 0);
+  assert.equal(e.fails, undefined);
+  assert.equal(nextEntry(e, null, 0).due, 15 * MIN);
+});
+
+test('nextEntry: a transient failure on refresh keeps the good entry and only brings the retry forward', () => {
+  const good = nextEntry(undefined, res({ ip: '8.8.8.8', country: 'US', asn: 15169 }), 0);
+  const now = TTL_OK_MS;
+  for (const r of [null, res({ error: 'timeout' }), res({ error: 'unresolved' })]) {
+    const e = nextEntry(good, r, now);
+    assert.equal(e.ip, '8.8.8.8');
+    assert.equal(e.country, 'US');
+    assert.equal(e.failed, undefined);
+    assert.equal(e.due, now + 15 * MIN, 'retried sooner than a day');
+    assert.equal(flagView(e, 'en')?.kind, 'flag', 'still shown');
+    assert.equal(nextEntry(e, r, e.due).due, e.due + 60 * MIN, 'and backs off');
+  }
+  // Behind a jump / skipped now (the config changed): the old address is not the destination any more.
+  for (const err of ['jump', 'skipped', 'invalid']) {
+    const e = nextEntry(good, res({ error: err }), now);
+    assert.equal(e.failed, true, err);
+    assert.equal(e.ip, undefined, err);
+    assert.equal(e.due, now + 15 * MIN, `${err}: no DNS involved, re-checked at a fixed pace`);
+    assert.equal(nextEntry(e, res({ error: err }), e.due).due, e.due + 15 * MIN, err);
+  }
+});
+
+test('isStale: due time, clock going back = stale', () => {
   const now = 1_000_000_000;
   assert.equal(isStale(undefined, now), true);
-  assert.equal(isStale({ at: now - TTL_OK_MS + 1, ip: '1.1.1.1' }, now), false);
-  assert.equal(isStale({ at: now - TTL_OK_MS, ip: '1.1.1.1' }, now), true);
-  assert.equal(isStale({ at: now - TTL_FAIL_MS + 1, failed: true }, now), false);
-  assert.equal(isStale({ at: now - TTL_FAIL_MS, failed: true }, now), true);
-  assert.equal(isStale({ at: now + 60_000, ip: '1.1.1.1' }, now), true);
+  assert.equal(isStale({ at: now - 5, due: now + 1, ip: '1.1.1.1' }, now), false);
+  assert.equal(isStale({ at: now - 5, due: now, ip: '1.1.1.1' }, now), true);
+  assert.equal(isStale({ at: now + 60_000, due: now + TTL_OK_MS, ip: '1.1.1.1' }, now), true);
 });
 
 test('namesToLookup: unique, skips fresh and in-flight ones, nulls ignored, batched', () => {
   const now = 10 * TTL_OK_MS;
-  const cache: Record<string, GeoEntry> = { fresh: { at: now - 1000, ip: '1.1.1.1' }, old: { at: 0, ip: '1.1.1.1' } };
-  assert.deepEqual(namesToLookup(['a', null, 'a', 'fresh', 'old', 'busy', 'b'], cache, new Set(['busy']), now), [['a', 'old', 'b']]);
-  assert.deepEqual(namesToLookup([], cache, new Set(), now), []);
+  const cache = new Map<string, GeoEntry>([['fresh', { at: now - 1000, due: now + 1000, ip: '1.1.1.1' }], ['old', { at: 0, due: 0, ip: '1.1.1.1' }]]);
+  const get = (n: string) => cache.get(n);
+  assert.deepEqual(namesToLookup(['a', null, 'a', 'fresh', 'old', 'busy', 'b'], get, new Set(['busy']), now), [['a', 'old', 'b']]);
+  assert.deepEqual(namesToLookup([], get, new Set(), now), []);
   const many = Array.from({ length: 130 }, (_, i) => `h${i}`);
-  const b = namesToLookup(many, {}, new Set(), now);
+  const b = namesToLookup(many, () => undefined, new Set(), now);
   assert.deepEqual(b.map((x) => x.length), [64, 64, 2]);
   assert.equal(b.flat().join(), many.join());
 });
 
 test('flagView: flag with localised country, ASN line and IP', () => {
   setLocale('en');
-  const v = flagView({ at: 0, ip: '1.1.1.1', country: 'AU', asn: 13335, org: 'Cloudflare, Inc.' }, 'en');
+  const v = flagView({ at: 0, due: 0, ip: '1.1.1.1', country: 'AU', asn: 13335, org: 'Cloudflare, Inc.' }, 'en');
   assert.deepEqual(v, { kind: 'flag', code: 'AU', tip: 'Australia\nAS13335 · Cloudflare, Inc.\n1.1.1.1' });
-  const es = flagView({ at: 0, ip: '81.2.3.4', country: 'ES' }, 'es');
+  const es = flagView({ at: 0, due: 0, ip: '81.2.3.4', country: 'ES' }, 'es');
   assert.deepEqual(es, { kind: 'flag', code: 'ES', tip: 'España\n81.2.3.4' }, 'no ASN line without ASN');
-  assert.equal(flagView({ at: 0, ip: '8.8.8.8', country: 'US', asn: 15169 }, 'en')?.tip, 'United States\nAS15169\n8.8.8.8');
+  assert.equal(flagView({ at: 0, due: 0, ip: '8.8.8.8', country: 'US', asn: 15169 }, 'en')?.tip, 'United States\nAS15169\n8.8.8.8');
 });
 
 test('flagView: private / Tailscale / loopback never get a flag, even if the database had a country', () => {
   setLocale('en');
   for (const [ip, cls] of [['192.168.1.10', 'lan'], ['100.101.102.103', 'cgnat'], ['fd7a:115c:a1e0::1', 'tailscale'], ['127.0.0.1', 'loopback'],
     ['fe80::1', 'linklocal'], ['192.0.2.1', 'reserved']] as const) {
-    const v = flagView({ at: 0, ip, country: 'US', asn: 1 }, 'en');
+    const v = flagView({ at: 0, due: 0, ip, country: 'US', asn: 1 }, 'en');
     assert.equal(v?.kind, 'net', ip);
     assert.equal(v?.kind === 'net' && v.cls, cls, ip);
     assert.ok(v?.tip.endsWith(`\n${ip}`), v?.tip);
     assert.ok(!v?.tip.startsWith('sidebar.'), `translated: ${v?.tip}`);
   }
-  assert.match(flagView({ at: 0, ip: '100.64.0.1' }, 'en')!.tip, /Tailscale/);
+  assert.match(flagView({ at: 0, due: 0, ip: '100.64.0.1' }, 'en')!.tip, /Tailscale/);
 });
 
 test('flagView: nothing for failures, missing entries and public addresses without country', () => {
   assert.equal(flagView(undefined, 'en'), null);
-  assert.equal(flagView({ at: 0, failed: true }, 'en'), null);
-  assert.equal(flagView({ at: 0, ip: '9.9.9.9' }, 'en'), null);
-  assert.equal(flagView({ at: 0, ip: '9.9.9.9', asn: 19281, org: 'Quad9' }, 'en'), null);
+  assert.equal(flagView({ at: 0, due: 0, failed: true }, 'en'), null);
+  assert.equal(flagView({ at: 0, due: 0, ip: '9.9.9.9' }, 'en'), null);
+  assert.equal(flagView({ at: 0, due: 0, ip: '9.9.9.9', asn: 19281, org: 'Quad9' }, 'en'), null);
 });
 
 test('every network class has its text in both languages', () => {
@@ -136,7 +189,7 @@ test('every network class has its text in both languages', () => {
     setLocale(loc);
     for (const cls of NET_CLASSES) {
       const ip = { lan: '10.0.0.1', cgnat: '100.64.0.1', tailscale: 'fd7a:115c:a1e0::1', loopback: '127.0.0.1', linklocal: '169.254.0.1', reserved: '192.0.2.1' }[cls];
-      const v = flagView({ at: 0, ip }, loc);
+      const v = flagView({ at: 0, due: 0, ip }, loc);
       assert.equal(v?.kind === 'net' && v.cls, cls);
       assert.ok(!v!.tip.includes('sidebar.ssh'), `${loc}/${cls}: ${v!.tip}`);
     }

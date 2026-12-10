@@ -1,27 +1,47 @@
 // Country flag (+ network in the tooltip) next to each SSH host in the sidebar. Pure module (no Svelte or Tauri):
-// tested with node --test. The lookup itself is local (src-tauri/src/geoip.rs: system resolver + embedded DB-IP Lite
-// databases); this decides WHICH name is looked up, how the returned address is classified, what is shown and when an
-// entry is stale. See docs/SECURITY.md.
+// tested with node --test. The lookup is done by src-tauri/src/geoip.rs (route through ~/.ssh/config, system resolver,
+// embedded DB-IP Lite databases); this decides WHICH name is asked for, how the returned address is classified, what is
+// shown and when an entry is due again. The cache itself: geocache.ts. See docs/SECURITY.md.
 import type { Host } from './model.ts';
-import { resolveSshTarget, type CfgEntry } from './latency.ts';
+import { validHost, type CfgEntry } from './latency.ts';
 import { tk } from './i18n.ts';
 
 // ---------- which name ----------
 
+const cfgOf = (name: string, cfg: readonly CfgEntry[]) => cfg.find((c) => c.alias.toLowerCase() === name);
+const viaProxy = (c?: Pick<CfgEntry, 'proxyJump' | 'proxyCommand'>) =>
+  [c?.proxyJump, c?.proxyCommand].some((v) => !!v?.trim() && v.trim().toLowerCase() !== 'none');
+
 /**
- * Name to look up for a saved host: its address, or the HostName of the ~/.ssh/config alias it names. `null` when it
- * goes through ProxyJump / ProxyCommand (the local resolver says nothing about the real destination) or is not valid.
- * Lowercased: it is also the cache key, so editing the host's address triggers a new lookup by itself.
+ * Name to ask the backend about for a saved host: its address AS TYPED (an address, a host name or a ~/.ssh/config
+ * alias), lowercased. The backend takes it through ~/.ssh/config like ssh does (HostName, wildcard Host blocks, Match,
+ * Include). `null` when the saved host has its own ProxyJump, when its alias has a ProxyJump / ProxyCommand (the local
+ * resolver says nothing about the real destination) or when it is not a valid host. Also the cache key.
  */
 export function geoTargetOfHost(h: Pick<Host, 'host' | 'proxyJump'>, cfg: readonly CfgEntry[]): string | null {
   if (h.proxyJump?.trim()) return null;
-  const t = resolveSshTarget(h.host, undefined, cfg);
-  return t.kind === 'measure' ? t.host.toLowerCase() : null;
+  const name = h.host.trim().replace(/^\[(.*)\]$/, '$1').toLowerCase();
+  if (!validHost(name) || viaProxy(cfgOf(name, cfg))) return null;
+  return name;
 }
 
 /** Same for an alias of the "From ~/.ssh/config" list. */
 export function geoTargetOfCfg(c: Pick<CfgEntry, 'alias'>, cfg: readonly CfgEntry[]): string | null {
   return geoTargetOfHost({ host: c.alias }, cfg);
+}
+
+/** A name the sidebar wants, with `rev` = what it comes from (the saved host and its ~/.ssh/config entry). When `rev`
+ *  changes (the host or its alias was edited) a failed name is retried at once instead of waiting for its backoff. */
+export interface GeoWant { name: string | null; rev: string }
+
+export function geoWantOfHost(h: Host, cfg: readonly CfgEntry[]): GeoWant {
+  const name = geoTargetOfHost(h, cfg);
+  return { name, rev: name === null ? '' : JSON.stringify([h, cfgOf(name, cfg) ?? null]) };
+}
+
+export function geoWantOfCfg(c: CfgEntry, cfg: readonly CfgEntry[]): GeoWant {
+  const name = geoTargetOfCfg(c, cfg);
+  return { name, rev: name === null ? '' : JSON.stringify(c) };
 }
 
 // ---------- address classes ----------
@@ -105,46 +125,66 @@ export function classifyIp(ip: string): IpClass {
 export interface GeoResult { name: string; ip: string | null; country: string | null; asn: number | null; org: string | null; error: string | null }
 
 export interface GeoEntry {
-  /** When it was looked up (ms). */
+  /** When the data in it was looked up (ms). */
   at: number;
+  /** When it is looked up again (ms). */
+  due: number;
   ip?: string;
   country?: string;
   asn?: number;
   org?: string;
-  /** No address (unresolvable, invalid, timed out): shown as nothing and retried sooner. */
+  /** No address (unresolvable, behind a jump, skipped…): shown as nothing. */
   failed?: boolean;
+  /** Failed lookups in a row (backoff); a good entry whose refresh failed keeps its data and counts them too. */
+  fails?: number;
 }
 
-/** A found address is good for a day; a failure is retried after 10 minutes (a VPN that comes up, a DNS hiccup…). */
+/** A found address is good for a day. */
 export const TTL_OK_MS = 24 * 3600_000;
-export const TTL_FAIL_MS = 10 * 60_000;
+/** Failed lookups wait longer each time: a name that doesn't resolve is not sent to the DNS server every few minutes. */
+export const BACKOFF_MS = [15 * 60_000, 3600_000, 6 * 3600_000, 24 * 3600_000] as const;
+/** Errors decided by the ssh config or the name itself, not the network (geoip.rs): re-checked at a fixed pace (no DNS). */
+const LOCAL_ERRORS = new Set(['jump', 'skipped', 'invalid']);
 
-export function entryOf(r: GeoResult, now: number): GeoEntry {
-  if (!r.ip || r.error) return { at: now, failed: true };
-  const e: GeoEntry = { at: now, ip: r.ip };
-  if (r.country && /^[A-Z]{2}$/.test(r.country)) e.country = r.country;
-  if (typeof r.asn === 'number' && r.asn > 0) e.asn = r.asn;
-  if (r.org) e.org = r.org;
-  return e;
+export function backoffMs(fails: number): number {
+  return BACKOFF_MS[Math.min(Math.max(fails, 1), BACKOFF_MS.length) - 1];
 }
 
-/** Whether `name` must be (re)looked up now. A lookup already on its way is not repeated. */
+/**
+ * The entry after a lookup. `r` = the backend's answer for the name, or null when the call failed or left it out.
+ * A network failure (timeout, unresolved, call error) on a name that had an address keeps that address and only
+ * brings the next try forward; a name now behind a jump or skipped by the config drops it.
+ */
+export function nextEntry(prev: GeoEntry | undefined, r: GeoResult | null, now: number): GeoEntry {
+  if (r && r.ip && !r.error) {
+    const e: GeoEntry = { at: now, due: now + TTL_OK_MS, ip: r.ip };
+    if (r.country && /^[A-Z]{2}$/.test(r.country)) e.country = r.country;
+    if (typeof r.asn === 'number' && r.asn > 0) e.asn = r.asn;
+    if (r.org) e.org = r.org;
+    return e;
+  }
+  if (r?.error && LOCAL_ERRORS.has(r.error)) return { at: now, due: now + BACKOFF_MS[0], failed: true };
+  const fails = (prev?.fails ?? 0) + 1;
+  const due = now + backoffMs(fails);
+  if (prev?.ip && !prev.failed) return { ...prev, due, fails };
+  return { at: now, due, failed: true, fails };
+}
+
+/** Whether a name must be (re)looked up now. A clock that went back (`at` in the future) counts as due. */
 export function isStale(e: GeoEntry | undefined, now: number): boolean {
-  if (!e) return true;
-  const age = now - e.at;
-  return age < 0 || age >= (e.failed ? TTL_FAIL_MS : TTL_OK_MS);
+  return !e || now >= e.due || e.at > now;
 }
 
-/** Names to ask the backend for: unique, stale, not in flight; in batches of `batch` (geoip.rs MAX_NAMES). */
+/** Names to ask the backend for: unique, due, not in flight; in batches of `batch` (geoip.rs MAX_NAMES). */
 export function namesToLookup(
-  wanted: Iterable<string | null>, cache: Readonly<Record<string, GeoEntry>>, inflight: ReadonlySet<string>, now: number, batch = 64,
+  wanted: Iterable<string | null>, get: (name: string) => GeoEntry | undefined, inflight: ReadonlySet<string>, now: number, batch = 64,
 ): string[][] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const n of wanted) {
     if (!n || seen.has(n)) continue;
     seen.add(n);
-    if (!inflight.has(n) && isStale(cache[n], now)) out.push(n);
+    if (!inflight.has(n) && isStale(get(n), now)) out.push(n);
   }
   const batches: string[][] = [];
   for (let i = 0; i < out.length; i += batch) batches.push(out.slice(i, i + batch));

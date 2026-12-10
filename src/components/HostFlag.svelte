@@ -9,7 +9,7 @@
 
   let { name }: { name: string | null } = $props();
 
-  const view = $derived(name ? flagView(geo.entries[name], getLocale()) : null);
+  const view = $derived(name ? flagView(geo.entry(name), getLocale()) : null);
   const code = $derived(view?.kind === 'flag' ? view.code : null);
   let src = $state<{ code: string; url: string } | null>(null);
   $effect(() => {
