@@ -280,6 +280,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   while the host has any pane open in any tab (hibernated, detached and not yet opened panes count too) and says why: the menu item
   is disabled with the count, the dialog's *Delete* explains it. Saved and recently closed tabs don't block a delete; if their panes
   name kept-alive sessions on that host, a notice lists them.
+- **The armed close button of a pane went blank under the mouse**: after the first click, *Close?* was painted red on red while
+  the pointer stayed on it (`.iconbtn.danger:hover` beat `.iconbtn.armed`). It now keeps its dark text.
 - **Server metrics come back after a hidden window.** When the window came back just as Orchestra was releasing the metrics link
   (hidden for over a minute), the server's metrics could stay at *unavailable: ssh failed* until the pane was reopened
   (Windows: a killed ssh exits with code 1 and was taken for a failure).
