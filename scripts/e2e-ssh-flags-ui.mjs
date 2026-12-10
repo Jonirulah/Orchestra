@@ -190,6 +190,15 @@ try {
   };
   // Positive control: with the sidebar shown, the failed name (no-such-host.invalid) is retried within the hour (15 min backoff).
   check('sidebar shown: failed names are retried (geo_lookup calls in 1 h of page time)', await callsIn(6), (x) => x > 0);
+  // Editing the ssh config takes effect at the next re-check (geo_config_stamp changes, every entry is asked again):
+  // a block that sends github.com through a jump host removes its flag; taking it out brings the flag back.
+  // (Rewriting the file in place keeps the ACL set above.)
+  fs.writeFileSync(P('ssh_config'), SSH_CONFIG + 'Host github.com\n    ProxyJump bastion.example.com\n');
+  await callsIn(6);
+  check('ssh config edited (github.com behind a jump): its flag goes within 1 h of page time', (await marks())['github'], null);
+  fs.writeFileSync(P('ssh_config'), SSH_CONFIG);
+  await callsIn(6);
+  check('ssh config restored: the github.com flag comes back', (await marks())['github']?.kind, 'flag');
   // Fold the SSH section (real click on its header): its rows are not on screen, so nothing of them is looked up.
   const sshHead = `[...document.querySelectorAll('aside.side .sec-h')].find((b) => b.textContent.trim() === 'SSH')`;
   await click(sshHead);
