@@ -212,18 +212,21 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
 ## Features
 
 **Terminals and layouts**
-- Adjustable grid (1×1, 2×1, 1×2, 2×2, 3×3, 4×4 …) with draggable aligned splitters, several workspaces (tabs), maximize, search in a
-  pane, drag and drop.
+- Adjustable grid (1×1, 2×1, 1×2, 2×2, 3×3, 4×4 …, *1 + 2* and *Automatic*, which grows with the number of panes) with draggable
+  aligned splitters, several workspaces (tabs) you can reorder and move panes between, maximize, search in a pane, drag and drop.
 - Real PTYs (ConPTY). Output is buffered (2 MiB per terminal) and replayed when the window comes back from the tray.
 - PowerShell, cmd, Git Bash and WSL distributions are detected automatically.
-- Context menus (sidebar, accounts, grid background, status bar) and a command palette (`Ctrl+Shift+P`).
-- **Paste images** into a terminal (`Ctrl+V` with an image in the clipboard, or drop image files on a pane): local panes get the
-  path of a PNG saved in a cache folder; in SSH panes the image is uploaded to the server first. **Copy** goes through the system
+- Context menus (sidebar, accounts, grid background, status bar) and a command palette (`Ctrl+Shift+P`) that
+  also jumps to any open pane. Each saved SSH host lists its open sessions with their state in the sidebar.
+- **Paste images** into a terminal (`Ctrl+V` with an image in the clipboard): local panes get the path of a PNG saved in a cache
+  folder; in SSH panes the image is uploaded to the server first. **Drop any file** on a pane: local panes get its path; SSH panes
+  upload it into a private folder on the server (deleted when the pane closes) and get the remote path. **Copy** goes through the system
   clipboard with a visible "Copied" / error notice, also from apps that use the mouse (hold `Shift` to select) and via OSC 52.
 
 **SSH**
-- Host list with groups and tags, `~/.ssh/config` import, quick connect (`user@host:port`), optional persistent `tmux` session,
-  jump host, per-host color and notes.
+- Host list with nested folders and tags; import from `~/.ssh/config` (pick the hosts; `Include` and `Host *` resolved like ssh)
+  or from a hosts file (Orchestra, Whip, Agentrium); quick connect (`user@host:port`) as an unsaved host with Files and port
+  forwarding; optional persistent `tmux` session, jump host, per-host color and notes.
 - **Vault**: passwords and key passphrases are stored in the **Windows Credential Manager** (never in the state file) and handed to
   `ssh.exe` through an `SSH_ASKPASS` helper, so nothing is typed into the terminal.
 - **Host-key policy** for hosts with a saved secret: *Confirm new host keys* (default; shows the fingerprint first) or *Trust on
@@ -233,7 +236,10 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   Claude accounts, through a `claude setup-token` token kept in the Credential Manager. The token is typed by Orchestra into the
   SSH session after a handshake (echo off), never in arguments, files or the state; nothing is installed on the server. Read the
   [risks](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) before turning it on. Optionally *kept alive* in a
-  tmux session on the server, so it survives a dropped connection or closing Orchestra.
+  tmux session on the server, so it survives a dropped connection or closing Orchestra; a kept-alive pane can be detached and
+  reattached, and a plain one moved into tmux later (*Make it live*). An account can also be **only a token**
+  (no folder or sign-in on this computer), used only for this. Each host can have its own account or **account tag**, and a click
+  on the host opens Claude there with it (Shift+click: the shell).
 - **Auto-reconnect** with backoff when an established session drops (countdown bar, *Reconnect now*, *Cancel*) and a **latency
   badge** in every SSH pane header (green / amber / red; tooltip with last, min, avg, max and loss). Both are on by default and every
   number is adjustable. A dropped SSH pane is veiled with its state (reconnecting, attempt N, or gave up and why) and, when it comes
@@ -267,10 +273,16 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
 - **GitHub Copilot CLI and Qwen Code** as *experimental* agents (built from their documentation, not verified live): an account
   and panes when their program is on the `PATH`, nothing more. Each agent is one entry in `src/lib/agentkinds.json`; adding one
   is described in the [user guide](docs/USER_GUIDE.md#adding-an-agent).
-- Pick or change the account per terminal; switching relaunches the pane's conversation with the other account.
+- Pick or change the account per terminal; switching relaunches the pane's conversation with the other account (a Claude on an
+  SSH host too, optionally one account for every Claude pane of a host). Accounts of the same plan can be linked as one
+  subscription: they share usage and limit marks.
 - Optional **account switch on usage limit**: when a Claude terminal shows its limit notice, its conversation continues on the
-  next free account (off by default).
+  next free account, inside the pane's tag when it was opened with one (off by default). Limit marks survive a restart and the
+  account menus show them. Claude on SSH hosts has its own opt-in for this.
 - Claude conversations **resume after a restart** (`claude --resume <id>`).
+- Claude panes **hibernate** (the moon button, or by themselves after a while idle; off by default) and resume the same
+  conversation with a click. A **conversation picker** opens any saved conversation of the pane's folder (here or in a new pane),
+  and panes take their folder's name, Claude's name for the conversation, or yours (double-click the title).
 - **Claude startup options**: skip the folder-trust prompt, start in bypass-permissions mode, and cap subagents (all optional).
 - **Second Opinion addon** (Settings → Addons, off by default): lets your agents ask models of another family (Gemini through
   Antigravity, GPT through Codex, Claude, OpenRouter or a local server) for an opinion with the session transcript, files, a
@@ -282,7 +294,9 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   query to Anthropic that works even with no terminal open.
 - **Active-agents tree** with status, tasks, subagents and tokens per session (main thread and subagents separately); click to
   focus the terminal. **`Ctrl+Shift+A`** jumps to the next agent waiting for you (across tabs) and the *Need attention* list shows
-  them all; optional Windows notification when Orchestra is not in front. **Subagent viewer**: a read-only drawer that follows a subagent's transcript live,
+  them all; optional Windows notification when Orchestra is not in front (a click on it goes to that pane), and the taskbar keeps
+  flashing while one waits. A pane that **finished while you were not looking** keeps a green frame (and its tab a green dot) until
+  you focus it; no sound for the pane you are looking at. **Subagent viewer**: a read-only drawer that follows a subagent's transcript live,
   with the subagent's **receipt** at the top (what it really ran and changed, counted by code).
 - **Guard rules** (Settings → Rules): your own `warn` / `block` rules, checked before an agent uses a tool (Claude Code; Codex and
   Antigravity terminals with their hooks on). Agents can list them but not change them.
@@ -360,9 +374,11 @@ Notes:
 - For SSH you need the OpenSSH client (`ssh.exe`, an optional Windows feature that is usually already installed). For the git chip
   you need `git` on the `PATH`. For agents you need the agent's own CLI (`claude`, `codex`, `opencode`, `agy`) on the `PATH`; Second Opinion also
   needs Node.js.
-- **Where your data lives:** `%APPDATA%\dev.orchestra.app\` (`state.json`, `quota\`, `mcp\`, `bin\`). Set the environment variable
-  `ORCHESTRA_DATA_DIR` to a folder to use that folder instead (handy for a portable setup or for testing without touching your own
-  data). Secrets live in the Windows Credential Manager under the service name `dev.orchestra.app`.
+- **Where your data lives:** `%APPDATA%\dev.orchestra.app\` (`state.json`, `quota\`, `mcp\`, `bin\`). Secrets live in the Windows
+  Credential Manager under the service name `dev.orchestra.app`. Opening Orchestra again brings the running one to the front.
+  `ORCHESTRA_INSTANCE=<name>` or `ORCHESTRA_DATA_DIR=<new empty folder>` starts a **separate instance** with its own data, saved
+  secrets (`dev.orchestra.app-<name>`) and window profile, shown by a badge, that runs next to the normal one; a data folder an
+  older version already used stays a portable copy of the normal one, with its saved secrets ([details](docs/USER_GUIDE.md#troubleshooting)).
 
 ## Quick start
 
@@ -392,8 +408,11 @@ These work even while a terminal has the focus. They cannot be rebound yet. The 
 | `Ctrl+Shift+Enter` | Maximize / restore the focused pane |
 | `Ctrl+Shift+F` | Search in the focused pane |
 | `Alt+←` `Alt+→` `Alt+↑` `Alt+↓` | Move focus between panes |
+| `Alt+Shift+←` `→` `↑` `↓` | Swap the focused pane with its neighbour |
 | `Alt+1` … `Alt+9` | Go to pane number N |
 | `Ctrl+PageUp` / `Ctrl+PageDown` | Previous / next workspace |
+| `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` | Move the workspace left / right |
+| `Ctrl+Alt+1` … `Ctrl+Alt+9` | Go to workspace number N |
 | `Ctrl++` / `Ctrl+-` | Bigger / smaller terminal font |
 | `Ctrl+0` | Reset the terminal font size |
 | `Ctrl+C` | Copy when there is a selection (otherwise sent to the program) |
@@ -469,8 +488,9 @@ cd src-tauri; cargo test       # Rust tests (real ConPTY, loopback HTTP, parsers
 The UI also runs in a plain browser (`npm run dev`, open http://127.0.0.1:1420/) in **demo mode** with fake data, which is how the
 screenshots were made.
 
-To try a real build without touching your own data, set `ORCHESTRA_DATA_DIR` to an empty folder (and `WEBVIEW2_USER_DATA_FOLDER` to
-another one) before starting it. The MCP server prefers a fixed port (47821), so two instances cannot both have it. Contributing
+To try a real build without touching your own data, start it with `ORCHESTRA_INSTANCE=qa` (or `ORCHESTRA_DATA_DIR` set to an empty
+folder): a separate instance with its own data, vault service and WebView2 profile, next to your normal Orchestra. The MCP server
+prefers a fixed port (47821), so the second instance takes another one. Contributing
 details are in [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## Project layout

@@ -15,7 +15,7 @@ const CLAUDE: PasteTarget = { kind: 'claude' };
 const CODEX: PasteTarget = { kind: 'agent' };
 const PWSH: PasteTarget = { kind: 'shell', flavor: 'pwsh' };
 const SSH_H: PasteTarget = { kind: 'ssh', host: host('h1', 'srv.example.com') };
-const SSH_ALIAS: PasteTarget = { kind: 'ssh' };
+const SSH_ALIAS: PasteTarget = { kind: 'ssh', alias: true };
 
 // ---------- what to do on paste ----------
 
@@ -91,12 +91,13 @@ test('agents: double quotes only with spaces', () => {
 
 // ---------- dropping files ----------
 
-test('planDrop: local pastes all the quoted paths; SSH uploads only the images; alias unavailable', () => {
+test('planDrop: local pastes all the quoted paths; SSH uploads every file; alias or lost quick connection unavailable', () => {
   assert.deepEqual(planDrop(PWSH, ['C:\\a b\\x.png', 'C:\\y.txt']), { do: 'paste', text: "'C:\\a b\\x.png' C:\\y.txt" });
   assert.deepEqual(planDrop(CLAUDE, ['C:\\shot.PNG']), { do: 'paste', text: 'C:\\shot.PNG' });
-  assert.deepEqual(planDrop(SSH_H, ['C:\\x.png', 'C:\\y.txt', 'C:\\z.JPG']), { do: 'upload', images: ['C:\\x.png', 'C:\\z.JPG'], skipped: 1 });
-  assert.deepEqual(planDrop(SSH_H, ['C:\\y.txt']), { do: 'nothing' });
-  assert.deepEqual(planDrop(SSH_ALIAS, ['C:\\x.png']), { do: 'unavailable' });
+  assert.deepEqual(planDrop(SSH_H, ['C:\\x.png', 'C:\\y.txt', 'C:\\z.JPG']), { do: 'upload', paths: ['C:\\x.png', 'C:\\y.txt', 'C:\\z.JPG'] });
+  assert.deepEqual(planDrop(SSH_H, ['C:\\y.txt', '']), { do: 'upload', paths: ['C:\\y.txt'] });
+  assert.deepEqual(planDrop(SSH_ALIAS, ['C:\\x.png']), { do: 'unavailable', why: 'alias' });
+  assert.deepEqual(planDrop({ kind: 'ssh' }, ['C:\\x.png']), { do: 'unavailable', why: 'unsaved' });
   assert.deepEqual(planDrop(PWSH, []), { do: 'nothing' });
   assert.ok(isImagePath('a.webp') && isImagePath('a.jpeg') && !isImagePath('a.png.txt'));
 });
@@ -111,7 +112,8 @@ test('pasteTarget: Claude by the pane\'s account; Codex/opencode as an agent; sh
   assert.deepEqual(pasteTarget(pane('agent', 'a3'), accounts, hosts), { kind: 'agent' });
   assert.deepEqual(pasteTarget(pane('agent', undefined), accounts, hosts), { kind: 'claude' }, 'no account = default Claude');
   assert.deepEqual(pasteTarget(pane('ssh', 'h1', 'ssh'), accounts, hosts), { kind: 'ssh', host: hosts[0] });
-  assert.deepEqual(pasteTarget(pane('ssh', 'cfg:box', 'ssh'), accounts, hosts), { kind: 'ssh' });
+  assert.deepEqual(pasteTarget(pane('ssh', 'cfg:box', 'ssh'), accounts, hosts), { kind: 'ssh', alias: true });
+  assert.deepEqual(pasteTarget(pane('ssh', 'q-gone', 'ssh'), accounts, hosts), { kind: 'ssh' }, 'a quick connection that is gone');
   assert.deepEqual(pasteTarget(pane('shell', 'cmd', 'C:\\Windows\\System32\\cmd.exe'), accounts, hosts), { kind: 'shell', flavor: 'cmd' });
   assert.equal(shellFlavor(pane('shell', 'gitbash', 'C:\\Program Files\\Git\\bin\\bash.exe')), 'posix');
   assert.equal(shellFlavor(pane('shell', 'wsl:Ubuntu', 'wsl.exe')), 'wsl');
@@ -121,9 +123,9 @@ test('pasteTarget: Claude by the pane\'s account; Codex/opencode as an agent; sh
 
 test('uploadDest: same data as the metrics; only the secret\'s name', () => {
   const h = host('h1', 'srv.example.com', { user: 'root', port: 2222, authMethod: 'password', hasPassword: true, proxyJump: ' j@b ' });
-  assert.deepEqual(uploadDest(h), { host: 'srv.example.com', port: 2222, user: 'root', identitiesOnly: false, jump: 'j@b', secretKey: 'host:h1:password' });
+  assert.deepEqual(uploadDest(h), { host: 'srv.example.com', port: 2222, user: 'root', identitiesOnly: false, jump: 'j@b', secretKey: 'host:h1:password', hostId: 'h1' });
   const k = host('h2', 'b.example.com', { authMethod: 'key', identityFile: 'C:\\k\\id_ed25519' });
-  assert.deepEqual(uploadDest(k), { host: 'b.example.com', port: 22, identity: 'C:\\k\\id_ed25519', identitiesOnly: true });
+  assert.deepEqual(uploadDest(k), { host: 'b.example.com', port: 22, identity: 'C:\\k\\id_ed25519', identitiesOnly: true, hostId: 'h2' });
 });
 
 test('tooLargeMb: translates Rust\'s size error', () => {

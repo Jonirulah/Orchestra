@@ -227,19 +227,23 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
 ## Funciones
 
 **Terminales y diseños**
-- Cuadrícula ajustable (1×1, 2×1, 1×2, 2×2, 3×3, 4×4 …) con divisores alineados que se arrastran, varios espacios de trabajo
-  (pestañas), maximizar, búsqueda en el panel y arrastrar y soltar.
+- Cuadrícula ajustable (1×1, 2×1, 1×2, 2×2, 3×3, 4×4 …, *1 + 2* y *Automática*, que crece con el número de paneles) con divisores
+  alineados que se arrastran, varios espacios de trabajo (pestañas) que se reordenan y entre los que se mueven paneles, maximizar,
+  búsqueda en el panel y arrastrar y soltar.
 - PTY reales (ConPTY). La salida se guarda en un búfer (2 MiB por terminal) y se reproduce al volver la ventana desde la bandeja.
 - PowerShell, cmd, Git Bash y las distribuciones de WSL se detectan automáticamente.
-- Menús contextuales (barra lateral, cuentas, fondo de la cuadrícula, barra de estado) y paleta de comandos (`Ctrl+Shift+P`).
-- **Pegar imágenes** en un terminal (`Ctrl+V` con una imagen en el portapapeles, o soltando archivos de imagen en un panel): los
-  paneles locales reciben la ruta de un PNG guardado en una carpeta de caché; en los paneles SSH la imagen se sube antes al
-  servidor. **Copiar** va por el portapapeles del sistema con aviso visible («Copiado» / error), también desde aplicaciones que usan
+- Menús contextuales (barra lateral, cuentas, fondo de la cuadrícula, barra de estado) y paleta de comandos (`Ctrl+Shift+P`),
+  que también salta a cualquier panel abierto. Cada host SSH guardado lista sus sesiones abiertas con su estado en la barra lateral.
+- **Pegar imágenes** en un terminal (`Ctrl+V` con una imagen en el portapapeles): los paneles locales reciben la ruta de un PNG
+  guardado en una carpeta de caché; en los paneles SSH la imagen se sube antes al servidor. **Soltar cualquier archivo** en un
+  panel: los paneles locales reciben su ruta; los SSH lo suben a una carpeta privada del servidor (se borra al cerrar el panel) y
+  reciben la ruta remota. **Copiar** va por el portapapeles del sistema con aviso visible («Copiado» / error), también desde aplicaciones que usan
   el ratón (mantén `Mayús` para seleccionar) y por OSC 52.
 
 **SSH**
-- Lista de hosts con grupos y etiquetas, importación de `~/.ssh/config`, conexión rápida (`usuario@host:puerto`), sesión `tmux`
-  persistente opcional, host de salto, y color y notas por host.
+- Lista de hosts con carpetas anidadas y etiquetas; importación desde `~/.ssh/config` (eligiendo los hosts; `Include` y `Host *`
+  resueltos como hace ssh) o desde un archivo de hosts (Orchestra, Whip, Agentrium); conexión rápida (`usuario@host:puerto`) como
+  host sin guardar con Archivos y reenvío de puertos; sesión `tmux` persistente opcional, host de salto, y color y notas por host.
 - **Bóveda**: las contraseñas y frases de paso de las claves se guardan en el **Administrador de credenciales de Windows** (nunca en
   el archivo de estado) y se entregan a `ssh.exe` mediante un ayudante `SSH_ASKPASS`, de modo que no se teclea nada en el terminal.
 - **Política de claves de host** para hosts con secreto guardado: *Confirmar hosts nuevos* (por defecto; enseña primero la huella) o
@@ -248,7 +252,10 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   servidor con una de tus cuentas de Claude, mediante un token de `claude setup-token` guardado en el Administrador de credenciales.
   Orchestra teclea el token en la sesión SSH tras un intercambio (sin eco), nunca en argumentos, ficheros ni en el estado; no se instala
   nada en el servidor. Lee los [riesgos](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) antes de activarlo.
-  Opcionalmente *mantenido vivo* en una sesión tmux del servidor, para que sobreviva a una conexión caída o a cerrar Orchestra.
+  Opcionalmente *mantenido vivo* en una sesión tmux del servidor, para que sobreviva a una conexión caída o a cerrar Orchestra; un
+  panel mantenido vivo se puede soltar y volver a enganchar, y uno normal pasarse a tmux después (*Mantener vivo*). Una
+  cuenta también puede ser **solo un token** (sin carpeta ni sesión en este equipo), usada solo para esto. Cada host puede tener su
+  propia cuenta o **etiqueta de cuentas**, y un clic en el host abre Claude allí con ella (Mayús+clic: el shell).
 - Gestor de claves SSH: lista las claves de `~/.ssh`, genera una clave ed25519, copia la clave pública e instálala en un servidor.
 - **Reconexión automática** con espera creciente cuando se cae una sesión ya establecida (barra con cuenta atrás, *Reconectar
   ya*, *Cancelar*) e **insignia de latencia** en la cabecera de cada panel SSH (verde / ámbar / rojo; el tooltip da última,
@@ -285,10 +292,17 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
 - **GitHub Copilot CLI y Qwen Code** como agentes *experimentales* (hechos a partir de su documentación, sin verificar en vivo):
   una cuenta y paneles cuando su programa está en el `PATH`, nada más. Cada agente es una entrada de `src/lib/agentkinds.json`;
   cómo añadir uno se explica en la [guía de usuario](docs/USER_GUIDE.md#adding-an-agent).
-- Elige o cambia la cuenta por terminal; al cambiar, se relanza la conversación del panel con la otra cuenta.
+- Elige o cambia la cuenta por terminal; al cambiar, se relanza la conversación del panel con la otra cuenta (también un Claude en
+  un host SSH y, si quieres, una sola cuenta para todos los paneles de Claude de un host). Las cuentas del mismo plan se pueden
+  enlazar como una suscripción: comparten uso y marcas de límite.
 - **Cambio de cuenta al llegar al límite** (opcional): cuando un terminal de Claude muestra su aviso de límite, su conversación
-  sigue en la siguiente cuenta libre (desactivado por defecto).
+  sigue en la siguiente cuenta libre, dentro de la etiqueta del panel si se abrió con una (desactivado por defecto). Las marcas de
+  límite sobreviven a un reinicio y los menús de cuentas las muestran. Claude en hosts SSH tiene su propia opción para esto.
 - Las conversaciones de Claude **se retoman tras reiniciar** (`claude --resume <id>`).
+- Los paneles de Claude **hibernan** (el botón de la luna, o solos tras un rato inactivos; desactivado de serie) y retoman la
+  misma conversación con un clic. Un **selector de conversaciones** abre cualquier conversación guardada de la carpeta del panel
+  (en él o en uno nuevo), y los paneles toman el nombre de su carpeta, el que Claude da a la conversación o el tuyo (doble clic en
+  el título).
 - **Opciones de arranque de Claude**: no preguntar la confianza de la carpeta, arrancar saltando permisos y limitar los
   subagentes (todo opcional).
 - **Addon Second Opinion** (Ajustes → Addons, apagado por defecto): tus agentes piden opinión a modelos de otra familia (Gemini
@@ -300,7 +314,9 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   consulta a Anthropic **opcional** que funciona incluso sin ningún terminal abierto.
 - **Árbol de agentes activos** con estado, tareas, subagentes y tokens por sesión (hilo principal y subagentes por separado); clic
   para enfocar el terminal. **`Ctrl+Shift+A`** salta al siguiente agente que te espera (también en otras pestañas) y la lista
-  *Necesitan atención* los enseña todos; aviso de Windows opcional cuando Orchestra no está delante. **Visor de subagentes**: un cajón de solo lectura que sigue en directo la transcripción de un subagente,
+  *Necesitan atención* los enseña todos; aviso de Windows opcional cuando Orchestra no está delante (un clic en él lleva a ese panel), y la barra de tareas sigue
+  parpadeando mientras uno espera. Un panel que **terminó sin que lo vieras** mantiene un marco verde (y su pestaña un punto verde)
+  hasta que lo enfocas; no suena nada para el panel que estás mirando. **Visor de subagentes**: un cajón de solo lectura que sigue en directo la transcripción de un subagente,
   con el **recibo** del subagente arriba (lo que de verdad ejecutó y cambió, contado por código).
 - **Reglas de guarda** (Ajustes → Reglas): tus propias reglas `warn` / `block`, que se comprueban antes de que un agente use una herramienta
   (Claude Code; terminales de Codex y Antigravity con sus hooks activados). Los agentes pueden listarlas pero no cambiarlas.
@@ -382,9 +398,12 @@ Notas:
 - Para SSH necesitas el cliente OpenSSH (`ssh.exe`, una característica opcional de Windows que suele venir ya instalada). Para la
   etiqueta de git necesitas `git` en el `PATH`. Para los agentes necesitas la CLI del propio agente (`claude`, `codex`, `opencode`,
   `agy`) en el `PATH`; Second Opinion necesita además Node.js.
-- **Dónde están tus datos:** `%APPDATA%\dev.orchestra.app\` (`state.json`, `quota\`, `mcp\`, `bin\`). Define la variable de entorno
-  `ORCHESTRA_DATA_DIR` con una carpeta para usar esa carpeta en su lugar (útil para uso portátil o para probar sin tocar tus datos).
-  Los secretos viven en el Administrador de credenciales de Windows, con el nombre de servicio `dev.orchestra.app`.
+- **Dónde están tus datos:** `%APPDATA%\dev.orchestra.app\` (`state.json`, `quota\`, `mcp\`, `bin\`). Los secretos viven en el
+  Administrador de credenciales de Windows, con el nombre de servicio `dev.orchestra.app`. Abrir Orchestra otra vez trae al frente
+  el que ya está abierto. `ORCHESTRA_INSTANCE=<nombre>` o `ORCHESTRA_DATA_DIR=<carpeta nueva vacía>` arranca una **instancia aparte**
+  con sus propios datos, secretos guardados (`dev.orchestra.app-<nombre>`) y perfil de ventana, marcada con una etiqueta, que funciona
+  junto a la normal; una carpeta de datos que ya usó una versión anterior sigue siendo una copia portátil de la normal, con sus
+  secretos guardados ([detalles](docs/USER_GUIDE.md#troubleshooting)).
 
 ## Primeros pasos
 
@@ -416,8 +435,11 @@ Funcionan aunque un terminal tenga el foco. Todavía no se pueden reasignar. La 
 | `Ctrl+Shift+Enter` | Maximizar / restaurar el panel enfocado |
 | `Ctrl+Shift+F` | Buscar en el panel enfocado |
 | `Alt+←` `Alt+→` `Alt+↑` `Alt+↓` | Mover el foco entre paneles |
+| `Alt+Shift+←` `→` `↑` `↓` | Intercambiar el panel con foco con su vecino |
 | `Alt+1` … `Alt+9` | Ir al panel número N |
 | `Ctrl+PageUp` / `Ctrl+PageDown` | Espacio de trabajo anterior / siguiente |
+| `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` | Mover el espacio de trabajo a la izquierda / derecha |
+| `Ctrl+Alt+1` … `Ctrl+Alt+9` | Ir al espacio de trabajo número N |
 | `Ctrl++` / `Ctrl+-` | Fuente del terminal más grande / más pequeña |
 | `Ctrl+0` | Restablecer el tamaño de fuente del terminal |
 | `Ctrl+C` | Copiar si hay selección (si no, se envía al programa) |
@@ -498,9 +520,9 @@ cd src-tauri; cargo test       # pruebas de Rust (ConPTY real, HTTP local, anali
 La interfaz también funciona en un navegador normal (`npm run dev`, abre http://127.0.0.1:1420/) en **modo demo** con datos falsos,
 que es como se hicieron las capturas.
 
-Para probar una compilación real sin tocar tus datos, define `ORCHESTRA_DATA_DIR` con una carpeta vacía (y
-`WEBVIEW2_USER_DATA_FOLDER` con otra) antes de arrancarla. El servidor MCP prefiere un puerto fijo (47821), así que dos instancias no
-pueden tenerlo a la vez. Los detalles para contribuir están en [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) (en inglés).
+Para probar una compilación real sin tocar tus datos, arráncala con `ORCHESTRA_INSTANCE=qa` (o con `ORCHESTRA_DATA_DIR` apuntando a
+una carpeta vacía): una instancia aparte con sus propios datos, servicio de la bóveda y perfil de WebView2, junto a tu Orchestra
+normal. El servidor MCP prefiere un puerto fijo (47821), así que la segunda instancia usa otro. Los detalles para contribuir están en [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) (en inglés).
 
 ## Estructura del proyecto
 

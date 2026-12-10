@@ -2,11 +2,14 @@
 import type { AccountPolicy } from './policy.ts';
 import { HOST_KEY_POLICIES } from './model.ts';
 import type { HostKeyPolicy } from './model.ts';
+import { cleanLayoutId } from './gridlayout.ts';
+import type { LayoutId } from './gridlayout.ts';
 import { THEME_IDS, isCustomThemeId } from './themes.ts';
 import { LANGUAGE_SETTINGS, t } from './i18n.ts';
 import type { LanguageSetting } from './i18n.ts';
 import { RECONNECT_CODES } from './reconnect.ts';
 import type { ReconnectCodes } from './reconnect.ts';
+import { HIBERNATE_CHOICES } from './lifecycle.ts';
 import { ACCOUNTS_FILTERS, ACCOUNTS_SORTS } from './accountview.ts';
 import type { AccountsFilter, AccountsSort } from './accountview.ts';
 import { HOSTS_SORTS, cleanFolderList } from './hostview.ts';
@@ -19,6 +22,8 @@ import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
 import { SI_DEFAULT_FILES, SI_DEFAULT_GLOBS, SI_DEFAULT_LINES, SI_LEVELS, SI_LIMITS, cleanGlobs, cleanTrigger } from './simode.ts';
 import type { SiLevel, SiTrigger } from './simode.ts';
+import { cleanSidebarLayout, defaultSidebarLayout } from './sidebarlayout.ts';
+import type { SidebarLayout } from './sidebarlayout.ts';
 
 /** Must match `version` in src-tauri/tauri.conf.json (a test watches it). */
 export const APP_VERSION = '0.6.2';
@@ -35,8 +40,12 @@ export const MD_COLOR_KEYS = ['h1', 'bold', 'italic'] as const;
 export interface Settings {
   // --- General ---
   closeToTray: boolean;
-  /** Ask for a second click when closing a pane whose process is alive. */
+  /** Ask for a second click when closing a pane whose process is alive (and ask before closing a tab with busy agents). */
   confirmClose: boolean;
+  /** A tab saved (or opened from a saved tab) keeps its saved copy up to date by itself (savedws.ts `autosaveInto`). */
+  autosaveTabs: boolean;
+  /** Layout a new tab starts with: 'auto', '1+2' or a uniform preset id (gridlayout.ts LAYOUT_IDS). */
+  defaultLayout: LayoutId;
   /** Accent color (#rrggbb). */
   accent: string;
   /** Opacity of the window background in % (30..100); 100 = opaque (as always). Text is never transparent. */
@@ -55,8 +64,12 @@ export interface Settings {
   statusBarAdapt: boolean;
   /** Seconds between lines of the server's remote metrics (2..10). */
   remoteMetricsInterval: number;
+  /** Compact footer under each visible pane with the load of its machine (see panemetrics.ts). */
+  paneMetrics: boolean;
   /** Look for new versions on GitHub at startup and every 6 h (see updatecheck.ts). */
   autoUpdate: boolean;
+  /** Sidebar sections (shown, order, collapsed) and the quota footer (sidebarlayout.ts). */
+  sidebarLayout: SidebarLayout;
   // --- Terminal ---
   /** Name of a font (or a CSS list if custom). */
   fontFamily: string;
@@ -97,6 +110,8 @@ export interface Settings {
   scanIntervalSec: number;
   notifyPermission: boolean;
   notifyDone: boolean;
+  /** Flash the taskbar button while an agent waits for you and the window is behind (until you come back or nothing waits). */
+  flashTaskbar: boolean;
   /** Sound when an agent needs the user (goes to 'waiting'). Independent of the on-screen notice; 'none' turns it off. */
   soundAttention: SoundId;
   /** Sound when an agent finishes (busy → idle). Independent of the on-screen notice. */
@@ -105,6 +120,9 @@ export interface Settings {
   soundVolume: number;
   /** When Orchestra reopens, each Claude pane resumes its conversation (`claude --resume <id>`) instead of starting a new one. */
   restoreClaudeSessions: boolean;
+  /** Minutes without output or input after which an idle Claude pane hibernates (its process closes, a click resumes the same
+   *  conversation; lifecycle.ts). 0 = never. Kept-alive panes never hibernate by themselves. */
+  hibernateMinutes: number;
   /** Cache minutes below which it is marked "about to go cold". */
   cacheWarnMin: number;
   /** Floating card when hovering an agent in the sidebar. */
@@ -122,8 +140,21 @@ export interface Settings {
   /** If an account's token expired, the automatic query asks Claude Code to renew it (`claude auth status`). */
   usageRenew: boolean;
   /** Run Claude Code on SSH hosts with an account's `claude setup-token` token (delivered by a handshake; see docs/SECURITY.md).
-   *  Off by default; never imported from a pasted JSON or a backup. */
+   *  Off by default; never imported from a pasted JSON or a backup (except the encrypted backup's trust restore, trustrestore.ts). */
   remoteClaude: boolean;
+  /** With `remoteClaude` on and an account holding a token, a click on a saved host opens Claude there (the host's default
+   *  account or tag); Shift+click, Shift+Enter in the palette and "Connect (shell)" open the shell. No effect otherwise.
+   *  Turned on whenever remote Claude is turned on; off for states that had remote Claude on before it existed. */
+  hostClickClaude: boolean;
+  /** Rotation on usage limit also for Claude on SSH hosts (remoterotate.ts): a limit notice in a remote pane relaunches it with
+   *  ANOTHER account's token, sent to that host without a click. Needs `autoRotateOnLimit` and `remoteClaude` too. Off by
+   *  default, turned on through a confirmation; never imported from a pasted JSON or a backup, never exported (except the encrypted
+   *  backup's trust restore, trustrestore.ts). */
+  autoRotateRemote: boolean;
+  /** Send the agent variables (`agentEnv` and the account's own) to Claude on SSH hosts, inside the token handshake (never on
+   *  a command line or in a file). Off by default: they were written for this computer's agents and may hold keys; never
+   *  imported, never exported. */
+  remoteAgentEnv: boolean;
   /** Auto-compact when idle (experimental, off by default). */
   autoCompact: boolean;
   /** Minimum context (thousands of tokens) to compact. */
@@ -220,15 +251,23 @@ export interface Settings {
   hostFoldersCollapsed: string[];
   /** Agent accounts Second Opinion was registered in when it was switched off (its switch turns it back on there). */
   soLastTargets: string[];
+  // --- Data ---
+  /** Encrypted backups carry this PC's name in their readable header, shown before the passphrase is asked (encbackup.rs). */
+  backupDeviceName: boolean;
   // --- Internal (not shown in the dialog) ---
   sidebarWidth: number;
   sidebarOpen: boolean;
   lastAccountId?: string;
+  /** Last account "Open Claude here → Automatic" picked (round-robin and ties among the accounts with a token). Its own
+   *  pointer, so a remote pick (maybe a token-only account) never moves the local rotation. */
+  lastRemoteAccountId?: string;
 }
 
 export const DEFAULTS: Settings = {
   closeToTray: true,
   confirmClose: true,
+  autosaveTabs: true,
+  defaultLayout: '2x2',
   accent: '#f5b942',
   windowOpacity: 100,
   windowEffect: 'none',
@@ -238,7 +277,9 @@ export const DEFAULTS: Settings = {
   statusBarInterval: DEFAULT_INTERVAL,
   statusBarAdapt: false,
   remoteMetricsInterval: DEFAULT_RM_INTERVAL,
+  paneMetrics: false,
   autoUpdate: true,
+  sidebarLayout: defaultSidebarLayout(),
   fontFamily: 'Cascadia Code',
   fontSize: 13,
   lineHeight: 1.12,
@@ -264,10 +305,12 @@ export const DEFAULTS: Settings = {
   scanIntervalSec: 2,
   notifyPermission: true,
   notifyDone: true,
+  flashTaskbar: true,
   soundAttention: 'chime',
   soundDone: 'bell',
   soundVolume: 60,
   restoreClaudeSessions: true,
+  hibernateMinutes: 0,
   cacheWarnMin: 5,
   agentCard: true,
   agentCardDelayMs: 600,
@@ -277,6 +320,9 @@ export const DEFAULTS: Settings = {
   usageQueryMin: 5,
   usageRenew: true,
   remoteClaude: false,
+  hostClickClaude: true,
+  autoRotateRemote: false,
+  remoteAgentEnv: false,
   autoCompact: false,
   autoCompactCtxK: 150,
   autoCompactAfterMin: 50,
@@ -323,6 +369,7 @@ export const DEFAULTS: Settings = {
   hostFolders: [],
   hostFoldersCollapsed: [],
   soLastTargets: [],
+  backupDeviceName: true,
   sidebarWidth: 290,
   sidebarOpen: true,
 };
@@ -372,9 +419,9 @@ export const LIMITS = {
 
 /** Keys that "Reset section" resets in each section with settings. */
 export const SECTION_KEYS = {
-  general: ['closeToTray', 'confirmClose', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'autoUpdate'],
+  general: ['closeToTray', 'confirmClose', 'autosaveTabs', 'defaultLayout', 'accent', 'windowOpacity', 'windowEffect', 'language', 'statusBar', 'statusBarItems', 'statusBarInterval', 'statusBarAdapt', 'remoteMetricsInterval', 'paneMetrics', 'autoUpdate', 'sidebarLayout'],
   terminal: ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'claudeThemes', 'claudeThemeSet', 'claudeMarkdownColor', 'claudeMdColors', 'cursorStyle', 'cursorBlink', 'scrollback', 'copyOnSelect', 'pasteImages', 'rightClick', 'bell', 'theme', 'gitChip', 'gitCounts', 'gitIntervalSec', 'gitTrackFolder'],
-  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
+  agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'flashTaskbar', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'hibernateMinutes', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
   sshkeys: [
     'sshHostKeyPolicy', 'sftpDownloadDir', 'sftpAskDownload', 'portsDetect', 'portsAutoOpen',
@@ -431,6 +478,8 @@ export function clampSettings(raw: unknown): Settings {
   const s: Settings = {
     closeToTray: bool(r.closeToTray, D.closeToTray),
     confirmClose: bool(r.confirmClose, D.confirmClose),
+    autosaveTabs: bool(r.autosaveTabs, D.autosaveTabs),
+    defaultLayout: cleanLayoutId(r.defaultLayout, D.defaultLayout),
     accent: isHexColor(r.accent) ? r.accent.toLowerCase() : D.accent,
     windowOpacity: num(r.windowOpacity, LIMITS.windowOpacity, D.windowOpacity),
     windowEffect: oneOf(r.windowEffect, WINDOW_EFFECTS, D.windowEffect),
@@ -440,7 +489,9 @@ export function clampSettings(raw: unknown): Settings {
     statusBarInterval: cleanInterval(r.statusBarInterval),
     statusBarAdapt: bool(r.statusBarAdapt, D.statusBarAdapt),
     remoteMetricsInterval: cleanRmInterval(r.remoteMetricsInterval),
+    paneMetrics: bool(r.paneMetrics, D.paneMetrics),
     autoUpdate: bool(r.autoUpdate, D.autoUpdate),
+    sidebarLayout: cleanSidebarLayout(r.sidebarLayout),
     fontFamily: cleanFont(r.fontFamily, D.fontFamily),
     fontSize: num(r.fontSize, LIMITS.fontSize, D.fontSize),
     lineHeight: num(r.lineHeight, LIMITS.lineHeight, D.lineHeight, 2),
@@ -467,10 +518,12 @@ export function clampSettings(raw: unknown): Settings {
     scanIntervalSec: num(r.scanIntervalSec, LIMITS.scanIntervalSec, D.scanIntervalSec),
     notifyPermission: bool(r.notifyPermission, D.notifyPermission),
     notifyDone: bool(r.notifyDone, D.notifyDone),
+    flashTaskbar: bool(r.flashTaskbar, D.flashTaskbar),
     soundAttention: cleanSoundId(r.soundAttention, D.soundAttention),
     soundDone: cleanSoundId(r.soundDone, D.soundDone),
     soundVolume: num(r.soundVolume, LIMITS.soundVolume, D.soundVolume),
     restoreClaudeSessions: bool(r.restoreClaudeSessions, D.restoreClaudeSessions),
+    hibernateMinutes: typeof r.hibernateMinutes === 'number' && HIBERNATE_CHOICES.includes(r.hibernateMinutes) ? r.hibernateMinutes : D.hibernateMinutes,
     cacheWarnMin: num(r.cacheWarnMin, LIMITS.cacheWarnMin, D.cacheWarnMin),
     agentCard: bool(r.agentCard, D.agentCard),
     agentCardDelayMs: num(r.agentCardDelayMs, LIMITS.agentCardDelayMs, D.agentCardDelayMs),
@@ -480,6 +533,11 @@ export function clampSettings(raw: unknown): Settings {
     usageQueryMin: num(r.usageQueryMin, LIMITS.usageQueryMin, D.usageQueryMin),
     usageRenew: bool(r.usageRenew, D.usageRenew),
     remoteClaude: bool(r.remoteClaude, D.remoteClaude),
+    // Migration: a state from before this setting that already had remote Claude on gets it OFF, so updating never turns a
+    // click into a token send by itself. Turning remote Claude on from now on sets it on (store `setting`).
+    hostClickClaude: bool(r.hostClickClaude, r.hostClickClaude === undefined && r.remoteClaude === true ? false : D.hostClickClaude),
+    autoRotateRemote: bool(r.autoRotateRemote, D.autoRotateRemote),
+    remoteAgentEnv: bool(r.remoteAgentEnv, D.remoteAgentEnv),
     autoCompact: bool(r.autoCompact, D.autoCompact),
     autoCompactCtxK: num(r.autoCompactCtxK, LIMITS.autoCompactCtxK, D.autoCompactCtxK),
     autoCompactAfterMin: num(r.autoCompactAfterMin, LIMITS.autoCompactAfterMin, D.autoCompactAfterMin),
@@ -526,12 +584,14 @@ export function clampSettings(raw: unknown): Settings {
     hostFolders: cleanFolderList(r.hostFolders),
     hostFoldersCollapsed: cleanFolderList(r.hostFoldersCollapsed),
     soLastTargets: cleanFolderList(r.soLastTargets),
+    backupDeviceName: bool(r.backupDeviceName, D.backupDeviceName),
     sidebarWidth: num(r.sidebarWidth, LIMITS.sidebarWidth, D.sidebarWidth),
     sidebarOpen: bool(r.sidebarOpen, D.sidebarOpen),
   };
   // The badge thresholds are ordered: "bad" always above "warn".
   if (s.latencyBadMs <= s.latencyWarnMs) s.latencyBadMs = s.latencyWarnMs + 1; // warn ≤ 2000 < 5000: always fits
   if (typeof r.lastAccountId === 'string' && r.lastAccountId) s.lastAccountId = r.lastAccountId.slice(0, 100);
+  if (typeof r.lastRemoteAccountId === 'string' && r.lastRemoteAccountId) s.lastRemoteAccountId = r.lastRemoteAccountId.slice(0, 100);
   return s;
 }
 
@@ -539,6 +599,9 @@ export function clampSettings(raw: unknown): Settings {
 export function resetSection(cur: Settings, section: SectionId): Settings {
   const out: Settings = { ...cur };
   for (const k of SECTION_KEYS[section]) (out as unknown as Record<string, unknown>)[k] = DEFAULTS[k];
+  // DEFAULTS is shared: the layout gets its own copy (a later change must never write into DEFAULTS). What is collapsed is
+  // not a setting one resets: it stays.
+  if (out.sidebarLayout !== cur.sidebarLayout) out.sidebarLayout = { ...cleanSidebarLayout(out.sidebarLayout), collapsed: [...cleanSidebarLayout(cur.sidebarLayout).collapsed] };
   return out;
 }
 
@@ -546,8 +609,16 @@ export type ImportResult =
   | { ok: true; settings: Settings; applied: string[]; ignored: string[] }
   | { ok: false; error: string };
 
+/** What changing one setting writes: turning remote Claude on (always through its confirmation, which says so) also turns
+ *  "Clicking a host opens Claude" on. */
+export function settingPatch<K extends keyof Settings>(cur: Pick<Settings, 'remoteClaude'>, key: K, value: Settings[K]): Partial<Settings> {
+  const patch = { [key]: value } as Partial<Settings>;
+  if (key === 'remoteClaude' && value === true && !cur.remoteClaude) patch.hostClickClaude = true;
+  return patch;
+}
+
 /** Settings that neither a pasted JSON nor a backup change: they grant access or free rein, only changed by hand. */
-export const NEVER_IMPORTED_KEYS = ['usageQuery', 'claudeTrustFolder', 'claudeBypass', 'remoteClaude'] as const;
+export const NEVER_IMPORTED_KEYS = ['usageQuery', 'claudeTrustFolder', 'claudeBypass', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv'] as const;
 
 /** Reads a JSON pasted by the user and merges it over the current settings (validated with clampSettings). */
 export function parseImport(text: string, cur: Settings): ImportResult {
@@ -557,12 +628,12 @@ export function parseImport(text: string, cur: Settings): ImportResult {
   const known = new Set(Object.keys(DEFAULTS).concat('lastAccountId'));
   // The usage query reads a token: it is only turned on from the dialog (with its confirmation), never through a pasted JSON.
   // Trusting folders and skipping permissions give Claude free rein: only turned on by hand in Settings (see NEVER_IMPORTED_KEYS).
-  // Remote Claude sends an account token to a server: same rule.
+  // Remote Claude sends an account token to a server: same rule, and so does making a click on a host send one.
   const NEVER_IMPORTED: string[] = [...NEVER_IMPORTED_KEYS];
   const applied = Object.keys(raw).filter((k) => known.has(k) && !NEVER_IMPORTED.includes(k));
   const ignored = Object.keys(raw).filter((k) => !known.has(k) || NEVER_IMPORTED.includes(k));
   if (!applied.length) return { ok: false, error: t('store.import.noKnownSettings') };
-  const merged = { ...cur, ...raw, usageQuery: cur.usageQuery, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude };
+  const merged = { ...cur, ...raw, usageQuery: cur.usageQuery, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote, remoteAgentEnv: cur.remoteAgentEnv };
   return { ok: true, settings: clampSettings(merged), applied, ignored };
 }
 

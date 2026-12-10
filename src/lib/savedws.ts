@@ -1,16 +1,39 @@
-// Saved workspaces: named copies of a tab so it can be reopened. Pure module (no Svelte or Tauri): tested with `node --test`.
+// Saved workspaces ("saved tabs"): named copies of a tab so it can be reopened, and the closed-tabs list. Pure module (no Svelte
+// or Tauri): tested with `node --test`.
 //
-// What is saved: the grid (columns, rows and their sizes) and, per pane, its place, kind, title, icon, folder, command and the reference
-// to the host or account. What is NOT: pane ids (they belong to live PTYs), the terminal output, the Claude session it hosted
-// (`lastSession`) nor anything that looks like a secret in the environment. Opening it creates a tab with new ids; Claude panes
-// start a NEW conversation (see `freshAgentSpec`): resuming the same session in two tabs at once would make them fight.
-import { restorableSpec, stripResume, uid } from './model.ts';
-import type { Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
+// What is saved: the grid (columns, rows and their sizes) and, per pane, its place, kind, title, icon, folder, command, the
+// reference to the host or account, its account tag and Super Intelligence level, and, for a Claude pane, its conversation
+// (`session` for a local one; the remote pane's own `remote` with its conversation id, folder, name, `claude` arguments and
+// kept-alive tmux session, plus `dest`, the host's destination when it was saved). What is NOT: pane ids (they belong to live
+// PTYs), the terminal output, a conversation the user ended, the host-reported account of a kept-alive session, nor anything that
+// looks like a secret in the environment. Opening it creates a tab with new ids; Duplicate starts NEW conversations (the
+// original is still open). A remote pane is rebuilt from its saved host and account at launch (store `refreshSshSpec`), and only
+// if the host still has the destination it was saved with: nothing saved can point a token at another server.
+//
+// Saved tabs travel in backups. Read from a FILE (`normalizeSaved(raw)` without `full`), only the plain fields are taken: no
+// remote pane, conversation, tag or level (a remote pane comes back as a plain SSH pane of its host). Only this computer's
+// state.json and a trusted encrypted restore read them `full`.
+import { cleanSleep } from './lifecycle.ts';
+import { cleanUserName } from './panename.ts';
+import { isSessionId, restorableSpec, stripResume, uid } from './model.ts';
+import type { GridMode, Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
+import { cleanMode } from './gridlayout.ts';
 import { cleanOverride } from './statusbar.ts';
 import type { ItemId } from './statusbar.ts';
+import { cleanRemote } from './remotelaunch.ts';
+import type { RemoteClaudePane } from './remotelaunch.ts';
+import { cleanLevel } from './simode.ts';
 
-/** Saved pane: what `Pane` has minus the live id and the Claude session. */
-export type SavedPane = Omit<Pane, 'id' | 'lastSession'>;
+/** A remote pane as saved: what the live pane remembers (without the host-reported `liveAccountId`) and the destination of its
+ *  host when it was saved (hostgrants.ts `destinationKey`). */
+export type SavedRemote = Omit<RemoteClaudePane, 'liveAccountId'> & { dest?: string };
+
+/** Saved pane: what `Pane` has minus the live id, the live session record, the runtime flags and the live `remote`. */
+export type SavedPane = Omit<Pane, 'id' | 'lastSession' | 'siHooked' | 'held' | 'remote'> & {
+  remote?: SavedRemote;
+  /** Local agent pane: the conversation it was in (resumed at launch if its transcript is still there). */
+  session?: string;
+};
 
 export interface SavedWorkspace {
   /** The saved entry's own id (`sw-…`), not any tab's. */
@@ -22,9 +45,14 @@ export interface SavedWorkspace {
   rows: number[];
   panes: SavedPane[];
   statusBarItems?: ItemId[];
+  /** Automatic or "1+2" (gridlayout.ts); absent = the plain grid. */
+  layout?: GridMode;
 }
 
-export const SAVED_LIMITS = { count: 100, name: 60, panes: 64, tracks: 8 } as const;
+/** A tab in the closed-tabs list: its snapshot, when it was closed and the saved tab it was linked to. */
+export interface ClosedTab extends SavedWorkspace { closedAt: number; savedId?: string }
+
+export const SAVED_LIMITS = { count: 100, name: 60, panes: 64, tracks: 8, closed: 20 } as const;
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 // eslint-disable-next-line no-control-regex
@@ -41,6 +69,9 @@ const nameKey = (s: string): string => cleanName(s).toLocaleLowerCase();
 /** Environment that isn't saved: the vault entry name (regenerated from the host) and any secret-looking key. */
 const SECRETISH = /pass(word|phrase)?|secret|token|credential|api_?key|auth/i;
 const ASKPASS_ENV = 'ORCHESTRA_ASKPASS_KEY';
+/** The askpass variables Orchestra sets itself (the entry name, and the in-app login channel of background calls, which a
+ *  pane never has): never saved, never taken from a file. */
+const isAskpassEnv = (k: string): boolean => k === ASKPASS_ENV || k.startsWith('ORCHESTRA_ASKPASS_');
 
 /** An agent's command without resuming anything: `--resume <id>` and `--continue` removed. */
 export function freshAgentSpec(spec: PaneSpec): PaneSpec {
@@ -58,17 +89,38 @@ function savedSpec(kind: PaneKind, spec: PaneSpec, cwd: string | undefined): Pan
   const dir = cwd || s.cwd;
   if (dir) out.cwd = dir;
   if (s.env && kind !== 'ssh') { // SSH: the environment is only the vault one, rebuilt from the host on open
-    const env = Object.fromEntries(Object.entries(s.env).filter(([k]) => k !== ASKPASS_ENV && !SECRETISH.test(k)));
+    const env = Object.fromEntries(Object.entries(s.env).filter(([k]) => !isAskpassEnv(k) && !SECRETISH.test(k)));
     if (Object.keys(env).length) out.env = env;
   }
   return out;
 }
 
-/**
- * From tab to saved entry. `liveCwd` = each pane's current folder according to the terminal (if known, it wins over the startup one).
- * Doesn't mutate `ws`.
- */
-export function toSaved(ws: Workspace, opts: { name: string; id?: string; now?: number; liveCwd?: Record<string, string | undefined> }): SavedWorkspace {
+const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
+
+export interface ToSavedOpts {
+  name: string;
+  id?: string;
+  now?: number;
+  /** Each pane's current folder according to the terminal (if known, it wins over the startup one). */
+  liveCwd?: Record<string, string | undefined>;
+  /** Keep each Claude pane's conversation (Save, autosave, the closed-tabs list). Duplicate leaves it out. */
+  sessions?: boolean;
+  /** Destination key of a saved host (hostgrants.ts `destinationKey`), stored with its remote panes. */
+  dest?: (hostId: string) => string | undefined;
+}
+
+/** A live remote pane as saved. */
+function savedRemote(r: unknown, dest: string | undefined): SavedRemote | undefined {
+  const c = cleanRemote(r);
+  if (!c) return undefined;
+  const { liveAccountId: _l, ...rest } = c;
+  const out: SavedRemote = { ...rest };
+  if (dest) out.dest = dest;
+  return out;
+}
+
+/** From tab to saved entry. Doesn't mutate `ws`. */
+export function toSaved(ws: Workspace, opts: ToSavedOpts): SavedWorkspace {
   const panes: SavedPane[] = ws.panes.slice(0, SAVED_LIMITS.panes).map((p) => {
     const sp: SavedPane = {
       col: p.col, row: p.row, colSpan: p.colSpan, rowSpan: p.rowSpan, parked: p.parked,
@@ -76,6 +128,23 @@ export function toSaved(ws: Workspace, opts: { name: string; id?: string; now?: 
       spec: savedSpec(p.kind, p.spec, p.kind === 'ssh' ? undefined : opts.liveCwd?.[p.id]),
     };
     if (p.ref) sp.ref = p.ref;
+    if (p.tagId && ID.test(p.tagId)) sp.tagId = p.tagId;
+    const si = cleanLevel(p.si);
+    if (si) sp.si = si;
+    if (p.kind === 'ssh' && p.ref && p.remote) {
+      const r = savedRemote(p.remote, opts.dest?.(p.ref));
+      if (r) sp.remote = r;
+    }
+    const ls = p.lastSession;
+    if (opts.sessions && p.kind === 'agent' && ls && !ls.ended && isSessionId(ls.id)) sp.session = ls.id;
+    // Hibernated or detached (lifecycle.ts): reopened the same way, never launched by itself. This computer only.
+    const sleep = cleanSleep(p.sleep);
+    if (sleep) sp.sleep = sleep;
+    // The pane's own name (panename.ts) and the title it goes back to; Claude's name for the conversation only with it.
+    const name = cleanUserName(p.name);
+    if (name) { sp.name = name; if (typeof p.baseTitle === 'string') sp.baseTitle = p.baseTitle.replace(CTRL, '').slice(0, 200); }
+    const auto = cleanUserName(p.autoName);
+    if (auto && opts.sessions) sp.autoName = auto;
     return sp;
   });
   const sw: SavedWorkspace = {
@@ -84,6 +153,8 @@ export function toSaved(ws: Workspace, opts: { name: string; id?: string; now?: 
   };
   const sbi = cleanOverride(ws.statusBarItems);
   if (sbi) sw.statusBarItems = sbi;
+  const mode = cleanMode(ws.layout);
+  if (mode) sw.layout = mode;
   return sw;
 }
 
@@ -91,15 +162,26 @@ export function toSaved(ws: Workspace, opts: { name: string; id?: string; now?: 
 export function fromSaved(sw: SavedWorkspace, name?: string): Workspace {
   const ws: Workspace = {
     id: uid('ws'), name: cleanName(name) || sw.name, cols: [...sw.cols], rows: [...sw.rows],
-    panes: sw.panes.map((p) => ({ ...JSON.parse(JSON.stringify(p)) as SavedPane, id: uid('t') })),
+    panes: sw.panes.map(paneFromSaved),
   };
   if (sw.statusBarItems) ws.statusBarItems = [...sw.statusBarItems];
+  const mode = cleanMode(sw.layout);
+  if (mode) ws.layout = mode;
   return ws;
 }
 
 /** Copy of an open tab (Duplicate): same layout, new panes without a Claude session. */
 export function duplicateWorkspace(ws: Workspace, name: string, liveCwd?: Record<string, string | undefined>): Workspace {
   return fromSaved(toSaved(ws, { name, liveCwd }), name);
+}
+
+/** The pane of a saved entry as a live pane (new id). The conversation and the saved destination stay out: the store turns
+ *  `session` into `lastSession` with the account folder of THIS computer and checks `dest` against the host before launching. */
+export function paneFromSaved(p: SavedPane): Pane {
+  const { remote, session: _s, ...rest } = JSON.parse(JSON.stringify(p)) as SavedPane;
+  const pane: Pane = { ...rest, id: uid('t') };
+  if (remote) { const { dest: _d, ...r } = remote; pane.remote = r; }
+  return pane;
 }
 
 export function findByName(list: readonly SavedWorkspace[], name: string, exceptId?: string): SavedWorkspace | undefined {
@@ -188,7 +270,7 @@ function specOf(raw: unknown): PaneSpec | null {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(raw.env).slice(0, 64)) {
       if (typeof v !== 'string' || v.length > 4000 || v.includes('\u0000') || !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(k)) continue;
-      if (k === ASKPASS_ENV || SECRETISH.test(k)) continue;
+      if (isAskpassEnv(k) || SECRETISH.test(k)) continue;
       env[k] = v;
     }
     if (Object.keys(env).length) spec.env = env;
@@ -196,7 +278,11 @@ function specOf(raw: unknown): PaneSpec | null {
   return spec;
 }
 
-function paneOf(raw: unknown, cols: number, rows: number): SavedPane | null {
+/** How saved tabs are read. `full`: this computer's state.json (or a trusted encrypted restore): remote panes, conversations,
+ *  tags and levels are kept. Without it (anything read from or written to a file): only the plain fields. */
+export interface ReadOpts { full?: boolean }
+
+function paneOf(raw: unknown, cols: number, rows: number, opts: ReadOpts = {}): SavedPane | null {
   if (!isObj(raw)) return null;
   const kind = PANE_KINDS.includes(raw.kind as PaneKind) ? (raw.kind as PaneKind) : null;
   const spec = specOf(raw.spec);
@@ -211,38 +297,159 @@ function paneOf(raw: unknown, cols: number, rows: number): SavedPane | null {
   };
   const ref = cleanName(raw.ref);
   if (ref) p.ref = ref.slice(0, 200);
+  const name = cleanUserName(raw.name);
+  if (name) { p.name = name; if (typeof raw.baseTitle === 'string') p.baseTitle = raw.baseTitle.replace(CTRL, '').slice(0, 200); }
+  if (opts.full) {
+    if (typeof raw.tagId === 'string' && ID.test(raw.tagId)) p.tagId = raw.tagId;
+    const si = cleanLevel(raw.si);
+    if (si) p.si = si;
+    if (kind === 'ssh' && p.ref && isObj(raw.remote)) {
+      const dest = typeof raw.remote.dest === 'string' && raw.remote.dest.length <= 600 ? raw.remote.dest : undefined;
+      const r = savedRemote(raw.remote, dest);
+      if (r) p.remote = r;
+    }
+    if (kind === 'agent' && isSessionId(raw.session)) p.session = raw.session;
+    const sleep = cleanSleep(raw.sleep);
+    if (sleep) p.sleep = sleep;
+    const auto = cleanUserName(raw.autoName);
+    if (auto) p.autoName = auto;
+  }
   return p;
+}
+
+/** A plain copy of a saved pane (what a plain backup carries): no remote pane, conversation, tag or level. */
+export function plainSavedPane(p: SavedPane): SavedPane {
+  const { remote: _r, session: _s, tagId: _t, si: _i, sleep: _z, autoName: _a, ...rest } = p;
+  return rest;
 }
 
 /**
  * Saved list read from disk or from a backup: anything that isn't a list gives `[]` (states from before this feature), broken
  * entries are dropped, repeated ids are rebuilt, repeated names are numbered and it's trimmed to the cap.
  */
-export function normalizeSaved(raw: unknown): SavedWorkspace[] {
+export function normalizeSaved(raw: unknown, opts: ReadOpts = {}): SavedWorkspace[] {
   if (!Array.isArray(raw)) return [];
   const out: SavedWorkspace[] = [];
   const ids = new Set<string>();
   for (const r of raw) {
     if (out.length >= SAVED_LIMITS.count) break;
-    if (!isObj(r)) continue;
-    const cols = tracks(r.cols);
-    const rows = tracks(r.rows);
-    const name = cleanName(r.name);
-    if (!cols || !rows || !name || !Array.isArray(r.panes)) continue;
-    const panes = r.panes.slice(0, SAVED_LIMITS.panes).map((p) => paneOf(p, cols.length, rows.length)).filter((p): p is SavedPane => !!p);
-    let id = typeof r.id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/.test(r.id) ? r.id : uid('sw');
-    while (ids.has(id)) id = uid('sw');
-    ids.add(id);
-    const sw: SavedWorkspace = {
-      id, name: uniqueName(name, out.map((s) => s.name)),
-      savedAt: typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) && r.savedAt > 0 ? r.savedAt : 0,
-      cols, rows, panes,
-    };
-    const sbi = cleanOverride(r.statusBarItems);
-    if (sbi) sw.statusBarItems = sbi;
+    const sw = entryOf(r, ids, opts);
+    if (!sw) continue;
+    sw.name = uniqueName(sw.name, out.map((s) => s.name));
     out.push(sw);
   }
   return out;
+}
+
+/** One saved entry (or closed tab) read from disk or a file; null if broken. Takes a new id if it repeats one in `ids`. */
+function entryOf(r: unknown, ids: Set<string>, opts: ReadOpts): SavedWorkspace | null {
+  if (!isObj(r)) return null;
+  const cols = tracks(r.cols);
+  const rows = tracks(r.rows);
+  const name = cleanName(r.name);
+  if (!cols || !rows || !name || !Array.isArray(r.panes)) return null;
+  const panes = r.panes.slice(0, SAVED_LIMITS.panes).map((p) => paneOf(p, cols.length, rows.length, opts)).filter((p): p is SavedPane => !!p);
+  let id = typeof r.id === 'string' && ID.test(r.id) ? r.id : uid('sw');
+  while (ids.has(id)) id = uid('sw');
+  ids.add(id);
+  const sw: SavedWorkspace = {
+    id, name,
+    savedAt: typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) && r.savedAt > 0 ? r.savedAt : 0,
+    cols, rows, panes,
+  };
+  const sbi = cleanOverride(r.statusBarItems);
+  if (sbi) sw.statusBarItems = sbi;
+  const mode = cleanMode(r.layout);
+  if (mode) sw.layout = mode;
+  return sw;
+}
+
+/** A saved list as a plain backup carries it (see `plainSavedPane`). */
+export function plainSaved(list: readonly SavedWorkspace[]): SavedWorkspace[] {
+  return list.map((s) => ({ ...s, panes: s.panes.map(plainSavedPane) }));
+}
+
+// ---------- closed tabs ----------
+
+/** Closed-tabs list read from disk or a trusted restore: like `normalizeSaved`, plus when it was closed and its link (names may
+ *  repeat: two closed copies of one tab are two entries). Newest first, capped. */
+export function normalizeClosed(raw: unknown, opts: ReadOpts = {}): ClosedTab[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ClosedTab[] = [];
+  const ids = new Set<string>();
+  for (const r of raw) {
+    if (out.length >= SAVED_LIMITS.closed) break;
+    const sw = entryOf(r, ids, opts);
+    if (!sw || !sw.panes.length) continue;
+    const rr = r as Record<string, unknown>;
+    const c: ClosedTab = { ...sw, closedAt: typeof rr.closedAt === 'number' && Number.isFinite(rr.closedAt) && rr.closedAt > 0 ? rr.closedAt : 0 };
+    if (opts.full && typeof rr.savedId === 'string' && ID.test(rr.savedId)) c.savedId = rr.savedId;
+    out.push(c);
+  }
+  return out.sort((a, b) => b.closedAt - a.closedAt);
+}
+
+/** Puts a closed tab first. A tab without panes is not kept. Returns the list and the entries pushed out by the cap (their
+ *  kept-alive sessions are named to the user: nothing can reattach them any more). */
+export function pushClosed(list: readonly ClosedTab[], tab: ClosedTab): { list: ClosedTab[]; evicted: ClosedTab[] } {
+  if (!tab.panes.length) return { list: [...list], evicted: [] };
+  const all = [tab, ...list.filter((c) => c.id !== tab.id)];
+  return { list: all.slice(0, SAVED_LIMITS.closed), evicted: all.slice(SAVED_LIMITS.closed) };
+}
+
+/** Kept-alive tmux sessions named by these entries (`<title> (orch-…)`), for a notice. */
+export function keptSessions(list: readonly SavedWorkspace[]): string[] {
+  return list.flatMap((s) => s.panes.filter((p) => p.remote?.tmux).map((p) => `${p.title} (${p.remote!.tmux})`));
+}
+
+// ---------- autosave ----------
+
+/** What decides whether a linked saved tab must be rewritten (not its time or id). */
+export function savedSig(s: Pick<SavedWorkspace, 'cols' | 'rows' | 'panes' | 'layout' | 'statusBarItems'>): string {
+  return JSON.stringify([s.cols, s.rows, s.panes, s.layout ?? null, s.statusBarItems ?? null]);
+}
+
+/**
+ * Autosave of a linked tab: the saved entry `id` takes the tab's content when it changed (keeping its id and name). A tab
+ * with no panes never blanks it. Returns the same list when nothing changes (nothing to persist).
+ */
+export function autosaveInto(list: SavedWorkspace[], id: string, snap: SavedWorkspace): SavedWorkspace[] {
+  const cur = list.find((s) => s.id === id);
+  if (!cur || !snap.panes.length || savedSig(cur) === savedSig(snap)) return list;
+  return list.map((s) => (s.id === id ? { ...snap, id: s.id, name: s.name } : s));
+}
+
+// ---------- the same conversation in two panes ----------
+
+/** What identifies a pane's conversation: a local one (`l|account|id`), a remote one (`r|destination|id`) and a kept-alive
+ *  session (`t|destination|tmux`). Remote ones go by the host's destination, not its id (a restore may re-id hosts). */
+export interface ConvLike { kind: PaneKind; ref?: string; session?: string; remoteSession?: string; agentSession?: string; tmux?: string; dest?: string }
+
+export function convKeys(c: ConvLike): string[] {
+  const out: string[] = [];
+  if (c.kind === 'agent' && c.ref && isSessionId(c.session)) out.push(`l|${c.ref}|${c.session}`);
+  if (c.kind === 'ssh' && c.dest) {
+    if (c.remoteSession) out.push(`r|${c.dest}|${c.remoteSession}`);
+    if (c.agentSession) out.push(`a|${c.dest}|${c.agentSession}`); // a Codex / opencode conversation (plan F6.2)
+    if (c.tmux) out.push(`t|${c.dest}|${c.tmux}`);
+  }
+  return out;
+}
+
+/** Which of `want` (index -> its conversation) is already open in `open` (pane id + tab id -> its conversation): index -> where. */
+export function openConflicts(want: readonly ConvLike[], open: readonly (ConvLike & { paneId: string; wsId: string })[]): Map<number, { paneId: string; wsId: string }> {
+  const at = new Map<string, { paneId: string; wsId: string }>();
+  for (const o of open) for (const k of convKeys(o)) if (!at.has(k)) at.set(k, { paneId: o.paneId, wsId: o.wsId });
+  const out = new Map<number, { paneId: string; wsId: string }>();
+  want.forEach((w, i) => { for (const k of convKeys(w)) { const hit = at.get(k); if (hit) { out.set(i, hit); break; } } });
+  return out;
+}
+
+/** Every pane of the entry is already open, all in ONE tab: that tab (open it instead of a copy); otherwise null. */
+export function wholeTabOpenIn(count: number, conflicts: Map<number, { wsId: string }>): string | null {
+  if (!count || conflicts.size !== count) return null;
+  const tabs = new Set([...conflicts.values()].map((c) => c.wsId));
+  return tabs.size === 1 ? [...tabs][0] : null;
 }
 
 /**
@@ -253,7 +460,7 @@ export function mergeSaved(cur: readonly SavedWorkspace[], incoming: readonly Sa
   const list = [...cur];
   let added = 0;
   let skipped = 0;
-  const sig = (s: SavedWorkspace) => JSON.stringify([s.cols, s.rows, s.panes]);
+  const sig = (s: SavedWorkspace) => JSON.stringify([s.cols, s.rows, s.panes, s.layout ?? null]);
   for (const s of incoming) {
     const same = list.find((x) => x.id === s.id) ?? findByName(list, s.name);
     if (same && (same.id === s.id || sig(same) === sig(s))) { skipped++; continue; }

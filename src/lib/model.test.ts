@@ -4,9 +4,11 @@ import {
   newWorkspace, placePane, reflow, emptyCells, swapPanes, movePaneToCell, removePane,
   resizeTracks, neighbor, sshArgs, emptyHost, parseQuickConnect, equalTracks,
   normalizeHost, sshSpec, sshInstallKeySpec, activeSecretKey, hostSecretKey, exportHosts,
-  hostFromSshConfig, newConfigEntries,
-  effectiveHostKeyPolicy, hostKeyAction, hostKeyViaJump, HOSTKEY_JUMP_MSG, slug, accountDir,
+  effectiveHostKeyPolicy, hostKeyAction, hostKeyViaJump, HOSTKEY_JUMP_MSG, slug, accountDir, identitiesOnly,
 } from './model.ts';
+import { sftpDest } from './sftp.ts';
+import { rmReq } from './remotemetrics.ts';
+import { mcpHost } from './mcpsync.ts';
 import type { Pane, Workspace } from './model.ts';
 
 const mk = (id: string): Pane => ({
@@ -121,6 +123,25 @@ test('sshArgs: key with a file adds -i and IdentitiesOnly', () => {
   assert.ok(!sshArgs({ ...base, authMethod: 'key' }).includes('IdentitiesOnly=yes'));
 });
 
+test('a .pub key file means IdentitiesOnly for any method (1Password / agent keys), and every background call agrees', () => {
+  const agentPub = { ...base, identityFile: 'C:/Users/me/.ssh/op_key.pub' };
+  assert.ok(identitiesOnly(agentPub));
+  assert.ok(identitiesOnly({ ...agentPub, identityFile: ' C:/k/ID.PUB ' }), 'case and spaces');
+  const a = sshArgs(agentPub);
+  assert.equal(a[a.indexOf('-i') + 1], 'C:/Users/me/.ssh/op_key.pub');
+  assert.ok(a.includes('IdentitiesOnly=yes'));
+  // The background calls send the same decision to Rust.
+  assert.equal(sftpDest(agentPub).identitiesOnly, true);
+  assert.equal(rmReq({ ...agentPub, remoteMetrics: true }, 3)?.identitiesOnly, true);
+  assert.equal(mcpHost({ ...agentPub, agentAccess: 'full' }).identitiesOnly, true);
+  // A private key file with the "agent" method stays as before: ssh may still try the agent's other keys.
+  assert.ok(!identitiesOnly({ ...base, identityFile: 'C:/k/id_ed25519' }));
+  assert.ok(!identitiesOnly({ ...base, identityFile: 'C:/k/id.pub.bak' }));
+  assert.equal(sftpDest({ ...base, identityFile: 'C:/k/id_ed25519' }).identitiesOnly, false);
+  assert.ok(!identitiesOnly({ ...base, identityFile: '  ' }));
+  assert.ok(identitiesOnly({ ...base, authMethod: 'key', identityFile: 'C:/k/id_ed25519' }));
+});
+
 test('saved password: env carries only the key NAME and ssh a single attempt', () => {
   const h = { ...base, authMethod: 'password' as const, hasPassword: true };
   assert.equal(activeSecretKey(h), 'host:h-1:password');
@@ -176,19 +197,9 @@ test('exportHosts: no secrets, no vault flags or ids', () => {
   assert.equal(o.hosts[0].authMethod, 'password');
 });
 
-test('importing ~/.ssh/config: resolved data and existing aliases are skipped', () => {
-  const cfg = [
-    { alias: 'prod', hostname: '10.0.0.5', user: 'deploy', port: 2222, identityFile: '~/.ssh/id_prod', proxyJump: 'bastion' },
-    { alias: 'Bastion', hostname: 'b.example.com' },
-    { alias: 'solo' },
-  ];
-  const have = [{ ...base, name: 'bastion' }];
-  const fresh = newConfigEntries(cfg, have);
-  assert.deepEqual(fresh.map((c) => c.alias), ['prod', 'solo']);
-  const p = hostFromSshConfig(cfg[0]);
-  assert.deepEqual([p.name, p.host, p.user, p.port, p.authMethod, p.identityFile, p.proxyJump], ['prod', '10.0.0.5', 'deploy', 2222, 'key', '~/.ssh/id_prod', 'bastion']);
-  assert.equal(hostFromSshConfig(cfg[2]).host, 'solo');
-  assert.equal(hostFromSshConfig(cfg[2]).authMethod, 'agent');
+test('exportHosts: no MCP agent access (only the user grants it, on this machine)', () => {
+  const txt = exportHosts([{ ...base, agentAccess: 'full' }]);
+  assert.ok(!txt.includes('agentAccess') && !txt.includes('full'), txt);
 });
 
 test('installing a key: PowerShell pipes the .pub to ssh with escaped single quotes', () => {

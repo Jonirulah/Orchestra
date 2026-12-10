@@ -28,6 +28,7 @@
   async function check(): Promise<void> {
     busy = true; error = ''; note = ''; view = null;
     try {
+      await be.sshLoginRetry(uploadDest(host)).catch(() => {}); // a fresh check may ask for the login again after a Cancel
       view = rslView(await be.remoteClaudeSettingsRead(uploadDest(host)));
     } catch (e) { error = errText(e); }
     busy = false;

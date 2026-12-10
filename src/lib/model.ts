@@ -1,12 +1,16 @@
 // Pure model (no Svelte or Tauri) so it can be tested with `node --test`.
 // Erasable TS syntax only: no enums or namespaces.
+import { cleanSameAs } from './subgroups.ts';
+import { cleanFolderPath } from './folderpath.ts';
 import { t } from './i18n.ts';
 import type { ItemId } from './statusbar.ts';
 import { cleanEnvRows } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
 import type { SiLevel } from './simode.ts';
-import type { RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
-import { validRemoteDir } from './remotelaunch.ts';
+import type { Sleep } from './lifecycle.ts';
+import type { HostClaude, RemoteClaudePane, RemoteClaudeSpawn } from './remotelaunch.ts';
+import { cleanClaudeLogins, cleanHostClaude, validRemoteDir } from './remotelaunch.ts';
+import { cleanClaudeArgs } from './claudeargs.ts';
 import { KIND_IDS, commandHead, expandEnv, isLoginCommand, joinWin, kindOf, plainCommand, resumePattern, resumeSuffix } from './agentkinds.ts';
 
 export type PaneKind = 'shell' | 'ssh' | 'agent';
@@ -17,7 +21,7 @@ export interface PaneSpec {
   cwd?: string;
   env?: Record<string, string>;
   /** Remote Claude pane: Rust appends the remote command and delivers the account token (only its vault entry NAME is here).
-   *  Rebuilt from the saved host and account at every launch (see remotelaunch.ts); never saved in a backup or saved workspace. */
+   *  Rebuilt from the saved host and account at every launch (see remotelaunch.ts); never saved in a backup, a saved or a closed tab. */
   remoteClaude?: RemoteClaudeSpawn;
 }
 
@@ -43,7 +47,29 @@ export interface Pane {
   siHooked?: boolean;
   /** SSH pane that runs Claude Code on its host with an account token (see remotelaunch.ts). */
   remote?: RemoteClaudePane;
+  /** The account tag this pane was opened with (acctags.ts), local or remote: rotation on a usage limit and "Next account in
+   *  tag" stay inside it. Dropped when the tag is deleted or the user switches to an account outside it. */
+  tagId?: string;
+  /** A pane kept in its tab but not launched (see `HeldReason`): restored from a saved tab, the closed-tabs list or a
+   *  backup, it could not open as it was (its host or account is gone, its conversation is open in another pane) or it came
+   *  from an imported file and waits for a click. It keeps its data, so a saved tab never loses it; the grid shows a
+   *  placeholder with what to do. Never launched while set. */
+  held?: HeldReason;
+  /** No process on purpose (lifecycle.ts): `hibernated` = Claude was closed, a click resumes the same conversation;
+   *  `detached` = a kept-alive pane let go of its tmux session, which keeps running on the server. Never relaunched by itself. */
+  sleep?: Sleep;
+  /** The name the user gave this pane (double-click on its title; panename.ts). A remote Claude pane keeps it in `remote.name`. */
+  name?: string;
+  /** The name Claude Code gave the conversation (its terminal title, without the status glyph). Claude panes only. */
+  autoName?: string;
+  /** A pane that is not Claude: its title before the user renamed it, given back when the name is cleared. */
+  baseTitle?: string;
 }
+
+/** Why a pane is held: `host` its saved host is gone; `account` its account is gone; `elsewhere` its conversation (or kept-alive
+ *  session) is open in another pane; `imported` it came from an imported backup and starts only on a click. */
+export type HeldReason = 'host' | 'account' | 'elsewhere' | 'imported';
+export const HELD_REASONS: readonly HeldReason[] = ['host', 'account', 'elsewhere', 'imported'];
 
 /** `id` = session UUID; `dir` = folder of the account where its transcript lives; `ended` = the user closed it (/exit);
  *  `since` = when (ms) Orchestra first saw that session in this pane (breaks ties between two panes with the same one). */
@@ -59,7 +85,16 @@ export interface Workspace {
   maximizedId?: string;
   /** This tab's own status bar items (absent = the global list). See statusbar.ts. */
   statusBarItems?: ItemId[];
+  /** Layout mode (gridlayout.ts). Absent = the plain `cols` × `rows` grid. 'auto' follows the pane count and grows instead of
+   *  sending a pane to the background; '1+2' is one big pane on the left and two stacked on the right. */
+  layout?: GridMode;
+  /** The saved tab this tab is linked to (savedws.ts): opened from it or saved as it. With «Keep saved tabs up to date» on,
+   *  the saved tab follows this one; opening it again goes back to this tab. */
+  savedId?: string;
 }
+
+export type GridMode = 'auto' | '1+2';
+export const GRID_MODES: readonly GridMode[] = ['auto', '1+2'];
 
 /** Permission given to agents (Claude, Codex...) to use this host via MCP. */
 export type AgentAccess = 'none' | 'read' | 'ask' | 'full';
@@ -97,7 +132,8 @@ export interface Host {
   command?: string;
   /** Resumes/creates a persistent tmux session on the remote. */
   tmux?: boolean;
-  /** Opens a second small (non-interactive) SSH connection to show the server's CPU/RAM/disk/network in the status bar. Off by default. */
+  /** Opens a second small (non-interactive) SSH connection to show the server's CPU/RAM/disk/network in the status bar and, with
+   *  `paneMetrics`, in its panes' footers (panemetrics.ts). Off by default. */
   remoteMetrics?: boolean;
   /** Claude status from this host: answer Claude Code's status probe and read its OSC 7501/7502 in this host's SSH panes
    *  (remoteclaude.ts). Off by default. Installing the status line on the server is a separate, confirmed action. */
@@ -106,6 +142,24 @@ export interface Host {
   forwards?: SavedForward[];
   /** Folder where "Open Claude here" starts Claude Code on this host (`~` when absent). */
   claudeDir?: string;
+  /** Which account "Open Claude here" and a click on the host use: a tag or an account, by id (absent = automatic). */
+  claudeAccount?: HostClaude;
+  /** "All Claude panes on this host share one account": a new remote Claude pane takes the account of one already open there,
+   *  and switching or rotating one moves all of them (store `switchRemote`). Off (absent) by default. */
+  claudeShared?: boolean;
+  /** Default extra `claude` arguments of Claude panes opened on this host ("skip permissions" is its flag in the list; see
+   *  claudeargs.ts). Set on this computer only: never in a plain backup or *Export hosts*; the encrypted backup carries them for its
+   *  explicit trust restore (trustrestore.ts). */
+  claudeArgs?: string[];
+  /** Accounts (by id) that run on this host with their own login there, kept by Claude in `~/.orchestra/claude-accounts/<id>`
+   *  on the server (plan F6.1; remotelaunch.ts `signInOf`). An explicit choice per account and host: its credentials then live
+   *  on that server's disk. Set on this computer only, like `claudeArgs`: never in a plain backup or *Export hosts*; the
+   *  encrypted backup carries it for its explicit trust restore (trustrestore.ts). */
+  claudeLogins?: string[];
+  /** The `claudeLogins` accounts Orchestra has seen working on this host (a status line with usage from a pane that ran with
+   *  that login): only those are picked by Automatic, a tag or a rotation (a fresh folder would stop at Claude's sign-in).
+   *  This computer only: never in any backup or export; cleared with the login and when the destination changes. */
+  claudeLoginsReady?: string[];
   notes?: string;
   agentAccess: AgentAccess;
 }
@@ -177,17 +231,62 @@ export function occupancy(ws: Workspace): Map<string, string> {
   return m;
 }
 
-export function emptyCells(ws: Workspace): { col: number; row: number }[] {
-  const occ = occupancy(ws);
-  const out: { col: number; row: number }[] = [];
-  for (let r = 0; r < ws.rows.length; r++)
-    for (let c = 0; c < ws.cols.length; c++) if (!occ.has(`${c},${r}`)) out.push({ col: c, row: r });
+/** A place for one pane: its top-left cell and how many tracks it takes. */
+export interface Slot { col: number; row: number; colSpan: number; rowSpan: number }
+
+/** The "1+2" slots: the big one on the left (two rows), then top right and bottom right. */
+export const ONE_TWO_SLOTS: readonly Slot[] = [
+  { col: 0, row: 0, colSpan: 1, rowSpan: 2 },
+  { col: 1, row: 0, colSpan: 1, rowSpan: 1 },
+  { col: 1, row: 1, colSpan: 1, rowSpan: 1 },
+];
+
+/** This tab is in the "1+2" layout (and its grid still has that shape). */
+export function isOneTwo(ws: Workspace): boolean {
+  return ws.layout === '1+2' && ws.cols.length === 2 && ws.rows.length === 2;
+}
+
+/** The places a pane can take, in order: the three "1+2" slots, or every cell of the grid row by row. */
+export function slotsOf(ws: Workspace): Slot[] {
+  if (isOneTwo(ws)) return ONE_TWO_SLOTS.map((s) => ({ ...s }));
+  const out: Slot[] = [];
+  for (let r = 0; r < ws.rows.length; r++) for (let c = 0; c < ws.cols.length; c++) out.push({ col: c, row: r, colSpan: 1, rowSpan: 1 });
   return out;
 }
 
-export function freeCell(ws: Workspace): { col: number; row: number } | null {
+/** The slot that holds cell (col, row), or a 1×1 slot there when no slot does. */
+export function slotAt(ws: Workspace, col: number, row: number): Slot {
+  return slotsOf(ws).find((s) => col >= s.col && col < s.col + s.colSpan && row >= s.row && row < s.row + s.rowSpan)
+    ?? { col, row, colSpan: 1, rowSpan: 1 };
+}
+
+/** Free slots (none of their cells taken by a visible pane). In "1+2" the big one stays one slot, not two cells. */
+export function emptyCells(ws: Workspace): Slot[] {
+  const occ = occupancy(ws);
+  return slotsOf(ws).filter((s) => {
+    for (let r = s.row; r < s.row + s.rowSpan; r++) for (let c = s.col; c < s.col + s.colSpan; c++) if (occ.has(`${c},${r}`)) return false;
+    return true;
+  });
+}
+
+export function freeCell(ws: Workspace): Slot | null {
   return emptyCells(ws)[0] ?? null;
 }
+
+const setPlace = (p: Pane, s: Slot): void => {
+  p.col = s.col;
+  p.row = s.row;
+  p.colSpan = s.colSpan;
+  p.rowSpan = s.rowSpan;
+  p.parked = false;
+};
+const park = (p: Pane): void => {
+  p.parked = true;
+  p.col = -1;
+  p.row = -1;
+  p.colSpan = 1;
+  p.rowSpan = 1;
+};
 
 /** Changes the grid size keeping the panes: they are re-placed in order
  *  (row, column); those that don't fit go to the background WITHOUT being killed. Those
@@ -215,6 +314,13 @@ export function reflow(ws: Workspace, cols: number, rows: number): void {
     }
   });
   if (ws.maximizedId && ws.panes.find((p) => p.id === ws.maximizedId)?.parked) ws.maximizedId = undefined;
+  keepFocusVisible(ws);
+}
+
+/** After a re-layout: the focus never stays on a pane that went to the background (no ring, arrows dead), it moves to the
+ *  first visible one. */
+export function keepFocusVisible(ws: Workspace): void {
+  if (ws.focusId && ws.panes.find((p) => p.id === ws.focusId)?.parked) ws.focusId = ws.panes.find((p) => !p.parked)?.id;
 }
 
 export function swapPanes(ws: Workspace, aId: string, bId: string): void {
@@ -236,43 +342,33 @@ export function movePaneToCell(ws: Workspace, paneId: string, col: number, row: 
     swapPanes(ws, paneId, other);
     return;
   }
-  p.col = col;
-  p.row = row;
-  p.colSpan = 1;
-  p.rowSpan = 1;
-  p.parked = false;
+  setPlace(p, slotAt(ws, col, row));
 }
 
 /** Inserts a new pane. Order of preference: requested cell, first free slot, or (if
- *  full) it replaces the focused one, which goes to the background. Returns the displaced pane. */
+ *  full) it replaces the focused one, which goes to the background. Returns the displaced pane.
+ *  The new pane takes the whole slot (the big one of "1+2" stays big). */
 export function placePane(
   ws: Workspace,
   pane: Pane,
   target?: { col: number; row: number },
 ): Pane | null {
   let displaced: Pane | null = null;
-  let cell = target ?? freeCell(ws);
+  let slot: Slot | null = target ? slotAt(ws, target.col, target.row) : freeCell(ws);
   if (target) {
     const occ = occupancy(ws).get(`${target.col},${target.row}`);
     if (occ) displaced = ws.panes.find((p) => p.id === occ) ?? null;
-  } else if (!cell) {
+  } else if (!slot) {
     displaced =
       ws.panes.find((p) => p.id === ws.focusId && !p.parked) ?? ws.panes.find((p) => !p.parked) ?? null;
-    if (displaced) cell = { col: displaced.col, row: displaced.row };
+    if (displaced) slot = { col: displaced.col, row: displaced.row, colSpan: displaced.colSpan, rowSpan: displaced.rowSpan };
   }
   if (displaced) {
-    displaced.parked = true;
-    displaced.col = -1;
-    displaced.row = -1;
-    displaced.colSpan = 1;
-    displaced.rowSpan = 1;
+    // The displaced pane's own place wins over the target slot (a 1×1 pane in a grid that had no slot there).
+    if (target) slot = { col: displaced.col, row: displaced.row, colSpan: displaced.colSpan, rowSpan: displaced.rowSpan };
+    park(displaced);
   }
-  if (!cell) cell = { col: 0, row: 0 };
-  pane.col = cell.col;
-  pane.row = cell.row;
-  pane.colSpan = 1;
-  pane.rowSpan = 1;
-  pane.parked = false;
+  setPlace(pane, slot ?? { col: 0, row: 0, colSpan: 1, rowSpan: 1 });
   ws.panes.push(pane);
   ws.focusId = pane.id;
   return displaced;
@@ -298,22 +394,36 @@ export function resizeTracks(tracks: number[], i: number, delta: number, minFrac
 
 export type Dir = 'left' | 'right' | 'up' | 'down';
 
-/** Neighbor pane in a direction (for Alt+arrows). */
-export function neighbor(ws: Workspace, fromId: string, dir: Dir): string | null {
+/** Gap between the inclusive track ranges [a0, a1] and [b0, b1]: 0 when they overlap. */
+const rangeGap = (a0: number, a1: number, b0: number, b1: number): number => Math.max(0, b0 - a1, a0 - b1);
+
+/**
+ * Neighbor pane in a direction, by what is on screen: spans count, so in "1+2" left of either small pane is the big one, right
+ * of the big one is the top small one, and below the big one is nothing. Candidates lie wholly beyond the edge in that
+ * direction. One that lines up (shares a row for left/right, a column for up/down) wins over one that doesn't, then the
+ * nearest, then the top / left-most. `aligned` (swapping with Alt+Shift+arrows) only takes one that lines up; moving the focus
+ * (Alt+arrows) may fall back to a diagonal one.
+ */
+export function neighbor(ws: Workspace, fromId: string, dir: Dir, opts: { aligned?: boolean } = {}): string | null {
   const from = ws.panes.find((p) => p.id === fromId && !p.parked);
   if (!from) return null;
-  const cands = ws.panes.filter((p) => !p.parked && p.id !== fromId);
-  let best: { id: string; score: number } | null = null;
-  for (const p of cands) {
-    const dc = p.col - from.col;
-    const dr = p.row - from.row;
-    const ok =
-      (dir === 'left' && dc < 0) || (dir === 'right' && dc > 0) || (dir === 'up' && dr < 0) || (dir === 'down' && dr > 0);
-    if (!ok) continue;
-    const along = dir === 'left' || dir === 'right' ? Math.abs(dc) : Math.abs(dr);
-    const across = dir === 'left' || dir === 'right' ? Math.abs(dr) : Math.abs(dc);
-    const score = along * 10 + across;
-    if (!best || score < best.score) best = { id: p.id, score };
+  const horiz = dir === 'left' || dir === 'right';
+  let best: { id: string; score: number; at: number } | null = null;
+  for (const p of ws.panes) {
+    if (p.parked || p.id === fromId) continue;
+    const along =
+      dir === 'right' ? p.col - (from.col + from.colSpan)
+      : dir === 'left' ? from.col - (p.col + p.colSpan)
+      : dir === 'down' ? p.row - (from.row + from.rowSpan)
+      : from.row - (p.row + p.rowSpan);
+    if (along < 0) continue;
+    const across = horiz
+      ? rangeGap(from.row, from.row + from.rowSpan - 1, p.row, p.row + p.rowSpan - 1)
+      : rangeGap(from.col, from.col + from.colSpan - 1, p.col, p.col + p.colSpan - 1);
+    if (opts.aligned && across > 0) continue;
+    const score = across * 1000 + along;
+    const at = horiz ? p.row * 100 + p.col : p.col * 100 + p.row;
+    if (!best || score < best.score || (score === best.score && at < best.at)) best = { id: p.id, score, at };
   }
   return best?.id ?? null;
 }
@@ -329,6 +439,22 @@ export function sshTarget(h: Pick<Host, 'host' | 'user'>): string {
 /** Name of a host's vault entry (Credential Manager). */
 export function hostSecretKey(hostId: string, kind: 'password' | 'passphrase'): string {
   return `host:${hostId}:${kind}`;
+}
+
+/** Should ssh offer ONLY the host's key file? Always for the "key" method with a file; and for any method when the file is a
+ *  `.pub`: that is how a key that lives in an agent (1Password, Windows ssh-agent) is chosen. ssh then offers just the agent
+ *  key matching that public key instead of every key the agent has (servers drop the connection after ~6 failed offers). */
+export function identitiesOnly(h: Pick<Host, 'authMethod' | 'identityFile'>): boolean {
+  const f = h.identityFile?.trim();
+  if (!f) return false;
+  return h.authMethod === 'key' || /\.pub$/i.test(f);
+}
+
+/** The host id a background call carries so a login dialog can name the host and offer to save its password (Rust's
+ *  `Dest.host_id`, sshprompt.rs). Only an id Rust accepts: any other (an imported oddity) is left out rather than failing
+ *  the call. */
+export function loginHostId(h: Pick<Host, 'id'>): string | undefined {
+  return typeof h.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(h.id) ? h.id : undefined;
 }
 
 /** Saved secret that ssh must receive without typing (or null: classic behavior). */
@@ -381,7 +507,7 @@ export function sshArgs(h: Host, policy: HostKeyPolicy = 'confirm'): string[] {
   const args = [...KEEPALIVE];
   if (h.port) args.push('-p', String(h.port));
   if (h.identityFile) args.push('-i', h.identityFile);
-  if (h.authMethod === 'key' && h.identityFile) args.push('-o', 'IdentitiesOnly=yes');
+  if (identitiesOnly(h)) args.push('-o', 'IdentitiesOnly=yes');
   if (activeSecretKey(h)) {
     // A single attempt (doesn't lock the account). askpass can't answer the fingerprint "yes/no":
     // 'accept-new' trusts the first time (a CHANGED fingerprint is still rejected); 'confirm' requires
@@ -471,6 +597,9 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
     agentAccess: raw.agentAccess ?? 'none',
   };
   for (const k of ['password', 'passphrase', 'secret']) delete (h as unknown as Record<string, unknown>)[k];
+  // Folder path (`a/b/c`), canonical (folderpath.ts): no empty segments or stray spaces.
+  const group = cleanFolderPath(raw.group);
+  if (group) h.group = group; else delete h.group;
   h.hasPassword = method === 'password' && raw.hasPassword === true ? true : undefined;
   h.hasPassphrase = method === 'key' && raw.hasPassphrase === true ? true : undefined;
   if (h.hasPassword === undefined) delete h.hasPassword;
@@ -480,45 +609,34 @@ export function normalizeHost(raw: Partial<Host> & { id: string }): Host {
   // Only `true` counts; anything else = off (field absent).
   if ((raw as { remoteMetrics?: unknown }).remoteMetrics === true) h.remoteMetrics = true; else delete h.remoteMetrics;
   if ((raw as { claudeStatus?: unknown }).claudeStatus === true) h.claudeStatus = true; else delete h.claudeStatus;
+  if ((raw as { claudeShared?: unknown }).claudeShared === true) h.claudeShared = true; else delete h.claudeShared;
   const fw = cleanForwards((raw as { forwards?: unknown }).forwards);
   if (fw) h.forwards = fw; else delete h.forwards;
   // Same rule as the remote script (remotelaunch.ts `validRemoteDir`): anything else is dropped (= `~`).
   const cd = (raw as { claudeDir?: unknown }).claudeDir;
   if (typeof cd === 'string' && validRemoteDir(cd) && cd.trim() !== '~') h.claudeDir = cd.trim(); else delete h.claudeDir;
+  const ca = cleanHostClaude((raw as { claudeAccount?: unknown }).claudeAccount);
+  if (ca) h.claudeAccount = ca; else delete h.claudeAccount;
+  const cargs = cleanClaudeArgs((raw as { claudeArgs?: unknown }).claudeArgs);
+  if (cargs) h.claudeArgs = cargs; else delete h.claudeArgs;
+  const logins = cleanClaudeLogins((raw as { claudeLogins?: unknown }).claudeLogins);
+  if (logins) h.claudeLogins = logins; else delete h.claudeLogins;
+  // Only accounts the host still lists.
+  const ready = cleanClaudeLogins((raw as { claudeLoginsReady?: unknown }).claudeLoginsReady)?.filter((id) => logins?.includes(id));
+  if (ready?.length) h.claudeLoginsReady = ready; else delete h.claudeLoginsReady;
   return h;
 }
 
-/** What is exported from a host: no internal id or vault flags, and never secrets. Nor `claudeStatus`: only the user turns
- *  it on, on this machine (it makes Orchestra answer that host's terminal output). */
+/** What is exported from a host: no internal id or vault flags, and never secrets. Nor `claudeStatus` or `agentAccess`: only
+ *  the user turns them on, on this machine (one makes Orchestra answer that host's terminal output, the other lets agents use it).
+ *  Nor `claudeAccount`, `claudeLogins` or `claudeLoginsReady`: they name this computer's account and tag ids, which mean
+ *  nothing (or something else) elsewhere, and an account's own login on a server is chosen here only. */
 export function exportHosts(hosts: Host[]): string {
   const out = hosts.map((h) => {
-    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, ...rest } = h;
+    const { id: _id, hasPassword: _p, hasPassphrase: _q, claudeStatus: _c, agentAccess: _a, claudeAccount: _ca, claudeShared: _cs, claudeArgs: _cg, claudeLogins: _cl, claudeLoginsReady: _cr, ...rest } = h;
     return rest;
   });
   return JSON.stringify({ orchestraHosts: 1, hosts: out }, null, 2);
-}
-
-export interface SshConfigEntry {
-  alias: string; hostname?: string; user?: string; port?: number; identityFile?: string; proxyJump?: string;
-}
-
-/** ~/.ssh/config entry -> vault host (with the data already resolved). */
-export function hostFromSshConfig(c: SshConfigEntry): Host {
-  const h = emptyHost();
-  h.name = c.alias;
-  h.host = c.hostname || c.alias;
-  if (c.user) h.user = c.user;
-  if (c.port) h.port = c.port;
-  if (c.proxyJump) h.proxyJump = c.proxyJump;
-  if (c.identityFile) { h.identityFile = c.identityFile; h.authMethod = 'key'; }
-  h.group = 'Imported';
-  return h;
-}
-
-/** ~/.ssh/config entries that aren't vault hosts yet (by alias = name). */
-export function newConfigEntries(cfg: SshConfigEntry[], hosts: Host[]): SshConfigEntry[] {
-  const taken = new Set(hosts.map((h) => h.name.toLowerCase()));
-  return cfg.filter((c) => !taken.has(c.alias.toLowerCase()));
 }
 
 /** Accepts `user@host:port` for a quick connect. */
@@ -563,6 +681,9 @@ export interface Account {
   /** Claude only: a `claude setup-token` token is saved in the vault (`claude-token:<id>`) for running Claude on SSH hosts.
    *  A flag only: the token never leaves the vault towards the frontend. */
   hasToken?: boolean;
+  /** Claude only: "Same subscription as" another Claude account (folder or token-only), by id. Linked accounts share their quota
+   *  and limit mark, and rotation never moves between them (subgroups.ts). */
+  sameAs?: string;
 }
 
 /** Product name (not translated). */
@@ -581,11 +702,17 @@ export function normalizeAccounts(raw: unknown): Account[] {
     if (!a || typeof a !== 'object') continue;
     const r = a as Record<string, unknown>;
     if (typeof r.id !== 'string' || typeof r.dir !== 'string') continue;
+    // An account that exists only as a token (sshonly.ts) has no folder and lives in its own list: one that shows up here
+    // (a hand-edited state) is never taken as a folder account.
+    if (r.sshOnly === true || r.tokenOnly === true) continue;
     const acc: Account = { ...(r as unknown as Account), provider: providerOf(r) };
     const env = cleanEnvRows(r.env);
     if (env.length) acc.env = env; else delete acc.env;
     // Only `true`, and only for Claude: the flag says a token is in the vault (the token itself is never here).
     if (r.hasToken === true && kindOf(acc.provider).launch.adapter === 'claude') acc.hasToken = true; else delete acc.hasToken;
+    // A simple id, Claude only; whether it names an account that exists is checked once both lists are loaded (pruneSameAs).
+    const same = acc.provider === 'claude' ? cleanSameAs(r.sameAs, acc.id) : undefined;
+    if (same) acc.sameAs = same; else delete acc.sameAs;
     out.push(acc);
   }
   return out;

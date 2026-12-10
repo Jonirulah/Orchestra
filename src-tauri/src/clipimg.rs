@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use crate::remote_metrics::{base_args, build_env, Dest};
+use crate::remote_metrics::{build_env, Dest};
 
 /// Size cap of the saved PNG (and of the file uploaded over SSH).
 pub const MAX_BYTES: u64 = 25 * 1024 * 1024;
@@ -48,7 +48,7 @@ pub struct Saved {
 // ---------- names and dates (pure) ----------
 
 /// Civil date (UTC) from seconds since 1970: (year, month, day, hour, minute, second). H. Hinnant's algorithm.
-fn civil(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
+pub(crate) fn civil(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     let z = days + 719_468;
@@ -149,11 +149,12 @@ pub fn cleanup(dir: &Path, now: SystemTime, max_age: Duration) -> usize {
     n
 }
 
-/// Folder of pasted images: `<ORCHESTRA_DATA_DIR>/cache/paste` in isolated mode; otherwise the app cache
-/// (`%LOCALAPPDATA%\dev.orchestra.app\paste`).
+/// Folder of pasted images: `<data dir>/cache/paste` with `ORCHESTRA_DATA_DIR` or in a separate instance (instance.rs);
+/// otherwise the app cache (`%LOCALAPPDATA%\dev.orchestra.app\paste`).
 pub fn paste_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    if let Some(d) = std::env::var_os("ORCHESTRA_DATA_DIR").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(d).join("cache").join("paste"));
+    let inst = crate::instance::current();
+    if inst.data_override.is_some() || !inst.is_default() {
+        return crate::store::base_dir(app).map(|d| d.join("cache").join("paste"));
     }
     app.path().app_cache_dir().map(|d| d.join("paste")).map_err(|e| e.to_string())
 }
@@ -212,11 +213,20 @@ fn safe_name(n: &str) -> bool {
 
 /// Full `ssh` command (no secrets: the askpass goes through the environment with the NAME of the vault entry).
 pub fn upload_command(dest: &Dest, name: &str) -> std::process::Command {
-    let mut a = base_args(dest);
+    upload_command_with(dest, name, None)
+}
+
+/// Same, for a call with an in-app login channel (sshprompt.rs): the ticket's environment instead of the plain askpass.
+pub fn upload_command_with(dest: &Dest, name: &str, ticket: Option<&crate::sshprompt::Ticket>) -> std::process::Command {
+    let mut a = crate::remote_metrics::base_args_with(dest, ticket.is_some());
     a.push(remote_upload_cmd(name));
     let mut c = std::process::Command::new("ssh");
     c.args(a);
-    for (k, v) in build_env(dest) {
+    let env = match ticket {
+        Some(t) => t.env(),
+        None => build_env(dest),
+    };
+    for (k, v) in env {
         c.env(k, v);
     }
     c
@@ -234,7 +244,20 @@ pub fn ssh_upload_image(dest: Dest, path: String) -> Result<String, String> {
     let name = file_name(now_secs(), rand16(), &ext);
     debug_assert!(safe_name(&name));
     let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-    let out = crate::mcp_exec::run_process_stdin(upload_command(&dest, &name), file.into(), Duration::from_secs(90), 16 * 1024);
+    // The user pasted the image: a password or 2FA prompt is answered in the app (sshprompt.rs).
+    let ticket = crate::sshprompt::ticket_for(&dest);
+    let out = match &ticket {
+        Some(t) => crate::mcp_exec::run_process_login(upload_command_with(&dest, &name, Some(t)), file.into(), None, Duration::from_secs(90), 16 * 1024, t),
+        None => crate::mcp_exec::run_process_stdin(upload_command(&dest, &name), file.into(), Duration::from_secs(90), 16 * 1024),
+    };
+    match ticket.as_ref().and_then(|t| t.stop_reason()) {
+        Some("refused") => return Err("auth".into()),
+        Some("closed") | None => {}
+        Some(_) => return Err("cancelled".into()),
+    }
+    if let (Some(t), Some(0)) = (&ticket, out.exit_code) {
+        t.succeeded();
+    }
     if let Some(e) = out.spawn_error {
         return Err(e);
     }

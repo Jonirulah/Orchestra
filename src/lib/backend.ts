@@ -1,7 +1,8 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { UsageResult } from './usageQuery.ts';
-import type { SecretItem, SecretName } from './encbackup.ts';
+import type { EncPeek, SecretItem, SecretName } from './encbackup.ts';
+import type { HostKeyItem, KnownHostInfo } from './trustrestore.ts';
 import type { SiInfo } from './simode.ts';
 import { demoHistory, type HistPoint } from './history.ts';
 import type { InstalledFont } from './fontlist.ts';
@@ -22,9 +23,9 @@ export interface SpawnSpec {
   env?: Record<string, string>;
   cols: number;
   rows: number;
-  /** Remote Claude pane: vault entry NAME, remote folder, conversation id and, kept alive, the tmux session; Rust does the
-   *  rest (remote_launch.rs). */
-  remoteClaude?: { tokenKey: string; cwd: string; sessionId: string; tmux?: string; fresh?: boolean };
+  /** Remote Claude pane: vault entry NAME (or the server's own login), remote folder, conversation id, kept alive the tmux
+   *  session, the extra `claude` arguments and the agent variables; Rust checks it all and does the rest (remote_launch.rs). */
+  remoteClaude?: import('./remotelaunch.ts').RemoteClaudeSpawn;
 }
 export interface ShellProfile { id: string; name: string; program: string; args: string[] }
 export interface SshConfigHost {
@@ -137,7 +138,7 @@ export function ptyWrite(id: string, data: string): void {
 export function ptyResize(id: string, cols: number, rows: number): void {
   if (inTauri) void invoke('pty_resize', { id, cols, rows });
 }
-export function ptyKill(id: string): void { if (inTauri) void invoke('pty_kill', { id }); }
+export function ptyKill(id: string): void { if (inTauri) void invoke('pty_kill', { id }); else setTimeout(() => demoExitNow(id, 1), 100); }
 export function ptyClose(id: string): void {
   demo.delete(id);
   if (inTauri) void invoke('pty_close', { id });
@@ -183,6 +184,12 @@ export async function saveState(json: string): Promise<void> {
   if (!inTauri) { localStorage.setItem('orchestra-state', json); return; }
   await invoke('save_state', { json });
 }
+/** Safety copy of the state before a backup import (Rust writes `<data dir>/backups/state-….json`, keeps the newest 5).
+ *  Returns the file's path. The browser demo keeps one in localStorage. */
+export async function stateSafetyCopy(json: string): Promise<string> {
+  if (!inTauri) { localStorage.setItem('orchestra-state-safety-copy', json); return '(browser demo: localStorage)'; } // i18n-ignore: demo path
+  return invoke<string>('state_safety_copy', { json });
+}
 /** State folder (the test browser has none: localStorage is used). */
 export async function dataDir(): Promise<string> {
   return inTauri ? invoke<string>('data_dir') : '(browser demo: localStorage)';
@@ -206,9 +213,9 @@ export async function remoteClaudeEnd(spec: SpawnSpec): Promise<boolean> {
   return invoke<boolean>('remote_claude_end', { spec });
 }
 /** A kept-alive pane reattached: the account its session was born with (checked against the launch's nonce in Rust). */
-export async function onRemoteAccount(cb: (id: string, account: string | null) => void): Promise<UnlistenFn> {
+export async function onRemoteAccount(cb: (id: string, account: string | null, login: boolean) => void): Promise<UnlistenFn> {
   if (!inTauri) return () => {};
-  return listen<{ id: string; account: string | null }>('remote-account', (e) => cb(e.payload.id, e.payload.account));
+  return listen<{ id: string; account: string | null; login?: boolean }>('remote-account', (e) => cb(e.payload.id, e.payload.account, e.payload.login === true));
 }
 /** Remote Claude panes allowed (Rust refuses them until this says so). */
 export async function setRemoteClaude(enabled: boolean): Promise<void> {
@@ -261,22 +268,72 @@ export async function secretCopy(from: string, to: string): Promise<void> {
 // ---------- encrypted backup (encbackup.rs): the passphrase goes to Rust, secret values never come back ----------
 
 export interface EncExported { path: string; secrets: string[] }
-export interface EncDecrypted { token: string; backup: string; secrets: SecretName[] }
-export interface EncApplyReport { written: string[]; kept: string[]; mismatched: string[]; failed: string[] }
+/** `full`: a format 3 file (its backup is the full one); `knownHosts`: the host keys it carries, as fingerprints. */
+export interface EncDecrypted { token: string; backup: string; secrets: SecretName[]; knownHosts: KnownHostInfo[]; full: boolean }
+export interface EncApplyReport {
+  written: string[]; kept: string[]; mismatched: string[]; failed: string[];
+  hostsWritten: string[]; hostsKept: string[]; hostsSkipped: string[]; hostsFailed: string[];
+}
 
-/** Encrypts the backup plus its vault secrets and saves it where the user picks (native dialog). null = cancelled. */
-export async function backupEncrypt(json: string, passphrase: string, fileName: string): Promise<EncExported | null> {
+/** Encrypts the backup plus its vault secrets and saves it: to the remembered fixed file (`fixed`, picked in Settings → Data and
+ *  kept by Rust: no path is sent from here) or where the user picks in a native dialog. null = cancelled.
+ *  `hostSecrets`: the host vault entries in use now (hostgrants.ts `secretsInUse`); no other host entry is exported.
+ *  `includeDevice`: this PC's name goes in the file's readable header (setting `backupDeviceName`). */
+export async function backupEncrypt(json: string, passphrase: string, fileName: string, hostSecrets: string[],
+  opts: { fixed: boolean; includeDevice: boolean; includeTokens: boolean; tokens: string[] }): Promise<EncExported | null> {
   if (!inTauri) throw new Error('encbackup:desktop-only');
-  return invoke<EncExported | null>('backup_encrypt', { json, passphrase, fileName });
+  return invoke<EncExported | null>('backup_encrypt', {
+    json, passphrase, fileName, hostSecrets, fixed: opts.fixed, includeDevice: opts.includeDevice,
+    // `tokens`: the `claude-token:` entries of the accounts holding one; Rust ignores them without `includeTokens` (the opt-in).
+    includeTokens: opts.includeTokens, tokens: opts.includeTokens ? opts.tokens : [],
+  });
+}
+/** The readable header of an encrypted file (export time, PC name), before the passphrase. Not verified until decrypted. */
+export async function backupPeek(armored: string): Promise<EncPeek> {
+  if (!inTauri) return { version: 2, exportedAt: '2026-12-09T10:11:12Z', device: 'DEMO-PC' };
+  return invoke<EncPeek>('backup_peek', { armored });
+}
+
+// ---------- fixed backup files (backup_file.rs): Rust keeps the paths, the page only says which kind ----------
+
+export type BackupKind = 'plain' | 'encrypted';
+export interface BackupTargets { plain?: string; encrypted?: string }
+const demoTargets: BackupTargets = {};
+export async function backupTargets(): Promise<BackupTargets> {
+  if (!inTauri) return { ...demoTargets };
+  return invoke<BackupTargets>('backup_targets');
+}
+/** Native save dialog; the chosen path is remembered by Rust. null = cancelled. */
+export async function backupPickPath(kind: BackupKind): Promise<string | null> {
+  if (!inTauri) { demoTargets[kind] = `G:\\My Drive\\Orchestra\\orchestra-backup.${kind === 'plain' ? 'json' : 'orchbak'}`; return demoTargets[kind] ?? null; } // i18n-ignore: demo path
+  return invoke<string | null>('backup_pick_path', { kind });
+}
+export async function backupForgetPath(kind: BackupKind): Promise<void> {
+  if (!inTauri) { delete demoTargets[kind]; return; }
+  await invoke('backup_forget_path', { kind });
+}
+/** Writes the plain backup to its remembered fixed file (the previous one is kept as `.previous`). Returns the path. */
+export async function backupWritePlain(json: string): Promise<string> {
+  if (!inTauri) throw new Error('encbackup:desktop-only');
+  return invoke<string>('backup_write_plain', { json });
+}
+
+// ---------- instance (instance.rs) ----------
+
+/** The name of this Orchestra instance; null for the normal one. The browser demo shows one with `?instance=<name>`. */
+export async function instanceName(): Promise<string | null> {
+  if (!inTauri) return demoParam('instance') || null;
+  return (await invoke<{ name: string | null }>('instance_info')).name;
 }
 /** Decrypts: the non-secret backup JSON and the NAMES of the secrets (the values stay in Rust until applied). */
 export async function backupDecrypt(armored: string, passphrase: string): Promise<EncDecrypted> {
   if (!inTauri) throw new Error('encbackup:desktop-only');
   return invoke<EncDecrypted>('backup_decrypt', { armored, passphrase });
 }
-export async function backupApplySecrets(token: string, items: SecretItem[]): Promise<EncApplyReport> {
+/** Writes the planned secrets, and appends the planned host keys (`hosts`, only with the trust opt-in). */
+export async function backupApplySecrets(token: string, items: SecretItem[], hosts: HostKeyItem[] = []): Promise<EncApplyReport> {
   if (!inTauri) throw new Error('encbackup:desktop-only');
-  return invoke<EncApplyReport>('backup_apply_secrets', { token, items });
+  return invoke<EncApplyReport>('backup_apply_secrets', { token, items, hosts });
 }
 export async function backupDiscardSecrets(): Promise<void> {
   if (!inTauri) return;
@@ -496,19 +553,43 @@ if (!inTauri && typeof window !== 'undefined') {
   (window as unknown as Record<string, unknown>).__orchestraDemoPingCalls = () => demoPingCalls.n;
 }
 
-/** Flashes the taskbar button until the window comes to the front. Never throws; does nothing in the demo. */
-export async function requestAttention(): Promise<void> {
-  if (!inTauri) return;
+/** Browser demo only: records what would have flashed or sounded (`window.__orchestraDemoLog`), to check it without Tauri. */
+export function demoLog(kind: string, data?: unknown): void {
+  if (inTauri) return;
+  const g = globalThis as Record<string, unknown>;
+  const log = (g.__orchestraDemoLog ??= []) as unknown[];
+  log.push({ kind, data, at: Date.now() });
+}
+
+/** Flashes the taskbar button until the window comes to the front (`on`), or stops the flash. Never throws; the demo logs it. */
+export async function requestAttention(on = true): Promise<void> {
+  if (!inTauri) { demoLog(on ? 'flash' : 'flashStop'); return; }
   try {
     const { getCurrentWindow, UserAttentionType } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
+    // Critical on Windows: flashes until the window comes to the front (Informational flashes a few times and stops).
+    await getCurrentWindow().requestUserAttention(on ? UserAttentionType.Critical : null);
   } catch { /* no permission or no window: nothing happens */ }
 }
 
-/** System notification (Windows: action center notification, notification plugin). Never throws. */
-export async function notify(title: string, body: string): Promise<void> {
-  if (!inTauri) { (globalThis as Record<string, unknown>).__orchestraLastNotify = { title, body }; return; }
-  try { await invoke('plugin:notification|notify', { options: { title, body } }); } catch { /* no plugin or no permission */ }
+/** System notification (Windows: action center notification, notification plugin). `pane`: the pane it is about; a click
+ *  on the toast brings the window up and focuses that pane (`onNotificationTap`). Never throws. */
+export async function notify(title: string, body: string, pane?: string): Promise<void> {
+  const options = pane ? { title, body, extra: { pane } } : { title, body };
+  if (!inTauri) { (globalThis as Record<string, unknown>).__orchestraLastNotify = options; return; }
+  try { await invoke('plugin:notification|notify', { options }); } catch { /* no plugin or no permission */ }
+}
+
+/** A click on one of Orchestra's notifications (Rust `notify_tap.rs` already brought the window up): the pane it was about. */
+export async function onNotificationTap(cb: (pane: string) => void): Promise<UnlistenFn> {
+  if (!inTauri) {
+    // Demo only: simulates a click on the last notification.
+    (globalThis as Record<string, unknown>).__orchestraDemoTap = () => {
+      const n = (globalThis as Record<string, unknown>).__orchestraLastNotify as { extra?: { pane?: string } } | undefined;
+      if (n?.extra?.pane) cb(n.extra.pane);
+    };
+    return () => {};
+  }
+  return listen<string>('orchestra-notification-tap', (e) => { if (typeof e.payload === 'string') cb(e.payload); });
 }
 
 export async function prepareClaudeDir(dir: string): Promise<void> {
@@ -870,6 +951,8 @@ export interface AgentInfo {
   paneId: string; /** Id of the agent kind (agentkinds.json). */ agent: string; pid: number;
   sessionId?: string; name?: string; title?: string; cwd?: string;
   status: 'busy' | 'idle' | 'waiting' | 'running' | 'shell' | 'new';
+  /** Claude itself wrote the status (local scan); otherwise it is the "idle" default. */
+  statusKnown?: boolean;
   configDir?: string; current?: string; ctxTokens: number;
   lastRequestAt?: number; cacheTtl: number;
   tokens: Tokens; subTokens: Tokens;
@@ -900,6 +983,60 @@ export async function remoteClaudeSettingsWrite(dest: import('./imagepaste.ts').
   if (inTauri) return invoke<'ok' | 'changed' | 'link'>('remote_claude_settings_write', { dest, expected: expectedB64, next: nextB64 });
   return 'ok';
 }
+/** One of Orchestra's kept-alive tmux sessions on a host (remote_claude.rs `KeptSession`). Server data: display only. */
+export interface KeptSession { name: string; activity: number | null; cwd: string | null; title: string | null; account: string | null; sessionId: string | null; ready: boolean; attached: number; agent?: string | null }
+export interface TmuxListing { tmux: boolean; versionOk: boolean; sessions: KeptSession[] }
+/** Whether the host has tmux and the sessions on Orchestra's own tmux server there. Throws `hostkey`, `auth`, `network: …`, `timeout`… */
+export async function remoteTmuxSessions(dest: import('./imagepaste.ts').UploadDest): Promise<TmuxListing> {
+  if (inTauri) return invoke<TmuxListing>('remote_tmux_sessions', { dest });
+  if (demoParam('tmux') === 'none') return { tmux: false, versionOk: false, sessions: [] };
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    tmux: true, versionOk: true,
+    sessions: [
+      { name: 'orch-demo0001', activity: now - 300, cwd: '/home/dev/api', title: '✳ Fix the login flow', account: null, sessionId: '1b4e28ba-2fa1-41d2-883f-0016d3cca427', ready: true, attached: 0 }, // i18n-ignore: demo server data
+      { name: 'orch-demo0002', activity: now - 7200, cwd: '/home/dev', title: null, account: '@server', sessionId: null, ready: true, attached: 1 },
+    ],
+  };
+}
+/** The conversations of a Codex / opencode pane's folder on a host (plan F6.2, remote_agents.rs). Server data. */
+export async function remoteAgentSessions(dest: import('./imagepaste.ts').UploadDest, agent: 'codex' | 'opencode', cwd: string, login = false): Promise<import('./remoteagents.ts').AgentListing> {
+  if (inTauri) return invoke('remote_agent_sessions', { dest, agent, cwd, login });
+  return { missingFolder: false, missingAgent: false, now: Date.now(), sessions: [] };
+}
+/** What "Sign out on this server" did (remote_launch.rs `Logout`). */
+export type ServerLogout = 'removed' | 'removedNoLogout' | 'missing' | 'notOurs';
+/** Signs an account out of its own login on a host and removes its folder there (plan F6.1). Throws `hostkey`, `auth`, … */
+export async function remoteClaudeLogout(dest: import('./imagepaste.ts').UploadDest, account: string): Promise<ServerLogout> {
+  if (inTauri) return invoke<ServerLogout>('remote_claude_logout', { dest, account });
+  return 'removed';
+}
+/** A saved Claude conversation of a folder (conversations.rs). Texts come from transcripts: data, already cleaned and cut. */
+export interface ConversationRow { id: string; modified: number | null; customTitle: string | null; summary: string | null; firstPrompt: string | null }
+export interface ConversationListing { conversations: ConversationRow[]; missingFolder: boolean }
+function demoConversations(): ConversationListing {
+  const now = Date.now();
+  return { missingFolder: false, conversations: [
+    { id: '1b4e28ba-2fa1-41d2-883f-0016d3cca427', modified: now - 120_000, customTitle: 'Login work', summary: null, firstPrompt: 'fix the login flow' }, // i18n-ignore: demo data
+    { id: '2c5f39cb-3ab2-42e3-994a-1127e4ddb538', modified: now - 3 * 3600_000, customTitle: null, summary: 'Refactor the API client', firstPrompt: 'split the client' }, // i18n-ignore: demo data
+    { id: '3d6a4adc-4bc3-43f4-aa5c-2238e5ecc649', modified: now - 2 * 86400_000, customTitle: null, summary: null, firstPrompt: 'why does the build fail on Windows?' }, // i18n-ignore: demo data
+  ] };
+}
+/** Saved conversations of a folder of this computer, in a saved account's folder `dir`. */
+export async function claudeConversations(dir: string, cwd: string): Promise<ConversationListing> {
+  if (inTauri) return invoke<ConversationListing>('claude_conversations', { dir, cwd });
+  return demoConversations();
+}
+/** Saved conversations of a folder on a host. Throws `hostkey`, `auth`, `network: …`, `timeout`… */
+export async function remoteConversations(dest: import('./imagepaste.ts').UploadDest, cwd: string): Promise<ConversationListing> {
+  if (inTauri) return invoke<ConversationListing>('remote_conversations', { dest, cwd });
+  return demoConversations();
+}
+/** The visible screen of a kept-alive session (`orch-xxxxxxxx`) on the host, as text: server output, data only. */
+export async function remoteTmuxCapture(dest: import('./imagepaste.ts').UploadDest, name: string): Promise<string> {
+  if (inTauri) return invoke<string>('remote_tmux_capture', { dest, name });
+  return demoParam('limit') === '1' ? 'Claude usage limit reached. Your limit will reset at 3pm (Europe/Madrid).' : '';
+}
 /** Card data of a Claude session on the host (tail of its transcript), or null if the server has no such transcript. Unchecked: pass it through `cleanCard`. */
 export async function remoteAgentCard(dest: import('./imagepaste.ts').UploadDest, sessionId: string): Promise<unknown> {
   if (inTauri) return invoke<unknown>('remote_agent_card', { dest, sessionId });
@@ -925,8 +1062,14 @@ export async function agentScan(ids: string[], dirs: string[]): Promise<AgentInf
   const now = Math.floor(Date.now() / 1000);
   const nAgents = Math.max(1, Math.min(8, Number(demoParam('agents')) || 2));
   const waitIdx = new Set((demoParam('waiting') ?? '1').split(',').filter((x) => x.trim() !== '').map(Number));
+  // `window.__orchestraDemoStatus = { <pane id or index>: 'busy' | 'waiting' | 'idle' }` changes statuses live (attention checks).
+  const over = (globalThis as Record<string, unknown>).__orchestraDemoStatus as Record<string, string> | undefined;
+  const pick = (id: string, i: number): AgentInfo['status'] | undefined => {
+    const v = over?.[id] ?? over?.[String(i)];
+    return v === 'busy' || v === 'waiting' || v === 'idle' ? v : undefined;
+  };
   return ids.slice(0, nAgents).map((id, i): AgentInfo => ({
-    paneId: id, agent: 'claude', pid: 1000 + i, status: waitIdx.has(i) ? 'waiting' : 'busy',
+    paneId: id, agent: 'claude', pid: 1000 + i, status: pick(id, i) ?? (waitIdx.has(i) ? 'waiting' : 'busy'),
     title: i === 0 ? 'Map editor' : i === 1 ? 'SSH terminal manager' : `Demo agent ${i + 1}`, cwd: i === 0 ? 'C:/Users/demo/code/maps' : 'C:/Users/demo', ctxTokens: i === 0 ? 289000 : 121000,
     current: i === 0 ? 'Bash: cargo test --release' : undefined, lastRequestAt: now - (i === 0 ? 120 : 3300), cacheTtl: 3600,
     configDir: i === 0 ? 'C:/Users/demo/.claude' : 'C:/Users/demo/.claude-b',
@@ -1111,6 +1254,47 @@ export async function onMcpApproval(onReq: (r: McpApprovalReq) => void, onEnd: (
   const b = await listen<string>('mcp-approval-end', (e) => onEnd(e.payload));
   return () => { a(); b(); };
 }
+// ---------- in-app login for background ssh calls (sshprompt.rs) ----------
+
+/** Login prompts of user-started background calls (`ssh-prompt`), their end without an answer (`ssh-prompt-end`) and the end
+ *  of a call whose login was typed (`ssh-login-end`). Without Tauri there are none. */
+export async function onSshPrompt(
+  onReq: (r: unknown) => void,
+  onEnd: (id: string, reason: string) => void,
+  onLoginEnd: (loginId: string, ok: boolean) => void,
+): Promise<UnlistenFn> {
+  if (!inTauri) {
+    // Browser demo: `?sshprompt=password|code|server` shows that dialog (then a 2FA code after a password).
+    const k = demoParam('sshprompt');
+    if (!k) return () => {};
+    const sh = demoParam('sshhost'); // a seeded password host: the dialog then offers to save
+    const base = { loginId: 'demo-login', target: 'deploy@web-01.example.com:22', hostId: sh, retry: false, vaultRejected: false, canSave: !!sh, expiresInSecs: 90 };
+    const first = k === 'code'
+      ? { ...base, id: 'demo-1', kind: 'code', serverText: true, text: 'Verification code:' }
+      : k === 'server'
+        ? { ...base, id: 'demo-1', kind: 'other', serverText: true, text: 'Duo two-factor login for deploy. Enter a passcode or select one of the following options: 1. Duo Push 2. Phone call Passcode or option (1-2):' }
+        : { ...base, id: 'demo-1', kind: 'password', serverText: false, text: "deploy@web-01.example.com's password:", vaultRejected: k === 'rejected' };
+    const t1 = setTimeout(() => onReq(first), 600);
+    demoAfterAnswer = (id) => { if (id === 'demo-1' && k === 'password') setTimeout(() => onReq({ ...base, id: 'demo-2', kind: 'code', serverText: true, text: 'Verification code:' }), 400); };
+    void onEnd; void onLoginEnd;
+    return () => clearTimeout(t1);
+  }
+  const a = await listen<unknown>('ssh-prompt', (e) => onReq(e.payload));
+  const b = await listen<{ id: string; reason: string }>('ssh-prompt-end', (e) => onEnd(e.payload.id, e.payload.reason));
+  const c = await listen<{ loginId: string; ok: boolean }>('ssh-login-end', (e) => onLoginEnd(e.payload.loginId, e.payload.ok));
+  return () => { a(); b(); c(); };
+}
+/** The answer to an `ssh-prompt` (`null` = Cancel: that ssh is stopped before it sends anything). */
+let demoAfterAnswer: ((id: string) => void) | null = null;
+export async function sshPromptAnswer(id: string, answer: string | null): Promise<boolean> {
+  if (inTauri) return invoke<boolean>('ssh_prompt_answer', { id, answer });
+  if (answer !== null) demoAfterAnswer?.(id);
+  return true;
+}
+/** The user retries a server from the Files drawer: a recent Cancel no longer refuses its login prompts. */
+export async function sshLoginRetry(dest: import('./sftp.ts').SftpDest | import('./imagepaste.ts').UploadDest): Promise<void> {
+  if (inTauri) await invoke('ssh_login_retry', { dest });
+}
 export async function mcpAudit(limit: number): Promise<McpAuditEntry[]> {
   return inTauri ? invoke<McpAuditEntry[]>('mcp_audit', { limit }) : [];
 }
@@ -1154,8 +1338,8 @@ export async function rmetricsStart(req: import('./remotemetrics.ts').RmReq): Pr
   if (inTauri) return invoke<string>('rmetrics_start', { req });
   return `${req.user ?? ''}@${req.host}:${req.port}|${req.jump ?? ''}`;
 }
-/** One pane fewer; at 0 the monitor stops ~10 s later. */
-export function rmetricsStop(key: string): void { if (inTauri) void invoke('rmetrics_stop', { key }); }
+/** One pane fewer; at 0 the monitor stops ~10 s later. Resolves once Rust has it (the footers order a key's stop after its start). */
+export function rmetricsStop(key: string): Promise<void> { return inTauri ? invoke<void>('rmetrics_stop', { key }) : Promise.resolve(); }
 /** Window hidden/visible: hidden for more than 60 s releases the link. */
 export function rmetricsHidden(hidden: boolean): void { if (inTauri) void invoke('rmetrics_hidden', { hidden }); }
 /** Last hour of this monitor's server (empty if it doesn't exist). In demo mode: a made-up hour, no swap. */
@@ -1238,6 +1422,17 @@ export async function copyText(text: string): Promise<void> {
 export async function sshUploadImage(dest: import('./imagepaste.ts').UploadDest, path: string): Promise<string> {
   if (!inTauri) throw new Error('not available in the browser');
   return invoke<string>('ssh_upload_image', { dest, path });
+}
+/** Uploads files dropped on an SSH pane into a private folder per drop on the server (sftp_drop.rs). `id` = transfer id:
+ *  `sftp_cancel(id)` stops it. */
+export async function sshDropUpload(id: string, dest: import('./imagepaste.ts').UploadDest, paths: string[]): Promise<import('./dropupload.ts').DropResult> {
+  if (!inTauri) throw new Error('not available in the browser');
+  return invoke('ssh_drop_upload', { id, dest, paths });
+}
+/** Deletes what panes uploaded to one server (only those files, then the folder if it is empty). Best effort. */
+export async function sshDropCleanup(dest: import('./imagepaste.ts').UploadDest, dirs: import('./dropupload.ts').DropDir[]): Promise<number> {
+  if (!inTauri) return 0;
+  return invoke<number>('ssh_drop_cleanup', { dest, dirs });
 }
 /** Files dropped on a pane from Explorer (real paths given by WebView2; see terminals.ts). */
 export async function onFileDrop(cb: (pane: string, paths: string[]) => void): Promise<UnlistenFn> {

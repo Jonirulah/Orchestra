@@ -89,7 +89,7 @@ test('JSON round-trip keeps every setting', () => {
   const s = clampSettings({
     ...DEFAULTS, fontFamily: 'Fira Code', fontSize: 17, lineHeight: 1.3, cursorStyle: 'block', cursorBlink: false,
     scrollback: 50000, copyOnSelect: true, rightClick: 'paste', bell: 'none', theme: 'dracula', accent: '#6cb2ff',
-    confirmClose: false, notifyPermission: false, notifyDone: false, scanIntervalSec: 7, cacheWarnMin: 12,
+    confirmClose: false, notifyPermission: false, notifyDone: false, flashTaskbar: false, scanIntervalSec: 7, cacheWarnMin: 12,
     accountPolicy: 'round-robin', agentCwd: 'E:\\x', lastAccountId: 'abc',
   });
   assert.deepEqual(clampSettings(JSON.parse(JSON.stringify(s))), s);
@@ -451,4 +451,19 @@ test('rotation on usage limit: off by default, only a real boolean turns it on, 
   assert.equal(clampSettings({ autoRotateOnLimit: 1 }).autoRotateOnLimit, false);
   assert.equal(clampSettings({ autoRotateOnLimit: true }).autoRotateOnLimit, true);
   assert.equal(resetSection(clampSettings({ autoRotateOnLimit: true }), 'agents').autoRotateOnLimit, false);
+});
+
+test('flashTaskbar: on by default, a boolean only, kept when off', () => {
+  assert.equal(DEFAULTS.flashTaskbar, true);
+  assert.equal(clampSettings({}).flashTaskbar, true);
+  assert.equal(clampSettings({ flashTaskbar: false }).flashTaskbar, false);
+  assert.equal(clampSettings({ flashTaskbar: 'no' }).flashTaskbar, true);
+  assert.equal(clampSettings({ flashTaskbar: 0 }).flashTaskbar, true);
+});
+
+test('backupDeviceName: on by default (opt-out), only a boolean', () => {
+  assert.equal(DEFAULTS.backupDeviceName, true);
+  assert.equal(clampSettings({}).backupDeviceName, true);
+  assert.equal(clampSettings({ backupDeviceName: false }).backupDeviceName, false);
+  assert.equal(clampSettings({ backupDeviceName: 'no' }).backupDeviceName, true);
 });

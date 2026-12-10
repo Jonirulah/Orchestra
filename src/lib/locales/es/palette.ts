@@ -1,6 +1,8 @@
 export default {
-  'palette.placeholder': 'Abrir terminal, host, cuenta, distribución…',
+  'palette.placeholder': 'Abrir terminal, host, cuenta, distribución o ir a un panel…',
   'palette.empty': 'Sin coincidencias',
+  'palette.hostClaudeHint': 'Enter: Claude · Mayús+Enter: shell',
+  'palette.hostManual': 'Elige la cuenta: clic derecho en el host → Abrir Claude aquí, o dale una cuenta por defecto en sus ajustes',
   'palette.layout': 'Distribución {cols} × {rows}',
   'palette.newHost': 'Nuevo host SSH…',
   'palette.addAccount': 'Añadir cuenta (Claude, Codex, opencode, Antigravity)…',
@@ -11,4 +13,11 @@ export default {
   'palette.signIn': 'Iniciar sesión · {name}',
   'palette.openSaved': 'Abrir espacio «{name}»',
   'palette.savedHint': 'guardado',
+  'palette.layoutAuto': 'Distribución automática',
+  'palette.layoutOneTwo': 'Distribución 1 + 2 (uno grande, dos apilados)',
+  'palette.movePaneNew': 'Mover el panel con foco a un espacio de trabajo nuevo',
+  'palette.group.open': 'Abrir',
+  'palette.group.panes': 'Paneles abiertos',
+  'palette.group.saved': 'Espacios de trabajo guardados',
+  'palette.group.commands': 'Comandos',
 } as const;

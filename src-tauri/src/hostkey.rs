@@ -331,13 +331,26 @@ struct Resolved {
     port: u16,
     jump: bool,
     alias: bool,
+    /// `ssh -G` answered (otherwise the rest is only what the user typed).
+    checked: bool,
+    /// The config names a known_hosts file other than the usual `~/.ssh/known_hosts(2)`: keys Orchestra reads or appends there
+    /// are not the ones ssh checks.
+    custom_files: bool,
+}
+
+/// `userknownhostsfile` of `ssh -G` names only the usual files (`…/.ssh/known_hosts` and `…/.ssh/known_hosts2`).
+fn usual_known_files(v: &str) -> bool {
+    v.split_whitespace().all(|f| {
+        let f = f.replace('\\', "/");
+        f.ends_with("/.ssh/known_hosts") || f.ends_with("/.ssh/known_hosts2")
+    })
 }
 
 fn resolve(host: &str, port: Option<u16>, user: Option<&str>, proxy_jump: Option<&str>) -> Result<Resolved, String> {
     let given = normalize_host(host)?;
     let given_port = port.filter(|p| *p != 0).unwrap_or(22);
     let mut jump = proxy_jump.map(|j| !j.trim().is_empty()).unwrap_or(false);
-    let mut r = Resolved { host: given.clone(), port: given_port, jump, alias: false };
+    let mut r = Resolved { host: given.clone(), port: given_port, jump, alias: false, checked: false, custom_files: false };
     let mut c = Command::new("ssh");
     c.arg("-G");
     if let Some(p) = port.filter(|p| *p != 0) {
@@ -359,6 +372,8 @@ fn resolve(host: &str, port: Option<u16>, user: Option<&str>, proxy_jump: Option
             let none = |v: Option<&str>| v.map(|v| !v.is_empty() && !v.eq_ignore_ascii_case("none")).unwrap_or(false);
             jump = jump || none(ssh_g_value(&out.stdout, "proxyjump")) || none(ssh_g_value(&out.stdout, "proxycommand"));
             r.alias = none(ssh_g_value(&out.stdout, "hostkeyalias"));
+            r.custom_files = !ssh_g_value(&out.stdout, "userknownhostsfile").is_some_and(usual_known_files);
+            r.checked = true;
         }
     }
     r.jump = jump;
@@ -421,6 +436,64 @@ pub fn trust(host: &str, port: u16, lines: &[String], known_hosts: Option<&Path>
     f.write_all(format!("{lead}{text}").as_bytes())
         .and_then(|_| f.flush())
         .map_err(|e| format!("Cannot write {}: {e}", path.display()))
+}
+
+// ---------- encrypted backup: a saved host's keys to another PC ----------
+
+/// At most this many keys of one host travel (one per type is what ssh-keyscan gives; a few more for rotations).
+pub const MAX_KEYS_PER_HOST: usize = 8;
+
+/// `ssh-keygen -F` output -> the `algo base64` of each key line. Comments and marker lines (`@revoked`, `@cert-authority`)
+/// never count: a revoked key must not come back as a trusted one, and a CA line is not a host key.
+pub fn parse_found(out: &str) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for line in out.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('@') {
+            continue;
+        }
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() < 3 || !is_key_algo(f[1]) || !is_b64(f[2]) {
+            continue;
+        }
+        let k = format!("{} {}", f[1], f[2]);
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+        if keys.len() >= MAX_KEYS_PER_HOST {
+            break;
+        }
+    }
+    keys
+}
+
+/// Where a host's keys are, as this PC's ssh sees it: the real name and port. None when ssh can't say, or when its keys are
+/// not where Orchestra reads and writes them (a `HostKeyAlias`, another known_hosts file).
+pub fn key_place(host: &str, port: Option<u16>, user: Option<&str>, proxy_jump: Option<&str>) -> Option<(String, u16)> {
+    let r = resolve(host, port, user, proxy_jump).ok()?;
+    (r.checked && !r.alias && !r.custom_files).then_some((r.host, r.port))
+}
+
+/// The keys known_hosts has for that place (`ssh-keygen -F`, hashed files too). `known_hosts`: another file (tests only).
+pub fn known_keys(host: &str, port: u16, known_hosts: Option<&Path>) -> Vec<String> {
+    let mut c = Command::new("ssh-keygen");
+    c.arg("-F").arg(known_hosts_pattern(host, port));
+    if let Some(f) = known_hosts {
+        c.arg("-f").arg(f);
+    }
+    match run(c, None, 10) {
+        Ok(r) if r.code == Some(0) && !r.timed_out => parse_found(&r.stdout),
+        _ => vec![],
+    }
+}
+
+/// SHA256 fingerprint of an `algo base64` key, computed here (no process): what the import screen shows.
+pub fn line_fingerprint(line: &str) -> Option<String> {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    let (_, b64) = valid_pub_line(line).ok()?;
+    let raw = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+    Some(format!("SHA256:{}", base64::engine::general_purpose::STANDARD_NO_PAD.encode(Sha256::digest(&raw))))
 }
 
 // ---------- commands ----------
@@ -519,6 +592,38 @@ mod tests {
         let d = std::env::temp_dir().join(format!("orch-hk-{tag}-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn found_lines_never_bring_a_revoked_key_or_a_ca() {
+        let out = format!(
+            "# Host srv found: line 3\n|1|salt=|hash= ssh-ed25519 {ED}\n@revoked srv ssh-rsa AAAAB3NzaC1yc2E=\n@revoked ssh-rsa AAAAB3NzaC1yc2E=\n@cert-authority *.x ssh-ed25519 {ED}2\nsrv ssh-ed25519 {ED}\nsrv foo AAAA\n"
+        );
+        assert_eq!(parse_found(&out), vec![format!("ssh-ed25519 {ED}")], "hashed line taken once; marker lines and junk never");
+        let many: String = (0..20).map(|i| format!("srv ssh-ed25519 AAAA{i}\n")).collect();
+        assert_eq!(parse_found(&many).len(), MAX_KEYS_PER_HOST);
+        assert_eq!(line_fingerprint(&format!("ssh-ed25519 {ED}")).as_deref(), Some("SHA256:QdmizYy61MB96NGyVJthrCS+ez63ogtKD+yCvF/Dbl8"));
+        assert_eq!(line_fingerprint("@revoked ssh-ed25519 AAAA"), None);
+    }
+
+    #[test]
+    fn only_the_usual_known_hosts_files_count() {
+        assert!(usual_known_files("~/.ssh/known_hosts ~/.ssh/known_hosts2"));
+        assert!(usual_known_files("C:\\Users\\me\\.ssh\\known_hosts C:\\Users\\me\\.ssh\\known_hosts2"));
+        // What Windows OpenSSH (System32) prints, mixed separators included.
+        assert!(usual_known_files(r"C:\Users\me/.ssh/known_hosts C:\Users\me/.ssh/known_hosts2"));
+        assert!(!usual_known_files("~/.ssh/known_hosts /tmp/other_known_hosts"));
+        assert!(!usual_known_files("/dev/null"));
+    }
+
+    #[test]
+    fn known_keys_reads_a_known_hosts_file() {
+        let d = tmp("known");
+        let kh = d.join("known_hosts");
+        std::fs::write(&kh, format!("other ssh-ed25519 {ED}\n[srv.example.com]:2222 ssh-ed25519 {ED}\n@revoked srv.example.com ssh-ed25519 {ED}\n")).unwrap();
+        assert_eq!(known_keys("srv.example.com", 2222, Some(&kh)), vec![format!("ssh-ed25519 {ED}")]);
+        assert!(known_keys("srv.example.com", 22, Some(&kh)).is_empty(), "port 22 is another place; the revoked line is never a key");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

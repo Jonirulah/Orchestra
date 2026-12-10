@@ -4,13 +4,18 @@
   import { TAG_LIMITS, TAG_POLICY_IDS, tagPolicyHint, tagPolicyLabel } from '../lib/acctags.ts';
   import type { AccountTag, TagError, TagPolicy } from '../lib/acctags.ts';
   import { displayName } from '../lib/model.ts';
-  import type { Account } from '../lib/model.ts';
+  import { isSshOnly } from '../lib/sshonly.ts';
+  import type { RemoteAccount } from '../lib/sshonly.ts';
   import { t, tk } from '../lib/i18n.ts';
   import Icon from './Icon.svelte';
   import Seg from './Seg.svelte';
+  import Toggle from './Toggle.svelte';
 
   const policyOptions = $derived(TAG_POLICY_IDS.map((id) => ({ id, label: tagPolicyLabel(id) })));
-  const claude = $derived(app.claudeAccounts);
+  /** Folder Claude accounts and token-only ones (marked): a local launch uses the first, a launch on an SSH host the ones
+   *  with a token. */
+  const claude = $derived<RemoteAccount[]>([...app.claudeAccounts, ...app.sshOnlyAccounts]);
+  type Account = RemoteAccount;
 
   let newName = $state('');
   let error = $state<{ tag: string | null; code: TagError } | null>(null);
@@ -69,6 +74,10 @@
       {#if error && error.tag === tg.id}<p class="hint err" role="alert">{errText(error.code)}</p>{/if}
       <Seg options={policyOptions} value={tg.policy} onchange={(p: TagPolicy) => app.setTagPolicy(tg.id, p)} />
       <p class="hint">{tagPolicyHint(tg.policy)}</p>
+      <div class="rot">
+        <span class="hint"><b>{t('settings.agents.tags.rotateText')}</b> · {app.settings.autoRotateOnLimit ? t('settings.agents.tags.rotateHint') : t('settings.agents.tags.rotateHintOff')}</span>
+        <Toggle value={tg.rotate !== false} label={t('settings.agents.tags.rotateLabel', { tag: tg.name })} onchange={(v) => app.setTagRotate(tg.id, v)} />
+      </div>
 
       {#if list.length}
         <ol class="queue" aria-label={t('settings.agents.tags.queueAria', { tag: tg.name })}>
@@ -76,7 +85,7 @@
             <li>
               <span class="pos">{i + 1}</span>
               <span class="cdot" style:background={a.color}></span>
-              <span class="nm">{displayName(a.name)}</span>
+              <span class="nm">{displayName(a.name)}{#if isSshOnly(a)}<small class="tok">{t('ctx.host.sshOnlyHint')}</small>{/if}</span>
               <button class="ib" disabled={i === 0} title={t('settings.agents.tags.upTitle')} aria-label={t('settings.agents.tags.upAria', { name: displayName(a.name) })}
                 onclick={() => app.shiftTagMember(tg.id, a.id, -1)}><Icon name="up" size={12} /></button>
               <button class="ib" disabled={i === list.length - 1} title={t('settings.agents.tags.downTitle')} aria-label={t('settings.agents.tags.downAria', { name: displayName(a.name) })}
@@ -95,7 +104,7 @@
           <span class="hint">{t('settings.agents.tags.addMember')}</span>
           {#each addable as a (a.id)}
             <button class="chip" onclick={() => app.setTagMember(tg.id, a.id, true)} title={t('settings.agents.tags.addMemberTitle', { name: displayName(a.name) })}>
-              <span class="cdot" style:background={a.color}></span>{displayName(a.name)}
+              <span class="cdot" style:background={a.color}></span>{displayName(a.name)}{#if isSshOnly(a)}<small class="tok">{t('ctx.host.sshOnlyHint')}</small>{/if}
             </button>
           {/each}
         </div>
@@ -121,6 +130,8 @@
   .ib { background: none; border: 0; color: var(--muted); padding: 2px 4px; border-radius: 4px; cursor: pointer; display: inline-flex; }
   .ib:hover:not(:disabled) { color: var(--text); background: var(--raise); }
   .ib:disabled { opacity: 0.3; cursor: default; }
+  .tok { margin-left: 6px; font-size: 10.5px; color: var(--muted); }
+  .rot { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
   .addrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; padding: 2px 9px; border-radius: 12px;
     border: 1px dashed var(--border-strong); background: none; color: var(--text); cursor: pointer; }

@@ -41,4 +41,13 @@ export default {
   'settings.accounts.tokenSave': "Guardar",
   'settings.accounts.tokenRemove': "Quitar token",
   'settings.accounts.tokenHint': "Ejecuta `claude setup-token` en un terminal de esta cuenta, copia el token que imprime (sk-ant-oat…) y pégalo aquí; después cierra ese terminal. Va al Administrador de credenciales de Windows y no se vuelve a mostrar.",
+  'settings.accounts.sshOnlyHead': "Solo servidores SSH ({n})",
+  'settings.accounts.sshOnlyTag': "solo servidores SSH",
+  'settings.accounts.sshOnlyOff': "Ejecutar Claude en servidores SSH está desactivado (Ajustes → Agentes): estas cuentas se conservan, pero nada puede usarlas hasta que lo vuelvas a activar.",
+  'settings.accounts.sshOnlyRemoveTitle': "Quita la cuenta y borra su token del Administrador de credenciales de Windows",
+  'settings.accounts.sshOnlyHint': "Estas cuentas no tienen carpeta aquí: solo un token de claude setup-token, o su propio login en los servidores que las marcan (ajustes del servidor). Sin terminales locales, sin barras de uso, sin elección automática para Claude local. Solo las ofrece Abrir Claude aquí. Al quitar una se borra su token, se cierra su sesión en los servidores que la marcan, sus paneles de Claude pasan a ser paneles SSH normales y se terminan sus sesiones mantenidas vivas; solo tu cuenta de Claude puede revocar el token. Las copias de seguridad llevan el nombre y el color, nunca el token.",
+  'settings.accounts.sameAsLabel': "Misma suscripción que",
+  'settings.accounts.sameAsNone': "— (la suya)",
+  'settings.accounts.sameAsHint': "Enlaza cuentas que son el mismo plan de Claude (p. ej. una cuenta de carpeta y una solo token hecha con ella): comparten uso y marcas de límite, y el cambio por límite de uso nunca pasa de una a otra.",
+  'settings.accounts.sameAsGroup': "comparte cuota con {names}",
 } as const;

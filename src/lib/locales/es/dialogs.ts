@@ -47,4 +47,10 @@ export default {
   'dialogs.account.doneHint': 'Aún no tiene sesión. Inicia sesión ahora (se abre un terminal) o hazlo luego desde Ajustes → Cuentas.',
   'dialogs.account.signIn': 'Iniciar sesión',
   'dialogs.account.later': 'Luego',
+  'dialogs.account.claudeModeLabel': "Tipo",
+  'dialogs.account.claudeModeLocal': "Claude (iniciar sesión en este equipo)",
+  'dialogs.account.claudeModeSshOnly': "Solo servidores SSH",
+  'dialogs.account.sshOnlyTokenLabel': "Token de claude setup-token (opcional)",
+  'dialogs.account.sshOnlyHint': "No se crea ninguna carpeta y nada se ejecuta en este equipo: la cuenta es este token, guardado en el Administrador de credenciales de Windows, o ningún token si solo inicia sesión con su propio login en servidores. Solo Abrir Claude aquí en un servidor SSH guardado puede usarla.",
+  'dialogs.account.sshOnlyHowTo': "Genera el token con `claude setup-token` donde esa cuenta de Claude tenga la sesión iniciada y pégalo entero (sk-ant-oat…).",
 } as const;

@@ -20,6 +20,8 @@ impl Sink for ChanSink {
 struct AccountEvent {
     id: String,
     account: Option<String>,
+    /// The session runs that account's own login on the server (plan F6.1).
+    login: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -41,8 +43,8 @@ pub fn pty_spawn(
     if let Some(hs) = handshake.as_mut() {
         // Kept-alive pane reattached: tell the window which account its session was born with (display only).
         let (app3, pane) = (app.clone(), spec.id.clone());
-        hs.report = Some(Arc::new(move |account: Option<String>| {
-            let _ = app3.emit("remote-account", AccountEvent { id: pane.clone(), account });
+        hs.report = Some(Arc::new(move |account: Option<String>, login: bool| {
+            let _ = app3.emit("remote-account", AccountEvent { id: pane.clone(), account, login });
         }));
     }
     if let Some(old) = state.remove(&spec.id) {
@@ -114,12 +116,14 @@ pub fn pty_resize(
     }
 }
 
-/// Kills the process but keeps the session (to show "finished" and allow a restart).
-#[tauri::command]
-pub fn pty_kill(state: State<'_, PtyManager>, id: String) {
+/// Kills the process but keeps the session (to show "finished" and allow a restart). Off the main thread: on Windows the
+/// kill waits for `taskkill` (hibernating several panes at once must not stall the window).
+#[tauri::command(async)]
+pub fn pty_kill(state: State<'_, PtyManager>, id: String) -> Result<(), String> {
     if let Some(s) = state.get(&id) {
         s.kill();
     }
+    Ok(())
 }
 
 /// Kills and forgets the session.
@@ -178,7 +182,12 @@ pub fn ssh_config_hosts() -> Vec<sshcfg::SshHost> {
     let Some(paths) = crate::sshroute::config_paths() else {
         return vec![];
     };
-    std::fs::read_to_string(paths.user).map(|t| sshcfg::parse(&t)).unwrap_or_default()
+    // The test profile (debug or e2e-ssh-config builds only) lists its own file; otherwise ~/.ssh/config.
+    if paths.explicit_user {
+        sshcfg::read_file(&paths.user, &paths.home)
+    } else {
+        sshcfg::read_default(&paths.home)
+    }
 }
 
 fn home() -> Option<std::path::PathBuf> {

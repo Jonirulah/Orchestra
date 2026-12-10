@@ -4,8 +4,8 @@
 // come back to this side. What lives here: the passphrase rule and generator shown on export, recognising an encrypted file,
 // naming and counting the secrets it carries, and planning which secret goes to which vault entry after a merge or replace
 // (Rust checks the plan again). The non-secret half of the file is the plain backup and goes through `parseBackup` as usual.
-import { hostKey } from './backup.ts';
-import type { BackupPicks, BackupState } from './backup.ts';
+import { sameDestination } from './hostgrants.ts';
+import type { BackupPicks, BackupState, ImportOrigin } from './backup.ts';
 import type { Host } from './model.ts';
 
 export const ENC_EXTENSION = 'orchbak';
@@ -16,6 +16,8 @@ export const MIN_PASSPHRASE_CHARS = 12;
 export const MIN_PASSPHRASE_DISTINCT = 6;
 /** Same addon entries as Rust (`ADDON_KEYS`). */
 export const ADDON_SECRET_KEYS: readonly string[] = ['addon.second-opinion.openrouter'];
+/** Same prefix as Rust (`TOKEN_KEY_PREFIX`): an account's `claude setup-token` token. */
+const TOKEN_PREFIX = 'claude-token:';
 
 export function encBackupFileName(now: Date = new Date()): string {
   return `orchestra-backup-${now.toISOString().slice(0, 10)}.${ENC_EXTENSION}`;
@@ -77,7 +79,7 @@ export function generatePassphrase(rand: (b: Uint8Array) => Uint8Array = (b) => 
 /** A secret in the decrypted file: its vault entry name, never its value. */
 export interface SecretName { key: string; applicable: boolean }
 
-export type SecretKind = 'hostPassword' | 'hostPassphrase' | 'keyPassphrase' | 'addon';
+export type SecretKind = 'hostPassword' | 'hostPassphrase' | 'keyPassphrase' | 'addon' | 'token';
 export interface SecretClass { kind: SecretKind; id?: string; name?: string }
 
 const HOST_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
@@ -85,6 +87,11 @@ const KEY_NAME = /^(?!\.)[A-Za-z0-9._-]{1,64}$/;
 
 /** Mirror of Rust's allowlist (`classify`): what each vault entry name is, or null for anything else. */
 export function classifySecret(key: string): SecretClass | null {
+  // Any spelling of the token prefix is a token entry (Credential Manager ignores case); only the exact one with a simple id counts.
+  if (key.slice(0, TOKEN_PREFIX.length).toLowerCase() === TOKEN_PREFIX) {
+    const id = key.startsWith(TOKEN_PREFIX) ? key.slice(TOKEN_PREFIX.length) : '';
+    return /^[A-Za-z0-9_.-]{1,80}$/.test(id) ? { kind: 'token', id } : null;
+  }
   if (ADDON_SECRET_KEYS.includes(key)) return { kind: 'addon', name: key };
   let m = /^host:(.+):(password|passphrase)$/.exec(key);
   if (m) return HOST_ID.test(m[1]) ? { kind: m[2] === 'password' ? 'hostPassword' : 'hostPassphrase', id: m[1] } : null;
@@ -93,7 +100,7 @@ export function classifySecret(key: string): SecretClass | null {
   return null;
 }
 
-export interface SecretCounts { total: number; hostPasswords: number; hostPassphrases: number; keyPassphrases: number; addons: number; keysElsewhere: number }
+export interface SecretCounts { total: number; hostPasswords: number; hostPassphrases: number; keyPassphrases: number; addons: number; tokens: number; keysElsewhere: number }
 
 /** Is the plain-backup text small enough to read? Same cap for a pasted encrypted file as for a chosen one. */
 export function encTextTooBig(text: string): boolean {
@@ -101,7 +108,7 @@ export function encTextTooBig(text: string): boolean {
 }
 
 export function secretCounts(list: readonly SecretName[]): SecretCounts {
-  const n: SecretCounts = { total: 0, hostPasswords: 0, hostPassphrases: 0, keyPassphrases: 0, addons: 0, keysElsewhere: 0 };
+  const n: SecretCounts = { total: 0, hostPasswords: 0, hostPassphrases: 0, keyPassphrases: 0, addons: 0, tokens: 0, keysElsewhere: 0 };
   for (const s of list) {
     const c = classifySecret(s.key);
     if (!c) continue;
@@ -109,6 +116,7 @@ export function secretCounts(list: readonly SecretName[]): SecretCounts {
     if (c.kind === 'hostPassword') n.hostPasswords++;
     else if (c.kind === 'hostPassphrase') n.hostPassphrases++;
     else if (c.kind === 'addon') n.addons++;
+    else if (c.kind === 'token') n.tokens++;
     else { n.keyPassphrases++; if (!s.applicable) n.keysElsewhere++; }
   }
   return n;
@@ -141,6 +149,12 @@ export interface PlanInput {
   secrets: boolean;
   /** The separate, unticked-by-default checkbox for addon keys (an API key decides whose account an addon uses). */
   addons: boolean;
+  /** The separate, unticked-by-default checkbox for Claude account tokens (a token decides whose account runs on servers). */
+  tokens?: boolean;
+  /** From mergeBackup / replaceFromBackup: the file's accounts mapped here, and the ones the import added. */
+  origin?: Pick<ImportOrigin, 'accMap' | 'addedAccounts'>;
+  /** The file's folder accounts after parseBackup (their folder decides "the same account" on Merge). */
+  fileAccounts?: readonly { id: string; dir: string }[];
   before: BackupState;
   after: BackupState;
   /** From mergeBackup / replaceFromBackup. */
@@ -160,12 +174,29 @@ const METHOD: Record<'hostPassword' | 'hostPassphrase', Host['authMethod']> = { 
  * keys go back to the same entry: Merge keeps what is already saved, Replace overwrites.
  */
 export function planSecrets(p: PlanInput): SecretItem[] {
-  if (!p.secrets && !p.addons) return [];
+  if (!p.secrets && !p.addons && !p.tokens) return [];
   const out: SecretItem[] = [];
   const replace = p.mode === 'replace';
   for (const s of p.names) {
     const c = classifySecret(s.key);
     if (!c) continue;
+    if (c.kind === 'token') {
+      // Only onto the account the file's account became here, and only one this import ADDED (Replace: the file's accounts),
+      // or, on Merge, the same account (same id and folder; an SSH-only one by id) without a token yet (never overwritten).
+      // Never onto an account matched only as "the default one": a file's token would move your remote work to its account.
+      if (!p.tokens || !p.picks.accounts || !c.id || !p.origin) continue;
+      const to = p.origin.accMap[c.id];
+      if (!to) continue;
+      if (p.origin.addedAccounts.includes(to)) { out.push({ from: s.key, to: `${TOKEN_PREFIX}${to}`, overwrite: true }); continue; }
+      if (replace) continue;
+      const here = p.before.accounts.find((a) => a.id === to) ?? (p.before.sshOnlyAccounts ?? []).find((a) => a.id === to);
+      const fileAcc = p.fileAccounts?.find((a) => a.id === c.id);
+      const norm = (d: string) => d.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      const sameFolder = !!here && 'dir' in here && !!fileAcc && c.id === to && norm(here.dir) === norm(fileAcc.dir);
+      const sameSsh = !!here && !('dir' in here) && c.id === to;
+      if ((sameFolder || sameSsh) && !here.hasToken) out.push({ from: s.key, to: `${TOKEN_PREFIX}${to}`, overwrite: false });
+      continue;
+    }
     if (c.kind === 'addon') {
       if (p.addons) out.push({ from: s.key, to: s.key, overwrite: replace });
       continue;
@@ -179,7 +210,7 @@ export function planSecrets(p: PlanInput): SecretItem[] {
     if (!fh || fh.authMethod !== METHOD[c.kind]) continue;
     const tid = p.hostMap[fh.id];
     const target = tid ? p.after.hosts.find((h) => h.id === tid) : undefined;
-    if (!target || target.authMethod !== fh.authMethod || hostKey(target) !== hostKey(fh) || (target.proxyJump ?? '') !== (fh.proxyJump ?? '')) continue;
+    if (!target || !sameDestination(target, fh)) continue;
     const to = `host:${target.id}:${c.kind === 'hostPassword' ? 'password' : 'passphrase'}`;
     if (replace) { out.push({ from: s.key, to, overwrite: true }); continue; }
     const existed = p.before.hosts.find((h) => h.id === target.id);
@@ -192,15 +223,26 @@ export function planSecrets(p: PlanInput): SecretItem[] {
   return out.filter((i) => (seen.has(i.to) ? false : (seen.add(i.to), true)));
 }
 
-/** The state with the "has a saved secret" flags set for the host entries that were actually written. Doesn't mutate. */
+/** The state with the "has a saved secret" flags set for the host entries and account tokens that were actually written.
+ *  Doesn't mutate. */
 export function withSecretFlags(state: BackupState, written: readonly string[]): BackupState {
   const hosts = state.hosts.map((h) => {
     const pw = written.includes(`host:${h.id}:password`);
     const pp = written.includes(`host:${h.id}:passphrase`);
     return pw || pp ? { ...h, ...(pw ? { hasPassword: true } : {}), ...(pp ? { hasPassphrase: true } : {}) } : h;
   });
-  return { ...state, hosts };
+  const tok = new Set(writtenTokens(written));
+  const accounts = state.accounts.map((a) => (tok.has(a.id) && providerOfClaude(a) ? { ...a, hasToken: true } : a));
+  const sshOnlyAccounts = state.sshOnlyAccounts?.map((a) => (tok.has(a.id) ? { ...a, hasToken: true } : a));
+  return { ...state, hosts, accounts, ...(sshOnlyAccounts ? { sshOnlyAccounts } : {}) };
 }
+
+/** Account ids whose token entry is in `written`. */
+export function writtenTokens(written: readonly string[]): string[] {
+  return written.flatMap((k) => { const c = classifySecret(k); return c?.kind === 'token' && c.id ? [c.id] : []; });
+}
+
+const providerOfClaude = (a: { provider?: string }): boolean => (a.provider ?? 'claude') === 'claude';
 
 // ---------- errors ----------
 
@@ -209,7 +251,9 @@ export type EncErrorKey =
   | 'settings.data.enc.errFormat' | 'settings.data.enc.errFuture' | 'settings.data.enc.errParams'
   | 'settings.data.enc.errDecrypt' | 'settings.data.enc.errContent' | 'settings.data.enc.errWrite'
   | 'settings.data.enc.errExpired' | 'settings.data.enc.errPlan' | 'settings.data.enc.errDesktopOnly'
-  | 'settings.data.enc.errOther';
+  | 'settings.data.enc.errOther'
+  | 'settings.data.fixed.errPath' | 'settings.data.fixed.errFolder' | 'settings.data.fixed.errWrite' | 'settings.data.fixed.errNone'
+  | 'settings.data.fixed.errContent';
 
 const CODES: Record<string, EncErrorKey> = {
   'encbackup:passphrase-weak': 'settings.data.enc.errWeak',
@@ -225,10 +269,32 @@ const CODES: Record<string, EncErrorKey> = {
   'encbackup:expired': 'settings.data.enc.errExpired',
   'encbackup:plan': 'settings.data.enc.errPlan',
   'encbackup:desktop-only': 'settings.data.enc.errDesktopOnly',
+  // Fixed-file export (backup_file.rs).
+  'backupfile:path': 'settings.data.fixed.errPath',
+  'backupfile:folder': 'settings.data.fixed.errFolder',
+  'backupfile:write': 'settings.data.fixed.errWrite',
+  'backupfile:none': 'settings.data.fixed.errNone',
+  'backupfile:content': 'settings.data.fixed.errContent',
 };
 
 /** Translation key for an error of the encrypted-backup commands. Unknown errors get a generic message: their text is not shown. */
 export function encErrorKey(e: unknown): EncErrorKey {
   const code = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
   return CODES[code] ?? 'settings.data.enc.errOther';
+}
+
+// ---------- readable header (format 2) ----------
+
+/** What `backup_peek` reads from an encrypted file without the passphrase. Version 1 files have neither field. */
+export interface EncPeek { version: number; exportedAt: string | null; device: string | null }
+
+/** `2026-12-09T10:11:12Z` → `2026-12-09 10:11 UTC`; anything else → null (the header is untrusted until decrypted). */
+export function shortUtc(iso: string | null | undefined): string | null {
+  const m = typeof iso === 'string' ? /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}):\d{2}Z$/.exec(iso) : null;
+  return m ? `${m[1]} ${m[2]} UTC` : null;
+}
+
+/** A device name fit to show: the characters Rust allows (letters, digits, `-`, `_`, `.`), 1-64 of them; else null. */
+export function shownDevice(d: string | null | undefined): string | null {
+  return typeof d === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(d) ? d : null;
 }

@@ -16,6 +16,245 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   nothing is looked up while the sidebar is hidden. On by default; Settings → SSH keys → *Host list*.
   Flags: `country-flag-icons` (MIT), loaded on demand. Data: IP Geolocation by DB-IP (CC BY 4.0), refreshed by
   `scripts/geoip-update.mjs` before each release.
+- **Arrange the sidebar.** Settings → General → **Sidebar sections**: show or hide Active agents, Accounts, SSH hosts and Local
+  terminals, and reorder them (Background can be moved but not hidden: it is the only list of parked panes, and it still only shows
+  while one exists). Right-click a section header for *Collapse*, *Move up* / *Move down*, *Hide section* and *Sidebar layout…*;
+  right-click an empty part of the sidebar for *Show hidden sections*. Which sections are collapsed is now kept across restarts.
+  The layout is a normal setting: *Reset section* in General restores it (keeping what is collapsed), and it travels in plain and
+  encrypted backups. The default is today's sidebar.
+- **Quota footer in the sidebar** (off by default): a compact box pinned at the bottom with one line per Claude account Orchestra has
+  usage data for (folder accounts and SSH-only ones; linked accounts share a line), its 5 h and 7 d bars, and the refresh button.
+  Click it to open Settings → Accounts. Hidden while no account has data. The **Servers + quota** preset shows only the SSH hosts
+  with this box below them.
+- **Codex and opencode on SSH hosts.** *Open Codex here* / *Open opencode here* (and the *Agent* choice in *Open Claude here…*)
+  run them on the server with their own login there: folder, name, flags, kept alive, hibernation by hand and restore like Claude. Orchestra
+  learns each pane's conversation from the server and resumes it (`codex resume <id>`, `opencode --session <id>`). Nothing is
+  installed and no account or token is sent. See [SECURITY.md](docs/SECURITY.md#codex-and-opencode-on-a-server-unreleased).
+- **An account's own Claude login on a server.** In the host dialog, *Accounts signed in on this server* lets a Claude account run
+  on that server with its own Claude login instead of its token: sign in once inside its first pane; Claude keeps the login in
+  `~/.orchestra/claude-accounts/<id>` on that server (so, unlike a token, its credentials stay on that server's disk: a stated
+  security rule change, see [SECURITY.md](docs/SECURITY.md#an-accounts-own-login-on-a-server-unreleased)). Conversations stay
+  shared with the other accounts there; rotation, tags, kept-alive sessions, hibernation and restore work with it. *Sign out on
+  this server* removes it there; removing the account does too. *Add account → Claude → SSH hosts only* (was *Token only*) no
+  longer needs a token.
+- **Conversation picker.** A new header button on Claude panes (local or on a server) lists the saved conversations of the pane's
+  folder (name, summary, first prompt, date; filter as you type) and opens one **here** or in a **new pane**. A conversation another
+  pane has open is shown but can't be opened twice.
+- **Kept-alive sessions of a host.** Right-click a host → **Kept-alive sessions…** lists Orchestra's tmux sessions on that server:
+  which pane shows each one, and for those no pane shows (closed tabs, another computer), **Reattach** or **End**.
+- **Pane names.** Claude panes are named after their folder by default and take the name Claude gives the conversation (its
+  terminal title); double-click a pane's title to rename it (any pane; empty goes back to the automatic name).
+- **Log in from the Files drawer.** When the Files drawer, a transfer, the text editor, files dropped on an SSH pane, a pasted image
+  or *Show Claude status from this host* need a password, a key passphrase or a 2FA code that is not saved, Orchestra asks in a
+  dialog instead of failing with "needs interactive login". The answer goes only to that connection; a plain password can be saved
+  in the vault once the login works (codes never). Cancel stops that ssh before it sends anything. Hosts behind a jump host,
+  metrics, port forwards and agents keep the previous behaviour. See [SECURITY.md](docs/SECURITY.md#in-app-login-for-background-calls-unreleased).
+- **1Password / agent keys by `.pub`.** A host whose key file is a `.pub` now gets `IdentitiesOnly=yes` with any login method, in
+  the terminal and in background calls, so ssh offers only that agent key.
+- **Saved tabs keep their conversations and remote panes.** Saving a tab keeps each Claude pane's conversation and remote Claude
+  panes whole (account, tag, folder, name, arguments, kept alive); opening it resumes them, or goes to its tab if it is already open.
+  *Duplicate* keeps remote panes too, with new conversations. **Open a copy** makes an unlinked tab from a saved one.
+- **Saved tabs keep themselves up to date** (Settings → General, on by default; off after updating a state that already has saved
+  tabs, which may be templates) and **recently closed tabs** (the last 20) reopen
+  exactly as they were, from the saved-tabs list.
+- **Panes that can't open as they were stay in the tab** (host or account gone, conversation already open elsewhere) with Retry,
+  Go to it, New conversation here, Open as a plain SSH pane or Remove, instead of being dropped or turned into plain SSH panes.
+- **Encrypted backup 1:1** (format 3): remote Claude panes with their conversations, closed tabs, trust settings and the known
+  host keys of your hosts; Claude account tokens only with their own export checkbox (off by default). On import, tokens and
+  **«Also restore trust settings»** have their own checkboxes, off by default; the trust one lists exactly what it turns on. Files
+  of format 1 and 2 still import. See SECURITY.md (rule changes: tokens in the encrypted backup, MCP access and `claude` arguments
+  restorable through that opt-in).
+- **Hibernate Claude panes.** The moon button in a Claude pane's header closes Claude and keeps the conversation; **Resume**
+  continues it. Settings → Agents → **Hibernate idle Claude panes** (off by default) does it by itself after 5 minutes to 2 hours
+  with no output and no typing, only when Claude itself reports idle (never working or waiting for an answer, never with unsent
+  text, never a kept-alive pane; on a server only with *Claude status*).
+- **Detach a kept-alive session**: the moon on a kept-alive pane closes only the connection; Claude keeps running in tmux on the
+  server, and **Reattach** or **End session** come back to it.
+- **Make it live**: a Claude pane on a server that was not kept alive moves into tmux with the same conversation (anchor button,
+  or **Resume kept alive** on a hibernated one). Checks for tmux 3.2 or later first and rolls back if the first launch fails.
+- **Kept-alive panes switch account on a usage limit** too (same opt-in as other remote panes, and Orchestra's status line on the
+  server): after a prompt, a finished turn and a status line at 99 % or more, Orchestra reads the session's screen and acts only on
+  the usage-limit notice. See SECURITY.md (rule change).
+- **Machine load in each pane.** Settings → General → **Show machine load in each pane** (off by default) adds a thin line under every
+  visible pane with the CPU, RAM and GPU/VRAM of the machine it runs on: this computer for local panes, the server for SSH hosts with
+  *Show server metrics in the status bar and pane footers* on (the same connection the status bar uses, read once per server and only while one of its
+  panes is on screen). Other SSH panes show a hint, never local numbers. The status bar and the footers now share one local sampler,
+  which also keeps the bar's disk and network rates right while the Settings preview is open; it is released (with its history) when
+  neither uses it any more.
+- **Claude on SSH hosts: folder, name and arguments per pane.** *Open Claude here* → **Folder, name and arguments…** asks for the
+  account, the folder on the server, a name, keep alive, **Skip permissions** and free `claude` arguments (flags with `=` values;
+  the ones Orchestra manages are refused, here and again in Rust). The pane keeps them for every restart, reconnection, account
+  switch, rotation and restore. The host dialog has the defaults a plain click uses (**Skip permissions by default**, **Default
+  claude arguments**; never exported or imported), and the dialog can save its choice as those defaults.
+- **Server's own login**: run the `claude` already signed in on the server, with no token, as a managed pane (resumed, kept
+  alive, restored). Offered in *Open Claude here*, the dialog, the host default and the pane's account chip; never picked by
+  *Automatic*, a tag or a rotation. Same *Run Claude on SSH hosts* opt-in.
+- **Remote panes follow `/clear`, `/resume` and `/rename`** (hosts with *Claude status*): a reconnection or restart resumes the
+  conversation you are in, in its folder, and the pane shows its name.
+- **Restart with a new conversation**: a **+** button in the header of Claude panes, local or on a server (a kept-alive pane gets a
+  new tmux session). It asks for a second click while Claude is working.
+- **Agent variables on servers** (Settings → Agents, off by default, never imported or exported): the agent variables go to the
+  remote Claude inside the token handshake, never on a command line or in a file; names that would change the shell or the launch
+  are never sent. See SECURITY.md (rule change).
+- **Kept-alive sessions** get tmux `mouse on` and a 50 000-line history (on Orchestra's own tmux server only): the wheel scrolls
+  the history instead of reaching Claude as arrow keys. A Claude pane on the alternate screen drops the wheel instead of turning it
+  into arrow keys.
+- **Automatic and 1 + 2 layouts.** *Automatic* follows the number of panes (1, 1|1, 1+2, 2×2, 3×2, 4×2, then 4×3 and 4×4) and
+  grows instead of sending a pane to the background; *1 + 2* is one big pane on the left and two stacked on the right. Both are
+  in the grid picker, the grid's right-click menu and the command palette. Settings → General → **New workspaces start with**
+  chooses the layout of new workspaces (2 × 2 by default, as before). Saved workspaces and backups keep the layout.
+- **Move a pane to another workspace**: right-click its header → *Move to workspace* → another workspace or *New workspace*
+  (also *Move the focused pane to a new workspace* in the palette). The terminal keeps running. A full grid gets it in its
+  background without displacing anything.
+- **Reorder workspaces** by dragging their tabs (Esc cancels) or with `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`. `Ctrl+Alt+1`…`9`
+  goes to workspace N (only when the key types its own digit, so AltGr characters such as `@` or `#` still reach the terminal).
+- **Swap panes with the keyboard**: `Alt+Shift+arrows` swaps the focused pane with its neighbour.
+- **Closing a busy workspace asks first**: its × and *Close* / *Close the others* ask when an agent there is working or waiting
+  for an answer (with *Ask before closing a running pane* on), and always when it holds a kept-alive session, saying what would be
+  cut.
+- **Token-only Claude accounts for SSH hosts** (with *Run Claude on SSH hosts with an account token* on). *Add account* →
+  Claude → **Token only (SSH hosts)** asks for a name and a `claude setup-token` token and nothing else: no folder is created, no
+  login terminal opens and nothing runs on this computer. The account is offered only in a saved host's *Open Claude here*
+  (marked *token only*; also for *Automatic*, which picks by your account policy among the accounts with a token) and is listed
+  in Settings → Accounts in its own section, *Token only · SSH hosts*. It never appears in local terminals, *Claude · auto*,
+  switching account on a usage limit, the sidebar's usage bars or the usage query. Removing it deletes its token. With the
+  setting off the accounts stay saved but can't be used. Backups carry the name and color, never the token.
+- **A click on a saved host opens Claude there** (with *Run Claude on SSH hosts* on and an account holding a token). Shift+click,
+  Shift+Enter in the command palette (Ctrl+Shift+P) or *Connect (shell)* open the shell. Settings → Agents → *Clicking a host opens Claude* turns it off.
+  It is turned on when you turn remote Claude on (the confirmation says so). **Updating does not change what a click does:** if
+  remote Claude was already on, the new setting starts off; turn it on in Settings → Agents.
+- **Claude accounts per host**: the host dialog chooses what a click and *Open Claude here* use: *Automatic* (the account
+  policy), a tag or one account. It travels in backups, mapped to the file's own accounts and tags.
+- **Account tags on SSH hosts**: *Open Claude here* offers each tag, and tags can hold token-only accounts (marked in the tag
+  editor). On a host a tag picks among its members that hold a token; a local terminal still uses only its folder members.
+- **Panes remember their tag**: for a local Claude pane, rotation on a usage limit stays inside it (remote panes keep the tag
+  for a later remote rotation). Each tag has its own *Rotate on usage limit* switch, and a local Claude pane opened with a tag
+  has **Next account in tag** in its header.
+- **Switch the account of a Claude on an SSH host**: its pane now has the account chip (accounts that hold a token, with their
+  limit marks) and, when opened with a tag, **Next account in tag**. The pane is relaunched with the other account's token and
+  the same conversation (it lives on the server); a kept-alive pane gets a new tmux session. If Claude is busy or the prompt has
+  unsent text, a strip asks first.
+- **Switch account on usage limit for Claude on SSH hosts**, with its own switch (Settings → Agents, off by default, asks before
+  turning on, never imported). It needs *Claude status* on the host and moves only among the accounts given to that host (the
+  pane's tag, else the host's *Claude accounts*; a single account never rotates). Kept-alive panes don't rotate by themselves.
+- **One account per host** (host dialog, off by default): all Claude panes on that host share one account; a new one takes it,
+  and a switch or a rotation moves all of them, each with its own conversation.
+- **Subscription groups**: *Same subscription as…* on a Claude account's card links accounts of one plan (e.g. a folder account
+  and a token-only one). They share usage and limit marks, and rotation never moves between them. Backups carry the links.
+- **Limit marks in the account menus**: the pane's account switcher and *Open Claude here* mark limited or exhausted accounts
+  and when they free up. *Clear limit mark* (an account's menu; token-only accounts in Settings → Accounts) removes a wrong one.
+
+- **"Finished and not seen" mark**: a pane whose agent finished while you were not looking keeps a green frame and a *finished*
+  badge until you focus it, and its tab gets a green dot and tint. A pane whose agent waits for you has a red frame, and a
+  background tab with one waiting is tinted red. Works for local and remote Claude panes.
+- **The taskbar keeps flashing** while an agent waits and Orchestra is behind (also when you leave it with one already waiting),
+  until you come back or nothing waits. Settings → Agents → *Flash the taskbar while an agent waits* turns it off.
+- **Clicking the Windows notification** of a waiting agent brings Orchestra to the front on that pane (while the notification is
+  on screen; Windows does not report clicks from the notification center).
+- **The command palette lists the open panes** of every tab (with the tab and the agent's state); Enter jumps there. Its search
+  ignores case and accents, and the results are grouped.
+- **Open sessions under each host** in the sidebar: a saved host lists its open SSH and remote Claude panes with their state
+  (waiting, working, finished, kept alive…); click to go there, × to close or, for a kept-alive session, end it on the server
+  (always with a second click). The list folds with the count next to the host.
+- **Drop any file on an SSH pane.** Dropping files on the pane of a saved host or a quick connection uploads them over SFTP (the
+  Files drawer's transport) into a private folder per drop on the server (`~/.cache/orchestra-paste/drop-…`, folder `0700`,
+  files `0600`) and types the remote paths, quoted for the shell. Any file type, up to 200 MB each and 1 GB / 64 files per drop;
+  folders are skipped with a notice. Closing the pane deletes what it uploaded; leftovers are deleted after 3 days. Before, only
+  images were uploaded, with no cleanup.
+- **Quick connections are hosts.** `user@host:port` creates an unsaved host listed under **Unsaved** in the SSH section, with a
+  save button: its panes get Files, port forwarding, latency and file drops. It is never saved, exported, backed up or shown to
+  agents, and it goes away when its panes close or Orchestra restarts.
+- **Import from `~/.ssh/config` picks hosts.** A dialog with a checkbox per host (already-saved ones unticked) and a target folder.
+  The config is read like ssh does: `Include` is followed, `Host *` and other patterns fill in what a host doesn't set (the first
+  value wins), `~` is expanded. A `ProxyCommand` host keeps its alias as the address; an `IdentityFile` that doesn't exist here no
+  longer forces key authentication.
+- **Import hosts from a file**: Orchestra's own *Export hosts* JSON, Whip's `whip-ssh-servers` and Agentrium's
+  `agentrium-ssh-servers`, with added / updated counts and the rows that could not be imported. Validated like a backup; never
+  brings secrets, agent access or Claude settings. Updating a host already here is opt-in per row and changes only its address,
+  login and notes.
+- **Nested host folders**: a host's group can be a path (`Work/Prod/EU`), shown as a tree with counts; right click a folder for
+  *New subfolder*.
+- **One Orchestra per data folder**: opening Orchestra again brings the running window to the front, also when it is hidden in
+  the tray, instead of starting a second copy on the same state.
+- **Separate instances**: `ORCHESTRA_INSTANCE=<name>` (or `ORCHESTRA_DATA_DIR` pointing at a new, empty folder) runs a separate
+  Orchestra next to the normal one, with its own data folder, saved secrets (Credential Manager service
+  `dev.orchestra.app-<name>`), window profile and paste cache. Its name is shown in the title bar, the tray tooltip and a badge in
+  the top bar. An invalid name refuses to start. The normal Orchestra keeps every name it had, so its saved secrets are found.
+- **Bundled terminal fonts**: Cascadia Code, JetBrains Mono and Fira Code ship with Orchestra (woff2, SIL Open Font License), so a
+  terminal looks the same on any PC; they are always in the font list.
+- **Export now to a fixed file**: Settings → Data → *Choose file…* once (for example in a Google Drive folder), then *Export now*
+  overwrites it in one click, for the plain and the encrypted backup (the passphrase is still asked each time). The replaced file is
+  kept as `.previous`. Orchestra remembers the path itself; backups and pasted settings never change it.
+- **Encrypted backups say when and where they were made** before the passphrase is asked: the export time and, unless you turn off
+  *Show this PC's name in encrypted backups*, the PC name, in a readable header that is checked when the file decrypts.
+
+### Changed
+- **Double-click on a file in the Files drawer opens it in the editor** (files of up to 2 MB; binary or non-UTF-8 files show
+  *Download instead*), as Enter does; bigger files are still downloaded, and the download button downloads any file.
+- **Security: the SSH helper's rules.** For background calls the user started, the askpass helper may now ask you in the app
+  through a channel bound to that one call (it still never answers for a terminal pane, never answers a host-key question and never
+  puts a secret in arguments, environment values or files). A saved key passphrase is no longer given to a server's
+  keyboard-interactive prompt that imitates ssh's passphrase prompt. A server whose host key CHANGED gets its own error in the Files
+  drawer, without the "open a terminal" button.
+- The host dialog option now reads **Show server metrics in the status bar and pane footers**: since *Machine load in each pane*
+  it feeds both.
+- **Emoji and wide characters** take the columns the console and Claude Code give them (Unicode 15 widths by grapheme, with
+  `@xterm/addon-unicode-graphemes` instead of `@xterm/addon-unicode11`): `🖥️` and `⚠️` are two columns and full-screen programs
+  redraw without leftovers.
+- **Nothing reloads the window**: F5, Ctrl+R, Ctrl+Shift+R and the browser's right-click menu (with *Refresh*) are blocked outside
+  the terminals (inside, the keys still reach the program), and a file dropped where nothing takes it no longer replaces the app.
+- **`ORCHESTRA_DATA_DIR` with a new folder is now a separate instance** with its own saved secrets. A folder an older Orchestra
+  already used (it has a `state.json`) is kept as a portable copy of the normal Orchestra and still finds the secrets it saved;
+  `ORCHESTRA_INSTANCE=default` forces that for any folder.
+- **Encrypted backup format 2** (the readable header). Files made by older versions still open; older versions of Orchestra cannot
+  open files made by this one.
+- *Delete folder* on a host folder now moves its hosts and subfolders up one level (a top-level folder's hosts still go to
+  *No folder*). An existing group name with `/` in it is now read as nested folders, and folder names are cut to 60 characters
+  per level (8 levels, 200 characters in all).
+- The sidebar's SSH menu has *Import from ~/.ssh/config…* (the dialog) instead of *Import all*.
+- **Quieter sounds and notices**: nothing sounds or toasts for the pane you are looking at (focused, active tab, Orchestra in
+  front), and *finished* only counts after at least 3 s of work, so quick blips are silent. A turn interrupted by a permission
+  prompt still counts as one. At most one Windows notification per pane every 30 s.
+- The taskbar flash is now the persistent kind (until the window comes to the front) instead of a few flashes.
+- Moving the focus with `Alt+arrows` follows what is on screen when a pane spans two rows, and prefers a pane in line with the
+  focused one over a nearer diagonal one.
+- Closing a pane from the active-agents list now removes it from its own workspace even when that is not the active one.
+- **Changing a host's address drops what was granted to the old one.** Saving a host with another address, user, port, jump host
+  or authentication method forgets its saved password or passphrase (deleted from Credential Manager), sets its agent access to
+  *None*, turns *Claude status* off and turns its remote Claude panes into plain SSH panes; the dialog warns before saving and a
+  message says what was dropped. Changing only the key file forgets the key passphrase. Restores follow the same rule, and the
+  encrypted backup only exports the host secrets in use.
+- **Backups never bring MCP agent access.** It is no longer exported, and an import keeps the level a host already has here (same
+  host and address) or sets *None*, plain or encrypted, merge or replace.
+- **Safety copy before an import.** *Import selected* and *Replace selected* first save a copy of the current state in the
+  `backups` folder next to `state.json` (last 5 kept; as sensitive as `state.json`, next to it). If it can't be written,
+  nothing is imported.
+- The limit an account hit (seen on screen) and the usage a remote Claude reported are kept across restarts (`state.json`), so
+  the rotation and the menus still know them. A limit notice seen earlier now also counts for *Claude · auto* and tags.
+- Switching a pane's account by hand, *Next account in tag* and the rotation on a limit can no longer run at the same time on one
+  pane.
+- *Open Claude here → Automatic* keeps its own round-robin pointer, so a remote pick no longer moves the rotation of local
+  *Claude · auto*.
+- Removing an account or its token ends the kept-alive sessions that run with it on the server and turns its Claude panes into
+  plain SSH panes. A remote Claude pane whose account no longer exists opens as a plain SSH pane of its host instead of trying
+  to send a token.
+- *Replace* in a backup restore: a file with only token-only accounts keeps your folder accounts, and one without token-only
+  accounts keeps yours. A restore never deletes a token.
+- Tests: the Windows argv quoting test of remote Claude waits for node's output file and answers ConPTY's cursor query whenever it
+  comes, instead of fixed timeouts (it timed out once on CI).
+
+### Fixed
+- **Server metrics come back after a hidden window.** When the window came back just as Orchestra was releasing the metrics link
+  (hidden for over a minute), the server's metrics could stay at *unavailable: ssh failed* until the pane was reopened
+  (Windows: a killed ssh exits with code 1 and was taken for a failure).
+- Processes are no longer left out of their pane, now and then, when another process sits more than 64 levels deep below that
+  pane (a walk cut at that depth marked every process it went through as having no pane).
+- Tests that failed at random on CI or depended on the machine: the remote status line command gets a 120 s deadline (one run took
+  over 15 s on a busy CI runner) and says when it ran out of time; the MCP probe timeout test repeats with twice the time when
+  PowerShell did not even start in time, and waits for the grandchild to die instead of sleeping 300 ms; the port forward test
+  holds a port outside Windows' dynamic range and its fake ssh fails a taken port in ssh's own words; the single-instance test
+  accepts the reset of an over-long line; the Second Opinion tests no longer find the codex installed next to node (nvm for
+  Windows) or expect a live-file folder under the home folder not to be written as `~`.
 
 ## [0.6.2] - 2026-12-08
 

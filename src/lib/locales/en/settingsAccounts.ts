@@ -41,4 +41,13 @@ export default {
   'settings.accounts.tokenSave': "Save",
   'settings.accounts.tokenRemove': "Remove token",
   'settings.accounts.tokenHint': "Run `claude setup-token` in a terminal of this account, copy the token it prints (sk-ant-oat…) and paste it here, then close that terminal. It goes to Windows Credential Manager and is never shown again.",
+  'settings.accounts.sshOnlyHead': "SSH hosts only ({n})",
+  'settings.accounts.sshOnlyTag': "SSH hosts only",
+  'settings.accounts.sshOnlyOff': "Run Claude on SSH hosts is off (Settings → Agents): these accounts are kept, but nothing can use them until you turn it back on.",
+  'settings.accounts.sshOnlyRemoveTitle': "Removes the account and deletes its token from Windows Credential Manager",
+  'settings.accounts.sshOnlyHint': "These accounts have no folder here: only a claude setup-token token, or their own login on the servers that tick them (host settings). No local terminals, no usage bars, no automatic choice for local Claude. Only Open Claude here offers them. Removing one deletes its token, signs it out on the servers that tick it, turns its Claude panes into plain SSH panes and ends their kept-alive sessions; only your Claude account can revoke the token. Backups carry the name and color, never the token.",
+  'settings.accounts.sameAsLabel': "Same subscription as",
+  'settings.accounts.sameAsNone': "— (its own)",
+  'settings.accounts.sameAsHint': "Link accounts that are the same Claude plan (e.g. a folder account and a token-only one made from it): they share usage and limit marks, and switching on a usage limit never moves between them.",
+  'settings.accounts.sameAsGroup': "shares quota with {names}",
 } as const;

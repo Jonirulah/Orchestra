@@ -41,7 +41,7 @@ fn inside(p: &str, dir: &str) -> bool {
     p == dir || (p.starts_with(dir) && p.as_bytes().get(dir.len()) == Some(&b'\\'))
 }
 
-fn denied_name(name: &str) -> bool {
+pub(crate) fn denied_name(name: &str) -> bool {
     let n = name.to_lowercase();
     DENY_NAMES.contains(&n.as_str()) || DENY_PREFIXES.iter().any(|p| n.starts_with(p))
 }

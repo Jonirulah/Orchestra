@@ -30,8 +30,11 @@ export const SHORTCUTS: ShortcutGroup[] = [
       { keys: 'Ctrl+Shift+Enter', whatKey: 'shortcuts.maximizePane' },
       { keys: 'Ctrl+Shift+F', whatKey: 'shortcuts.searchPane' },
       { keys: 'Alt+{arrows}', whatKey: 'shortcuts.movePaneFocus' },
+      { keys: 'Alt+Shift+{arrows}', whatKey: 'shortcuts.swapPane' },
       { keys: 'Alt+1 … Alt+9', whatKey: 'shortcuts.gotoPane' },
       { keys: 'Ctrl+PageUp / PageDown', whatKey: 'shortcuts.switchWorkspace' },
+      { keys: 'Ctrl+Shift+PageUp / PageDown', whatKey: 'shortcuts.moveWorkspace' },
+      { keys: 'Ctrl+Alt+1 … Ctrl+Alt+9', whatKey: 'shortcuts.gotoWorkspace' },
     ],
   },
   {

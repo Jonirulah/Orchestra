@@ -3,7 +3,7 @@
 //
 // Rule: ONE monitor per destination (user@host:port + jump), shared by all the panes of that host. It exists while
 // there's some live SSH pane of a host with `remoteMetrics` on, in any tab, visible or not. It doesn't depend on focus.
-import { activeSecretKey } from './model.ts';
+import { activeSecretKey, identitiesOnly } from './model.ts';
 import type { Host, Pane } from './model.ts';
 
 /** What `rmetrics_start` receives. Only the NAME of the vault secret, never the secret. */
@@ -23,7 +23,7 @@ export function rmReq(h: Host, interval: number): RmReq | null {
     host: h.host, port: h.port ?? 22, interval,
     ...(h.user ? { user: h.user } : {}),
     ...(h.identityFile ? { identity: h.identityFile } : {}),
-    identitiesOnly: h.authMethod === 'key' && !!h.identityFile,
+    identitiesOnly: identitiesOnly(h),
     ...(jump ? { jump } : {}),
     ...(sk ? { secretKey: sk } : {}),
   };

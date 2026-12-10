@@ -1,16 +1,23 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from './lib/store.svelte.ts';
+  import { blockNativeMenu, isEditableTarget, isReloadKey } from './lib/reloadguard.ts';
   import Sidebar from './components/Sidebar.svelte';
   import TopBar from './components/TopBar.svelte';
   import Grid from './components/Grid.svelte';
   import StatusBar from './components/StatusBar.svelte';
+  import PaneMetricsHost from './components/PaneMetricsHost.svelte';
   import HostDialog from './components/HostDialog.svelte';
+  import HostImport from './components/HostImport.svelte';
+  import OpenClaudeDialog from './components/OpenClaudeDialog.svelte';
+  import ConversationPicker from './components/ConversationPicker.svelte';
+  import KeptSessionsDialog from './components/KeptSessionsDialog.svelte';
   import AccountDialog from './components/AccountDialog.svelte';
   import Palette from './components/Palette.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
   import ConfirmHostKey from './components/ConfirmHostKey.svelte';
   import McpApproval from './components/McpApproval.svelte';
+  import SshPrompt from './components/SshPrompt.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
   import McpView from './components/McpView.svelte';
   import SubagentDrawer from './components/SubagentDrawer.svelte';
@@ -21,6 +28,33 @@
   import ConsumptionSession from './components/ConsumptionSession.svelte';
 
   onMount(() => { void app.init(); });
+
+  // Nothing reloads or navigates the page: that would drop every terminal view at once (reloadguard.ts). Capture phase for the
+  // keys (only preventDefault: xterm still gets Ctrl+R / F5 and sends them to the program); bubble phase for the menu and drops,
+  // so Orchestra's own menus and drop targets go first.
+  function onGuardKey(e: KeyboardEvent) { if (isReloadKey(e)) e.preventDefault(); }
+  function onGuardMenu(e: MouseEvent) {
+    const editable = isEditableTarget(e.target as HTMLElement | null);
+    if (blockNativeMenu({ defaultPrevented: e.defaultPrevented, editable, shiftKey: e.shiftKey, dev: import.meta.env.DEV })) e.preventDefault();
+  }
+  function onGuardDrag(e: DragEvent) {
+    if (e.defaultPrevented) return; // a pane, the files drawer or a list took it
+    if (isEditableTarget(e.target as HTMLElement | null)) return; // text dragged into a field: the browser handles it
+    e.preventDefault(); // otherwise WebView2 opens the dropped file in place of the app
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+  }
+  onMount(() => {
+    window.addEventListener('keydown', onGuardKey, true);
+    window.addEventListener('contextmenu', onGuardMenu);
+    window.addEventListener('dragover', onGuardDrag);
+    window.addEventListener('drop', onGuardDrag);
+    return () => {
+      window.removeEventListener('keydown', onGuardKey, true);
+      window.removeEventListener('contextmenu', onGuardMenu);
+      window.removeEventListener('dragover', onGuardDrag);
+      window.removeEventListener('drop', onGuardDrag);
+    };
+  });
 
   function startResize(ev: PointerEvent) {
     ev.preventDefault();
@@ -40,6 +74,8 @@
 }} />
 
 {#if app.ready}
+  <!-- Outside the language key: a remount would drop its server references and lingers (panemetrics.ts). -->
+  {#if app.settings.paneMetrics}<PaneMetricsHost />{/if}
   <!-- Changing the language remounts the whole UI (the xterms live outside, in terminals.ts, and PaneView detaches/reattaches them). -->
   {#key app.settings.language}
   <div class="shell" class:drawer={!!(app.consumptionPane || app.consumptionPath)} style:grid-template-columns={app.settings.sidebarOpen && !app.mcpFold ? `${app.settings.sidebarWidth}px 5px 1fr` : '1fr'}>
@@ -59,11 +95,16 @@
     {#if app.settings.statusBar}<StatusBar />{/if}
   </div>
   {#if app.hostDialog}<HostDialog />{/if}
+  {#if app.hostImport}<HostImport />{/if}
+  {#if app.openClaudeDialog && app.hosts.some((h) => h.id === app.openClaudeDialog?.hostId)}<OpenClaudeDialog />{/if}
+  {#if app.conversationPicker && app.paneById(app.conversationPicker.paneId)}<ConversationPicker />{/if}
+  {#if app.keptDialog && app.hosts.some((h) => h.id === app.keptDialog?.hostId)}<KeptSessionsDialog />{/if}
   {#if app.settingsOpen}<SettingsDialog />{/if}
   {#if app.accountDialog}<AccountDialog />{/if}
   {#if app.paletteOpen}<Palette />{/if}
   {#if app.hostKeyPrompt}<ConfirmHostKey />{/if}
   {#if app.mcpApprovals.length}<McpApproval />{/if}
+  {#if app.sshPrompts.length}<SshPrompt />{/if}
   <ContextMenu />
   <SubagentDrawer />
   <ConsultDrawer />

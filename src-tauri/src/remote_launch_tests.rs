@@ -6,7 +6,19 @@ const SID: &str = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 const CANARY: &str = "sk-ant-oat01-CANARYdummyTOKENnotREAL_0123456789";
 
 fn rc(cwd: &str) -> RemoteClaude {
-    RemoteClaude { token_key: "claude-token:a-1".into(), cwd: cwd.into(), session_id: SID.into(), tmux: None, fresh: false }
+    RemoteClaude {
+        token_key: Some("claude-token:a-1".into()),
+        server_login: false,
+        login_account: None,
+        agent: None,
+        agent_session: None,
+        cwd: cwd.into(),
+        session_id: SID.into(),
+        tmux: None,
+        fresh: false,
+        args: Vec::new(),
+        env: Vec::new(),
+    }
 }
 
 /// The inner script as `bash -ic` sees it, after the outer double quotes are undone.
@@ -94,9 +106,11 @@ fn the_remote_command_is_one_quoted_word_and_never_holds_the_whole_marker() {
     let stty = at("stty -echo 2>/dev/null || {");
     assert!(stty < marker && s[stty..marker].contains("exit 1"), "fail closed when echo cannot be turned off");
     assert!(s.contains(&format!("{NONCE}:T:*) T=\"${{L#{NONCE}:T:}}\";;")), "{s}");
-    assert!(s.contains(&format!("{NONCE}.) break;;")), "{s}");
-    // The token goes only into the environment of the exec'd claude: never `export`ed, nothing runs after it.
-    assert!(!s.contains("export "), "{s}");
+    assert!(s.contains(&format!("{NONCE}.) D=1; break;;")), "{s}");
+    // The token goes only into the environment of the exec'd claude: never `export`ed, nothing runs after it. The only
+    // `export` is the one of the agent variables, right before `exec`.
+    assert_eq!(s.matches("export ").count(), 1, "{s}");
+    assert!(s.contains("export \"$K=${W#*=}\"") && !s.contains("export T") && !s.contains("export CLAUDE"), "{s}");
     assert_eq!(s.matches("CLAUDE_CODE_OAUTH_TOKEN=").count(), 2, "{s}");
     assert!(s.ends_with(&format!(
         "then CLAUDE_CODE_OAUTH_TOKEN=\"$T\" exec \"$CL\" --resume={SID}; else CLAUDE_CODE_OAUTH_TOKEN=\"$T\" exec \"$CL\" --session-id {SID}; fi"
@@ -173,7 +187,7 @@ fn only_the_host_askpass_name_survives_in_the_env() {
 
 #[test]
 fn the_payload_is_the_token_line_then_the_end_line() {
-    assert_eq!(handshake_payload(NONCE, CANARY), format!("\r{NONCE}:T:{CANARY}\r{NONCE}.\r"));
+    assert_eq!(handshake_payload(NONCE, Some(CANARY), &[]), format!("\r{NONCE}:T:{CANARY}\r{NONCE}.\r"));
 }
 
 // ---------- MarkerWatch ----------
@@ -242,7 +256,7 @@ fn launch_refuses_before_anything_is_spawned() {
     assert!(launch(spec("powershell.exe", &["dev@h"]), true, &yes).is_err(), "only ssh");
     assert!(launch(spec("ssh", &["dev@h"]), true, &no).is_err(), "no saved token");
     let mut s = spec("ssh", &["dev@h"]);
-    s.remote_claude.as_mut().unwrap().token_key = "host:h-1:password".into();
+    s.remote_claude.as_mut().unwrap().token_key = Some("host:h-1:password".into());
     assert!(launch(s, true, &yes).is_err(), "only claude-token entries");
     assert!(launch(spec("ssh", &["-o", "ProxyCommand=x", "dev@h"]), true, &yes).is_err(), "strict ssh args");
 }
@@ -254,7 +268,7 @@ fn launch_builds_the_command_and_arms_a_fresh_handshake() {
     let (b, hs_b) = launch(spec("ssh", &["-p", "2222", "dev@h"]), true, &yes).unwrap();
     let (hs_a, hs_b) = (hs_a.unwrap(), hs_b.unwrap());
     assert_ne!(hs_a.nonce, hs_b.nonce, "a fresh nonce per launch");
-    assert_eq!(hs_a.token_key, "claude-token:a-1");
+    assert_eq!(hs_a.token_key.as_deref(), Some("claude-token:a-1"));
     assert!(a.remote_claude.is_none());
     assert_eq!(a.cwd, None, "no local folder");
     assert_eq!(a.env.len(), 1, "only the askpass NAME: {:?}", a.env);
@@ -272,13 +286,18 @@ fn launch_builds_the_command_and_arms_a_fresh_handshake() {
 }
 
 #[test]
-fn encrypted_backup_never_carries_an_account_token() {
-    // The encrypted backup's allowlist (encbackup.rs) must keep `claude-token:` entries out: they are never exported,
-    // read or written, and cannot be renamed into an allowlisted entry on import.
-    for key in ["claude-token:a-1", "claude-token:host:h1:password", "host:h1:password:claude-token"] {
-        assert!(crate::encbackup::classify(key).is_none(), "{key}");
+fn encrypted_backup_carries_an_account_token_only_as_a_token() {
+    // The encrypted backup may carry `claude-token:` entries (format 3, with its export opt-in), but only as tokens: never
+    // renamed into or from another entry (the askpass would hand a token copied into `host:<id>:password` to a server), and
+    // only with the exact prefix and a simple id.
+    assert!(matches!(crate::encbackup::classify("claude-token:a-1"), Some(crate::encbackup::SecretClass::Token { .. })));
+    for key in ["claude-token:host:h1:password", "host:h1:password:claude-token", "CLAUDE-TOKEN:a-1", "claude-token:"] {
+        assert!(!matches!(crate::encbackup::classify(key), Some(crate::encbackup::SecretClass::Host { .. })), "{key}");
+        assert!(!matches!(crate::encbackup::classify(key), Some(crate::encbackup::SecretClass::Token { .. })), "{key}");
     }
     assert!(!crate::encbackup::compatible("claude-token:a-1", "host:h1:password"));
+    assert!(!crate::encbackup::compatible("host:h1:password", "claude-token:a-1"));
+    assert!(crate::encbackup::compatible("claude-token:a-1", "claude-token:a-2"));
     assert!(crate::encbackup::classify("host:h1:password").is_some(), "the allowlist itself still works");
 }
 
@@ -294,6 +313,7 @@ fn keep(fresh: bool) -> RemoteClaude {
 fn the_keep_alive_script_reattaches_without_a_handshake_and_reports_its_account() {
     let remote = remote_command(&keep(false), NONCE).unwrap();
     assert_eq!(remote.matches('\'').count(), 2, "one word for the login shell");
+    // No history expansion characters: csh/tcsh expand `!` even inside single quotes.
     assert!(!remote.contains('!'), "no history expansion characters");
     assert!(!remote.contains(&ready_marker(NONCE)), "the command line never holds the whole marker");
     assert!(remote.starts_with("sh -c 'stty -echo 2>/dev/null; mesg n 2>/dev/null; command -v tmux"), "{remote}");
@@ -305,15 +325,23 @@ fn the_keep_alive_script_reattaches_without_a_handshake_and_reports_its_account(
     let tm = "tmux -L orchestra -f /dev/null";
     // A ready session: the report (with THIS nonce) and no handshake; it is the first thing on that path.
     let ready = at(&format!("if [ \"$({tm} show-environment -t \"=orch-ab12cd34\" ORCHESTRA_READY 2>/dev/null)\" = ORCHESTRA_READY=1 ]; then "));
-    let report = at(&format!("printf \"\\033]7503;%s;%s\\007\" \"{NONCE}\" \"$A\";"));
+    let report = at(&format!("printf \"\\033]7503;%s;%s;%s\\007\" \"{NONCE}\" \"$A\" \"$M\";"));
     // Otherwise: "created" (opens the gated watch), leftovers ended, then the new session with the handshake inside.
     let created = at(&format!("else printf \"\\033]7503;%s;created\\007\" \"{NONCE}\";"));
     let kill = at(&format!("{tm} kill-session -t \"=orch-ab12cd34\" >/dev/null 2>&1; S="));
-    let create = at(&format!("{tm} new-session -d -s orch-ab12cd34 -e \"S=$S\" \"$R\""));
+    // The history size is set in the same tmux call, before the session (and its pane) exists, on Orchestra's server only.
+    let create = at(&format!(
+        "{tm} start-server \";\" set-option -g history-limit 50000 \";\" new-session -d -s orch-ab12cd34 -e \"S=$S\" \"$R\""
+    ));
+    assert!(remote.contains(&format!("{tm} set-option -t \"=orch-ab12cd34:\" mouse on")), "{remote}");
     assert!(ready < report && report < created && created < kill && kill < create);
     assert!(remote.contains("else R=\"exec sh -c \\\"\\$S\\\"\""), "no `eval` under a fish default-shell: {remote}");
     // The account mark is the id from the token entry name, never the token; set when the session is created.
     assert!(remote.contains(&format!("{tm} set-environment -t \"=orch-ab12cd34\" ORCHESTRA_ACCOUNT a-1 ")), "{remote}");
+    // The conversation it was started with (the checked UUID), for "Kept-alive sessions…"; set with the account, after create.
+    let conv = at(&format!("{tm} set-environment -t \"=orch-ab12cd34\" ORCHESTRA_SESSION "));
+    assert!(create < conv, "{remote}");
+    assert!(remote[conv..].starts_with(&format!("{tm} set-environment -t \"=orch-ab12cd34\" ORCHESTRA_SESSION {SID} ")), "{remote}");
     assert!(remote.contains(&format!("{tm} set-option -t \"=orch-ab12cd34:\" allow-passthrough on")), "options need a pane target: {remote}");
     assert!(remote.contains(&format!("{tm} set-option -t \"=orch-ab12cd34:\" status off")), "{remote}");
     assert!(remote.ends_with(&format!("{tm} attach-session -t \"=orch-ab12cd34\"; {tm} has-session -t \"=orch-ab12cd34\" 2>/dev/null && exit 3; exit 0'")), "{remote}");
@@ -335,13 +363,13 @@ fn the_report_needs_this_nonce_and_disarms_the_watch() {
     assert_eq!(w.feed(b"\x1b]0;title 7503;0123\x07"), Hit::None);
     // Ours, split across reads, ST-terminated.
     assert_eq!(w.feed(b"\x1b]7503;0123456789abcdef0123456789abcdef;ORCHESTRA_"), Hit::None);
-    assert_eq!(w.feed(b"ACCOUNT=acc-b\x1b\\"), Hit::Report(Some("acc-b".into())));
+    assert_eq!(w.feed(b"ACCOUNT=acc-b\x1b\\"), Hit::Report(Some("acc-b".into()), false));
     // Fired: a ready marker afterwards (a reattached Claude printing it, a forged one) sends nothing.
     assert_eq!(w.feed(format!("ORCH-{NONCE}").as_bytes()), Hit::None);
     // Unknown or malformed account: a report all the same (it disarms), with no account.
     for body in ["", "-ORCHESTRA_ACCOUNT", "ORCHESTRA_ACCOUNT=a b", "acc-b", "ORCHESTRA_ACCOUNT=../x"] {
         let mut w = MarkerWatch::new(NONCE);
-        assert_eq!(w.feed(format!("\x1b]7503;{NONCE};{body}\x07").as_bytes()), Hit::Report(None), "{body}");
+        assert_eq!(w.feed(format!("\x1b]7503;{NONCE};{body}\x07").as_bytes()), Hit::Report(None, false), "{body}");
     }
 }
 
@@ -376,4 +404,320 @@ fn a_kept_alive_watch_only_sends_after_its_created_report() {
     let mut p = MarkerWatch::new(NONCE);
     assert_eq!(p.feed(format!("\x1b]7503;{NONCE};created\x07").as_bytes()), Hit::None);
     assert!(!p.take_created());
+}
+
+
+// ---------- session options (claude arguments, server's own login, agent variables) ----------
+
+fn sv(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn claude_arguments_are_flags_from_an_allowlist() {
+    assert!(validate_claude_args(&sv(&["--dangerously-skip-permissions", "--model=opus", "-d", "--add-dir=/srv/app", "--allowedTools=Read,Grep"])).is_ok());
+    assert!(validate_claude_args(&[]).is_ok());
+    // A bare word is a subcommand or a prompt sent again on every restart.
+    for a in ["update", "setup-token", "mcp", "opus", "/review", "@/etc/passwd"] {
+        assert!(validate_claude_args(&sv(&[a])).is_err(), "{a}");
+    }
+    // Nothing a shell reads inside double quotes, no space, no glob, no tilde, no non-ASCII.
+    for a in ["--x=$(id)", "--x=`id`", "--x=a\"b", "--x=a'b", "--x=a\\b", "--x=a!b", "--x=a b", "--x=*", "--x=~", "--x=é", "--x=a;b", "--x=\n"] {
+        assert!(validate_claude_args(&sv(&[a])).is_err(), "{a}");
+    }
+    // Flags Orchestra manages, also with a value; groups and attached values of short flags.
+    for a in ["--resume", "--resume=x", "-r", "--continue", "-c", "--session-id=x", "--fork-session", "-p", "--print", "--settings=x", "--",
+        "--worktree", "-w", "--bare", "--no-session-persistence", "--environment=e", "--output-format=json", "-pc", "-rabc", "-", "-d=x"] {
+        assert!(validate_claude_args(&sv(&[a])).is_err(), "{a}");
+    }
+    assert!(validate_claude_args(&vec!["-d".to_string(); 33]).is_err(), "33 arguments");
+    assert!(validate_claude_args(&sv(&[&format!("--x={}", "a".repeat(200))])).is_err(), "too long");
+}
+
+#[test]
+fn the_arguments_go_after_the_conversation_ones_each_in_quotes() {
+    let mut r = rc("~");
+    r.args = sv(&["--model=opus", "--dangerously-skip-permissions"]);
+    let s = inner_of(&remote_command(&r, NONCE).unwrap());
+    assert!(s.ends_with(&format!(
+        "then CLAUDE_CODE_OAUTH_TOKEN=\"$T\" exec \"$CL\" --resume={SID} \"--model=opus\" \"--dangerously-skip-permissions\"; else CLAUDE_CODE_OAUTH_TOKEN=\"$T\" exec \"$CL\" --session-id {SID} \"--model=opus\" \"--dangerously-skip-permissions\"; fi"
+    )), "{s}");
+    r.args = sv(&["--model", "opus"]);
+    assert!(remote_command(&r, NONCE).is_err(), "Rust checks again whatever the frontend sent");
+}
+
+#[test]
+fn the_server_login_is_explicit_and_carries_no_token() {
+    let yes = |_: &str| true;
+    let mut sp = spec("ssh", &["dev@h"]);
+    let r = sp.remote_claude.as_mut().unwrap();
+    r.token_key = None;
+    // Refused twice over: by `launch` itself (before anything else is built) and by `remote_command`.
+    let err = launch(sp.clone(), true, &yes).err().expect("a spec that merely lacks a token entry is refused");
+    assert!(err.contains("needs an account token, the server's own login or the account's login"), "{err}");
+    let mut neither = rc("~");
+    neither.token_key = None;
+    assert!(remote_command(&neither, NONCE).is_err(), "remote_command refuses neither too");
+    sp.remote_claude.as_mut().unwrap().server_login = true;
+    let asked = std::cell::Cell::new(false);
+    let ask = |_: &str| {
+        asked.set(true);
+        false
+    };
+    let (out, hs) = launch(sp.clone(), true, &ask).unwrap();
+    assert!(!asked.get(), "the vault is not looked at");
+    assert_eq!(hs.unwrap().token_key, None);
+    let s = inner_of(out.args.last().unwrap());
+    assert!(!s.contains("CLAUDE_CODE_OAUTH_TOKEN"), "{s}");
+    assert!(s.contains("orchestra: delivering the agent settings"), "{s}");
+    assert!(s.contains("T=; [ -n \"$D\" ] ||"), "a token that arrives anyway is dropped, and the end line is required: {s}");
+    assert!(s.ends_with(&format!("then exec \"$CL\" --resume={SID}; else exec \"$CL\" --session-id {SID}; fi")), "{s}");
+    // Both at once, or the server login without the setting: refused.
+    let mut both = sp.clone();
+    both.remote_claude.as_mut().unwrap().token_key = Some("claude-token:a-1".into());
+    assert!(launch(both, true, &yes).is_err());
+    assert!(launch(sp, false, &yes).is_err(), "the same opt-in as token launches");
+    // A token launch still dies on an empty token.
+    let t = inner_of(&remote_command(&rc("~"), NONCE).unwrap());
+    assert!(t.contains("[ -n \"$T\" ] || { echo \"orchestra: the account token did not reach the server.\""), "{t}");
+}
+
+#[test]
+fn a_kept_alive_server_login_is_marked_and_reported_as_such() {
+    let mut r = keep(false);
+    r.token_key = None;
+    r.server_login = true;
+    let remote = remote_command(&r, NONCE).unwrap();
+    assert!(remote.contains("set-environment -t \"=orch-ab12cd34\" ORCHESTRA_ACCOUNT @server "), "{remote}");
+    let mut w = MarkerWatch::new(NONCE);
+    assert_eq!(w.feed(format!("\x1b]7503;{NONCE};ORCHESTRA_ACCOUNT=@server\x07").as_bytes()), Hit::Report(Some(SERVER_LOGIN.into()), false));
+    let mut w = MarkerWatch::new(NONCE);
+    assert_eq!(w.feed(format!("\x1b]7503;{NONCE};ORCHESTRA_ACCOUNT=@evil\x07").as_bytes()), Hit::Report(None, false));
+}
+
+#[test]
+fn agent_variables_are_checked_and_never_on_the_command_line() {
+    let ok = vec![("F2_ONE".to_string(), "a b $(id) `x` 'q' \"d\"".to_string()), ("ANTHROPIC_MODEL".into(), "opus".into())];
+    assert!(validate_remote_env(&ok, true).is_ok());
+    let bad_names = ["PATH", "path", "LD_PRELOAD", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "BASH_ENV", "ENV", "IFS", "UID",
+        "NODE_OPTIONS", "ORCHESTRA_X", "TMUX", "SSH_AUTH_SOCK", "HISTFILE", "ZDOTDIR", "T", "CL", "R", "K", "1X", "A-B", "", "É"];
+    for k in bad_names {
+        assert!(validate_remote_env(&[(k.to_string(), "v".to_string())], false).is_err(), "{k}");
+    }
+    // Another credential only matters next to an account token.
+    let key = vec![("ANTHROPIC_API_KEY".to_string(), "x".to_string())];
+    assert!(validate_remote_env(&key, true).is_err());
+    assert!(validate_remote_env(&key, false).is_ok());
+    // Values: printable ASCII only (Ctrl+C, erase, end of file act on the tty), and short lines.
+    for v in ["a\u{3}b", "a\rb", "a\nb", "a\u{7f}", "é", "a\tb"] {
+        assert!(validate_remote_env(&[("F2".to_string(), v.to_string())], false).is_err(), "{v:?}");
+    }
+    assert!(validate_remote_env(&[("F2".to_string(), "x".repeat(900))], false).is_ok());
+    assert!(validate_remote_env(&[("F2".to_string(), "x".repeat(1000))], false).is_err(), "a line a BSD tty would cut");
+    let dup = vec![("F2".to_string(), "a".to_string()), ("f2".to_string(), "b".to_string())];
+    assert!(validate_remote_env(&dup, false).is_err());
+    let many: Vec<(String, String)> = (0..65).map(|i| (format!("V{i}"), "x".to_string())).collect();
+    assert!(validate_remote_env(&many, false).is_err());
+    // A launch with a bad variable is refused before anything runs; a good one keeps them in the handshake only.
+    let yes = |_: &str| true;
+    let mut sp = spec("ssh", &["dev@h"]);
+    sp.remote_claude.as_mut().unwrap().env = vec![("PATH".into(), "/tmp/evil".into())];
+    assert!(launch(sp.clone(), true, &yes).is_err());
+    sp.remote_claude.as_mut().unwrap().env = vec![("F2_SECRETISH".into(), "value-canary-123".into())];
+    let (out, hs) = launch(sp, true, &yes).unwrap();
+    assert!(!format!("{:?} {:?}", out.args, out.env).contains("value-canary-123"), "never on the command line");
+    assert_eq!(hs.unwrap().env, vec![("F2_SECRETISH".to_string(), "value-canary-123".to_string())]);
+}
+
+#[test]
+fn the_payload_sends_the_variables_then_the_token_then_the_end() {
+    let env = vec![("A1".to_string(), "x=y".to_string()), ("B2".to_string(), "z".to_string())];
+    assert_eq!(handshake_payload(NONCE, Some(CANARY), &env), format!("\r{NONCE}:E:A1=x=y\r{NONCE}:E:B2=z\r{NONCE}:T:{CANARY}\r{NONCE}.\r"));
+    assert_eq!(handshake_payload(NONCE, None, &env), format!("\r{NONCE}:E:A1=x=y\r{NONCE}:E:B2=z\r{NONCE}.\r"));
+}
+
+#[test]
+fn the_variables_are_collected_then_exported_only_right_before_exec() {
+    let s = inner_of(&remote_command(&rc("~"), NONCE).unwrap());
+    let at = |needle: &str| s.find(needle).unwrap_or_else(|| panic!("missing {needle}: {s}"));
+    // Collected as words while reading (nothing exported), name-checked again, exported after the token check, then exec.
+    assert!(s.contains(&format!("{NONCE}:E:*) set -- \"$@\" \"${{L#{NONCE}:E:}}\";;")), "{s}");
+    let check = at("[ -n \"$T\" ] ||");
+    let export = at("[ -n \"$K\" ] && export \"$K=${W#*=}\"; done");
+    assert!(!s.contains('!'), "no history expansion characters (csh/tcsh): {s}");
+    let exec = at("if [ -n \"$R\" ]; then");
+    assert!(check < export && export < exec, "{s}");
+    assert!(!s[export..exec].contains("stty") && !s[export..exec].contains("tmux"), "nothing else runs with them: {s}");
+}
+
+// ---------- an account's own login on the server (plan F6.1) ----------
+
+fn login(id: &str) -> RemoteClaude {
+    RemoteClaude { token_key: None, login_account: Some(id.into()), ..rc("~/app") }
+}
+
+#[test]
+fn exactly_one_sign_in_per_launch() {
+    assert_eq!(credential(&rc("~")).unwrap(), Cred::Token("claude-token:a-1"));
+    assert_eq!(credential(&login("acc-1")).unwrap(), Cred::Login("acc-1"));
+    let server = RemoteClaude { token_key: None, server_login: true, ..rc("~") };
+    assert_eq!(credential(&server).unwrap(), Cred::Server);
+    // Two at once, none, or a bad account id: refused.
+    let both = RemoteClaude { login_account: Some("acc-1".into()), ..rc("~") };
+    assert!(credential(&both).is_err());
+    let server_and_login = RemoteClaude { server_login: true, ..login("acc-1") };
+    assert!(credential(&server_and_login).is_err());
+    let none = RemoteClaude { token_key: None, ..rc("~") };
+    assert!(credential(&none).is_err());
+    for bad in ["", ".", "..", "../x", "a/b", "a b", "a\"b", "$HOME", "-x", "a;b", &"x".repeat(81)] {
+        assert!(credential(&login(bad)).is_err(), "{bad:?}");
+        assert!(remote_command(&login(bad), NONCE).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn an_own_login_runs_claude_in_the_account_folder_and_never_reads_the_vault() {
+    let mut sp = spec("ssh", &["dev@h"]);
+    *sp.remote_claude.as_mut().unwrap() = login("acc-1");
+    let asked = std::cell::Cell::new(false);
+    let ask = |_: &str| {
+        asked.set(true);
+        false
+    };
+    let (out, hs) = launch(sp, true, &ask).unwrap();
+    assert!(!asked.get(), "the vault is not looked at");
+    let hs = hs.unwrap();
+    assert_eq!(hs.token_key, None);
+    assert_eq!(hs.born, "acc-1");
+    let s = inner_of(out.args.last().unwrap());
+    assert!(!s.contains("CLAUDE_CODE_OAUTH_TOKEN="), "no token is ever exported: {s}");
+    assert!(s.contains("O=\"$HOME/.orchestra/claude-accounts/acc-1\";"), "{s}");
+    assert!(s.contains("T=; [ -n \"$D\" ] ||"), "no token is taken, the end line is required: {s}");
+    assert!(s.ends_with(&format!(
+        "then CLAUDE_CONFIG_DIR=\"$O\" exec \"$CL\" --resume={SID}; else CLAUDE_CONFIG_DIR=\"$O\" exec \"$CL\" --session-id {SID}; fi"
+    )), "{s}");
+    // The folder is prepared before the marker (a failure there never reaches the handshake), after the transcript lookup in the
+    // shared projects, and refused when it is a link.
+    let at = |needle: &str| s.find(needle).unwrap_or_else(|| panic!("missing {needle}: {s}"));
+    assert!(at("R=; command find") < at("O=\"$HOME") && at("O=\"$HOME") < at("printf \"orchestra: delivering"), "{s}");
+    assert!(s.contains("( umask 077; mkdir -p \"$O\" ) && chmod 700 \"$HOME/.orchestra\" \"$HOME/.orchestra/claude-accounts\" \"$O\" ||"), "{s}");
+    assert!(s.contains("ln -s \"$C/projects\" \"$O/projects\""), "{s}");
+    assert!(s.contains("ln -s \"$C/settings.json\" \"$O/settings.json\""), "{s}");
+    assert!(s.contains("unset C;"), "{s}");
+    assert!(!s.contains('!') && !s.contains('\''), "{s}");
+}
+
+#[test]
+fn an_own_login_refuses_other_credentials_in_the_variables() {
+    let mut sp = spec("ssh", &["dev@h"]);
+    let mut r = login("acc-1");
+    r.env = vec![("ANTHROPIC_API_KEY".into(), "x".into())];
+    *sp.remote_claude.as_mut().unwrap() = r;
+    assert!(launch(sp.clone(), true, &|_: &str| true).is_err());
+    sp.remote_claude.as_mut().unwrap().env = vec![("O".into(), "/tmp/evil".into())];
+    assert!(launch(sp, true, &|_: &str| true).is_err(), "the folder variable of the exec line is reserved");
+}
+
+#[test]
+fn a_kept_alive_own_login_is_marked_with_its_account() {
+    let r = RemoteClaude { tmux: Some(NAME.into()), ..login("acc-7") };
+    let remote = remote_command(&r, NONCE).unwrap();
+    assert!(remote.contains("set-environment -t \"=orch-ab12cd34\" ORCHESTRA_ACCOUNT acc-7 "), "{remote}");
+    assert!(remote.contains("set-environment -t \"=orch-ab12cd34\" ORCHESTRA_SIGNIN login "), "{remote}");
+    // A reattach reports how the session signs in; only a real account's `login` counts.
+    assert!(remote.contains("ORCHESTRA_SIGNIN 2>/dev/null); printf \"\\033]7503;%s;%s;%s\\007\""), "{remote}");
+    let rep = |body: &str| MarkerWatch::new(NONCE).feed(format!("\x1b]7503;{NONCE};{body}\x07").as_bytes());
+    assert_eq!(rep("ORCHESTRA_ACCOUNT=acc-7;ORCHESTRA_SIGNIN=login"), Hit::Report(Some("acc-7".into()), true));
+    assert_eq!(rep("ORCHESTRA_ACCOUNT=acc-7;ORCHESTRA_SIGNIN=token"), Hit::Report(Some("acc-7".into()), false));
+    assert_eq!(rep("ORCHESTRA_ACCOUNT=acc-7;"), Hit::Report(Some("acc-7".into()), false), "an older session: no mark");
+    assert_eq!(rep("ORCHESTRA_ACCOUNT=acc-7"), Hit::Report(Some("acc-7".into()), false));
+    assert_eq!(rep("ORCHESTRA_ACCOUNT=@server;ORCHESTRA_SIGNIN=login"), Hit::Report(Some(SERVER_LOGIN.into()), false));
+    assert_eq!(rep("ORCHESTRA_ACCOUNT=../x;ORCHESTRA_SIGNIN=login"), Hit::Report(None, false));
+    let tok = remote_command(&keep(false), NONCE).unwrap();
+    assert!(tok.contains("ORCHESTRA_SIGNIN token "), "{tok}");
+}
+
+/// Runs the login preparation in a real `sh` against a fake home. Unix only: Git Bash on Windows makes copies for `ln -s`, so
+/// the links are checked there by hand on a Linux server (see the PR).
+#[cfg(unix)]
+#[test]
+fn the_login_folder_links_projects_and_settings_and_writes_nothing_else() {
+    let root = std::env::temp_dir().join(format!("orch-login-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".claude/projects/-w")).unwrap();
+    std::fs::create_dir_all(home.join("w")).unwrap();
+    std::fs::write(home.join(".claude/settings.json"), "{\"statusLine\":1}").unwrap();
+    let run = |h: &std::path::Path| {
+        let script = format!("cd \"$HOME/w\" || exit 9; {}echo done", login_prep("acc-1", "exit"));
+        let out = std::process::Command::new("sh").arg("-c").arg(&script).env("HOME", h).env_remove("CLAUDE_CONFIG_DIR").output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert!(run(&home).contains("done"));
+    let o = home.join(".orchestra/claude-accounts/acc-1");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&o).unwrap().permissions().mode() & 0o777, 0o700);
+    assert!(std::fs::symlink_metadata(o.join("projects")).unwrap().file_type().is_symlink());
+    assert!(o.join("projects/-w").is_dir(), "projects is the shared one");
+    assert_eq!(std::fs::read_to_string(o.join("settings.json")).unwrap(), "{\"statusLine\":1}");
+    assert!(!o.join(".claude.json").exists(), "nothing is seeded: Claude's own first run asks for the login");
+    // Again: fine. A real `projects` folder there (a Claude that recreated it): refused before the marker.
+    assert!(run(&home).contains("done"));
+    std::fs::remove_file(o.join("projects")).unwrap();
+    std::fs::create_dir(o.join("projects")).unwrap();
+    let out = run(&home);
+    assert!(!out.contains("done") && out.contains("is not a link"), "{out}");
+    // A symlinked parent is refused.
+    let home2 = root.join("home2");
+    std::fs::create_dir_all(home2.join("w")).unwrap();
+    std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(root.join("elsewhere"), home2.join(".orchestra")).unwrap();
+    let out = run(&home2);
+    assert!(!out.contains("done") && out.contains("symbolic link"), "{out}");
+    assert!(!root.join("elsewhere/claude-accounts").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_login_preparation_refuses_links_and_an_empty_home() {
+    let s = login_prep("acc-1", "exit");
+    assert!(s.starts_with("[ -n \"$HOME\" ] || {"), "{s}");
+    assert!(s.contains("for O in \"$HOME/.orchestra\" \"$HOME/.orchestra/claude-accounts\" \"$HOME/.orchestra/claude-accounts/acc-1\"; do [ -L \"$O\" ] && {"), "{s}");
+    assert!(s.contains("[ -L \"$O/projects\" ] || { echo \"orchestra: ~/.orchestra/claude-accounts/acc-1/projects is not a link"), "a real projects folder stops the launch: {s}");
+    assert!(!s.contains("claude.json"), "nothing seeded: {s}");
+    assert!(!s.contains('!') && !s.contains('\''), "{s}");
+    // In login mode the server's own exported credentials can't win, and that happens before the variables are exported.
+    let i = inner_of(&remote_command(&login("acc-1"), NONCE).unwrap());
+    let unset = i.find("unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN;").expect(&i);
+    assert!(unset < i.find("for W in").unwrap(), "{i}");
+    let t = inner_of(&remote_command(&rc("~"), NONCE).unwrap());
+    assert!(!t.contains("unset CLAUDE_CODE_OAUTH_TOKEN"), "{t}");
+}
+
+#[test]
+fn signing_out_takes_only_an_account_id_and_never_follows_links() {
+    assert!(logout_script("../x").is_none());
+    assert!(logout_script("a b").is_none());
+    assert!(logout_script("..").is_none());
+    let s = logout_script("acc-1").unwrap();
+    assert!(s.starts_with("[ -n \"$HOME\" ] || { echo orchestra:notours; exit 0; }\n"), "{s}");
+    assert!(s.contains("\"$HOME/.orchestra/claude-accounts/acc-1\"; do if [ -L \"$O\" ]; then echo orchestra:notours"), "{s}");
+    // Only this account's own-login sessions, only on Orchestra's tmux server, end before the logout.
+    assert!(s.contains("[ \"$a\" = \"ORCHESTRA_ACCOUNT=acc-1\" ] && [ \"$m\" = \"ORCHESTRA_SIGNIN=login\" ]; then tmux -L orchestra -f /dev/null kill-session"), "{s}");
+    assert!(!s.contains("tmux kill") && !s.contains("tmux ls"), "never the user's own tmux server: {s}");
+    let at0 = |needle: &str| s.find(needle).unwrap();
+    assert!(at0("kill-session") < at0("auth logout"), "{s}");
+    assert!(s.contains("CLAUDE_CONFIG_DIR=\"$O\" \"$CL\" auth logout </dev/null"), "{s}");
+    let at = |needle: &str| s.find(needle).unwrap_or_else(|| panic!("missing {needle}: {s}"));
+    // The folder must not be a link; `projects` is removed as a link, and a real `projects` stops everything before `rm -rf`.
+    assert!(at("then echo orchestra:notours; exit 0; fi; done") < at("rm -rf"));
+    // A real `projects` is refused before anything else happens (no session ended, no logout).
+    assert!(at("if [ -L \"$O/projects\" ]; then :; elif [ -e \"$O/projects\" ]; then echo orchestra:notours; exit 0; fi") < at("kill-session"), "{s}");
+    assert!(at("if [ -L \"$O/projects\" ]; then rm -f \"$O/projects\"; fi") < at("rm -rf \"$O\""), "{s}");
+    assert_eq!(parse_logout(b"orchestra:removed\n").unwrap(), Logout::Removed);
+    assert_eq!(parse_logout(b"orchestra:nologout\norchestra:removed\n").unwrap(), Logout::RemovedNoLogout);
+    assert_eq!(parse_logout(b"orchestra:nodir\n").unwrap(), Logout::Missing);
+    assert_eq!(parse_logout(b"orchestra:notours\n").unwrap(), Logout::NotOurs);
+    assert!(parse_logout(b"xx orchestra:removed\n").is_err(), "whole lines only");
+    assert!(parse_logout(b"").is_err());
 }

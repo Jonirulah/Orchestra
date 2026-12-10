@@ -9,9 +9,9 @@ import type { AgentInfo } from './backend.ts';
 import type { Host, Pane } from './model.ts';
 import type { Quota } from './policy.ts';
 import {
-  PROBE_REPLY, PROBE_REPLY_KEYS, isStatusProbe, parseClaudeBar, parseProgramStatus, remoteAgentInfo, shouldAnswerProbe, withBar, withStatus,
+  PROBE_REPLY, PROBE_REPLY_KEYS, agentStatusOf, isStatusProbe, parseClaudeBar, parseProgramStatus, remoteAgentInfo, shouldAnswerProbe, withBar, withStatus,
 } from './remoteclaude.ts';
-import type { QuotaWindow, RemoteAgent, RemoteCard } from './remoteclaude.ts';
+import type { ClaudeBar, QuotaWindow, RemoteAgent, RemoteCard } from './remoteclaude.ts';
 
 /** A row known only from the status line (no OSC 7501, e.g. inside tmux) disappears after this long without news:
  *  without 7501 there is no `clear` to say Claude exited. */
@@ -37,7 +37,7 @@ export function remotePaneAccount(p: Pick<Pane, 'spec' | 'remote'> | undefined, 
   return id && claudeAccountIds.includes(id) ? id : null;
 }
 
-/** Remote quota of one account (kept in memory only; never written to the quota files). `at` in epoch s. */
+/** Remote quota of one account (never written to the quota files; saved in `state.json` `accountLimits`, acclimits.ts). `at` in epoch s. */
 export interface RemoteQuota { fiveHour?: QuotaWindow; sevenDay?: QuotaWindow; at: number }
 
 /** The file quota (status line wrapper / usage query) with the remote one on top when the remote one is newer. */
@@ -99,6 +99,15 @@ export class RemoteClaudeHub {
     this.cleared.set(paneId, now);
   }
 
+  /** The status line a pane reported last, while it is still unread by `takeBar` (the store follows its conversation id and
+   *  name: remotefollow.ts). */
+  private fresh = new Map<string, ClaudeBar>();
+  takeBar(paneId: string): ClaudeBar | undefined {
+    const b = this.fresh.get(paneId);
+    this.fresh.delete(paneId);
+    return b;
+  }
+
   /** An OSC 7502 from a pane. Returns the account whose remote quota changed, if any. */
   bar(paneId: string, data: string): string | null {
     const tg = this.deps.target(paneId);
@@ -110,6 +119,7 @@ export class RemoteClaudeHub {
     if (!this.agents.has(paneId) && left !== undefined && nowMs - left >= 0 && nowMs - left < CLEAR_QUIET_MS) return null;
     const nowSec = Math.floor(nowMs / 1000);
     this.agents.set(paneId, withBar(this.agents.get(paneId) ?? null, bar, nowSec));
+    this.fresh.set(paneId, bar);
     const acc = remotePaneAccount(tg.pane, this.deps.claudeAccountIds());
     if (!acc || (!bar.fiveHour && !bar.sevenDay)) return null;
     this.quota.set(acc, { ...(bar.fiveHour ? { fiveHour: bar.fiveHour } : {}), ...(bar.sevenDay ? { sevenDay: bar.sevenDay } : {}), at: nowSec });
@@ -118,12 +128,40 @@ export class RemoteClaudeHub {
 
   remoteQuota(accountId: string): RemoteQuota | undefined { return this.quota.get(accountId); }
 
+  /** What Claude last said about itself in this pane (OSC 7501), for the limit trigger and the busy check of an account switch.
+   *  undefined = it has said nothing since the pane's process started (the host has no *Claude status*, or Claude isn't up). */
+  program(paneId: string): { status: ReturnType<typeof agentStatusOf>; sessionId: string | null } | undefined {
+    const r = this.agents.get(paneId);
+    return r && r.state !== null ? { status: agentStatusOf(r.state), sessionId: r.sessionId } : undefined;
+  }
+
+  /** What was saved from a previous run (already validated, acclimits.ts). A report that arrived meanwhile is newer: kept. */
+  seedQuota(saved: Readonly<Record<string, RemoteQuota>>): void {
+    for (const [id, q] of Object.entries(saved)) {
+      const cur = this.quota.get(id);
+      if (!cur || cur.at < q.at) this.quota.set(id, q);
+    }
+  }
+
+  /** Keeps only these reports (validated): accounts missing from `kept` lose theirs (startup, after a backup restore). */
+  replaceQuota(kept: Readonly<Record<string, RemoteQuota>>): void {
+    for (const id of [...this.quota.keys()]) if (!(id in kept)) this.quota.delete(id);
+    this.seedQuota(kept);
+  }
+
+  /** Every account's last remote report, to save (no secret: percentages and times). */
+  quotaSnapshot(): Record<string, RemoteQuota> { return Object.fromEntries(this.quota); }
+
+  /** The account was removed: its remote usage goes too. */
+  dropQuota(accountId: string): void { this.quota.delete(accountId); }
+
   /** The pane exited, restarted or closed: everything it said is forgotten (its probe limit too). */
   forget(paneId: string): void {
     this.agents.delete(paneId);
     this.cards.delete(paneId);
     this.probes.delete(paneId);
     this.cleared.delete(paneId);
+    this.fresh.delete(paneId);
   }
 
   /** Agent rows for the running panes (others are forgotten). */

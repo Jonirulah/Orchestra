@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ALL_PICKS, buildBackup, mergeBackup, parseBackup, replaceFromBackup, serializeBackup } from './backup.ts';
 import type { BackupPicks, BackupState } from './backup.ts';
 import {
-  classifySecret, encBackupFileName, encErrorKey, generatePassphrase, isEncryptedBackup, passphraseProblem, planSecrets,
+  classifySecret, encBackupFileName, encErrorKey, generatePassphrase, isEncryptedBackup, passphraseProblem, planSecrets, shortUtc, shownDevice,
   secretCounts, uniqueHostIds, withSecretFlags,
 } from './encbackup.ts';
 import type { SecretName } from './encbackup.ts';
@@ -109,7 +109,12 @@ test('classifySecret mirrors the Rust allowlist', () => {
     assert.equal(classifySecret(bad), null, bad);
   }
   const c = secretCounts([...ALL_NAMES, { key: 'key:other:passphrase', applicable: false }, { key: 'tmp:x:password', applicable: true }]);
-  assert.deepEqual(c, { total: 5, hostPasswords: 1, hostPassphrases: 1, keyPassphrases: 2, addons: 1, keysElsewhere: 1 });
+  assert.deepEqual(c, { total: 5, hostPasswords: 1, hostPassphrases: 1, keyPassphrases: 2, addons: 1, tokens: 0, keysElsewhere: 1 });
+  // Account tokens (format 3, opt-in): the exact prefix and a simple id; any other spelling of the prefix is nothing else.
+  assert.deepEqual(classifySecret('claude-token:acc-1'), { kind: 'token', id: 'acc-1' });
+  for (const bad of ['CLAUDE-TOKEN:acc-1', 'Claude-Token:acc-1', 'claude-token:', 'claude-token:a b', 'claude-token:../x']) {
+    assert.equal(classifySecret(bad), null, bad);
+  }
 });
 
 // ---------- planning ----------
@@ -214,4 +219,30 @@ test('merge: two file hosts with the same destination target one entry once (Rus
 test('a host whose jump host differs here does not get the secret from the file on merge', () => {
   const before = state([host('h-pw', 'pw.example.com', { user: 'root', authMethod: 'password', proxyJump: 'me@bastion.example.com' })]);
   assert.deepEqual(plan('merge', before, { list: names('host:h-pw:password') }).items, []);
+});
+
+// ---------- readable header (format 2) and fixed-file errors ----------
+
+test('the header date is shown only in the exact shape Rust writes', () => {
+  assert.equal(shortUtc('2026-12-09T10:11:12Z'), '2026-12-09 10:11 UTC');
+  for (const bad of [null, undefined, '', '2026-12-09', '2026-12-09T10:11:12+01:00', '2026-12-09T10:11:12.5Z', ' 2026-12-09T10:11:12Z', '<b>x</b>']) {
+    assert.equal(shortUtc(bad), null, String(bad));
+  }
+});
+
+test('the header device name is shown only when it is a plain PC name', () => {
+  assert.equal(shownDevice('DESKTOP-AB12'), 'DESKTOP-AB12');
+  assert.equal(shownDevice('my_pc.lan'), 'my_pc.lan');
+  for (const bad of [null, undefined, '', 'PC X', 'PC\u202eexe', 'PC\u0435', 'a'.repeat(65), '<img>']) {
+    assert.equal(shownDevice(bad), null, String(bad));
+  }
+});
+
+test('fixed-file errors have their own messages', () => {
+  assert.equal(encErrorKey('backupfile:path'), 'settings.data.fixed.errPath');
+  assert.equal(encErrorKey(new Error('backupfile:folder')), 'settings.data.fixed.errFolder');
+  assert.equal(encErrorKey('backupfile:write'), 'settings.data.fixed.errWrite');
+  assert.equal(encErrorKey('backupfile:none'), 'settings.data.fixed.errNone');
+  // A raw OS error (it could quote a path back) is never shown as is.
+  assert.equal(encErrorKey('Access is denied. (os error 5) C:/Users/me/x.json'), 'settings.data.enc.errOther');
 });

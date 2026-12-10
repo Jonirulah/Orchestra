@@ -47,16 +47,24 @@ pub struct SpawnSpec {
 pub struct Handshake {
     pub watch: crate::remote_launch::MarkerWatch,
     pub nonce: String,
-    pub token_key: String,
+    /// Vault entry of the token; `None` = the server's own login (only the agent variables are sent).
+    pub token_key: Option<String>,
+    /// The account a new kept-alive session is born with (`ORCHESTRA_ACCOUNT`): the token's account, the account whose own
+    /// login runs, or `@server`.
+    pub born: String,
+    /// That new session runs the account's own login on the server (plan F6.1).
+    pub born_login: bool,
+    /// Agent variables (already validated by `remote_launch::validate_remote_env`), sent with the token.
+    pub env: Vec<(String, String)>,
     pub deadline: std::time::Instant,
     /// Kept-alive pane reattached: told the account its session was born with (`None` = unknown). Nothing is sent then.
-    pub report: Option<Arc<dyn Fn(Option<String>) + Send + Sync>>,
+    pub report: Option<Arc<dyn Fn(Option<String>, bool) + Send + Sync>>,
 }
 
 /// What the reader must do after feeding the handshake.
 enum HandshakeStep {
-    Send(String, String),
-    Report(Arc<dyn Fn(Option<String>) + Send + Sync>, Option<String>),
+    Send(String, Option<String>, Vec<(String, String)>),
+    Report(Arc<dyn Fn(Option<String>, bool) + Send + Sync>, Option<String>, bool),
 }
 
 /// Destination of the terminal output (in the real app, a Tauri `Channel`).
@@ -108,19 +116,19 @@ impl Session {
         let hit = hs.watch.feed(chunk);
         if hs.watch.take_created() {
             // A new kept-alive session: it is born with the chosen account (clears a stale "started with another account").
-            if let (Some(f), Some(acc)) = (hs.report.clone(), crate::remote_launch::account_of(&hs.token_key)) {
-                let acc = acc.to_string();
+            if let Some(f) = hs.report.clone() {
+                let (acc, login) = (hs.born.clone(), hs.born_login);
                 if hit == Hit::None {
-                    return Some(HandshakeStep::Report(f, Some(acc)));
+                    return Some(HandshakeStep::Report(f, Some(acc), login));
                 }
-                f(Some(acc));
+                f(Some(acc), login);
             }
         }
         match hit {
             Hit::None => None,
-            Hit::Ready => g.take().map(|h| HandshakeStep::Send(h.nonce, h.token_key)),
+            Hit::Ready => g.take().map(|h| HandshakeStep::Send(h.nonce, h.token_key, h.env)),
             // Reattached: the handshake is dropped (the token is never read or sent for this launch).
-            Hit::Report(id) => g.take().and_then(|h| h.report.map(|f| HandshakeStep::Report(f, id))),
+            Hit::Report(id, login) => g.take().and_then(|h| h.report.map(|f| HandshakeStep::Report(f, id, login))),
         }
     }
 
@@ -218,19 +226,20 @@ pub(crate) fn is_session_marker(name: &str) -> bool {
 /// Sends the token of a remote Claude pane after its ready marker: only to `session` itself (never looked up by pane id, so
 /// a restarted pane's new process can't receive an old launch's token), only while it is still live, read from the vault at
 /// that moment, validated, and written in ONE write. Errors are fixed texts written to the pane (never the token).
-fn send_token(session: &Session, nonce: &str, token_key: &str, read: &dyn Fn(&str) -> Option<String>) {
+fn send_token(session: &Session, nonce: &str, token_key: Option<&str>, env: &[(String, String)], read: &dyn Fn(&str) -> Option<String>) {
     if !session.is_live() {
         return;
     }
-    let token = match read(token_key) {
-        Some(t) if crate::remote_launch::validate_token(&t).is_ok() => t,
-        _ => {
-            // Ends the remote read loop without a token: the script reports it and exits.
+    let token = match token_key.map(read) {
+        None => None, // the server's own login: no token, only the agent variables
+        Some(Some(t)) if crate::remote_launch::validate_token(&t).is_ok() => Some(t),
+        Some(_) => {
+            // Ends the remote read loop without a token (and without the variables): the script reports it and exits.
             let _ = session.write(format!("{nonce}.\r").as_bytes());
             return;
         }
     };
-    let payload = crate::remote_launch::handshake_payload(nonce, &token);
+    let payload = crate::remote_launch::handshake_payload(nonce, token.as_deref(), env);
     drop(token);
     if session.is_live() {
         let _ = session.write(payload.as_bytes());
@@ -288,6 +297,20 @@ pub fn spawn_with(
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
+    // Which Orchestra this is (instance.rs) is never a pane's choice: an environment row (or an imported backup) naming
+    // another instance would make this pane's askpass read that instance's vault. Orchestra's own values win.
+    for k in [crate::instance::ENV_INSTANCE, crate::instance::ENV_DATA_DIR] {
+        match std::env::var_os(k) {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        }
+    }
+    // A separate instance puts its WebView2 profile there (main.rs): a WebView2 app started in a pane must not use it.
+    cmd.env_remove("WEBVIEW2_USER_DATA_FOLDER");
+    // The in-app login channel (sshprompt.rs) is only for background calls the user started: a terminal's ssh asks in the
+    // terminal itself, so a pane never gets it, whatever its spec or an imported row says.
+    cmd.env_remove(crate::sshprompt::ENV_CHANNEL);
+    cmd.env_remove(crate::sshprompt::ENV_TICKET);
     // If the pane carries the NAME of a vault secret, this exe acts as SSH_ASKPASS.
     // (The UI only sends the name; the value never goes through the environment.)
     // (If the request already brings its own SSH_ASKPASS, e.g. tests, it is respected.)
@@ -344,17 +367,17 @@ pub fn spawn_with(
                         Ok(n) => {
                             s.push_out(&buf[..n]);
                             match s.handshake_hit(&buf[..n]) {
-                                Some(HandshakeStep::Send(nonce, key)) => {
+                                Some(HandshakeStep::Send(nonce, key, env)) => {
                                     // Own thread: a write into ConPTY can block while its output is not being read.
                                     let s2 = s.clone();
                                     let read = read_secret.clone();
                                     let _ = std::thread::Builder::new()
                                         .name("pty-handshake".into())
-                                        .spawn(move || send_token(&s2, &nonce, &key, &*read));
+                                        .spawn(move || send_token(&s2, &nonce, key.as_deref(), &env, &*read));
                                 }
-                                Some(HandshakeStep::Report(f, id)) => {
+                                Some(HandshakeStep::Report(f, id, login)) => {
                                     if s.is_live() {
-                                        f(id);
+                                        f(id, login);
                                     }
                                 }
                                 None => {}
@@ -501,6 +524,32 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_cannot_choose_another_instance_or_orchestras_webview_profile() {
+        // An environment row (or an imported backup's) naming another instance would make this pane's askpass read that
+        // instance's vault. The pane gets the test process's own values (or none), never the row's.
+        let mut sp = spec(&["/c", "echo I[%ORCHESTRA_INSTANCE%] D[%ORCHESTRA_DATA_DIR%] W[%WEBVIEW2_USER_DATA_FOLDER%] K[%ORCH_TEST_KEPT%]"]);
+        sp.env.insert("ORCHESTRA_INSTANCE".into(), "evil".into());
+        sp.env.insert("ORCHESTRA_DATA_DIR".into(), r"C:\evil".into());
+        sp.env.insert("WEBVIEW2_USER_DATA_FOLDER".into(), r"C:\evil-profile".into());
+        sp.env.insert("ORCH_TEST_KEPT".into(), "kept".into());
+        let (tx, rx) = mpsc::channel();
+        let s = spawn(
+            sp,
+            Box::new(move |_id, code| {
+                let _ = tx.send(code);
+            }),
+        )
+        .unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        rx.recv_timeout(Duration::from_secs(15)).expect("did not exit");
+        let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
+        assert!(!out.contains("evil"), "a pane chose the instance or the profile: {out:?}");
+        assert!(out.contains("K[kept]"), "other rows still apply: {out:?}");
+    }
+
+    #[test]
     fn a_new_pane_does_not_inherit_another_sessions_markers() {
         std::env::set_var("CLAUDE_CODE_CHILD_SESSION", "canary-marker");
         std::env::set_var("ORCH_TEST_USER_CONFIG", "canary-config");
@@ -591,7 +640,10 @@ mod tests {
         Handshake {
             watch: crate::remote_launch::MarkerWatch::new(NONCE),
             nonce: NONCE.into(),
-            token_key: "claude-token:acc-1".into(),
+            token_key: Some("claude-token:acc-1".into()),
+            born: "acc-1".into(),
+            born_login: false,
+            env: Vec::new(),
             deadline: std::time::Instant::now() + Duration::from_secs(60),
             report: None,
         }
@@ -636,6 +688,26 @@ mod tests {
         assert_eq!(calls.len(), 1, "read once: {out:?}");
         assert!(calls[0] - start >= Duration::from_millis(1500), "read before the real marker (decoy or too early)");
         assert!(out.contains(&format!("GOT[{NONCE}:T:{CANARY}]")), "the line reached the process: {out:?}");
+    }
+
+    #[test]
+    fn the_agent_variables_go_first_and_the_server_login_never_reads_the_vault() {
+        // The "server" reads three lines: the bare CR, the variable line and the end line (no token line).
+        let script = format!("echo ORCH-{NONCE} & set /p A= & set /p E= & set /p Z= & echo GOT[!E!][!Z!] & ping -n 2 127.0.0.1 >nul");
+        let (calls, read) = recorder();
+        let mut hs = armed();
+        hs.token_key = None;
+        hs.env = vec![("F2_VAR".into(), "a b=c".into())];
+        let (tx, rx) = mpsc::channel();
+        let s = spawn_with(spec(&["/v:on", "/c", &script]), Some(hs), Box::new(move |_, c| { let _ = tx.send(c); }), read).unwrap();
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        rx.recv_timeout(Duration::from_secs(30)).expect("did not exit");
+        let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
+        assert!(calls.lock().is_empty(), "the server's own login asked the vault");
+        assert!(out.contains(&format!("GOT[{NONCE}:E:F2_VAR=a b=c][{NONCE}.]")), "{out:?}");
+        assert!(!out.contains(":T:"), "{out:?}");
     }
 
     #[test]
@@ -695,11 +767,17 @@ mod tests {
             return;
         }
         let r = crate::remote_launch::RemoteClaude {
-            token_key: "claude-token:acc-1".into(),
+            token_key: Some("claude-token:acc-1".into()),
+            server_login: false,
+            login_account: None,
+            agent: None,
+            agent_session: None,
             cwd: "~/my app".into(),
             session_id: "1b4e28ba-2fa1-41d2-883f-0016d3cca427".into(),
             tmux: None,
             fresh: false,
+            args: vec!["--model=opus".into(), "--dangerously-skip-permissions".into()],
+            env: Vec::new(),
         };
         let remote = crate::remote_launch::remote_command(&r, NONCE).unwrap();
         let mut sp = spec(&[]);
@@ -712,13 +790,26 @@ mod tests {
         let out_file = dir.with_extension("json");
         sp.args.push(out_file.to_string_lossy().into_owned());
         sp.args.push(remote.clone());
-        let (tx, rx) = mpsc::channel();
-        let s = spawn_with(sp, None, Box::new(move |_, c| { let _ = tx.send(c); }), Arc::new(|_| None)).unwrap();
+        let _ = std::fs::remove_file(&out_file);
+        let s = spawn_with(sp, None, Box::new(|_, _| {}), Arc::new(|_| None)).unwrap();
         let sink = Arc::new(Collect(Mutex::new(vec![])));
         s.attach(sink.clone());
-        answer_cursor(&s, &sink);
-        rx.recv_timeout(Duration::from_secs(20)).expect("node did not exit");
-        let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
+        // No fixed timings (this timed out once on a loaded CI runner): ConPTY's cursor query is answered whenever it comes,
+        // and the test waits for what it checks, node's argv file, not for the exit notice. Generous deadline.
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        let mut answered = false;
+        let got: Vec<String> = loop {
+            if !answered && String::from_utf8_lossy(&sink.0.lock()).contains("[6n") {
+                let _ = s.write(b"[1;1R"); // node may already have exited
+                answered = true;
+            }
+            // Parsed only once complete: a half-written file is not JSON yet.
+            if let Some(v) = std::fs::read_to_string(&out_file).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+                break v;
+            }
+            assert!(std::time::Instant::now() < deadline, "node did not write its argv: {:?}", String::from_utf8_lossy(&sink.0.lock()));
+            std::thread::sleep(Duration::from_millis(50));
+        };
         let _ = std::fs::remove_file(&out_file);
         assert_eq!(got, vec![remote]);
     }
@@ -734,7 +825,7 @@ mod tests {
         let reports = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
         let r2 = reports.clone();
         let mut hs = armed();
-        hs.report = Some(Arc::new(move |a: Option<String>| r2.lock().push(a)));
+        hs.report = Some(Arc::new(move |a: Option<String>, _login: bool| r2.lock().push(a)));
         let (tx, rx) = mpsc::channel();
         let mut sp = spec(&["-NoProfile", "-NonInteractive", "-Command", &script]);
         sp.program = "powershell.exe".into();

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from '../lib/store.svelte.ts';
-  import { ACCOUNT_COLORS } from '../lib/model.ts';
+  import { ACCOUNT_COLORS, PRESETS } from '../lib/model.ts';
   import { t } from '../lib/i18n.ts';
   import type { LanguageSetting } from '../lib/i18n.ts';
   import Seg from './Seg.svelte';
@@ -11,8 +11,15 @@
   import type { WindowEffect } from '../lib/settings.ts';
   import SettingsStatusBar from './SettingsStatusBar.svelte';
   import SettingsUpdates from './SettingsUpdates.svelte';
+  import SettingsSidebar from './SettingsSidebar.svelte';
 
   const s = $derived(app.settings);
+  // Layouts a new tab can start with (gridlayout.ts LAYOUT_IDS): Automatic, 1+2 and the uniform presets.
+  const LAYOUT_OPTIONS: { id: string; label: string }[] = [
+    { id: 'auto', label: t('settings.general.layoutAuto') },
+    { id: '1+2', label: t('settings.general.layoutOneTwo') },
+    ...PRESETS.map((p) => ({ id: p.id, label: p.label })),
+  ];
   // Language names are written in their own language (so they are recognized even if the UI is in another one).
   const LANG_OPTIONS: { id: LanguageSetting; label: string }[] = [
     { id: 'en', label: t('settings.general.languageEn') },
@@ -64,6 +71,26 @@
 
 <div class="s-row">
   <div class="lbl">
+    <b>{t('settings.general.autosaveLabel')}</b>
+    <small>{t('settings.general.autosaveHint')}</small>
+  </div>
+  <div class="ctl"><Toggle value={s.autosaveTabs} label={t('settings.general.autosaveLabel')} onchange={(v) => app.setting('autosaveTabs', v)} /></div>
+</div>
+
+<div class="s-row">
+  <div class="lbl">
+    <b>{t('settings.general.layoutLabel')}</b>
+    <small>{t('settings.general.layoutHint')}</small>
+  </div>
+  <div class="ctl">
+    <select value={s.defaultLayout} aria-label={t('settings.general.layoutLabel')} onchange={(e) => app.setting('defaultLayout', e.currentTarget.value)}>
+      {#each LAYOUT_OPTIONS as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
+    </select>
+  </div>
+</div>
+
+<div class="s-row">
+  <div class="lbl">
     <b>{t('settings.general.accentLabel')}</b>
     <small>{t('settings.general.accentHint')}</small>
   </div>
@@ -102,6 +129,9 @@
 
 <!-- Bottom status bar (own component: SettingsStatusBar.svelte) -->
 <SettingsStatusBar />
+
+<!-- Sidebar sections and quota footer (own component: SettingsSidebar.svelte) -->
+<SettingsSidebar />
 
 <style>
   .note { color: var(--warn); }

@@ -16,10 +16,17 @@ atomically.
 
 ## Terminals and the grid
 
-- `Workspace { cols[], rows[], panes[] }` — track sizes are fractions; each pane has `col,row,colSpan,rowSpan,parked`.
+- `Workspace { cols[], rows[], panes[], layout? }` — track sizes are fractions; each pane has `col,row,colSpan,rowSpan,parked`.
 - Layout presets resize the grid. Panes that no longer fit become **parked**: still alive, listed under "Background".
-- Splitters are aligned across the whole grid (minimum 140 px). Reflow, placement, swapping and neighbor navigation are pure
-  functions in `src/lib/model.ts`.
+- `layout` is a mode on top of the grid (`src/lib/gridlayout.ts`): `'1+2'` is a 2 × 2 grid with three *slots* (the left one spans
+  both rows; `slotsOf` in `model.ts`, so an empty big slot stays one slot and a pane placed there takes it whole); `'auto'` re-fits
+  the grid to the pane count (`fitAuto`, called before a pane is added and after one leaves) instead of parking. Absent = the
+  plain grid. `normalizeLayout` heals a mode read from disk, a backup, a saved or closed tab or a duplicate.
+- Splitters are aligned across the whole grid (minimum 140 px) and cut where a pane or empty slot spans across them
+  (`splitSegments`). Reflow, placement, swapping and span-aware neighbor navigation are pure functions in `src/lib/model.ts`;
+  the tab helpers (close impact, reorder, `Ctrl+Alt+N`) are in `src/lib/tabs.ts`.
+- Moving a pane to another workspace moves the same `Pane` object: its id, and with it the PTY, the xterm (detached by
+  `T.unmount`, reattached by `T.mount`) and everything keyed by pane id, stay as they are.
 - Each PTY keeps a 2 MiB ring buffer. `pty_attach` replays the buffer and then streams live output under the same lock, so a
   reconnecting view sees no gaps or duplicates. Output travels as raw bytes over a Tauri `Channel`.
 - ConPTY sends a cursor-position query (`ESC[6n`) and blocks until it is answered; in the app xterm answers, in Rust tests the
@@ -30,6 +37,13 @@ atomically.
   (`conpty_bundle.rs`); `portable-pty` then picks the loaded module. `ORCHESTRA_CONPTY=bundled|system` forces either;
   the choice and any failure go to `<data>/conpty.log`. The bundled host also sends `ESC[c` (DA1) at start and waits
   up to 1 s for the answer: xterm answers, a Rust test that only answers `ESC[6n` pays that second.
+- Character widths: `@xterm/addon-unicode-graphemes` (Unicode 15 by grapheme cluster), so an emoji with a variation selector
+  (`🖥️`) is two columns as ConPTY and Claude Code count it. Terminal fonts: `src/fonts.css` bundles Cascadia Code, JetBrains Mono
+  and Fira Code (OFL; Cascadia is Microsoft's unmodified variable woff2 from its v2407.24 release, the other two woff2 subsets
+  from `@fontsource`) under their own family names (so they take the place of an installed copy;
+  other characters fall to the rest of `fontStack`). xterm measures its cell when it is created or its font changes, so
+  `terminals.loadTermFont` loads every face of a bundled family first (at startup before the first xterm, and before a font change
+  is applied); `fontlist.ts` lists the bundled ones as always available.
 
 ## Claude accounts
 
@@ -81,7 +95,17 @@ logged-out and exhausted accounts and falls back to round-robin when no quota da
 signed-in Claude members of the tag, skips exhausted ones, and breaks ties by the queue starting after the last account used;
 `exclude` lets a rotation on a limit stay inside the tag without going back to the exhausted account. Tags are top-level data in
 `state.json` (`accountTags`, next to `ignoredDirs`), validated with `normalizeTags` and pruned to existing Claude accounts with
-`pruneTags`; they travel in the backup with the accounts section, members remapped through the account id map.
+`pruneTags` (folder Claude accounts and token-only ones); they travel in the backup with the accounts section, members remapped
+through the account id map. A pane opened with a tag keeps `pane.tagId`; `onLimitNotice` then rotates with
+`nextAccountInTag` (autorotate.ts) when `tagRotates(tag, autoRotateOnLimit)`, and `nextInTag` is the header button. Manual switch,
+button and rotation share one per-pane lock (`lockPane`). `acclimits.ts` validates the saved `accountLimits` (limit marks and the
+remote quota of `RemoteClaudeHub`, seeded with `seedQuota`) and gives the menus `limitState` / `limitText`.
+
+Subscription groups (`subgroups.ts`): `Account.sameAs` / `SshOnlyAccount.sameAs` link accounts of one plan; `quotaGroups` reads
+them as undirected groups. The store keeps `limitedUntil` per account and reads it through `marks` (`shareMarks`), and `pollQuota`
+/ `applyRemoteQuota` run `shareQuota`, so both are shared at read time. `nextAccountOnLimit` / `nextAccountInTag` take the group of
+the account that hit the limit (`sameSub`) and treat it like that account. Backups map links like tag members (`remapSameAs`);
+`relinkWithout` keeps a group together when one of its accounts is removed.
 
 ## Accounts by provider
 
@@ -113,6 +137,14 @@ The old loose "Codex (ChatGPT)" launcher (`{kind: 'codex'}`, panes with `ref: 'c
 and palette entries hide once a *Default Codex* account exists. Sign-in panes (`{kind: 'account', login: true}`) are ordinary agent
 panes whose command is the login; like any pane they are relaunched when Orchestra restarts.
 
+**Sidebar layout** (`sidebarlayout.ts`, pure): the `sidebarLayout` setting holds the section order (every section once), the hidden
+and collapsed ones and the quota footer switch. `cleanSidebarLayout` drops unknown ids and duplicates and puts a missing section back
+next to its default neighbour, so a backup from a newer or older version never loses or invents one; Background is never hidden or
+collapsed (it is the only list of parked panes). `shownSections` is what `Sidebar.svelte` paints, in order (each section is a snippet);
+the store writes the layout through `setSidebarLayout`, not `setting()`, so a collapse click doesn't re-apply every setting.
+`usageBoxRows` builds the quota footer (`SidebarUsage.svelte`) from `app.quota`, the same merged quota the Accounts section shows (quota
+file, usage query, remote Claude), one line per subscription group; it never fetches.
+
 **Account list view** (`accountview.ts`, pure): the sidebar's Accounts section can be filtered by provider (chips, plus a menu from the
 sort button), grouped by provider (headings appear only when two or more providers have accounts) and sorted (`manual` = stored order,
 `name`, `free` = lowest `policy.pressure`, `reset` = earliest `policy.nextReset`; the last two only rank Claude accounts with data, everything
@@ -138,6 +170,21 @@ Every poll (default 2 s):
    cache TTL (1 h unless `ephemeral_5m` is used).
 4. Token totals are summed **incrementally** (remembering the byte offset), de-duplicated by `message.id` taking the maximum
    per field. Subagent totals are computed on a background thread and cached.
+
+### Attention: sounds, marks, taskbar and notifications (`attention.ts`, `notify_tap.rs`)
+
+After each scan the store hands the rows (local and remote) to `scanAttention`, which keeps the last status of each agent pane
+and since when it has been working (`work`, kept through a permission prompt in the middle of a turn). It returns the
+transitions worth a notice (`waiting`; `done` = busy → idle after at least 3 s of work) and the panes that finished unseen. The
+pane being looked at (`lookedAt`: focused, in the active tab, on screen, window in front) never fires and never stays unseen;
+an effect clears a pane's mark as soon as it is looked at, between scans too. One sound per scan (`loudest`). The taskbar flash
+(`flashAction`, setting `flashTaskbar`) uses `UserAttentionType.Critical` (flashes until the window comes to the front), starts
+when an agent starts waiting or the window is left with one waiting, and is stopped when nothing waits any more. A Windows
+notification carries the pane id in `extra.pane` (at most one per pane every 30 s); `notify_tap.rs` registers
+`Notification::on_action`: a click on the toast (`tap`, reported by Windows only while the toast is on screen) shows the
+window and emits `orchestra-notification-tap` with the id, checked again (`[A-Za-z0-9_-]{1,64}`); the store focuses that pane
+only if it still exists. With a handler registered, the plugin waits for each toast's answer on a thread of its own while it is
+on screen.
 
 ## Usage capture (`quota.rs`)
 
@@ -226,12 +273,140 @@ a new id (`endRemoteSession`). Kept alive: `pane.remote.tmux` names a tmux sessi
 display only: `pane.remote.liveAccountId`) or creates it with the handshake inside; `remote_claude_end` ends it when the pane is
 closed. Security model: [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host).
 
+Session options: `pane.remote` also keeps `args` (extra `claude` arguments, `claudeargs.ts`, checked again by
+`remote_launch::validate_claude_args`) and `name`; `build('remoteclaude')` takes them from "Open Claude here…"
+(`OpenClaudeDialog.svelte`, `RemoteOpts`) or the host's `claudeDir` / `claudeArgs`. `accountId` may be `SERVER_LOGIN` (`@server`): the
+spec then carries `serverLogin: true` and no `tokenKey`, and Rust's handshake sends no token line. The agent variables
+(`agentenv.ts` `remoteEnv`, opt-in `remoteAgentEnv`) are added by the `remoteSpawn` hook of `terminals.ts` to the copy of
+`spec.remoteClaude` sent to `pty_spawn` (never saved), validated by `validate_remote_env`, kept in the `pty::Handshake` and typed as
+`<nonce>:E:` lines before the token. `RemoteClaudeHub.takeBar` hands the store each status line, and `remotefollow.ts`
+`followBar` adopts the conversation id, folder and name (`followRemote`). `newConversation` (the header's **+**) starts a new
+conversation: local panes forget `lastSession` (`retiredLocal` keeps the old id out of later scans); remote panes get a new
+`sessionId` (the old one is retired) and, kept alive, a new tmux name, the old session being ended with `endOnServer`.
+`wheel.ts` drops the wheel of a Claude pane on the alternate screen without mouse reporting (`attachCustomWheelEventHandler`).
+
+Token-only accounts (`sshonly.ts`): `AppState.sshOnlyAccounts`, saved as `sshOnlyAccounts` next to `accounts`, with no `dir`.
+Only the remote paths read them: `tokenAccounts(accounts, sshOnly)` (host menu, `build('remoteclaude')`, the policy pick in
+`openRemoteClaude`, `onRemoteAccount`), `remoteAccountById` (titles, the kept-alive strip, saving a token) and the remote quota
+(`RemoteClaudeHub.claudeAccountIds`, merged in `pollQuota`). Everything else keeps iterating `accounts` / `claudeAccounts`. The
+name is `sshOnly` because the backup's `scrub` drops any key matching `/token/i`. Ids share one namespace with `accounts`,
+compared with `idKey` (lower case, as Credential Manager compares names). `refreshSshSpec` turns a remote pane whose account
+is in neither list into a plain SSH pane (nothing run on the server). `demoteFor(id)`, after the user removes an account or its
+token, ends the kept-alive sessions that run with it (`accountId` or `liveAccountId`; `endOnServer` builds its own spec) and
+demotes the panes that fail `launchableAccount`. *Automatic* on a host rotates with `settings.lastRemoteAccountId`, not `lastAccountId`.
+
+An account's own login on a server (plan F6.1): `Host.claudeLogins` lists the account ids that run there with their own login;
+`signInOf(host, accountId)` (`remotelaunch.ts`) gives `server`, `login` (the host's tick wins over a token) or `token`, and
+`remoteClaudeSpec` emits `loginAccount` instead of `tokenKey`. Rust (`remote_launch::credential`) takes exactly one of the three;
+`login_prep` makes `~/.orchestra/claude-accounts/<id>` (links `projects` and `settings.json` to the default folder) before the
+marker, the handshake carries no token line, and `claude` runs with `CLAUDE_CONFIG_DIR` set to it. Host-aware account lists:
+`remoteAccounts(accounts, sshOnly, host)` (token holders plus the host's logins; the store's `remoteAccountsOn`, `launchableOn`) for
+menus, switches and launch checks, and `autoRemoteAccounts` (a login only once in `Host.claudeLoginsReady`, set by `noteLoginWorks`
+from a status line with usage) for Automatic, tags and rotation. `RemoteClaudePane.loginOf` marks a pane that last ran with its
+account's login: set only by what really ran, `markAtLaunch` (a plain pane, in the `remoteSpawn` hook's `noteLaunch`) or
+`markFromReport` (a kept-alive one, from the 7503 report, which now carries `ORCHESTRA_SIGNIN`); `loginLost` makes the spec carry
+no sign-in when the host dropped it, so Rust refuses instead of typing the token; `saveHost` clears the marks (also in saved and
+closed tabs: `clearLoginMarks`) only for an untick made in the host dialog, and re-picking the account in the pane's menu clears it. `signOutOnHost` runs
+`remote_claude_logout` (`remote_launch::logout_script` over `remote_claude::run`); `signOutEverywhere` does it when an account is
+removed. Backups: `claudeLogins` only in the full backup's trust block (`HostTrust`), mapped through `origin.accMap` by `trustPlan`
+(`hostLogins` item) and honoured by `finishImport`'s `remoteAllowed`; Replace keeps them for the same host and destination.
+
+Codex and opencode on a server (plan F6.2, `remote_agents.rs`, `remoteagents.ts`, `agentargs.ts`): a remote pane with
+`remote.agent` (`codex` | `opencode`, `accountId` always `SERVER_LOGIN`) and, once learned, `remote.agentSession`; `agentSince`
+is when its conversation started. `remoteClaudeSpec` emits `{ serverLogin, agent, agentSession? }`; Rust's `RemoteClaude.agent`
+(serde enum) picks the program and `remote_agents::exec_line` (no Claude transcript lookup, no token, no variables).
+`isRemoteClaude` excludes them, so `panesToMove`/`sharedAccount` never touch them; `switchRemote`, `followRemote` and the picker
+refuse them. `learnAgentSession` asks `remote_agent_sessions` and `pickAgentSession` chooses; it runs after an Enter
+(`learnSoon`), in `restartNow` before the launch, in `prepareLaunch` for a restored pane and before hibernating. Kept-alive sessions
+carry `ORCHESTRA_AGENT` (also in `remote_tmux_sessions`, so `reattachKept` uses `openRemoteAgent`).
+
+Which account a remote pane uses (`hostclaude.ts`): `openRemoteClaude(hostId, target)` resolves a `ClaudeTarget` (automatic, a tag or
+an account; `null` = the host's `claudeAccount`) with `resolveRemote`, whose candidates are `autoRemoteAccounts` of that host (an account asked for by name: `remoteAccounts`). `clickHost` is the
+sidebar / palette click, gated by `clickOpensClaude` (remote Claude on, `hostClickClaude` on, a token account). `pruneAccountRefs`
+clears pane tags and host defaults that name a removed tag or account (also after a backup restore); `backup.ts` maps host
+defaults through the same account / tag maps as tag members (`pruneHostDefaults` at the end).
+
+Switching and rotating a remote pane (`remoterotate.ts`): `switchRemote` (account chip), `nextInTagRemote` and
+`onRemoteLimitNotice` all end in `moveRemote(panes, account, tag)`: host key checked once, then per pane `T.drain`, the new
+`remote.accountId`, `refreshSshSpec(p, keepSession)` and `T.restart` (kept alive: one-off `fresh`); `moveStep` decides per pane
+(only a mounted, running pane is relaunched; an exited kept-alive one has its session ended); a failed launch rolls the account
+back and marks the pane exited. `panesToMove` adds the host's other remote Claude panes when `Host.claudeShared` is on, and `sharedAccount` gives a
+new pane there the open one's account. The limit trigger of remote panes is the same `LimitWatch` machine, run by
+`remoteLimitCheck` on output settling (`TermHooks.onChunk`, `SETTLE_MS`) and on each agent scan; readiness and "idle" come from
+`RemoteClaudeHub.program` (OSC 7501), and `rotateScope` limits the candidates to the pane's tag or the host's default.
+Kept-alive panes (no OSC 7501 inside tmux, alternate screen) have their own trigger (`KeptWatch` in `remoterotate.ts`): an Enter
+arms it (`keptSubmit`), the title glyph moves it (`titleGlyphState`, `keptTitle`: working, then idle), a status line after that
+(`keptBarSeen`) with `barPeak` at `KEPT_LIMIT_PCT` is looked at once the output settles (`keptLimitCheck`), which reads the
+session's screen (`remote_tmux_capture`) and passes a usage-limit line to the same `onRemoteLimitNotice`. `keptReady` is the idle
+rule for kept-alive host-mates (detached = never).
+
+Sleeping panes (`lifecycle.ts`, plan F3): `Pane.sleep` is `hibernated` (Claude closed) or `detached` (a kept-alive pane let go of
+its tmux session). `sleepPane` sets it before `be.ptyKill`, so `onState` skips the reconnection and `/exit` handling for that exit;
+`restartNow` and the reconnection refuse a sleeping pane, PaneView doesn't launch it on mount, and any launch (`onOutput(id, false)`)
+clears it. `wake` runs `restartNow(id, banner, false, keep = true)` (the only call `restartNow` accepts for a sleeping pane): `refreshSshSpec(p, true)` and
+`refreshClaudeResume(p, true)` keep the conversation whatever *Resume conversations* says (startup does the same for sleeping
+panes). `hibernateTick` (every 30 s, every tab) asks `shouldHibernate` with Claude's own status (agent scan or OSC 7501),
+`lastActivity` (`TermHooks.onActivity` per output chunk, non-noise input) and `paneRes` CPU. `makeLive` checks the server with
+`remote_tmux_sessions`, sets a new `remote.tmux` and relaunches; `liveTrialExit` rolls it back if that launch fails within
+`LIVE_TRIAL_MS`.
+
+Conversation picker and kept-alive sessions (`conversations.ts`, `conversations.rs`, plan F3.4/F3.5): `ConversationPicker.svelte`
+asks `listConversations` (local `claude_conversations` in the account folder, or `remote_conversations` over a no-terminal `ssh`),
+then `openConversation`: *here* is `newConversation(id, force, chosen)` (local: `lastSession` = chosen and a forced resume; remote:
+`sessionId` = chosen, kept alive gets a new tmux name), *new pane* is `open({ kind: 'claude', resumeId })` (resumed once whatever
+the setting: `forcedResume`, read by `prepareLaunch`) or `openRemoteClaude(…, { sessionId })`. `conversationsOpenElsewhere` keeps
+a conversation in one pane. `KeptSessionsDialog.svelte` lists `remote_tmux_sessions`; `keptOwnerOf` maps a session to its pane;
+`reattachKept` is `openRemoteClaude(host, null, true, …, { tmux: name })`; `endKept` is `remote_claude_end`.
+
+Pane names (`panename.ts`, plan F3.6): `retitle(p)` computes titles (demotion, a failed switch's rollback and new non-Claude panes still set theirs directly). Claude panes: `name` (or `remote.name`),
+then `autoName` (from Claude's terminal title, `titleToName`, set by `titleSeen` on `TermHooks.onTitle`), then the folder
+(`folderName`), then the old default. Other panes: `name`, with `baseTitle` keeping the title to go back to. `renamePane` is the
+double-click.
+
+## SSH hosts: folders, quick connections, imports and dropped files
+
+- **Folders** (`hostview.ts`, `folderpath.ts`): `Host.group` is a path (`a/b/c`), cleaned the same way everywhere (state, settings,
+  backups, imports). The manual order is still the `hosts` array plus the `hostFolders` list, now read as a tree (siblings in order
+  of first appearance, walked depth first). Folders move among their siblings with their subtree; reparenting is a rename of the
+  path.
+- **Quick connections** (`quickhost.ts`): `user@host:port` makes a Host record in `AppState.quickHosts`, a list nothing persists,
+  exports or sends to the MCP server. `hostById` / `allHosts` give the by-id lookups (Files, forwards, metrics, latency, drops)
+  both lists; everything that saves or exports reads `hosts`. Remote Claude reads only `hosts`. Saving moves the record to
+  `hosts` with the same id; its last pane closing drops it.
+- **Imports** (`hostimport.ts`, `HostImport.svelte`): `~/.ssh/config` rows from `sshcfg.rs` (Include, first value wins, `Host *`)
+  and JSON hosts files, both through backup.ts `sanitizeHost`; updates go through `saveHost` (hostgrants.ts drops).
+- **Dropped files** (`sftp_drop.rs`, `dropupload.ts`, `imagepasterun.ts`): the Files drawer's SFTP client uploads into a private
+  folder per drop; the store remembers, per pane, the destination it was launched for and what it uploaded, and deletes it when
+  the pane closes (grouped per server).
+
+## Instances, single instance, reload guard (`instance.rs`, `single.rs`, `reloadguard.ts`)
+
+- `instance.rs` decides which Orchestra the process is, once, at the top of `main()` (after the askpass / hook early exits, which
+  resolve it the same way from the environment they inherit): the normal one, or a separate instance named by `ORCHESTRA_INSTANCE` or by a
+  custom `ORCHESTRA_DATA_DIR` (its name saved in `<folder>/instance-name`; a folder an older version used is the normal instance).
+  It gives the data folder (`store::base_dir`), the vault service (`vault::service`), the WebView2 profile (via
+  `WEBVIEW2_USER_DATA_FOLDER`, set before the window exists and removed from pane environments) and the paste cache, and the page
+  shows its name (`instance_info`). The normal instance keeps every name it had.
+- `single.rs`: one process per data folder. The first holds `instance.lock` (no sharing) and listens on a random loopback port
+  written to `instance.json`; a second launch asks it to show its window and exits (it waits up to 10 s for a copy that is closing).
+- The page blocks reload keys, the native menu and stray drops (`reloadguard.ts`, listeners in `App.svelte`); release builds turn
+  WebView2's browser keys off (`no_browser_keys` in `main.rs`).
+
 ## SSH vault (`vault.rs`)
 
-Secrets are stored in the Windows Credential Manager (`keyring` crate, service `dev.orchestra.app`) and are write-only from
-the UI. To log in without typing, the Orchestra executable doubles as an `SSH_ASKPASS` helper (`--askpass`): the PTY environment
+Secrets are stored in the Windows Credential Manager (`keyring` crate, service `dev.orchestra.app`; a separate instance uses
+`dev.orchestra.app-<name>`, see below) and are write-only from the UI. To log in without typing, the Orchestra executable doubles as an `SSH_ASKPASS` helper (`--askpass`): the PTY environment
 holds only the *name* of the credential, never the secret. A key manager lists `~/.ssh/*.pub`, generates ed25519 keys and
 installs a public key on a server.
+
+**In-app login (`sshprompt.rs`, `src/lib/sshprompt.ts`, `SshPrompt.svelte`).** Background ssh calls the user started (Files drawer,
+transfers, editor, dropped files, pasted images, the Claude status action) get a per-call ticket: the child's environment carries a
+loopback port and 32 random bytes, and the askpass helper sends each prompt there instead of deciding alone. The broker in the main
+process allows only ssh's own prompt shapes, tells the helper to use the vault once when the saved secret fits, and otherwise emits
+`ssh-prompt` and waits for `ssh_prompt_answer` (one dialog on screen at a time; Cancel or timeout kill that ssh first). The call
+site passes the ticket's kill handle and pauses its watchdog while a prompt is pending; `ssh-login-end` tells the UI whether a
+call whose login was typed got in, which is when a "save in the vault" choice is applied. `Conn::open` (no ticket) stays for calls
+nobody watches (clean-ups, MCP); `Conn::open_login` is the user-started path. Hosts with a jump host or proxy get no ticket.
 
 ## Settings
 
@@ -250,16 +425,54 @@ content, and gives colliding entries new ids, remapping pane `ref`s. Replace swa
 not with a window reload: the panes being replaced are disposed (`T.dispose` kills their PTY) and the new ones launch when mounted; a reload
 would leave the old PTYs running in the backend. The `format` number gates future changes (a newer file is refused with a clear message).
 
+Before applying, the page awaits `AppState.safetyCopy()`: the state as `state.json` holds it (faithful; only the secret flags of hosts the
+import moves are cleared: `safetycopy.ts`), goes to the Rust command `state_safety_copy` (`store.rs`), which writes `<data dir>/backups/state-….json` and keeps
+the newest 5; a failure stops the import. Host grants follow `hostgrants.ts` (`sameDestination`, `hostEditDrops`): the same rule
+drives the host dialog, `AppState.saveHost` (any caller), the replace carry of secret flags and agent access (`importedAccess`), and
+the cleanup of stale vault entries after an import (`staleAfterImport`).
+
 ### Encrypted backup (`encbackup.ts` + `encbackup.rs`)
 
 The opt-in encrypted backup wraps the same plain backup. The page builds it with `buildBackup` and sends it with the passphrase to
-`backup_encrypt`; Rust reads the allowlisted vault entries of that backup (`classify`: `host:<id>:*`, `key:<name>:passphrase` bound to
+`backup_encrypt` with the host entries in use (`secretsInUse`); Rust reads the allowlisted vault entries of that backup (`classify`: `host:<id>:*` in use, `key:<name>:passphrase` bound to
 the public-key fingerprint, the Second Opinion key), seals `{v, backup, secrets}` (Argon2id 64 MiB/3/1, XChaCha20-Poly1305, the header
-as associated data, base64 armour) and writes the file behind a native save dialog. `backup_decrypt` returns the plain backup JSON
+as associated data, base64 armour) and writes the file behind a native save dialog, or to the fixed file (`backup_file.rs`, below).
+Format 2 puts a small public part (export time, optional PC name) after the fixed header, inside the associated data:
+`backup_peek` reads it before the passphrase is asked; format 1 files are still read. `backup_decrypt` returns the plain backup JSON
 (the page runs `parseBackup` on it as on any file) and the secret names; the values wait in Rust behind a single-use token.
 After `mergeBackup` / `replaceFromBackup` (which also return the host id map), `planSecrets` maps each secret to the host it belongs to,
 `backup_apply_secrets` checks and writes the plan, and `withSecretFlags` sets `hasPassword` / `hasPassphrase` for what was written
 before the store applies the state. Rules and threat model: [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets).
+
+Format 3 (header 3 with payload `v: 2`; header 1 and 2 only with payload 1) seals the **full** backup (`buildBackup(…, { full: true })`:
+remote panes, conversations, saved and closed tabs, a `trust` block) and `knownHosts` (Rust `collect_known_hosts`, through the
+`KnownHosts` trait: `hostkey::key_place` + `known_keys`). `claude-token:<id>` entries join the allowlist only when `backup_encrypt`
+gets `include_tokens`. `backup_decrypt` says `full` and lists the host keys as fingerprints; the page parses a full file with
+`parseBackup(json, { full: true })`. `mergeBackup` / `replaceFromBackup` map the full fields (`mapFull`) and return `origin` (the
+file's tabs, saved and closed tabs, the hosts it added, the account map and the accounts it added). `trustrestore.ts` `trustPlan`
+lists what *Also restore trust settings* would turn on; `backup_apply_secrets(token, items, hosts)` writes the secrets and appends the
+planned host keys; `finishImport` then resolves the file's remote panes (plain SSH without the opt-in or when the invariant fails,
+held `imported` otherwise) and applies the plan, before `applyBackupState`.
+
+### Saved tabs, closed tabs and held panes (`savedws.ts`)
+
+`toSaved` / `normalizeSaved` keep, per pane, `remote` (with `dest`, the host's `destinationKey`), `tagId`, `si` and `session` (a
+local conversation id) when read `full` (this computer's state.json; a trusted restore); a file is read without it. The store links a
+tab to its saved entry (`Workspace.savedId`), rewrites the entry in `persistNow` when it changed (`autosaveTabs` -> `autosaveInto`),
+keeps closed tabs in `closedTabs` (`pushClosed`, 20), and rebuilds a saved or closed tab with `restoreTab`: conversations become
+`lastSession` (with this PC's account folder) or stay in `remote`, a remote pane whose host changed destination is demoted, and
+panes that can't open are **held** (`Pane.held`: `host`, `account`, `elsewhere`, `imported`). `openConflicts` / `convKeys` find a
+conversation (local by account and id, remote by destination and id or tmux name) already open; `prepareLaunch` holds a remote pane
+whose conversation is open in another live pane. A held pane is rendered by `HeldPane.svelte` instead of `PaneView`, never launched
+(`refreshSshSpec`, `restartNow` and `prepareLaunch` skip it) and keeps its data for autosave; `startHeld` checks it again and launches
+it (through the host-key gate). `demoteFor` also sweeps saved and closed tabs.
+
+### Fixed backup files (`backup_file.rs`)
+
+*Export now* writes the plain or the encrypted backup to a file picked once in a native save dialog. Rust validates and remembers the
+path (`backup-targets.json` in the data folder); the page only names the kind (`backup_write_plain(json)`, `backup_encrypt(…, fixed)`),
+so no page code or imported data chooses where Orchestra writes. Writes go to a new temp file renamed over the target, keeping the
+replaced one as `<name>.previous.<ext>`.
 
 ## Internationalization
 
@@ -348,9 +561,11 @@ stored Host / `cfg:` alias / quick-connect args, dedupe by `host:port`, ring buf
 
 ## Status bar (`metrics.rs`, `statusbar.ts`, `StatusBar.svelte`)
 
-Bottom bar, mounted only while `statusBar` is on. `StatusBar.svelte` calls the Rust command `metrics_sample` every `statusBarInterval`
-seconds (1–10, default 2) while the window is visible (`visibilitychange` stops/restarts the timer) and only if at least one item needs
-OS data (the `agents` and `usage` items read the store). `metrics.rs` keeps ONE `sysinfo` `System`/`Networks`/`Disks` behind a mutex and
+Bottom bar, mounted only while `statusBar` is on. `StatusBar.svelte` uses the shared local poller (`localload.svelte.ts`), which calls the
+Rust command `metrics_sample` every `statusBarInterval` seconds (1–10, default 2) while the window is visible (ticks are skipped while
+hidden and one runs on show) and only if at least one item needs OS data (the `agents` and `usage` items read the store). The poller is
+shared with the pane footers (*Machine load in each pane* below) because the Rust sampler measures CPU and rates between consecutive calls: a second
+timer would give one of them a window of a few ms. It is ref-counted and calls `metrics_reset` 1.5 s after its last user leaves. `metrics.rs` keeps ONE `sysinfo` `System`/`Networks`/`Disks` behind a mutex and
 refreshes only CPU, memory, interface counters and per-disk I/O counters. Rates (disk, network) are deltas of the cumulative counters
 divided by the real elapsed time (`rate_per_sec`: zero elapsed or a counter that goes down = 0). Loopback interfaces are excluded.
 The first sample after start has `ready:false` and zero rates. Disk figures are bytes/s: Windows exposes bytes (`IOCTL_DISK_PERFORMANCE`
@@ -394,6 +609,24 @@ a line must have every key once, unsigned integers, end with `end=1` and be at m
 CPU % comes from /proc/stat deltas (busy = user+nice+system+irq+softirq vs idle+iowait+steal), RAM used = total - available, net and
 disk rates use the REAL local time between received lines, a counter that goes down gives 0 and the first line has no rates.
 The demo (`backend.ts`) fakes samples, and a host named `bad.*` fakes a host-key failure.
+
+## Machine load in each pane (`panemetrics.ts`, `PaneMetricsHost.svelte`, `PaneMetrics.svelte`)
+
+Setting `paneMetrics` (default off). `PaneView` adds an 18 px footer (`PaneMetrics.svelte`) under every pane while it is on, whatever it
+shows, so a reading arriving never resizes the terminal. `paneMachine(pane, hosts, interval)` (pure) says where the pane runs: `local`
+(shell and agent panes), `remote` (an SSH pane, remote Claude panes included, of a saved host with `remoteMetrics`; key = `rmKey`) or `off`
+(host without the flag, a `cfg:` alias, a deleted host), which shows a hint and never local numbers. `footerView` adds the state: data, `…`
+(also while a sample has `ready:false`, so no fake 0 %), stale, unavailable with the reason in the tooltip.
+
+`PaneMetricsHost.svelte` renders nothing and is mounted in `App.svelte` outside the language `{#key}` (a remount would drop its state).
+`footerDemand(activeWs, hosts, live, interval, {enabled, covered})` gives what must be read: this computer if a visible, live local pane
+exists, and one `RmReq` per distinct server among the visible, live SSH panes. Visible = `visiblePanes(ws)`, the same function
+`Grid.svelte` renders from; `covered` = the MCP or Usage view is over the grid. This computer goes through the shared local poller. Servers
+go through `FooterMonitors`, its own references on the same Rust monitors as the status bar (the Rust count adds both up): a key no longer
+wanted lingers `LINGER_MS` (60 s) before its stop; a key whose snapshot is `unavailable` is kept while `desiredMonitors` (any live pane of
+that host, any tab) still lists it, so a failed host is not retried on every tab switch; and a key's `start` / `stop` are chained so a
+stop never reaches Rust before its start (a stop with no reference is a no-op there, so the start would leak). Snapshots of the held keys
+are read every second with `rmetrics_sample` (local IPC) into `paneLoad` (`panemetrics.svelte.ts`) while the window is visible.
 
 ## Claude on SSH hosts (`remoteclaude.ts`, `remoteclaudehub.ts`, `remotestatusline.ts`, `remote_claude.rs`)
 

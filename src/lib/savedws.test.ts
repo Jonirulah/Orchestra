@@ -176,3 +176,19 @@ test('round trip through the backup', () => {
   if (po.ok) assert.deepEqual(replaceFromBackup(state(other), po.sections, ALL_PICKS).state.savedWorkspaces, other);
   void mergeSaved;
 });
+
+test('layout mode: Automatic and 1+2 travel through save, open, duplicate and load; unknown values are dropped', () => {
+  const ws = { ...ws2x2(), layout: 'auto' as const };
+  const sw = toSaved(ws, { name: 'A' });
+  assert.equal(sw.layout, 'auto');
+  assert.equal(fromSaved(sw).layout, 'auto');
+  assert.equal(duplicateWorkspace({ ...ws2x2(), layout: '1+2' }, 'D').layout, '1+2');
+  assert.equal('layout' in toSaved(ws2x2(), { name: 'P' }), false, 'a plain grid saves no mode');
+  const [good, bad] = normalizeSaved([{ ...sw, name: 'A' }, { ...sw, id: 'sw-other', name: 'B', layout: 'spiral' }]);
+  assert.equal(good.layout, 'auto');
+  assert.equal('layout' in bad, false);
+  // Two saves that differ only in their mode are different (an import doesn't skip one as a duplicate).
+  const plain = toSaved(ws2x2(), { name: 'Same', id: 'sw-1' });
+  const auto = { ...plain, id: 'sw-2', layout: 'auto' as const };
+  assert.equal(mergeSaved([plain], [auto]).added, 1);
+});

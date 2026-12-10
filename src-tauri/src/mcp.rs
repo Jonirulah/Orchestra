@@ -831,6 +831,7 @@ fn dest_of(h: &HostInfo) -> crate::remote_metrics::Dest {
         identities_only: h.identities_only,
         jump: h.jump.clone().filter(|j| !j.is_empty()),
         secret_key: h.secret_key.clone().filter(|k| !k.is_empty()),
+        ..Default::default()
     }
 }
 

@@ -3,7 +3,7 @@
 // passwords, commands and notes don't leave the UI. Bounded exception (run_command, v0.2.0): for a host with `ask`/`full` access
 // the data to launch `ssh` travels to the LOCAL backend (key path, jump and the NAME of the vault entry, never the
 // secret). The backend never returns them over MCP (list_hosts builds its reply field by field).
-import { activeSecretKey } from './model.ts';
+import { activeSecretKey, identitiesOnly } from './model.ts';
 import type { AgentAccess, Host, Pane, Provider, Workspace } from './model.ts';
 import { kindOf } from './agentkinds.ts';
 
@@ -71,7 +71,7 @@ export function mcpHost(h: Host): McpHost {
     const jump = h.proxyJump?.trim();
     const sk = activeSecretKey(h);
     if (h.identityFile) out.identity = h.identityFile;
-    if (h.authMethod === 'key' && h.identityFile) out.identitiesOnly = true;
+    if (identitiesOnly(h)) out.identitiesOnly = true;
     if (jump) out.jump = jump;
     if (sk) out.secretKey = sk;
   }

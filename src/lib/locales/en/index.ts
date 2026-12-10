@@ -16,6 +16,8 @@ import terminals from './terminals.ts';
 import tray from './tray.ts';
 import settingsTerminal from './settingsTerminal.ts';
 import imagepaste from './imagepaste.ts';
+import drop from './drop.ts';
+import hostimport from './hostimport.ts';
 import settingsAgents from './settingsAgents.ts';
 import settingsDialog from './settingsDialog.ts';
 import settingsAccounts from './settingsAccounts.ts';
@@ -30,6 +32,7 @@ import settingsMcpServers from './settingsMcpServers.ts';
 import settingsMcpEdit from './settingsMcpEdit.ts';
 import mcpView from './mcpView.ts';
 import mcpApproval from './mcpApproval.ts';
+import sshPrompt from './sshPrompt.ts';
 import settingsUsage from './settingsUsage.ts';
 import providers from './providers.ts';
 import ctx from './ctx.ts';
@@ -46,6 +49,10 @@ import history from './history.ts';
 import simode from './simode.ts';
 import agyhooks from './agyhooks.ts'; // agy-x: Orchestra hooks for Antigravity
 import codexhooks from './codexhooks.ts'; // codex-x
+import remoteSession from './remoteSession.ts';
+import lifecycle from './lifecycle.ts';
+import remoteLogin from './remoteLogin.ts';
+import remoteAgent from './remoteAgent.ts';
 
 export const en = {
   ...app,
@@ -65,6 +72,8 @@ export const en = {
   ...tray,
   ...settingsTerminal,
   ...imagepaste,
+  ...drop,
+  ...hostimport,
   ...settingsAgents,
   ...settingsDialog,
   ...settingsAccounts,
@@ -79,6 +88,7 @@ export const en = {
   ...settingsMcpEdit,
   ...mcpView,
   ...mcpApproval,
+  ...sshPrompt,
   ...settingsUsage,
   ...providers,
   ...ctx,
@@ -95,4 +105,8 @@ export const en = {
   ...simode,
   ...agyhooks, // agy-x
   ...codexhooks,
+  ...remoteSession,
+  ...lifecycle,
+  ...remoteLogin,
+  ...remoteAgent,
 };

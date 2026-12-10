@@ -62,6 +62,9 @@ pub struct AgentInfo {
     pub cwd: Option<String>,
     /// "busy" | "idle" | "waiting" | "running"
     pub status: String,
+    /// Claude itself wrote `status` in its session file (otherwise `status` is the "idle" default): the automatic hibernation
+    /// only trusts a status Claude reported.
+    pub status_known: bool,
     pub config_dir: Option<String>,
     pub current: Option<String>,
     pub ctx_tokens: u64,
@@ -623,6 +626,7 @@ fn scan_one(sys: &System, pane_id: &str, root_pid: u32, dirs: &[PathBuf], so_bas
                 name: v["name"].as_str().map(str::to_string),
                 cwd: v["cwd"].as_str().map(str::to_string),
                 status: v["status"].as_str().unwrap_or("idle").to_string(),
+                status_known: v["status"].is_string(),
                 config_dir: Some(dir.to_string_lossy().into_owned()),
                 started_at: v["startedAt"].as_u64().map(|ms| ms / 1000),
                 ..Default::default()

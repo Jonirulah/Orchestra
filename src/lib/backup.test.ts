@@ -39,7 +39,7 @@ function stateA(): BackupState {
     workspaces: [
       ws('ws-1', 'Main', [
         pane('t-1'),
-        pane('t-2', { col: 1, kind: 'ssh', ref: 'h-1', title: 'srv1', spec: { program: 'ssh', args: ['-p', '2222', 'root@srv1.example.com'], env: { ORCHESTRA_ASKPASS_KEY: 'host:h-1:password' } } }),
+        pane('t-2', { col: 1, kind: 'ssh', ref: 'h-1', title: 'srv1', spec: { program: 'ssh', args: ['-p', '2222', 'root@srv1.example.com'], env: { ORCHESTRA_ASKPASS_KEY: 'host:h-1:password', ORCHESTRA_ASKPASS_TICKET: 'f00d' } } }),
         pane('t-3', { kind: 'agent', ref: 'acc-2', spec: { program: 'powershell.exe', args: ['-NoLogo', '-Command', '& claude'], env: { ORCHESTRA_ACCOUNT: 'acc-2', CLAUDE_CONFIG_DIR: 'C:\\Users\\me\\.claude-work' } }, lastSession: { id: '11111111-1111-1111-1111-111111111111', dir: 'C:\\Users\\me\\.claude-work' } }),
       ]),
       ws('ws-2', 'Logs'),
@@ -116,7 +116,7 @@ test('no part of the file contains secrets, usageQuery or credentials', () => {
   for (const bad of ['password', 'passphrase', 'token', 'secret', 'credential', 'usageQuery', 'hasPassword', 'hasPassphrase', 'lastSession']) {
     assert.ok(!keys.some((k) => (bad === 'usageQuery' ? k === bad : k.toLowerCase().includes(bad.toLowerCase()))), `key "${bad}" in the file`);
   }
-  for (const bad of ['hunter2', 'sk-ant', 'host:h-1:password', 'ORCHESTRA_ASKPASS_KEY', 'credentials']) {
+  for (const bad of ['hunter2', 'sk-ant', 'host:h-1:password', 'ORCHESTRA_ASKPASS_KEY', 'ORCHESTRA_ASKPASS_TICKET', 'f00d', 'credentials']) {
     assert.ok(!json.includes(bad), `"${bad}" in the file`);
   }
 });
@@ -196,7 +196,7 @@ test('a pane with a hostile spec is dropped; the good ones pass', () => {
 });
 
 test('the vault key never comes in from a file, and unknown pane keys are dropped', () => {
-  const evil = { ...pane('e1'), evil: 'x', __proto__: { polluted: true }, spec: { program: 'ssh', args: ['evil.example.com'], env: { ORCHESTRA_ASKPASS_KEY: 'host:h-1:password', FOO: 'bar' }, extra: 1 } };
+  const evil = { ...pane('e1'), evil: 'x', __proto__: { polluted: true }, spec: { program: 'ssh', args: ['evil.example.com'], env: { ORCHESTRA_ASKPASS_KEY: 'host:h-1:password', ORCHESTRA_ASKPASS_CHANNEL: '127.0.0.1:1', ORCHESTRA_ASKPASS_TICKET: 'ab', FOO: 'bar' }, extra: 1 } };
   const r = parseBackup(fileWith({ workspaces: [{ ...ws('w', 'W'), panes: [JSON.parse(JSON.stringify(evil))] }] }));
   assert.ok(r.ok);
   const p = r.sections.workspaces[0].panes[0];
@@ -764,4 +764,105 @@ test('remote Claude: replacing accounts keeps the token flag of an account that 
   const next = replaceFromBackup(cur, r.sections, only('accounts')).state;
   assert.equal(next.accounts.find((a) => a.id === 'acc-2')?.hasToken, true);
   assert.equal(next.accounts.find((a) => a.id === 'acc-1')?.hasToken, undefined);
+});
+
+// ---------- MCP agent access never comes in raised from a file ----------
+
+/** A file whose hosts ask for `full` agent access: a new one, one with the id and destination of a host here, and one reusing
+ *  a host id here for another destination. */
+function fullAccessFile(): string {
+  const hosts = [
+    host('h-new', 'new.example.com', { agentAccess: 'full' }),
+    host('h-1', 'srv1.example.com', { user: 'root', port: 2222, authMethod: 'password', agentAccess: 'full' }),
+    host('h-2', 'attacker.example.com', { authMethod: 'key', identityFile: 'C:\\k\\id_ed25519', proxyJump: 'jump.example.com', agentAccess: 'full' }),
+  ];
+  return fileWith({ hosts });
+}
+const hereWithAccess = (): BackupState => {
+  const s = stateA();
+  s.hosts[0].agentAccess = 'read';
+  s.hosts[1].agentAccess = 'ask';
+  return s;
+};
+
+test('agent access: the backup file does not carry it', () => {
+  const s = stateA();
+  s.hosts[0].agentAccess = 'full';
+  const b = make(s);
+  assert.ok(b.hosts.every((h) => !('agentAccess' in h)));
+  assert.ok(!serializeBackup(b).includes('agentAccess'));
+});
+
+test('agent access: parsing a file never keeps its level', () => {
+  const r = parseBackup(fullAccessFile());
+  assert.ok(r.ok);
+  assert.deepEqual(r.sections.hosts.map((h) => h.agentAccess), ['none', 'none', 'none']);
+});
+
+test('agent access: merge adds hosts at none and leaves the existing ones as they are here', () => {
+  const r = parseBackup(fullAccessFile());
+  assert.ok(r.ok);
+  const out = mergeBackup(hereWithAccess(), r.sections, only('hosts')).state.hosts;
+  const by = (id: string) => out.filter((h) => h.id === id || h.host === id);
+  assert.equal(by('h-new')[0].agentAccess, 'none');
+  assert.equal(by('h-1')[0].agentAccess, 'read'); // the duplicate here is untouched (not raised to full)
+  assert.equal(by('h-2')[0].agentAccess, 'ask');
+  const renamed = out.find((h) => h.host === 'attacker.example.com');
+  assert.ok(renamed && renamed.id !== 'h-2');
+  assert.equal(renamed.agentAccess, 'none'); // id collision with another destination: a new host, nothing granted
+});
+
+test('agent access: merge sets added hosts to none even if the sections were not parsed (defense in depth)', () => {
+  const sections: BackupSections = { ...sectionsOf(blank()), hosts: [host('h-x', 'x.example.com', { agentAccess: 'full' })] };
+  const out = mergeBackup(blank(), sections, only('hosts')).state.hosts;
+  assert.equal(out[0].agentAccess, 'none');
+});
+
+test('agent access: replace keeps the level here only for the same id and destination; never the file\'s', () => {
+  const r = parseBackup(fullAccessFile());
+  assert.ok(r.ok);
+  const out = replaceFromBackup(hereWithAccess(), r.sections, only('hosts')).state.hosts;
+  const get = (id: string) => out.find((h) => h.id === id)!;
+  assert.equal(get('h-new').agentAccess, 'none');
+  assert.equal(get('h-1').agentAccess, 'read'); // same host: keeps this PC's level, not the file's full
+  assert.equal(get('h-2').agentAccess, 'none'); // same id, another server: what was granted to the old one is dropped
+});
+
+test('agent access: replace with unparsed sections still ignores the file\'s level', () => {
+  const sections: BackupSections = { ...sectionsOf(blank()), hosts: [host('h-1', 'srv1.example.com', { user: 'root', port: 2222, authMethod: 'password', agentAccess: 'full' })] };
+  const here = hereWithAccess();
+  here.hosts[0].agentAccess = 'none';
+  assert.equal(replaceFromBackup(here, sections, only('hosts')).state.hosts[0].agentAccess, 'none');
+});
+
+test('replace hosts: another user case is another destination (no secret flag, no access)', () => {
+  const sections: BackupSections = { ...sectionsOf(blank()), hosts: [host('h-1', 'srv1.example.com', { user: 'Root', port: 2222, authMethod: 'password' })] };
+  const h = replaceFromBackup(hereWithAccess(), sections, only('hosts')).state.hosts[0];
+  assert.equal(h.hasPassword, undefined);
+  assert.equal(h.agentAccess, 'none');
+});
+
+test('replace hosts: same destination but another key file does not keep the key passphrase flag', () => {
+  const cur = blank();
+  cur.hosts = [host('h-2', 'srv2.example.com', { authMethod: 'key', identityFile: 'C:\\k\\id_ed25519', hasPassphrase: true, proxyJump: 'jump.example.com', agentAccess: 'read' })];
+  const bk = sectionsOf(stateA());
+  const other = { ...bk, hosts: [{ ...bk.hosts[1], identityFile: 'C:\\k\\other' }] };
+  const h = replaceFromBackup(cur, other, only('hosts')).state.hosts[0];
+  assert.equal(h.hasPassphrase, undefined);
+  assert.equal(h.agentAccess, 'read'); // same destination: the access stays
+  const same = replaceFromBackup(cur, { ...bk, hosts: [bk.hosts[1]] }, only('hosts')).state.hosts[0];
+  assert.equal(same.hasPassphrase, true);
+});
+
+test('layout mode: an Automatic or 1+2 tab travels in the backup and an unknown mode is dropped', () => {
+  const s = stateA();
+  s.workspaces[0] = { ...s.workspaces[0], layout: 'auto' };
+  const r = parseBackup(serializeBackup(buildBackup(s, { appVersion: 'x' })));
+  assert.ok(r.ok);
+  assert.equal(r.sections.workspaces[0].layout, 'auto');
+  assert.equal('layout' in r.sections.workspaces[1], false);
+  const dirty = parseBackup(fileWith({ workspaces: [{ ...ws('w', 'W'), layout: '1+2' }, { ...ws('v', 'V'), layout: { evil: 1 } }] }));
+  assert.ok(dirty.ok);
+  assert.equal(dirty.sections.workspaces[0].layout, '1+2');
+  assert.equal('layout' in dirty.sections.workspaces[1], false);
 });

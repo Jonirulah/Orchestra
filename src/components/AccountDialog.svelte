@@ -3,6 +3,7 @@
   import { accountDir, displayName, providerLabel } from '../lib/model.ts';
   import type { Account, Provider } from '../lib/model.ts';
   import { addable } from '../lib/providers.ts';
+  import { validToken } from '../lib/remotelaunch.ts';
   import { kindOf } from '../lib/agentkinds.ts';
   import { capName, kindOwnText } from '../lib/kindtext.ts';
   import { t, tk } from '../lib/i18n.ts';
@@ -33,11 +34,17 @@
   let error = $state('');
   /** Codex/opencode/Antigravity account already created: the dialog switches to offering «Sign in». */
   let created = $state<Account | null>(null);
+  /** Claude only, with remote Claude on: 'local' = a folder signed in on this computer; 'sshOnly' = only a token, for SSH
+   *  hosts (no folder, no login terminal; see sshonly.ts). */
+  let claudeMode = $state<'local' | 'sshOnly'>('local');
+  let token = $state('');
 
   // kinds: who manages the account, its names, whether it is installed and which agents are offered come from the
   // descriptor of the chosen kind (agentkinds.json); only the long explanations of each agent are written here.
   const kind = $derived(kindOf(provider));
   const isClaude = $derived(kind.account.manager === 'claude');
+  const sshOnly = $derived(isClaude && claudeMode === 'sshOnly' && app.settings.remoteClaude);
+  const tokenOk = $derived(validToken(token));
   /** The descriptor says only the usual folder can be an account (a second folder would not keep a separate sign-in). */
   const onlyDefault = $derived(!isClaude && !kind.account.ownFolders);
   const dir = $derived(accountDir(provider, app.home, name || 'name'));
@@ -52,7 +59,7 @@
   const ownHints = $derived(provider === 'codex' || provider === 'opencode' || provider === 'antigravity');
   const loginCommand = $derived([kind.launch.command, ...(kind.launch.loginArgs ?? [])].join(' '));
   const finalName = $derived(name.trim() || (useDefault ? defaultName : ''));
-  const clash = $derived(!(useDefault && !isClaude) && app.accounts.some((a) => a.dir.toLowerCase() === dir.toLowerCase()));
+  const clash = $derived(!sshOnly && !(useDefault && !isClaude) && app.accounts.some((a) => a.dir.toLowerCase() === dir.toLowerCase()));
   const installed = $derived(isClaude ? true : app.providers?.kinds?.[provider]?.installed);
   // The stable agents always; an experimental one only when its program was found on PATH (or it already has an account).
   const options = $derived(addable(app.providers?.kinds, app.accounts).map((p) => {
@@ -69,11 +76,16 @@
   }
 
   async function create() {
-    if (!finalName || clash || defaultTaken || busy) return;
+    if (!finalName || clash || defaultTaken || busy || (sshOnly && token.trim() !== '' && !tokenOk)) return;
     busy = true;
     error = '';
     try {
-      if (isClaude) {
+      if (sshOnly) {
+        // Only the token (or nothing: its own login on servers): no folder, no prepareClaudeDir, no terminal. The field is emptied whatever happens.
+        const ok = await app.addSshOnlyAccount(finalName, token);
+        token = '';
+        if (ok) app.accountDialog = false;
+      } else if (isClaude) {
         await app.addAccount(name);
         app.accountDialog = false;
       } else {
@@ -109,6 +121,12 @@
     {:else}
       <div class="body">
         <div class="field"><span>{t('dialogs.account.providerLabel')}</span><Seg {options} value={provider} onchange={pick} /></div>
+        {#if isClaude && app.settings.remoteClaude}
+          <div class="field"><span>{t('dialogs.account.claudeModeLabel')}</span>
+            <Seg options={[{ id: 'local', label: t('dialogs.account.claudeModeLocal') }, { id: 'sshOnly', label: t('dialogs.account.claudeModeSshOnly') }]}
+              value={claudeMode} onchange={(v) => { claudeMode = v as 'local' | 'sshOnly'; error = ''; }} />
+          </div>
+        {/if}
         {#if !isClaude}
           <label class="chk">
             <input type="checkbox" bind:checked={useDefault} disabled={app.hasDefaultAccount(provider) || onlyDefault} />
@@ -121,7 +139,16 @@
         {/if}
         <label class="field"><span>{t('dialogs.account.nameLabel')}</span><input bind:value={name} placeholder={useDefault && !isClaude ? defaultName : t('dialogs.account.namePlaceholder')} onkeydown={(e) => e.key === 'Enter' && create()} /></label>
 
-        {#if isClaude}
+        {#if sshOnly}
+          <label class="field"><span>{t('dialogs.account.sshOnlyTokenLabel')}</span>
+            <input type="password" autocomplete="off" spellcheck="false" placeholder={t('settings.accounts.tokenPlaceholder')} bind:value={token}
+              onkeydown={(e) => e.key === 'Enter' && create()} />
+          </label>
+          <p class="hint">{t('dialogs.account.sshOnlyHint')}</p>
+          <p class="hint">{t('dialogs.account.sshOnlyHowTo')}</p>
+          <p class="hint">{t('remote.login.addHint')}</p>
+          {#if token.trim() && !tokenOk}<p class="hint" style="color:var(--bad)">{t('store.toast.tokenInvalid')}</p>{/if}
+        {:else if isClaude}
           <p class="hint">
             {hintFolder[0]}<code>{dir}</code>{hintFolder[1]}
             {#each hintShared as seg, i}{#if i % 2}<b>{seg}</b>{:else}{seg}{/if}{/each}
@@ -159,7 +186,7 @@
       </div>
       <div class="foot">
         <button class="btn ghost" onclick={() => (app.accountDialog = false)}>{t('dialogs.account.cancel')}</button>
-        <button class="btn primary" disabled={!finalName || clash || defaultTaken || busy} onclick={create}>{isClaude ? t('dialogs.account.claudeCreateOpen') : t('dialogs.account.create')}</button>
+        <button class="btn primary" disabled={!finalName || clash || defaultTaken || busy || (sshOnly && token.trim() !== '' && !tokenOk)} onclick={create}>{sshOnly ? t('dialogs.account.create') : isClaude ? t('dialogs.account.claudeCreateOpen') : t('dialogs.account.create')}</button>
       </div>
     {/if}
   </div>

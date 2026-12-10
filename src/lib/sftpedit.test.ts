@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canEdit, detectEol, eolLabel, fromEditor, isSaveKey, lineCount, MAX_EDIT, savedBytes, toEditor, tooBigToSave } from './sftpedit.ts';
+import { canEdit, detectEol, openAction, eolLabel, fromEditor, isSaveKey, lineCount, MAX_EDIT, savedBytes, toEditor, tooBigToSave } from './sftpedit.ts';
 import { errorKey } from './sftp.ts';
 
 test('edit: only files within the cap', () => {
@@ -60,4 +60,12 @@ test('edit: editor errors from Rust map to their own messages', () => {
   assert.equal(errorKey('E_CHANGED: /etc/hosts').key, 'files.err.changed');
   assert.equal(errorKey('E_GONE: /etc/hosts').key, 'files.err.gone');
   assert.equal(errorKey('E_SOMETHING: x').key, 'files.err.other');
+});
+
+test('openAction: folders are entered, files within the cap open in the editor, bigger ones are downloaded', () => {
+  assert.equal(openAction({ isDir: true, size: 4096 }), 'enter');
+  assert.equal(openAction({ isDir: false, size: 0 }), 'edit');
+  assert.equal(openAction({ isDir: false, size: MAX_EDIT }), 'edit');
+  assert.equal(openAction({ isDir: false, size: MAX_EDIT + 1 }), 'download');
+  assert.equal(openAction({ isDir: false, size: -1 }), 'download');
 });

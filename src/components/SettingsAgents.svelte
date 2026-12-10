@@ -3,6 +3,7 @@
   import { POLICIES } from '../lib/policy.ts';
   import SettingsTags from './SettingsTags.svelte';
   import { LIMITS } from '../lib/settings.ts';
+  import { HIBERNATE_CHOICES } from '../lib/lifecycle.ts';
   import { t, tk } from '../lib/i18n.ts';
   import { kindOf } from '../lib/agentkinds.ts';
   import Toggle from './Toggle.svelte';
@@ -52,6 +53,13 @@
   function toggleRemoteClaude(v: boolean) {
     if (!v) { confirmingRemote = false; app.setting('remoteClaude', false); return; }
     confirmingRemote = !confirmingRemote;
+  }
+
+  // Remote rotation sends another account's token to a host when that host's output shows a limit notice: asks first too.
+  let confirmingRotate = $state(false);
+  function toggleRotateRemote(v: boolean) {
+    if (!v) { confirmingRotate = false; app.setting('autoRotateRemote', false); return; }
+    confirmingRotate = !confirmingRotate;
   }
 
   // Auto-compact: latest reason of each running Claude agent, in words.
@@ -160,6 +168,11 @@
   <div class="ctl"><Toggle value={s.notifyDone} label={t('settings.agents.notifyDoneLabel')} onchange={(v) => app.setting('notifyDone', v)} /></div>
 </div>
 
+<div class="s-row">
+  <div class="lbl"><b>{t('settings.agents.flashTaskbarLabel')}</b><small>{t('settings.agents.flashTaskbarHint')}</small></div>
+  <div class="ctl"><Toggle value={s.flashTaskbar} label={t('settings.agents.flashTaskbarLabel')} onchange={(v) => app.setting('flashTaskbar', v)} /></div>
+</div>
+
 {#each soundRows as { key, label, hint } (key)}
   <div class="s-row">
     <div class="lbl"><b>{label}</b><small>{hint}</small></div>
@@ -183,6 +196,18 @@
     <small>{t('settings.agents.restoreHint')}</small>
   </div>
   <div class="ctl"><Toggle value={s.restoreClaudeSessions} label={t('settings.agents.restoreLabel')} onchange={(v) => app.setting('restoreClaudeSessions', v)} /></div>
+</div>
+
+<div class="s-row">
+  <div class="lbl">
+    <b>{t('lifecycle.settings.hibernateLabel')}</b>
+    <small>{t('lifecycle.settings.hibernateHint')}</small>
+  </div>
+  <div class="ctl">
+    <select value={s.hibernateMinutes} aria-label={t('lifecycle.settings.hibernateLabel')} onchange={(e) => app.setting('hibernateMinutes', Number(e.currentTarget.value))}>
+      {#each HIBERNATE_CHOICES as m (m)}<option value={m}>{m === 0 ? t('lifecycle.settings.off') : t('lifecycle.settings.minutes', { n: m })}</option>{/each}
+    </select>
+  </div>
 </div>
 
 <div class="s-row">
@@ -248,11 +273,48 @@
     <div class="lbl">
       <b>{t('settings.agents.remoteConfirmTitle')}</b>
       <small>{t('settings.agents.remoteConfirmBody')}</small>
+      <small>{t('settings.agents.remoteConfirmClick')}</small>
     </div>
     <div class="uq-acts">
       <button class="btn primary" onclick={() => { confirmingRemote = false; app.setting('remoteClaude', true); }}>{t('settings.agents.remoteConfirm')}</button>
       <button class="btn ghost" onclick={() => (confirmingRemote = false)}>{t('settings.usage.cancel')}</button>
     </div>
+  </div>
+{/if}
+
+{#if s.remoteClaude}
+  <div class="s-row">
+    <div class="lbl">
+      <b>{t('settings.agents.hostClickLabel')}</b>
+      <small>{t('settings.agents.hostClickHint')}</small>
+    </div>
+    <div class="ctl"><Toggle value={s.hostClickClaude} label={t('settings.agents.hostClickLabel')} onchange={(v) => app.setting('hostClickClaude', v)} /></div>
+  </div>
+  <div class="s-row">
+    <div class="lbl">
+      <b>{t('settings.agents.rotateRemoteLabel')}</b>
+      <small>{s.autoRotateOnLimit ? t('settings.agents.rotateRemoteHint') : t('settings.agents.rotateRemoteHintOff')}</small>
+    </div>
+    <div class="ctl"><Toggle value={s.autoRotateRemote} label={t('settings.agents.rotateRemoteLabel')} onchange={toggleRotateRemote} /></div>
+  </div>
+  {#if confirmingRotate}
+    <div class="s-row stack">
+      <div class="lbl">
+        <b>{t('settings.agents.rotateRemoteConfirmTitle')}</b>
+        <small>{t('settings.agents.rotateRemoteConfirmBody')}</small>
+      </div>
+      <div class="uq-acts">
+        <button class="btn primary" onclick={() => { confirmingRotate = false; app.setting('autoRotateRemote', true); }}>{t('settings.agents.remoteConfirm')}</button>
+        <button class="btn ghost" onclick={() => (confirmingRotate = false)}>{t('settings.usage.cancel')}</button>
+      </div>
+    </div>
+  {/if}
+  <div class="s-row">
+    <div class="lbl">
+      <b>{t('remote.session.settings.envLabel')}</b>
+      <small>{t('remote.session.settings.envHint')}</small>
+    </div>
+    <div class="ctl"><Toggle value={s.remoteAgentEnv} label={t('remote.session.settings.envLabel')} onchange={(v) => app.setting('remoteAgentEnv', v)} /></div>
   </div>
 {/if}
 

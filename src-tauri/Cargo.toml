@@ -29,7 +29,7 @@ regex = "1"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 # Windows notification when an agent starts waiting for you and the window is not in front.
-tauri-plugin-notification = "2"
+tauri-plugin-notification = "2.6" # 2.6+: desktop notification clicks (`on_action`, notify_tap.rs)
 # Native "Upload…" dialog of the SFTP explorer (called from Rust: no permissions in the page).
 tauri-plugin-dialog = "2"
 # Local index of agent transcripts (history_search.rs): SQLite with FTS5, compiled in (no system SQLite needed).
@@ -44,6 +44,10 @@ base64 = "0.23"
 unicode-normalization = "0.1"
 # Country flag + ASN of SSH hosts (geoip.rs): reads the embedded DB-IP Lite databases (MaxMind DB format). ISC.
 maxminddb = { version = "0.33", default-features = false }
+
+# The normal data folder without a Tauri handle (instance.rs: helpers and the single-instance lock), the same call Tauri's
+# app_data_dir makes. It was already in the tree through tauri.
+dirs = "7"
 
 [features]
 # ORCHESTRA_SSH_CONFIG / ORCHESTRA_SSH_SYSTEM_CONFIG in a release-style exe, for scripts/e2e-ssh-flags-ui.mjs only.
@@ -70,6 +74,6 @@ codegen-units = 4
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
-windows = { version = "0.62", features = ["Win32_System_Com", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Performance", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Foundation"] }
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Performance", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 # Window transparency: Acrylic and Mica (glass.rs). It was already in the tree through tauri.
 window-vibrancy = "0.8"

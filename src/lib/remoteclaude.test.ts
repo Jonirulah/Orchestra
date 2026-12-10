@@ -117,7 +117,7 @@ test('7502: junk is rejected whole; missing pieces are null', () => {
   assert.equal(parseClaudeBar(`${b64('{}')} ;x`), null, 'no spaces inside the base64');
   assert.equal(parseClaudeBar('A'.repeat(MAX_BAR_DATA + 1)), null, 'over the cap, before decoding');
   const empty = parseClaudeBar(b64('{}'))!;
-  assert.deepEqual(empty, { model: null, ctxPct: null, ctxWindow: null, costUsd: null, branch: null, sessionId: null, cwd: null, fiveHour: null, sevenDay: null });
+  assert.deepEqual(empty, { model: null, ctxPct: null, ctxWindow: null, costUsd: null, branch: null, sessionId: null, sessionName: null, cwd: null, projectDir: null, fiveHour: null, sevenDay: null });
   assert.equal(parseClaudeBar(`${b64('{}')};HEAD`)!.branch, null, 'detached HEAD is no branch');
 });
 

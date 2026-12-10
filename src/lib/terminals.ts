@@ -5,12 +5,13 @@ import type { IMarker, ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { Unicode11Addon } from '@xterm/addon-unicode11';
+import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import * as be from './backend.ts';
 import type { Pane } from './model.ts';
 import { DEFAULTS, fontStack } from './settings.ts';
+import { bundledInStack, bundledToLoad } from './fontlist.ts';
 import { themeOf } from './themes.ts';
 import { clearBackground } from './glass.ts';
 import type { TermTheme } from './themes.ts';
@@ -21,6 +22,8 @@ import type { ClaudeMdColors } from './settings.ts';
 import type { MdPalette } from './mdcolor.ts';
 import { freshRetry, webglLost, webglOk } from './webglretry.ts';
 import type { WebglRetryState } from './webglretry.ts';
+import { swallowWheel } from './wheel.ts';
+import type { RemoteClaudeSpawn } from './remotelaunch.ts';
 
 export interface TermHooks {
   /** The shell reports its folder (OSC 9;9 or OSC 7); already validated. */
@@ -32,6 +35,8 @@ export interface TermHooks {
   onBell(id: string): void;
   /** `false` when launching or relaunching the process; `true` when its first output arrives (for the "connecting…" notice). */
   onOutput(id: string, seen: boolean): void;
+  /** Output arrived (every chunk): the clock of the automatic hibernation (lifecycle.ts). Must be cheap. */
+  onActivity?(id: string): void;
   /** Returns true if the key is an app shortcut (not sent to the terminal). */
   onShortcut(ev: KeyboardEvent, id: string): boolean;
   /** User input (keyboard, paste) going to the PTY, before it is sent. What the app writes with `ptyWrite` doesn't go through here. */
@@ -50,10 +55,17 @@ export interface TermHooks {
   onProgramStatus?(id: string, data: string, win32Input: boolean): void;
   /** Orchestra's status line on a server sent Claude's status line JSON (OSC 7502). */
   onClaudeBar?(id: string, data: string): void;
+  /** Raw output of the panes `watchChunks` says yes to (remote Claude panes: their limit trigger runs on output; remoterotate.ts). */
+  watchChunks?(id: string): boolean;
+  onChunk?(id: string, b: Uint8Array): void;
   /** Environment the process is launched with: the spec's plus the agents' own variables, with the settings of NOW (agentenv.ts). */
   spawnEnv?(pane: Pane): Record<string, string> | undefined;
   /** Arguments with the settings of NOW (e.g. Claude's bypass, claudelaunch.ts); never saved in the spec. */
   launchArgs?(pane: Pane, args: string[]): string[];
+  /** Is Claude running in this pane (a local Claude pane or Claude on an SSH host)? Its wheel is guarded (wheel.ts). */
+  claudePane?(id: string): boolean;
+  /** The remote Claude part of the spawn spec for THIS launch (with the agent variables), never saved in the pane. */
+  remoteSpawn?(pane: Pane): RemoteClaudeSpawn | undefined;
   /** Right before launching or relaunching the process (e.g. marking Claude's trusted folder). Must never prevent the launch. */
   beforeSpawn?(pane: Pane): Promise<void>;
 }
@@ -156,6 +168,42 @@ let opts: TermOptions = {
   theme: termTheme, copyOnSelect: DEFAULTS.copyOnSelect, rightClick: DEFAULTS.rightClick, bell: DEFAULTS.bell,
 };
 
+// ---------- bundled fonts (src/fonts.css) ----------
+// xterm measures its cell from the font when a terminal is created or its fontFamily changes. A web font that has not loaded
+// yet is measured as the fallback, and the grid stays wrong when it arrives. So a bundled family is loaded first.
+
+/** Bundled families already loaded (or given up on after the timeout, so nothing waits forever). */
+const loadedFonts = new Set<string>();
+
+/** The bundled family `css` starts with, if it still has to be loaded. */
+function fontPending(css: string): string | null {
+  const fam = bundledToLoad(css);
+  return fam && !loadedFonts.has(fam) ? fam : null;
+}
+
+/** The font list without its first family: what a terminal uses while that family loads. */
+function withoutFirst(css: string): string {
+  const rest = css.split(',').slice(1).join(',').trim();
+  return rest || 'monospace';
+}
+
+/** Loads every bundled family in a font list (the chosen one and the fallbacks), at most `timeoutMs`. */
+export async function loadTermFont(css: string, timeoutMs = 3000): Promise<void> {
+  const fams = bundledInStack(css).filter((f) => !loadedFonts.has(f));
+  if (!fams.length) return;
+  if (typeof document !== 'undefined' && document.fonts) {
+    // Every face of the family, not only the one for Latin text: box drawing, braille (spinners), Greek… are separate files
+    // (unicode-range) and would otherwise load lazily, after xterm cached the fallback's glyphs.
+    const faces = [...document.fonts].filter((f) => fams.includes(f.family.replace(/['"]/g, '')));
+    // allSettled: one face that fails to load must not stop the wait for the others.
+    const all = Promise.allSettled(faces.map((f) => f.load()));
+    let timer: number | undefined;
+    await Promise.race([all.then(() => {}), new Promise<void>((r) => { timer = window.setTimeout(r, timeoutMs); })]);
+    clearTimeout(timer);
+  }
+  for (const f of fams) loadedFonts.add(f);
+}
+
 export function initTerminals(h: TermHooks, o: TermOptions): void {
   hooks = h;
   opts = o;
@@ -198,6 +246,16 @@ export function tailText(id: string, lines = 6): Promise<string> {
   });
 }
 
+/** Resolves once xterm has parsed everything written to the pane so far (OSC handlers included), or after 500 ms. */
+export function drain(id: string): Promise<void> {
+  const e = entries.get(id);
+  if (!e) return Promise.resolve();
+  return new Promise((resolve) => {
+    const bail = window.setTimeout(resolve, 500);
+    e.term.write('', () => { clearTimeout(bail); resolve(); });
+  });
+}
+
 /**
  * Usage-limit trigger (autorotate.ts): marks the row where the user just sent a prompt. Only the normal buffer: with a
  * full-screen app (alternate buffer) everything is redrawn and nothing is marked.
@@ -233,7 +291,8 @@ export function tailSinceMark(id: string, max = 400): string[] | null {
 
 function create(id: string): Entry {
   const term = new Terminal({
-    fontFamily: opts.fontFamily,
+    // A bundled font still loading: its fallbacks now, the font itself when applyOptions runs again after the load.
+    fontFamily: fontPending(opts.fontFamily) ? withoutFirst(opts.fontFamily) : opts.fontFamily,
     fontSize: opts.fontSize,
     lineHeight: opts.lineHeight,
     letterSpacing: opts.letterSpacing,
@@ -251,9 +310,10 @@ function create(id: string): Entry {
   term.loadAddon(fit);
   term.loadAddon(search);
   term.loadAddon(new WebLinksAddon((_e, uri) => be.openUrl(uri)));
-  const uni = new Unicode11Addon();
-  term.loadAddon(uni);
-  term.unicode.activeVersion = '11';
+  // Unicode 15 widths by grapheme cluster (the addon sets activeVersion '15-graphemes'). With Unicode 11 an emoji with a
+  // variation selector (🖥️ ⚠️) is 1 column while ConPTY and Claude Code count 2, so every TUI redraw lands shifted and
+  // leaves leftovers. The addon is marked experimental upstream; it ships in the same release as @xterm/xterm 6.0.0.
+  term.loadAddon(new UnicodeGraphemesAddon());
 
   const el = document.createElement('div');
   el.className = 'term-host';
@@ -269,6 +329,12 @@ function create(id: string): Entry {
   // larger ones come out as UTF-8 (like mode 1005), which is the only thing ConPTY input accepts. It isn't user text.
   term.onBinary((d) => be.ptyWrite(id, d));
   term.onTitleChange((t) => hooks.onTitle(id, t));
+  // The wheel on the alternate screen of a Claude pane would reach Claude as arrow keys (wheel.ts): dropped there.
+  term.attachCustomWheelEventHandler(() => !swallowWheel({
+    claude: hooks.claudePane?.(id) ?? false,
+    altBuffer: term.buffer.active.type === 'alternate',
+    mouseTracking: term.modes.mouseTrackingMode !== 'none',
+  }));
   term.onBell(() => { if (opts.bell === 'flash') hooks.onBell(id); });
   registerCwdOsc(term, id);
   registerClaudeOsc(term, entry);
@@ -432,6 +498,12 @@ function envOf(pane: Pane): Record<string, string> | undefined {
   return hooks.spawnEnv ? hooks.spawnEnv(pane) : pane.spec.env;
 }
 
+/** The remote Claude part of this launch (only for a pane with `remote`): the hook's copy with the agent variables, or the spec's. */
+function remoteOf(pane: Pane): RemoteClaudeSpawn | undefined {
+  if (!pane.remote) return undefined;
+  return hooks.remoteSpawn ? hooks.remoteSpawn(pane) : pane.spec.remoteClaude;
+}
+
 /** Launches the process with the size already fitted to the pane. */
 export async function launch(pane: Pane): Promise<void> {
   const entry = entries.get(pane.id);
@@ -442,7 +514,7 @@ export async function launch(pane: Pane): Promise<void> {
     await be.ptySpawn({
       id: pane.id, program: pane.spec.program, args: spawnArgs(pane),
       cwd: pane.spec.cwd, env: envOf(pane),
-      cols: entry.term.cols, rows: entry.term.rows, remoteClaude: pane.remote ? pane.spec.remoteClaude : undefined,
+      cols: entry.term.cols, rows: entry.term.rows, remoteClaude: remoteOf(pane),
     });
     await attach(entry);
     hooks.onState(pane.id, 'running');
@@ -461,6 +533,7 @@ async function attach(entry: Entry): Promise<void> {
   let seen = false;
   const code = await be.ptyAttach(entry.id, (b) => {
     if (!seen) { seen = true; hooks.onOutput(entry.id, true); }
+    hooks.onActivity?.(entry.id);
     const pal = hooks.mdColors?.(entry.id) ?? null;
     if (pal && !entry.md) {
       entry.md = new MdColorizer();
@@ -468,6 +541,7 @@ async function attach(entry: Entry): Promise<void> {
     }
     entry.term.write(entry.md ? entry.md.feed(b, pal) : b);
     outputTap?.(entry.id, b);
+    if (hooks.watchChunks?.(entry.id)) hooks.onChunk?.(entry.id, b);
   });
   if (code !== null && code !== undefined) hooks.onState(entry.id, 'exited', code);
 }
@@ -482,7 +556,7 @@ export async function restart(pane: Pane, banner?: string): Promise<void> {
   await prepareSpawn(pane);
   await be.ptySpawn({
     id: pane.id, program: pane.spec.program, args: spawnArgs(pane), cwd: pane.spec.cwd,
-    env: envOf(pane), cols: e.term.cols, rows: e.term.rows, remoteClaude: pane.remote ? pane.spec.remoteClaude : undefined,
+    env: envOf(pane), cols: e.term.cols, rows: e.term.rows, remoteClaude: remoteOf(pane),
   });
   await attach(e);
   hooks.onState(pane.id, 'running');
@@ -592,9 +666,12 @@ export function applyOptions(o: TermOptions): void {
   const mdChanged = mdOwnKey(o.mdColors) !== mdOwnKey(opts.mdColors); // custom markdown colors
   const glassChanged = !!o.glass !== !!opts.glass;
   opts = o;
+  // A bundled font not loaded yet: the terminals keep their font until it is, then this runs again with the latest options.
+  const pending = fontPending(o.fontFamily);
+  if (pending) void loadTermFont(o.fontFamily).then(() => { if (opts.fontFamily === o.fontFamily) applyOptions(opts); });
   for (const e of entries.values()) {
     const t = e.term.options;
-    if (t.fontFamily !== o.fontFamily) t.fontFamily = o.fontFamily;
+    if (!pending && t.fontFamily !== o.fontFamily) t.fontFamily = o.fontFamily;
     if (t.fontSize !== o.fontSize) t.fontSize = o.fontSize;
     if (t.lineHeight !== o.lineHeight) t.lineHeight = o.lineHeight;
     if (t.letterSpacing !== o.letterSpacing) t.letterSpacing = o.letterSpacing;

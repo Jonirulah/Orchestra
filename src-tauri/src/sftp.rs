@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::remote_metrics::{base_args, build_env, classify, Dest, Kind};
+use crate::remote_metrics::{build_env, classify, Dest, Kind};
 
 // ---------- protocol (draft-ietf-secsh-filexfer-02, version 3) ----------
 
@@ -34,7 +34,6 @@ const FXP_READ: u8 = 5;
 const FXP_WRITE: u8 = 6;
 const FXP_LSTAT: u8 = 7;
 const FXP_FSTAT: u8 = 8;
-#[cfg(test)]
 const FXP_SETSTAT: u8 = 9;
 const FXP_FSETSTAT: u8 = 10;
 const FXP_OPENDIR: u8 = 11;
@@ -92,6 +91,8 @@ pub const E_NOFILE: &str = "E_NOFILE";
 pub const E_DENIED: &str = "E_DENIED";
 pub const E_CANCEL: &str = "E_CANCEL";
 pub const E_HOSTKEY: &str = "E_HOSTKEY";
+/// The server's key is DIFFERENT from the one in known_hosts (possible man in the middle): never "open a terminal to accept".
+pub const E_HOSTCHANGED: &str = "E_HOSTCHANGED";
 pub const E_AUTH: &str = "E_AUTH";
 pub const E_NET: &str = "E_NET";
 pub const E_EXISTS: &str = "E_EXISTS";
@@ -724,7 +725,12 @@ pub fn local_name(remote_name: &str) -> String {
 
 /// `ssh` arguments for the subsystem: those of `base_args` with `-s` before `--` and `sftp` after the target.
 pub fn sftp_args(d: &Dest) -> Vec<String> {
-    let mut a = base_args(d);
+    sftp_args_with(d, false)
+}
+
+/// Same, for a call with an in-app login channel (`login`, see sshprompt.rs).
+pub fn sftp_args_with(d: &Dest, login: bool) -> Vec<String> {
+    let mut a = crate::remote_metrics::base_args_with(d, login);
     let pos = a.iter().position(|x| x == "--").unwrap_or(a.len());
     a.insert(pos, "-s".into());
     a.push("sftp".into());
@@ -735,6 +741,7 @@ pub fn sftp_args(d: &Dest) -> Vec<String> {
 pub fn ssh_error(stderr: &str, code: Option<i32>) -> String {
     let (k, msg) = classify(stderr, code, false);
     match k {
+        Kind::HostKey if stderr.to_ascii_lowercase().contains("remote host identification has changed") => format!("{E_HOSTCHANGED}: {msg}"),
         Kind::HostKey => format!("{E_HOSTKEY}: {msg}"),
         Kind::Auth => format!("{E_AUTH}: {msg}"),
         Kind::Network => format!("{E_NET}: {msg}"),
@@ -762,18 +769,40 @@ pub struct Conn {
 }
 
 impl Conn {
+    /// A connection that never asks anything (BatchMode unless the vault has the secret). For calls nobody is watching:
+    /// automatic clean-ups and agents (MCP).
     pub fn open(d: &Dest) -> Result<Conn, String> {
+        Self::open_with(d, None)
+    }
+
+    /// A connection the user started: password, passphrase and 2FA prompts are answered in an in-app dialog when the
+    /// host needs them (sshprompt.rs). Falls back to `open` when no login channel is possible (jump host, old ssh).
+    pub fn open_login(d: &Dest) -> Result<Conn, String> {
+        d.validate()?;
+        Self::open_with(d, crate::sshprompt::ticket_for(d))
+    }
+
+    fn open_with(d: &Dest, ticket: Option<crate::sshprompt::Ticket>) -> Result<Conn, String> {
         d.validate()?;
         let mut c = Command::new("ssh");
-        for (k, v) in build_env(d) {
-            c.env(k, v);
+        match &ticket {
+            Some(t) => {
+                for (k, v) in t.env() {
+                    c.env(k, v);
+                }
+            }
+            None => {
+                for (k, v) in build_env(d) {
+                    c.env(k, v);
+                }
+            }
         }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        c.args(sftp_args(d)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        c.args(sftp_args_with(d, ticket.is_some())).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = c.spawn().map_err(|e| format!("could not run ssh: {e}"))?;
         let stdin: Box<dyn Write + Send> = Box::new(child.stdin.take().ok_or("no stdin")?);
         let stdout: Box<dyn Read + Send> = Box::new(child.stdout.take().ok_or("no stdout")?);
@@ -799,17 +828,29 @@ impl Conn {
             err_done.store(true, Ordering::Relaxed);
         }
         let child = Arc::new(Mutex::new(child));
-        // Watchdog: if there's no session within 40 s (hung login), the child is killed.
+        let ticket = ticket.map(Arc::new);
+        if let Some(t) = &ticket {
+            let ch = child.clone();
+            t.on_kill(move || {
+                let _ = ch.lock().kill();
+            });
+        }
+        // Watchdog: if there's no session within 40 s (hung login), the child is killed. Time spent on a login dialog
+        // does not count (the dialog has its own timeout, which kills the child too).
         let ready = Arc::new(AtomicBool::new(false));
         {
-            let (ch, rd) = (child.clone(), ready.clone());
+            let (ch, rd, tk) = (child.clone(), ready.clone(), ticket.clone());
             std::thread::spawn(move || {
-                let end = Instant::now() + Duration::from_secs(40);
-                while Instant::now() < end {
+                let step = Duration::from_millis(200);
+                let mut left = Duration::from_secs(40);
+                while !left.is_zero() {
                     if rd.load(Ordering::Relaxed) {
                         return;
                     }
-                    std::thread::sleep(Duration::from_millis(200));
+                    std::thread::sleep(step);
+                    if !tk.as_ref().is_some_and(|t| t.prompting()) {
+                        left = left.saturating_sub(step);
+                    }
                 }
                 let _ = ch.lock().kill();
             });
@@ -818,7 +859,22 @@ impl Conn {
         let started = cli.init().and_then(|_| cli.realpath("."));
         ready.store(true, Ordering::Relaxed);
         match started {
-            Ok(home) => Ok(Conn { cli, child, stderr: err_buf, err_done, home, last: Instant::now() }),
+            Ok(home) => {
+                if let Some(t) = &ticket {
+                    t.succeeded();
+                }
+                Ok(Conn { cli, child, stderr: err_buf, err_done, home, last: Instant::now() })
+            }
+            Err(e) if ticket.as_ref().is_some_and(|t| t.cancelled()) => {
+                let _ = wait_code(&child);
+                Err(match ticket.as_ref().and_then(|t| t.stop_reason()) {
+                    // A question only a terminal answers (a PIN, an expired password…): not a Cancel, Retry would loop.
+                    Some("refused") => format!("{E_AUTH}: the server asks for something Orchestra only answers in a terminal"),
+                    Some("timeout") => format!("{E_CANCEL}: login timed out"),
+                    Some("closed") => why_failed(&child, &err_buf, &err_done, e),
+                    _ => format!("{E_CANCEL}: login cancelled"),
+                })
+            }
             Err(e) => Err(why_failed(&child, &err_buf, &err_done, e)),
         }
     }
@@ -886,6 +942,9 @@ struct Xfer {
 pub struct Manager {
     conns: Mutex<HashMap<String, Arc<Mutex<Option<Conn>>>>>,
     xfers: Mutex<HashMap<String, Arc<Xfer>>>,
+    /// Servers where the user had to TYPE the login (sshprompt.rs): their transfers share one kept connection, one after
+    /// another, instead of one new ssh (and one more password or 2FA prompt) per file. Other servers keep parallel transfers.
+    lanes: Mutex<HashMap<String, Arc<Mutex<Option<Conn>>>>>,
 }
 
 /// A connection unused for longer than this is closed.
@@ -900,7 +959,7 @@ impl Manager {
         let mut g = slot.lock();
         for attempt in 0..2 {
             if g.is_none() {
-                *g = Some(Conn::open(d)?);
+                *g = Some(Conn::open_login(d)?);
             }
             let c = g.as_mut().unwrap();
             c.last = Instant::now();
@@ -921,6 +980,13 @@ impl Manager {
 
     fn reap(&self) {
         let now = Instant::now();
+        for slot in self.lanes.lock().values() {
+            if let Some(mut g) = slot.try_lock() {
+                if g.as_ref().is_some_and(|c| now.duration_since(c.last) > IDLE) {
+                    *g = None;
+                }
+            }
+        }
         let m = self.conns.lock();
         for slot in m.values() {
             if let Some(mut g) = slot.try_lock() {
@@ -939,6 +1005,7 @@ impl Manager {
             }
         }
         self.conns.lock().clear();
+        self.lanes.lock().clear();
     }
 
     fn register(&self, id: &str) -> Arc<Xfer> {
@@ -1168,16 +1235,46 @@ pub type Job = Box<dyn FnOnce(&mut Conn, &AtomicBool, &mut dyn FnMut(&Progress))
 pub fn run_xfer(m: &Manager, id: &str, dest: &Dest, job: Job, emit: &dyn Fn(&Progress)) -> Progress {
     let x = m.register(id);
     let mut last = Progress { id: id.to_string(), state: "run".into(), ..Default::default() };
-    let res = match Conn::open(dest) {
-        Err(e) => Err(e),
-        Ok(mut conn) => {
-            *x.child.lock() = Some(conn.killer());
-            let mut track = |p: &Progress| {
-                last = p.clone();
-                emit(p);
+    let mut track = |p: &Progress| {
+        last = p.clone();
+        emit(p);
+    };
+    let res = if crate::sshprompt::prompted(&dest.key()) {
+        // A server with a typed login: the transfers wait their turn on one kept connection (see `lanes`).
+        let lane = m.lanes.lock().entry(dest.key()).or_default().clone();
+        let mut g = lane.lock();
+        if x.cancel.load(Ordering::Relaxed) {
+            Err(E_CANCEL.to_string())
+        } else {
+            let opened = match g.take() {
+                Some(c) if !matches!(c.child.lock().try_wait(), Ok(Some(_))) => Ok(c),
+                _ => Conn::open_login(dest),
             };
-            let r = job(&mut conn, &x.cancel, &mut track).map_err(|e| conn.explain(e));
-            r
+            match opened {
+                Err(e) => Err(e),
+                Ok(mut conn) => {
+                    *x.child.lock() = Some(conn.killer());
+                    conn.last = Instant::now();
+                    let r = job(&mut conn, &x.cancel, &mut track).map_err(|e| conn.explain(e));
+                    // Kept only if it is still good: a cancelled or failed transfer may have left it mid-request.
+                    if r.is_ok() && !x.cancel.load(Ordering::Relaxed) {
+                        // A late Cancel of THIS transfer must not kill the kept connection under the next one.
+                        *x.child.lock() = None;
+                        conn.last = Instant::now();
+                        *g = Some(conn);
+                    }
+                    r
+                }
+            }
+        }
+    } else {
+        match Conn::open_login(dest) {
+            Err(e) => Err(e),
+            Ok(mut conn) => {
+                *x.child.lock() = Some(conn.killer());
+                let r = job(&mut conn, &x.cancel, &mut track).map_err(|e| conn.explain(e));
+                r
+            }
         }
     };
     let cancelled = x.cancel.load(Ordering::Relaxed);
@@ -1297,6 +1394,11 @@ pub fn sftp_reveal(path: String) -> Result<(), String> {
 
 #[path = "sftp_text.rs"]
 pub mod text;
+
+// ---------- files dropped on an SSH pane ----------
+
+#[path = "sftp_drop.rs"]
+pub mod dropup;
 
 #[cfg(test)]
 #[path = "sftp_tests.rs"]

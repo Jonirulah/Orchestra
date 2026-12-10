@@ -29,9 +29,13 @@ regenerates the tiny test databases in `src-tauri/src/fixtures/`.
 Low on disk space on `C:`? Point the caches elsewhere before building, for example
 `$env:CARGO_HOME='D:\cache\cargo'; $env:npm_config_cache='D:\cache\npm'` (optionally `CARGO_TARGET_DIR` too).
 
-To try the real app without touching your own data, set `ORCHESTRA_DATA_DIR` to an empty folder (and `WEBVIEW2_USER_DATA_FOLDER` to
-another one) before starting it. Changing `APPDATA` does not isolate anything: Tauri asks Windows for the folder. The MCP server
-prefers port 47821, so two instances cannot both have it. For tests only, `ORCHESTRA_SSH_CONFIG` (and `ORCHESTRA_SSH_SYSTEM_CONFIG`)
+To try the real app without touching your own data, start it as a separate instance: `$env:ORCHESTRA_INSTANCE='qa'` (data in
+`%APPDATA%\dev.orchestra.app-qa`) or `ORCHESTRA_DATA_DIR` set to an empty folder. It gets its own data folder, Credential Manager
+service (`dev.orchestra.app-<name>`), WebView2 profile and paste cache, a badge with its name, and runs next to your normal
+Orchestra (`src-tauri/src/instance.rs`). Changing `APPDATA` does not isolate anything: Tauri asks Windows for the folder. The MCP
+server prefers port 47821, so the second instance takes another one. Things Orchestra writes into agent accounts of your Windows user
+(Claude themes, the Antigravity plugin) are not separated: use another `USERPROFILE` too for those.
+For tests only, `ORCHESTRA_SSH_CONFIG` (and `ORCHESTRA_SSH_SYSTEM_CONFIG`)
 make Orchestra read another ssh config for the *From ~/.ssh/config* list and the country flags (the flags pass the same file to
 `ssh -G -F`); connections still use `~/.ssh/config`. They exist only in debug builds and in builds with the cargo feature
 `e2e-ssh-config` (`npx tauri build -- --features e2e-ssh-config`, what `scripts/e2e-ssh-flags-ui.mjs` needs); `scripts/release.mjs`
@@ -77,11 +81,12 @@ area, and say so in the PR. If `cargo test` fails because `orchestra.exe` is run
   - Secrets (SSH passwords, passphrases, tokens) never go to `state.json`, logs, command-line arguments, environment values,
     backups, error messages or any command's return value. Only the vault entry *name* travels. The one exception is the opt-in
     **encrypted backup** (`encbackup.rs`): it may carry the values of the allowlisted vault entries, only inside the encrypted file
-    (Argon2id + XChaCha20-Poly1305), written and read by the backend, never returned to the frontend; the plain backup still never
-    carries a secret. Adding a vault entry to its allowlist is a security change: document it in
+    (Argon2id + XChaCha20-Poly1305), written and read by the backend, never returned to the frontend; account tokens
+    (`claude-token:`) only with that export's own opt-in; the plain backup still never carries a secret. Adding a vault entry to its allowlist is a security change: document it in
     [SECURITY.md](SECURITY.md#encrypted-backup-with-saved-secrets). The one exception to
     "environment values" is opt-in remote Claude: an account's `claude setup-token` token is typed by Rust into the pane's SSH
-    session after a nonce handshake and ends up in the environment of that one remote `claude` process (never a local one); see
+    session after a nonce handshake and ends up in the environment of that one remote `claude` process (never a local one); with
+    their own opt-in, the agent variables travel the same way to the same process and nowhere else; see
     [SECURITY.md](SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) for how and for the residual risks.
   - Run child processes with an argument array, never through a shell string; validate anything that could be read as an option
     (a leading `-`, whitespace).

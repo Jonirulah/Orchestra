@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** Hosts whose open-sessions list is folded. Module state: it survives the sidebar being hidden and shown again. */
+  const foldedSessions = $state<Record<string, boolean>>({});
+</script>
+
 <script lang="ts">
   import { app, type OpenReq } from '../lib/store.svelte.ts';
   import { slide, fly } from 'svelte/transition';
@@ -10,6 +15,9 @@
   import UsageBars from './UsageBars.svelte';
   import AgyBars from './AgyBars.svelte';
   import HostFlag from './HostFlag.svelte';
+  import SidebarUsage from './SidebarUsage.svelte';
+  import { UNCOLLAPSIBLE, UNHIDEABLE, canMoveSection, moveSection, setSectionHidden, shownSections, toggleSectionCollapsed } from '../lib/sidebarlayout.ts';
+  import type { SidebarSection } from '../lib/sidebarlayout.ts';
   import { POLICIES } from '../lib/policy.ts';
   import { tagPolicyLabel } from '../lib/acctags.ts';
   import { PROVIDERS, accountTitle, displayName, providerOf } from '../lib/model.ts';
@@ -23,14 +31,16 @@
   import { files } from '../lib/files.svelte.ts';
   import { forwards } from '../lib/forwards.svelte.ts';
   import { isMenuKey } from '../lib/ctxmenu.ts';
-  import { accountsViewMenu, hostFolderMenu, hostMenu, hostsViewMenu, sidebarMenu } from '../lib/ctxitems.ts';
-  import { UNGROUPED, buildHostView, canStepHost, folderOf, folderOrder } from '../lib/hostview.ts';
+  import { accountsViewMenu, hostFolderMenu, hostMenu, hostsViewMenu, remoteClaudeChoices, sectionMenu, sidebarMenu, unsavedHostMenu } from '../lib/ctxitems.ts';
+  import { UNGROUPED, buildHostView, canStepFolder, canStepHost, folderOf, folderOrder, hostMatches } from '../lib/hostview.ts';
+  import { parseQuickTarget } from '../lib/quickhost.ts';
   import type { Host } from '../lib/model.ts';
   import { accountMenuFor } from '../lib/ctxaccount.ts';
-  import { tokenAccounts } from '../lib/remotelaunch.ts';
   import * as be from '../lib/backend.ts';
   import { geo } from '../lib/geo.svelte.ts';
   import { geoWantOfCfg, geoWantOfHost, type GeoWant } from '../lib/geoflag.ts';
+  import { closeNeedsSecondClick, sessionsByHost, stateTone } from '../lib/hostsessions.ts';
+  import type { HostSessionRow } from '../lib/hostsessions.ts';
 
   let quick = $state('');
   let armedClose = $state<string | null>(null);
@@ -42,7 +52,30 @@
     clearTimeout(closeTimer);
     closeTimer = window.setTimeout(() => (armedClose = null), 2200);
   }
-  let collapsed = $state<Record<string, boolean>>({});
+  // Open sessions under each saved host (hostsessions.ts): its SSH and remote Claude panes, with their state.
+  const sessions = $derived(sessionsByHost(app.workspaces, app.allHosts.map((h) => h.id), {
+    agentStatus: (id) => app.agentOf(id)?.status,
+    look: (id) => { const p = app.paneById(id); return p ? app.sshLookOf(p) : 'none'; },
+    silent: (id) => app.live[id]?.state !== 'exited' && !app.live[id]?.output,
+    unseen: (id) => !!app.unseen[id],
+  }));
+  /** Close (or, kept alive, end on the server) a host's session; a second click confirms when hostsessions.ts says so. */
+  function closeSession(r: HostSessionRow) {
+    if (armedClose === r.paneId || !closeNeedsSecondClick(r, app.settings.confirmClose)) { armedClose = null; app.closePane(r.paneId); return; }
+    armedClose = r.paneId;
+    clearTimeout(closeTimer);
+    closeTimer = window.setTimeout(() => (armedClose = null), 2200);
+  }
+  const sessionText = (r: HostSessionRow) => {
+    const st = tk(`sidebar.ssh.session.state.${r.state}`);
+    return r.kept ? t('sidebar.ssh.session.kept', { state: st }) : st;
+  };
+  // ---------- sections: which show, in which order, folded (sidebarlayout.ts; the `sidebarLayout` setting) ----------
+  const layout = $derived(app.settings.sidebarLayout);
+  /** Folded, unless something is typed in the filter (a match must never hide in a section folded weeks ago). */
+  const isFolded = (id: SidebarSection) => !q && layout.collapsed.includes(id);
+  /** While filtering every section is open: a click would change the saved state without showing it, so it does nothing. */
+  const toggle = (id: SidebarSection) => { if (!q) app.setSidebarLayout(toggleSectionCollapsed(layout, id)); };
   /** Duration of an animation; 0 if the system asks for reduced motion. */
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
 
@@ -54,24 +87,13 @@
     sort: app.settings.hostsSort, folders: app.settings.hostFolders, collapsed: app.settings.hostFoldersCollapsed, text: q,
   }));
   const anyHost = $derived(hostView.some((f) => f.hosts.length || f.name));
+  /** Unsaved quick connections (quickhost.ts): their own section, not in folders, not reorderable. */
+  const quickShown = $derived(app.quickHosts.filter((h) => hostMatches(h, q)));
   /** Named folders in the order they are shown (for Move up/Move down and for dropping folders). */
   const shownFolders = $derived(hostView.filter((f) => f.name).map((f) => f.name));
   /** «No folder» gets a header only if there are named folders (otherwise the list is flat as before). */
   const hasNamed = $derived(shownFolders.length > 0);
   const cfgHosts = $derived(app.sshConfig.filter((h) => match(h.alias, h.hostname, h.user)));
-  // Country flags (geoflag.ts): the name each host resolves to; looked up in the background, the list never waits.
-  const flags = $derived(app.settings.sshFlags);
-  // Only the rows on screen: none while the SSH section is folded, none in a folded folder or hidden by the filter.
-  const geoOn = $derived(flags && !collapsed.ssh);
-  const hostGeo = $derived(geoOn
-    ? new Map(hostView.flatMap((f) => (f.collapsed ? [] : f.hosts)).map((h) => [h.id, geoWantOfHost(h, app.sshConfig)]))
-    : new Map<string, GeoWant>());
-  const cfgGeo = $derived(geoOn ? new Map(cfgHosts.map((c) => [c.alias, geoWantOfCfg(c, app.sshConfig)])) : new Map<string, GeoWant>());
-  // Unmounted (sidebar hidden or folded) = nothing wanted: the lookups stop until it shows again.
-  $effect(() => {
-    geo.want([...hostGeo.values(), ...cfgGeo.values()]);
-    return () => geo.want([]);
-  });
   // Accounts view: provider filter + grouping + order (accountview.ts, pure). `app.accounts` is not touched.
   const counts = $derived(providerCounts(app.accounts));
   const provList = $derived(PROVIDERS.filter((p) => counts[p] > 0));
@@ -98,6 +120,40 @@
   const reqOf = (a: Account): OpenReq => (providerOf(a) === 'claude' ? { kind: 'claude', accountId: a.id } : { kind: 'account', accountId: a.id });
   const shells = $derived(app.shells.filter((s) => match(s.name)));
   const parked = $derived(app.active.panes.filter((p) => p.parked));
+  const shown = $derived(shownSections(layout, { agents: app.agents.length, parked: parked.length }));
+  const showHidden = () => app.setSidebarLayout({ ...layout, hidden: [] });
+  // Country flags (geoflag.ts): the target each host is reached at; looked up in the background, the list never waits.
+  const flags = $derived(app.settings.sshFlags);
+  // Only the rows on screen: none while the SSH section is hidden or folded (sidebarlayout.ts), none in a folded folder at any
+  // depth (buildHostView leaves those out) or hidden by the filter.
+  const geoOn = $derived(flags && shown.includes('ssh') && !isFolded('ssh'));
+  const hostGeo = $derived(geoOn
+    ? new Map([...quickShown, ...hostView.flatMap((f) => (f.collapsed ? [] : f.hosts))].map((h) => [h.id, geoWantOfHost(h, app.sshConfig)]))
+    : new Map<string, GeoWant>());
+  const cfgGeo = $derived(geoOn ? new Map(cfgHosts.map((c) => [c.alias, geoWantOfCfg(c, app.sshConfig)])) : new Map<string, GeoWant>());
+  // Unmounted (sidebar hidden) = nothing wanted: the lookups stop until it shows again.
+  $effect(() => {
+    geo.want([...hostGeo.values(), ...cfgGeo.values()]);
+    return () => geo.want([]);
+  });
+  /** A section header's menu: fold, move (past the sections not shown, so it always moves visibly), hide, layout settings. */
+  function sectionMenuFor(id: SidebarSection) {
+    // Past every section not painted right now (hidden, or Active agents / Background with nothing in them).
+    const skip = layout.order.filter((x) => !shown.includes(x));
+    return sectionMenu({
+      collapsible: !UNCOLLAPSIBLE.includes(id) && !q, collapsed: isFolded(id), hideable: !UNHIDEABLE.includes(id),
+      canUp: canMoveSection(layout, id, -1, skip), canDown: canMoveSection(layout, id, 1, skip),
+      toggle: () => toggle(id),
+      up: () => app.setSidebarLayout(moveSection(layout, id, -1, skip)),
+      down: () => app.setSidebarLayout(moveSection(layout, id, 1, skip)),
+      hide: () => app.setSidebarLayout(setSectionHidden(layout, id, true)),
+      layout: () => app.openSidebarLayout(),
+    });
+  }
+  function secCtx(ev: MouseEvent, id: SidebarSection) { ctxmenu.openFromEvent(ev, sectionMenuFor(id), ev.currentTarget as HTMLElement); }
+  function secKey(ev: KeyboardEvent, id: SidebarSection) {
+    if (isMenuKey(ev)) { ev.preventDefault(); ctxmenu.openBelow(ev.currentTarget as HTMLElement, sectionMenuFor(id)); }
+  }
 
   function dragStart(ev: DragEvent, req: OpenReq) {
     ev.dataTransfer?.setData('application/x-orchestra-open', JSON.stringify(req));
@@ -106,24 +162,34 @@
 
   function submitQuick(ev: KeyboardEvent) {
     if (ev.key !== 'Enter' || !quick.trim()) return;
+    if (!parseQuickTarget(quick)) { app.toast(t('store.toast.quickInvalid')); return; }
     app.open({ kind: 'quick', text: quick });
     quick = '';
   }
-  const toggle = (k: string) => (collapsed[k] = !collapsed[k]);
 
   // SSH section menu: order, new folder, import / export
   const importable = $derived(
     app.sshConfig.filter((c) => !app.hosts.some((h) => h.name.toLowerCase() === c.alias.toLowerCase())).length,
   );
-  function doImport() { app.importSshConfig(); }
+  function doImport() { app.hostImport = 'config'; }
   function doExport() { void app.exportHosts(); }
   function openSshMenu(ev: MouseEvent) {
     ctxmenu.openBelow(ev.currentTarget as HTMLElement, hostsViewMenu({
-      sort: app.settings.hostsSort, importable, hostCount: app.hosts.length,
+      sort: app.settings.hostsSort, configHosts: app.sshConfig.length, hostCount: app.hosts.length,
       setSort: (v) => app.setting('hostsSort', v),
       newFolder: () => startFolderRename(app.newHostFolder()),
-      importHosts: doImport, exportHosts: doExport,
+      importConfig: doImport, importFile: () => (app.hostImport = 'file'), exportHosts: doExport,
     }));
+  }
+  /** Save a quick connection: the host dialog with its data; saving there makes it a saved host (same id). */
+  const saveQuick = (h: Host) => (app.hostDialog = { ...$state.snapshot(h) as Host, tags: [...h.tags] });
+  function quickCtx(ev: MouseEvent, h: Host) {
+    ctxmenu.openFromEvent(ev, unsavedHostMenu({
+      connect: () => app.open({ kind: 'host', id: h.id }),
+      files: () => void files.open(h.id),
+      forward: () => forwards.openDialog(h.id),
+      save: () => saveQuick(h),
+    }), ev.currentTarget as HTMLElement);
   }
 
   // ---------- hosts: folders, dragging and keyboard ----------
@@ -135,7 +201,12 @@
     | { kind: 'folder'; before: string | null; mark: string; after: boolean };
   let drag = $state<Drag | null>(null);
   let drop = $state<Drop | null>(null);
-  const lowerHalf = (ev: DragEvent) => { const r = (ev.currentTarget as HTMLElement).getBoundingClientRect(); return ev.clientY > r.top + r.height / 2; };
+  /** Over the top or bottom half of a row. A host's row is measured without its open sessions listed below it. */
+  const lowerHalf = (ev: DragEvent) => {
+    const el = ev.currentTarget as HTMLElement;
+    const r = (el.querySelector(':scope > .hrow') ?? el).getBoundingClientRect();
+    return ev.clientY > r.top + r.height / 2;
+  };
 
   function hostDragStart(ev: DragEvent, h: Host) {
     dragStart(ev, { kind: 'host', id: h.id }); // still used to open it in the grid
@@ -205,18 +276,22 @@
       connect: () => app.open({ kind: 'host', id: h.id }),
       files: () => void files.open(h.id),
       forward: () => forwards.openDialog(h.id),
-      claude: app.settings.remoteClaude ? {
-        accounts: tokenAccounts(app.accounts).map((a) => ({ id: a.id, name: displayName(a.name) })),
-        auto: app.settings.accountPolicy !== 'manual',
-        keepAlive: be.inTauri, // the browser demo has no server to keep anything alive on
-        open: (id, keep) => app.openRemoteClaude(h.id, id, keep),
-      } : undefined,
+      // keepAlive: the browser demo has no server to keep anything alive on
+      claude: app.settings.remoteClaude ? app.remoteClaudeMenu(h, be.inTauri) : undefined,
+      kept: app.settings.remoteClaude ? () => (app.keptDialog = { hostId: h.id }) : undefined,
+      clickClaude: app.clickOpensClaudeOn(h),
       edit: () => editHost(h),
       up: () => stepHost(h, -1), down: () => stepHost(h, 1),
       moveTo: (f) => app.moveHostTo(h.id, f, null),
       moveToNew: () => { const f = app.newHostFolder(); app.moveHostTo(h.id, f, null); startFolderRename(f); },
       remove: () => app.deleteHost(h.id),
     });
+  }
+  /** Click on a host row: Claude with the host's default when that is on, the shell with Shift (or when it is off). When
+   *  automatic would need the manual policy to pick, the account list opens at the row instead. */
+  function hostClick(ev: MouseEvent, h: Host) {
+    const el = ev.currentTarget as HTMLElement;
+    if (app.clickHost(h.id, ev.shiftKey) === 'manual') ctxmenu.openBelow(el, remoteClaudeChoices(app.remoteClaudeMenu(h, false), false));
   }
   function hostCtx(ev: MouseEvent, h: Host) { ctxmenu.openFromEvent(ev, hostMenuFor(h), ev.currentTarget as HTMLElement); }
   function hostKey(ev: KeyboardEvent, h: Host) {
@@ -227,15 +302,20 @@
   }
 
   function folderMenuFor(name: string, collapsedNow: boolean) {
-    const i = shownFolders.indexOf(name);
     const manual = app.settings.hostsSort === 'manual';
+    // Among its siblings only (a folder moves with its subfolders; into another folder = rename its path).
+    const can = (dir: -1 | 1) => reorderable && (!manual || canStepFolder(app.hosts, app.settings.hostFolders, name, dir));
     return hostFolderMenu({
       collapsed: collapsedNow,
-      canUp: reorderable && (!manual || i > 0), canDown: reorderable && (!manual || i < shownFolders.length - 1),
+      canUp: can(-1), canDown: can(1),
       toggle: () => app.toggleHostFolder(name),
       rename: () => startFolderRename(name),
       up: () => stepFolder(name, -1), down: () => stepFolder(name, 1),
       newFolder: () => startFolderRename(app.newHostFolder()),
+      newSubfolder: () => {
+        if (app.settings.hostFoldersCollapsed.includes(name)) app.toggleHostFolder(name);
+        startFolderRename(app.newHostFolder(name));
+      },
       remove: () => app.deleteHostFolder(name),
     });
   }
@@ -290,39 +370,28 @@
       importable,
       importHosts: doImport,
       settings: () => (app.settingsOpen = true),
+      layout: () => app.openSidebarLayout(),
+      hiddenCount: layout.hidden.length,
+      showHidden,
     }));
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside class="side" oncontextmenu={sideCtx}>
-  <div class="brand">
-    <span class="brandlogo"><Logo size={24} /></span>
-    <b>Orchestra</b>
-    <span class="grow"></span>
-    <button class="iconbtn" title={t('sidebar.paletteTitle')} onclick={() => (app.paletteOpen = true)}><Icon name="search" /></button>
-    <button class="iconbtn" title={t('sidebar.settingsTitle')} onclick={() => (app.settingsOpen = true)}><Icon name="gear" /></button>
-  </div>
-
-  <div class="inputs">
-    <input placeholder={t('sidebar.filterPlaceholder')} bind:value={app.filter} />
-    <input placeholder={t('sidebar.connectPlaceholder')} bind:value={quick} onkeydown={submitQuick} />
-  </div>
-
-  <div class="scroll">
-    <!-- NEEDS ATTENTION (only if some agent is waiting) -->
-    <NeedsAttention />
-    <!-- ACTIVE AGENTS -->
-    {#if app.agents.length}
-      <div class="sec">
-        <button class="sec-h" onclick={() => toggle('act')}><span class="chev" class:closed={collapsed.act}><Icon name="down" size={12} /></span> {t('sidebar.activeAgents', { n: app.agents.length })}</button>
+<!-- ACTIVE AGENTS (only shown while there are agents: shownSections) -->
+{#snippet secAgents()}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="sec" oncontextmenu={(e) => secCtx(e, 'agents')}>
+        <button class="sec-h" aria-expanded={!isFolded('agents')} onclick={() => toggle('agents')} onkeydown={(e) => secKey(e, 'agents')}><span class="chev" class:closed={isFolded('agents')}><Icon name="down" size={12} /></span> {t('sidebar.activeAgents', { n: app.agents.length })}</button>
       </div>
-      {#if !collapsed.act}<div class="collapse" transition:slide={{ duration: dur(180) }}><AgentTree /></div>{/if}
-    {/if}
+      {#if !isFolded('agents')}<div class="collapse" transition:slide={{ duration: dur(180) }}><AgentTree /></div>{/if}
+{/snippet}
 
-    <!-- ACCOUNTS -->
-    <div class="sec">
-      <button class="sec-h" onclick={() => toggle('ag')}><span class="chev" class:closed={collapsed.ag}><Icon name="down" size={12} /></span> {t('sidebar.accounts.title')}</button>
+
+<!-- ACCOUNTS -->
+{#snippet secAccounts()}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="sec" oncontextmenu={(e) => secCtx(e, 'accounts')}>
+      <button class="sec-h" aria-expanded={!isFolded('accounts')} onclick={() => toggle('accounts')} onkeydown={(e) => secKey(e, 'accounts')}><span class="chev" class:closed={isFolded('accounts')}><Icon name="down" size={12} /></span> {t('sidebar.accounts.title')}</button>
       <span class="sshbtns">
         {#if app.claudeAccounts.length || app.agyAccounts.length}
           <button class="iconbtn" class:spin={app.usageRefreshing} disabled={app.usageRefreshing}
@@ -333,7 +402,7 @@
         <button class="iconbtn" title={t('sidebar.accounts.addTitle')} onclick={() => (app.accountDialog = true)}><Icon name="plus" /></button>
       </span>
     </div>
-    {#if !collapsed.ag}
+    {#if !isFolded('accounts')}
      <div class="collapse" transition:slide={{ duration: dur(180) }}>
       {#if provList.length >= 2}
         <div class="chips" role="group" aria-label={t('sidebar.accounts.filterAria')}>
@@ -385,12 +454,13 @@
             <span class="txt"><span class="name">{t('sidebar.accounts.auto')}</span><span class="sub">{POLICIES.find((p) => p.id === app.settings.accountPolicy)?.label}</span></span>
           </button>
           <!-- Account tags (acctags.ts): open with the tag's own queue and policy instead of the global one -->
-          {#each app.accountTags as tg (tg.id)}
+          {#each app.localTags as tg (tg.id)}
+            {@const n = tg.accounts.filter((id) => app.accountById(id)).length}
             <button class="item auto" onclick={() => app.openAuto(undefined, tg.id)} title={t('sidebar.accounts.tagTitle', { tag: tg.name })}>
               <span class="ico" style="color:var(--accent)"><Icon name="swap" /></span>
-              <span class="txt"><span class="name">{tg.name}</span><span class="sub">{tg.accounts.length === 1
+              <span class="txt"><span class="name">{tg.name}</span><span class="sub">{n === 1
                 ? t('sidebar.accounts.tagSubOne', { policy: tagPolicyLabel(tg.policy) })
-                : t('sidebar.accounts.tagSubMany', { policy: tagPolicyLabel(tg.policy), n: tg.accounts.length })}</span></span>
+                : t('sidebar.accounts.tagSubMany', { policy: tagPolicyLabel(tg.policy), n })}</span></span>
             </button>
           {/each}
           {:else}<!-- the usual loose launcher; with a «Default Codex» account it is redundant (buildAccountView already omits it) -->
@@ -404,34 +474,58 @@
       {/each}
      </div>
     {/if}
+{/snippet}
 
-    <!-- SSH -->
-    <div class="sec">
-      <button class="sec-h" onclick={() => toggle('ssh')}><span class="chev" class:closed={collapsed.ssh}><Icon name="down" size={12} /></span> SSH</button>
+<!-- SSH -->
+{#snippet secSsh()}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="sec" oncontextmenu={(e) => secCtx(e, 'ssh')}>
+      <button class="sec-h" aria-expanded={!isFolded('ssh')} onclick={() => toggle('ssh')} onkeydown={(e) => secKey(e, 'ssh')}><span class="chev" class:closed={isFolded('ssh')}><Icon name="down" size={12} /></span> SSH</button>
       <span class="sshbtns">
         <button class="iconbtn" class:viewon={app.settings.hostsSort !== 'manual'} title={t('sidebar.ssh.menuTitle')} aria-label={t('sidebar.ssh.menuTitle')} aria-haspopup="menu" onclick={openSshMenu}><Icon name="sort" /></button>
         <button class="iconbtn" title={t('sidebar.ssh.newTitle')} onclick={() => app.newHost()}><Icon name="plus" /></button>
       </span>
     </div>
-    {#if !collapsed.ssh}
+    {#if !isFolded('ssh')}
      <!-- svelte-ignore a11y_no_static_element_interactions -->
      <div class="collapse hostlist" class:dragging={!!drag} transition:slide={{ duration: dur(180) }} ondragleave={leaveList} ondrop={doDrop}>
+      {#if quickShown.length}
+        <!-- Unsaved quick connections (quickhost.ts): never saved or exported; they go away with their last pane -->
+        <div class="fold none unsaved">{t('sidebar.ssh.unsavedHead')}<span class="fcount">{quickShown.length}</span></div>
+        {#each quickShown as h (h.id)}
+          {@const sess = sessions[h.id] ?? []}
+          <div class="item-wrap" in:fly={{ x: -10, duration: dur(150) }}>
+            <div class="hrow">
+              <button class="item" data-host={h.id} draggable="true" ondragstart={(e) => dragStart(e, { kind: 'host', id: h.id })}
+                oncontextmenu={(e) => quickCtx(e, h)} onclick={() => app.open({ kind: 'host', id: h.id })} title={t('sidebar.ssh.unsavedTitle')}>
+                <span class="dot sq quick"></span>
+                <span class="txt">
+                  <span class="nrow"><span class="name">{h.name || h.host}</span>{#if flags}<HostFlag name={hostGeo.get(h.id)?.name ?? null} />{/if}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
+                  <span class="sub">{sess.length ? sessionText(sess[0]) : ''}</span>
+                </span>
+              </button>
+              <button class="iconbtn edit save" title={t('sidebar.ssh.saveTitle')} aria-label={t('sidebar.ssh.saveTitle')} onclick={() => saveQuick(h)}><Icon name="save" size={13} /></button>
+            </div>
+          </div>
+        {/each}
+      {/if}
       {#each hostView as f (f.name)}
         {#if f.name}
           {#if renamingFolder === f.name}
-          <div class="fold renaming">
+          <div class="fold renaming" style:margin-left="{f.depth * 12}px">
             <span class="chev" class:closed={f.collapsed}><Icon name="down" size={11} /></span>
             <input class="rn" value={f.name} aria-label={t('sidebar.ssh.folder.renameAria')} spellcheck="false" use:focusSelect
               onblur={(e) => finishFolderRename(f.name, e)} onkeydown={(e) => { if (e.key === 'Escape') folderRenameCancelled = true; renameKey(e); }} />
           </div>
           {:else}
-          <button class="fold" data-folder={f.name} draggable={reorderable} title={t('sidebar.ssh.folder.title')} aria-expanded={!f.collapsed}
+          <button class="fold" data-folder={f.name} draggable={reorderable} title={f.depth ? `${f.name} · ${t('sidebar.ssh.folder.title')}` : t('sidebar.ssh.folder.title')} aria-expanded={!f.collapsed}
+            style:margin-left="{f.depth * 12}px" style:width="calc(100% - 12px - {f.depth * 12}px)"
             class:drop-before={drag?.kind === 'folder' && drop?.mark === `f:${f.name}`}
             class:drop-into={drag?.kind === 'host' && drop?.mark === `f:${f.name}`} class:lifted={drag?.kind === 'folder' && drag.name === f.name}
             onclick={() => app.toggleHostFolder(f.name)} oncontextmenu={(e) => folderCtx(e, f.name, f.collapsed)} onkeydown={(e) => folderKey(e, f.name, f.collapsed)}
             ondragstart={(e) => folderDragStart(e, f.name)} ondragend={dragEnd} ondragover={(e) => overFolder(e, f.name)}>
             <span class="chev" class:closed={f.collapsed}><Icon name="down" size={11} /></span>
-            <span class="fname">{f.name}</span>
+            <span class="fname">{f.label}</span>
             <span class="fcount" title={t('sidebar.ssh.folderCount', { n: f.total })}>{q && f.hosts.length !== f.total ? `${f.hosts.length}/${f.total}` : f.total}</span>
           </button>
           {/if}
@@ -443,22 +537,50 @@
           </div>
         {/if}
         {#if !f.collapsed}
-        <div class="foldbody" class:indent={!!f.name} class:lifted={drag?.kind === 'folder' && drag.name === f.name} transition:slide={{ duration: dur(150) }}>
+        <div class="foldbody" class:indent={!!f.name} style:margin-left={f.name ? `${8 + f.depth * 12}px` : undefined} class:lifted={drag?.kind === 'folder' && drag.name === f.name} transition:slide={{ duration: dur(150) }}>
         {#each f.hosts as h, i (h.id)}
+          {@const sess = sessions[h.id] ?? []}
+          {@const shown = sess.length > 0 && !foldedSessions[h.id]}
           <div class="item-wrap" animate:flip={{ duration: dur(160) }} in:fly={{ x: -10, duration: dur(150) }}
             class:drop-before={markOf(h.id) === 'before'} class:drop-after={markOf(h.id) === 'after'}
             ondragover={(e) => overHost(e, f.name, f.hosts, i)}>
+            <div class="hrow" class:hassess={sess.length > 0}>
             <button class="item" data-host={h.id} draggable="true" class:lifted={drag?.kind === 'host' && drag.id === h.id}
               ondragstart={(e) => hostDragStart(e, h)} ondragend={dragEnd}
               oncontextmenu={(e) => hostCtx(e, h)} onkeydown={(e) => hostKey(e, h)}
-              onclick={() => app.open({ kind: 'host', id: h.id })} title={t('sidebar.ssh.hostTitle')}>
+              onclick={(e) => hostClick(e, h)} title={app.clickOpensClaudeOn(h) ? t('sidebar.ssh.hostTitleClaude', { name: app.hostDefaultLabel(h) ?? t('sidebar.ssh.hostAuto') }) : t('sidebar.ssh.hostTitle')}>
               <span class="dot sq" style:background={h.color || 'var(--info)'}></span>
               <span class="txt">
                 <span class="nrow"><span class="name">{h.name || h.host}</span>{#if flags}<HostFlag name={hostGeo.get(h.id)?.name ?? null} />{/if}{#if app.hostDot(h.id)}<span class="hdot {app.hostDot(h.id)}" title={app.hostDot(h.id) === 'red' ? t('attention.ssh.dotGaveUp') : t('attention.ssh.dotDown')}><Icon name="unplug" size={10} /></span>{/if}</span>
                 <span class="sub">{h.user ? h.user + '@' : ''}{h.host}{h.port ? ':' + h.port : ''}{h.tmux ? ' · tmux' : ''}</span> <!-- i18n-ignore -->
               </span>
             </button>
+            {#if sess.length}
+              <button class="iconbtn sesstog" aria-expanded={shown} title={t('sidebar.ssh.session.toggle', { n: sess.length })} aria-label={t('sidebar.ssh.session.toggle', { n: sess.length })}
+                onclick={() => (foldedSessions[h.id] = !foldedSessions[h.id])}>
+                <span class="scount">{sess.length}</span><span class="chev" class:closed={!shown}><Icon name="down" size={11} /></span>
+              </button>
+            {/if}
             <button class="iconbtn edit" title={t('sidebar.ssh.editTitle')} onclick={() => editHost(h)}><Icon name="edit" size={13} /></button>
+            </div>
+            {#if shown}
+              <div class="sessions" role="list" aria-label={t('sidebar.ssh.session.listAria', { host: h.name || h.host })} transition:slide={{ duration: dur(120) }}>
+                {#each sess as r (r.paneId)}
+                  <div class="srow" role="listitem">
+                    <button class="sitem" class:cur={app.lookingId === r.paneId} onclick={() => app.focusPane(r.paneId)} title={t('sidebar.ssh.session.goTitle', { tab: displayName(r.tab) })}>
+                      <span class="sdot {stateTone(r.state)}"></span>
+                      <span class="sname">{r.title}</span>
+                      <span class="sstate {stateTone(r.state)}">{sessionText(r)}</span>
+                    </button>
+                    <button class="iconbtn sclose" class:armed={armedClose === r.paneId}
+                      title={r.kept ? t('pane.closeKeptTitle') : t('sidebar.background.closeTitle')} aria-label={r.kept ? t('pane.closeKeptTitle') : t('sidebar.background.closeTitle')}
+                      onclick={() => closeSession(r)}>
+                      {#if armedClose === r.paneId}{r.kept ? t('pane.closeKeptConfirm') : t('agents.closeConfirm')}{:else}<Icon name="x" size={12} />{/if}
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
           </div>
         {/each}
         </div>
@@ -484,12 +606,15 @@
       {/if}
      </div>
     {/if}
+{/snippet}
 
-    <!-- LOCAL -->
-    <div class="sec">
-      <button class="sec-h" onclick={() => toggle('loc')}><span class="chev" class:closed={collapsed.loc}><Icon name="down" size={12} /></span> {t('sidebar.local.title')}</button>
+<!-- LOCAL -->
+{#snippet secLocal()}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="sec" oncontextmenu={(e) => secCtx(e, 'local')}>
+      <button class="sec-h" aria-expanded={!isFolded('local')} onclick={() => toggle('local')} onkeydown={(e) => secKey(e, 'local')}><span class="chev" class:closed={isFolded('local')}><Icon name="down" size={12} /></span> {t('sidebar.local.title')}</button>
     </div>
-    {#if !collapsed.loc}
+    {#if !isFolded('local')}
      <div class="collapse" transition:slide={{ duration: dur(180) }}>
       {#each shells as s (s.id)}
         <button class="item" draggable="true" ondragstart={(e) => dragStart(e, { kind: 'shell', id: s.id })} onclick={() => app.open({ kind: 'shell', id: s.id })} in:fly={{ x: -10, duration: dur(150) }}>
@@ -499,23 +624,63 @@
       {/each}
      </div>
     {/if}
+{/snippet}
 
-    <!-- BACKGROUND -->
-    {#if parked.length}
-      <div class="sec"><span class="sec-h"><Icon name="layers" size={12} /> {t('sidebar.background.title', { n: parked.length })}</span></div>
+<!-- BACKGROUND (only shown while a pane is parked: shownSections; never hidden or folded) -->
+{#snippet secBackground()}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="sec" oncontextmenu={(e) => secCtx(e, 'background')}><span class="sec-h bg"><Icon name="layers" size={12} /> {t('sidebar.background.title', { n: parked.length })}</span></div>
       {#each parked as p (p.id)}
         <div class="item-wrap" in:fly={{ x: -10, duration: dur(150) }}>
           <button class="item" onclick={() => app.unpark(p.id)} title={t('sidebar.background.bringTitle')}>
             <span class="ico"><Icon name={p.icon} /></span>
-            <span class="txt"><span class="name">{p.title}</span><span class="sub">{app.live[p.id]?.state === 'exited' ? t('sidebar.background.exited') : t('sidebar.background.running')}</span></span>
+            <span class="txt"><span class="name">{p.title}</span><span class="sub" class:donesub={!!app.unseen[p.id]}>{app.unseen[p.id] ? t('attention.pane.done') : app.live[p.id]?.state === 'exited' ? t('sidebar.background.exited') : t('sidebar.background.running')}</span></span>
           </button>
           <button class="iconbtn edit closebtn" class:armed={armedClose === p.id} title={t('sidebar.background.closeTitle')} aria-label={t('sidebar.background.closeTitle')} onclick={() => closeParked(p.id)}>
             {#if armedClose === p.id}{t('agents.closeConfirm')}{:else}<Icon name="x" size={13} />{/if}
           </button>
         </div>
       {/each}
+    
+{/snippet}
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<aside class="side" oncontextmenu={sideCtx}>
+  <div class="brand">
+    <span class="brandlogo"><Logo size={24} /></span>
+    <b>Orchestra</b>
+    <span class="grow"></span>
+    <button class="iconbtn" title={t('sidebar.paletteTitle')} onclick={() => (app.paletteOpen = true)}><Icon name="search" /></button>
+    <button class="iconbtn" title={t('sidebar.settingsTitle')} onclick={() => (app.settingsOpen = true)}><Icon name="gear" /></button>
+  </div>
+
+  <div class="inputs">
+    <input placeholder={t('sidebar.filterPlaceholder')} bind:value={app.filter} />
+    <!-- Quick connect makes an unsaved host row in the SSH section: without that section it would have nowhere to show -->
+    {#if !layout.hidden.includes('ssh')}<input placeholder={t('sidebar.connectPlaceholder')} bind:value={quick} onkeydown={submitQuick} />{/if}
+  </div>
+
+  <div class="scroll">
+    <!-- NEEDS ATTENTION (only if some agent is waiting) -->
+    <NeedsAttention />
+    <!-- The sections, in the user's order (Settings → General → Sidebar sections) -->
+    {#each shown as sec (sec)}
+      {#if sec === 'agents'}{@render secAgents()}
+      {:else if sec === 'accounts'}{@render secAccounts()}
+      {:else if sec === 'ssh'}{@render secSsh()}
+      {:else if sec === 'local'}{@render secLocal()}
+      {:else}{@render secBackground()}{/if}
+    {/each}
+    {#if !shown.length && layout.hidden.length}
+      <div class="allhidden">
+        <span>{t('sidebar.layout.allHidden')}</span>
+        <button type="button" class="btn" onclick={showHidden}>{t('ctx.side.showHidden', { n: layout.hidden.length })}</button>
+        <button type="button" class="btn ghost" onclick={() => app.openSidebarLayout()}>{t('ctx.side.layout')}</button>
+      </div>
     {/if}
   </div>
+  <!-- Quota footer (optional, off by default): pinned under the scrolling list -->
+  {#if layout.usageBox}<SidebarUsage />{/if}
 </aside>
 
 <style>
@@ -531,6 +696,7 @@
   .chev.closed { transform: rotate(-90deg); }
   .sec-h { cursor: pointer; transition: color 0.12s; }
   .sec-h:hover { color: var(--text); }
+  .sec-h.bg, .sec-h.bg:hover { cursor: default; color: var(--muted); }
   .grow { flex: 1; }
   .inputs { display: grid; gap: 6px; padding: 4px 10px 8px; }
   .inputs input { font-size: 12px; padding: 5px 8px; transition: border-color 0.15s, box-shadow 0.15s; }
@@ -540,6 +706,28 @@
   .sec-h { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10.5px; letter-spacing: 0.08em; font-weight: 600; }
   .grp { padding: 7px 14px 2px; color: var(--faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; }
   .item-wrap { position: relative; }
+  .hrow { position: relative; }
+  .sub.donesub { color: var(--ok); }
+  .hrow.hassess .item { padding-right: 62px; }
+  .sesstog { position: absolute; right: 34px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; min-width: 0; }
+  .sesstog .scount { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sessions { margin: 0 6px 3px 22px; border-left: 1px solid var(--border); }
+  .srow { display: flex; align-items: center; gap: 2px; padding-left: 6px; }
+  .sitem { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 3px 6px; border-radius: 5px; text-align: left; font-size: 12px; }
+  .sitem:hover { background: var(--raise); }
+  .sitem.cur { background: var(--accent-soft); }
+  .sname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .sstate { flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--muted); }
+  .sdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .sdot.bad { background: var(--bad); } .sstate.bad { color: var(--bad); }
+  .sdot.warn { background: var(--warn); } .sstate.warn { color: var(--warn); }
+  .sdot.accent { background: var(--accent); } .sstate.accent { color: var(--accent); }
+  .sdot.ok { background: var(--ok); } .sstate.ok { color: var(--ok); }
+  .sdot.info { background: var(--info); } .sstate.info { color: var(--info); }
+  .sclose { flex: none; opacity: 0; min-width: 22px; padding: 0 4px; font-size: 11px; }
+  .srow:hover .sclose, .sclose:focus-visible, .sclose.armed { opacity: 1; }
+  .sclose:hover { color: var(--bad); }
+  .sclose.armed { background: var(--bad); color: #1a0a0b; font-weight: 600; }
   .item-wrap .edit { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); opacity: 0; }
   .item-wrap:hover .edit, .item-wrap .edit:focus-visible { opacity: 1; }
   .item-wrap .closebtn { min-width: 24px; padding: 0 5px; font-size: 11px; }
@@ -576,6 +764,7 @@
   .hdot.red { color: var(--bad); background: color-mix(in srgb, var(--bad) 18%, transparent); }
   .sub { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .empty { color: var(--muted); font-size: 12px; padding: 6px 14px; }
+  .allhidden { display: grid; justify-items: start; gap: 8px; padding: 14px; color: var(--muted); font-size: 12px; }
   .sshbtns { display: inline-flex; gap: 2px; }
   .iconbtn.viewon { color: var(--accent); }
   .iconbtn.spin :global(svg) { animation: orch-acc-spin 0.9s linear infinite; }
@@ -600,6 +789,9 @@
   .fcount { font-variant-numeric: tabular-nums; font-size: 10px; letter-spacing: 0; padding: 0 6px; border-radius: 999px; background: var(--raise); color: var(--muted); }
   .fold.none { cursor: default; }
   .fold.cfg { text-transform: none; letter-spacing: 0.02em; }
+  .fold.unsaved { gap: 6px; }
+  .dot.quick { background: transparent; border: 1.5px dashed var(--muted); }
+  .item-wrap .save { opacity: 1; color: var(--accent); }
   .fold.renaming { text-transform: none; letter-spacing: 0; }
   .foldbody.indent { margin-left: 8px; }
   /* Drop indicator: accent line between rows; the target folder is highlighted whole. */

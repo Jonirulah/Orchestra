@@ -89,7 +89,11 @@ test('codex: PATH pointing to a folder that no longer exists → not found, and 
   const gone = path.join(tmp('so-gone-'), 'codex', 'bin');
   const base = Object.fromEntries(Object.entries(cleanEnv()).filter(([k]) => !/^path$/i.test(k)));
   const c = config(['codex']); c.models.codex.enabled = true;
-  const { rep } = await doctor(dataDir(c), { SECOND_OPINION_CODEX: undefined, PATH: [path.dirname(process.execPath), gone].join(path.delimiter), LOCALAPPDATA: tmp('so-lad-') }, base);
+  // PATH = an empty folder that exists + the dead one. Not node's folder: where node lives in the npm global prefix
+  // (nvm for Windows and similar layouts) `npm install -g @openai/codex` puts codex.cmd right there, and the real codex
+  // was found instead.
+  const live = tmp('so-path-');
+  const { rep } = await doctor(dataDir(c), { SECOND_OPINION_CODEX: undefined, PATH: [live, gone].join(path.delimiter), LOCALAPPDATA: tmp('so-lad-') }, base);
   assert.equal(rep.providers.codex.status, 'missing');
   assert.equal(rep.models.codex.status, 'missing');
   assert.match(rep.models.codex.reason, /codex not found \(PATH has .*codex.bin, which no longer exists\)/);

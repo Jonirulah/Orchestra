@@ -8,7 +8,9 @@
 //   only scrollback (the old screen after a relaunch, the conversation `--resume` draws again, the replay when re-attaching)
 //   never switches the account.
 import { exhausted, pickAccount } from './policy.ts';
-import type { AccountPolicy, Candidate, Quota } from './policy.ts';
+import { chooseForTag } from './acctags.ts';
+import type { AccountTag } from './acctags.ts';
+import type { AccountPolicy, Candidate, PolicyAccount, Quota } from './policy.ts';
 import type { Account } from './model.ts';
 
 // ---------- detector ----------
@@ -108,11 +110,11 @@ export function withLimitNotice(q: Quota | undefined, until: number | undefined,
   return { ...q, limits: [...(q?.limits ?? []), { kind: 'notice', percent: 100, resetsAt: until, active: true }] };
 }
 
-export type RotationChoice =
-  | { kind: 'switch'; acc: Account; reason: string }
+export type RotationChoice<A extends PolicyAccount = Account> =
+  | { kind: 'switch'; acc: A; reason: string }
   /** No other account is free. `soonest` = the one that frees up first (it may be the exhausted one) and when (epoch s,
    *  Infinity if unknown); absent when no account has a session. */
-  | { kind: 'none'; soonest?: { acc: Account; at: number } };
+  | { kind: 'none'; soonest?: { acc: A; at: number } };
 
 /** When an exhausted quota frees up: the LAST reset among its exhausted windows (a free 5 h window that resets soon does not
  *  help while the weekly one is at 100 %). Not exhausted: `now`. No date: Infinity. */
@@ -127,22 +129,48 @@ export function freesAt(q: Quota | undefined, now: number): number {
  * round-robin, starting after `fromId`) among the signed-in Claude accounts, never `fromId` and never one that is exhausted by
  * its quota or by a limit notice seen earlier (`limitedUntil`: account id -> epoch s). If every other account is exhausted it
  * does NOT pick one of them (relaunching into an exhausted account only shows the notice again): it says which one frees up
- * first. Takes the candidate list as given, so a caller can narrow it (e.g. to a group of accounts).
+ * first. Takes the candidate list as given, so a caller can narrow it (e.g. to a group of accounts). `sameSub` = the accounts of
+ * the same subscription as `fromId` (subgroups.ts): they share its quota, so they are out like `fromId` even without a mark.
  */
-export function nextAccountOnLimit(
-  policy: AccountPolicy, cands: readonly Candidate[], fromId: string,
-  limitedUntil: Readonly<Record<string, number>>, now: number,
-): RotationChoice {
-  const marked = cands.map((c): Candidate => {
-    // The exhausted account is out even if no time was recorded for it.
-    const until = c.acc.id === fromId ? (limitedUntil[fromId] ?? now + DEFAULT_LIMIT_MS / 1000) : limitedUntil[c.acc.id];
+export function nextAccountOnLimit<A extends PolicyAccount = Account>(
+  policy: AccountPolicy, cands: readonly Candidate<A>[], fromId: string,
+  limitedUntil: Readonly<Record<string, number>>, now: number, sameSub: readonly string[] = [],
+): RotationChoice<A> {
+  const out = new Set([fromId, ...sameSub]);
+  const marked = cands.map((c): Candidate<A> => {
+    // The exhausted account (and its subscription) is out even if no time was recorded for it.
+    const until = out.has(c.acc.id) ? (limitedUntil[c.acc.id] ?? limitedUntil[fromId] ?? now + DEFAULT_LIMIT_MS / 1000) : limitedUntil[c.acc.id];
     return { ...c, quota: withLimitNotice(c.quota, until, now) };
   });
   const pick = pickAccount(policy === 'manual' ? 'round-robin' : policy, marked, fromId, now);
   if (!pick) return { kind: 'none' };
   const chosen = marked.find((c) => c.acc.id === pick.acc.id);
-  if (pick.acc.id !== fromId && chosen && !exhausted(chosen.quota, now)) return { kind: 'switch', acc: pick.acc, reason: pick.reason };
+  if (!out.has(pick.acc.id) && chosen && !exhausted(chosen.quota, now)) return { kind: 'switch', acc: pick.acc, reason: pick.reason };
   const soonest = marked.filter((c) => c.loggedIn).map((c) => ({ acc: c.acc, at: freesAt(c.quota, now) })).sort((a, b) => a.at - b.at)[0];
+  return { kind: 'none', soonest };
+}
+
+/**
+ * Same as `nextAccountOnLimit`, but inside a tag: the tag's queue and policy (`chooseForTag`) among its members in `cands`,
+ * never `fromId` nor anything in `exclude` (e.g. accounts without a copy of the conversation), and never an exhausted one
+ * (by quota or by a notice in `limitedUntil`). The caller decides which accounts are candidates (local panes: folder accounts).
+ * When no other member is free it says which of them frees up first (none: no other signed-in member).
+ */
+export function nextAccountInTag<A extends PolicyAccount = Account>(
+  tag: AccountTag, cands: readonly Candidate<A>[], fromId: string,
+  limitedUntil: Readonly<Record<string, number>>, now: number, exclude: readonly string[] = [], sameSub: readonly string[] = [],
+): RotationChoice<A> {
+  const out = new Set([fromId, ...sameSub]);
+  const marked = cands.map((c): Candidate<A> => {
+    const until = out.has(c.acc.id) ? (limitedUntil[c.acc.id] ?? limitedUntil[fromId] ?? now + DEFAULT_LIMIT_MS / 1000) : limitedUntil[c.acc.id];
+    return { ...c, quota: withLimitNotice(c.quota, until, now) };
+  });
+  const pick = chooseForTag(tag, marked, now, { exclude: [...out, ...exclude], after: fromId });
+  if (pick && !pick.exhausted) return { kind: 'switch', acc: pick.acc, reason: pick.reason };
+  // Which OTHER member frees up first (the pane's own account, and its subscription, is the one that just hit its limit).
+  const members = new Set(tag.accounts);
+  const soonest = marked.filter((c) => c.loggedIn && members.has(c.acc.id) && !out.has(c.acc.id))
+    .map((c) => ({ acc: c.acc, at: freesAt(c.quota, now) })).sort((a, b) => a.at - b.at)[0];
   return { kind: 'none', soonest };
 }
 

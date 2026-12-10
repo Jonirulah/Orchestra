@@ -46,15 +46,17 @@ test('the "claude mcp add" command is protocol text and is not localized', () =>
 test('shortcuts: Alt+Arrow keys in English, Alt+flechas in Spanish, other combos untouched', () => {
   const combos = SHORTCUTS.flatMap((g) => g.items.map((i) => i.keys));
   const arrows = combos.filter((k) => k.includes('{arrows}'));
-  assert.deepEqual(arrows, ['Alt+{arrows}']);
+  assert.deepEqual(arrows, ['Alt+{arrows}', 'Alt+Shift+{arrows}']);
   assert.ok(combos.includes('Ctrl+,'));
   setLocale('en');
   assert.ok(combos.map(comboText).includes('Alt+Arrow keys'));
+  assert.ok(combos.map(comboText).includes('Alt+Shift+Arrow keys'));
   setLocale('es');
   const esCombos = combos.map(comboText);
   assert.ok(esCombos.includes('Alt+flechas'));
+  assert.ok(esCombos.includes('Alt+Shift+flechas'));
   assert.ok(!esCombos.includes('Alt+Arrow keys'));
   // The other combinations don't change with the language.
-  assert.deepEqual(esCombos.filter((c) => c !== 'Alt+flechas'), combos.filter((c) => !c.includes('{arrows}')));
+  assert.deepEqual(esCombos.filter((c) => !c.endsWith('flechas')), combos.filter((c) => !c.includes('{arrows}')));
   assert.ok(combos.every((c) => !/[{}]/.test(comboText(c))));
 });
