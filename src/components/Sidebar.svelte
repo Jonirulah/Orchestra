@@ -32,7 +32,7 @@
   import { forwards } from '../lib/forwards.svelte.ts';
   import { isMenuKey } from '../lib/ctxmenu.ts';
   import { accountsViewMenu, configHostsMenu, hostFolderMenu, hostMenu, hostsViewMenu, remoteClaudeChoices, sectionMenu, sidebarMenu, unsavedHostMenu } from '../lib/ctxitems.ts';
-  import { anythingAbove, claudeButtonClick, configHostsView, hostRowActions, rowCanRemove, rowRemoveClick, toggleConfigHosts, toggleConfigHostsShown } from '../lib/hostrow.ts';
+  import { anythingAbove, claudeButtonClick, configHostsView, configRowsPainted, hostRowActions, rowCanRemove, rowRemoveClick, toggleConfigHosts, toggleConfigHostsShown } from '../lib/hostrow.ts';
   import { UNGROUPED, buildHostView, canStepFolder, canStepHost, folderOf, folderOrder, hostMatches } from '../lib/hostview.ts';
   import { parseQuickTarget } from '../lib/quickhost.ts';
   import type { Host } from '../lib/model.ts';
@@ -153,7 +153,7 @@
   // none in a folded folder at any depth or hidden by the filter; quick connections like saved hosts; the ~/.ssh/config hosts
   // only while their own list is open (not folded or hidden: `sshConfigView`).
   const geoOn = $derived(flags && sectionOpen(layout, 'ssh', { agents: app.agents.length, parked: parked.length }, !!q));
-  const geoWants = $derived(sidebarGeoWants(geoOn ? { quick: quickShown, folders: hostView, cfgRows: cfgView.open ? cfgHosts : [] } : null, app.sshConfig));
+  const geoWants = $derived(sidebarGeoWants(geoOn ? { quick: quickShown, folders: hostView, cfgRows: configRowsPainted(cfgView, cfgHosts) } : null, app.sshConfig));
   // Unmounted (sidebar hidden) = nothing wanted: the lookups stop until it shows again.
   $effect(() => {
     geo.want([...geoWants.hosts.values(), ...geoWants.cfg.values()]);

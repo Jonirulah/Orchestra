@@ -952,7 +952,8 @@ fd7a:115c:a1e0::/48) and reserved addresses are classified in the UI and never g
 parallel, 6 s per call; errors are generic (`invalid` | `jump` | `skipped` | `unresolved` | `timeout`). Results live in memory only:
 a day for an address; failures are retried after 15 min, 1 h, 6 h and then once a day (editing the host retries at once). Nothing is
 looked up while the sidebar is hidden, the SSH section is hidden or folded, or the setting is off; hosts in a folded folder (at any
-depth) or hidden by the filter are not looked up either. Turn it off in Settings → SSH keys → *Show country flags for SSH hosts*.
+depth), hidden by the filter, or in the *From ~/.ssh/config* list while it is folded or hidden (`sshConfigView`) are not looked
+up either. Turn it off in Settings → SSH keys → *Show country flags for SSH hosts*.
 
 ## SSH auto-reconnect
 

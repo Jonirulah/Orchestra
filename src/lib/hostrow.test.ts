@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CONFIG_HOSTS_MODES, anythingAbove, claudeButtonAction, claudeButtonClick, configHostsView, hostRowActions, rowCanRemove, rowRemoveClick,
+  CONFIG_HOSTS_MODES, anythingAbove, claudeButtonAction, claudeButtonClick, configHostsView, configRowsPainted, hostRowActions, rowCanRemove, rowRemoveClick,
   toggleConfigHosts, toggleConfigHostsShown,
 } from './hostrow.ts';
 import type { ConfigHostsMode, ConfigHostsNow } from './hostrow.ts';
@@ -90,6 +90,15 @@ test('sweep: rows paint only when not hidden; a fold header never hides a filter
     if (matching && m !== 'hidden' && !v.open) assert.equal(v.header, 'fold', label);
     if (v.canToggle) assert.equal(v.header, 'fold', label);
   }
+});
+
+test('country flags: folded or hidden config hosts are not looked up; filtering a folded list opens (and looks up) its matches', () => {
+  const rows = [{ alias: 'a' }, { alias: 'b' }];
+  assert.deepEqual(configRowsPainted(configHostsView('show', now()), rows), rows);
+  assert.deepEqual(configRowsPainted(configHostsView('collapsed', now()), rows), []);
+  assert.deepEqual(configRowsPainted(configHostsView('hidden', now()), rows), []);
+  assert.deepEqual(configRowsPainted(configHostsView('hidden', now({ filtering: true })), rows), []);
+  assert.deepEqual(configRowsPainted(configHostsView('collapsed', now({ filtering: true })), rows), rows);
 });
 
 test('toggles: the header folds shown <-> collapsed; the menu check hides / shows (a folded list counts as shown)', () => {

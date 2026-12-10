@@ -457,7 +457,8 @@ itself. Flags appear a moment after the list, as the lookups finish.
 - With several addresses, the first one the resolver returns is used (the one `ssh` tries first; `AddressFamily inet` / `inet6`
   is respected). Results are kept for a day. A name that doesn't resolve is tried again after 15 minutes, then 1 hour, 6 hours and
   once a day; editing the host, or your ssh config files, checks it again at once. Only the rows on screen are looked up: nothing while the sidebar is hidden, the SSH section is hidden or
-  folded, or the setting is off, and nothing for hosts in a folded folder or hidden by the filter.
+  folded, or the setting is off, and nothing for hosts in a folded folder or hidden by the filter (nor for the *From
+  ~/.ssh/config* hosts while that list is folded or hidden).
 - Turn it off in Settings → SSH keys → *Host list* → **Show country flags for SSH hosts**. The hint there says which month the
   database is from. Country data: [IP Geolocation by DB-IP](https://db-ip.com)
   ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).

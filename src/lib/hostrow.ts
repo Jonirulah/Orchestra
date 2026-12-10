@@ -53,6 +53,12 @@ export function configHostsView(mode: ConfigHostsMode, now: ConfigHostsNow): Con
   };
 }
 
+/** The config rows painted right now: none while folded or hidden. Only these get a country-flag lookup (geoflag.ts
+ *  `sidebarGeoWants`), as hosts in a folded folder get none: a hidden or folded host is never resolved. */
+export function configRowsPainted<T>(view: Pick<ConfigHostsView, 'open'>, rows: readonly T[]): readonly T[] {
+  return view.open ? rows : [];
+}
+
 /** The header click: shown <-> collapsed. Hidden stays hidden (it has no header). */
 export function toggleConfigHosts(mode: ConfigHostsMode): ConfigHostsMode {
   return mode === 'show' ? 'collapsed' : mode === 'collapsed' ? 'show' : mode;
