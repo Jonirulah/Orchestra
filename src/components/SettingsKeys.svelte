@@ -66,6 +66,8 @@
   onMount(() => { void load(); void be.geoStatus().then((g) => (geoDb = g)).catch(() => {}); });
   /** Which IP databases this build carries (country flags of SSH hosts). */
   let geoDb = $state<be.GeoStatus | null>(null);
+  /** Licence of the DB-IP Lite databases (their terms ask for the attribution and this link). */
+  const CC_BY = 'https://creativecommons.org/licenses/by/4.0/';
 
   async function generate() {
     if (!nameOk || busy) return;
@@ -178,7 +180,8 @@
   <div class="lbl"><b>{t('settings.keys.flagsLabel')}</b>
     <small>{t('settings.keys.flagsHint')}
       {#if geoDb}{geoDb.country ? t('settings.keys.flagsDb', { date: geoDb.built ?? '?' }) : t('settings.keys.flagsNoDb')}{/if}
-      <a href="https://db-ip.com" onclick={(e) => { e.preventDefault(); be.openUrl('https://db-ip.com'); }}>{t('settings.keys.flagsCredit')}</a></small></div>
+      <a href="https://db-ip.com" onclick={(e) => { e.preventDefault(); be.openUrl('https://db-ip.com'); }}>{t('settings.keys.flagsCredit')}</a>
+      · <a href={CC_BY} onclick={(e) => { e.preventDefault(); be.openUrl(CC_BY); }}>{t('settings.keys.flagsLicence')}</a></small></div>
   <div class="ctl"><Toggle value={s.sshFlags} label={t('settings.keys.flagsLabel')} onchange={(v) => app.setting('sshFlags', v)} /></div>
 </div>
 

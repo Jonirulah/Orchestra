@@ -255,9 +255,10 @@ La [guía de uso](docs/USER_GUIDE.md) tiene una sección para cada cosa.
   mínima, media, máxima y pérdidas). Ambas vienen activadas y todas las cifras se pueden ajustar. Un panel SSH caído se cubre con
   su estado (reconectando, intento N, o se rindió y por qué) y, al volver, un separador marca cuánto estuvo caído.
 - La **bandera del país** junto a cada host SSH de la barra lateral; al pasar el ratón, el país, la red (`AS13335 · Cloudflare,
-  Inc.`) y la dirección. Se calcula en tu PC con una base de datos que viene con la aplicación, sin consultar nada en internet; las
-  direcciones privadas y de Tailscale llevan una marca de red, y los hosts detrás de un salto no llevan nada. Activada por defecto
-  (Ajustes → Claves SSH).
+  Inc.`) y la dirección. El nombre del host se resuelve con el resolvedor del sistema (tu servidor DNS lo ve, igual que cuando
+  `ssh` se conecta) y la dirección se busca en una base de datos que viene con la aplicación: ninguna dirección va a ningún servicio
+  de geolocalización. Las direcciones privadas y de Tailscale llevan una marca de red; los hosts detrás de un salto y los nombres
+  locales (`.local`, `.lan`, de una sola parte) no se buscan. Activada por defecto (Ajustes → Claves SSH).
 - Cajón de **Archivos** (SFTP) por panel SSH: navegar, filtrar, subir (botón o soltando), descargar, crear carpetas, renombrar y
   borrar, con progreso y cancelación, y **editar** ficheros de texto de hasta 2 MB sin descargarlos (se guardan de forma atómica si
   el servidor lo permite, y pregunta antes de sobrescribir un cambio hecho en el servidor mientras tanto). Habla SFTP por el mismo `ssh.exe`, así que claves, bóveda y hosts
@@ -447,9 +448,11 @@ pruebes) hablan con sus propios servicios.
 - **Second Opinion** (apagado por defecto) manda la consulta (pregunta, archivos y, según el modo, la transcripción de la sesión o
   el cambio) a los asesores que hayas activado: a través de sus propias CLI, o a OpenRouter, OpenAI o un servidor local. Antes
   pasa el filtro de privacidad descrito en [Super Intelligence](#super-intelligence-tu-agente-lo-discute-con-otros-modelos).
-- **Las banderas de los hosts SSH** se calculan en local: el nombre del host se resuelve con el resolvedor del sistema (como hace
-  `ssh` al conectar) y se busca en las bases de datos DB-IP Lite que vienen dentro de Orchestra. Ninguna dirección se envía a un
-  servicio de geolocalización.
+- **Las banderas de los hosts SSH**: el nombre del host se resuelve con el resolvedor del sistema, así que llega a tu servidor DNS
+  igual que cuando `ssh` se conecta; luego la dirección se busca en local en las bases de datos DB-IP Lite que vienen dentro de
+  Orchestra. Ninguna dirección va a ningún servicio de geolocalización. Los nombres que `~/.ssh/config` manda por un salto y los
+  nombres locales que se difundirían por la red local (de una sola parte, `.local`, `.lan`, `.home.arpa`, `.internal`,
+  `.localdomain`) no se resuelven.
 - **El archivo de estado (`state.json`) no contiene secretos**: solo diseño, hosts, cuentas y ajustes.
 - **Las contraseñas y frases de paso SSH** van al Administrador de credenciales de Windows; ningún comando las devuelve a la interfaz.
 - **Las credenciales de Claude / Codex / opencode / Antigravity nunca se copian ni se modifican.** Por defecto Orchestra no lee los tokens OAuth de

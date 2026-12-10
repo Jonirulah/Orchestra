@@ -415,15 +415,27 @@ behind a jump host are never probed. Turn it off with *Latency badge* (polling s
 
 ## Country flags of SSH hosts
 
-`geo_lookup` (src-tauri/src/geoip.rs) gives the sidebar a country and a network (ASN) for each SSH host name. It is **entirely
-local**: the name the host connects to (its address, or the `HostName` of its `~/.ssh/config` alias) is resolved with the system
-resolver, the same lookup `ssh` makes when it connects, and the address is looked up in the DB-IP Lite country and ASN databases
-(CC BY 4.0) that the build embeds in the executable (`scripts/geoip-update.mjs`, refreshed at release time). Nothing is connected to,
-**no address is sent to a geolocation service** and no host is logged. Hosts behind `ProxyJump` / `ProxyCommand` are not resolved
-at all (the local resolver says nothing about the real destination). Private, loopback, link-local, Tailscale/CGNAT (100.64.0.0/10,
-fd7a:115c:a1e0::/48) and reserved addresses are classified in the UI and never get a flag. At most 64 names per call, 8 resolutions
-in parallel, 6 s per call; errors are generic (`invalid` | `unresolved` | `timeout`). Results live in memory only (a day, or ten
-minutes for a failure). Turn it off in Settings → SSH keys → *Show country flags for SSH hosts*.
+`geo_lookup` (src-tauri/src/geoip.rs) gives the sidebar a country and a network (ASN) for each SSH host name. What leaves the PC
+is **the DNS query for the host name**, made with the system resolver as `ssh` does when it connects (so the configured DNS server
+sees the name); the country and network are then looked up **locally** in the DB-IP Lite country and ASN databases (CC BY 4.0) that
+the build embeds in the executable (`scripts/geoip-update.mjs`, refreshed at release time). **No address is sent to any geolocation
+service**, nothing is connected to and no host is logged.
+
+Before resolving anything the name is taken through `~/.ssh/config` the way ssh reads it (src-tauri/src/sshroute.rs): `Host`
+patterns with `*`, `?` and `!negation` in first-match-wins order, `Include` files followed in place, `Match host` / `originalhost` /
+`all` evaluated, `HostName` with `%h`. A name ssh reaches through `ProxyJump` / `ProxyCommand` (a saved host's own jump, an alias, or
+a wildcard block such as `Host *.corp`) is **not resolved**: a local lookup would leak an internal name and say nothing about the
+real destination. When the route depends on something that can't be evaluated without running or guessing (`Match exec`,
+`Match user`, an unreadable `Include`, other `%` tokens, `CanonicalizeHostname`), the names it could cover are not resolved either;
+`ssh -G` is never run. Single-label names and names under `.local`, `.lan`, `.home.arpa`, `.internal` and `.localdomain` are not
+resolved (Windows would broadcast them with LLMNR / mDNS) and show nothing.
+
+The address used is the first the resolver returns (the one `ssh` tries first), only IPv4 or only IPv6 when `AddressFamily` says so;
+a NAT64 address (`64:ff9b::/96`) is looked up as the IPv4 it carries. Private, loopback, link-local, Tailscale/CGNAT (100.64.0.0/10,
+fd7a:115c:a1e0::/48) and reserved addresses are classified in the UI and never get a flag. At most 64 names per call, 8 resolutions in
+parallel, 6 s per call; errors are generic (`invalid` | `jump` | `skipped` | `unresolved` | `timeout`). Results live in memory only:
+a day for an address; failures are retried after 15 min, 1 h, 6 h and then once a day (editing the host retries at once). Nothing is
+looked up while the sidebar is hidden or the setting is off. Turn it off in Settings → SSH keys → *Show country flags for SSH hosts*.
 
 ## SSH auto-reconnect
 

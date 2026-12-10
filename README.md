@@ -239,8 +239,10 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
   number is adjustable. A dropped SSH pane is veiled with its state (reconnecting, attempt N, or gave up and why) and, when it comes
   back, a separator marks how long it was down.
 - A **country flag** next to each SSH host in the sidebar; hover it for the country, the network (`AS13335 · Cloudflare, Inc.`) and
-  the address. Worked out on your PC from a database built into the app, nothing is looked up online; private and Tailscale
-  addresses get a small network mark instead, hosts behind a jump host get nothing. On by default (Settings → SSH keys).
+  the address. The host name is resolved with the system resolver (your DNS server sees it, as when `ssh` connects) and the
+  address is looked up in a database built into the app: no address goes to any geolocation service. Private and Tailscale
+  addresses get a small network mark instead; hosts behind a jump host and local names (`.local`, `.lan`, single-label) are not
+  looked up. On by default (Settings → SSH keys).
 - **Files** (SFTP) drawer per SSH pane: browse, filter, upload (button or drop), download, create folders, rename and delete, with
   progress and cancel, and **edit** text files up to 2 MB in place (saved atomically when the server allows it, and it asks
   before overwriting a change made on the server meanwhile). It talks SFTP over the same `ssh.exe`, so keys, vault and jump hosts work the same.
@@ -420,8 +422,10 @@ it starts (for example `agy usage` for the Antigravity quota bars, or an MCP ser
 - **Second Opinion** (off by default) sends the consult (question, files, and, depending on the mode, the session transcript or
   the change) to the advisors you enabled: through their own CLIs, or to OpenRouter, OpenAI or a local server. The privacy
   filter described in [Super Intelligence](#super-intelligence-your-agent-talks-it-over-with-other-models) runs first.
-- **Country flags of SSH hosts** are worked out locally: the host name is resolved with the system resolver (as `ssh` does when it
-  connects) and looked up in the DB-IP Lite databases built into Orchestra. No address is sent to a geolocation service.
+- **Country flags of SSH hosts**: the host name is resolved with the system resolver, so it reaches your DNS server as it does when
+  `ssh` connects; the address is then looked up locally in the DB-IP Lite databases built into Orchestra. No address goes to any
+  geolocation service. Names that `~/.ssh/config` sends through a jump host, and local names that would be broadcast on the LAN
+  (single-label, `.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`), are not resolved at all.
 - **The state file (`state.json`) holds no secrets**: layout, hosts, accounts and settings only.
 - **SSH passwords and passphrases** go to the Windows Credential Manager; no command returns them to the UI.
 - **Claude / Codex / opencode / Antigravity credentials are never copied or modified.** By default Orchestra does not read Claude's OAuth tokens;

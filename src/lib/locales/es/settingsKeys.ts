@@ -60,10 +60,11 @@ export default {
   'settings.keys.reconnectFlashHint': 'Un resalte breve de la cabecera del panel cuando vuelve la conexión.',
   'settings.keys.flagsTitle': 'Lista de hosts',
   'settings.keys.flagsLabel': 'Mostrar la bandera del país de los hosts SSH',
-  'settings.keys.flagsHint': 'Una bandera pequeña junto a cada host de la barra lateral; pasa el ratón por encima para ver el país, la red (ASN) y la dirección. Se calcula en este PC: el nombre se resuelve como lo hace ssh y se busca en una base de datos que viene con Orchestra, así que no se envía ninguna dirección a ningún sitio. Los hosts a los que se llega por un salto no llevan bandera; las direcciones privadas y de Tailscale llevan una marca de red.',
+  'settings.keys.flagsHint': 'Una bandera pequeña junto a cada host de la barra lateral; pasa el ratón por encima para ver el país, la red (ASN) y la dirección. El nombre del host se resuelve con el resolvedor del sistema (tu servidor DNS lo ve, igual que cuando ssh se conecta) y la dirección se busca en una base de datos que viene con Orchestra: ninguna dirección va a ningún servicio de geolocalización. Los hosts a los que se llega por un salto (también desde bloques con comodines de ~/.ssh/config) y los nombres locales (de una sola parte, .local, .lan…) no se buscan y no llevan bandera; las direcciones privadas y de Tailscale llevan una marca de red.',
   'settings.keys.flagsDb': 'Base de datos de {date}.',
   'settings.keys.flagsNoDb': 'Esta compilación no trae la base de datos de IP, así que no se muestran banderas.',
   'settings.keys.flagsCredit': 'IP Geolocation by DB-IP', // attribution wording required by the DB-IP Lite licence, kept in English
+  'settings.keys.flagsLicence': 'licencia CC BY 4.0',
   'settings.keys.latencyTitle': 'Insignia de latencia',
   'settings.keys.latencyLabel': 'Mostrar la latencia en los paneles SSH',
   'settings.keys.latencyHint': 'Una insignia en la cabecera del panel con el tiempo de conexión TCP al puerto SSH del host. Solo abre y cierra una conexión con los hosts de tus propios paneles SSH; no envía datos. Los hosts a los que se llega por un salto no se miden.',

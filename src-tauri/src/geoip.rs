@@ -35,7 +35,7 @@ const MAX_ORG: usize = 120;
 pub struct GeoResult {
     /// The name as asked (first 255 chars), so the UI can match it.
     pub name: String,
-    /// Address used (first IPv4, else first IPv6), in canonical text form.
+    /// Address used (the first the resolver returns, of the AddressFamily if set), in canonical text form.
     pub ip: Option<String>,
     /// ISO 3166-1 alpha-2 code, uppercase. None for reserved space ("ZZ") or when the database has no entry.
     pub country: Option<String>,
