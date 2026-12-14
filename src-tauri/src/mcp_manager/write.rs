@@ -1,8 +1,17 @@
 //! MCP manager, phase F2: WRITING (add, remove, copy to other accounts) with preview, backup and
 //! undo.
 //!
-//! - Claude and Codex: always with their official CLI (`claude mcp add-json/remove -s user`, `codex mcp add/remove`)
-//!   launched WITHOUT a shell (arguments as is), hidden window, the account's environment and a deadline.
+//! - Secret values never go on a command line (process-creation logs, EDR and admin tools record it; any process of the
+//!   user can read it while the CLI runs), and no CLI takes them on stdin or from a file (checked: `claude mcp add-json`
+//!   2.1.312 refuses `-` and `@file`; `codex mcp add` and `agy mcp add` only have `--env K=V`). So:
+//!   - Claude: adding (and replacing) writes the entry itself, `mcpServers.<name>` of `.claude.json` (user),
+//!     `projects[<folder>].mcpServers.<name>` (local) or `<project>/.mcp.json` (project), the same JSON `add-json` stores,
+//!     with a minimal text edit under Claude's own lock. Removing still uses `claude mcp remove` (no values).
+//!   - Codex: `codex mcp add` creates the entry with a random placeholder in place of every env value, argument and URL
+//!     query value, password and fragment (`seal_codex`); Orchestra then writes the real values into that entry of
+//!     config.toml (`codex_fill`, structural with toml_edit). If that fails, or the CLI fails after writing, the entry is put
+//!     back as it was before the change (or removed if it was new): no placeholder is left behind.
+//!   - CLIs run WITHOUT a shell (arguments as is), hidden window, the account's environment and a deadline.
 //! - opencode: its `mcp add` (2.2.5) writes `mcp.servers.<name>`, which its own `mcp list` sometimes doesn't see, and it has no
 //!   `remove`; so Orchestra edits the `mcp.<name>` key of `opencode.json(c)` with a minimal edit that
 //!   preserves comments and formatting (see `jsonc`).
@@ -146,8 +155,10 @@ pub(crate) enum Op {
     Cli(CliOp),
     OcSet { name: String, value: Value },
     OcRemove { name: String },
-    /// Sets `value` at the key path `path` of a JSON (only that piece of the text changes).
+    /// Sets `value` at the key path `path` of a JSON (only that piece of the text changes). `.claude.json`: under Claude's lock.
     JsonSet { path: Vec<String>, value: Value },
+    /// Codex: writes the real values over the placeholders of entry `name` that the previous `codex mcp add` wrote.
+    CodexFill { name: String, fills: Vec<(String, String)> },
 }
 
 #[derive(Debug, Clone)]
@@ -415,14 +426,6 @@ pub(crate) fn claude_json_of(d: &RawDef) -> Value {
     Value::Object(o)
 }
 
-pub(crate) fn claude_add_args(d: &RawDef) -> Vec<String> {
-    claude_add_args_in(d, "user")
-}
-
-pub(crate) fn claude_add_args_in(d: &RawDef, scope: &str) -> Vec<String> {
-    vec!["mcp".into(), "add-json".into(), d.name.clone(), claude_json_of(d).to_string(), "--scope".into(), scope.into()]
-}
-
 pub(crate) fn claude_remove_args(name: &str) -> Vec<String> {
     vec!["mcp".into(), "remove".into(), name.to_string(), "--scope".into(), "user".into()]
 }
@@ -665,26 +668,240 @@ fn file_label(t: &Target) -> String {
     t.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn add_ops(t: &Target, d: &RawDef, replace_existing: bool) -> (Vec<Op>, Vec<String>) {
+/// Key path of entry `name` in the file Claude keeps that scope in: `mcpServers.<name>` (user, and `.mcp.json` for project)
+/// or `projects[<folder>].mcpServers.<name>` (local; the folder key as it already is in the file, else as Claude writes it).
+pub(crate) fn claude_entry_path(t: &Target, name: &str) -> Vec<String> {
+    match (t.scope, t.project.as_deref()) {
+        ("local", Some(p)) => {
+            let found = read_json_file(&t.file)
+                .ok()
+                .and_then(|v| v["projects"].as_object().and_then(|m| m.keys().find(|k| norm_path(k) == norm_path(p)).cloned()));
+            let key = found.or_else(|| crate::claude_trust::trust_key(p)).unwrap_or_else(|| p.replace('\\', "/"));
+            vec!["projects".into(), key, "mcpServers".into(), name.into()]
+        }
+        _ => vec!["mcpServers".into(), name.into()],
+    }
+}
+
+/// A key path for the preview: `mcpServers.github`, `projects["C:/p"].mcpServers.github`.
+fn show_path(path: &[String]) -> String {
+    let mut out = String::new();
+    for (i, k) in path.iter().enumerate() {
+        if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            if i > 0 {
+                out.push('.');
+            }
+            out.push_str(k);
+        } else {
+            out.push_str(&format!("[{}]", json!(k)));
+        }
+    }
+    out
+}
+
+/// Prefix of the placeholders `seal_codex` puts on Codex's command line (then 32 hex characters from the OS CSPRNG).
+pub(crate) const PLACEHOLDER: &str = "orchsec";
+
+/// Codex's command line can only carry values, so each one that may be secret goes as a fresh random placeholder:
+/// every env value, every argument and the URL's password (or user part), query values and fragment. Returns the
+/// definition to pass to `codex mcp add` and (placeholder, real value) to write into config.toml afterwards.
+/// The command and the URL's scheme, host and path stay as they are. Empty values need no placeholder.
+pub(crate) fn seal_codex(d: &RawDef) -> Result<(RawDef, Vec<(String, String)>), String> {
+    let mut fills: Vec<(String, String)> = Vec::new();
+    let mut tok = |v: &str| -> Result<String, String> {
+        if v.is_empty() {
+            return Ok(String::new());
+        }
+        let t = format!("{PLACEHOLDER}{}", crate::remote_launch::new_nonce()?);
+        fills.push((t.clone(), v.to_string()));
+        Ok(t)
+    };
+    let mut s = d.clone();
+    s.env = d.env.iter().map(|(k, v)| Ok((k.clone(), tok(v)?))).collect::<Result<_, String>>()?;
+    s.args = d.args.iter().map(|a| tok(a)).collect::<Result<_, String>>()?;
+    s.url = match d.url.as_deref() {
+        Some(u) => Some(seal_url(u, &mut tok)?),
+        None => None,
+    };
+    Ok((s, fills))
+}
+
+/// The URL with its user part (or password), every query value (a parameter without `=`: whole) and the fragment replaced.
+fn seal_url(url: &str, tok: &mut dyn FnMut(&str) -> Result<String, String>) -> Result<String, String> {
+    let (no_frag, frag) = match url.split_once('#') {
+        Some((a, f)) => (a, Some(f)),
+        None => (url, None),
+    };
+    let (base, query) = match no_frag.split_once('?') {
+        Some((b, q)) => (b, Some(q)),
+        None => (no_frag, None),
+    };
+    let mut out = base.to_string();
+    if let Some(scheme_end) = base.find("://") {
+        let rest = scheme_end + 3;
+        let auth_end = base[rest..].find(['/', '\\']).map(|i| rest + i).unwrap_or(base.len());
+        if let Some(at) = base[rest..auth_end].rfind('@') {
+            let userinfo = &base[rest..rest + at];
+            let sealed = match userinfo.split_once(':') {
+                Some((user, pass)) => format!("{user}:{}", tok(pass)?),
+                None => tok(userinfo)?,
+            };
+            out = format!("{}{}{}", &base[..rest], sealed, &base[rest + at..]);
+        }
+    }
+    if let Some(q) = query {
+        let parts = q
+            .split('&')
+            .map(|p| match p.split_once('=') {
+                Some((k, v)) => Ok(format!("{k}={}", tok(v)?)),
+                None => tok(p),
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        out = format!("{out}?{}", parts.join("&"));
+    }
+    if let Some(f) = frag {
+        out = format!("{out}#{}", tok(f)?);
+    }
+    Ok(out)
+}
+
+/// Writes the real values over the placeholders of `[mcp_servers.<name>]` (every string in it, nested arrays and tables
+/// included). Every placeholder must be found and none may be left; the result must parse. Errors never quote the file.
+pub(crate) fn codex_fill(text: &str, name: &str, fills: &[(String, String)]) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|_| "config.toml does not parse after `codex mcp add`".to_string())?;
+    let entry = doc.get_mut("mcp_servers").and_then(|t| t.get_mut(name)).ok_or("the new entry is not in config.toml")?;
+    let mut seen = vec![false; fills.len()];
+    fill_item(entry, fills, &mut seen);
+    if seen.iter().any(|x| !x) {
+        return Err("a value Codex was given is not in its entry of config.toml".into());
+    }
+    let out = doc.to_string();
+    if fills.iter().any(|(t, _)| out.contains(t.as_str())) {
+        return Err("a placeholder is still in config.toml".into());
+    }
+    out.parse::<toml_edit::DocumentMut>().map_err(|_| "config.toml would not parse with the values written".to_string())?;
+    Ok(out)
+}
+
+fn fill_item(item: &mut toml_edit::Item, fills: &[(String, String)], seen: &mut [bool]) {
+    match item {
+        toml_edit::Item::Value(v) => fill_value(v, fills, seen),
+        toml_edit::Item::Table(t) => {
+            for (_, i) in t.iter_mut() {
+                fill_item(i, fills, seen);
+            }
+        }
+        toml_edit::Item::ArrayOfTables(a) => {
+            for t in a.iter_mut() {
+                for (_, i) in t.iter_mut() {
+                    fill_item(i, fills, seen);
+                }
+            }
+        }
+        toml_edit::Item::None => {}
+    }
+}
+
+fn fill_value(v: &mut toml_edit::Value, fills: &[(String, String)], seen: &mut [bool]) {
+    match v {
+        toml_edit::Value::String(s) => {
+            let mut text = s.value().clone();
+            let mut hit = false;
+            for (i, (t, real)) in fills.iter().enumerate() {
+                if text.contains(t.as_str()) {
+                    seen[i] = true;
+                    hit = true;
+                    text = text.replace(t.as_str(), real);
+                }
+            }
+            if hit {
+                let decor = s.decor().clone();
+                *v = toml_edit::Value::from(text);
+                *v.decor_mut() = decor;
+            }
+        }
+        toml_edit::Value::Array(a) => {
+            for x in a.iter_mut() {
+                fill_value(x, fills, seen);
+            }
+        }
+        toml_edit::Value::InlineTable(t) => {
+            for (_, x) in t.iter_mut() {
+                fill_value(x, fills, seen);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// After a Codex add that could not be completed: `[mcp_servers.<name>]` goes back to what it was in `before` (the file
+/// before the change), or is removed if it was not there. The rest of the file stays as it is now.
+pub(crate) fn codex_restore(current: &str, before: Option<&str>, name: &str) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = current.parse().map_err(|_| "config.toml does not parse".to_string())?;
+    let prev = before
+        .and_then(|b| b.parse::<toml_edit::DocumentMut>().ok())
+        .and_then(|d| d.get("mcp_servers").and_then(|t| t.get(name)).cloned());
+    match (doc.get_mut("mcp_servers").and_then(|i| i.as_table_like_mut()), prev) {
+        (Some(t), Some(p)) => {
+            t.insert(name, p);
+        }
+        (Some(t), None) => {
+            t.remove(name);
+        }
+        (None, Some(p)) => {
+            let mut t = toml_edit::Table::new();
+            t.set_implicit(true);
+            t.insert(name, p);
+            doc.insert("mcp_servers", toml_edit::Item::Table(t));
+        }
+        (None, None) => {}
+    }
+    Ok(doc.to_string())
+}
+
+/// Codex entry `d.name` in config.toml has exactly the command, arguments and env (stdio) or URL (http) of `d`.
+pub(crate) fn codex_entry_matches(text: &str, d: &RawDef) -> bool {
+    let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else { return false };
+    let Some(e) = doc.get("mcp_servers").and_then(|t| t.get(&d.name)) else { return false };
+    let s = |k: &str| e.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    if d.transport == "stdio" {
+        let args: Vec<String> = e.get("args").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let env: BTreeMap<String, String> = e
+            .get("env")
+            .and_then(|v| v.as_table_like())
+            .map(|t| t.iter().filter_map(|(k, v)| v.as_str().map(|x| (k.to_string(), x.to_string()))).collect())
+            .unwrap_or_default();
+        s("command") == d.command && args == d.args && env == d.env.iter().cloned().collect::<BTreeMap<_, _>>()
+    } else {
+        s("url") == d.url
+    }
+}
+
+fn add_ops(t: &Target, d: &RawDef) -> Result<(Vec<Op>, Vec<String>), String> {
     let mut ops = Vec::new();
     let mut lines = Vec::new();
     let m = masked(d);
     match t.provider {
         "claude" => {
-            if replace_existing {
-                let op = CliOp { program: "claude", args: claude_remove_args(&d.name), env: t.env.clone(), cwd: t.project.clone() };
-                lines.push(show_cli(&op));
-                ops.push(Op::Cli(op));
-            }
-            let op = CliOp { program: "claude", args: claude_add_args_in(d, t.scope), env: t.env.clone(), cwd: t.project.clone() };
-            lines.push(show_cli(&CliOp { args: claude_add_args_in(&m, t.scope), ..op.clone() }));
-            ops.push(Op::Cli(op));
+            // Written by Orchestra (no `add-json`: its only input is a command-line argument). Replaces in place.
+            let path = claude_entry_path(t, &d.name);
+            lines.push(format!("{}: {} = {}", file_label(t), show_path(&path), claude_json_of(&m)));
+            ops.push(Op::JsonSet { path, value: claude_json_of(d) });
         }
         "codex" => {
-            // `codex mcp add` replaces if it already exists: no need to remove first.
-            let op = CliOp { program: "codex", args: codex_add_args(d), env: t.env.clone(), cwd: t.project.clone() };
+            // `codex mcp add` replaces if it already exists: no need to remove first. It gets placeholders only.
+            let (sealed, fills) = seal_codex(d)?;
+            let op = CliOp { program: "codex", args: codex_add_args(&sealed), env: t.env.clone(), cwd: t.project.clone() };
             lines.push(show_cli(&CliOp { args: codex_add_args(&m), ..op.clone() }));
             ops.push(Op::Cli(op));
+            if !fills.is_empty() {
+                lines.push(format!(
+                    "{}: Orchestra writes the values into [mcp_servers.{}] (the command above only carries placeholders)",
+                    file_label(t),
+                    d.name
+                ));
+                ops.push(Op::CodexFill { name: d.name.clone(), fills });
+            }
         }
         _ => {
             let v = opencode_value_of(d);
@@ -692,7 +909,7 @@ fn add_ops(t: &Target, d: &RawDef, replace_existing: bool) -> (Vec<Op>, Vec<Stri
             ops.push(Op::OcSet { name: d.name.clone(), value: v });
         }
     }
-    (ops, lines)
+    Ok((ops, lines))
 }
 
 fn remove_ops(t: &Target, name: &str) -> (Vec<Op>, Vec<String>) {
@@ -780,7 +997,13 @@ fn plan_add(t: &Target, src: &RawDef, replace: bool, include_local: bool) -> Ste
         }
         s.public.action = "replace";
     }
-    let (mut ops, mut lines) = add_ops(t, &d, cur.is_some());
+    let (mut ops, mut lines) = match add_ops(t, &d) {
+        Ok(x) => x,
+        Err(e) => {
+            s.public.blocked = Some(e);
+            return s;
+        }
+    };
     let other = other_locals(t, &d, include_local);
     if !other.is_empty() {
         let (o, l) = local_remove_ops(t, &other);
@@ -1258,19 +1481,55 @@ fn verify(t: &Target, expect: &Option<RawDef>, name: &str) -> Option<bool> {
     Some(match (expect, cur) {
         (None, c) => c.is_none(),
         (Some(_), None) => false,
-        // Codex: the cheap check only says that it exists.
-        (Some(_), Some(_)) if t.provider == "codex" => true,
+        // Codex: `existing` only says that it exists; the values are compared in config.toml itself.
+        (Some(d), Some(_)) if t.provider == "codex" => codex_entry_matches(&std::fs::read_to_string(&t.file).unwrap_or_default(), d),
         (Some(d), Some(c)) => fingerprint(d) == fingerprint(&c),
     })
 }
 
+/// How long to wait for Claude's lock on `.claude.json` before giving up (nothing is written then).
+const CLAUDE_LOCK_WAIT: Duration = Duration::from_secs(5);
+
+fn is_claude_json(file: &Path) -> bool {
+    file.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".claude.json"))
+}
+
+/// Replaces a config file through a temporary file in the same folder. A symlinked config (dotfiles) stays a link: the
+/// file it points to is the one replaced.
+fn write_config(file: &Path, text: &str) -> Result<(), String> {
+    let target = match std::fs::symlink_metadata(file) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(file).map_err(|e| e.to_string())?,
+        _ => file.to_path_buf(),
+    };
+    if let Some(p) = target.parent() {
+        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    let tmp = target.with_extension("orchestra-tmp");
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// Sets `value` at `path` of a JSON config file with the same minimal edit, lock and checks as the MCP view.
+pub(crate) fn set_json_key(file: &Path, path: &[&str], value: &Value) -> Result<(), String> {
+    oc_apply(file, &Op::JsonSet { path: path.iter().map(|s| s.to_string()).collect(), value: value.clone() })
+}
+
 fn oc_apply(file: &Path, op: &Op) -> Result<(), String> {
+    // Several Claude instances rewrite `.claude.json`: take their lock (claude_trust) and read it again under it.
+    let _guard = if is_claude_json(file) && file.exists() {
+        Some(crate::claude_trust::lock(file, CLAUDE_LOCK_WAIT).map_err(|e| format!("{e}; nothing written"))?)
+    } else {
+        None
+    };
     let text = std::fs::read_to_string(file).unwrap_or_default();
     let new = match op {
         Op::OcSet { name, value } => jsonc::set_mcp(&text, name, value)?,
         Op::OcRemove { name } => jsonc::remove_mcp(&text, name)?,
         Op::JsonSet { path, value } => jsonc::set_path(&text, &path.iter().map(String::as_str).collect::<Vec<_>>(), value)?,
-        Op::Cli(_) => unreachable!(),
+        Op::Cli(_) | Op::CodexFill { .. } => unreachable!(),
     };
     // Check before writing: it must still be a readable config.
     if matches!(op, Op::JsonSet { .. }) {
@@ -1278,16 +1537,54 @@ fn oc_apply(file: &Path, op: &Op) -> Result<(), String> {
     } else {
         parse_opencode(&new).map_err(|e| format!("the edited file would not parse ({e}); nothing written"))?;
     }
-    if let Some(p) = file.parent() {
-        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    write_config(file, &new)
+}
+
+/// Codex step that could not be completed: the entry goes back to how it was before the change (or is removed) when
+/// writing its values failed (`fill_failed`: it may hold placeholders or values that are not the real ones) or the file
+/// holds any of its placeholders (the CLI failed or timed out after writing). Returns what to tell the user, if anything.
+fn codex_cleanup(file: &Path, before: Option<&str>, name: &str, fills: &[(String, String)], fill_failed: bool) -> Option<String> {
+    let now = std::fs::read_to_string(file).ok()?;
+    if !fill_failed && !fills.iter().any(|(t, _)| now.contains(t.as_str())) {
+        return None;
     }
-    let tmp = file.with_extension("orchestra-tmp");
-    std::fs::write(&tmp, new).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, file).map_err(|e| e.to_string())
+    let restored = codex_restore(&now, before, name).and_then(|t| {
+        if fills.iter().any(|(p, _)| t.contains(p.as_str())) {
+            Err("placeholders outside the entry".into())
+        } else {
+            Ok(t)
+        }
+    });
+    Some(match restored.and_then(|t| write_config(file, &t)) {
+        Ok(()) if before.is_some_and(|b| codex_toml_has(b, name)) => "the entry was put back as it was".into(),
+        Ok(()) => "the incomplete entry was removed".into(),
+        Err(_) => "config.toml still holds placeholders for this entry: use Undo or fix it by hand".into(),
+    })
+}
+
+/// The backups hold whole config files, secrets included: their folder gets the same protection as the `mcp` folder
+/// (only the current Windows user, inheritance removed, so the files written in it inherit that). Once per folder and
+/// process; a failure is shown like the `mcp` folder's (Settings → MCP) and the change goes on.
+pub(crate) fn ensure_private_backups(root: &Path) {
+    static DONE: LazyLock<parking_lot::Mutex<std::collections::HashSet<PathBuf>>> = LazyLock::new(Default::default);
+    if DONE.lock().contains(root) {
+        return;
+    }
+    if std::fs::create_dir_all(root).is_err() {
+        return; // the snapshot reports it
+    }
+    match crate::mcp::restrict_to_current_user(root, true) {
+        Ok(()) => {
+            crate::mcp::acl_warn("MCP backups", None);
+            DONE.lock().insert(root.to_path_buf());
+        }
+        Err(e) => crate::mcp::acl_warn("MCP backups", Some(format!("Could not restrict the MCP backups folder to your Windows user ({e})."))),
+    }
 }
 
 pub(crate) fn apply(env: &Env, change: &Change, source: SourceReader, root: &Path, run: Runner) -> Result<ApplyResult, String> {
     let steps = plan(env, change, source)?;
+    ensure_private_backups(root);
     let id = new_id(root);
     let summary = match change {
         Change::Add { def, .. } => format!("add {}", def.name.trim()),
@@ -1321,18 +1618,39 @@ pub(crate) fn apply(env: &Env, change: &Change, source: SourceReader, root: &Pat
             }
         }
         let mut ok = true;
+        let mut fill_failed = false;
         let mut msgs = Vec::new();
+        // Codex: the file before the change, to put the entry back if its values cannot be written.
+        let codex_fill_of = s.ops.iter().find_map(|o| match o {
+            Op::CodexFill { name, fills } => Some((name.clone(), fills.clone())),
+            _ => None,
+        });
+        let before_text = codex_fill_of.as_ref().and_then(|_| std::fs::read_to_string(&s.file).ok());
         for op in &s.ops {
             let r = match op {
                 Op::Cli(c) => run(c).map(|(good, text)| (good, short_msg(&text, &s.secrets))),
+                Op::CodexFill { name, fills } => std::fs::read_to_string(&s.file)
+                    .map_err(|_| "config.toml could not be read after `codex mcp add`".to_string())
+                    .and_then(|t| codex_fill(&t, name, fills))
+                    .and_then(|t| write_config(&s.file, &t))
+                    .map(|_| (true, "values written into config.toml".to_string())),
                 other => oc_apply(&s.file, other).map(|_| (true, "written".to_string())),
             };
             match r {
                 Ok((true, m)) => msgs.push(m),
                 Ok((false, m)) | Err(m) => {
                     ok = false;
+                    fill_failed = matches!(op, Op::CodexFill { .. });
                     msgs.push(scrub_msg(&m, &s.secrets.iter().map(String::as_str).collect::<Vec<_>>()));
                     break;
+                }
+            }
+        }
+        if !ok {
+            // Also when the CLI failed or timed out after writing: no placeholder is left in config.toml.
+            if let Some((name, fills)) = &codex_fill_of {
+                if let Some(m) = codex_cleanup(&s.file, before_text.as_deref(), name, fills, fill_failed) {
+                    msgs.push(m);
                 }
             }
         }

@@ -1849,7 +1849,7 @@ fn valid_token(t: &str) -> bool {
 /// Warnings when protecting the files with secrets (shown in Settings → MCP), one per file.
 static ACL_WARNINGS: Mutex<std::collections::BTreeMap<String, String>> = Mutex::new(std::collections::BTreeMap::new());
 
-fn acl_warn(file: &str, msg: Option<String>) {
+pub(crate) fn acl_warn(file: &str, msg: Option<String>) {
     let mut m = ACL_WARNINGS.lock();
     match msg {
         Some(t) => {

@@ -131,14 +131,14 @@ pub fn set_trusted(text: &str, key: &str) -> Result<Option<String>, String> {
 }
 
 /// Claude's lock (proper-lockfile): the folder `<file>.lock` existing = someone is writing.
-struct Lock(PathBuf);
+pub(crate) struct Lock(PathBuf);
 impl Drop for Lock {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir(&self.0);
     }
 }
 
-fn lock(path: &Path, wait: Duration) -> Result<Lock, String> {
+pub(crate) fn lock(path: &Path, wait: Duration) -> Result<Lock, String> {
     let dir = PathBuf::from(format!("{}.lock", path.display()));
     let until = Instant::now() + wait;
     loop {

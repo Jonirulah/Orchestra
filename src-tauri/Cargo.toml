@@ -26,6 +26,9 @@ png = "0.18"
 sha2 = "0.10"
 # Guard rules (command regex) and receipt command recognition. Linear-time engine; it was already in the tree.
 regex = "1"
+# Codex config.toml: the MCP manager writes secret values into the entry `codex mcp add` created (mcp_manager/write.rs), so they
+# never go on its command line. Structural edit that keeps the rest of the file. It was already in the tree (via tauri).
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 # Windows notification when an agent starts waiting for you and the window is not in front.
