@@ -49,6 +49,8 @@ export default {
   'files.dropHere': 'Drop to upload here',
   'files.delOne': 'Delete “{name}”?',
   'files.delMany': 'Delete {n} items?',
+  'files.delWhere': 'In {dir} on {host}',
+  'files.delStale': 'The folder or the server changed since you asked: nothing was deleted.',
   'files.delHint': 'Folders are deleted with everything inside. This cannot be undone.',
   'files.clashTitle': 'The file already exists',
   'files.clashBody': '“{name}” already exists in {dir}.',

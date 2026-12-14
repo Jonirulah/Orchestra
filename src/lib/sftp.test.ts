@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   baseName, crumbs, errorKey, filterEntries, fmtDate, fmtPerm, fmtSize, joinPath, localBase, parentPath, pct, Queue, resolveClash,
-  sftpDest, shellQuote, sortEntries, uniqueName, validName, MAX_RUNNING,
+  sftpDest, shellQuote, sortEntries, uniqueName, validName, MAX_RUNNING, deleteTarget, deleteTargetValid, sameDest,
 } from './sftp.ts';
 import type { Entry } from './sftp.ts';
 import type { Host } from './model.ts';
@@ -135,4 +136,67 @@ test('queue: parallel limit, progress, speed, cancel, retry and finish', () => {
   assert.deepEqual(q.startable(3000).map((x) => x.name), ['c']);
   q.clearFinished();
   assert.deepEqual(q.items.map((x) => x.name), ['c']);
+});
+
+// ---------- a delete confirmation acts where it was asked (audit P-01) ----------
+
+const destA = { host: 'a.example', port: 22, user: 'dev', identitiesOnly: false };
+
+test('a delete confirmation fixes host, target, folder and names when it opens', () => {
+  const names = ['build'];
+  const d = deleteTarget('h1', destA, '/srv/one', names, false);
+  assert.deepEqual(d, { hostId: 'h1', dest: destA, dir: '/srv/one', names: ['build'] });
+  names.push('src'); // the selection changes afterwards: the confirmation does not
+  assert.deepEqual(d?.names, ['build']);
+  assert.notEqual(d?.dest, destA, 'a copy, not the live object');
+  assert.equal(deleteTarget('h1', destA, '/srv/one', ['x'], true), null, 'not while a listing is loading');
+  assert.equal(deleteTarget('h1', destA, '', ['x'], false), null, 'not outside a folder');
+  assert.equal(deleteTarget('h1', destA, '/srv/one', [], false), null, 'not with nothing selected');
+  assert.equal(deleteTarget('', destA, '/srv/one', ['x'], false), null, 'not without a host');
+});
+
+test('a confirmed delete runs only on the same host, target and folder', () => {
+  const d = deleteTarget('h1', destA, '/srv/one', ['build'], false)!;
+  const now = { hostId: 'h1', dest: { ...destA }, dir: '/srv/one' };
+  assert.equal(deleteTargetValid(d, now), true);
+  // Navigated to another folder with a folder of the same name: refused (the bug was deleting /srv/two/build).
+  assert.equal(deleteTargetValid(d, { ...now, dir: '/srv/two' }), false);
+  assert.equal(deleteTargetValid(d, { ...now, hostId: 'h2' }), false, 'another host');
+  assert.equal(deleteTargetValid(d, { ...now, hostId: undefined }), false, 'the drawer closed');
+  assert.equal(deleteTargetValid(d, { ...now, dest: undefined }), false);
+  assert.equal(deleteTargetValid(d, { ...now, dest: { ...destA, host: 'b.example' } }), false, 'the host was edited to another address');
+  assert.equal(deleteTargetValid(d, { ...now, dest: { ...destA, user: 'root' } }), false, 'another user');
+  assert.equal(deleteTargetValid(d, { ...now, dest: { ...destA, jump: 'bastion' } }), false, 'a jump host added');
+});
+
+test('sameDest compares the server, not how to log in to it', () => {
+  assert.equal(sameDest(destA, { ...destA }), true);
+  assert.equal(sameDest(destA, { ...destA, port: 2222 }), false);
+  assert.equal(sameDest(destA, { ...destA, user: undefined }), false);
+  assert.equal(sameDest(destA, { ...destA, identity: 'C:/k/id' }), false);
+  assert.equal(sameDest(destA, { ...destA, identitiesOnly: true }), false);
+  assert.equal(sameDest(destA, { ...destA, jump: 'bastion' }), false);
+  // A password saved to the vault while the confirmation is open, or the dialog label: still the same server.
+  assert.equal(sameDest(destA, { ...destA, secretKey: 'k' }), true);
+  assert.equal(sameDest(destA, { ...destA, hostId: 'h1' }), true);
+});
+
+test('the Files drawer deletes from the target it captured, never from the folder now on screen', () => {
+  const src = readFileSync(new URL('../components/FilesDrawer.svelte', import.meta.url), 'utf8');
+  const fn = src.slice(src.indexOf('async function doDelete()'), src.indexOf('function editSel()'));
+  assert.ok(fn.includes('deleteTargetValid('), 'checked again before it runs');
+  assert.ok(fn.includes('if (!c || loading) return;'), 'not while a listing is under way');
+  assert.ok(fn.includes('sb.sftpRemove(c.dest, c.dir, c.names)'), fn);
+  assert.ok(!/sftpRemove\([^)]*\bpath\b/.test(fn), 'not the mutable `path`');
+  // Opening a confirmation goes through deleteTarget (with `loading`), from the button and from the Delete key.
+  assert.ok(!src.includes('confirmDel = sel.map('), 'no bare name list');
+  assert.match(src, /deleteTarget\(view\.hostId, sftpDest\(host\), path, sel\.map\(\(e\) => e\.name\), loading\)/);
+  // Going to another folder drops a pending delete, rename or new folder.
+  const load = src.slice(src.indexOf('async function load('), src.indexOf('// On open (or host change)'));
+  assert.match(load, /if \(!keepSel\) \{ confirmDel = null; renaming = null; creating = false; \}/);
+  // The mutating buttons wait for the listing; the confirmation names the folder.
+  assert.match(src, /disabled=\{!sel\.length \|\| loading\} onclick=\{askDelete\}/);
+  assert.match(src, /disabled=\{sel\.length !== 1 \|\| loading\} onclick=\{startRename\}/);
+  assert.match(src, /disabled=\{!path \|\| loading\} onclick=\{startNew\}/);
+  assert.match(src, /t\('files\.delWhere', \{ dir: confirmDel\.dir/);
 });

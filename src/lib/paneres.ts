@@ -22,6 +22,15 @@ export function significant(u: PaneUse | null | undefined): boolean {
   return u.cpu >= SHOW_CPU_PCT || u.ram >= SHOW_RAM || u.vram >= SHOW_VRAM;
 }
 
+/**
+ * Automatic hibernation of a local pane: may a process started in it (a build, a dev server) still be working? Only a reading of
+ * that pane taken for this decision says no: no reading, no row for the pane, or a CPU figure that isn't a number counts as busy,
+ * so the pane is left for a later look rather than closed with its work.
+ */
+export function childrenMayBeBusy(u: PaneUse | null | undefined): boolean {
+  return !u || !Number.isFinite(u.cpu) || u.cpu >= SHOW_CPU_PCT;
+}
+
 /** Compact text: "CPU 12% · 3.1 GB · VRAM 2.0 GB" (VRAM only if it uses some). `null` = nothing worth showing. */
 export function paneResText(u: PaneUse | null | undefined): string | null {
   if (!u || !significant(u)) return null;

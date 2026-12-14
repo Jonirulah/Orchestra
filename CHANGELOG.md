@@ -279,6 +279,22 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   now a scratch folder: each run makes a new folder of its own inside it, with an ownership marker, and only folders with that
   marker left by earlier finished runs of the same script are deleted. Roots, the home folder, the repository and other git
   working trees, account and configuration folders, links and network shares are refused. One shared helper, `scripts/e2e-workdir.mjs`, with tests.
+- **The Files drawer deletes only where you asked.** A delete confirmation opened in one folder could, after you moved to another
+  folder holding items with the same names, delete those instead. The confirmation now keeps the host, folder and names it was
+  opened for and shows the folder; moving to another folder cancels it, and delete, rename and new folder wait while a folder
+  is loading.
+- **Ctrl+Shift+W asks as the close button does.** It closed the focused pane at once, a kept-alive one included (which ends its
+  session on the server). It now goes through the pane's close button and asks when that button does (always for a kept-alive
+  pane, otherwise with *Ask before closing a running pane* on): the first press arms it, a second one closes. Holding the keys,
+  or pressing them with a dialog open, does nothing.
+- **Ending a kept-alive session no longer reports success when it failed.** The command always exited 0, so Orchestra said
+  *ended on the server* even when tmux did not end it. Now only an ended session, or one that was already gone, counts; when the
+  server answers anything else, the failure notice shows (also in *Kept-alive sessions…*).
+- **Automatic rotation of a kept-alive pane checks again after reading its screen.** Turning remote rotation off (or Claude on
+  hosts) while Orchestra read the pane's screen on the server no longer lets that check switch the account.
+- **Automatic hibernation no longer takes an unmeasured pane as idle.** A local pane whose processes had no recent reading (the
+  window hidden, or the pane line off) counted as 0 % CPU and could hibernate, ending a build Claude had started. Orchestra now
+  takes a fresh reading before hibernating a local pane, and a pane it can't measure waits for a later pass.
 - **A host with open sessions can't be deleted from its menu or its dialog either.** Only the row's Delete button refused it;
   *Delete* in the host's right-click menu and in the host dialog still deleted it, which could leave a kept-alive tmux session
   (with an account token in its environment) running on the server with no way to end it from Orchestra. Now every way refuses

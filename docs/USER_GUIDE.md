@@ -369,7 +369,7 @@ line of at most 1000 bytes). A kept-alive session takes them when it is created.
 It survives a dropped connection or closing Orchestra; when the pane opens again (or reconnects) it reattaches to the same Claude
 instead of starting another one. The pane shows a *kept alive* chip.
 
-- **Closing the pane ends it** on the server (the close button asks twice; Ctrl+Shift+W ends it too). Closing Orchestra or losing the
+- **Closing the pane ends it** on the server (the close button asks twice, and so does Ctrl+Shift+W; if the server does not confirm the session is gone, a notice says so). Closing Orchestra or losing the
   connection does not. If something fails inside the session (no `claude`, a bad folder), its message stays on screen for 8 s, then
   the session ends.
 - If the session was started with another account than the pane's (for example you changed the pane's account while it was kept
@@ -415,7 +415,8 @@ restart* off). Settings → Agents → **Hibernate idle Claude panes** (off by d
 panes with no output and no typing for that long, in every tab. It only hibernates a pane Claude itself reports as idle: never
 while it works or waits for your answer, never with unsent text in the prompt, never a kept-alive pane, and on a server only with
 *Claude status* on (otherwise Orchestra can't tell). Hibernating closes everything the pane runs, so a build or a dev server
-Claude started there ends too; the automatic one skips a local pane whose processes still use CPU.
+Claude started there ends too; the automatic one skips a local pane whose processes still use CPU, or that it could not measure
+just then (it looks again on a later pass).
 
 ### Save a password or a key passphrase in the vault
 
@@ -584,7 +585,8 @@ from `~/.ssh/config` do not have it). It uses SFTP over the same `ssh.exe`, keys
 
 - Browse, go up, type a path, filter by name, show hidden files, refresh.
 - **Upload…** or drop files from Explorer onto the drawer; download a file to your Downloads folder (*Show in folder* afterwards).
-- New folder, rename and delete (asks first). Transfers show progress and can be cancelled.
+- New folder, rename and delete (asks first, naming the folder and host it deletes from; it only ever deletes there, and these
+  buttons wait while a folder is loading). Transfers show progress and can be cancelled.
 - **Double-click** (or **Enter**) enters a folder and opens a file of up to 2 MB in the editor below; a bigger file is
   downloaded. The download button in the selection bar still downloads any file.
 - **Edit** (the text-file button in the selection bar, one file selected) opens a UTF-8 text file of up to 2 MB in a simple

@@ -30,6 +30,16 @@ export function closeNeedsAsk(i: CloseImpact, confirmClose: boolean): boolean {
   return i.kept > 0 || (confirmClose && i.working + i.waiting > 0);
 }
 
+/**
+ * Ctrl+Shift+W on the focused pane. `none`: an auto-repeat (holding the keys must never confirm a close) or a dialog owns the
+ * keyboard. `remove`: a held pane (it never ran here, so removing it ends nothing). `ask`: the pane's own close button decides,
+ * with its confirmation (a kept-alive session always asks; others with «Ask before closing» unless they exited).
+ */
+export function closeKeyAction(o: { repeat: boolean; modal: boolean; held: boolean }): 'none' | 'remove' | 'ask' {
+  if (o.repeat || o.modal) return 'none';
+  return o.held ? 'remove' : 'ask';
+}
+
 /** Moves the item at `from` to position `to` (the ones in between shift). The same array when there is nothing to move, so
  *  nothing is persisted for nothing. */
 export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {

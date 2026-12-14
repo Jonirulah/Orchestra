@@ -9,10 +9,10 @@
   import { inTauri, sshLoginRetry } from '../lib/backend.ts';
   import { t } from '../lib/i18n.ts';
   import {
-    crumbs, errorKey, filterEntries, fmtDate, fmtPerm, fmtSize, joinPath, localBase, parentPath, pct, resolveClash, sftpDest, shellQuote,
-    sortEntries, validName,
+    crumbs, deleteTarget, deleteTargetValid, errorKey, filterEntries, fmtDate, fmtPerm, fmtSize, joinPath, localBase, parentPath, pct,
+    resolveClash, sftpDest, shellQuote, sortEntries, validName,
   } from '../lib/sftp.ts';
-  import type { Clash, Entry, SortKey, Transfer } from '../lib/sftp.ts';
+  import type { Clash, DeleteTarget, Entry, SortKey, Transfer } from '../lib/sftp.ts';
   import Icon from './Icon.svelte';
   import FileEditor from './FileEditor.svelte';
   import { canEdit, openAction } from '../lib/sftpedit.ts';
@@ -37,7 +37,8 @@
   let renameText = $state('');
   let creating = $state(false);
   let newName = $state('');
-  let confirmDel = $state<string[] | null>(null);
+  /** The delete being confirmed: host, target, folder and names fixed when it was asked (sftp.ts `deleteTarget`). */
+  let confirmDel = $state<DeleteTarget | null>(null);
   let busy = $state(false);
   let clash = $state<{ name: string; left: number; resolve: (r: { choice: Clash; all: boolean }) => void } | null>(null);
   let clashAll = $state(false);
@@ -68,6 +69,8 @@
     if (!h) return;
     const my = ++token;
     loading = true;
+    // Going to another folder (not a refresh of this one): a pending delete, rename or new folder belonged to the one left.
+    if (!keepSel) { confirmDel = null; renaming = null; creating = false; }
     try {
       const l = await sb.sftpList(sftpDest(h), p);
       if (my !== token) return;
@@ -144,7 +147,7 @@
   }
 
   function startRename() {
-    if (sel.length !== 1) return;
+    if (sel.length !== 1 || loading) return;
     renaming = sel[0].name; renameText = sel[0].name;
     void tick().then(() => { const i = listEl?.querySelector<HTMLInputElement>('input.ren'); if (i) { i.focus(); const dot = renameText.lastIndexOf('.'); i.setSelectionRange(0, dot > 0 && !sel[0]?.isDir ? dot : renameText.length); } });
   }
@@ -159,6 +162,7 @@
   }
 
   function startNew() {
+    if (loading || !path) return;
     creating = true; newName = '';
     void tick().then(() => listEl?.querySelector<HTMLInputElement>('input.newdir')?.focus());
   }
@@ -171,11 +175,16 @@
     if (await op(() => sb.sftpMkdir(d, path, n))) { creating = false; selected = new Set([n]); }
   }
 
+  function askDelete() {
+    if (view && host) confirmDel = deleteTarget(view.hostId, sftpDest(host), path, sel.map((e) => e.name), loading);
+  }
+
   async function doDelete() {
-    const names = confirmDel;
-    if (!names?.length || !host) return;
-    const d = sftpDest(host);
-    if (await op(() => sb.sftpRemove(d, path, names))) confirmDel = null;
+    const c = confirmDel;
+    if (!c || loading) return; // a listing under way (its button is disabled meanwhile)
+    // Only where it was asked: the same host and target, the same folder. Otherwise it is dropped.
+    if (!deleteTargetValid(c, { hostId: view?.hostId, dest: host ? sftpDest(host) : undefined, dir: path })) { confirmDel = null; opMsg = t('files.delStale'); return; }
+    if (await op(() => sb.sftpRemove(c.dest, c.dir, c.names))) { if (confirmDel === c) confirmDel = null; }
   }
 
   function editSel() { if (editable) editing = joinPath(path, editable.name); }
@@ -248,7 +257,7 @@
   function onListKey(ev: KeyboardEvent) {
     if (renaming || creating || editing || (ev.target as HTMLElement)?.tagName === 'INPUT') return;
     if (ev.key === 'F2') { ev.preventDefault(); startRename(); }
-    else if (ev.key === 'Delete' && sel.length) { ev.preventDefault(); confirmDel = sel.map((e) => e.name); }
+    else if (ev.key === 'Delete' && sel.length) { ev.preventDefault(); askDelete(); }
     else if (ev.key === 'Enter' && sel.length === 1) { ev.preventDefault(); open(sel[0]); }
     else if (ev.key === 'Backspace') { ev.preventDefault(); go(parentPath(path)); }
     else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'a') { ev.preventDefault(); selected = new Set(shown.map((e) => e.name)); }
@@ -304,7 +313,7 @@
       <div class="tools">
         <div class="filter"><Icon name="search" size={12} /><input placeholder={t('files.filter')} aria-label={t('files.filter')} bind:value={query} /></div>
         <button class="tb" title={t('files.uploadTitle')} disabled={!path} onclick={pickUpload}><Icon name="upload" size={13} />{t('files.upload')}</button>
-        <button class="ib" title={t('files.newFolder')} aria-label={t('files.newFolder')} disabled={!path} onclick={startNew}><Icon name="folderplus" size={13} /></button>
+        <button class="ib" title={t('files.newFolder')} aria-label={t('files.newFolder')} disabled={!path || loading} onclick={startNew}><Icon name="folderplus" size={13} /></button>
       </div>
       <!-- Always visible (even with no selection): if it appeared on selecting, the list would jump under the mouse. -->
       <div class="selbar">
@@ -312,10 +321,10 @@
         <span class="sp"></span>
         <button class="ib" title={t('files.download')} aria-label={t('files.download')} disabled={!selFiles.length} onclick={downloadSel}><Icon name="download" size={13} /></button>
         <button class="ib" title={t('files.editTitle')} aria-label={t('files.edit')} disabled={!editable} onclick={editSel}><Icon name="filetext" size={13} /></button>
-        <button class="ib" title={t('files.rename')} aria-label={t('files.rename')} disabled={sel.length !== 1} onclick={startRename}><Icon name="edit" size={13} /></button>
+        <button class="ib" title={t('files.rename')} aria-label={t('files.rename')} disabled={sel.length !== 1 || loading} onclick={startRename}><Icon name="edit" size={13} /></button>
         <button class="ib" title={t('files.copyPath')} aria-label={t('files.copyPath')} disabled={!path} onclick={copyPaths}><Icon name="copy" size={13} /></button>
         {#if pane}<button class="ib" title={t('files.pastePath')} aria-label={t('files.pastePath')} disabled={!path} onclick={pastePaths}><Icon name="terminal" size={13} /></button>{/if}
-        <button class="ib danger" title={t('files.delete')} aria-label={t('files.delete')} disabled={!sel.length} onclick={() => (confirmDel = sel.map((e) => e.name))}><Icon name="trash" size={13} /></button>
+        <button class="ib danger" title={t('files.delete')} aria-label={t('files.delete')} disabled={!sel.length || loading} onclick={askDelete}><Icon name="trash" size={13} /></button>
       </div>
     </header>
 
@@ -424,11 +433,12 @@
     {#if confirmDel}
       <div class="modal-in" role="dialog" aria-modal="true" aria-label={t('files.delete')}>
         <div class="box">
-          <b>{confirmDel.length === 1 ? t('files.delOne', { name: confirmDel[0] }) : t('files.delMany', { n: confirmDel.length })}</b>
+          <b>{confirmDel.names.length === 1 ? t('files.delOne', { name: confirmDel.names[0] }) : t('files.delMany', { n: confirmDel.names.length })}</b>
+          <span class="where">{t('files.delWhere', { dir: confirmDel.dir, host: host.name })}</span>
           <small>{t('files.delHint')}</small>
           <div class="btns">
             <button class="btn ghost" onclick={() => (confirmDel = null)}>{t('files.cancel')}</button>
-            <button class="btn danger" disabled={busy} onclick={doDelete}>{t('files.delete')}</button>
+            <button class="btn danger" disabled={busy || loading} onclick={doDelete}>{t('files.delete')}</button>
           </div>
         </div>
       </div>
@@ -545,6 +555,7 @@
   .box { width: min(400px, 100%); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55); padding: 14px 16px 12px; display: grid; gap: 8px; }
   .box b { font-size: 13.5px; overflow-wrap: anywhere; }
   .box small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .box .where { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 12px; overflow-wrap: anywhere; }
   .chk { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
   .btns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
   .btn.danger { background: var(--bad); border-color: var(--bad); color: #1a0a0b; font-weight: 600; }

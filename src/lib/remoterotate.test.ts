@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { barPeak, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWaitMore, keptWatchFresh, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount, titleGlyphState } from './remoterotate.ts';
 import type { Pane } from './model.ts';
 
@@ -177,4 +178,18 @@ test('a kept-alive host-mate is relaunched by a rotation only when attached, run
   assert.equal(keptMateIdle({ ...ok, glyph: 'working' }), false);
   assert.equal(keptMateIdle({ ...ok, glyph: null }), false);
   assert.equal(keptMateIdle({ ...ok, quietMs: 0 }), false);
+});
+
+// ---------- consent checked again after the tmux capture (audit P-05) ----------
+
+test('a kept-alive pane checks that it may still rotate once the screen capture returns, before acting on it', () => {
+  const src = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
+  const fn = src.slice(src.indexOf('private async keptLimitCheck('), src.indexOf('private remoteRotatable('));
+  const cap = fn.indexOf('await be.remoteTmuxCapture(');
+  const again = fn.indexOf('if (!this.keptRotatable(pane)) return;', cap);
+  const act = fn.indexOf('await this.onRemoteLimitNotice(');
+  assert.ok(cap > 0 && act > 0, 'capture and act found');
+  assert.ok(again > cap && again < act, 'rechecked between the capture and the switch');
+  // Nothing else is awaited between that check and the switch decision.
+  assert.ok(!fn.slice(again, act).includes('await '), fn.slice(again, act));
 });

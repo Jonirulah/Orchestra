@@ -606,9 +606,10 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
   token. It never picks the token: the next new session still gets the account you chose. *Relaunch with <chosen>* ends the
   session on the server and creates a new one with your choice (one-off; restarts and reconnections always reattach).
 - **Lifetime.** A kept-alive `claude` keeps its token in its environment on the server until it exits (`/exit`) or the session is
-  ended. *Detach* (the pane's moon button) closes only the local `ssh`: the session and its `claude` keep running. Closing the pane ends it (the pane's close button asks twice; every other way of closing that one pane, such as
-  Ctrl+Shift+W, ends it too): Orchestra runs one `ssh` with no terminal (`-T`, `BatchMode=yes` without a saved
-  secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. The same
+  ended. *Detach* (the pane's moon button) closes only the local `ssh`: the session and its `claude` keep running. Closing the pane ends it (the pane's close button asks twice, and Ctrl+Shift+W goes through that button, so it asks too; every
+  other way of closing that one pane ends it too): Orchestra runs one `ssh` with no terminal (`-T`, `BatchMode=yes` without a saved
+  secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. It reports the session ended only when tmux ended it or it
+  was already gone (tmux can't find it, no Orchestra tmux server, no tmux); anything else is reported as a failure to end it. The same
   happens when you remove the pane's account or its token, or the account the session was born with (see
   [Token-only accounts](#token-only-accounts)). Closing Orchestra, a lost connection or a restart do not end it. Panes dropped by *Replace* in a backup restore or by closing a whole
   tab are not ended (a closed tab waits in *Recently closed* to reattach them; see [Saved tabs](#saved-tabs-and-closed-tabs)), nor is a
@@ -858,7 +859,7 @@ Plan F3. Two rule changes, stated and justified below; the rest only closes proc
 
 - **Hibernate** (the moon on a Claude pane, or *Hibernate idle Claude panes* in Settings → Agents, off by default) closes the
   pane's process: locally the process tree (`taskkill /T`; so a build or dev server Claude started in that pane ends too, and the
-  automatic one skips a pane whose processes still use CPU), on a host the local `ssh` (the server hangs up on the shell and the
+  automatic one skips a pane whose processes still use CPU, or that a fresh reading taken for that decision does not cover), on a host the local `ssh` (the server hangs up on the shell and the
   `claude` it ran). Nothing is sent anywhere. The automatic one acts only when Claude itself reports idle (locally a status
   Claude wrote in its session file, from an agent scan that is not stale; on a host OSC 7501, so never on a host without *Claude
   status*), never while it works or waits for an answer, never with unsent text, never on a kept-alive pane. The moon asks for a
@@ -935,7 +936,7 @@ status line never starts it: both come before your Enter or before Claude works)
 **Rule change 2: hibernation closes Claude without you clicking** (*Hibernate idle Claude panes*, off by default). Why: idle
 Claude panes hold memory and, on a host, a connection, for nothing. What it can lose: nothing of the conversation (it is resumed
 with `--resume`); a background process Claude started in that pane ends with it (the automatic one skips a pane whose processes
-still use CPU). It never sends a token by itself: only your *Resume* does.
+still use CPU, or that it could not measure just then). It never sends a token by itself: only your *Resume* does.
 
 ## SSH latency probe
 

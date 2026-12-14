@@ -36,7 +36,7 @@ import { HELD_REASONS } from './model.ts';
 import { claudeAccountName, displayName, hostKeyBlockedMsg } from './model.ts';
 import { freeCell, occupancy } from './model.ts';
 import { applyLayout, currentShape, fitAuto, newTabLayout, normalizeLayout } from './gridlayout.ts';
-import { closeImpact, moveItem, tabShortcut } from './tabs.ts';
+import { closeImpact, closeKeyAction, moveItem, tabShortcut } from './tabs.ts';
 import type { CloseImpact } from './tabs.ts';
 import { agentKind, defaultDirOf, kindOf } from './agentkinds.ts'; // kinds: per-agent facts come from the descriptors
 import { exhausted, fmtDuration, fmtWhen, nextAlert, pickAccount } from './policy.ts';
@@ -108,8 +108,7 @@ import * as HV from './hostview.ts';
 import { RemoteClaudeHub, claudeStatusHost, mergeQuota } from './remoteclaudehub.ts';
 import { cleanCard, parseClaudeBar } from './remoteclaude.ts';
 import { uploadDest } from './imagepaste.ts';
-import { paneRes } from './paneres.svelte.ts';
-import { SHOW_CPU_PCT } from './paneres.ts';
+import { byPane, childrenMayBeBusy, type PaneUse } from './paneres.ts';
 import { safetyCopyJson } from './safetycopy.ts';
 import { applyDrops, destinationKey, hostEditDrops, lostGrants, sameDestination } from './hostgrants.ts';
 import type { HostDrops } from './hostgrants.ts';
@@ -2584,6 +2583,9 @@ class AppState {
     this.keptChecking.add(id);
     let text = '';
     try { text = await be.remoteTmuxCapture(uploadDest(h), name); } catch { return; } finally { this.keptChecking.delete(id); }
+    // The capture took a while: remote rotation (or Claude on hosts, or this pane's eligibility) may have been turned off
+    // meanwhile. Checked again before anything acts on the screen it read.
+    if (!this.keptRotatable(pane)) return;
     const lines = limitLines(text.split(/\r?\n/));
     const line = lines.at(-1);
     // The notice it rotated on, redrawn by `--resume`, shows the same line as many times as then (or fewer, as it scrolls
@@ -3482,10 +3484,29 @@ class AppState {
     if (!(minutes > 0)) return;
     // A minimized window's timers may run once a minute: a stale scan is refreshed first rather than skipped.
     if (Date.now() - this.scanOkAt > 60_000) { try { await this.pollAgents(); } catch { /* evaluated with what there is */ } }
-    const now = Date.now();
+    // Local panes: whether a process Claude started in the pane (a build, a dev server) is still working comes from a reading of
+    // the pane's process tree taken now (the pane headers' reading stops while the window is hidden). Only taken when a local pane
+    // would hibernate otherwise; no reading, or no row for the pane, leaves it for a later tick.
+    let sample: Record<string, PaneUse> | null = null;
+    const localIds = this.hibernateCandidates(minutes, () => false).filter((p) => !p.remote).map((p) => p.id);
+    if (localIds.length) { try { sample = byPane(await be.machinePanes(localIds)); } catch { sample = null; } }
+    // Decided afresh after that wait (a draft, output or a setting may have changed meanwhile).
+    const min = this.settings.hibernateMinutes;
+    if (!(min > 0)) return;
     let left = 3; // a few per tick: each kill runs `taskkill` (Windows) or drops a connection
+    for (const p of this.hibernateCandidates(min, (id) => childrenMayBeBusy(sample?.[id]))) {
+      if (left <= 0) break;
+      if (this.sleepPane(p.id, 'hibernated')) { left--; this.toast(t('lifecycle.toast.hibernated', { title: p.title, min })); }
+    }
+  }
+
+  /** The Claude panes that would hibernate now (everything read afresh). `childBusy` = whether a local pane's own processes may
+   *  still be working. */
+  private hibernateCandidates(minutes: number, childBusy: (id: string) => boolean): Pane[] {
+    const now = Date.now();
+    const out: Pane[] = [];
     for (const w of this.workspaces) for (const p of w.panes) {
-      if (!this.isClaudePane(p) || left <= 0) continue;
+      if (!this.isClaudePane(p)) continue;
       const live = this.live[p.id];
       const local = !p.remote;
       // Local: only a status Claude wrote itself, from a scan that is not stale.
@@ -3499,10 +3520,11 @@ class AppState {
         knowsConversation: local ? !!p.lastSession && !p.lastSession.ended : p.remote?.agent ? !!p.remote.agentSession : true,
         draft: !!this.drafts.get(p.id)?.draft, lastActivity: this.lastActivity.get(p.id), startedAt: live?.startedAt, now,
         // Local: a process Claude started in the pane (a build, a dev server) still using CPU would be closed with it.
-        childrenBusy: local && (paneRes.by[p.id]?.cpu ?? 0) >= SHOW_CPU_PCT,
+        childrenBusy: local && childBusy(p.id),
       });
-      if (go && this.sleepPane(p.id, 'hibernated')) { left--; this.toast(t('lifecycle.toast.hibernated', { title: p.title, min: minutes })); }
+      if (go) out.push(p);
     }
+    return out;
   }
 
   /** Panes just moved into tmux: a failure of that first launch (no tmux, too old, the handshake) puts them back. */
@@ -3785,7 +3807,10 @@ class AppState {
     const s = remoteClaudeSpec(h, r, this.settings.sshHostKeyPolicy);
     if (!s.remoteClaude) return false;
     try {
-      return await be.remoteClaudeEnd({ id: `kept-${name}`, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude });
+      const ok = await be.remoteClaudeEnd({ id: `kept-${name}`, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude });
+      // Not confirmed gone (still there, or tmux answered something else): said, never taken for ended.
+      if (!ok) this.toast(t('store.toast.keptAliveEndFailed', { name, error: '' }));
+      return ok;
     } catch (e) {
       this.toast(t('store.toast.keptAliveEndFailed', { name, error: String(e) }));
       return false;
@@ -4978,7 +5003,13 @@ class AppState {
     if (ctrl && ev.shiftKey && ev.code === 'KeyB') { this.toggleSidebar(); return true; }
     if (ctrl && ev.shiftKey && ev.code === 'KeyA') { this.jumpToWaiting(); return true; }
     if (ctrl && ev.shiftKey && ev.code === 'Enter' && id) { this.toggleMaximize(id); return true; }
-    if (ctrl && ev.shiftKey && ev.code === 'KeyW' && id) { this.closePane(id); return true; }
+    // Close: through the pane's own close button (PaneView listens), so it asks exactly as a click does.
+    if (ctrl && ev.shiftKey && ev.code === 'KeyW' && id) {
+      const act = closeKeyAction({ repeat: ev.repeat, modal: this.anyModalOpen || !!document.querySelector('.modal-back, [aria-modal="true"]'), held: !!this.paneById(id)?.held });
+      if (act === 'remove') this.closePane(id); // a held pane: what its own Remove button does
+      else if (act === 'ask') window.dispatchEvent(new CustomEvent('orchestra-close', { detail: id }));
+      return true;
+    }
     if (ctrl && ev.shiftKey && ev.code === 'KeyT') {
       const sh = this.shells[0];
       if (sh) this.open({ kind: 'shell', id: sh.id });
