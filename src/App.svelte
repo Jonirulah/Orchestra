@@ -26,8 +26,11 @@
   import PortForwards from './components/PortForwards.svelte';
   import ConsumptionView from './components/ConsumptionView.svelte';
   import ConsumptionSession from './components/ConsumptionSession.svelte';
+  import StateRecovery from './components/StateRecovery.svelte';
+  import { t } from './lib/i18n.ts';
 
-  onMount(() => { void app.init(); });
+  // A start that throws never leaves the boot text up forever: the recovery screen says what failed (statefile.ts).
+  onMount(() => { app.init().catch((e) => app.bootFailed(e)); });
 
   // Nothing reloads or navigates the page: that would drop every terminal view at once (reloadguard.ts). Capture phase for the
   // keys (only preventDefault: xterm still gets Ctrl+R / F5 and sends them to the program); bubble phase for the menu and drops,
@@ -113,7 +116,16 @@
   <PortForwards />
   <ConsumptionSession />
   {#if app.toastMsg}<div class="toast">{app.toastMsg}</div>{/if}
+  <!-- A state write failed: it stays dirty and is retried (persistence.ts); the user sees it until a write succeeds. -->
+  {#if app.saveError}
+    <div class="save-error" role="alert" data-testid="save-error">
+      <span>{t('statefile.save.failed', { error: app.saveError })}</span>
+      <button class="btn" onclick={() => app.retrySave()}>{t('statefile.save.retry')}</button>
+    </div>
+  {/if}
   {/key}
+{:else if app.bootIssue}
+  <StateRecovery />
 {:else}
   <div class="boot">Orchestra…</div>
 {/if}
@@ -133,4 +145,9 @@
   :global(html.glass) .rz:not(:hover) { background: var(--bg-g); }
   .rz:hover { background: color-mix(in srgb, var(--accent) 40%, transparent); }
   .boot { height: 100%; display: grid; place-items: center; color: var(--muted); }
+  .save-error {
+    position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 90; display: flex; gap: 12px; align-items: center;
+    max-width: 80vw; padding: 8px 12px; border-radius: 8px; background: var(--raise); border: 1px solid var(--bad);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); font-size: 12px; user-select: text;
+  }
 </style>

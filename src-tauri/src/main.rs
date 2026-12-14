@@ -166,18 +166,29 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
         }
     }
     // One Orchestra per data folder (single.rs): a second launch brings the running one to the front and exits. The wait
-    // covers a copy that is still closing (an update relaunch).
-    let _single = match instance::data_dir().map(|d| (single::start(&d, std::time::Duration::from_secs(10)), d)) {
-        Some((single::Start::First(g), d)) => Some((g, d)),
-        Some((single::Start::Shown, _)) => std::process::exit(0),
-        Some((single::Start::Unchecked, _)) => None,
-        Some((single::Start::Busy, _)) => {
-            single::message("Orchestra is already running with this data folder but does not answer. Close it (Quit in the tray icon, or Task Manager) and try again."); // i18n-ignore: before the UI exists
-            std::process::exit(0);
-        }
-        None => None,
+    // covers a copy that is still closing (an update relaunch). A folder that cannot be held alone is never written: the
+    // start is refused (Retry / Cancel) instead of running without the check.
+    let Some(data_dir) = instance::data_dir() else {
+        single::message("Orchestra cannot find its data folder (the Windows AppData folder is not available), so it cannot start. Set ORCHESTRA_DATA_DIR to a folder you can write, or check your Windows profile."); // i18n-ignore: before the UI exists
+        std::process::exit(2);
     };
-    let single_dir = _single.as_ref().map(|(_, d)| d.clone());
+    let _single = loop {
+        match single::start(&data_dir, single::WAIT_HELD, single::WAIT_UNAVAILABLE) {
+            single::Start::First(g) => break (g, data_dir.clone()),
+            single::Start::Shown => std::process::exit(0),
+            single::Start::Busy => {
+                if !single::ask_retry(&format!("Another program holds the lock of Orchestra's data folder and no Orchestra answers.\n\nFolder: {}\n\nUsually it is Orchestra itself, still running or closing: quit it (Quit in the tray icon, or Task Manager) and choose Retry. An antivirus, backup or sync tool scanning the folder can also hold it for a moment.", data_dir.display())) { // i18n-ignore: before the UI exists
+                    std::process::exit(0);
+                }
+            }
+            single::Start::Refused(why) => {
+                if !single::ask_retry(&format!("Orchestra cannot lock its data folder, so it cannot make sure no other Orchestra is using it. It has not started and has not changed anything.\n\nFolder: {}\nReason: {why}\n\nCheck that the folder exists and that you can write to it, that instance.lock in it is a normal file (not a folder), and that no antivirus, backup or sync tool is blocking it. Then choose Retry.", data_dir.display())) { // i18n-ignore: before the UI exists
+                    std::process::exit(1);
+                }
+            }
+        }
+    };
+    let single_dir = Some(_single.1.clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -271,6 +282,10 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             store::load_state,
             store::save_state,
             store::state_safety_copy,
+            store::state_generations,
+            store::state_quarantine,
+            store::state_restore_generation,
+            store::boot_quit,
             store::data_dir,
             store::open_data_dir,
             store::open_account_dir,
@@ -442,6 +457,8 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
                 single::set_exiting(); // a launch made now waits for the lock instead of "showing" this closing copy
             }
             if let tauri::RunEvent::Exit = event {
+                // A state write on its way finishes first (bounded; the write is atomic anyway).
+                store::settle_saves(std::time::Duration::from_secs(3));
                 if let Some(m) = app.try_state::<mcp::McpManager>() {
                     m.shutdown();
                 }

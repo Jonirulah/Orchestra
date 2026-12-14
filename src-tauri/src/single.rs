@@ -10,8 +10,11 @@
 //!   A second launch that cannot take the lock connects there, says `orchestra-show`, waits for `orchestra-ok` and exits. The
 //!   worst any local program can do with that port is bring Orchestra's window to the front.
 //! - A copy that is still shutting down (an update relaunch) is waited for: the new one keeps trying the lock for a while.
-//!   If the running copy never answers, a message says so and this one exits: never two processes on one data folder
-//!   (unless the lock file cannot be opened at all, an unwritable folder: then Orchestra starts without the check).
+//!   If the running copy never answers, a message says so and this one exits: never two processes on one data folder.
+//! - A lock that cannot be taken or tested at all (the folder cannot be created or written, `instance.lock` is a folder, a file
+//!   system without locks) is retried for a few seconds (an antivirus or sync tool holding it briefly) and then REFUSES the
+//!   start with the folder and the reason: Orchestra never runs on a data folder it cannot hold alone (two writers would
+//!   overwrite each other's `state.json`). It used to start without the check.
 //!   The same pattern as Whip's single-instance check, with a lock file instead of a pid check.
 
 use std::fs::File;
@@ -35,33 +38,58 @@ pub enum Lock {
     Taken(Guard),
     /// Another process holds it.
     Held,
-    /// The lock file cannot be opened at all (a folder that cannot be written): no single-instance check is possible.
-    Unavailable,
+    /// The lock cannot be taken or tested (the folder cannot be created, `instance.lock` cannot be opened, no file locks):
+    /// the reason, for the message. Never "already running", and never a start without the check.
+    Unavailable(String),
 }
 
-/// Takes the folder's lock. Only a sharing violation means "another Orchestra has it".
-pub fn try_lock(dir: &Path) -> Lock {
-    if std::fs::create_dir_all(dir).is_err() {
-        return Lock::Unavailable;
-    }
+/// Opens `path` with no sharing (Windows) for `write` or read only.
+fn open_exclusive(path: &Path, write: bool) -> std::io::Result<File> {
     let mut o = std::fs::OpenOptions::new();
-    o.read(true).write(true).create(true).truncate(false);
+    o.read(true);
+    if write {
+        o.write(true).create(true).truncate(false);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
         o.share_mode(0); // nobody else may open it while we live
     }
-    let file = match o.open(dir.join(LOCK)) {
+    o.open(path)
+}
+
+/// ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33): the file is open in another process.
+fn is_sharing_violation(e: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33))
+}
+
+/// Takes the folder's lock. Only a sharing violation means "another Orchestra has it".
+pub fn try_lock(dir: &Path) -> Lock {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        return Lock::Unavailable(format!("the folder cannot be created: {e}"));
+    }
+    let path = dir.join(LOCK);
+    let file = match open_exclusive(&path, true) {
         Ok(f) => f,
-        // ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33): it is open in another process.
-        Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33)) => return Lock::Held,
-        Err(_) => return Lock::Unavailable,
+        Err(e) if is_sharing_violation(&e) => return Lock::Held,
+        // A read-only `instance.lock` (attribute, or a folder that only lets us read it): opened for reading, with no
+        // sharing all the same, it holds the folder just as well. A folder in its place fails here too.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && path.is_file() => match open_exclusive(&path, false) {
+            Ok(f) => f,
+            Err(e2) if is_sharing_violation(&e2) => return Lock::Held,
+            Err(_) => return Lock::Unavailable(format!("{LOCK} cannot be opened: {e}")),
+        },
+        Err(e) if path.is_dir() => return Lock::Unavailable(format!("{LOCK} is a folder, not a file ({e})")),
+        Err(e) => return Lock::Unavailable(format!("{LOCK} cannot be opened: {e}")),
     };
     #[cfg(not(windows))]
     {
-        // Elsewhere the share mode does not exist: an exclusive advisory lock does the same.
-        if file.try_lock().is_err() {
-            return Lock::Held;
+        // Elsewhere the share mode does not exist: an exclusive advisory lock does the same. Only "someone holds it" is
+        // Held; a file system without locks (some network mounts) cannot be tested.
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => return Lock::Held,
+            Err(std::fs::TryLockError::Error(e)) => return Lock::Unavailable(format!("{LOCK} cannot be locked: {e}")),
         }
     }
     // A previous copy's port is dead: forget it before anyone reads it.
@@ -123,29 +151,44 @@ fn allow_foreground(pid: u32) {
 pub enum Start {
     /// First on this folder: run, keeping the guard.
     First(Guard),
-    /// The lock cannot be taken or tested (unwritable folder): run without the check.
-    Unchecked,
+    /// The lock cannot be taken or tested, even after retrying: do not start (the reason, for the message).
+    Refused(String),
     /// The running copy was asked to show itself: exit.
     Shown,
-    /// Another copy holds the folder and does not answer: tell the user and exit.
+    /// Another process holds the folder's lock and no Orchestra answers: tell the user and exit.
     Busy,
 }
 
-/// Takes the lock, or asks the holder to show itself; retries for `wait` (a copy that is shutting down, or starting up and
-/// not listening yet).
-pub fn start(dir: &Path, wait: Duration) -> Start {
+/// How long a launch waits for a copy that is closing (an update relaunch) or starting.
+pub const WAIT_HELD: Duration = Duration::from_secs(10);
+/// How long a lock that cannot be opened at all is retried (an antivirus or sync tool holding it for a moment).
+pub const WAIT_UNAVAILABLE: Duration = Duration::from_secs(3);
+
+/// Takes the lock, or asks the holder to show itself; retries for `wait` while another process holds it (a copy that is
+/// shutting down, or starting up and not listening yet) and for `unavailable_wait` while it cannot be opened at all.
+pub fn start(dir: &Path, wait: Duration, unavailable_wait: Duration) -> Start {
     let t0 = Instant::now();
+    let mut held_seen = false;
     loop {
-        match try_lock(dir) {
+        let unavailable = match try_lock(dir) {
             Lock::Taken(g) => return Start::First(g),
-            Lock::Unavailable => return Start::Unchecked,
-            Lock::Held => {}
-        }
-        if ask_to_show(dir) {
+            Lock::Held => {
+                held_seen = true;
+                None
+            }
+            Lock::Unavailable(why) => Some(why),
+        };
+        // Only a held lock means a copy that may answer. When it can't be opened at all, `instance.json` was never cleared by
+        // a holder, so its port may be stale (and reused by another instance): it is not asked.
+        if unavailable.is_none() && ask_to_show(dir) {
             return Start::Shown;
         }
-        if t0.elapsed() >= wait {
-            return Start::Busy;
+        let limit = if held_seen { wait.max(unavailable_wait) } else { unavailable_wait };
+        if t0.elapsed() >= limit {
+            return match unavailable {
+                Some(why) => Start::Refused(why),
+                None => Start::Busy,
+            };
         }
         std::thread::sleep(Duration::from_millis(250));
     }
@@ -174,6 +217,23 @@ fn listen_with(dir: &Path, exiting: &'static std::sync::atomic::AtomicBool, on_s
         }
     });
     Ok(())
+}
+
+/// A native Retry / Cancel box (before any window exists), in front of other windows (a start at sign-in must not hide it).
+/// True = Retry. Elsewhere: printed, and never retried.
+pub fn ask_retry(text: &str) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDRETRY, MB_ICONWARNING, MB_RETRYCANCEL, MB_SETFOREGROUND, MB_TOPMOST};
+        let style = MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST;
+        unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("Orchestra"), style) == IDRETRY }
+    }
+    #[cfg(not(windows))]
+    {
+        eprintln!("{text}");
+        false
+    }
 }
 
 /// A native message box (before any window exists): the running copy does not answer, or the instance name is wrong.
@@ -210,19 +270,82 @@ mod tests {
         assert!(matches!(try_lock(&other), Lock::Taken(_)));
         drop(g);
         assert!(matches!(try_lock(&d), Lock::Taken(_)), "released when the holder goes");
-        // A folder that cannot be created (under a file): no check possible, never "already running".
+        // A folder that cannot be created (under a file): no check possible, never "already running", and never a start.
         let file = d.join("a-file");
         std::fs::write(&file, "x").unwrap();
-        assert!(matches!(try_lock(&file.join("sub")), Lock::Unavailable));
-        assert!(matches!(start(&file.join("sub"), Duration::from_secs(5)), Start::Unchecked));
+        assert!(matches!(try_lock(&file.join("sub")), Lock::Unavailable(_)));
+        assert!(matches!(start(&file.join("sub"), Duration::from_secs(5), Duration::ZERO), Start::Refused(_)));
         std::fs::remove_dir_all(&d).ok();
         std::fs::remove_dir_all(&other).ok();
     }
 
     #[test]
+    fn a_folder_in_place_of_the_lock_refuses_the_start_after_retrying() {
+        let d = tmp("lockdir");
+        std::fs::create_dir_all(d.join(LOCK)).unwrap();
+        let Lock::Unavailable(why) = try_lock(&d) else { panic!("a folder named instance.lock must not be taken or held") };
+        assert!(why.contains(LOCK), "{why}");
+        // Retried for the unavailable wait (an antivirus holding it a moment), then refused: never started unprotected.
+        let t0 = Instant::now();
+        assert!(matches!(start(&d, Duration::from_secs(10), Duration::from_millis(600)), Start::Refused(_)));
+        let took = t0.elapsed();
+        assert!(took >= Duration::from_millis(500), "refused without retrying ({took:?})");
+        assert!(took < Duration::from_secs(5), "an unavailable lock must not wait as long as a held one ({took:?})");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn an_unavailable_lock_never_trusts_a_port_left_in_instance_json() {
+        // Nobody could clear instance.json (the lock was never taken): whoever answers on that port now is not proof of a
+        // copy on this folder (another instance may reuse the port). Refused, not "shown".
+        let d = tmp("stale");
+        std::fs::create_dir_all(d.join(LOCK)).unwrap();
+        listen_with(&d, &NEVER_EXITING, || {}).unwrap();
+        let text = std::fs::read_to_string(d.join(INFO)).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v["pid"] = serde_json::json!(4);
+        std::fs::write(d.join(INFO), v.to_string()).unwrap();
+        assert!(ask_to_show(&d), "the listener does answer");
+        assert!(matches!(start(&d, Duration::ZERO, Duration::ZERO), Start::Refused(_)));
+        std::fs::remove_dir_all(&d).ok();
+    }
+    static NEVER_EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    #[test]
+    fn a_lock_that_comes_back_during_the_retry_is_taken() {
+        let d = tmp("comeback");
+        std::fs::create_dir_all(d.join(LOCK)).unwrap();
+        let d2 = d.clone();
+        let fixer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            std::fs::remove_dir(d2.join(LOCK)).unwrap();
+        });
+        assert!(matches!(start(&d, Duration::from_secs(10), Duration::from_secs(5)), Start::First(_)));
+        fixer.join().unwrap();
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_read_only_lock_file_still_holds_the_folder_alone() {
+        let d = tmp("readonly");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(LOCK), "").unwrap();
+        let mut perm = std::fs::metadata(d.join(LOCK)).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(d.join(LOCK), perm.clone()).unwrap();
+        let Lock::Taken(g) = try_lock(&d) else { panic!("a read-only instance.lock must still be taken") };
+        assert!(matches!(try_lock(&d), Lock::Held), "and still be exclusive");
+        drop(g);
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        std::fs::set_permissions(d.join(LOCK), perm).unwrap();
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
     fn a_second_launch_shows_the_first_and_exits() {
         let d = tmp("show");
-        let _g = match start(&d, Duration::ZERO) {
+        let _g = match start(&d, Duration::ZERO, Duration::ZERO) {
             Start::First(g) => g,
             _ => panic!("first launch did not get the lock"),
         };
@@ -239,7 +362,7 @@ mod tests {
         let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
         v["pid"] = serde_json::json!(4); // the System process: alive, and not us
         std::fs::write(d.join(INFO), v.to_string()).unwrap();
-        assert!(matches!(start(&d, Duration::ZERO), Start::Shown));
+        assert!(matches!(start(&d, Duration::ZERO, Duration::ZERO), Start::Shown));
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(shown.load(Ordering::SeqCst), 1);
         std::fs::remove_dir_all(&d).ok();
@@ -253,7 +376,7 @@ mod tests {
         let dead = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         std::fs::write(d.join(INFO), serde_json::json!({ "pid": 4, "port": dead }).to_string()).unwrap();
         let t0 = Instant::now();
-        assert!(matches!(start(&d, Duration::from_millis(600)), Start::Busy));
+        assert!(matches!(start(&d, Duration::from_millis(600), Duration::ZERO), Start::Busy));
         assert!(t0.elapsed() >= Duration::from_millis(500));
         // Taking the lock forgets the previous copy's port.
         drop(g);
@@ -307,7 +430,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(400));
             drop(g);
         });
-        assert!(matches!(start(&d, Duration::from_secs(5)), Start::First(_)));
+        assert!(matches!(start(&d, Duration::from_secs(5), Duration::ZERO), Start::First(_)));
         releaser.join().unwrap();
         std::fs::remove_dir_all(&d).ok();
     }

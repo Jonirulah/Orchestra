@@ -1,5 +1,7 @@
 import * as be from './backend.ts';
 import * as T from './terminals.ts';
+import { SaveQueue } from './persistence.ts';
+import { classifyState, errorText, type StateProblem } from './statefile.ts';
 import { decidePaste, pasteTarget } from './imagepaste.ts';
 import { runDrop, runImagePaste } from './imagepasterun.ts';
 import type { DropIO, PasteIO } from './imagepasterun.ts';
@@ -172,8 +174,21 @@ export interface RemoteOpts { cwd?: string; name?: string; autoName?: string; ar
 /** What a remote pane can switch to: an account holding a token, or the server's own login. */
 type SwitchTarget = { id: string; name: string };
 
+/** The start stopped on the saved state (statefile.ts) or failed: what the recovery screen shows. */
+export interface BootIssue {
+  problem: StateProblem;
+  generations: be.StateGeneration[];
+  dataDir: string;
+  busy: boolean;
+  error: string | null;
+}
+
 class AppState {
   ready = $state(false);
+  /** Not null while the start waits for a recovery choice or has failed (StateRecovery.svelte). */
+  bootIssue = $state<BootIssue | null>(null);
+  /** The last state write failed (persistence.ts retries; the banner offers Retry). Null = saved. */
+  saveError = $state<string | null>(null);
   /** Name of this Orchestra instance (instance.rs); null for the normal one. Shown as a badge in the top bar. */
   instanceName = $state<string | null>(null);
   shells = $state<be.ShellProfile[]>([]);
@@ -403,7 +418,17 @@ class AppState {
   /** Development only (`ORCHESTRA_DEV_AUTOCOMPACT`): thresholds without the Settings limits. */
   compactDev = $state<DevOverride | null>(null);
   home = '';
-  private saveTimer: number | undefined;
+  /** This page load, for the backend's save order (store.rs `SaveOrder`). */
+  private readonly saveEpoch = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+  /** Every `state.json` write goes through here: one at a time, acknowledged, the last change never lost (persistence.ts). */
+  private readonly saver = new SaveQueue({
+    snapshot: () => { this.autosaveTabs(); return this.stateJson(); },
+    write: (json, seq) => be.saveState(json, { epoch: this.saveEpoch, seq }),
+    setTimer: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimer: (h) => window.clearTimeout(h as number),
+    now: () => Date.now(),
+    onChange: (st) => { this.saveError = st.error; },
+  });
   private scanTimer: number | undefined;
   private toastTimer: number | undefined;
 
@@ -414,37 +439,34 @@ class AppState {
   // ---------- startup / persistence ----------
 
   async init(): Promise<void> {
-    const [shells, cfg, profiles, raw, home] = await Promise.all([
-      be.detectShells(), be.sshConfigHosts(), be.claudeProfiles(), be.loadState(), be.homeDir(),
+    // What is found on this computer: a failure is not a reason to stop (nothing found).
+    const [shells, cfg, profiles, home] = await Promise.all([
+      be.detectShells().catch(() => []), be.sshConfigHosts().catch(() => []), be.claudeProfiles().catch(() => []), be.homeDir().catch(() => ''),
     ]);
     this.shells = shells;
     this.sshConfig = cfg;
     this.profiles = profiles;
     this.home = home;
     this.instanceName = await be.instanceName().catch(() => null);
+    // The saved state: a damaged, unreadable or newer one waits for the user's choice (recovery screen); it is never replaced
+    // by an empty workspace on its own. Nothing is saved until the start has finished.
+    const { st, read } = await this.acceptState();
     let savedLimits: unknown;
-    try {
-      const st = raw ? JSON.parse(raw) : null;
-      if (st?.workspaces?.length) {
-        this.workspaces = st.workspaces;
-        this.activeId = st.activeId ?? st.workspaces[0].id;
-        this.hosts = Array.isArray(st.hosts) ? st.hosts.map(normalizeHost) : [];
-        this.accounts = normalizeAccounts(st.accounts);
-        this.sshOnlyAccounts = normalizeSshOnly(st.sshOnlyAccounts, this.accounts.map((a) => a.id)); // older states: none
-        this.settings = clampSettings(st.settings);
-        this.ignoredDirs = Array.isArray(st.ignoredDirs) ? st.ignoredDirs.filter((d: unknown) => typeof d === 'string') : [];
-        this.accountTags = TG.normalizeTags(st.accountTags); // older states: no key = no tags
-        this.consumptionDismissed = dismissedFromState(st);
-        this.customThemes = sanitizeCustomThemes(st.customThemes);
-        savedLimits = st.accountLimits; // validated below, once every account is in
-      }
-      // This computer's own state: read `full` (remote panes, conversations). Older states: no key = empty list.
-      this.savedWorkspaces = SW.normalizeSaved(st?.savedWorkspaces, { full: true });
-      this.closedTabs = SW.normalizeClosed(st?.closedTabs, { full: true });
-      // Updating with saved tabs already there: opening one used to make an independent copy (maybe a template), so autosave
-      // starts off for them; new installs get it on.
-      if (st?.settings && typeof st.settings === 'object' && !('autosaveTabs' in st.settings) && this.savedWorkspaces.length) this.settings = { ...this.settings, autosaveTabs: false };
-    } catch { /* corrupt state: start clean */ }
+    if (st && read) {
+      this.workspaces = read.workspaces;
+      this.activeId = read.activeId;
+      this.hosts = read.hosts;
+      this.accounts = read.accounts;
+      this.sshOnlyAccounts = read.sshOnlyAccounts;
+      this.settings = read.settings;
+      this.ignoredDirs = read.ignoredDirs;
+      this.accountTags = read.accountTags;
+      this.consumptionDismissed = dismissedFromState(st);
+      this.customThemes = read.customThemes;
+      savedLimits = read.savedLimits; // validated below, once every account is in
+      this.savedWorkspaces = read.savedWorkspaces;
+      this.closedTabs = read.closedTabs;
+    }
     // A custom theme that can no longer be loaded: fall back to the built-in one silently.
     if (!hasTheme(this.settings.theme, this.customThemes)) this.settings = { ...this.settings, theme: DEFAULT_THEME };
     this.applyLanguage(); // before the first render: no flash of English
@@ -573,7 +595,8 @@ class AppState {
     this.applyAppearance();
     void be.onFileDrop((id, paths) => this.fileDrop(id, paths));
     be.setCloseToTray(this.settings.closeToTray);
-    window.addEventListener('beforeunload', () => { this.conn.shutdown(); this.persistNow(); });
+    // The page is going: the newest state is posted now (a write already on its way can't be waited for; the backend keeps the newer).
+    window.addEventListener('beforeunload', () => { this.conn.shutdown(); this.saver.sendNow(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void this.conn.tick(); });
     this.watchWindowFocus();
     this.conn.arm();
@@ -585,7 +608,116 @@ class AppState {
     this.armAgyQuota();
     window.setInterval(() => void this.hibernateTick(), HIBERNATE_TICK_MS);
     this.syncMcp();
+    // The start went through: from now on the state is saved, starting with everything it normalized.
+    this.saver.enable();
+    this.saver.request();
     this.ready = true;
+  }
+
+  /** The saved state as parsed (statefile.ts), each part through its normalizer, before anything is applied: a state that
+   *  throws here goes to the recovery screen instead of half-loading. */
+  private readState(st: Record<string, any>) { // JSON from disk: each part is checked by its normalizer
+    const workspaces: Workspace[] = Array.isArray(st.workspaces) ? st.workspaces : [];
+    const accounts = normalizeAccounts(st.accounts);
+    const savedWorkspaces = SW.normalizeSaved(st.savedWorkspaces, { full: true }); // older states: no key = empty list
+    let settings = clampSettings(st.settings);
+    // Updating with saved tabs already there: opening one used to make an independent copy (maybe a template), so autosave
+    // starts off for them; new installs get it on.
+    if (st.settings && typeof st.settings === 'object' && !('autosaveTabs' in st.settings) && savedWorkspaces.length) settings = { ...settings, autosaveTabs: false };
+    return {
+      workspaces,
+      activeId: typeof st.activeId === 'string' ? st.activeId : (workspaces[0]?.id ?? ''),
+      hosts: Array.isArray(st.hosts) ? st.hosts.map(normalizeHost) : [],
+      accounts,
+      sshOnlyAccounts: normalizeSshOnly(st.sshOnlyAccounts, accounts.map((a) => a.id)), // older states: none
+      settings,
+      ignoredDirs: Array.isArray(st.ignoredDirs) ? st.ignoredDirs.filter((d: unknown) => typeof d === 'string') as string[] : [],
+      accountTags: TG.normalizeTags(st.accountTags), // older states: no key = no tags
+      customThemes: sanitizeCustomThemes(st.customThemes),
+      savedLimits: st.accountLimits as unknown,
+      savedWorkspaces,
+      closedTabs: SW.normalizeClosed(st.closedTabs, { full: true }),
+    };
+  }
+
+  /** Reads `state.json` until there is a state to start with: a valid one, none (first start) or the user's recovery choice. */
+  private async acceptState(): Promise<{ st: Record<string, unknown>; read: ReturnType<AppState['readState']> } | { st: null; read: null }> {
+    for (;;) {
+      let problem: StateProblem;
+      const loaded = await be.loadState(this.saveEpoch).catch((e): be.LoadedState => ({ kind: 'unreadable', error: errorText(e) }));
+      if (loaded.kind === 'missing') {
+        // A first start has no previous copies. With some, state.json went missing: ask instead of starting empty.
+        const copies = await be.stateGenerations().catch(() => []);
+        if (!copies.length) return { st: null, read: null };
+        if (await this.askRecovery({ kind: 'missing' }) === 'fresh') return { st: null, read: null };
+        continue;
+      }
+      if (loaded.kind === 'ok') {
+        const c = classifyState(loaded.json);
+        if (c.kind === 'ok') {
+          try { return { st: c.state, read: this.readState(c.state) }; } catch (e) { problem = { kind: 'malformed', detail: errorText(e) }; }
+        } else problem = c;
+      } else problem = loaded.kind === 'damaged' ? { kind: 'malformed', detail: loaded.error } : { kind: 'unreadable', detail: loaded.error };
+      if (await this.askRecovery(problem) === 'fresh') return { st: null, read: null };
+    }
+  }
+
+  private recoveryChoice: ((c: 'fresh' | 'again') => void) | null = null;
+
+  /** Shows the recovery screen and waits: 'fresh' = start empty (the file was kept aside), 'again' = read `state.json` again. */
+  private askRecovery(problem: StateProblem): Promise<'fresh' | 'again'> {
+    setLocale(resolveLanguage('system', navigator.language)); // the saved language is in the state that did not load
+    return new Promise((resolve) => {
+      this.recoveryChoice = resolve;
+      this.showBootIssue(problem);
+    });
+  }
+
+  private showBootIssue(problem: StateProblem): void {
+    this.bootIssue = { problem, generations: [], dataDir: '', busy: false, error: null };
+    const shown = this.bootIssue; // the $state proxy: what a later read returns while this screen is up
+    void Promise.all([be.stateGenerations().catch(() => []), be.dataDir().catch(() => '')]).then(([generations, dataDir]) => {
+      if (this.bootIssue === shown) { shown.generations = generations; shown.dataDir = dataDir; }
+    });
+  }
+
+  /** The start threw (App.svelte): the same screen, with a reload as Retry (the start can't be resumed half-way). */
+  bootFailed(e: unknown): void {
+    if (this.ready) return;
+    this.showBootIssue({ kind: 'failed', detail: errorText(e) });
+  }
+
+  /** Recovery screen: puts a previous state back (a copy of the current file is kept first). */
+  recoveryRestore(g: be.StateGeneration): Promise<void> {
+    return this.recoveryAct(async () => { await be.stateRestoreGeneration(g); return 'again'; });
+  }
+  /** Recovery screen: starts with an empty workspace; the current file is kept in `recovery/` (moved, if it made the start fail). */
+  recoveryFresh(): Promise<void> {
+    return this.recoveryAct(async () => { await be.stateQuarantine(this.bootIssue?.problem.kind === 'failed'); return 'fresh'; });
+  }
+  /** Recovery screen: reads the file again (after fixing its permissions, closing what held it, updating Orchestra...). */
+  recoveryRetry(): Promise<void> {
+    return this.recoveryAct(async () => 'again');
+  }
+  recoveryQuit(): void { be.bootQuit(); }
+
+  private async recoveryAct(run: () => Promise<'fresh' | 'again'>): Promise<void> {
+    const b = this.bootIssue;
+    if (!b || b.busy) return;
+    b.busy = true;
+    b.error = null;
+    try {
+      const next = await run();
+      if (b.problem.kind === 'failed') { window.location.reload(); return; } // no terminal exists yet: nothing is lost
+      this.bootIssue = null;
+      const resolve = this.recoveryChoice;
+      this.recoveryChoice = null;
+      resolve?.(next);
+    } catch (e) {
+      b.error = errorText(e);
+    } finally {
+      b.busy = false;
+    }
   }
 
   // ---------- resume Claude conversations on reopen ----------
@@ -1065,8 +1197,7 @@ class AppState {
   }
 
   persist(): void {
-    clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(() => this.persistNow(), 400);
+    this.saver.request();
     this.syncMcp();
     this.syncClaudeThemes();
     this.syncClaudeThemeOff();
@@ -1144,9 +1275,20 @@ class AppState {
     this.runClaudeThemeSet(dirs, false);
   }
 
+  /** Writes the state at once, without waiting (its failure shows in the save banner). Use `flushState()` to wait. */
   persistNow(): void {
-    this.autosaveTabs();
-    void be.saveState(this.stateJson());
+    void this.flushState().catch(() => {});
+  }
+
+  /** Writes the state as it is now and resolves once it is on disk; rejects with the error if it could not be written
+   *  (persistence.ts). For callers that must not go on before that: a restore, a new account's credential, quit or update. */
+  flushState(): Promise<void> {
+    return this.saver.flush();
+  }
+
+  /** The save banner's Retry. */
+  retrySave(): void {
+    void this.flushState().catch(() => {});
   }
 
   /** The state as `state.json` holds it. */
@@ -1165,10 +1307,8 @@ class AppState {
   private stateJson(): string { return JSON.stringify(this.stateData()); }
   /** Writes `state.json` now and waits for it (throws if it fails): before a vault entry is written for a host's new
    *  destination, the state on disk must already have that destination without the old flags. */
-  async persistAndWait(): Promise<void> {
-    window.clearTimeout(this.saveTimer);
-    this.autosaveTabs();
-    await be.saveState(this.stateJson());
+  persistAndWait(): Promise<void> {
+    return this.flushState();
   }
 
   /** Safety copy of the current state before a backup import changes it (faithful; `dropped` flags cleared: safetycopy.ts).

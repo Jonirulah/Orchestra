@@ -54,6 +54,7 @@ import newSession from './newSession.ts';
 import lifecycle from './lifecycle.ts';
 import remoteLogin from './remoteLogin.ts';
 import remoteAgent from './remoteAgent.ts';
+import statefile from './statefile.ts';
 
 export const en = {
   ...app,
@@ -111,4 +112,5 @@ export const en = {
   ...lifecycle,
   ...remoteLogin,
   ...remoteAgent,
+  ...statefile,
 };
