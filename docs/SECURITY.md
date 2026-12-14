@@ -1403,6 +1403,9 @@ Orchestra retries for 3 seconds and then **refuses to start** with the folder an
 without the check, so two processes could write the same `state.json`; a copy that cannot hold its folder alone must not write it.
 In that case it also does not ask the port in `instance.json` (nobody could clear it, so it may be stale and reused by another
 instance). A read-only `instance.lock` is opened for reading, still with no sharing, so it keeps the folder exclusive.
+There is deliberately **no override** to start without the lock (no environment variable or flag): a data folder on a file system
+that cannot lock files at all (some network or virtual-machine shares on other systems) cannot be used; point
+`ORCHESTRA_DATA_DIR` at a local folder instead. On Windows the no-sharing open works on local disks and SMB shares alike.
 
 ### Saved state recovery
 
