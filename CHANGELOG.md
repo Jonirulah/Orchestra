@@ -284,6 +284,23 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   folder holding items with the same names, delete those instead. The confirmation now keeps the host, folder and names it was
   opened for and shows the folder; moving to another folder cancels it, and delete, rename and new folder wait while a folder
   is loading.
+- **Every Files drawer change acts where you started it.** Rename, new folder, uploads (button, drop, clash questions), downloads
+  and the editor now keep the host, server, folder and listing they were started on, like delete. Moving to another folder (or
+  away and back), or editing the host to point to another server, drops what was pending with a notice instead of running it on
+  what is on screen now; after such an edit the drawer says so, changes nothing until you press *Refresh*, and no longer lists
+  the new server by itself. *Paste path into the pane* is refused when the pane is not on the listed server.
+- **Transfers and pasted images stay on their server.** A queued or failed transfer whose host was edited to point to another
+  server no longer runs or retries there (with the old folder and overwrite choice): it fails with *the host now points to another
+  server* and its Retry is disabled. A pasted image goes only to the server the pane is connected to (the file-drop rule), to the
+  address it had when you pasted; and its path is typed only into the same process, tab and pane it was pasted in, never into a
+  pane that reconnected, switched account or restarted meanwhile (the path is shown instead). Dropped files follow the same rule.
+- **The file editor never saves in place without asking.** When a server can't replace a file in one step (no
+  `posix-rename@openssh.com`, a folder that doesn't let you create files, a file whose owner or permissions a new copy would not
+  keep, or a path that became a symlink), Orchestra used to write over the file silently, which a dropped connection can leave
+  cut short. It now asks before the first such save on each server (until Orchestra restarts), says *Saved in place* afterwards,
+  and Settings → SSH keys → *Atomic saves only* refuses them altogether (your text stays in the editor). A path swapped for a
+  symlink after you opened it is now reported as a change on the server, and recreating a deleted file never truncates one that
+  appeared meanwhile.
 - **Ctrl+Shift+W asks as the close button does.** It closed the focused pane at once, a kept-alive one included (which ends its
   session on the server). It now goes through the pane's close button and asks when that button does (always for a kept-alive
   pane, otherwise with *Ask before closing a running pane* on): the first press arms it, a second one closes. Holding the keys,

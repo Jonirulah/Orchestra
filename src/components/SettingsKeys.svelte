@@ -140,6 +140,10 @@
   <div class="lbl"><b>{t('files.set.askLabel')}</b><small>{t('files.set.askHint')}</small></div>
   <div class="ctl"><Toggle value={s.sftpAskDownload} label={t('files.set.askLabel')} onchange={(v) => app.setting('sftpAskDownload', v)} /></div>
 </div>
+<div class="s-row">
+  <div class="lbl"><b>{t('files.set.atomicLabel')}</b><small>{t('files.set.atomicHint')}</small></div>
+  <div class="ctl"><Toggle value={s.sftpAtomicOnly} label={t('files.set.atomicLabel')} onchange={(v) => app.setting('sftpAtomicOnly', v)} /></div>
+</div>
 
 <h4 class="grp">{t('ports.set.title')}</h4>
 <div class="s-row">

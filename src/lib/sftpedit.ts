@@ -1,14 +1,39 @@
 // Text editor of the Files drawer: pure logic (which files can be edited, line endings, size checks). No Svelte or
 // Tauri: tested with node --test (sftpedit.test.ts). Reading, the conflict check and the atomic save live in Rust
 // (sftp_text.rs).
-import type { Entry } from './sftp.ts';
+import type { Entry, SftpDest } from './sftp.ts';
 
 /** Largest file the editor opens or saves, BOM included (same as Rust's `MAX_TEXT`). */
 export const MAX_EDIT = 2 * 1024 * 1024;
 
 /** What Rust returns when opening a file. `path` is resolved (symlinks followed): it is the one saved to. */
 export interface TextFile { path: string; text: string; bom: boolean; size: number; mtime: number; perm: number; sha256: string }
-export interface Saved { size: number; mtime: number; sha256: string }
+/** `inPlace`: written in place over the existing file (not atomic, see `notAtomicReason`). */
+export interface Saved { size: number; mtime: number; sha256: string; inPlace: boolean }
+
+// ---------- non-atomic saves (audit P-21, owner decision D5) ----------
+
+/** Why Rust can't save atomically (`E_NOTATOMIC: <reason>`, sftp_text.rs `NotAtomic`). */
+export type NotAtomicReason = 'norename' | 'link' | 'denied' | 'owner';
+const REASONS: readonly NotAtomicReason[] = ['norename', 'link', 'denied', 'owner'];
+
+/** `E_NOTATOMIC`'s detail -> its reason (anything unknown reads as the server's lack of atomic rename). */
+export function notAtomicReason(detail: string): NotAtomicReason {
+  const d = detail.trim() as NotAtomicReason;
+  return REASONS.includes(d) ? d : 'norename';
+}
+
+/** The server a non-atomic save was accepted for: exactly the fields sftp.ts `sameDest` compares (address, port, user, key,
+ *  jump host), never the vault entry name. Editing any of them makes it another server, which asks again. */
+export function inPlaceKey(d: SftpDest): string {
+  return JSON.stringify([d.host, d.port, d.user ?? null, d.identity ?? null, d.identitiesOnly, d.jump ?? null]);
+}
+
+/** May this save write in place without asking? Never with "atomic saves only"; otherwise once the user accepted it for this
+ *  server (in this session: the acceptance is not saved, so no list of servers ends up in state.json or a backup). */
+export function inPlaceAllowed(atomicOnly: boolean, accepted: ReadonlySet<string>, key: string): boolean {
+  return !atomicOnly && accepted.has(key);
+}
 
 /** A list entry the Edit action applies to: a file (or a link to one) within the size cap. */
 export function canEdit(e: Pick<Entry, 'isDir' | 'size'>): boolean {

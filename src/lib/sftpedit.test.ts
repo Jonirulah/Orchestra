@@ -81,3 +81,33 @@ test('the one byte count the editor keeps decides the save check exactly as enco
   }
   assert.equal(savedBytes(near, 'lf', true), MAX_EDIT, 'LF + BOM lands exactly on the cap');
 });
+
+// ---------- non-atomic saves (audit P-21, owner decision D5) ----------
+
+test('edit: a non-atomic save is allowed only after the warning, per server, and never with "atomic saves only"', async () => {
+  const { inPlaceAllowed, inPlaceKey, notAtomicReason } = await import('./sftpedit.ts');
+  const { DEFAULTS, clampSettings } = await import('./settings.ts');
+  const a = { host: 'a.example', port: 22, user: 'dev', identitiesOnly: false };
+  const k = inPlaceKey(a);
+  // The login (vault entry name, dialog label) is not part of the server; anything sameDest compares is.
+  assert.equal(inPlaceKey({ ...a, secretKey: 'host:h1:password', hostId: 'h1' }), k);
+  for (const d of [{ host: 'b.example' }, { port: 2222 }, { user: 'root' }, { identity: 'C:/k/id' }, { identitiesOnly: true }, { jump: 'bastion' }]) {
+    assert.notEqual(inPlaceKey({ ...a, ...d }), k, JSON.stringify(d));
+  }
+  const accepted = new Set<string>();
+  assert.equal(inPlaceAllowed(false, accepted, k), false, 'the first time it asks');
+  accepted.add(k);
+  assert.equal(inPlaceAllowed(false, accepted, k), true);
+  assert.equal(inPlaceAllowed(false, accepted, inPlaceKey({ ...a, host: 'b.example' })), false, 'another server asks again');
+  assert.equal(inPlaceAllowed(true, accepted, k), false, 'atomic only wins over an earlier acceptance');
+  assert.equal(notAtomicReason('owner'), 'owner');
+  assert.equal(notAtomicReason(' link '), 'link');
+  assert.equal(notAtomicReason('???'), 'norename');
+  assert.deepEqual(errorKey('Error: E_NOTATOMIC: denied'), { key: 'files.err.notatomic', detail: 'denied' });
+  assert.deepEqual(errorKey('E_DESTCHANGED'), { key: 'files.err.destchanged', detail: '' });
+  // The setting: off by default, kept as a boolean; nothing about accepted servers is saved.
+  assert.equal(DEFAULTS.sftpAtomicOnly, false);
+  assert.equal(clampSettings({ sftpAtomicOnly: true }).sftpAtomicOnly, true);
+  assert.equal(clampSettings({ sftpAtomicOnly: 'yes' }).sftpAtomicOnly, false);
+  assert.ok(!Object.keys(DEFAULTS).some((x) => /inplace/i.test(x)));
+});

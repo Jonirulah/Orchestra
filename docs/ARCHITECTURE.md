@@ -422,7 +422,13 @@ double-click.
   and JSON hosts files, both through backup.ts `sanitizeHost`; updates go through `saveHost` (hostgrants.ts drops).
 - **Dropped files** (`sftp_drop.rs`, `dropupload.ts`, `imagepasterun.ts`): the Files drawer's SFTP client uploads into a private
   folder per drop; the store remembers, per pane, the destination it was launched for and what it uploaded, and deletes it when
-  the pane closes (grouped per server).
+  the pane closes (grouped per server). A drop or pasted image records a ticket when it starts (`typeTicket`: the pane's launch
+  generation from `terminals.ts` `launchGen`, its destination, the tab and focused pane) and types its result only if
+  `canTypeNow` still matches it.
+- **Files drawer targets** (`sftp.ts` `dirBase` / `dirBaseValid` / `nextGen`, `transferDest`): every drawer action and transfer
+  carries the host, the SFTP target it was listed from, the folder and the listing generation it started on, and is dropped
+  rather than run elsewhere. The editor's in-place save needs an explicit `inPlaceOk` (`sftp_text.rs` `E_NOTATOMIC`; the
+  accepted servers live in memory in `files.svelte.ts`).
 
 ## Instances, single instance, reload guard (`instance.rs`, `single.rs`, `reloadguard.ts`)
 

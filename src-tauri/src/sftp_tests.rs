@@ -168,9 +168,12 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                     }
                     FXP_STAT | FXP_LSTAT => {
                         let path = rd.string().unwrap();
-                        match fs.get(&path) {
+                        // A `ghost` file appears between a check and the write: stat says there is none, an exclusive open finds it.
+                        match fs.get(&path).filter(|_| !path.contains("ghost")) {
                             Some(nd) => {
                                 let mut b = idb.clone();
+                                // A `swapped` file was replaced by a symlink to a file: lstat sees the link, stat the file.
+                                let nd = if t == FXP_LSTAT && path.contains("swapped") { &Node::Link } else { nd };
                                 b.extend(attrs(nd, modes.get(&path), owners.get(&path), &path));
                                 send(&mut queued, FXP_ATTRS, b);
                             }
@@ -888,7 +891,7 @@ fn text_save_retry_after_a_cut_in_place_write_overwrites() {
     c.init().unwrap();
     let t = c.read_text("/home/u/conf.ini").unwrap();
     c.upload(&mut &b"a="[..], "/home/u/conf.ini", true, &AtomicBool::new(false), &mut |_| {}).unwrap();
-    let o = SaveOpts { expect: Some(&t.sha256), force: false, tmp: ".conf.ini.orchestra-0000000a.tmp", mode: None };
+    let o = SaveOpts { expect: Some(&t.sha256), force: false, tmp: ".conf.ini.orchestra-0000000a.tmp", mode: None, in_place_ok: true };
     let e = c.write_text_with(&t.path, b"full text", &o, &Cell::new(false)).unwrap_err();
     assert!(e.starts_with(E_CHANGED), "without the flag it is a change: {e}");
     c.write_text_with(&t.path, b"full text", &o, &Cell::new(true)).unwrap();
@@ -904,9 +907,126 @@ fn text_save_recreates_a_deleted_file_with_its_mode() {
     let t = c.read_text("/home/u/conf.ini").unwrap();
     assert_eq!(t.perm, 0o600);
     c.remove("/home/u/conf.ini").unwrap();
-    let o = SaveOpts { expect: Some(&t.sha256), force: true, tmp: ".conf.ini.orchestra-0000000b.tmp", mode: Some(t.perm) };
+    let o = SaveOpts { expect: Some(&t.sha256), force: true, tmp: ".conf.ini.orchestra-0000000b.tmp", mode: Some(t.perm), in_place_ok: true };
     c.write_text_with(&t.path, b"back", &o, &Cell::new(false)).unwrap();
     assert_eq!(c.stat("/home/u/conf.ini").unwrap().unwrap().perm.unwrap() & 0o7777, 0o600);
+}
+
+/// A strict save (`in_place_ok: false`) of `path`: the error code and what the file holds afterwards.
+fn strict_save(opts: Fake, path: &str, tmp: &str) -> (String, Vec<u8>, HashMap<String, Node>) {
+    let (mut c, h) = fake_server_with(text_fs(), usize::MAX, 50, opts);
+    c.init().unwrap();
+    let t = c.read_text(path).unwrap();
+    let o = SaveOpts { expect: Some(&t.sha256), force: false, tmp, mode: None, in_place_ok: false };
+    let e = c.write_text_with(&t.path, b"new", &o, &Cell::new(false)).unwrap_err();
+    drop(c);
+    let fs = h.join().unwrap();
+    let now = file_of(&fs, path);
+    (e, now, fs)
+}
+
+#[test]
+fn text_save_never_goes_in_place_unless_allowed() {
+    // Audit P-21: every reason the atomic route can't be used stops the save before the file is touched.
+    for (opts, path, tmp, why) in [
+        (Fake::default(), "/home/u/conf.ini", ".conf.ini.orchestra-00000010.tmp", "norename"),
+        (Fake { posix_rename: true, ..Default::default() }, "/home/u/ro/app.conf", ".app.conf.orchestra-00000011.tmp", "denied"),
+        (Fake { posix_rename: true, new_uid: 0 }, "/home/u/conf.ini", ".conf.ini.orchestra-00000012.tmp", "owner"),
+        (Fake { posix_rename: true, ..Default::default() }, "/home/u/conf.ini", ".conf.ini.nochmod-2.tmp", "owner"),
+    ] {
+        let (e, now, fs) = strict_save(opts, path, tmp);
+        assert_eq!(e, format!("{E_NOTATOMIC}: {why}"), "{path} {tmp}");
+        assert_ne!(now, b"new".to_vec(), "{why}: the file is untouched");
+        no_temp_left(&fs);
+    }
+}
+
+#[test]
+fn text_save_strict_still_reports_conflicts_first_and_saves_atomically() {
+    // A change on the server is still a conflict (it is checked before the route), not "not atomic".
+    let (mut c, h) = fake_server(text_fs(), usize::MAX, 50);
+    c.init().unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    c.upload(&mut &b"other"[..], "/home/u/conf.ini", true, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let o = SaveOpts { expect: Some(&t.sha256), force: false, tmp: ".conf.ini.orchestra-00000013.tmp", mode: None, in_place_ok: false };
+    let e = c.write_text_with(&t.path, b"new", &o, &Cell::new(false)).unwrap_err();
+    assert!(e.starts_with(E_CHANGED), "{e}");
+    // Forcing past the conflict on a server without posix-rename is still refused in place.
+    let o = SaveOpts { force: true, ..o };
+    let e = c.write_text_with(&t.path, b"new", &o, &Cell::new(false)).unwrap_err();
+    assert!(e.starts_with(E_NOTATOMIC), "{e}");
+    // Allowed: in place, and the result says so.
+    let o = SaveOpts { in_place_ok: true, ..o };
+    assert!(c.write_text_with(&t.path, b"new", &o, &Cell::new(false)).unwrap().in_place);
+    drop(c);
+    assert_eq!(file_of(&h.join().unwrap(), "/home/u/conf.ini"), b"new");
+    // With posix-rename the strict save is atomic, and says it was not in place.
+    let (mut c, h) = fake_server_with(text_fs(), usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    let o = SaveOpts { expect: Some(&t.sha256), force: false, tmp: ".conf.ini.orchestra-00000014.tmp", mode: None, in_place_ok: false };
+    assert!(!c.write_text_with(&t.path, b"atomic", &o, &Cell::new(false)).unwrap().in_place);
+    // Recreating a deleted file is a plain create, allowed in strict mode.
+    c.remove("/home/u/conf.ini").unwrap();
+    let o = SaveOpts { force: true, mode: Some(0o640), ..o };
+    let r = c.write_text_with(&t.path, b"back", &o, &Cell::new(false)).unwrap();
+    assert!(!r.in_place);
+    drop(c);
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, "/home/u/conf.ini"), b"back");
+    no_temp_left(&fs);
+}
+
+#[test]
+fn text_save_recreate_never_truncates_a_file_that_appeared_meanwhile() {
+    // Forcing the save of a deleted file creates it exclusively: if one appeared after the check, it is a change, untouched.
+    let mut fs = text_fs();
+    fs.insert("/home/u/ghost.txt".into(), Node::File(b"someone else's".to_vec()));
+    let (mut c, h) = fake_server_with(fs, usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    let o = SaveOpts { expect: Some("x"), force: true, tmp: ".ghost.txt.orchestra-00000016.tmp", mode: Some(0o644), in_place_ok: true };
+    let started = Cell::new(false);
+    let e = c.write_text_with("/home/u/ghost.txt", b"mine", &o, &started).unwrap_err();
+    assert!(e.starts_with(E_CHANGED), "{e}");
+    assert!(!started.get(), "nothing of ours was written");
+    drop(c);
+    assert_eq!(file_of(&h.join().unwrap(), "/home/u/ghost.txt"), b"someone else's");
+}
+
+#[test]
+fn text_save_to_a_path_that_became_a_link_is_a_change() {
+    // The editor saves to the realpath it read; a symlink there now was put after opening: a conflict, even with the
+    // same content and even when in-place saves are allowed. Overwriting (force) writes through it, in place.
+    let mut fs = text_fs();
+    fs.insert("/home/u/swapped.conf".into(), Node::File(b"same".to_vec()));
+    let (mut c, h) = fake_server_with(fs, usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    let expect = sha256_hex(b"same");
+    let o = SaveOpts { expect: Some(&expect), force: false, tmp: ".swapped.conf.orchestra-00000017.tmp", mode: None, in_place_ok: true };
+    let e = c.write_text_with("/home/u/swapped.conf", b"new", &o, &Cell::new(false)).unwrap_err();
+    assert!(e.starts_with(E_CHANGED), "{e}");
+    let o = SaveOpts { force: true, in_place_ok: false, ..o };
+    let e = c.write_text_with("/home/u/swapped.conf", b"new", &o, &Cell::new(false)).unwrap_err();
+    assert_eq!(e, format!("{E_NOTATOMIC}: link"));
+    let o = SaveOpts { in_place_ok: true, ..o };
+    assert!(c.write_text_with("/home/u/swapped.conf", b"new", &o, &Cell::new(false)).unwrap().in_place);
+    drop(c);
+    let fs = h.join().unwrap();
+    assert_eq!(file_of(&fs, "/home/u/swapped.conf"), b"new");
+    no_temp_left(&fs);
+}
+
+#[test]
+fn text_save_strict_retry_of_a_cut_in_place_write_finishes_it() {
+    // `started` means the user's in-place save was already under way: the retry completes it rather than refusing.
+    let (mut c, h) = fake_server(text_fs(), usize::MAX, 50);
+    c.init().unwrap();
+    let t = c.read_text("/home/u/conf.ini").unwrap();
+    c.upload(&mut &b"a="[..], "/home/u/conf.ini", true, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let o = SaveOpts { expect: Some(&t.sha256), force: false, tmp: ".conf.ini.orchestra-00000015.tmp", mode: None, in_place_ok: false };
+    assert!(c.write_text_with(&t.path, b"full text", &o, &Cell::new(true)).unwrap().in_place);
+    drop(c);
+    assert_eq!(file_of(&h.join().unwrap(), "/home/u/conf.ini"), b"full text");
 }
 
 #[test]

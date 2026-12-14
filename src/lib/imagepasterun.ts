@@ -2,8 +2,8 @@
 // notifies with a toast. Separate from the pure module so that one can be tested without Tauri.
 import * as be from './backend.ts';
 import { t } from './i18n.ts';
-import { CLAUDE_IMAGE_PASTE, planDrop, quoteFor, quotePosix, tooLargeMb, uploadDest } from './imagepaste.ts';
-import type { PasteAction, PasteTarget } from './imagepaste.ts';
+import { CLAUDE_IMAGE_PASTE, planDrop, quoteFor, quotePosix, tooLargeMb } from './imagepaste.ts';
+import type { PasteAction, PasteTarget, UploadDest } from './imagepaste.ts';
 import { dropText, skippedNotices } from './dropupload.ts';
 import type { DropResult } from './dropupload.ts';
 import type { Host } from './model.ts';
@@ -26,22 +26,31 @@ function failText(e: unknown, key: 'imagepaste.failed' | 'imagepaste.uploadFaile
 
 const hostLabel = (h: Host): string => h.name || h.host;
 
-/** Uploads a local file to the host and returns the remote path already quoted (with an "uploading…" notice). */
-async function upload(io: PasteIO, h: Host, path: string): Promise<string> {
+/** Uploads a local file to `dest` (the host's target when the paste started) and returns the remote path already quoted (with
+ *  an "uploading…" notice). */
+async function upload(io: PasteIO, h: Host, dest: UploadDest, path: string): Promise<string> {
   io.toast(t('imagepaste.uploading', { host: hostLabel(h) }));
-  const dest = uploadDest(h);
   await be.sshLoginRetry(dest).catch(() => {}); // a fresh paste may ask again after an earlier Cancel
   return quotePosix(await be.sshUploadImage(dest, path));
 }
 
-export async function runImagePaste(io: PasteIO, id: string, target: PasteTarget, action: PasteAction): Promise<void> {
+/** What the store fixes when a paste starts (audit TERM-01, TERM-16). */
+export interface PasteGuard {
+  /** SSH: where the image goes, fixed when the paste started (the pane's own server, checked by the store). */
+  dest?: UploadDest;
+  /** May the result still be typed into the pane: the same process (launch generation), server, tab and focused pane as when
+   *  the paste started? Checked after every await, right before typing. */
+  canType(): boolean;
+}
+
+export async function runImagePaste(io: PasteIO, id: string, target: PasteTarget, action: PasteAction, guard: PasteGuard): Promise<void> {
   if (action === 'text') return;
   if (action === 'ssh-unavailable') { io.toast(target.kind === 'ssh' && !target.alias ? t('drop.unsaved') : t('imagepaste.sshAlias')); return; }
   try {
     if (action === 'claude-key') {
       // Claude reads the clipboard itself: only check that there's an image (otherwise Alt+V wouldn't do anything useful).
       const info = await be.clipboardImageInfo();
-      if (!info) return;
+      if (!info || !guard.canType()) return; // the pane changed meanwhile: its shortcut is not sent to another process
       io.write(id, CLAUDE_IMAGE_PASTE);
       io.toast(t('imagepaste.pasted', { w: info.width, h: info.height }));
       return;
@@ -49,10 +58,16 @@ export async function runImagePaste(io: PasteIO, id: string, target: PasteTarget
     const saved = await be.clipboardImageToFile();
     if (!saved) return; // there was no image (right click with an empty clipboard)
     if (action === 'save-path') {
+      if (!guard.canType()) return;
       io.paste(id, quoteFor(target, saved.path));
     } else {
-      if (target.kind !== 'ssh' || !target.host) return;
-      try { io.paste(id, await upload(io, target.host, saved.path)); } catch (e) { io.toast(failText(e, 'imagepaste.uploadFailed')); return; }
+      if (target.kind !== 'ssh' || !target.host || !guard.dest) return;
+      let remote: string;
+      try { remote = await upload(io, target.host, guard.dest, saved.path); } catch (e) { io.toast(failText(e, 'imagepaste.uploadFailed')); return; }
+      // The upload can take long: a pane replaced or left meanwhile never gets the path typed (the clipboard still holds the
+      // image, so the path is only shown).
+      if (!guard.canType()) { io.toast(t('imagepaste.notTyped', { host: hostLabel(target.host), path: remote })); return; }
+      io.paste(id, remote);
     }
     io.toast(t('imagepaste.pasted', { w: saved.width, h: saved.height }));
   } catch (e) {
