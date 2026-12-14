@@ -57,7 +57,9 @@ The choice is remembered. Settings → Accounts has the same *Account order* and
 
 Right-click an account: **New terminal with this account**, **Sign in…** / **Sign in again…**, **Check sign-in status**, **Rename**,
 **Change color**, **Open folder in Explorer**, **Copy folder path**, **Remove from Orchestra**. Removing only forgets the account
-here: its folder and sign-in are never deleted. Settings → Accounts → **Restore N removed** brings them back.
+here: its folder and sign-in are never deleted. Settings → Accounts → **Restore N removed** brings them back. If the account has a
+token for SSH hosts, the token is deleted from Windows Credential Manager first; if that fails, the account stays (with a message)
+so you can try again, instead of leaving a token behind with no card to remove it.
 
 **Same subscription as…** (on a Claude account's card in Settings → Accounts, folder or token-only): link accounts that are the
 same Claude plan, for example a folder account and a token-only account made from it. Linked accounts share their usage bars and
@@ -182,8 +184,8 @@ The **layers** button next to the tabs lists your saved tabs and, below them, th
   this computer). If its tab is already open, Orchestra goes there instead. **Open a copy** (the **+** in the list) makes an unlinked
   tab with new conversations: use it for a tab you keep as a template.
 - **Keep saved tabs up to date** (Settings → General, on by default; off if you already had saved tabs when you updated): a linked tab updates its saved copy by itself when you open,
-  close or move panes, change the layout or the conversation; renaming the tab renames it too when that name is free. Off: it only
-  changes when you overwrite it.
+  close or move panes, change the layout or the conversation; renaming the tab renames it too when that name is free. Closing a
+  linked tab right after a change still saves that change into it. Off: it only changes when you overwrite it.
 - **Duplicate** keeps remote panes too, with new conversations (and new kept-alive sessions).
 - **Recently closed**: closing a tab keeps it here (the last 20) with its conversations and kept-alive sessions; click it to
   reopen it exactly as it was. Kept-alive sessions of a closed tab keep running on the server until you reopen it; when a tab
@@ -241,7 +243,8 @@ in there and without installing anything.
    its scrollback until you do.
 3. **Settings → Accounts**, on that account's card: paste it in *Token for SSH hosts* and **Save**. It goes to the Windows Credential
    Manager and is never shown again; *Remove token* deletes it (removing the account does too) and turns that account's Claude
-   panes into plain SSH panes, ending their kept-alive sessions on the server.
+   panes into plain SSH panes, ending their kept-alive sessions on the server. If Credential Manager can't be read when Orchestra
+   starts, the tokens stay as they were and a message says how many were not checked (they are checked again at the next start).
 4. **The host key must already be known**: connect once to the host with a normal pane and accept its fingerprint. Remote Claude panes
    never accept an unknown key.
 5. Optional: in the host dialog, **Claude folder on this host** (`~`, `~/app` or `/srv/app`; empty = `~`).
@@ -1592,6 +1595,14 @@ Settings → Data → **Full backup**.
 - **Not included**: saved passwords and key passphrases (they stay in Windows Credential Manager), your Claude / Codex / opencode
   logins and tokens, the usage-query switch, and the live state of open panes. On the new computer you enter the passwords again and
   sign in to each agent again, or use the encrypted backup below.
+- **Agent environment variables**: the box under the export buttons lists the names of your own variables (Settings → Agents and
+  each account; never their values). Their values are **left out** unless you tick **Include their values in this export**, which
+  counts for the next export only (Save, Copy, Export now and *Copy as JSON*) and then clears itself. Leaving them out is the
+  recommended choice: an import keeps the variables already on that computer. Variables whose name looks like a secret (`…TOKEN`,
+  `…PASSWORD`, `…_KEY`…) are never exported. The code-mode and subagent switches always travel.
+- **Every export is checked**: Orchestra reads the file back the way an import would before saving it. If an import would refuse it
+  (for example over the 5 MB limit), nothing is written and the message says why; if an import would leave something out, the file is
+  saved and the message names what. Up to 500 tabs with 256 panes each fit.
 - **Import everything → Choose file…** (or paste the JSON and **Read pasted backup**). The file is checked first and a summary lists
   what it contains with a checkbox per section. Choose **Merge** (add what is missing; duplicates are skipped) or **Replace** (the
   ticked sections become the file's; running terminals in replaced workspaces are closed; needs a second click).
@@ -1604,6 +1615,9 @@ Settings → Data → **Full backup**.
   current state in `%APPDATA%\dev.orchestra.app\backups\state-<time>.json` (the `backups` folder next to `state.json`; with
   `ORCHESTRA_DATA_DIR`, inside that folder) and keeps the **last 5**. The result line shows the file's path. If the copy cannot be
   written, nothing is imported. To go back: quit Orchestra, copy that file over `state.json`, and start Orchestra again.
+- **Done means saved.** The import reports success only once the restored state is on disk. If it can't be written, the message
+  says so: the import is in the window but not saved yet; press **Retry** in the save banner (until then, restarting brings back the
+  previous state).
 - The copy is the same as `state.json`, so treat it the same way: it is **as sensitive as `state.json`** and lives next to it. It holds
   your custom agent environment variables exactly as you typed them (an `ANTHROPIC_API_KEY` you set there is in it too). Saved
   passwords, passphrases and tokens are never in it (they stay in Credential Manager), and an import that wrote some is not undone
@@ -1621,6 +1635,10 @@ Opt-in, next to the plain export: **Encrypted backup, with saved secrets**.
   keys** of your hosts.
 - **Claude account tokens** only if you tick **Also include Claude account tokens** when exporting (off by default): anyone with the
   file and its passphrase can use those accounts until you revoke the tokens.
+- **Agent environment variables**: like the plain export, their values are left out unless you tick **Include their values in this
+  export** in this section (its own box; it clears after each export).
+- **Saved-tab links**: a tab linked to a saved tab stays linked after a restore (with *Keep saved tabs up to date* on, only while the
+  restored tab still matches its saved copy). *Merge* links it only to the saved tab it brought in, never to one you already had.
 - **Never included**: SSH private keys, local Claude / Codex / opencode / Antigravity sign-ins and local conversations. On the new
   computer, copy your keys and sign in again.
 - **Export**: type a passphrase twice (at least 12 characters with 6 different ones; avoid runs like `abcd`, the word "orchestra" and

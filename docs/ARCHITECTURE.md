@@ -531,6 +531,14 @@ accounts, MCP and usage like `init()` does. Merge dedupes by id, then by `user@h
 content, and gives colliding entries new ids, remapping pane `ref`s. Replace swaps the ticked sections. Workspaces are applied **in place**,
 not with a window reload: the panes being replaced are disposed (`T.dispose` kills their PTY) and the new ones launch when mounted; a reload
 would leave the old PTYs running in the backend. The `format` number gates future changes (a newer file is refused with a clear message).
+`applyBackupState()` is async and resolves only once `flushState()` has the restored state on disk; the page reports success and
+deletes stale vault entries after that. Every export goes through `checkExport(file, { full })`, which reads the generated JSON back with
+`parseBackup` in the same mode and refuses (or names the losses of) what the importer would not take; the environment rows an export
+carries come from `envForBackup` (D9), and an import merges them with the rows here through `restoreEnv`.
+
+Account tokens (`vaultops.ts`, pure): `verifyTokenFlags` (three-state, on top of `secret_exists`, which errors when Credential
+Manager can't be read), `deleteTokenFor` (the awaited token delete of an account removal) and `createWithSecret` (token, account,
+acknowledged save, rollback) are what the store calls; the Rust side maps a `keyring` result with `vault::presence_of`.
 
 Before applying, the page awaits `AppState.safetyCopy()`: the state as `state.json` holds it (faithful; only the secret flags of hosts the
 import moves are cleared: `safetycopy.ts`), goes to the Rust command `state_safety_copy` (`store.rs`), which writes `<data dir>/backups/state-….json` and keeps
