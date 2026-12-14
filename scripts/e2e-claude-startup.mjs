@@ -3,15 +3,18 @@
 // pane in the home folder and a real account whose home folder is NOT trusted. A «claude.cmd» first in the PATH records
 // arguments and variables and calls the real claude.exe. The pane text is read from the xterm DOM (WebGL off with --disable-gpu --disable-3d-apis).
 // Spends no quota: no message is sent; it is killed at the end.
-// Usage: node scripts/e2e-claude-startup.mjs <orchestra.exe> <work folder> <account CLAUDE_CONFIG_DIR> <on|off>
+// Usage: node scripts/e2e-claude-startup.mjs <orchestra.exe> <scratch folder> <account CLAUDE_CONFIG_DIR> <on|off>
+// (each run works in a new folder made inside the scratch folder)
 // CAREFUL: writes projects[<home folder>].hasTrustDialogAccepted in that account's .claude.json (sets it to false at the start).
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { workDirOrExit } from './e2e-workdir.mjs';
 
-const [exe, work, accDir, mode] = process.argv.slice(2);
-if (!exe || !work || !accDir || !['on', 'off'].includes(mode)) { console.error('usage: e2e-claude-startup.mjs <exe> <workdir> <accDir> <on|off>'); process.exit(2); }
+const [exe, scratch, accDir, mode] = process.argv.slice(2);
+if (!exe || !scratch || !accDir || !['on', 'off'].includes(mode)) { console.error('usage: e2e-claude-startup.mjs <exe> <scratch folder> <accDir> <on|off>'); process.exit(2); }
+const work = workDirOrExit(scratch, 'claude-startup', [accDir]);
 const on = mode === 'on';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
@@ -28,7 +31,6 @@ function setTrust(v) { // as in phase 0: atomic read-modify-write, only this key
   const tmp = cfgJson + '.e2e.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(j, null, 2)); fs.renameSync(tmp, cfgJson);
 }
 
-fs.rmSync(work, { recursive: true, force: true });
 for (const d of ['bin', 'data', 'wv']) fs.mkdirSync(P(d), { recursive: true });
 fs.writeFileSync(P('bin/claude.cmd'), [
   '@echo ARGS=%* SUB=%CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS% SES=%CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION% CFG=%CLAUDE_CONFIG_DIR% CWD=%CD%>> "%~dp0shim.log"',

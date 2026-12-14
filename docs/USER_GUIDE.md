@@ -1344,15 +1344,15 @@ everything about it says *experimental (not verified live)* until the check at t
 - **Verifying it for real**, once you have installed Codex CLI yourself and signed in a **test** account in a folder of its own:
 
   ```
-  node scripts/e2e-si-codex.mjs <orchestra.exe> <work folder> <test CODEX_HOME> --preflight
-  node scripts/e2e-si-codex.mjs <orchestra.exe> <work folder> <test CODEX_HOME>
+  node scripts/e2e-si-codex.mjs <orchestra.exe> <scratch folder> <test CODEX_HOME> --preflight
+  node scripts/e2e-si-codex.mjs <orchestra.exe> <scratch folder> <test CODEX_HOME>
   ```
 
   The first line only says what is missing (Codex CLI absent, too old for these hooks, hooks turned off, test account not
   signed in) and starts nothing. The second opens a separate Orchestra with its own data folder, one Codex terminal in a scratch
   repository, and types three prompts: a trivial question (must not be held), a small edit of an ordinary file (must not be
   held) and an edit under `net/` (must be held once until Second Opinion is consulted). It prints each check as PASS or FAIL and
-  writes `result.json` in the work folder. It spends a few thousand tokens of that test account; the script itself writes
+  writes `result.json` in the folder of the run (a new one inside the scratch folder; the script prints it). It spends a few thousand tokens of that test account; the script itself writes
   nothing in the account's folder (Codex keeps its sessions there as always). It runs Codex without approvals in the scratch
   repository, so Orchestra also passes Codex's flag that skips the hook review; add `--review` to go through *Hooks need
   review* by hand instead (only the first prompt is run then). `--help` lists the options. Until this has passed, nothing above
@@ -1411,8 +1411,8 @@ that you install per account. Orchestra never installs it by itself.
   model by default):
 
   ```
-  node scripts/e2e-si-agy.mjs <orchestra.exe> <work folder> --dry --replay
-  node scripts/e2e-si-agy.mjs <orchestra.exe> <work folder>
+  node scripts/e2e-si-agy.mjs <orchestra.exe> <scratch folder> --dry --replay
+  node scripts/e2e-si-agy.mjs <orchestra.exe> <scratch folder>
   ```
 
   The first line spends nothing: a separate Orchestra with its own data folder and a scratch agy configuration folder,

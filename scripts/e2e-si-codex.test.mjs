@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { paneCommand, parseArgs, preflight, preflightReport, psWord, shadowFacts, stopsOf, usage, WORK_MARK, workFolderProblem } from './e2e-si-codex.mjs';
+import { paneCommand, parseArgs, preflight, preflightReport, psWord, shadowFacts, stopsOf, usage } from './e2e-si-codex.mjs';
+import { MARK } from './e2e-workdir.mjs';
 import { codexHookOverride, withCodexHooks } from '../src/lib/codexhooks.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -19,52 +20,50 @@ const WIN = process.platform === 'win32';
 const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'PreModelRequest'];
 const doctor = (state, more = {}) => ({ state, cli: 'C:\\x\\codex.cmd', version: '0.174.0', checkedVersion: '0.174.0', hooksFeature: true, lastHookSecs: null, verified: 'docs-only', ...more });
 
-test('the work folder is deleted only when it is new, empty or its own; never the account folder', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-e2e-work-'));
+test('the scratch folder: the account folder given in its place is refused, and nothing given is deleted', () => {
+  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-e2e-work-')));
   try {
     const home = path.join(tmp, 'home');
     fs.mkdirSync(home);
     fs.writeFileSync(path.join(home, 'auth.json'), '{}');
-    assert.equal(workFolderProblem(path.join(tmp, 'new'), home), '');
-    fs.mkdirSync(path.join(tmp, 'empty'));
-    assert.equal(workFolderProblem(path.join(tmp, 'empty'), home), '');
-    const mine = path.join(tmp, 'mine');
-    fs.mkdirSync(mine);
-    fs.writeFileSync(path.join(mine, WORK_MARK), '');
-    fs.writeFileSync(path.join(mine, 'result.json'), '{}');
-    assert.equal(workFolderProblem(mine, home), '');
     const theirs = path.join(tmp, 'theirs');
     fs.mkdirSync(theirs);
     fs.writeFileSync(path.join(theirs, 'thesis.txt'), 'years of work');
-    assert.match(workFolderProblem(theirs, home), /was not made by this script/);
-    // The two paths given the wrong way round: the account folder would be the one deleted.
-    assert.match(workFolderProblem(home, path.join(tmp, 'new')), /was not made by this script/);
-    assert.match(workFolderProblem(home, home), /is the work folder or inside it/);
-    assert.match(workFolderProblem(tmp, home), /is the work folder or inside it/);
-    assert.match(workFolderProblem(path.join(home, 'w'), home), /inside the test CODEX_HOME/);
-    // The script itself refuses before it deletes or starts anything (exit 2), in both modes.
     const script = path.join(HERE, 'e2e-si-codex.mjs');
-    for (const [work, acc] of [[theirs, home], [home, path.join(tmp, 'new')]]) {
+    const run = (work, acc, more = []) => spawnSync(process.execPath, [script, path.join(tmp, 'no.exe'), work, acc, ...more], { encoding: 'utf8', windowsHide: true });
+    // The two paths given the wrong way round, or the work folder inside the account: refused before anything starts (exit 2).
+    for (const [work, acc] of [[home, path.join(tmp, 'new')], [home, home], [path.join(home, 'w'), home]]) {
       for (const more of [[], ['--preflight']]) {
-        const r = spawnSync(process.execPath, [script, path.join(tmp, 'no.exe'), work, acc, ...more], { encoding: 'utf8', windowsHide: true });
+        const r = run(work, acc, more);
         assert.equal(r.status, 2, r.stderr);
-        assert.match(r.stderr, /was not made by this script/);
+        assert.match(r.stderr, /scratch folder refused: .*(account folder|wrong way round)/);
       }
     }
-    assert.equal(fs.readFileSync(path.join(theirs, 'thesis.txt'), 'utf8'), 'years of work');
-    assert.equal(fs.existsSync(path.join(home, 'auth.json')), true);
-    // A folder of its own is used again, and marked so the next run may delete it.
-    const ok = spawnSync(process.execPath, [script, path.join(tmp, 'no.exe'), path.join(tmp, 'new'), home, '--preflight'], { encoding: 'utf8', windowsHide: true });
+    assert.deepEqual(fs.readdirSync(home), ['auth.json']);
+    assert.equal(fs.existsSync(path.join(tmp, 'new')), false);
+    // A folder with files of somebody else is only a parent: a new folder of the run is made in it, nothing else changes.
+    const ok = run(theirs, home, ['--preflight']);
     assert.equal(ok.status, 3, ok.stderr);
     assert.match(ok.stderr, /MISSING: Orchestra's exe was not found/);
-    assert.equal(fs.existsSync(path.join(tmp, 'new', WORK_MARK)), true);
-    assert.equal(workFolderProblem(path.join(tmp, 'new'), home), '');
+    const made = fs.readdirSync(theirs).filter((n) => n.startsWith('orchestra-e2e-si-codex-'));
+    assert.equal(made.length, 1);
+    assert.equal(fs.existsSync(path.join(theirs, made[0], MARK)), true);
+    assert.match(ok.stdout, new RegExp(`this run's folder is .*${made[0]}`));
+    assert.equal(fs.readFileSync(path.join(theirs, 'thesis.txt'), 'utf8'), 'years of work');
+    // The next run deletes the folder of that one (it is over), and only that.
+    const again = run(theirs, home, ['--preflight']);
+    assert.equal(again.status, 3, again.stderr);
+    assert.match(again.stdout, /deleted the folder of an earlier run/);
+    const now = fs.readdirSync(theirs).filter((n) => n.startsWith('orchestra-e2e-si-codex-'));
+    assert.equal(now.length, 1);
+    assert.notEqual(now[0], made[0]);
+    assert.deepEqual(fs.readdirSync(theirs).filter((n) => !n.startsWith('orchestra-e2e-')), ['thesis.txt']);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 test('usage: the arguments, the three prompts and the exit codes are said', () => {
   const u = usage();
-  for (const word of ['<orchestra.exe>', '<work folder>', '<test CODEX_HOME>', '--preflight', '--review', '--advisor-claude', 'trivial question', 'ordinary file', 'net/', 'Exit code']) assert.ok(u.includes(word), word);
+  for (const word of ['<orchestra.exe>', '<scratch folder>', 'NEW folder', 'refused', '<test CODEX_HOME>', '--preflight', '--review', '--advisor-claude', 'trivial question', 'ordinary file', 'net/', 'Exit code']) assert.ok(u.includes(word), word);
   assert.deepEqual(parseArgs(['a.exe', 'w', 'home']), { exe: 'a.exe', work: 'w', accDir: 'home', preflight: false, review: false, advisorClaude: '', model: '', help: false, error: '' });
   const full = parseArgs(['--preflight', 'a.exe', '--model', 'gpt-x', 'w', '--advisor-claude', 'C:\\t\\.claude-t', 'home', '--review']);
   assert.deepEqual([full.preflight, full.review, full.model, full.advisorClaude, full.exe, full.work, full.accDir, full.error], [true, true, 'gpt-x', 'C:\\t\\.claude-t', 'a.exe', 'w', 'home', '']);

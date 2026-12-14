@@ -22,7 +22,8 @@
 // <work>/fixtures/ gets them scrubbed (no user folder, no ids of the run).
 // CAREFUL: result.json and the screenshots stay in <work>; keep them out of the repository.
 // The app's own index of past sessions (<work>/data/history) is deleted at the end: see the note there.
-// Usage: node scripts/e2e-si-agy.mjs <orchestra.exe> <work folder> [model] [--dry] [--replay] [--turns=trivial,small,deny,risk] [--floor=0.06]
+// <work> is a new folder that each run makes inside the scratch folder given.
+// Usage: node scripts/e2e-si-agy.mjs <orchestra.exe> <scratch folder> [model] [--dry] [--replay] [--turns=trivial,small,deny,risk] [--floor=0.06]
 //   --dry: everything except the model turns (costs no quota).
 //   --replay: also give the installed plugin the recorded hook payloads of one real turn and read the indicator (costs
 //     no quota; with --dry it is the whole check that can be made without a model).
@@ -32,11 +33,13 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { workDirOrExit } from './e2e-workdir.mjs';
 
 const argv = process.argv.slice(2);
 const flags = argv.filter((a) => a.startsWith('--'));
-const [exe, work, modelArg] = argv.filter((a) => !a.startsWith('--'));
-if (!exe || !work) { console.error('usage: e2e-si-agy.mjs <exe> <workdir> [model] [--dry] [--replay] [--turns=a,b] [--floor=0.06]'); process.exit(2); }
+const [exe, scratch, modelArg] = argv.filter((a) => !a.startsWith('--'));
+if (!exe || !scratch) { console.error('usage: e2e-si-agy.mjs <exe> <scratch folder> [model] [--dry] [--replay] [--turns=a,b] [--floor=0.06]'); process.exit(2); }
+const work = workDirOrExit(scratch, 'si-agy');
 const dry = flags.includes('--dry');
 const replay = flags.includes('--replay');
 const wanted = flags.find((f) => f.startsWith('--turns='))?.slice(8).split(',').filter(Boolean) ?? ['trivial', 'small', 'deny', 'risk'];
@@ -77,7 +80,6 @@ const mask = (s) => (s ?? '').replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0
 // The agent folders of this machine stay out of the isolated Orchestra (its sidebar would list their accounts).
 const realDirs = fs.readdirSync(REALHOME, { withFileTypes: true }).filter((e) => e.isDirectory() && /^\.(claude|codex|opencode|antigravity|gemini)/i.test(e.name)).map((e) => path.join(REALHOME, e.name));
 
-fs.rmSync(work, { recursive: true, force: true });
 for (const d of ['data/addons/second-opinion', 'data/guard', 'wv', 'repo/net', 'repo/forbidden', 'capture', 'fixtures', 'home/.gemini/config/plugins/e2e-capture']) fs.mkdirSync(P(d), { recursive: true });
 const HOME = P('home');
 const GEMINI = P('home', '.gemini');

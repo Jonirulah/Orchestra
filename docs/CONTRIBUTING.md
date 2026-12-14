@@ -44,6 +44,15 @@ make Orchestra read another ssh config for the *From ~/.ssh/config* list and the
 `e2e-ssh-config` (`npx tauri build -- --features e2e-ssh-config`, what `scripts/e2e-ssh-flags-ui.mjs` needs); `scripts/release.mjs`
 refuses an exe that carries them.
 
+The end-to-end scripts (`scripts/e2e-*.mjs`) take a **scratch folder**, and each run works in a new folder that it makes inside
+it (`orchestra-e2e-<script>-<time>-<random>`, with an ownership marker `.orchestra-e2e-workdir`; the script prints its path).
+Nothing given on the command line is deleted: the only folders removed are those that earlier, finished runs of the same
+script left in that scratch folder, recognised by their marker. A drive or share root, your home folder (or a folder that holds
+it), the repository, folders of accounts or configuration (`.claude*`, `.codex*`, `.gemini*`, `.ssh`…), a folder that holds
+account files (`.credentials.json`, `auth.json`…), the account folder given to the same script and links (symbolic links,
+junctions) are refused as the scratch folder. `scripts/e2e-workdir.mjs` does it; a new e2e script must use it too
+(`scripts/e2e-workdir.test.mjs` checks that every one does).
+
 ## Scripts and checks
 
 | Command | What it does |

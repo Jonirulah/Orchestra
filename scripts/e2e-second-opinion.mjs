@@ -3,18 +3,21 @@
 // its own ORCHESTRA_DATA_DIR + WEBVIEW2_USER_DATA_FOLDER, every real agent folder in ignoredDirs and theme sync off.
 // Before and after it looks at the real config files (~/.claude*, ~/.codex*, ~/.gemini, ~/.antigravity*, ~/.opencode*)
 // to check that none was written.
-// Usage: node scripts/e2e-second-opinion.mjs <orchestra.exe> <work folder> [--no-node]
+// Usage: node scripts/e2e-second-opinion.mjs <orchestra.exe> <scratch folder> [--no-node]
+//   (each run works in a new folder made inside the scratch folder: <work> above)
 //   normal:    ticks the .claude-x account → entry written, `claude mcp list` sees it connected; unticks → removed.
 //   --no-node: PATH without Node: the card says so and does not let you tick or apply.
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { workDirOrExit } from './e2e-workdir.mjs';
 
 const args = process.argv.slice(2);
 const noNode = args.includes('--no-node');
-const [exe, work] = args.filter((a) => !a.startsWith('--'));
-if (!exe || !work) { console.error('usage: e2e-second-opinion.mjs <exe> <workdir> [--no-node]'); process.exit(2); }
+const [exe, scratch] = args.filter((a) => !a.startsWith('--'));
+if (!exe || !scratch) { console.error('usage: e2e-second-opinion.mjs <exe> <scratch folder> [--no-node]'); process.exit(2); }
+const work = workDirOrExit(scratch, 'second-opinion');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
 const REAL = process.env.USERPROFILE;
@@ -44,7 +47,6 @@ const snapshot = () => Object.fromEntries(watched().map((f) => { const s = fs.st
 const realDirs = fs.readdirSync(REAL, { withFileTypes: true }).filter((e) => e.isDirectory() && AGENT_RE.test(e.name)).map((e) => path.join(REAL, e.name));
 
 // ---- test environment ----
-fs.rmSync(work, { recursive: true, force: true });
 for (const d of ['home/.claude-x', 'home/.antigravity-test/.gemini/antigravity-cli', 'data', 'wv']) fs.mkdirSync(P(d), { recursive: true });
 const ACC = P('home', '.claude-x');
 const AGY = P('home', '.antigravity-test');
