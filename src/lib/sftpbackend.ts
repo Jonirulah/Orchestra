@@ -135,20 +135,24 @@ export async function sftpReadText(dest: SftpDest, path: string): Promise<TextFi
 }
 
 /** Saves the editor's text. `expect` = `sha256` of what was opened; E_CHANGED / E_GONE unless `force`. `mode` recreates a
- *  deleted file with the permissions it had. */
-export async function sftpWriteText(dest: SftpDest, path: string, text: string, bom: boolean, expect: string | null, force: boolean, mode: number | null): Promise<Saved> {
+ *  deleted file with the permissions it had. `inPlaceOk`: when the server can't replace the file atomically, write it in
+ *  place; otherwise `E_NOTATOMIC: <reason>` and nothing is written (sftp_text.rs). */
+export async function sftpWriteText(dest: SftpDest, path: string, text: string, bom: boolean, expect: string | null, force: boolean, mode: number | null, inPlaceOk: boolean): Promise<Saved> {
   if (!inTauri) {
     await new Promise((r) => setTimeout(r, 200));
     const n = demoFs.get(path);
     const cur = n && !n.dir ? demoText.get(path) ?? demoPlaceholder(path) : null;
     if (!force && cur === null && expect !== null) throw new Error(`E_GONE: ${path}`);
     if (!force && cur !== null && cur !== text && cur !== expect) throw new Error(`E_CHANGED: ${path}`);
+    // Demo: /etc behaves like a server without posix-rename (the editor's non-atomic warning).
+    const inPlace = cur !== null && cur !== text && path.startsWith('/etc/');
+    if (inPlace && !inPlaceOk) throw new Error('E_NOTATOMIC: norename');
     const mtime = Math.floor(Date.now() / 1000);
     demoText.set(path, text);
     df(path, text.length, mtime, n && !n.dir ? n.perm : 0o100000 | (mode ?? 0o644));
-    return { size: text.length, mtime, sha256: text };
+    return { size: text.length, mtime, sha256: text, inPlace };
   }
-  return invoke<Saved>('sftp_write_text', { dest, path, text, bom, expect, force, mode });
+  return invoke<Saved>('sftp_write_text', { dest, path, text, bom, expect, force, mode, inPlaceOk });
 }
 
 export async function sftpUpload(id: string, dest: SftpDest, local: string, dir: string, name: string, overwrite: boolean): Promise<void> {

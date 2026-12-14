@@ -1154,11 +1154,54 @@ connection. Saving asks before overwriting a change made on the server: Rust re-
 one it opened (a change in the instant between that check and the write is not caught). The atomic route creates the temporary
 file `0600` (never more readable than the original), checks its owner and applies the original mode through the open handle
 (FSTAT/FSETSTAT, so a swapped path cannot redirect the chmod) only after writing, and renames it with
-`posix-rename@openssh.com`; a symlink is never replaced. It falls back to writing in place (truncate + write) only when the folder
+`posix-rename@openssh.com`; a symlink is never replaced. Writing in place (truncate + write) is the only other route, when the folder
 refuses new files (permission denied), the new file would get another owner, the server refuses the mode, the path is a link, or
-the server lacks the extension; that route is not atomic, so a connection cut mid-write can leave the file truncated (a retry of
-the same save then completes it rather than reporting a conflict). Other failures (quota, full disk) leave the original as it was.
-The temporary file has a fixed name per path, so the next save removes one left by a dropped connection.
+the server lacks the extension. That route is not atomic: a connection cut mid-write can leave the file truncated (the automatic
+retry of the same save completes it; if that retry fails too, the next *Save* reports a change on the server and *Overwrite*
+completes it, with the text still in the editor). Other failures (quota, full disk) leave the original as it was. The temporary
+file has a fixed name per path, so the next save removes one left by a dropped connection.
+
+**Rule change (audit P-21, owner decision D5): in place is never silent.** Before, the editor fell back to writing in place on
+its own. Now Rust writes in place only when the save says it may (`in_place_ok`); otherwise it stops with `E_NOTATOMIC: <reason>`
+before a byte of the file is written (the temporary file of a refused atomic attempt is removed). The editor asks before the first
+such save on each server (`sftpedit.ts` `inPlaceKey`: the fields `sameDest` compares, never the vault entry name) and remembers the
+answer in memory until Orchestra restarts; nothing about it is saved, so no list of servers reaches `state.json` or a backup.
+Settings → SSH keys → *Atomic saves only* refuses every in-place save, an earlier answer included. The conflict check runs first,
+so a changed or deleted file still asks as before. Two related changes: a path that became a symlink after the file was opened
+(the editor saves to the `realpath` it read; this relies on the server's `realpath` resolving the final link, as OpenSSH's does)
+is reported as a change on the server (`E_CHANGED`) instead of being written through, and recreating a deleted file opens it `CREAT|EXCL`, so a file or link that appeared there since the check is reported as
+a change, never truncated or followed (any other failure of that create is reported as it is). A file replaced by a symlink to
+nothing is a change as well; overwriting it writes through the link like any other link, so only as an in-place save. Why: the save's durability differed between servers with no sign of it, and the in-place
+route is exactly the one a dropped VPN connection turns into a truncated configuration file. What stays: the conflict check and
+the replacement are still two steps, so a change made on the server in the instant between them is not detected (with either
+route).
+
+## Files drawer actions and transfers keep their target
+
+**Rule (audit P-01, P-02).** Every Files drawer action fixes, when it starts, the host, the SFTP target the listing on screen was
+fetched with, the folder and the listing generation (`sftp.ts` `dirBase`), and runs only while all four still hold
+(`dirBaseValid`): delete, rename, new folder, uploads (taken at the click or drop, before the file picker or Rust's path reply,
+and rechecked after every *already exists* question), downloads and the editor's save. Navigation, a listing of another folder
+or server, or an edit of the host to another server (`sameDest`: address, port, user, key or jump host; the vault entry name is
+not part of it) drops what was pending instead of running it on what is on screen now. Only navigation holds actions back: a
+refresh of the same folder under way does not (one that lands elsewhere bumps the generation). While the host points elsewhere
+than the listing, the drawer changes nothing and does not reload by itself after an upload, an operation or a save; a refresh or
+navigation the user asks for lists the new server, as a navigation (selection and pending actions dropped). *Paste path into the
+pane* only types when the pane is on the host's current destination (the drop rule below).
+
+Each transfer records the target it was created for. It starts, and *Retry* is offered, only while its host still resolves to that
+target (`transferDest`); otherwise it fails with `E_DESTCHANGED` and a fresh transfer is needed, which lists the new server and asks
+its own overwrite questions. Before, a queued or failed upload followed an edited host to the new server with the old folder and
+overwrite choice.
+
+A pasted image follows the file-drop rule below: it is uploaded only while the pane is on its host's current destination, to the
+target fixed when the paste started. Its path (and the remote paths of a drop, and Claude's paste shortcut) is typed only into the
+same process: each launch or relaunch of a pane's process gets a new launch generation (`terminals.ts` `launchGen`); every
+relaunch path records the destination its spec was built for right before `T.restart` (`setLaunchDest`: restart and
+reconnection, remote account switch, *Keep alive*, new conversation), and the text is typed only if the pane still has that
+generation and destination
+and the same tab and pane are in front (`store.svelte.ts` `canTypeNow`); otherwise the image's path is shown in a notice and a
+drop's paths go to the clipboard. Before, a late upload could type into the shell or login prompt that replaced the pane's process.
 
 ## Files dropped on an SSH pane
 
@@ -1181,9 +1224,10 @@ remote paths (`sftp_drop.rs`, `dropupload.ts`). Before, only images were uploade
   cut to 255 bytes, and unique ignoring case. The typed text quotes each path for a POSIX shell (single quotes, `'` as `'\''`),
   correct for sh, bash, zsh and fish; not for tcsh (`!`) or a Windows sshd. **A file name is now text you type into the remote
   prompt**: dropped on a remote Claude pane, the name of a file someone sent you reaches Claude's prompt as part of the path.
-- **Which server:** each pane remembers the destination it was launched for. A drop is refused while the pane is on a host's old
-  address (the host was edited, the pane not restarted), and the upload goes to the host's current destination with its own vault
-  entry name. If the tab or the focused pane changed during the upload, the paths go to the clipboard instead of being typed.
+- **Which server:** each pane remembers the destination it was launched for (set when its process starts). A drop is refused while
+  the pane is on a host's old address (the host was edited, the pane not restarted), and the upload goes to the host's current
+  destination with its own vault entry name. If the tab, the focused pane or the pane's process (launch generation) changed during
+  the upload, the paths go to the clipboard instead of being typed.
 - **Cleanup:** closing the pane deletes only the files it uploaded (same name, a regular file of the same size) and then the folder
   with RMDIR, which fails if anything else was put there (a build, an extracted archive). It is skipped when the session survives
   the close (tmux on the host, a kept-alive remote Claude) and when the host now points elsewhere (its vault entry would go to

@@ -110,6 +110,7 @@ import * as HV from './hostview.ts';
 import { RemoteClaudeHub, claudeStatusHost, mergeQuota } from './remoteclaudehub.ts';
 import { cleanCard, parseClaudeBar } from './remoteclaude.ts';
 import { uploadDest } from './imagepaste.ts';
+import type { UploadDest } from './imagepaste.ts';
 import { byPane, childrenMayBeBusy, type PaneUse } from './paneres.ts';
 import { safetyCopyJson } from './safetycopy.ts';
 import { applyDrops, destinationKey, hostEditDrops, lostGrants, sameDestination } from './hostgrants.ts';
@@ -1602,11 +1603,39 @@ class AppState {
   private dropXfers = new Map<string, string[]>();
   private dropSeq = 0;
 
+  /** Where the user was when a paste or drop started (audit TERM-16): the pane's process (launch generation), the tab, the
+   *  focused pane and the server the pane was launched for. */
+  private typeTicket(id: string): { gen: number | undefined; tab: string; focus: string | undefined; dest: string | undefined } {
+    return { gen: T.launchGen(id), tab: this.activeId, focus: this.active.focusId, dest: this.paneDests.get(id) };
+  }
+  /** May text prepared for that moment still be typed into the pane? Only into the same process (a reconnection, an account
+   *  switch or a restart replaces it), still on the same server, with the same tab and pane in front; otherwise it could land in
+   *  a login prompt or in whatever has the keyboard by then. */
+  private canTypeNow(id: string, at: ReturnType<AppState['typeTicket']>): boolean {
+    const p = this.paneById(id);
+    return !!p && !p.parked && at.gen !== undefined && T.launchGen(id) === at.gen && this.paneDests.get(id) === at.dest
+      && this.activeId === at.tab && this.active.focusId === at.focus && this.active.panes.includes(p);
+  }
+  /** The destination a pane's next process is built for (its spec was just rebuilt from the host as it is now). */
+  private launchDestKey(p: Pane): string | undefined {
+    const h = p.kind === 'ssh' && p.ref && !p.ref.startsWith('cfg:') ? this.hostById(p.ref) : undefined;
+    return h ? dropDest(h) : undefined;
+  }
+  /** Recorded together with the relaunch (T.restart gives the process a new launch generation): drops, pasted images and
+   *  "paste path" go only to the server the pane's process is really on. */
+  private setLaunchDest(id: string, key: string | undefined): void {
+    if (key) this.paneDests.set(id, key); else this.paneDests.delete(id);
+  }
+  /** Is this SSH pane connected to the server the host points to now (the drop rule, for the Files drawer's "paste path")? */
+  paneOnHostDest(id: string, h: Host): boolean {
+    return this.paneDests.get(id) === dropDest(h);
+  }
+
   private async dropUpload(id: string, h: Host, paths: string[]): Promise<{ r: DropResult; canType: boolean } | null> {
     const dest = dropDest(h);
-    // Where the user was when dropping: if the tab or the focused pane changes during the upload, typing the paths could land in
-    // whatever is in front by then, so they go to the clipboard instead.
-    const at = { tab: this.activeId, focus: this.active.focusId };
+    // Where the user was when dropping: if the tab, the focused pane or the pane's process changes during the upload, typing the
+    // paths could land in whatever is in front by then, so they go to the clipboard instead.
+    const at = this.typeTicket(id);
     if (this.paneDests.get(id) !== dest) { this.toast(t('drop.staleDest', { host: h.name || h.host })); return null; }
     const xid = dropXferId(id, ++this.dropSeq);
     this.dropXfers.set(id, [...(this.dropXfers.get(id) ?? []), xid]);
@@ -1625,9 +1654,7 @@ class AppState {
         }
         this.paneDrops.set(id, addDrop(this.paneDrops.get(id), h.id, dest, dir));
       }
-      const p = this.paneById(id);
-      const canType = !!p && !p.parked && this.activeId === at.tab && this.active.focusId === at.focus && this.active.panes.includes(p);
-      return { r, canType };
+      return { r, canType: this.canTypeNow(id, at) };
     } catch (e) {
       const k = errorKey(String(e));
       if (k.key !== 'files.err.cancel') this.toast(t('drop.failed', { error: k.key === 'files.err.other' ? k.detail : t(k.key) }));
@@ -1685,7 +1712,16 @@ class AppState {
     const target = pasteTarget(p, this.accounts, this.allHosts);
     const act = decidePaste(target, clip, this.settings.pasteImages);
     if (act === 'text') return false;
-    void runImagePaste(this.pasteIO, id, target, act);
+    // An upload goes only to the server the pane is connected to, while the host still points there (the file-drop rule),
+    // fixed now: a host edited during the upload doesn't move it (audit TERM-01).
+    let dest: UploadDest | undefined;
+    if (act === 'ssh-upload' && target.kind === 'ssh' && target.host) {
+      const h = target.host;
+      if (this.paneDests.get(id) !== dropDest(h)) { this.toast(t('imagepaste.staleDest', { host: h.name || h.host })); return true; }
+      dest = uploadDest(h);
+    }
+    const at = this.typeTicket(id);
+    void runImagePaste(this.pasteIO, id, target, act, { dest, canType: () => this.canTypeNow(id, at) });
     return true;
   }
 
@@ -2601,6 +2637,7 @@ class AppState {
       const snap = $state.snapshot(p) as Pane;
       if (snap.spec.remoteClaude?.tmux) snap.spec.remoteClaude.fresh = true;
       try {
+        this.setLaunchDest(p.id, this.launchDestKey(p));
         await T.restart(snap, banner ?? t('store.remoteSwitch.banner', { name: displayName(acc.name) }));
         moved++;
       } catch (e) {
@@ -3163,7 +3200,7 @@ class AppState {
     const go = () => {
       // `keep`: waking a hibernated pane resumes its conversation even with "Resume conversations" off.
       this.refreshSshSpec(p, keep);
-      if (h) this.paneDests.set(p.id, dropDest(h)); // relaunched now, with the host's current destination
+      const dest = this.launchDestKey(p); // what the spec was just built for
       const learning = !!p.remote?.agent;
       const seq = (this.restartSeq.get(id) ?? 0) + 1;
       this.restartSeq.set(id, seq);
@@ -3173,6 +3210,9 @@ class AppState {
         const snap = $state.snapshot(p) as Pane;
         // `fresh` only goes into this one launch (never saved): restarts, reconnections and reopening always reattach.
         if (fresh && snap.spec.remoteClaude?.tmux) snap.spec.remoteClaude.fresh = true;
+        // Relaunched now, with the destination its spec was built for: set together with the new process (T.restart gives it a
+        // new launch generation), not before the learning above, while the old process is still the one attached.
+        this.setLaunchDest(p.id, dest);
         return T.restart(snap, banner);
       });
     };
@@ -3761,6 +3801,7 @@ class AppState {
       if (!p.remote) return; // demoted by the rebuild (its account is gone)
       try {
         this.liveTrial.set(id, { name, until: Date.now() + LIVE_TRIAL_MS });
+        this.setLaunchDest(id, this.launchDestKey(p));
         await T.restart($state.snapshot(p) as Pane, t('lifecycle.makeLiveBanner'));
       } catch (e) {
         this.liveTrial.delete(id);
@@ -4050,6 +4091,7 @@ class AppState {
       this.persist();
       if (!p.remote || !T.has(id)) return; // demoted by the rebuild, or not mounted: its next launch starts the new one
       try {
+        this.setLaunchDest(id, this.launchDestKey(p));
         await T.restart($state.snapshot(p) as Pane, banner);
       } catch (e) {
         // Refused or not spawned: a plain pane goes back to its conversation (Restart resumes it). A kept-alive one can't (its

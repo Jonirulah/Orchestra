@@ -587,6 +587,16 @@ from `~/.ssh/config` do not have it). It uses SFTP over the same `ssh.exe`, keys
 - **Upload…** or drop files from Explorer onto the drawer; download a file to your Downloads folder (*Show in folder* afterwards).
 - New folder, rename and delete (asks first, naming the folder and host it deletes from; it only ever deletes there, and these
   buttons wait while a folder is loading). Transfers show progress and can be cancelled.
+- Everything you start in the drawer (delete, rename, new folder, an upload and its *already exists* questions, a download, the
+  editor) acts on the folder and server it was started on. If you move to another folder (even away and back) before it runs,
+  it is dropped and nothing changes on the server (an upload waiting on its questions, or a delete, rename or new folder you
+  confirm, says so). If the host is edited to point to another server while the drawer is open, the drawer says so and changes
+  nothing until you refresh or open a folder (which lists the new server); it does not reload by itself. While a folder is
+  loading, actions wait (a notice says so). *Paste path into the pane* only types when the pane is connected to the server
+  listed.
+- A transfer runs, and *Retry* works, only while its host still points to the server it was started for. After the host's
+  address, port, user, key or jump host changes, it fails with *the host now points to another server* and Retry is disabled:
+  start it again from the drawer (which lists the new server and asks about existing files there).
 - **Double-click** (or **Enter**) enters a folder and opens a file of up to 2 MB in the editor below; a bigger file is
   downloaded. The download button in the selection bar still downloads any file.
 - **Edit** (the text-file button in the selection bar, one file selected) opens a UTF-8 text file of up to 2 MB in a simple
@@ -599,11 +609,17 @@ from `~/.ssh/config` do not have it). It uses SFTP over the same `ssh.exe`, keys
     the original permissions and replaces the file in one step, so a dropped connection does not leave a half-written file. The
     replaced file is a new file on disk: hard links to the old one, a Docker bind mount of that single file, ACLs and extended
     attributes do not follow it. When the atomic route would change the file in other ways (the folder does not let you create
-    files, the file belongs to another user, the server lacks `posix-rename@openssh.com`), it is written in place instead, which
-    keeps owner, permissions and hard links but is not atomic. Other failures (disk full, quota) stop the save and leave the file
-    as it was.
+    files, the file belongs to another user or a new copy can't get its permissions, the server lacks
+    `posix-rename@openssh.com`), it can only be written in place, which keeps owner, permissions and hard links but is not
+    atomic: a connection dropped mid-save can leave the file cut short. Orchestra never does that silently: before the first such
+    save on each server it asks (*Save in place* or *Keep editing*; nothing is written until you choose), and remembers your
+    answer for that server until Orchestra restarts. The status then says *Saved in place (not atomic)*. With Settings → SSH
+    keys → *Atomic saves only* on, such a save is refused and your text stays in the editor. Other failures (disk full, quota)
+    stop the save and leave the file as it was.
+  - If the host is edited to point to another server while a file is open, saving is refused (copy your text before closing).
   - The conflict check and the save are two steps: a change made on the server in the instant between them is not detected.
-  - Saving through a symlink writes to the file it points to; the link stays a link.
+  - Saving through a symlink writes to the file it points to; the link stays a link. If the file itself was replaced by a symlink
+    after you opened it, saving reports a change on the server first.
   - Line endings (LF or CRLF) and a UTF-8 BOM are kept. A file that mixes line endings is saved with LF, and the editor says so.
 
 **Logging in from the Files drawer.** When the Files drawer, a transfer, the editor, files dropped on a pane, a pasted image or *Show
@@ -1488,13 +1504,16 @@ Codex and Antigravity, every account Orchestra detects. Click a result to read t
 
 - **Paste an image**: with an image in the clipboard, `Ctrl+V` (or right click) in a pane pastes it. In a local pane Orchestra saves
   it as a PNG in a cache folder (cleaned after 24 hours, up to 25 MB) and types its path; in an SSH pane it uploads it to
-  `~/.cache/orchestra-paste/` on the server and types the remote path.
+  `~/.cache/orchestra-paste/` on the server and types the remote path. The upload goes to the server the pane is connected to:
+  if its host was edited to point elsewhere, nothing is uploaded until you restart the pane. The path is typed only if the
+  pane is still the same session (not reconnected, restarted or switched to another account meanwhile) and you are still on
+  that pane and tab; otherwise a notice shows the path instead.
 - **Drop files on a pane**: in a local pane Orchestra types their paths. On the SSH pane of a saved host or a quick connection it
   uploads them first, any type, into a private folder of their own on the server (`~/.cache/orchestra-paste/drop-…`, only you
   can read it) and types the remote paths, quoted for the shell. Up to 200 MB per file, 1 GB and 64 files per drop; folders are
   not uploaded this way (use *Files*), and a notice says what was skipped. Closing the pane deletes what it uploaded (except
   files you changed, or anything you added to that folder); leftovers are deleted after 3 days. If you switch pane or tab while it
-  uploads, the paths go to the clipboard instead of being typed.
+  uploads, or the pane reconnects or restarts meanwhile, the paths go to the clipboard instead of being typed.
 - **Copy**: `Ctrl+Shift+C`, right click with a selection, copy on select, or OSC 52 from a remote app all go through the system
   clipboard and show a short *Copied (N)* notice, or the error if it failed. In apps that capture the mouse (Claude Code, opencode)
   hold `Shift` while dragging to select.

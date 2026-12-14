@@ -9,10 +9,10 @@
   import { inTauri, sshLoginRetry } from '../lib/backend.ts';
   import { t } from '../lib/i18n.ts';
   import {
-    crumbs, deleteTarget, deleteTargetValid, errorKey, filterEntries, fmtDate, fmtPerm, fmtSize, joinPath, localBase, parentPath, pct,
-    resolveClash, sftpDest, shellQuote, sortEntries, validName,
+    crumbs, deleteTarget, deleteTargetValid, dirBase, dirBaseValid, errorKey, filterEntries, fmtDate, fmtPerm, fmtSize, joinPath, localBase,
+    nextGen, parentPath, takeDropBase, pct, resolveClash, sameDest, sftpDest, shellQuote, sortEntries, validName,
   } from '../lib/sftp.ts';
-  import type { Clash, DeleteTarget, Entry, SortKey, Transfer } from '../lib/sftp.ts';
+  import type { Clash, DeleteTarget, DirBase, DirNow, Entry, QueuedBase, SftpDest, SortKey, Transfer } from '../lib/sftp.ts';
   import Icon from './Icon.svelte';
   import FileEditor from './FileEditor.svelte';
   import { canEdit, openAction } from '../lib/sftpedit.ts';
@@ -26,6 +26,8 @@
   let pathInput = $state('');
   let entries = $state<Entry[]>([]);
   let loading = $state(false);
+  /** A load that goes to another folder or server is under way (not a refresh of this one): the list is about to change. */
+  let navigating = $state(false);
   let error = $state<{ key: ReturnType<typeof errorKey>['key']; detail: string } | null>(null);
   let query = $state('');
   let showHidden = $state(false);
@@ -34,18 +36,24 @@
   let selected = $state<Set<string>>(new Set());
   let anchor = $state<string | null>(null);
   let renaming = $state<string | null>(null);
+  /** Where the rename and the new folder being typed were started (sftp.ts `dirBase`): they only ever run there. */
+  let renameBase: DirBase | null = null;
   let renameText = $state('');
   let creating = $state(false);
+  let newBase: DirBase | null = null;
   let newName = $state('');
   /** The delete being confirmed: host, target, folder and names fixed when it was asked (sftp.ts `deleteTarget`). */
   let confirmDel = $state<DeleteTarget | null>(null);
   let busy = $state(false);
-  let clash = $state<{ name: string; left: number; resolve: (r: { choice: Clash; all: boolean }) => void } | null>(null);
+  let clash = $state<{ name: string; dir: string; left: number; resolve: (r: { choice: Clash; all: boolean }) => void } | null>(null);
   let clashAll = $state(false);
   let dragOver = $state(false);
   let opMsg = $state<string | null>(null);
-  /** Remote path open in the text editor. */
-  let editing = $state<string | null>(null);
+  /** File open in the text editor, with the host and server it was listed on (saving goes only there). */
+  let editing = $state<{ hostId: string; dest: SftpDest; path: string } | null>(null);
+  /** The SFTP target the listing on screen came from, and its generation (sftp.ts `nextGen`). */
+  let listed = $state<SftpDest | null>(null);
+  let gen = $state(0);
   let panel = $state<HTMLElement>();
   let listEl = $state<HTMLDivElement>();
   let token = 0;
@@ -55,6 +63,14 @@
   const selFiles = $derived(sel.filter((e) => !e.isDir));
   const editable = $derived(sel.length === 1 && canEdit(sel[0]) ? sel[0] : null);
   const pane = $derived(view?.paneId ? app.paneById(view.paneId) : undefined);
+  /** The host's current target, and what an action would act on now (sftp.ts `DirNow` / `dirBase`). */
+  const nowDest = $derived(host ? sftpDest(host) : undefined);
+  // Only navigation holds actions back: during a refresh of the same folder the list on screen is still the one acted on (a
+  // refresh that lands elsewhere bumps `gen` when it lands).
+  const cur = $derived<DirNow>({ hostId: view?.hostId, listed, now: nowDest, dir: path, gen, loading: navigating });
+  const base = $derived(dirBase(cur));
+  /** The host was edited to point elsewhere while this listing is on screen: nothing acts on it until it is listed again. */
+  const moved = $derived(!!listed && !!nowDest && !sameDest(listed, nowDest));
   const active = $derived(files.items.filter((x) => x.state === 'run' || x.state === 'queued').length);
   const finished = $derived(files.items.length - active);
 
@@ -69,32 +85,54 @@
     if (!h) return;
     const my = ++token;
     loading = true;
-    // Going to another folder (not a refresh of this one): a pending delete, rename or new folder belonged to the one left.
-    if (!keepSel) { confirmDel = null; renaming = null; creating = false; }
+    const d = sftpDest(h);
+    // A refresh on a host edited to point elsewhere lists ANOTHER server: that is navigation, not a refresh (the selection and
+    // anything pending belonged to the old one).
+    if (keepSel && listed && !sameDest(listed, d)) keepSel = false;
+    // Going to another folder (not a refresh of this one): a pending delete, rename or new folder belonged to the one left, and
+    // nothing started on the old listing may run any more (a new generation).
+    if (!keepSel) { gen++; dropPending(); }
+    navigating = !keepSel;
     try {
-      const l = await sb.sftpList(sftpDest(h), p);
+      const l = await sb.sftpList(d, p);
       if (my !== token) return;
+      // A refresh that lands on another folder or server is a new listing too.
+      const g = nextGen(gen, { dest: listed, dir: path }, { dest: d, dir: l.path });
+      const elsewhere = g !== gen;
+      if (elsewhere) { gen = g; dropPending(); }
+      listed = d;
       path = l.path; pathInput = l.path; entries = l.entries; error = null;
-      if (!keepSel) { selected = new Set(); anchor = null; }
+      if (!keepSel || elsewhere) { selected = new Set(); anchor = null; }
       else selected = new Set([...selected].filter((n) => l.entries.some((e) => e.name === n)));
+      // A rename whose entry a refresh removed would leave the list stuck in rename mode.
+      if (renaming && !l.entries.some((e) => e.name === renaming)) { renaming = null; renameBase = null; }
     } catch (e) {
       if (my !== token) return;
       error = errorKey(String(e));
       pathInput = path || p;
     } finally {
-      if (my === token) loading = false;
+      if (my === token) { loading = false; navigating = false; }
     }
   }
+
+  /** A pending delete, rename or new folder is dropped (it belonged to a listing that is gone); an open "already exists"
+   *  question is answered Skip, and its upload then stops (its base is no longer valid). */
+  function dropPending() { confirmDel = null; renaming = null; renameBase = null; creating = false; newBase = null; if (clash) answerClash('skip'); }
+
+  /** Why an action had no base: the host points elsewhere, or a folder is still loading. */
+  function noBase() { opMsg = moved ? t('files.destMoved') : t('files.waitLoading'); }
 
   // On open (or host change): starts in the pane's folder if known; otherwise in the remote home.
   $effect(() => {
     const v = files.view;
     if (!v) return;
     untrack(() => {
-      path = ''; pathInput = ''; entries = []; error = null; query = ''; selected = new Set(); renaming = null; creating = false; confirmDel = null; opMsg = null; editing = null;
+      gen++; listed = null; dropPending(); dropBases.length = 0;
+      path = ''; pathInput = ''; entries = []; error = null; query = ''; selected = new Set(); opMsg = null; editing = null;
       void load(v.start ?? '').then(() => { if (error && v.start) void load(''); });
     });
-    files.onDrop = (paths) => void uploadPaths(paths);
+    // The paths arrive from Rust after the drop: they go where the drawer was when they were dropped (`dropBase`).
+    files.onDrop = (paths) => void uploadPaths(paths, takeDropBase(dropBases, Date.now()));
     void tick().then(() => panel?.focus());
     return () => { files.onDrop = null; };
   });
@@ -102,18 +140,30 @@
   // Reload if an upload to the folder being viewed finishes.
   $effect(() => {
     const c = files.changed;
-    untrack(() => { if (c.n && view && c.hostId === view.hostId && c.dir === path) void load(path, true); });
+    untrack(() => { if (c.n && view && c.hostId === view.hostId && c.dir === path) void refresh(); });
   });
 
   function close() { files.close(); }
+
+  /** An automatic reload (an upload finished here, an operation or a save done): never while the host points elsewhere, which
+   *  would list another server without the user asking (Refresh or navigating does it), nor over a navigation under way. */
+  async function refresh(): Promise<void> { if (!moved && path && !navigating) await load(path, true); }
 
   function go(p: string) { if (p.trim()) void load(p.trim()); }
 
   function open(e: Entry) {
     const act = openAction(e);
     if (act === 'enter') go(joinPath(path, e.name));
-    else if (act === 'edit') editing = joinPath(path, e.name);
-    else if (host) void files.download(host, joinPath(path, e.name), e.name);
+    else if (act === 'edit') edit(e.name);
+    else if (base) void files.download(base.hostId, base.dest, joinPath(base.dir, e.name), e.name);
+    else noBase();
+  }
+
+  /** Opens a file of the listing in the editor, bound to the server it was listed on. */
+  function edit(name: string) {
+    const b = base;
+    if (b) editing = { hostId: b.hostId, dest: b.dest, path: joinPath(b.dir, name) };
+    else noBase();
   }
 
   function click(ev: MouseEvent, e: Entry) {
@@ -137,7 +187,7 @@
     try {
       await fn();
       after?.();
-      await load(path, true);
+      await refresh();
       return true;
     } catch (e) {
       const k = errorKey(String(e));
@@ -147,59 +197,74 @@
   }
 
   function startRename() {
-    if (sel.length !== 1 || loading) return;
-    renaming = sel[0].name; renameText = sel[0].name;
+    const b = base;
+    if (sel.length !== 1 || !b) return;
+    renameBase = b; renaming = sel[0].name; renameText = sel[0].name;
     void tick().then(() => { const i = listEl?.querySelector<HTMLInputElement>('input.ren'); if (i) { i.focus(); const dot = renameText.lastIndexOf('.'); i.setSelectionRange(0, dot > 0 && !sel[0]?.isDir ? dot : renameText.length); } });
   }
 
   async function commitRename() {
-    const from = renaming, to = renameText.trim();
-    if (!from || !host) return;
+    const from = renaming, to = renameText.trim(), b = renameBase;
+    if (!from || !b) return;
     if (to === from || !to) { renaming = null; return; }
     if (!validName(to)) { opMsg = t('files.badName'); return; }
-    const d = sftpDest(host);
-    if (await op(() => sb.sftpRename(d, path, from, to))) { renaming = null; selected = new Set([to]); }
+    // Only in the folder, on the server, it was started in (never the one on screen by now).
+    if (!dirBaseValid(b, cur)) { renaming = null; renameBase = null; opMsg = t('files.opStale'); return; }
+    if (await op(() => sb.sftpRename(b.dest, b.dir, from, to))) { if (renameBase === b) { renaming = null; renameBase = null; } selected = new Set([to]); }
   }
 
   function startNew() {
-    if (loading || !path) return;
-    creating = true; newName = '';
+    const b = base;
+    if (!b) return;
+    newBase = b; creating = true; newName = '';
     void tick().then(() => listEl?.querySelector<HTMLInputElement>('input.newdir')?.focus());
   }
 
   async function commitNew() {
-    const n = newName.trim();
-    if (!n) { creating = false; return; }
-    if (!validName(n) || !host) { opMsg = t('files.badName'); return; }
-    const d = sftpDest(host);
-    if (await op(() => sb.sftpMkdir(d, path, n))) { creating = false; selected = new Set([n]); }
+    const n = newName.trim(), b = newBase;
+    if (!n) { creating = false; newBase = null; return; }
+    if (!validName(n) || !b) { opMsg = t('files.badName'); return; }
+    if (!dirBaseValid(b, cur)) { creating = false; newBase = null; opMsg = t('files.opStale'); return; }
+    if (await op(() => sb.sftpMkdir(b.dest, b.dir, n))) { if (newBase === b) { creating = false; newBase = null; } selected = new Set([n]); }
   }
 
   function askDelete() {
-    if (view && host) confirmDel = deleteTarget(view.hostId, sftpDest(host), path, sel.map((e) => e.name), loading);
+    confirmDel = deleteTarget(base, sel.map((e) => e.name));
+    if (!confirmDel && sel.length) noBase();
   }
 
   async function doDelete() {
     const c = confirmDel;
-    if (!c || loading) return; // a listing under way (its button is disabled meanwhile)
-    // Only where it was asked: the same host and target, the same folder. Otherwise it is dropped.
-    if (!deleteTargetValid(c, { hostId: view?.hostId, dest: host ? sftpDest(host) : undefined, dir: path })) { confirmDel = null; opMsg = t('files.delStale'); return; }
+    if (!c) return;
+    // Only where it was asked: the same host and server, the same folder and listing. Otherwise it is dropped.
+    if (!deleteTargetValid(c, cur)) { confirmDel = null; opMsg = t('files.delStale'); return; }
     if (await op(() => sb.sftpRemove(c.dest, c.dir, c.names))) { if (confirmDel === c) confirmDel = null; }
   }
 
-  function editSel() { if (editable) editing = joinPath(path, editable.name); }
+  function editSel() { if (editable) edit(editable.name); }
 
-  function downloadSel() { if (host) for (const e of selFiles) void files.download(host, joinPath(path, e.name), e.name); }
+  function downloadSel() {
+    const b = base;
+    if (!b) { noBase(); return; }
+    for (const e of selFiles) void files.download(b.hostId, b.dest, joinPath(b.dir, e.name), e.name);
+  }
 
   function remotePaths(): string[] { return (sel.length ? sel.map((e) => joinPath(path, e.name)) : [path]); }
 
   function copyPaths() { void files.copyPath(remotePaths().join('\n')); }
 
-  function pastePaths() { if (pane) files.pasteToPane(pane.id, remotePaths().map(shellQuote).join(' ') + ' '); }
+  /** Types the selected paths into the pane the drawer was opened from: only when the listing is of the server that pane is
+   *  connected to (never a listing of the host's new address into a shell still on the old one). */
+  function pastePaths() {
+    if (!pane || !host) return;
+    if (!base) { noBase(); return; }
+    if (!app.paneOnHostDest(pane.id, host)) { opMsg = t('files.pasteStale'); return; }
+    files.pasteToPane(pane.id, remotePaths().map(shellQuote).join(' ') + ' ');
+  }
 
-  function askClash(name: string, left: number): Promise<{ choice: Clash; all: boolean }> {
+  function askClash(name: string, dir: string, left: number): Promise<{ choice: Clash; all: boolean }> {
     clashAll = false;
-    return new Promise((resolve) => { clash = { name, left, resolve }; });
+    return new Promise((resolve) => { clash = { name, dir, left, resolve }; });
   }
 
   function answerClash(choice: Clash) {
@@ -208,11 +273,12 @@
     c?.resolve({ choice, all: clashAll });
   }
 
-  /** Uploads local paths (files or folders) to the folder being viewed, asking if it already exists. */
-  async function uploadPaths(paths: string[]) {
-    const h = host;
-    if (!h || !path || !paths.length) return;
-    const dir = path;
+  /** Uploads local paths (files or folders) to the folder being viewed, asking if it already exists. The folder, server and
+   *  listing the clash checks read are fixed when it starts: if any changes while a question is open, the rest is dropped. */
+  async function uploadPaths(paths: string[], b: DirBase | null) {
+    if (!paths.length) return;
+    if (!b) { noBase(); return; }
+    if (!dirBaseValid(b, cur)) { opMsg = t('files.opStale'); return; }
     const taken = new Set(entries.map((e) => e.name));
     let all: Clash | null = null;
     for (let i = 0; i < paths.length; i++) {
@@ -221,18 +287,21 @@
       const exists = taken.has(name);
       let choice: Clash | null = all;
       if (exists && !choice) {
-        const r = await askClash(name, paths.length - i - 1);
+        const r = await askClash(name, b.dir, paths.length - i - 1);
         choice = r.choice;
         if (r.all) all = r.choice;
       }
+      // Rechecked after every question (the user may have navigated or edited the host meanwhile).
+      if (!dirBaseValid(b, cur)) { opMsg = t('files.opStale'); return; }
       const res = resolveClash(name, exists, choice, taken);
       if (!res) continue;
       taken.add(res.name);
-      files.upload(h, paths[i], dir, res.name, res.overwrite);
+      if (!files.upload(b.hostId, b.dest, paths[i], b.dir, res.name, res.overwrite)) return;
     }
   }
 
-  async function pickUpload() { const p = await sb.sftpPick(false); if (p.length) void uploadPaths(p); }
+  /** The base is fixed at the click, before the file picker: the folder may change while it is open. */
+  async function pickUpload() { const b = base; if (!b) { noBase(); return; } const p = await sb.sftpPick(false); if (p.length) void uploadPaths(p, b); }
 
   // ---------- dragging from Explorer ----------
   const external = (ev: DragEvent) => { const ty = ev.dataTransfer?.types ?? []; return ty.includes('Files') && !ty.some((x) => x.startsWith('application/x-orchestra-')); };
@@ -243,14 +312,18 @@
     dragOver = true;
   }
   function onDragLeave(ev: DragEvent) { if (!panel?.contains(ev.relatedTarget as Node)) dragOver = false; }
+  /** Where each drop on the drawer goes, fixed at the drop, in order (their paths come back from Rust afterwards). Rust sends no
+   *  reply for a drop it can't read (no paths), so a queued base expires (sftp.ts `takeDropBase`) instead of shifting every later
+   *  drop onto an earlier one's base. */
+  const dropBases: QueuedBase[] = [];
   function onDrop(ev: DragEvent) {
     dragOver = false;
     if (!external(ev) || !ev.dataTransfer?.files.length) return;
     ev.preventDefault();
     ev.stopPropagation();
     const wv = (window as unknown as { chrome?: { webview?: { postMessageWithAdditionalObjects?(m: string, f: FileList): void } } }).chrome?.webview;
-    if (wv?.postMessageWithAdditionalObjects) wv.postMessageWithAdditionalObjects(`orchestra-drop:${DROP_ID}`, ev.dataTransfer.files);
-    else if (!inTauri) void uploadPaths([...ev.dataTransfer.files].map((f) => `C:\\demo\\${f.name}`)); // browser demo
+    if (wv?.postMessageWithAdditionalObjects) { dropBases.push({ base, at: Date.now() }); wv.postMessageWithAdditionalObjects(`orchestra-drop:${DROP_ID}`, ev.dataTransfer.files); }
+    else if (!inTauri) void uploadPaths([...ev.dataTransfer.files].map((f) => `C:\\demo\\${f.name}`), base); // browser demo
     else files.say(t('imagepaste.noDrop'), undefined, true);
   }
 
@@ -301,7 +374,7 @@
       </div>
       <div class="nav">
         <button class="ib" title={t('files.up')} aria-label={t('files.up')} disabled={!path || path === '/'} onclick={() => go(parentPath(path))}><Icon name="up" size={13} /></button>
-        <button class="ib" class:spin={loading} title={t('files.refresh')} aria-label={t('files.refresh')} onclick={() => void load(path || '', true)}><Icon name="refresh" size={13} /></button>
+        <button class="ib" class:spin={loading} title={t('files.refresh')} aria-label={t('files.refresh')} onclick={() => void load(path || pathInput || '', true)}><Icon name="refresh" size={13} /></button>
         <input class="path" spellcheck="false" aria-label={t('files.path')} bind:value={pathInput} onkeydown={(e) => { if (e.key === 'Enter') go(pathInput); }} />
       </div>
       <nav class="crumbs" aria-label={t('files.path')}>
@@ -381,6 +454,7 @@
         </div>
       {/each}
     </div>
+    {#if moved}<div class="opmsg" role="status">{t('files.destMoved')}</div>{/if}
     {#if opMsg}<div class="opmsg" role="alert">{opMsg}<button class="ib" aria-label={t('files.close')} onclick={() => (opMsg = null)}><Icon name="x" size={11} /></button></div>{/if}
 
     {#if files.items.length}
@@ -402,7 +476,9 @@
                 {#if x.state === 'run' || x.state === 'queued'}
                   <button class="ib" title={t('files.cancel')} aria-label={t('files.cancel')} onclick={() => files.cancel(x.id)}><Icon name="x" size={11} /></button>
                 {:else if x.state === 'error' || x.state === 'cancelled'}
-                  <button class="ib" title={t('files.retry')} aria-label={t('files.retry')} onclick={() => files.retry(x.id)}><Icon name="refresh" size={11} /></button>
+                  {@const ok = files.retryable(x)}
+                  <!-- Never retried onto another server: a host edited since then needs a fresh transfer. -->
+                  <button class="ib" title={ok ? t('files.retry') : t('files.retryStale', { host: x.hostName, name: x.name })} aria-label={t('files.retry')} disabled={!ok} onclick={() => files.retry(x.id)}><Icon name="refresh" size={11} /></button>
                 {:else if x.state === 'done' && x.path}
                   <button class="lnkbtn" onclick={() => void sb.sftpReveal(x.path!)}>{t('files.openFolder')}</button>
                 {/if}
@@ -438,7 +514,7 @@
           <small>{t('files.delHint')}</small>
           <div class="btns">
             <button class="btn ghost" onclick={() => (confirmDel = null)}>{t('files.cancel')}</button>
-            <button class="btn danger" disabled={busy || loading} onclick={doDelete}>{t('files.delete')}</button>
+            <button class="btn danger" disabled={busy || !deleteTargetValid(confirmDel, cur)} onclick={doDelete}>{t('files.delete')}</button>
           </div>
         </div>
       </div>
@@ -448,7 +524,7 @@
       <div class="modal-in" role="dialog" aria-modal="true" aria-label={t('files.clashTitle')}>
         <div class="box">
           <b>{t('files.clashTitle')}</b>
-          <small>{t('files.clashBody', { name: clash.name, dir: path })}</small>
+          <small>{t('files.clashBody', { name: clash.name, dir: clash.dir })}</small>
           {#if clash.left > 0}
             <label class="chk"><input type="checkbox" bind:checked={clashAll} />{t('files.clashAll', { n: clash.left })}</label>
           {/if}
@@ -463,8 +539,9 @@
   </aside>
   {#if editing}
     {@const target = editing}
-    <FileEditor dest={sftpDest(host)} path={target} onclose={() => { editing = null; void tick().then(() => listEl?.focus()); }}
-      ondownload={() => void files.download(host, target, target.slice(target.lastIndexOf('/') + 1))} onsaved={() => void load(path, true)} />
+    <!-- Bound to the server the file was listed on: a host edited meanwhile makes the save refuse (the text stays). -->
+    <FileEditor dest={target.dest} stale={!nowDest || !sameDest(nowDest, target.dest)} hostName={host.name} path={target.path} onclose={() => { editing = null; void tick().then(() => listEl?.focus()); }}
+      ondownload={() => void files.download(target.hostId, target.dest, target.path, target.path.slice(target.path.lastIndexOf('/') + 1))} onsaved={refresh} />
   {/if}
 {/if}
 

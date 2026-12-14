@@ -33,21 +33,59 @@ export function sameDest(a: SftpDest, b: SftpDest): boolean {
 }
 
 /**
- * What a delete confirmation acts on, fixed when it opens: the host, its SFTP target, the folder and the names. Later
- * navigation, a refresh or an edit of the host never changes it. `null` (nothing to confirm) while a listing is loading (the
- * list on screen may be about to change), outside a folder or with nothing selected.
+ * The folder a Files drawer action works in, fixed when the action starts (audit P-01): the host, the SFTP target the listing
+ * on screen was fetched from, its folder and the listing generation (`gen`, bumped on navigation and whenever a listing of
+ * another folder or server replaces the one on screen). Later navigation, a refresh that lands elsewhere, or an edit of the
+ * host never moves it. `null` (no action) while a listing is loading, outside a folder, or when the host no longer resolves
+ * to the server that was listed (`now`, the host's current target: Refresh lists the new one first).
  */
-export interface DeleteTarget { hostId: string; dest: SftpDest; dir: string; names: string[] }
+export interface DirBase { hostId: string; dest: SftpDest; dir: string; gen: number }
 
-export function deleteTarget(hostId: string, dest: SftpDest, dir: string, names: readonly string[], loading: boolean): DeleteTarget | null {
-  if (loading || !hostId || !dir || !names.length) return null;
-  return { hostId, dest: { ...dest }, dir, names: [...names] };
+/** What the drawer shows now, to start or check an action against. */
+export interface DirNow { hostId: string | undefined; listed: SftpDest | null; now: SftpDest | undefined; dir: string; gen: number; loading: boolean }
+
+export function dirBase(v: DirNow): DirBase | null {
+  if (v.loading || !v.hostId || !v.dir || !v.listed || !v.now || !sameDest(v.listed, v.now)) return null;
+  return { hostId: v.hostId, dest: { ...v.listed }, dir: v.dir, gen: v.gen };
 }
 
-/** Can a confirmed delete still run? Only on the host, target and folder it was asked for (the drawer also waits for a listing
- *  under way before running it). */
-export function deleteTargetValid(t: DeleteTarget, now: { hostId: string | undefined; dest: SftpDest | undefined; dir: string }): boolean {
-  return !!now.hostId && now.hostId === t.hostId && !!now.dest && sameDest(now.dest, t.dest) && now.dir === t.dir && t.names.length > 0;
+/** Can an action started on `b` still run? Only on the same host, server, folder and listing generation, while the host
+ *  still resolves to that server. A refresh of the same folder under way does not stop it (navigation bumps `gen` when it
+ *  starts, and a refresh that lands elsewhere bumps it when it lands). */
+export function dirBaseValid(b: DirBase, v: DirNow): boolean {
+  return !!v.hostId && v.hostId === b.hostId && !!v.listed && !!v.now && sameDest(v.listed, b.dest) && sameDest(v.now, b.dest)
+    && v.dir === b.dir && v.gen === b.gen;
+}
+
+/** A delete confirmation: its base and the names, fixed when it opens. */
+export interface DeleteTarget extends DirBase { names: string[] }
+
+export function deleteTarget(b: DirBase | null, names: readonly string[]): DeleteTarget | null {
+  return b && names.length ? { ...b, dest: { ...b.dest }, names: [...names] } : null;
+}
+
+/** Can a confirmed delete still run? Only where it was asked (`dirBaseValid`) and with something to delete. */
+export function deleteTargetValid(t: DeleteTarget, v: DirNow): boolean {
+  return t.names.length > 0 && dirBaseValid(t, v);
+}
+
+/** A drop on the drawer waiting for its paths from Rust (one reply per drop that has paths; none for one it can't read). */
+export interface QueuedBase { base: DirBase | null; at: number }
+
+/** How long a drop waits for its paths before its base is forgotten. Rust answers within milliseconds. */
+export const DROP_REPLY_MS = 5000;
+
+/** The base for the paths that just arrived: the oldest queued drop still within `DROP_REPLY_MS` (older ones never got a reply
+ *  and are dropped). `null` (nothing uploaded) when none is left. Mutates `q`. */
+export function takeDropBase(q: QueuedBase[], now: number): DirBase | null {
+  while (q.length && now - q[0].at > DROP_REPLY_MS) q.shift();
+  return q.shift()?.base ?? null;
+}
+
+/** Listing generation after a listing of `dir` on `dest` replaces the one on screen: the same one on a refresh of the same
+ *  folder on the same server (an open rename survives an upload finishing there); a new one otherwise. */
+export function nextGen(gen: number, prev: { dest: SftpDest | null; dir: string }, next: { dest: SftpDest; dir: string }): number {
+  return prev.dest && sameDest(prev.dest, next.dest) && prev.dir === next.dir ? gen : gen + 1;
 }
 
 export interface Entry { name: string; size: number; mtime: number; perm: number; isDir: boolean; isLink: boolean }
@@ -173,7 +211,9 @@ const ERR_KEYS = {
   E_EXISTS: 'files.err.exists', E_CANCEL: 'files.err.cancel',
   // Text editor (sftp_text.rs).
   E_TOOBIG: 'files.err.toobig', E_BINARY: 'files.err.binary', E_NOTUTF8: 'files.err.notutf8', E_NOTFILE: 'files.err.notfile',
-  E_CHANGED: 'files.err.changed', E_GONE: 'files.err.gone',
+  E_CHANGED: 'files.err.changed', E_GONE: 'files.err.gone', E_NOTATOMIC: 'files.err.notatomic',
+  // Frontend only: the host now points to another server than the one this action or transfer was for (audit P-02).
+  E_DESTCHANGED: 'files.err.destchanged',
 } as const;
 
 export type ErrKey = (typeof ERR_KEYS)[keyof typeof ERR_KEYS] | 'files.err.other';
@@ -208,6 +248,8 @@ export interface Transfer {
   dir: 'up' | 'down';
   hostId: string;
   hostName: string;
+  /** The server it was asked for (audit P-02): it only ever runs, or is retried, while the host still resolves to it. */
+  dest: SftpDest;
   name: string;
   /** Upload: local path + remote folder. Download: remote path (+ optional local folder). */
   local?: string;
@@ -225,6 +267,16 @@ export interface Transfer {
   at: number;
   lastAt: number;
   lastDone: number;
+}
+
+/**
+ * Where a transfer may run NOW: the host's current SFTP target when it is still the server the transfer was asked for
+ * (`sameDest`: an edit of its address, port, user, key or jump host makes it another one); `null` when the host is gone or
+ * points elsewhere, and the transfer must not start (a fresh action, with its own overwrite question, is needed). The
+ * current target is the one used, so a password saved since then (a new vault entry name) still logs in.
+ */
+export function transferDest(x: Pick<Transfer, 'dest'>, cur: SftpDest | undefined): SftpDest | null {
+  return cur && sameDest(cur, x.dest) ? cur : null;
 }
 
 export interface ProgressMsg { id: string; done: number; total: number; state: 'run' | 'done' | 'error' | 'cancelled'; error?: string | null; path?: string | null }

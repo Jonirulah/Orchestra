@@ -189,6 +189,9 @@ export interface Settings {
   sftpDownloadDir: string;
   /** Ask for the folder on every download instead of using the one above. */
   sftpAskDownload: boolean;
+  /** The text editor never saves in place: a server that can't replace the file atomically gets nothing (audit P-21). Off:
+   *  it asks before the first in-place save on each server (files.svelte.ts `inPlaceOk`, this session only). */
+  sftpAtomicOnly: boolean;
   // --- SSH: port forwarding (see portdetect.ts) ---
   /** Look in SSH panes' output for servers starting on a port and offer to open them through a tunnel. */
   portsDetect: boolean;
@@ -348,6 +351,7 @@ export const DEFAULTS: Settings = {
   sshHostKeyPolicy: 'confirm',
   sftpDownloadDir: '',
   sftpAskDownload: false,
+  sftpAtomicOnly: false,
   portsDetect: true,
   portsAutoOpen: false,
   sshAutoReconnect: true,
@@ -434,7 +438,7 @@ export const SECTION_KEYS = {
   agents: ['accountPolicy', 'autoRotateOnLimit', 'agentCwd', 'agentEnv', 'claudeTrustFolder', 'claudeBypass', 'scanIntervalSec', 'notifyPermission', 'notifyDone', 'flashTaskbar', 'soundAttention', 'soundDone', 'soundVolume', 'restoreClaudeSessions', 'hibernateMinutes', 'cacheWarnMin', 'agentCard', 'agentCardDelayMs', 'captureUsage', 'notifyQuota', 'usageQuery', 'usageQueryMin', 'usageRenew', 'remoteClaude', 'hostClickClaude', 'autoRotateRemote', 'remoteAgentEnv', 'autoCompact', 'autoCompactCtxK', 'autoCompactAfterMin', 'autoCompactUserIdleMin'],
   accounts: ['accountsFilter', 'accountsSort', 'accountsGroup'],
   sshkeys: [
-    'sshHostKeyPolicy', 'sftpDownloadDir', 'sftpAskDownload', 'portsDetect', 'portsAutoOpen',
+    'sshHostKeyPolicy', 'sftpDownloadDir', 'sftpAskDownload', 'sftpAtomicOnly', 'portsDetect', 'portsAutoOpen',
     'sshAutoReconnect', 'sshReconnectMaxAttempts', 'sshReconnectFirstDelaySec', 'sshReconnectFactor', 'sshReconnectMaxDelaySec',
     'sshReconnectMinUpSec', 'sshReconnectCodes', 'sshReconnectFlash',
     'latencyBadge', 'latencyIntervalSec', 'latencyTimeoutSec', 'latencyWarnMs', 'latencyBadMs', 'latencySamples', 'latencyFailsBad', 'latencyShowUnit',
@@ -564,6 +568,7 @@ export function clampSettings(raw: unknown): Settings {
     sshHostKeyPolicy: oneOf(r.sshHostKeyPolicy, HOST_KEY_POLICIES, D.sshHostKeyPolicy),
     sftpDownloadDir: typeof r.sftpDownloadDir === 'string' ? r.sftpDownloadDir.slice(0, 500) : D.sftpDownloadDir,
     sftpAskDownload: bool(r.sftpAskDownload, D.sftpAskDownload),
+    sftpAtomicOnly: bool(r.sftpAtomicOnly, D.sftpAtomicOnly),
     portsDetect: bool(r.portsDetect, D.portsDetect),
     portsAutoOpen: bool(r.portsAutoOpen, D.portsAutoOpen),
     sshAutoReconnect: bool(r.sshAutoReconnect, D.sshAutoReconnect),

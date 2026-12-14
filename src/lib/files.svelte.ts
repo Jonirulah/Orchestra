@@ -3,8 +3,8 @@
 import { app } from './store.svelte.ts';
 import * as be from './backend.ts';
 import * as sb from './sftpbackend.ts';
-import { Queue, newId, sftpDest, errorKey, joinPath } from './sftp.ts';
-import type { ProgressMsg, Transfer } from './sftp.ts';
+import { Queue, newId, sameDest, sftpDest, errorKey, joinPath, transferDest } from './sftp.ts';
+import type { ProgressMsg, SftpDest, Transfer } from './sftp.ts';
 import type { Host } from './model.ts';
 import { t } from './i18n.ts';
 
@@ -21,6 +21,10 @@ class Files {
   changed = $state<{ hostId: string; dir: string; n: number }>({ hostId: '', dir: '', n: 0 });
   /** The drawer puts here what to do with what was dropped. */
   onDrop: ((paths: string[]) => void) | null = null;
+
+  /** Servers (sftpedit.ts `inPlaceKey`) the user let the editor save in place on, after the warning (audit P-21, D5). In
+   *  memory only: never saved, so it asks again after a restart and no list of servers reaches state.json or a backup. */
+  readonly inPlaceOk = new Set<string>();
 
   private q = new Queue();
   private wired = false;
@@ -57,14 +61,25 @@ class Files {
 
   close(): void { this.view = null; }
 
-  upload(h: Host, local: string, dir: string, name: string, overwrite: boolean): void {
-    this.wire();
-    this.gesture(h);
-    this.q.add({ id: newId(), dir: 'up', hostId: h.id, hostName: h.name, name, local, remoteDir: dir, overwrite });
-    this.pump();
+  /** The host's current target, if it is still `dest` (the server the caller's listing or action was for). */
+  private still(hostId: string, dest: SftpDest): Host | undefined {
+    const h = this.host(hostId);
+    return h && sameDest(sftpDest(h), dest) ? h : undefined;
   }
 
-  async download(h: Host, remote: string, name: string): Promise<void> {
+  /** Queues an upload to `dest`, the server the drawer listed `dir` from. Refused (false) if the host points elsewhere now. */
+  upload(hostId: string, dest: SftpDest, local: string, dir: string, name: string, overwrite: boolean): boolean {
+    this.wire();
+    const h = this.still(hostId, dest);
+    if (!h) { this.say(t('files.err.destchanged'), undefined, true); return false; }
+    this.gesture(h);
+    this.q.add({ id: newId(), dir: 'up', hostId: h.id, hostName: h.name, dest: { ...dest }, name, local, remoteDir: dir, overwrite });
+    this.pump();
+    return true;
+  }
+
+  /** Queues a download of `remote` from `dest`, the server it was listed on. */
+  async download(hostId: string, dest: SftpDest, remote: string, name: string): Promise<void> {
     this.wire();
     let dir: string | undefined = app.settings.sftpDownloadDir || undefined;
     if (app.settings.sftpAskDownload) {
@@ -72,9 +87,18 @@ class Files {
       if (!p[0]) return;
       dir = p[0];
     }
+    // Checked after the folder picker: the host may have been edited while it was open.
+    const h = this.still(hostId, dest);
+    if (!h) { this.say(t('files.err.destchanged'), undefined, true); return; }
     this.gesture(h);
-    this.q.add({ id: newId(), dir: 'down', hostId: h.id, hostName: h.name, name, remote, local: dir });
+    this.q.add({ id: newId(), dir: 'down', hostId: h.id, hostName: h.name, dest: { ...dest }, name, remote, local: dir });
     this.pump();
+  }
+
+  /** Can this failed or cancelled transfer be retried as it is? Only while its host still points to the same server. */
+  retryable(x: Transfer): boolean {
+    const h = this.host(x.hostId);
+    return !!transferDest(x, h ? sftpDest(h) : undefined);
   }
 
   cancel(id: string): void {
@@ -85,7 +109,11 @@ class Files {
 
   retry(id: string): void {
     const x = this.q.get(id);
-    if (x) this.gesture(this.host(x.hostId));
+    if (!x) return;
+    // A retry never follows an edited host to another server (with the old folder and overwrite choice): a fresh upload or
+    // download from the drawer is needed, which lists the new server and asks about clashes there.
+    if (!this.retryable(x)) { this.say(t('files.retryStale', { host: x.hostName, name: x.name }), undefined, true); return; }
+    this.gesture(this.host(x.hostId));
     this.q.retry(id);
     this.pump();
   }
@@ -99,7 +127,9 @@ class Files {
       const h = this.host(x.hostId);
       const fail = (e: unknown) => this.progress({ id: x.id, done: 0, total: 0, state: 'error', error: String(e) });
       if (!h) { fail('host removed'); continue; }
-      const d = sftpDest(h);
+      // Rechecked when it starts (it may have waited behind others while the host was edited): never to another server.
+      const d = transferDest(x, sftpDest(h));
+      if (!d) { fail('E_DESTCHANGED'); continue; }
       if (x.dir === 'up') sb.sftpUpload(x.id, d, x.local ?? '', x.remoteDir ?? '', x.name, !!x.overwrite).catch(fail);
       else sb.sftpDownload(x.id, d, x.remote ?? '', x.local ?? null).catch(fail);
     }

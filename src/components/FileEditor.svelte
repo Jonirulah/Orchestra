@@ -4,15 +4,21 @@
   // chooses. The logic is in sftpedit.ts; reading and the atomic save in sftp_text.rs.
   import { onMount, tick } from 'svelte';
   import * as sb from '../lib/sftpbackend.ts';
+  import { app } from '../lib/store.svelte.ts';
+  import { files } from '../lib/files.svelte.ts';
   import { t } from '../lib/i18n.ts';
   import { baseName, errorKey, fmtSize } from '../lib/sftp.ts';
   import type { ErrKey, SftpDest } from '../lib/sftp.ts';
-  import { detectEol, eolLabel, fromEditor, isSaveKey, lineCount, overEditLimit, savedBytes, toEditor } from '../lib/sftpedit.ts';
-  import type { Eol, TextFile } from '../lib/sftpedit.ts';
+  import { detectEol, eolLabel, fromEditor, inPlaceAllowed, inPlaceKey, isSaveKey, lineCount, notAtomicReason, overEditLimit, savedBytes, toEditor } from '../lib/sftpedit.ts';
+  import type { Eol, NotAtomicReason, TextFile } from '../lib/sftpedit.ts';
   import Icon from './Icon.svelte';
 
-  let { dest, path, ondownload, onclose, onsaved }: {
+  let { dest, stale, hostName, path, ondownload, onclose, onsaved }: {
+    /** The server the file was listed on: reading and saving go only there. */
     dest: SftpDest;
+    /** The host no longer resolves to `dest` (edited to point elsewhere, or removed): a save is refused, the text stays. */
+    stale: boolean;
+    hostName: string;
     path: string;
     /** Offered when the file can't be edited (too big, binary, not UTF-8). */
     ondownload: () => void;
@@ -30,6 +36,11 @@
   let saving = $state(false);
   let msg = $state<{ text: string; bad: boolean } | null>(null);
   let conflict = $state<'changed' | 'gone' | null>(null);
+  /** The save can't be atomic on this server (D5): asks before writing in place; `force` is the attempt's own. */
+  let notAtomic = $state<{ reason: NotAtomicReason; force: boolean } | null>(null);
+  const WHY = {
+    norename: 'files.editor.why.norename', link: 'files.editor.why.link', denied: 'files.editor.why.denied', owner: 'files.editor.why.owner',
+  } as const satisfies Record<NotAtomicReason, string>;
   let confirmClose = $state(false);
   let area = $state<HTMLTextAreaElement>();
   let box = $state<HTMLElement>();
@@ -61,26 +72,37 @@
     })();
   });
 
-  async function save(force = false) {
+  /** `inPlace`: the user just accepted writing in place on this server (the warning's button). */
+  async function save(force = false, inPlace = false) {
     const f = file;
     if (!f || saving || tooBig || (!dirty && !force)) return;
+    // Only to the server the file came from: a host edited to point elsewhere gets nothing (audit P-01/P-02).
+    if (stale) { notAtomic = null; conflict = null; msg = { text: t('files.editor.destChanged'), bad: true }; return; }
+    const key = inPlaceKey(dest);
+    if (inPlace && !app.settings.sftpAtomicOnly) files.inPlaceOk.add(key);
     saving = true; msg = null;
     const sent = text;
     try {
-      const r = await sb.sftpWriteText(dest, f.path, fromEditor(sent, eol), f.bom, f.sha256, force, f.perm);
+      const r = await sb.sftpWriteText(dest, f.path, fromEditor(sent, eol), f.bom, f.sha256, force, f.perm, inPlaceAllowed(app.settings.sftpAtomicOnly, files.inPlaceOk, key));
       file = { ...f, size: r.size, mtime: r.mtime, sha256: r.sha256 };
       original = sent;
       if (eol === 'mixed') eol = 'lf'; // what was written
-      const hadPrompt = !!conflict;
-      conflict = null; confirmClose = false;
+      const hadPrompt = !!conflict || !!notAtomic;
+      conflict = null; notAtomic = null; confirmClose = false;
       if (hadPrompt) void tick().then(() => area?.focus());
-      msg = { text: t('files.editor.saved'), bad: false };
+      msg = { text: r.inPlace ? t('files.editor.savedInPlace') : t('files.editor.saved'), bad: false };
       onsaved();
     } catch (e) {
       const k = errorKey(String(e));
-      if (k.key === 'files.err.changed') conflict = 'changed';
-      else if (k.key === 'files.err.gone') conflict = 'gone';
-      else msg = { text: t(k.key, { detail: k.detail }), bad: true };
+      if (k.key === 'files.err.changed') { notAtomic = null; conflict = 'changed'; }
+      else if (k.key === 'files.err.gone') { notAtomic = null; conflict = 'gone'; }
+      else if (k.key === 'files.err.notatomic') {
+        // Nothing was written. "Atomic saves only": that's it; otherwise ask once for this server.
+        const reason = notAtomicReason(k.detail);
+        conflict = null;
+        if (app.settings.sftpAtomicOnly) { notAtomic = null; msg = { text: t('files.editor.atomicOnly', { host: hostName, reason: t(WHY[reason]) }), bad: true }; }
+        else notAtomic = { reason, force };
+      } else msg = { text: t(k.key, { detail: k.detail }), bad: true };
     } finally {
       saving = false;
     }
@@ -96,17 +118,17 @@
   }
 
   function keepEditing() {
-    conflict = null; confirmClose = false;
+    conflict = null; notAtomic = null; confirmClose = false;
     void tick().then(() => area?.focus());
   }
 
   // Keys stay inside the editor: no app shortcut and no Escape for the drawer while it is open.
   function onKey(e: KeyboardEvent) {
     e.stopPropagation();
-    if (isSaveKey(e)) { e.preventDefault(); if (!conflict && !confirmClose) void save(); return; }
+    if (isSaveKey(e)) { e.preventDefault(); if (!conflict && !notAtomic && !confirmClose) void save(); return; }
     if (e.key !== 'Escape') return;
     e.preventDefault();
-    if (conflict || confirmClose) keepEditing();
+    if (conflict || notAtomic || confirmClose) keepEditing();
     else requestClose();
   }
 
@@ -139,7 +161,7 @@
         </div>
       </div>
     {:else}
-      <textarea bind:this={area} bind:value={text} spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label={t('files.editor.aria', { name })} readonly={saving || !!conflict || confirmClose}></textarea>
+      <textarea bind:this={area} bind:value={text} spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label={t('files.editor.aria', { name })} readonly={saving || !!conflict || !!notAtomic || confirmClose}></textarea>
       <footer>
         <span class="st">{status}</span>
         {#if eol === 'mixed'}<span class="hint">{t('files.editor.mixedHint')}</span>{/if}
@@ -161,6 +183,19 @@
           <div class="btns">
             <button class="btn ghost" use:focusMe onclick={keepEditing}>{t('files.editor.keepEditing')}</button>
             <button class="btn danger armed" disabled={saving} onclick={() => void save(true)}>{conflict === 'gone' ? t('files.editor.recreate') : t('files.overwrite')}</button>
+          </div>
+        </div>
+      </div>
+    {:else if notAtomic}
+      {@const na = notAtomic}
+      <div class="modal-in" role="alertdialog" aria-modal="true" aria-label={t('files.editor.notAtomicTitle')}>
+        <div class="box">
+          <b>{t('files.editor.notAtomicTitle')}</b>
+          <small>{t('files.editor.notAtomicBody', { host: hostName, name, reason: t(WHY[na.reason]) })}</small>
+          <small>{t('files.editor.notAtomicHint')}</small>
+          <div class="btns">
+            <button class="btn ghost" use:focusMe onclick={keepEditing}>{t('files.editor.keepEditing')}</button>
+            <button class="btn danger armed" disabled={saving} onclick={() => void save(na.force, true)}>{t('files.editor.saveInPlace')}</button>
           </div>
         </div>
       </div>

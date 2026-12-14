@@ -148,6 +148,13 @@ interface Entry {
 
 const entries = new Map<string, Entry>();
 
+/** Launch generation of each pane's process (audit TERM-16): a new number every time `launch` or `restart` starts one, none
+ *  after `dispose`. Text prepared for one process (a pasted image's path after a slow upload) is typed only while the pane is
+ *  still on the same number, never into a process that replaced it. */
+const launchGens = new Map<string, number>();
+let launchSeq = 0;
+export function launchGen(id: string): number | undefined { return launchGens.get(id); }
+
 /** xterm theme of a pane: with the markdown rewriter active it carries its 256-color slots (see mdcolor.ts). */
 function themeFor(e: Pick<Entry, 'md'>, theme: TermTheme = opts.theme, own: ClaudeMdColors | undefined = opts.mdColors, glass = !!opts.glass): ITheme {
   const t: ITheme = e.md ? { ...mdTermTheme(theme, own) } : { ...theme };
@@ -508,6 +515,7 @@ function remoteOf(pane: Pane): RemoteClaudeSpawn | undefined {
 export async function launch(pane: Pane): Promise<void> {
   const entry = entries.get(pane.id);
   if (!entry) return;
+  launchGens.set(pane.id, ++launchSeq);
   try {
     hooks.onOutput(pane.id, false);
     await prepareSpawn(pane);
@@ -550,6 +558,7 @@ async function attach(entry: Entry): Promise<void> {
 export async function restart(pane: Pane, banner?: string): Promise<void> {
   const e = entries.get(pane.id);
   if (!e) { ensure(pane); return launch(pane); }
+  launchGens.set(pane.id, ++launchSeq);
   e.term.write(`\r\n\x1b[2m${banner ?? '── restarted ──'}\x1b[0m\r\n`);
   e.md?.reset(); // new process: SGR state from scratch
   hooks.onOutput(pane.id, false);
@@ -645,6 +654,7 @@ export function unmount(id: string): void {
 export function focus(id: string): void { entries.get(id)?.term.focus(); }
 
 export function dispose(id: string): void {
+  launchGens.delete(id);
   const e = entries.get(id);
   if (!e) return;
   e.mounted = false; // a mount frame or a WebGL retry still pending must not act on it

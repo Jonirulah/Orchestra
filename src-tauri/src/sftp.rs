@@ -108,6 +108,8 @@ pub const E_NOTFILE: &str = "E_NOTFILE";
 pub const E_CHANGED: &str = "E_CHANGED";
 /// Text editor: the file was deleted on the server since it was opened.
 pub const E_GONE: &str = "E_GONE";
+/// Text editor: the save can't be atomic and the caller did not allow writing in place (detail: sftp_text.rs `NotAtomic`).
+pub const E_NOTATOMIC: &str = "E_NOTATOMIC";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Attrs {
