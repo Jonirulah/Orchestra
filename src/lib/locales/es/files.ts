@@ -50,6 +50,7 @@ export default {
   'files.delOne': '¿Borrar «{name}»?',
   'files.delMany': '¿Borrar {n} elementos?',
   'files.delWhere': 'En {dir} de {host}',
+  'files.delStale': 'La carpeta o el servidor cambiaron desde que lo pediste: no se ha borrado nada.',
   'files.delHint': 'Las carpetas se borran con todo lo que tienen dentro. No se puede deshacer.',
   'files.clashTitle': 'El archivo ya existe',
   'files.clashBody': '«{name}» ya existe en {dir}.',

@@ -183,7 +183,7 @@
     const c = confirmDel;
     if (!c || loading) return; // a listing under way (its button is disabled meanwhile)
     // Only where it was asked: the same host and target, the same folder. Otherwise it is dropped.
-    if (!deleteTargetValid(c, { hostId: view?.hostId, dest: host ? sftpDest(host) : undefined, dir: path })) { confirmDel = null; return; }
+    if (!deleteTargetValid(c, { hostId: view?.hostId, dest: host ? sftpDest(host) : undefined, dir: path })) { confirmDel = null; opMsg = t('files.delStale'); return; }
     if (await op(() => sb.sftpRemove(c.dest, c.dir, c.names))) { if (confirmDel === c) confirmDel = null; }
   }
 

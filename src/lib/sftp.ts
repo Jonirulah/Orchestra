@@ -25,11 +25,11 @@ export function sftpDest(h: Host): SftpDest {
   };
 }
 
-/** Same SFTP target: every field equal (an edit of the host's address, user, port, key or jump host makes it another one). */
+/** Same SFTP target: address, port, user, key and jump host equal (an edit of any makes it another server). The vault entry
+ *  name (`secretKey`, only how to log in: saving a password adds it) and the dialog label (`hostId`) are not part of it. */
 export function sameDest(a: SftpDest, b: SftpDest): boolean {
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof SftpDest>;
-  for (const k of keys) if (a[k] !== b[k]) return false;
-  return true;
+  return a.host === b.host && a.port === b.port && a.user === b.user && a.identity === b.identity
+    && a.identitiesOnly === b.identitiesOnly && a.jump === b.jump;
 }
 
 /**

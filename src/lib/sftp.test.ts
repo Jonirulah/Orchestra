@@ -169,11 +169,16 @@ test('a confirmed delete runs only on the same host, target and folder', () => {
   assert.equal(deleteTargetValid(d, { ...now, dest: { ...destA, jump: 'bastion' } }), false, 'a jump host added');
 });
 
-test('sameDest compares every field, present or not', () => {
+test('sameDest compares the server, not how to log in to it', () => {
   assert.equal(sameDest(destA, { ...destA }), true);
   assert.equal(sameDest(destA, { ...destA, port: 2222 }), false);
-  assert.equal(sameDest({ ...destA, secretKey: 'k' }, destA), false);
-  assert.equal(sameDest(destA, { ...destA, secretKey: 'k' }), false);
+  assert.equal(sameDest(destA, { ...destA, user: undefined }), false);
+  assert.equal(sameDest(destA, { ...destA, identity: 'C:/k/id' }), false);
+  assert.equal(sameDest(destA, { ...destA, identitiesOnly: true }), false);
+  assert.equal(sameDest(destA, { ...destA, jump: 'bastion' }), false);
+  // A password saved to the vault while the confirmation is open, or the dialog label: still the same server.
+  assert.equal(sameDest(destA, { ...destA, secretKey: 'k' }), true);
+  assert.equal(sameDest(destA, { ...destA, hostId: 'h1' }), true);
 });
 
 test('the Files drawer deletes from the target it captured, never from the folder now on screen', () => {

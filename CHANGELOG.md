@@ -288,8 +288,8 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   pane, otherwise with *Ask before closing a running pane* on): the first press arms it, a second one closes. Holding the keys,
   or pressing them with a dialog open, does nothing.
 - **Ending a kept-alive session no longer reports success when it failed.** The command always exited 0, so Orchestra said
-  *ended on the server* even when tmux did not end it. Now only an ended session, or one that was already gone, counts; anything
-  else shows the failure notice (also in *Kept-alive sessions…*).
+  *ended on the server* even when tmux did not end it. Now only an ended session, or one that was already gone, counts; when the
+  server answers anything else, the failure notice shows (also in *Kept-alive sessions…*).
 - **Automatic rotation of a kept-alive pane checks again after reading its screen.** Turning remote rotation off (or Claude on
   hosts) while Orchestra read the pane's screen on the server no longer lets that check switch the account.
 - **Automatic hibernation no longer takes an unmeasured pane as idle.** A local pane whose processes had no recent reading (the
