@@ -780,9 +780,23 @@ pub fn pane_si(base: &Path, pane: &str) -> Option<si_mode::SiInfo> {
 
 /// Folder name of the plugin inside `<config home>\.gemini\config\plugins\`.
 pub const PLUGIN_NAME: &str = "orchestra";
-/// Written next to the plugin's files: proof that Orchestra made the folder, and which parent folders it had to create
-/// (so that removing leaves the config exactly as it was).
+/// Written next to the plugin's files: proof that Orchestra made the folder, which parent folders it had to create
+/// (so that removing leaves the config exactly as it was) and, since version 2, the SHA-256 of every file it wrote (so
+/// that an edit the user made is never overwritten or deleted without asking).
 const RECORD: &str = ".orchestra-install.json";
+const RECORD_VERSION: u64 = 2;
+/// SHA-256 of the files of the one plugin version shipped before records had hashes (version 1, a654d89): a file of an
+/// install with such a record is the user's edit only if it is none of these and not what this version writes. Keep
+/// them when the plugin changes.
+const SHIPPED_V1: &[(&str, &str)] = &[
+    ("plugin.json", "646afb3c83e9c607a65392ac5a17735ba9d40c3cf6c335c1ae6370b9d79a8ee2"),
+    ("hooks.json", "2d23cad6aea7786823d4e625bbd06ef5539e0c80419fa23b4d29c59f572235f0"),
+    ("hook.cmd", "da4fcd29aa2f02a90466dc9a19954fe1463031c6a36f8632a017d685949f0d65"),
+];
+/// Suffix of the temporary copy a file is written to before it replaces the real one.
+const TMP_SUFFIX: &str = ".orchestra-tmp";
+/// A plugin file bigger than this is not read to compare it: it cannot be ours, so it counts as edited.
+const FILE_MAX: u64 = 1024 * 1024;
 
 const PLUGIN_JSON: &str = include_str!("../agy-plugin/plugin.json");
 const HOOKS_JSON: &str = include_str!("../agy-plugin/hooks.json");
@@ -802,13 +816,20 @@ pub fn plugin_dir(gemini: &Path) -> PathBuf {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginStatus {
-    /// "absent" | "current" | "outdated" (ours, but not what this version writes) | "foreign" (a folder with that
-    /// name that Orchestra did not write: never touched) | "unavailable" (not an Antigravity config home yet).
+    /// "absent" | "current" | "outdated" (ours, untouched, but not what this version writes) | "modified" (ours, and
+    /// the user edited some of its files: see `modified`) | "incomplete" (an install that was interrupted: only files
+    /// byte-identical to ours, no record) | "foreign" (a folder with that name that Orchestra did not write: never
+    /// touched) | "unavailable" (not an Antigravity config home yet).
     pub state: String,
     /// The plugin folder: where the files are, or would be, written.
     pub dir: String,
     /// The files an install writes there.
     pub files: Vec<String>,
+    /// Plugin files the user changed after Orchestra wrote them. Update and Remove keep a copy of them first, and only
+    /// when asked to (`confirm_edits`).
+    pub modified: Vec<String>,
+    /// Where the copies of the edited files went, when this answer comes from an update or removal that made them.
+    pub backup: Option<String>,
 }
 
 fn is_real_dir(p: &Path) -> bool {
@@ -819,57 +840,202 @@ fn exists(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok()
 }
 
-fn state_of(gemini: &Path) -> &'static str {
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn read_record(dir: &Path) -> Value {
+    std::fs::read_to_string(dir.join(RECORD)).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null)
+}
+
+/// Plugin files the user edited: present, and neither what the install recorded (its hash) nor what this version
+/// writes. A record without hashes (written before version 2) knows the files of the one version shipped before it
+/// ([`SHIPPED_V1`]). A missing file holds nothing to lose; anything that is not a plain file, or is too big to be ours,
+/// counts as edited (never overwritten or deleted without asking).
+fn edited_files(dir: &Path) -> Vec<String> {
+    edited_against(dir, &plugin_files(), SHIPPED_V1)
+}
+
+/// [`edited_files`] against a given bundle and version-1 table (tests use another bundle).
+fn edited_against(dir: &Path, bundle: &[(&'static str, String)], shipped_v1: &[(&str, &str)]) -> Vec<String> {
+    let record = read_record(dir);
+    let hashes = record["files"].as_object();
+    bundle
+        .iter()
+        .map(|(name, text)| (*name, text))
+        .filter_map(|(name, text)| {
+            let f = dir.join(name);
+            let meta = std::fs::symlink_metadata(&f).ok()?;
+            if !meta.is_file() || meta.len() > FILE_MAX {
+                return Some(name.to_string());
+            }
+            let bytes = std::fs::read(&f).ok()?;
+            if bytes == text.as_bytes() {
+                return None;
+            }
+            let hash = sha256_hex(&bytes);
+            let recorded = match hashes {
+                Some(h) => h.get(name).and_then(Value::as_str) == Some(hash.as_str()),
+                None => shipped_v1.iter().any(|(n, h)| *n == name && *h == hash),
+            };
+            (!recorded).then(|| name.to_string())
+        })
+        .collect()
+}
+
+/// A folder without a record that holds only plugin files byte-identical to this version's, temporary copies of ours,
+/// or nothing at all: an install interrupted before its record was in place (by this Orchestra right after it made the
+/// folder, or by an older one that wrote the record last). Nothing in it can be the user's.
+fn interrupted_install(dir: &Path) -> bool {
+    let files = plugin_files();
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        // A temporary copy of ours that an interruption left behind.
+        if name.strip_suffix(TMP_SUFFIX).is_some_and(|n| n == RECORD || files.iter().any(|(f, _)| *f == n)) {
+            continue;
+        }
+        let Some((_, text)) = files.iter().find(|(n, _)| *n == name) else { return false };
+        if !e.file_type().is_ok_and(|t| t.is_file()) || std::fs::read(e.path()).ok().as_deref() != Some(text.as_bytes()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn state_of(gemini: &Path) -> (&'static str, Vec<String>) {
     if !gemini.join("antigravity-cli").is_dir() {
-        return "unavailable";
+        return ("unavailable", vec![]);
     }
     let config = gemini.join("config");
     let plugins = config.join("plugins");
     // A link in the way would make us write somewhere else: left alone.
     if (exists(&config) && !is_real_dir(&config)) || (exists(&plugins) && !is_real_dir(&plugins)) {
-        return "foreign";
+        return ("foreign", vec![]);
     }
     let dir = plugin_dir(gemini);
     if !exists(&dir) {
-        return "absent";
+        return ("absent", vec![]);
     }
-    if !is_real_dir(&dir) || !dir.join(RECORD).is_file() {
-        return "foreign";
+    if !is_real_dir(&dir) {
+        return ("foreign", vec![]);
+    }
+    if !dir.join(RECORD).is_file() {
+        return (if interrupted_install(&dir) { "incomplete" } else { "foreign" }, vec![]);
+    }
+    let edited = edited_files(&dir);
+    if !edited.is_empty() {
+        return ("modified", edited);
+    }
+    // Recorded, but a file is missing (an install interrupted after its record): agy would not load it as it is.
+    if plugin_files().iter().any(|(name, _)| !exists(&dir.join(name))) {
+        return ("incomplete", vec![]);
     }
     let same = plugin_files().iter().all(|(name, text)| std::fs::read(dir.join(name)).is_ok_and(|b| b == text.as_bytes()));
-    if same {
-        "current"
-    } else {
-        "outdated"
-    }
+    (if same { "current" } else { "outdated" }, vec![])
 }
 
 /// `gemini` = the `.gemini` folder of the account.
 pub fn status(gemini: &Path) -> PluginStatus {
     let mut files: Vec<String> = plugin_files().iter().map(|(n, _)| n.to_string()).collect();
     files.push(RECORD.to_string());
-    PluginStatus { state: state_of(gemini).to_string(), dir: plugin_dir(gemini).to_string_lossy().into_owned(), files }
+    let (state, modified) = state_of(gemini);
+    PluginStatus { state: state.to_string(), dir: plugin_dir(gemini).to_string_lossy().into_owned(), files, modified, backup: None }
 }
 
 fn recorded_dirs(dir: &Path) -> Vec<String> {
-    std::fs::read_to_string(dir.join(RECORD))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .map(|v| v["created"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect())
-        .unwrap_or_default()
+    read_record(dir)["created"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect()
 }
 
 const ERR_UNAVAILABLE: &str = "Antigravity has not been opened with this account yet";
 const ERR_FOREIGN: &str = "There is already a plugin folder named \"orchestra\" that Orchestra did not write; it was left alone";
+const ERR_EDITED: &str = "These plugin files were edited after Orchestra wrote them, and nothing was changed";
 
-/// Writes the plugin folder (or brings an outdated one up to date). Nothing outside that folder is edited.
-pub fn install(gemini: &Path) -> Result<PluginStatus, String> {
-    match state_of(gemini) {
+/// Copies the edited files to a new folder under `backups` (Orchestra's data folder, never agy's plugins folder, where
+/// a copy could load as a second plugin). Returns that folder.
+fn back_up(dir: &Path, edited: &[String], backups: &Path) -> Result<PathBuf, String> {
+    let stamp: String = iso_of(now_secs()).chars().filter(char::is_ascii_digit).collect();
+    let mut dest = backups.join(&stamp);
+    let mut n = 2;
+    while exists(&dest) {
+        dest = backups.join(format!("{stamp}-{n}"));
+        n += 1;
+    }
+    std::fs::create_dir_all(&dest).map_err(|e| format!("could not keep a copy of your edits: {e}"))?;
+    for name in edited {
+        std::fs::copy(dir.join(name), dest.join(name)).map_err(|e| format!("could not keep a copy of {name}: {e}"))?;
+    }
+    Ok(dest)
+}
+
+/// Refuses to touch edited files unless asked to; when asked, copies them first.
+fn guard_edits(dir: &Path, edited: &[String], backups: &Path, confirm_edits: bool) -> Result<Option<PathBuf>, String> {
+    if edited.is_empty() {
+        return Ok(None);
+    }
+    if !confirm_edits {
+        return Err(format!("{ERR_EDITED}: {}", edited.join(", ")));
+    }
+    // Only a file can be copied (and replaced): anything else in its place is for the user to move.
+    if let Some(odd) = edited.iter().find(|n| !std::fs::symlink_metadata(dir.join(n.as_str())).is_ok_and(|m| m.is_file())) {
+        return Err(format!("{} is not a file; move it out of {} first", odd, dir.display()));
+    }
+    back_up(dir, edited, backups).map(Some)
+}
+
+fn record_json(created: &[String]) -> String {
+    let files: serde_json::Map<String, Value> = plugin_files().into_iter().map(|(n, t)| (n.to_string(), Value::String(sha256_hex(t.as_bytes())))).collect();
+    let record = json!({
+        "by": "Orchestra",
+        "note": "Written by Orchestra (Settings > Add-ons > Antigravity hooks). Remove the plugin there, or delete this folder.",
+        "version": RECORD_VERSION,
+        "created": created,
+        "files": files,
+    });
+    format!("{record:#}\n")
+}
+
+/// Writes `bytes` next to `f` and renames it over `f`: a file is either the old one or the new one, never half.
+fn write_replace(f: &Path, bytes: &[u8]) -> Result<(), String> {
+    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = f.with_file_name(format!("{name}{TMP_SUFFIX}"));
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, f).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// Temporary copies of our files that an interrupted write left in the plugin folder.
+fn clear_tmp(dir: &Path) {
+    for name in plugin_files().iter().map(|(n, _)| *n).chain([RECORD]) {
+        let _ = std::fs::remove_file(dir.join(format!("{name}{TMP_SUFFIX}")));
+    }
+}
+
+/// Writes the plugin folder (or brings an outdated one up to date). Nothing outside that folder is edited, except the
+/// copies of edited files that go to `backups` (Orchestra's data folder). Files the user edited are only replaced with
+/// `confirm_edits`, after a copy.
+///
+/// Order, so that an interruption at any point leaves a folder that is still ours and that the next install finishes:
+/// a folder without a record gets its record first (with the hashes of what is about to be written); then the files,
+/// one at a time, `plugin.json` (what makes agy load it) last; an existing record is replaced last, so that until then
+/// a file is either the one it recorded or this version's, and neither counts as an edit.
+pub fn install(gemini: &Path, backups: &Path, confirm_edits: bool) -> Result<PluginStatus, String> {
+    let (state, edited) = state_of(gemini);
+    match state {
         "unavailable" => return Err(ERR_UNAVAILABLE.into()),
         "foreign" => return Err(ERR_FOREIGN.into()),
         _ => {}
     }
     let dir = plugin_dir(gemini);
+    let backup = guard_edits(&dir, &edited, backups, confirm_edits)?;
+    let kept = |e: String| match &backup {
+        Some(b) => format!("{e} (your edited files were copied to {} first)", b.display()),
+        None => e,
+    };
+    let had_record = dir.join(RECORD).is_file();
     let mut created = recorded_dirs(&dir);
     for rel in ["config", "config/plugins"] {
         let p = gemini.join(rel);
@@ -878,34 +1044,51 @@ pub fn install(gemini: &Path) -> Result<PluginStatus, String> {
             created.push(rel.to_string());
         }
     }
+    created.sort();
+    created.dedup();
+    let record = record_json(&created);
     if !exists(&dir) {
         std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
     }
-    for (name, text) in plugin_files() {
-        std::fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
+    clear_tmp(&dir);
+    if !had_record {
+        write_replace(&dir.join(RECORD), record.as_bytes()).map_err(kept)?;
     }
-    created.sort();
-    created.dedup();
-    let record = json!({ "by": "Orchestra", "note": "Written by Orchestra (Settings > Add-ons > Antigravity hooks). Remove the plugin there, or delete this folder.", "created": created });
-    std::fs::write(dir.join(RECORD), format!("{record:#}\n")).map_err(|e| e.to_string())?;
-    Ok(status(gemini))
+    let mut files = plugin_files();
+    files.sort_by_key(|(n, _)| *n == "plugin.json");
+    for (name, text) in files {
+        write_replace(&dir.join(name), text.as_bytes()).map_err(kept)?;
+    }
+    if had_record {
+        write_replace(&dir.join(RECORD), record.as_bytes()).map_err(kept)?;
+    }
+    Ok(PluginStatus { backup: backup.map(|b| b.to_string_lossy().into_owned()), ..status(gemini) })
 }
 
 /// Deletes what [`install`] wrote: the plugin's files, its folder, and the parent folders the install had to create
-/// (only when they are empty). Anything else in the config is left as it is.
-pub fn remove(gemini: &Path) -> Result<PluginStatus, String> {
-    match state_of(gemini) {
+/// (only when they are empty). Anything else in the config is left as it is. Files the user edited are only deleted
+/// with `confirm_edits`, after a copy to `backups`.
+pub fn remove(gemini: &Path, backups: &Path, confirm_edits: bool) -> Result<PluginStatus, String> {
+    let (state, edited) = state_of(gemini);
+    match state {
         "foreign" => return Err(ERR_FOREIGN.into()),
         "absent" | "unavailable" => return Ok(status(gemini)),
         _ => {}
     }
     let dir = plugin_dir(gemini);
+    let backup = guard_edits(&dir, &edited, backups, confirm_edits)?;
     let created = recorded_dirs(&dir);
+    clear_tmp(&dir);
     for name in plugin_files().iter().map(|(n, _)| *n).chain([RECORD]) {
         match std::fs::remove_file(dir.join(name)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
+            Err(e) => {
+                return Err(match &backup {
+                    Some(b) => format!("{e} (your edited files were copied to {} first)", b.display()),
+                    None => e.to_string(),
+                })
+            }
         }
     }
     // `remove_dir` only removes an empty folder: a file the user added keeps the folder.
@@ -917,7 +1100,7 @@ pub fn remove(gemini: &Path) -> Result<PluginStatus, String> {
     }
     // agy makes an (empty) data folder per plugin the first time it loads it.
     let _ = std::fs::remove_dir(gemini.join("antigravity-cli").join("plugin_data").join(PLUGIN_NAME));
-    Ok(status(gemini))
+    Ok(PluginStatus { backup: backup.map(|b| b.to_string_lossy().into_owned()), ..status(gemini) })
 }
 
 /// The `.gemini` folder of a saved Antigravity account, looked up in the saved state: the UI names an account, never
@@ -964,14 +1147,22 @@ pub fn agy_hooks_status(app: tauri::AppHandle, account: String) -> Result<Plugin
     Ok(status(&account_gemini(&app, &account)?))
 }
 
-#[tauri::command]
-pub fn agy_hooks_install(app: tauri::AppHandle, account: String) -> Result<PluginStatus, String> {
-    install(&account_gemini(&app, &account)?)
+/// Where the copies of an account's edited plugin files go: `<data>\agy-plugin-backups\<account id>\<UTC stamp>\`.
+fn backups_of(app: &tauri::AppHandle, account: &str) -> Result<PathBuf, String> {
+    let safe: String = account.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(64).collect();
+    Ok(crate::store::base_dir(app)?.join("agy-plugin-backups").join(if safe.is_empty() { "account".into() } else { safe }))
 }
 
+/// `confirm_edits`: the user agreed to replace the plugin files they edited (a copy is kept first).
 #[tauri::command]
-pub fn agy_hooks_remove(app: tauri::AppHandle, account: String) -> Result<PluginStatus, String> {
-    remove(&account_gemini(&app, &account)?)
+pub fn agy_hooks_install(app: tauri::AppHandle, account: String, confirm_edits: Option<bool>) -> Result<PluginStatus, String> {
+    install(&account_gemini(&app, &account)?, &backups_of(&app, &account)?, confirm_edits.unwrap_or(false))
+}
+
+/// `confirm_edits`: the user agreed to delete the plugin files they edited (a copy is kept first).
+#[tauri::command]
+pub fn agy_hooks_remove(app: tauri::AppHandle, account: String, confirm_edits: Option<bool>) -> Result<PluginStatus, String> {
+    remove(&account_gemini(&app, &account)?, &backups_of(&app, &account)?, confirm_edits.unwrap_or(false))
 }
 
 #[cfg(test)]

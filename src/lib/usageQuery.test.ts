@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { setLocale } from './i18n.ts';
 import {
-  QUERY_STATUSES, STALE_SEC, agoText, clampIntervalMin, isQueryStatus, queryTargets, staleTip, statusText, statusTone, toEntry,
+  QUERY_STATUSES, STALE_SEC, agoText, applyPass, clampIntervalMin, isQueryStatus, mergeEntries, queryTargets, staleTip, statusText, statusTone, toEntry,
 } from './usageQuery.ts';
 import type { QueryEntry } from './usageQuery.ts';
 
@@ -20,8 +20,8 @@ test('clampIntervalMin: 2..30, integers, junk -> 5', () => {
   for (const bad of [NaN, Infinity, '5', null, undefined, {}]) assert.equal(clampIntervalMin(bad), 5, String(bad));
 });
 
-test('isQueryStatus accepts exactly the six backend statuses', () => {
-  assert.deepEqual([...QUERY_STATUSES], ['ok', 'expired', 'nocreds', 'unauthorized', 'rate_limited', 'error']);
+test('isQueryStatus accepts exactly the seven backend statuses', () => {
+  assert.deepEqual([...QUERY_STATUSES], ['ok', 'expired', 'nocreds', 'unauthorized', 'rate_limited', 'error', 'deferred']);
   for (const s of QUERY_STATUSES) assert.ok(isQueryStatus(s));
   for (const bad of ['OK', 'rate-limited', '', 'fail', 3, null, undefined]) assert.ok(!isQueryStatus(bad), String(bad));
 });
@@ -80,7 +80,7 @@ test('statusText: one message per status, no placeholder left, both languages', 
 test('statusTone', () => {
   assert.equal(statusTone(undefined), 'muted');
   const tone = (status: QueryEntry['status']) => statusTone({ status, at: NOW });
-  assert.deepEqual(QUERY_STATUSES.map(tone), ['ok', 'warn', 'muted', 'bad', 'warn', 'bad']);
+  assert.deepEqual(QUERY_STATUSES.map(tone), ['ok', 'warn', 'muted', 'bad', 'warn', 'bad', 'muted']);
 });
 
 test('staleTip: only when the token expired AND the data is older than 15 min', () => {
@@ -128,4 +128,34 @@ test('the frontend never mentions the credentials file or its fields', () => {
   };
   walk(root);
   assert.deepEqual(hits, []);
+});
+
+test('a pass merges into the entries: a deferred account keeps what it shows, gone accounts are dropped', () => {
+  const prev = { a: { status: 'ok' as const, at: 100 }, b: { status: 'error' as const, at: 90 } };
+  const known = (id: string) => id !== 'gone';
+  const next = mergeEntries(prev, [
+    { accountId: 'a', status: 'deferred', fetchedAt: 200 },
+    { accountId: 'b', status: 'ok', fetchedAt: 200 },
+    { accountId: 'c', status: 'deferred', fetchedAt: 200 },
+    { accountId: 'gone', status: 'ok', fetchedAt: 200 },
+  ], 300, known);
+  assert.deepEqual(next.a, { status: 'ok', at: 100 }, 'deferred never hides the last result');
+  assert.equal(next.b.status, 'ok');
+  assert.equal(next.c.status, 'deferred', 'an account with nothing yet says it is queued');
+  assert.equal(next.gone, undefined);
+  assert.notEqual(next, prev, 'a new object (the store assigns it)');
+  assert.equal(prev.b.status, 'error', 'the previous entries are not mutated');
+  assert.equal(isQueryStatus('deferred'), true);
+  assert.equal(statusTone({ status: 'deferred', at: 1 }), 'muted');
+  assert.match(statusText({ status: 'deferred', at: 1 }, 2, true), /Queued/);
+});
+
+test('a pass that finishes after the switch went off, or after polling was armed again, shows nothing', () => {
+  const prev = { a: { status: 'ok' as const, at: 100 } };
+  const list = [{ accountId: 'a', status: 'error' as const, fetchedAt: 200 }];
+  const all = () => true;
+  assert.equal(applyPass({ on: false, gen: 3, current: 3 }, prev, list, 300, all), null, 'switched off');
+  assert.equal(applyPass({ on: true, gen: 3, current: 4 }, prev, list, 300, all), null, 'armed again (off and on, or a new interval)');
+  assert.equal(applyPass({ on: true, gen: 3, current: null }, prev, list, 300, all), null, 'off, waiting for the backend');
+  assert.equal(applyPass({ on: true, gen: 4, current: 4 }, prev, list, 300, all)?.a.status, 'error', 'the current pass is shown');
 });

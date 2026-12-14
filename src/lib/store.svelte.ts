@@ -64,7 +64,7 @@ import { cleanConversations, cleanKeptSessions, keptOwnerOf } from './conversati
 import { liveKeys } from './solive.ts';
 import { AGY_MIN_GAP_MS, STATUS_MIN_GAP_MS, agyAccountsToAdd, checkable, shouldRefresh, toProviderEntry } from './providers.ts';
 import type { ProviderEntry } from './providers.ts';
-import { clampIntervalMin, queryTargets, toEntry } from './usageQuery.ts';
+import { applyPass, clampIntervalMin, queryTargets } from './usageQuery.ts';
 import type { QueryEntry, UsageResult } from './usageQuery.ts';
 import { DEFAULTS, TERMINAL_KEYS, clampSettings, settingPatch, fontStack, hexAlpha, resetSection } from './settings.ts';
 import { cleanSidebarLayout } from './sidebarlayout.ts';
@@ -270,7 +270,14 @@ class AppState {
   private quotaTimer: number | undefined;
   private quotaTicks = 0;
   private usageTimer: number | undefined;
-  private usageBusy = false;
+  /** Generation the backend gave for the current arming of the usage query (null = off, or not answered yet). */
+  private usageGen: number | null = null;
+  /** Counts armings: an answer to an older one is ignored. */
+  private usageArm = 0;
+  /** Generation of the full pass in progress (null = none). A pass of an older generation (the switch went off, or
+   *  polling was armed again) does not hold back the passes of the current one. */
+  private usageBusyGen: number | null = null;
+  private get usageBusy(): boolean { return this.usageBusyGen !== null && this.usageBusyGen === this.usageGen; }
   private quotaAlerts = new Map<string, AlertState>();
   /** Claude on SSH hosts with «Claude status» on: per-pane state from their terminal output (remoteclaudehub.ts). */
   readonly remote = new RemoteClaudeHub({
@@ -843,7 +850,7 @@ class AppState {
     await Promise.all(this.agyAccounts.filter((a) => !accountId || a.id === accountId).map(async (a) => {
       try {
         const s = await agybe.agyHooksStatus(a.id);
-        if (next[a.id]?.state !== s.state || next[a.id]?.dir !== s.dir) { next[a.id] = s; changed = true; }
+        if (next[a.id]?.state !== s.state || next[a.id]?.dir !== s.dir || String(next[a.id]?.modified ?? '') !== String(s.modified ?? '')) { next[a.id] = s; changed = true; }
       } catch { /* an account that is not saved yet: asked again on the next refresh */ }
     }));
     for (const id of Object.keys(next)) if (!this.agyAccounts.some((a) => a.id === id)) { delete next[id]; changed = true; }
@@ -853,16 +860,19 @@ class AppState {
   }
 
   /** "Install Orchestra hooks" / "Remove" of an Antigravity account in Settings: the only thing that writes the plugin. */
-  async setAgyHooks(accountId: string, install: boolean): Promise<void> {
+  async setAgyHooks(accountId: string, install: boolean, confirmEdits = false): Promise<void> {
     const acc = this.accountById(accountId);
     if (!acc || providerOf(acc) !== 'antigravity') return;
     try {
-      const s = await agybe.agyHooksSet(accountId, install);
+      const s = await agybe.agyHooksSet(accountId, install, confirmEdits);
       this.agyHooks = { ...this.agyHooks, [accountId]: s };
       await this.syncSi();
       if (agyInstalled(s) === install) this.toast(t(install ? 'agyhooks.toast.installed' : 'agyhooks.toast.removed', { name: displayName(acc.name) }));
+      if (s.backup) this.toast(t('agyhooks.toast.backup', { dir: s.backup }));
     } catch (e) {
       this.toast(t('agyhooks.toast.failed', { error: e instanceof Error ? e.message : String(e) }));
+      // The files may have changed since the row was read (an edit made meanwhile): show what is there now.
+      await this.refreshAgyHooks(accountId);
     }
   }
 
@@ -975,37 +985,45 @@ class AppState {
     return queryTargets(this.claudeAccounts.filter((a) => !only || a.id === only), (a) => !!this.profileOf(a)?.loggedIn);
   }
 
-  /** Turns polling on or off per `usageQuery` / `usageQueryMin`: one query when turned on, then every N minutes. */
+  /** Turns polling on or off per `usageQuery` / `usageQueryMin`: one query when turned on, then every N minutes.
+   *  The backend hears every change first (`usage_consent`): off stops its batch in flight before the next credential
+   *  read, renewal or request, and a pass only runs with the generation the backend gave for this arming. */
   armUsageQuery(): void {
     window.clearInterval(this.usageTimer);
     this.usageTimer = undefined;
-    if (!this.settings.usageQuery) {
-      this.usageStatus = {};
-      return;
-    }
-    void this.runUsageQuery();
-    this.usageTimer = window.setInterval(() => void this.runUsageQuery(), clampIntervalMin(this.settings.usageQueryMin) * 60_000);
+    const arm = ++this.usageArm;
+    const on = !!this.settings.usageQuery;
+    this.usageGen = null;
+    if (!on) this.usageStatus = {};
+    void be.usageConsent(on).then((gen) => {
+      if (arm !== this.usageArm || !on || !this.settings.usageQuery) return;
+      this.usageGen = gen;
+      void this.runUsageQuery();
+      this.usageTimer = window.setInterval(() => void this.runUsageQuery(), clampIntervalMin(this.settings.usageQueryMin) * 60_000);
+    }).catch(() => { /* the backend did not answer: nothing runs until the next arming */ });
   }
 
   /** One query pass (all accounts, or only `only`). `manual` = requested by the user (button): 10 s floor and,
    *  if a token expired, Claude Code is always asked to renew it; the automatic one only with `usageRenew`. Never throws. */
   async runUsageQuery(only?: string, manual = false): Promise<UsageResult[]> {
-    if (!this.settings.usageQuery || (!only && this.usageBusy)) return [];
+    const gen = this.usageGen;
+    if (!this.settings.usageQuery || gen === null || (!only && this.usageBusy)) return [];
     const targets = this.usageTargets(only);
     if (!targets.length) return [];
-    if (!only) this.usageBusy = true;
+    if (!only) this.usageBusyGen = gen;
     try {
-      const list = await be.usageFetch(targets, clampIntervalMin(this.settings.usageQueryMin), { force: manual, renew: manual || this.settings.usageRenew });
+      const list = await be.usageFetch(targets, clampIntervalMin(this.settings.usageQueryMin), { force: manual, renew: manual || this.settings.usageRenew, generation: gen });
       const now = Math.floor(Date.now() / 1000);
-      const next = { ...$state.snapshot(this.usageStatus) };
-      for (const r of list) if (this.accountById(r.accountId)) next[r.accountId] = toEntry(r, now);
+      // Turned off (or armed again) meanwhile: what came back is not shown (applyPass returns null).
+      const next = applyPass({ on: !!this.settings.usageQuery, gen, current: this.usageGen }, $state.snapshot(this.usageStatus), list, now, (id) => !!this.accountById(id));
+      if (!next) return [];
       this.usageStatus = next;
       await this.pollQuota(); // the new percentages are already in quota/<account>.json
       return list;
     } catch {
       return [];
     } finally {
-      if (!only) this.usageBusy = false;
+      if (!only && this.usageBusyGen === gen) this.usageBusyGen = null;
     }
   }
 
@@ -1034,11 +1052,13 @@ class AppState {
       // If an automatic pass is running, wait for it to finish (at most ~1 min) so it isn't skipped.
       for (let i = 0; this.usageBusy && i < 300; i++) await new Promise((r) => setTimeout(r, 200));
       const list = await this.runUsageQuery(undefined, true);
-      if (!list.length) { this.toast(t('store.toast.usageRefreshNone')); return; }
-      const bad = list.filter((r) => r.status !== 'ok');
+      // Accounts over the per-pass limit were not asked this time: not counted, and not reported as failures.
+      const served = list.filter((r) => r.status !== 'deferred');
+      if (!served.length) { this.toast(t('store.toast.usageRefreshNone')); return; }
+      const bad = served.filter((r) => r.status !== 'ok');
       const names = bad.map((r) => displayName(this.accountById(r.accountId)?.name ?? r.accountId)).join(', ');
-      this.toast(bad.length === 0 ? t('store.toast.usageRefreshOk', { n: list.length })
-        : t('store.toast.usageRefreshPartial', { ok: list.length - bad.length, n: list.length, names }));
+      this.toast(bad.length === 0 ? t('store.toast.usageRefreshOk', { n: served.length })
+        : t('store.toast.usageRefreshPartial', { ok: served.length - bad.length, n: served.length, names }));
     } finally {
       this.usageRefreshing = false;
     }

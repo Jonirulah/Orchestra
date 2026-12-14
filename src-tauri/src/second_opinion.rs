@@ -14,7 +14,7 @@
 use crate::mcp_manager::write::{self, Change, CliOp, DefInput, Env, Kv};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -130,13 +130,133 @@ fn migrate_files(p: &Paths) -> Result<(), String> {
     let (src, from_old) = if cfg.exists() { (cfg.clone(), false) } else if old.exists() { (old.clone(), true) } else { return Ok(()) };
     let Some(mut v) = std::fs::read_to_string(&src).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return Ok(()) };
     let migrated = migrate_config(&mut v);
-    if add_new_providers(&mut v) | migrated || from_old {
+    let (repaired, forget) = repair_account_ids(&mut v);
+    if add_new_providers(&mut v) | migrated || from_old || repaired {
         write_atomic(&cfg, serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?.as_bytes())?;
     }
     if from_old {
         let _ = std::fs::rename(&old, p.data.join("modelos.json.bak"));
     }
+    forget_records(p, &forget);
     Ok(())
+}
+
+// ---------- account ids ----------
+
+/// The folder as the ids see it: `\` separators, no trailing one, lower case (Windows folders ignore case).
+fn norm_dir(dir: &str) -> String {
+    dir.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
+/// FNV-1a (32 bits) of the normalised folder, 8 hex digits. The same function is in `src/lib/secondopinion.ts`.
+pub(crate) fn dir_hash(dir: &str) -> String {
+    let h = norm_dir(dir).bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    format!("{h:08x}")
+}
+
+/// `base` if no other account of the list has it; otherwise `<base>-<hash of the folder>` (stable: it depends on the
+/// folder, not on the order), and a counter only if even that is taken.
+pub(crate) fn unique_id(base: &str, dir: Option<&str>, taken: &HashSet<String>) -> String {
+    if !taken.contains(base) {
+        return base.to_string();
+    }
+    let h = format!("{base}-{}", dir_hash(dir.unwrap_or("default")));
+    if !taken.contains(&h) {
+        return h;
+    }
+    (2..).map(|n| format!("{h}-{n}")).find(|c| !taken.contains(c)).unwrap_or(h)
+}
+
+/// Gives every account of a list its own id: the first keeps it, a later one with the same id gets [`unique_id`].
+fn dedupe_ids(list: &mut [LlmAccount]) {
+    let mut taken = HashSet::new();
+    for a in list.iter_mut() {
+        a.id = unique_id(&a.id, a.dir.as_deref(), &taken);
+        taken.insert(a.id.clone());
+    }
+}
+
+/// The id of a saved account as the addon reads it (`String(a.id)`); a missing one is made from its folder.
+fn saved_id(a: &Value) -> String {
+    match &a["id"] {
+        Value::String(s) => s.clone(),
+        Value::Null => a["dir"].as_str().map(|d| account_id(Path::new(d))).unwrap_or_else(|| "default".into()),
+        other => other.to_string(),
+    }
+}
+
+/// Repairs saved accounts that the addon could mix up (it finds an account by its type and id, and keeps its quota and
+/// live-test records under them): the same folder twice keeps its first entry; two folders with one id keep it for the
+/// first (what a pinned or follow-up call found until now) and give the next a new [`unique_id`]. Returns whether
+/// anything changed and the `<type>:<id>` records to forget: they may have been earned by the other folder. Running it
+/// again changes nothing.
+pub(crate) fn repair_account_ids(v: &mut Value) -> (bool, Vec<String>) {
+    let Some(accs) = v.get_mut("accounts").and_then(Value::as_array_mut) else { return (false, vec![]) };
+    let kind = |a: &Value| a["type"].as_str().unwrap_or("agy").to_string();
+    let mut taken: HashMap<String, HashSet<String>> = HashMap::new();
+    for a in accs.iter() {
+        taken.entry(kind(a)).or_default().insert(saved_id(a));
+    }
+    let mut seen_ids: HashSet<(String, String)> = HashSet::new();
+    let mut seen_dirs: HashSet<(String, String)> = HashSet::new();
+    let mut forget = Vec::new();
+    let mut changed = false;
+    let mut keep = Vec::new();
+    for mut a in accs.drain(..) {
+        let ty = kind(&a);
+        if !seen_dirs.insert((ty.clone(), a["dir"].as_str().map(norm_dir).unwrap_or_default())) {
+            changed = true;
+            continue;
+        }
+        let id = saved_id(&a);
+        if a["id"] != Value::String(id.clone()) {
+            changed = true;
+        }
+        let id = if seen_ids.contains(&(ty.clone(), id.clone())) {
+            let set = taken.entry(ty.clone()).or_default();
+            let new = unique_id(&id, a["dir"].as_str(), set);
+            set.insert(new.clone());
+            forget.push(format!("{ty}:{id}"));
+            changed = true;
+            new
+        } else {
+            id
+        };
+        if a.is_object() {
+            a["id"] = Value::String(id.clone());
+        }
+        seen_ids.insert((ty, id));
+        keep.push(a);
+    }
+    *accs = keep;
+    forget.sort();
+    forget.dedup();
+    (changed, forget)
+}
+
+/// Drops the quota and live-test records of repaired ids (`quota.json`, `probes.json` of the addon's data).
+fn forget_records(p: &Paths, keys: &[String]) {
+    if keys.is_empty() {
+        return;
+    }
+    for name in ["quota.json", "probes.json"] {
+        let f = p.data.join(name);
+        let Some(mut v) = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+        let Some(o) = v.as_object_mut() else { continue };
+        let before = o.len();
+        for k in keys {
+            o.remove(k.as_str());
+        }
+        if o.len() != before {
+            let _ = write_atomic(&f, v.to_string().as_bytes());
+        }
+    }
+}
+
+/// The first `(type, id)` that two saved accounts share, if any.
+pub(crate) fn duplicate_account(v: &Value) -> Option<(String, String)> {
+    let mut seen = HashSet::new();
+    v["accounts"].as_array().into_iter().flatten().map(|a| (a["type"].as_str().unwrap_or("agy").to_string(), saved_id(a))).find(|k| !seen.insert(k.clone()))
 }
 
 /// Extracts the script if it is missing or changed (after updating Orchestra), copies the model template if there is none
@@ -154,7 +274,10 @@ pub(crate) fn ensure_files(p: &Paths) -> Result<(), String> {
 }
 
 fn write_atomic(f: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = f.with_extension("tmp-orchestra");
+    // Its own temporary name: two windows of the card may save at once.
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = f.with_extension(format!("tmp-orchestra-{}-{n}", std::process::id()));
     std::fs::write(&tmp, bytes).map_err(|e| format!("could not write {}: {e}", f.display()))?;
     std::fs::rename(&tmp, f).map_err(|e| format!("could not write {}: {e}", f.display()))
 }
@@ -233,11 +356,12 @@ pub(crate) fn agy_accounts(home: &Path) -> Vec<LlmAccount> {
             out.push(LlmAccount { label: id.trim_start_matches("antigravity-").to_string(), id, dir: Some(d.to_string_lossy().into_owned()), detected: true });
         }
     }
+    dedupe_ids(&mut out);
     out
 }
 
 pub(crate) fn codex_accounts(home: &Path) -> Vec<LlmAccount> {
-    crate::mcp_manager::codex_dirs(home)
+    let mut out: Vec<LlmAccount> = crate::mcp_manager::codex_dirs(home)
         .into_iter()
         .map(|(d, def)| {
             if def {
@@ -247,7 +371,9 @@ pub(crate) fn codex_accounts(home: &Path) -> Vec<LlmAccount> {
                 LlmAccount { label: id.clone(), id, dir: Some(d.to_string_lossy().into_owned()), detected: true }
             }
         })
-        .collect()
+        .collect();
+    dedupe_ids(&mut out);
+    out
 }
 
 /// Claude accounts for the `claude` provider: Default (~/.claude, no CLAUDE_CONFIG_DIR) + each `~\.claude-<name>`.
@@ -261,6 +387,7 @@ pub(crate) fn claude_accounts(home: &Path) -> Vec<LlmAccount> {
         let id = account_id(&d);
         out.push(LlmAccount { label: id.clone(), id, dir: Some(d.to_string_lossy().into_owned()), detected: true });
     }
+    dedupe_ids(&mut out);
     out
 }
 
@@ -403,7 +530,10 @@ pub(crate) fn agent_targets(env: &Env, cfg: &Value, codex_installed: bool, openc
     }
     let detected = agy_accounts(env.home);
     let manual = manual_accounts(cfg, "agy", &detected);
-    for a in detected.into_iter().chain(manual) {
+    // `agy:<id>` names the account to register in: two accounts must never share it.
+    let mut all: Vec<LlmAccount> = detected.into_iter().chain(manual).collect();
+    dedupe_ids(&mut all);
+    for a in all {
         let f = agy_config(a.dir.as_deref(), env.home);
         let state = agy_state(&std::fs::read_to_string(&f).unwrap_or_default());
         out.push(AgentTarget {
@@ -421,12 +551,26 @@ pub(crate) fn agent_targets(env: &Env, cfg: &Value, codex_installed: bool, openc
 
 // ---------- entry that gets registered ----------
 
+/// The addon's user folder, for the server, only when it is not this process's own profile (the isolated e2e's
+/// `ORCHESTRA_SO_HOME`). Otherwise the server asks the OS for the profile itself, so ordinary entries never carry a path
+/// that could go stale. It is where the Default accounts live: the server's own environment is its CALLER's.
+pub(crate) fn user_home_env(home: &Path, proc_home: Option<&Path>) -> Option<(String, String)> {
+    (proc_home != Some(home)).then(|| ("SECOND_OPINION_USER_HOME".to_string(), home.to_string_lossy().into_owned()))
+}
+
+fn proc_home() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
+}
+
 /// What is written in each account: `node <script>` with the paths already resolved (Orchestra may be closed).
-pub(crate) fn def_for(t: &AgentTarget, p: &Paths, openrouter_key: Option<&str>) -> DefInput {
+pub(crate) fn def_for(t: &AgentTarget, p: &Paths, openrouter_key: Option<&str>, user_home: Option<(String, String)>) -> DefInput {
     let mut env = vec![
         Kv { key: MARKER.into(), value: p.data.to_string_lossy().into_owned() },
         Kv { key: "SECOND_OPINION_ORCHESTRA_DIR".into(), value: p.base.to_string_lossy().into_owned() },
     ];
+    if let Some((key, value)) = user_home {
+        env.push(Kv { key, value });
+    }
     if t.provider != "claude" {
         env.push(Kv { key: "SECOND_OPINION_HOST".into(), value: t.provider.into() });
     }
@@ -511,7 +655,7 @@ pub(crate) fn register(ctx: &Ctx, targets: &[AgentTarget], ids: &[String], on: b
             out.push(RegResult { id: id.clone(), status: "skipped", msg: "Node.js is not on PATH".into() });
             continue;
         }
-        let def = def_for(t, ctx.paths, ctx.key.as_deref());
+        let def = def_for(t, ctx.paths, ctx.key.as_deref(), user_home_env(ctx.env.home, proc_home().as_deref()));
         let r = match action {
             Action::Nothing(why) => RegResult { id: id.clone(), status: "skipped", msg: why.into() },
             _ if t.provider == "agy" => register_agy(ctx, t, &def, action),
@@ -762,13 +906,16 @@ fn status_in(base: &Path, home: &Path) -> Result<Status, String> {
     let agents = agent_targets(&env, &cfg, codex.is_some(), opencode);
     let mut google = agy_accounts(home);
     google.extend(manual_accounts(&cfg, "agy", &google.clone()));
+    dedupe_ids(&mut google);
     let mut cx = codex_accounts(home);
     if cx.first().is_none_or(|a| a.dir.is_some()) {
         cx.insert(0, LlmAccount { id: "default".into(), label: "Default".into(), dir: None, detected: false });
     }
     cx.extend(manual_accounts(&cfg, "codex", &cx.clone()));
+    dedupe_ids(&mut cx);
     let mut cl = claude_accounts(home);
     cl.extend(manual_accounts(&cfg, "claude", &cl.clone()));
+    dedupe_ids(&mut cl);
     Ok(Status {
         node: find_node(path.as_deref()).map(|p| p.to_string_lossy().into_owned()),
         agy: find_agy(path.as_deref(), local_app_data().as_deref(), home).map(|p| p.to_string_lossy().into_owned()),
@@ -835,6 +982,9 @@ pub fn so_config_set(app: tauri::AppHandle, text: String) -> Result<(), String> 
     if !v["models"].is_object() || !v["providers"].is_object() {
         return Err("the config needs \"models\" and \"providers\"".into());
     }
+    if let Some((ty, id)) = duplicate_account(&v) {
+        return Err(format!("two {ty} accounts share the id \"{id}\": each account needs its own"));
+    }
     std::fs::create_dir_all(&p.data).map_err(|e| e.to_string())?;
     write_atomic(&config_file(&p), serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?.as_bytes())
 }
@@ -875,7 +1025,7 @@ pub async fn so_agy_models(dir: Option<String>) -> Result<Vec<(String, String)>,
 /// Runs the server with `--doctor` (cheap checks, cached by the server for 10 minutes; `force` checks again) or with
 /// `--doctor-live <model>` (one real call, uses quota) and returns its JSON report. Without Node the server cannot run
 /// at all, and that is the report.
-pub(crate) fn doctor_in(p: &Paths, node: Option<&Path>, key: Option<&str>, force: bool, live: Option<&str>) -> Value {
+pub(crate) fn doctor_in(p: &Paths, node: Option<&Path>, key: Option<&str>, force: bool, live: Option<&str>, user_home: Option<(String, String)>) -> Value {
     let Some(node) = node else {
         return serde_json::json!({ "node": null, "error": "node-missing" });
     };
@@ -890,6 +1040,7 @@ pub(crate) fn doctor_in(p: &Paths, node: Option<&Path>, key: Option<&str>, force
     if let Some(k) = key.filter(|k| !k.is_empty()) {
         env.push(("OPENROUTER_API_KEY".into(), k.into()));
     }
+    env.extend(user_home);
     let timeout = Duration::from_secs(if live.is_some() { 900 } else { 120 });
     match crate::providers::run_capture_exe(node, &args, &env, &[], timeout) {
         None => serde_json::json!({ "error": "the health check timed out" }),
@@ -912,11 +1063,12 @@ pub(crate) fn parse_doctor(text: &str) -> Value {
 #[tauri::command]
 pub async fn so_doctor(app: tauri::AppHandle, force: bool, live: Option<String>) -> Result<Value, String> {
     let base = crate::store::base_dir(&app)?;
+    let home = home()?;
     tauri::async_runtime::spawn_blocking(move || {
         let p = paths(&base);
         ensure_files(&p)?;
         let node = find_node(std::env::var_os("PATH").as_deref());
-        Ok(doctor_in(&p, node.as_deref(), crate::vault::get(KEY_OPENROUTER).as_deref(), force, live.as_deref()))
+        Ok(doctor_in(&p, node.as_deref(), crate::vault::get(KEY_OPENROUTER).as_deref(), force, live.as_deref(), user_home_env(&home, proc_home().as_deref())))
     })
     .await
     .map_err(|e| e.to_string())?

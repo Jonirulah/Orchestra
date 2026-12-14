@@ -93,15 +93,25 @@ function keys() {
 }
 
 // ---------- finding the Claude Code session ----------
-const CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+// The user's own home folder, where the Default accounts live (Codex: <home>\.codex, Claude: <home>\.claude, agy: the
+// profile itself). Never taken from the environment: this server runs with the CALLING session's environment, which
+// may be another account's (an agy account's session has USERPROFILE = that account's folder). The OS account's
+// profile is asked for directly; Orchestra passes another one only for its isolated test profile.
+const OS_HOME = (() => { try { return os.userInfo().homedir || os.homedir(); } catch { return os.homedir(); } })();
+const USER_HOME = process.env.SECOND_OPINION_USER_HOME || OS_HOME;
+const samePath = (a, b) => {
+  const norm = (p) => { const r = path.resolve(String(p || "")).replace(/[\\/]+$/, ""); return process.platform === "win32" ? r.toLowerCase() : r; };
+  return !!a && !!b && norm(a) === norm(b);
+};
+const CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(USER_HOME, ".claude");
 // Codex: Orchestra sets CODEX_HOME in each account's entry (Codex does not pass its whole environment to MCP servers).
-const CODEX_HOME = HOST === "codex" ? process.env.CODEX_HOME || path.join(os.homedir(), ".codex") : null;
-// The Default Codex account's home, resolved on its own. Launched by Codex, the inherited CODEX_HOME is the CALLING
-// account's (Orchestra sets it in each Codex account's entry), so Default must not follow it: it is ~/.codex, Orchestra's
-// Default (mcp_manager::codex_dirs). Launched by another agent, an inherited CODEX_HOME can only be the user's own setting,
-// which Orchestra's Default Codex panes follow too: kept. SECOND_OPINION_CODEX_DEFAULT_HOME exists only for the tests.
+const CODEX_HOME = HOST === "codex" ? process.env.CODEX_HOME || path.join(USER_HOME, ".codex") : null;
+// The Default Codex account's home. Launched by Codex, the inherited CODEX_HOME is the CALLING account's (Orchestra sets it
+// in each Codex account's entry), so Default must not follow it: it is <home>\.codex, Orchestra's Default
+// (mcp_manager::codex_dirs). Launched by another agent, an inherited CODEX_HOME can only be the user's own setting, which
+// Orchestra's Default Codex panes follow too: kept. SECOND_OPINION_CODEX_DEFAULT_HOME exists only for the tests.
 const CODEX_DEFAULT_OVERRIDE = process.env.SECOND_OPINION_CODEX_DEFAULT_HOME || (HOST === "codex" ? undefined : process.env.CODEX_HOME) || undefined;
-const CODEX_DEFAULT_HOME = CODEX_DEFAULT_OVERRIDE || path.join(os.homedir(), ".codex");
+const CODEX_DEFAULT_HOME = CODEX_DEFAULT_OVERRIDE || path.join(USER_HOME, ".codex");
 
 // A session id becomes a file name (<id>.jsonl), so it is checked before it touches a path: the agent's `session_id`
 // (an untrusted argument: "../../other/place" must not read a file outside projects/) and the ones read from files.
@@ -351,7 +361,9 @@ function forbiddenFolder(c) {
   // A folder that CONTAINS one of them would let the model read it too (e.g. the parent of the data folder, which holds
   // the keys and the threads). The script's own folder only matters when the data lives in it (no data folder given):
   // in a repo checkout the bundle sits in src-tauri/addons and the repo must stay usable as a folder.
-  const guarded = [CONFIG_DIR, path.join(home, ".gemini"), path.join(home, ".ssh"), path.join(home, "AppData"), ...extra].map((p) => ({ path: p }));
+  // The Default accounts' folders too, in the user's own home (this process's home may be an agy account's folder).
+  const homes = [...new Set([home, USER_HOME])];
+  const guarded = [CONFIG_DIR, ...homes.flatMap((h) => [path.join(h, ".gemini"), path.join(h, ".ssh"), path.join(h, "AppData")]), path.join(USER_HOME, ".codex"), path.join(USER_HOME, ".claude"), ...extra].map((p) => ({ path: p }));
   guarded.push({ path: DIR, inner: norm(DIR) !== norm(DATA) });
   return forbiddenIn(c, { home, guarded });
 }
@@ -906,18 +918,35 @@ function launch(exe, args, opts) {
 // cfg.accounts = [{ id, label, dir|null, enabled, type: "agy"|"codex"|"claude" }], in the order they are tried. dir null =
 // the default account (agy: the one in the keychain; Codex: ~/.codex; Claude: ~/.claude). Without a list: only the default one.
 // agy with a folder: USERPROFILE=<folder>, HOME=<real home>, AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 (Orchestra's format).
+// An account's id names its quota, exhaustion and live-test records, and a pinned or follow-up call finds it by id: two
+// accounts of one type with the same id could run (or be blamed) as each other, so such a config is refused until it
+// is saved again from Orchestra (which repairs it).
 function accountsOf(cfg, type) {
-  const l = (cfg.accounts || []).filter((a) => (a.type || "agy") === type && a.enabled !== false);
-  return (cfg.accounts || []).some((a) => (a.type || "agy") === type) ? l : [{ id: "default", dir: null }];
+  const all = (cfg.accounts || []).filter((a) => (a.type || "agy") === type);
+  const seen = new Set();
+  for (const a of all) {
+    const id = String(a.id ?? "");
+    if (seen.has(id)) throw new Error(`two ${type} accounts in the Second Opinion config share the id "${scrub(id).slice(0, 60)}": open Settings > Add-ons > Second Opinion in Orchestra (opening it repairs this)`);
+    seen.add(id);
+  }
+  return all.length ? all.filter((a) => a.enabled !== false) : [{ id: "default", dir: null }];
 }
+// The ONE place that says which account a child process runs as (consults, quota probes, the health check): what goes
+// on top of this server's environment. Every account is explicit, Default included, and the variables that pick an
+// account are reset first: what this server inherited belongs to whoever called it (a Codex account's CODEX_HOME, a
+// Claude account's CLAUDE_CONFIG_DIR, an agy account's USERPROFILE and file tokens).
 function accountEnv(type, c) {
-  // Claude Default = ~/.claude: drop the CLAUDE_CONFIG_DIR inherited from the calling session (it may be another account).
-  if (type === "claude") return { CLAUDE_CONFIG_DIR: c.dir || undefined };
-  // Codex Default likewise: from a Codex host the caller's CODEX_HOME is dropped and Codex uses its usual ~/.codex (left
-  // unset rather than set to it: Codex refuses a CODEX_HOME that does not exist, but makes ~/.codex itself without one).
-  if (type === "codex") return { CODEX_HOME: c.dir || CODEX_DEFAULT_OVERRIDE };
-  if (!c.dir) return {};
-  return { USERPROFILE: c.dir, HOME: os.homedir(), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
+  const reset = { CODEX_HOME: undefined, CLAUDE_CONFIG_DIR: undefined, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: undefined };
+  if (!samePath(process.env.USERPROFILE, USER_HOME)) reset.USERPROFILE = USER_HOME;
+  // Claude Default = <home>\.claude (no CLAUDE_CONFIG_DIR).
+  if (type === "claude") return { ...reset, CLAUDE_CONFIG_DIR: c.dir || undefined };
+  // Codex Default: its home named when it exists. A <home>\.codex that does not exist yet is left unset instead (Codex
+  // refuses a CODEX_HOME that does not exist, but makes ~/.codex itself without one; the profile was reset above).
+  if (type === "codex") return { ...reset, CODEX_HOME: c.dir || (CODEX_DEFAULT_OVERRIDE || fs.existsSync(CODEX_DEFAULT_HOME) ? CODEX_DEFAULT_HOME : undefined) };
+  // agy Default = the user's profile and its keychain sign-in; Orchestra's isolated test profile keeps its sign-in in a
+  // file (as Orchestra's own agy_env does for it). An account folder: Orchestra's format.
+  if (!c.dir) return samePath(USER_HOME, OS_HOME) ? reset : { ...reset, USERPROFILE: USER_HOME, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
+  return { ...reset, USERPROFILE: c.dir, HOME: USER_HOME, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
 }
 const QUOTA = /RESOURCE_EXHAUSTED|quota|rate.?limit|usage limit|limit (reached|exceeded)|hit your .*limit|too many requests|\b429\b/i;
 const NO_MODEL = /invalid model selection|not recognized as a known model|model .*not (found|available|supported)/i;
@@ -1929,7 +1958,9 @@ async function checkCli(type, prov, cfg, models) {
   r.version = vParts(v.out).join(".") || null;
   if (!v.ok && !r.version) r.problems.push({ msg: `\`${type} --version\` failed: ${v.out.slice(0, 160)}`, fix: `reinstall ${type}` });
   else if (r.version && older(r.version, MIN_VERSION[type])) r.problems.push({ msg: `version ${r.version} is older than ${MIN_VERSION[type]}, the oldest one checked`, fix: `update ${type}` });
-  for (const c of accountsOf(cfg, type)) {
+  let list;
+  try { list = accountsOf(cfg, type); } catch (e) { r.status = "missing"; r.problems.push({ msg: e.message, fix: "save the Second Opinion card in Orchestra" }); return r; }
+  for (const c of list) {
     const a = { id: String(c.id), problems: [] };
     if (type === "agy") {
       const u = await runBrief(r.exe, ["usage", "--json"], accountEnv("agy", c), 30_000);
@@ -1949,7 +1980,7 @@ async function checkCli(type, prov, cfg, models) {
         a.offers = m.ok ? m.out.split("\n").map((l) => l.split("\t")[0].trim()).filter((x) => /^[a-z0-9][a-z0-9.-]+$/.test(x)) : null;
       }
     } else if (type === "claude") {
-      const dir = c.dir || path.join(os.homedir(), ".claude");
+      const dir = c.dir || path.join(USER_HOME, ".claude");
       a.signedIn = fs.existsSync(path.join(dir, ".credentials.json")) || (!c.dir && process.platform === "darwin");
       if (!a.signedIn) a.problems.push({ msg: `no Claude sign-in found in ${c.dir ? "this account's folder" : "~/.claude"}`, fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `claude` once in a terminal to sign in" });
     } else if (type === "codex") {
@@ -2145,7 +2176,9 @@ async function doctorLive(name) {
   if (!prov || !["agy", "codex", "claude"].includes(type)) return await probeOnce(name);
   const ex = resolveExe(type, prov);
   const version = ex.found ? vParts((await runBrief(ex.exe, ["--version"])).out).join(".") || null : null;
-  const accounts = [], list = accountsOf(cfg, type);
+  let list;
+  try { list = accountsOf(cfg, type); } catch (e) { return { model: name, error: e.message }; }
+  const accounts = [];
   let first = null;
   // At the same time: the whole test lasts what its slowest account does (the app waits 900 s for it).
   const seen = await Promise.all(list.map((c) => probeOnce(name, String(c.id))));

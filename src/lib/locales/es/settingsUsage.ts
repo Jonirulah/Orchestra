@@ -22,6 +22,7 @@ export default {
   'settings.usage.status.unauthorized': 'Anthropic ha rechazado el token',
   'settings.usage.status.rateLimited': 'Límite de peticiones, se reintentará más tarde',
   'settings.usage.status.error': 'No se pudo leer el uso (respuesta inesperada o problema de red)',
+  'settings.usage.status.deferred': 'En cola: hay más cuentas de las que se consultan en una pasada; esta va la primera en la siguiente',
   'settings.usage.ago.now': 'ahora mismo',
   'settings.usage.ago.min': 'hace {n} min',
   'settings.usage.ago.hour': 'hace {n} h',

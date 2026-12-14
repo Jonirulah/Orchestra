@@ -105,6 +105,8 @@ export default {
   'addons.so.errNoGoogle': 'Hay modelos de Antigravity encendidos pero ninguna cuenta de Google marcada',
   'addons.so.errNoCodexAcc': 'Hay modelos de Codex encendidos pero ninguna cuenta de Codex marcada',
   'addons.so.errNoClaudeAcc': 'Hay modelos de Claude encendidos pero ninguna cuenta de Claude marcada',
+  'addons.so.errDupAccount': 'Dos cuentas comparten el id «{id}»: quita una de ellas o vuelve a añadir su carpeta',
+  'addons.so.errSameFolder': 'Esa carpeta ya está en la lista',
   'addons.so.healthTitle': 'Asesores: ¿están listos?',
   'addons.so.healthHint': 'Comprueba cada proveedor en uso: si está instalado y su versión, si hay sesión iniciada, la cuota o el saldo que queda, los modelos que ofrece la cuenta y qué puede hacer el asesor en la carpeta del proyecto. Se ejecuta al abrir esta tarjeta y al arrancar Orchestra (vale 10 minutos); un modelo roto se rechaza con el motivo en lugar de fallar a mitad de consulta.',
   'addons.so.healthRecheck': 'Volver a comprobar',

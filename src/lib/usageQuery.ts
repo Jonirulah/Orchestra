@@ -2,7 +2,8 @@
 // Only UI helpers here (state -> text, age, which accounts to query). The token never reaches the frontend.
 import { t, tk } from './i18n.ts';
 
-export const QUERY_STATUSES = ['ok', 'expired', 'nocreds', 'unauthorized', 'rate_limited', 'error'] as const;
+/** `deferred`: over the per-pass limit of the backend (32 accounts); first in line for the next pass. */
+export const QUERY_STATUSES = ['ok', 'expired', 'nocreds', 'unauthorized', 'rate_limited', 'error', 'deferred'] as const;
 export type QueryStatus = (typeof QUERY_STATUSES)[number];
 
 /** What the `usage_fetch` command returns per account. */
@@ -68,6 +69,7 @@ export function statusTone(e: QueryEntry | undefined): 'ok' | 'warn' | 'bad' | '
     case 'ok': return 'ok';
     case 'expired': case 'rate_limited': return 'warn';
     case 'unauthorized': case 'error': return 'bad';
+    case 'deferred': return 'muted';
     default: return 'muted';
   }
 }
@@ -81,6 +83,30 @@ export function staleTip(quotaAt: number | undefined, e: QueryEntry | undefined,
   const age = nowSec - quotaAt;
   if (age < STALE_SEC) return '';
   return t('usage.bars.lastData', { ago: agoText(age) });
+}
+
+/**
+ * The entries after a pass: each result replaces its account's entry, except a `deferred` one (not served in this
+ * pass), which never hides what the account already shows. Results of accounts that are gone are dropped.
+ */
+export function mergeEntries(prev: Readonly<Record<string, QueryEntry>>, list: readonly Partial<UsageResult>[], nowSec: number, known: (id: string) => boolean): Record<string, QueryEntry> {
+  const next = { ...prev };
+  for (const r of list) {
+    const id = r.accountId;
+    if (typeof id !== 'string' || !known(id)) continue;
+    if (r.status === 'deferred' && next[id]) continue;
+    next[id] = toEntry(r, nowSec);
+  }
+  return next;
+}
+
+/**
+ * What a finished pass leaves in the entries, or null when it must not show anything: the switch went off while it
+ * ran, or polling was armed again (its generation is not the current one). Then the backend stopped it too.
+ */
+export function applyPass(when: { on: boolean; gen: number; current: number | null }, prev: Readonly<Record<string, QueryEntry>>, list: readonly Partial<UsageResult>[], nowSec: number, known: (id: string) => boolean): Record<string, QueryEntry> | null {
+  if (!when.on || when.current === null || when.gen !== when.current) return null;
+  return mergeEntries(prev, list, nowSec, known);
 }
 
 /** Accounts that are queried: only the signed-in ones. */

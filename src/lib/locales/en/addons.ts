@@ -105,6 +105,8 @@ export default {
   'addons.so.errNoGoogle': 'Antigravity models are on but no Google account is ticked',
   'addons.so.errNoCodexAcc': 'Codex models are on but no Codex account is ticked',
   'addons.so.errNoClaudeAcc': 'Claude models are on but no Claude account is ticked',
+  'addons.so.errDupAccount': 'Two accounts share the id "{id}": remove one of them or add its folder again',
+  'addons.so.errSameFolder': 'That folder is already in the list',
   'addons.so.healthTitle': 'Advisors: are they ready?',
   'addons.so.healthHint': 'Checks every provider in use: installed and version, signed in, quota or credit left, the models the account offers, and what the advisor can do in the project folder. It runs when this card opens and when Orchestra starts (kept 10 minutes); broken models are refused with the reason instead of failing mid-consult.',
   'addons.so.healthRecheck': 'Re-check',

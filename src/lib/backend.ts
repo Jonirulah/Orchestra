@@ -497,8 +497,15 @@ export async function quotaRead(accts: { id: string; dir: string }[] = []): Prom
  * been asked by the user (`usageQuery` setting, the "Test now" button or the refresh one).
  * `force` = manual (the backend lowers its 60 s floor to 10 s); `renew` = if the token expired, ask Claude Code to renew it.
  */
-export async function usageFetch(accts: { id: string; dir: string }[], intervalMin: number, opts: { force?: boolean; renew?: boolean } = {}): Promise<UsageResult[]> {
-  if (inTauri) return invoke<UsageResult[]>('usage_fetch', { accounts: accts, intervalMin, force: !!opts.force, renew: !!opts.renew });
+/** Tells the backend the usage switch changed (or polling was armed again). Off stops the batch in flight there; on
+ *  returns the generation `usageFetch` must carry (a batch of an older one does nothing). */
+export async function usageConsent(on: boolean): Promise<number> {
+  if (inTauri) return invoke<number>('usage_consent', { on });
+  return 1;
+}
+
+export async function usageFetch(accts: { id: string; dir: string }[], intervalMin: number, opts: { force?: boolean; renew?: boolean; generation: number }): Promise<UsageResult[]> {
+  if (inTauri) return invoke<UsageResult[]>('usage_fetch', { accounts: accts, intervalMin, force: !!opts.force, renew: !!opts.renew, generation: opts.generation });
   const now = Math.floor(Date.now() / 1000);
   return accts.map((a) => ({ accountId: a.id, status: 'ok' as const, fetchedAt: now, fiveHour: { used: 42, resetsAt: now + 3 * 3600 }, sevenDay: { used: 18, resetsAt: now + 3 * 86400 } }));
 }

@@ -22,6 +22,7 @@ export default {
   'settings.usage.status.unauthorized': 'Anthropic rejected the token',
   'settings.usage.status.rateLimited': 'Rate limited, retrying later',
   'settings.usage.status.error': 'Could not read the usage (unexpected answer or network problem)',
+  'settings.usage.status.deferred': 'Queued: more accounts than one pass asks for; this one goes first in the next pass',
   'settings.usage.ago.now': 'just now',
   'settings.usage.ago.min': '{n} min ago',
   'settings.usage.ago.hour': '{n} h ago',

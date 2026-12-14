@@ -8,7 +8,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { server, emptyCodexHome } from './second-opinion-client.mjs';
+import { server, safeEnv } from './second-opinion-client.mjs';
 
 const ROOT = path.join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BUNDLE = process.env.SO_BUNDLE || path.join(ROOT, 'src-tauri', 'addons', 'second-opinion.mjs'); // SO_BUNDLE: an older bundle, to see these tests fail
@@ -33,7 +33,7 @@ const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k
 // The CLIs a test does not double are the inert one (found, and broken): the health check never runs the agy, claude or
 // codex of this machine (their `usage` goes to the real account). A test that wants "not installed" passes undefined.
 const NO_CLI = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion', 'no-cli.mjs');
-const SAFE = { SECOND_OPINION_NO_DOCTOR: '1', SECOND_OPINION_AGY: NO_CLI, SECOND_OPINION_CLAUDE: NO_CLI, SECOND_OPINION_CODEX: NO_CLI, CODEX_HOME: emptyCodexHome(), SECOND_OPINION_CODEX_DEFAULT_HOME: emptyCodexHome() };
+const SAFE = safeEnv();
 // Runs `--doctor --force` (async: the fake HTTP servers live in this same process) and returns { rep, out }. With `args`,
 // another health mode (`--doctor-live <model>`): `rep` is then its JSON.
 function doctor(d, env = {}, base = cleanEnv(), args = ['--doctor', '--force']) {
@@ -202,7 +202,7 @@ test('live test (--doctor-live): the model reads the sentinel file of a temp fol
     const c = config(['qwen'], { providers: { local: { base: `http://127.0.0.1:${srv.address().port}/v1` } } });
     const d = dataDir(c);
     const out = await new Promise((ok) => {
-      const p = spawn(process.execPath, [BUNDLE, '--doctor-live', 'qwen'], { env: { ...cleanEnv(), ...SAFE, SECOND_OPINION_DATA_DIR: d }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const p = spawn(process.execPath, [BUNDLE, '--doctor-live', 'qwen'], { env: { ...cleanEnv(), SECOND_OPINION_DATA_DIR: d, ...SAFE }, stdio: ['ignore', 'pipe', 'pipe'] });
       let o = ''; p.stdout.on('data', (x) => (o += x)); p.on('exit', () => ok(o));
     });
     const r = JSON.parse(out);

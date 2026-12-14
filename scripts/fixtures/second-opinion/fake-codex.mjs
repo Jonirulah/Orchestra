@@ -14,9 +14,16 @@
 //   refused, like a CLI that does not know that level.
 // It never looks at the real ~/.codex: without CODEX_HOME there is no home at all.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 const args = process.argv.slice(2);
 const home = process.env.CODEX_HOME || null;
+// Tripwire: a test that let the developer's own Codex home through fails here, before anything is read or written.
+{
+  let own = null; try { own = path.join(os.userInfo().homedir, '.codex'); } catch {}
+  const norm = (p) => path.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
+  if (home && own && norm(home) === norm(own)) { console.error('fake-codex: CODEX_HOME is the real ~/.codex; refusing'); process.exit(97); }
+}
 const old = !!process.env.FAKE_CODEX_OLD;
 if (args[0] === '--version') { console.log(`codex-cli ${process.env.FAKE_CODEX_VERSION || '0.174.0'}`); process.exit(0); }
 if (args[0] === 'exec' && args.includes('--help')) {

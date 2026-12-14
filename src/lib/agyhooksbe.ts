@@ -26,9 +26,10 @@ export async function agyHooksStatus(account: string): Promise<AgyHooksStatus> {
   return demoStatus(account);
 }
 
-/** Writes the plugin (`install`) or deletes exactly what was written. Throws with the reason when it could not. */
-export async function agyHooksSet(account: string, install: boolean): Promise<AgyHooksStatus> {
-  if (inTauri) return invoke<AgyHooksStatus>(install ? 'agy_hooks_install' : 'agy_hooks_remove', { account });
+/** Writes the plugin (`install`) or deletes exactly what was written. Throws with the reason when it could not.
+ *  `confirmEdits`: the user agreed to replace or delete plugin files they edited (the backend copies them first). */
+export async function agyHooksSet(account: string, install: boolean, confirmEdits = false): Promise<AgyHooksStatus> {
+  if (inTauri) return invoke<AgyHooksStatus>(install ? 'agy_hooks_install' : 'agy_hooks_remove', { account, confirmEdits });
   if (install) demoInstalled.add(account); else demoInstalled.delete(account);
   return demoStatus(account);
 }

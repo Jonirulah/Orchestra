@@ -267,6 +267,7 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             claude_trust::claude_trust_folder,
             quota::quota_read,
             usage_query::usage_fetch,
+            usage_query::usage_consent,
             store::load_state,
             store::save_state,
             store::state_safety_copy,
