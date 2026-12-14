@@ -50,8 +50,14 @@ export function savedBytes(text: string, eol: Eol, bom: boolean): number {
   return new TextEncoder().encode(fromEditor(text, eol)).length + (bom ? 3 : 0);
 }
 
+/** Is a save of this many bytes (from `savedBytes`) over the cap? The editor encodes the text once per change and uses that
+ *  one count for both the size it shows and this check. */
+export function overEditLimit(bytes: number): boolean {
+  return bytes > MAX_EDIT;
+}
+
 export function tooBigToSave(text: string, eol: Eol, bom: boolean): boolean {
-  return savedBytes(text, eol, bom) > MAX_EDIT;
+  return overEditLimit(savedBytes(text, eol, bom));
 }
 
 export function lineCount(text: string): number {

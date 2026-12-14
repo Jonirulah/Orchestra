@@ -96,6 +96,11 @@ function keys() {
 const CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
 // Codex: Orchestra sets CODEX_HOME in each account's entry (Codex does not pass its whole environment to MCP servers).
 const CODEX_HOME = HOST === "codex" ? process.env.CODEX_HOME || path.join(os.homedir(), ".codex") : null;
+// The Default Codex account's home, resolved on its own: never the CODEX_HOME above, which is the CALLING account's (a
+// Codex pane of another account would otherwise run "Default" under itself). Orchestra's Default is ~/.codex
+// (mcp_manager::codex_dirs). SECOND_OPINION_CODEX_DEFAULT_HOME exists only so the tests can point it at a temporary folder.
+const CODEX_DEFAULT_OVERRIDE = process.env.SECOND_OPINION_CODEX_DEFAULT_HOME || undefined;
+const CODEX_DEFAULT_HOME = CODEX_DEFAULT_OVERRIDE || path.join(os.homedir(), ".codex");
 
 // A session id becomes a file name (<id>.jsonl), so it is checked before it touches a path: the agent's `session_id`
 // (an untrusted argument: "../../other/place" must not read a file outside projects/) and the ones read from files.
@@ -341,7 +346,7 @@ function forbiddenFolder(c) {
   // Also the folders of the agy/Codex accounts in use (they hold their tokens).
   let accounts = []; try { accounts = (loadConfig().accounts || []).map((a) => a.dir); } catch {}
   const home = os.homedir();
-  const extra = [DATA, process.env.SECOND_OPINION_ORCHESTRA_DIR, CODEX_HOME, ...accounts].filter(Boolean);
+  const extra = [DATA, process.env.SECOND_OPINION_ORCHESTRA_DIR, CODEX_HOME, CODEX_DEFAULT_HOME, ...accounts].filter(Boolean);
   // A folder that CONTAINS one of them would let the model read it too (e.g. the parent of the data folder, which holds
   // the keys and the threads). The script's own folder only matters when the data lives in it (no data folder given):
   // in a repo checkout the bundle sits in src-tauri/addons and the repo must stay usable as a folder.
@@ -907,8 +912,10 @@ function accountsOf(cfg, type) {
 function accountEnv(type, c) {
   // Claude Default = ~/.claude: drop the CLAUDE_CONFIG_DIR inherited from the calling session (it may be another account).
   if (type === "claude") return { CLAUDE_CONFIG_DIR: c.dir || undefined };
+  // Codex Default likewise: the caller's CODEX_HOME is dropped and Codex uses its usual ~/.codex (left unset rather than
+  // set to it: Codex refuses a CODEX_HOME that does not exist, but makes ~/.codex itself when the variable is absent).
+  if (type === "codex") return { CODEX_HOME: c.dir || CODEX_DEFAULT_OVERRIDE };
   if (!c.dir) return {};
-  if (type === "codex") return { CODEX_HOME: c.dir };
   return { USERPROFILE: c.dir, HOME: os.homedir(), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
 }
 const QUOTA = /RESOURCE_EXHAUSTED|quota|rate.?limit|usage limit|limit (reached|exceeded)|hit your .*limit|too many requests|\b429\b/i;
@@ -1182,7 +1189,7 @@ function codexFacts(prov, env) {
  * value of the file is ever kept or returned.
  */
 function codexLoads(env = {}) {
-  const home = env.CODEX_HOME || process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+  const home = env.CODEX_HOME || CODEX_DEFAULT_HOME;
   let t = ""; try { t = fs.readFileSync(path.join(home, "config.toml"), "utf8").slice(0, 1_000_000); } catch {}
   const mcp = new Map(); // id → enabled
   let own = null, top = true, hooks = false;
@@ -1945,7 +1952,7 @@ async function checkCli(type, prov, cfg, models) {
       a.signedIn = fs.existsSync(path.join(dir, ".credentials.json")) || (!c.dir && process.platform === "darwin");
       if (!a.signedIn) a.problems.push({ msg: `no Claude sign-in found in ${c.dir ? "this account's folder" : "~/.claude"}`, fix: c.dir ? "sign this account in again from the Second Opinion card" : "run `claude` once in a terminal to sign in" });
     } else if (type === "codex") {
-      const home = c.dir || process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+      const home = c.dir || CODEX_DEFAULT_HOME;
       // A sign-in kept in the OS keyring leaves no auth.json: the CLI itself is asked, and only its exit code is used
       // (what it prints can show a masked key). An older CLI without `login status` fails here: the file decides, as before.
       a.signedIn = fs.existsSync(path.join(home, "auth.json")) || (await runBrief(r.exe, ["login", "status"], accountEnv("codex", c), 15_000)).ok;

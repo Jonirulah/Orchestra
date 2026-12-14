@@ -7,14 +7,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { server } from './second-opinion-client.mjs';
-import { FAKE_CODEX, tmp, config, dataDir, readLog, text, doctor } from './second-opinion-testkit.mjs';
+import { FAKE_CODEX, ROOT, tmp, config, dataDir, readLog, text, doctor } from './second-opinion-testkit.mjs';
 
 /** A Codex home signed in with a file, a log for the double and a data folder with only `codex` enabled. */
 function setup(extra = {}) {
   const home = tmp('so-codex-'), flog = path.join(tmp('so-log-'), 'codex.jsonl');
   fs.writeFileSync(path.join(home, 'auth.json'), '{}');
   const d = dataDir(config(['codex']));
-  return { home, flog, d, env: { SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_CODEX: FAKE_CODEX, FAKE_CODEX_LOG: flog, CODEX_HOME: home, ...extra } };
+  return { home, flog, d, env: { SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_CODEX: FAKE_CODEX, FAKE_CODEX_LOG: flog, CODEX_HOME: home, SECOND_OPINION_CODEX_DEFAULT_HOME: home, ...extra } };
 }
 const header = (r) => text(r).split('\n').find((l) => l.startsWith('## ')) || '';
 /** One consult to `codex` in a server of its own; returns the reply and the calls the double got. */
@@ -86,7 +86,7 @@ test('health check of Codex: a sign-in kept in the OS keyring counts, and what i
   const home = tmp('so-codex-');
   fs.writeFileSync(path.join(home, 'keyring.marker'), '');
   const d = dataDir(config(['codex']));
-  const env = { SECOND_OPINION_CODEX: FAKE_CODEX, CODEX_HOME: home };
+  const env = { SECOND_OPINION_CODEX: FAKE_CODEX, CODEX_HOME: home, SECOND_OPINION_CODEX_DEFAULT_HOME: home };
   const a = await doctor(d, env);
   assert.equal(a.rep.providers.codex.accounts[0].signedIn, true, 'no auth.json, but `codex login status` says it is signed in');
   assert.equal(a.rep.models.codex.status, 'ok', JSON.stringify(a.rep.providers.codex));
@@ -120,4 +120,50 @@ test('health check of Codex: a sign-in kept in the OS keyring counts, and what i
   const f = await doctor(d, env);
   assert.deepEqual(f.rep.providers.codex.accounts[0].loads, { mcp: [], hooks: false });
   assert.equal(f.rep.models.codex.status, 'ok');
+});
+
+test('Codex Default runs in its own home, never in the CODEX_HOME of the account that called (a Codex pane of another account)', async () => {
+  // A: the Default account's home. B: the calling pane's account (Orchestra puts it in that account's MCP entry).
+  const a = setup();
+  const caller = tmp('so-codex-caller-');
+  fs.writeFileSync(path.join(caller, 'auth.json'), '{}');
+  fs.writeFileSync(path.join(caller, 'config.toml'), '[mcp_servers.caller_only]\ncommand = "x"\n');
+  a.env.CODEX_HOME = caller;
+  const { r, calls } = await consult(a);
+  assert.ok(!r.isError, text(r));
+  assert.equal(calls.length, 1);
+  assert.equal(path.resolve(calls[0].home), path.resolve(a.home), 'Default ran under the calling account\'s CODEX_HOME');
+  assert.deepEqual(calls[0].mcp, [], 'the caller\'s config was loaded for Default');
+  // The health check looks at the same home: Default is not signed in just because the caller is.
+  fs.rmSync(path.join(a.home, 'auth.json'));
+  const d = await doctor(a.env.SECOND_OPINION_DATA_DIR, { SECOND_OPINION_CODEX: FAKE_CODEX, CODEX_HOME: caller, SECOND_OPINION_CODEX_DEFAULT_HOME: a.home });
+  const acc = d.rep.providers.codex.accounts[0];
+  assert.equal(acc.signedIn, false, 'the caller\'s sign-in counted for Default');
+  assert.deepEqual(acc.loads, { mcp: [], hooks: false }, 'the caller\'s config was read for Default');
+  // An account with its own folder still runs in that folder, whoever calls.
+  const own = tmp('so-codex-own-');
+  fs.writeFileSync(path.join(own, 'auth.json'), '{}');
+  const b = setup();
+  b.env.CODEX_HOME = caller;
+  fs.writeFileSync(path.join(b.d, 'models.json'), JSON.stringify(config(['codex'], { top: { accounts: [{ id: 'own', dir: own, type: 'codex' }] } })));
+  const o = await consult(b);
+  assert.ok(!o.r.isError, text(o.r));
+  assert.equal(path.resolve(o.calls[0].home), path.resolve(own));
+});
+
+test('the Default Codex home is never shared as the consult folder, even when another account called (it holds that sign-in)', async () => {
+  // Not under %TEMP% (inside AppData, already protected): a scratch folder of the repo.
+  const cache = path.join(ROOT, 'node_modules', '.cache');
+  fs.mkdirSync(cache, { recursive: true });
+  const def = fs.mkdtempSync(path.join(cache, 'so-codex-default-'));
+  try {
+    fs.writeFileSync(path.join(def, 'auth.json'), '{}');
+    const a = setup({ SECOND_OPINION_CODEX_DEFAULT_HOME: def });
+    a.env.CODEX_HOME = tmp('so-codex-caller-');
+    for (const folder of [def, path.dirname(def)]) {
+      const { r, calls } = await consult(a, { folder });
+      assert.match(text(r), /rejected \(it (is inside|contains) /, folder);
+      assert.ok(!calls.at(-1).args.includes(folder), 'the folder reached Codex');
+    }
+  } finally { fs.rmSync(def, { recursive: true, force: true }); }
 });

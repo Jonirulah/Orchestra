@@ -159,16 +159,18 @@
     try {
       const r = await be.backupEncrypt(fullJson(), ePass, encBackupFileName(), secretsInUse(app.backupState().hosts),
         { fixed, includeDevice: app.settings.backupDeviceName, includeTokens: eTokens, tokens: tokenEntries });
-      if (r) {
-        eMsg = { ok: true, text: t('settings.data.enc.saved', { path: r.path, n: r.secrets.length }) };
-        ePass = '';
-        eConfirm = '';
-        eShow = false;
-        eTokens = false;
-      }
+      eMsg = r
+        ? { ok: true, text: t('settings.data.enc.saved', { path: r.path, n: r.secrets.length }) }
+        : { ok: true, text: `${t('settings.data.enc.cancelled')} ${t('settings.data.enc.formCleared')}` };
     } catch (e) {
-      eMsg = { ok: false, text: t(encErrorKey(e)) };
+      eMsg = { ok: false, text: `${t(encErrorKey(e))} ${t('settings.data.enc.formCleared')}` };
     } finally {
+      // Every attempt ends with an empty form: saved, cancelled in the save dialog or failed. The passphrase is typed again
+      // and the account tokens are opted into again, never carried over to the next export.
+      ePass = '';
+      eConfirm = '';
+      eShow = false;
+      eTokens = false;
       eBusy = false;
     }
   }

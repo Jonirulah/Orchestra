@@ -29,3 +29,10 @@ export function webglLost(s: WebglRetryState, now: number): { delayMs: number; s
   const delayMs = WEBGL_RETRY_MS[Math.min(streak, WEBGL_RETRY_MS.length) - 1];
   return { delayMs, state: { streak, okAt: s.okAt } };
 }
+
+/** A deferred mount step (the first animation frame, a retry timer) still belongs to this terminal: it is mounted and is
+ *  still the live entry of its pane. Unmounted in between (or disposed and created again under the same id), it must not
+ *  take a WebGL context: an unmounted terminal never gets one back. */
+export function frameOwns<E extends { mounted: boolean }>(e: E, current: E | undefined): boolean {
+  return e.mounted && current === e;
+}

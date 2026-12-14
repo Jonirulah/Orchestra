@@ -295,6 +295,18 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - **Automatic hibernation no longer takes an unmeasured pane as idle.** A local pane whose processes had no recent reading (the
   window hidden, or the pane line off) counted as 0 % CPU and could hibernate, ending a build Claude had started. Orchestra now
   takes a fresh reading before hibernating a local pane, and a pane it can't measure waits for a later pass.
+- **Second Opinion's Default Codex account runs as Default.** Asked from a Codex pane of another account, a consult to the
+  Default Codex account ran under that pane's account (its sign-in, its config and quota) while reporting *default*; the health
+  check also looked at the caller's folder. Default now always uses `~/.codex`, like Orchestra's own Default Codex account
+  (a `CODEX_HOME` set for the whole user is no longer followed by Second Opinion's Default either). If `~/.codex` is not
+  signed in, consults to Default now say so instead of working under the caller's sign-in: sign it in, or turn Default off
+  in the Second Opinion card.
+- **Small fixes from the code audit.** A terminal unmounted before its first frame no longer takes a WebGL context back. The
+  encrypted export clears both passphrases, hides them and unticks *Also include Claude account tokens* after every attempt,
+  also when the save dialog is cancelled or the export fails, and says so. In history search, a slow read of one hit no longer shows under
+  another. The status bar drops a server's metrics as soon as the focused pane moves to another server, and a late reply for
+  the old one is ignored. A running subagent's receipt goes on refreshing when the window is shown again. The file editor
+  encodes the text once per change for both the size it shows and the save limit.
 - **A host with open sessions can't be deleted from its menu or its dialog either.** Only the row's Delete button refused it;
   *Delete* in the host's right-click menu and in the host dialog still deleted it, which could leave a kept-alive tmux session
   (with an account token in its environment) running on the server with no way to end it from Orchestra. Now every way refuses

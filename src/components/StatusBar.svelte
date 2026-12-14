@@ -73,18 +73,24 @@
   /** Changes only when moving to another target: moving between panes of the same host reuses the last sample without reconnecting. */
   const fKey = $derived(fReq ? rmKey(fReq) : null);
   let snap = $state<RemoteSnap | null>(null);
+  // Another destination: the last one's sample goes at once (never shown under the new host), and a reply still on its
+  // way for the old key is dropped when it lands.
   $effect(() => {
     const key = fKey;
-    if (!key) { snap = null; return; }
-    let busyR = false;
+    snap = null;
+    if (!key) return;
+    let busyR = false, current = true;
     const poll = async () => {
       if (busyR || document.hidden) return;
       busyR = true;
-      try { snap = await rmetricsSample(key); } catch { /* no data: placeholder */ } finally { busyR = false; }
+      try {
+        const r = await rmetricsSample(key);
+        if (current) snap = r;
+      } catch { /* no data: placeholder */ } finally { busyR = false; }
     };
     void poll();
     const iv = window.setInterval(() => void poll(), 1000);
-    return () => clearInterval(iv);
+    return () => { current = false; clearInterval(iv); };
   });
   $effect(() => {
     if (preview) return;

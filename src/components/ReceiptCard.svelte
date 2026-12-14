@@ -11,22 +11,31 @@
   let r = $state<Receipt | null>(null);
   let open = $state(true);
 
-  // Loaded when the drawer opens, refreshed every 5 s while the subagent runs and once more when it finishes.
+  // Loaded when the drawer opens, refreshed every 5 s while the subagent runs and once more when it finishes. Hidden, the
+  // refresh pauses; visible again, it reads at once and goes on (one read at a time).
   $effect(() => {
     const [p, s, live] = [paneId, subId, running];
     let alive = true;
     let timer = 0;
+    let busy = false;
     async function load() {
+      if (busy) return;
+      busy = true;
+      clearTimeout(timer); timer = 0;
       try {
         const x = await be.agentReceipt(p, s);
         if (alive) r = x;
       } catch {
         if (alive) r = null;
+      } finally {
+        busy = false;
       }
       if (alive && live && !document.hidden) timer = window.setTimeout(() => void load(), 5000);
     }
+    const onVis = () => { if (alive && live && !document.hidden) void load(); };
+    if (live) document.addEventListener('visibilitychange', onVis);
     void load();
-    return () => { alive = false; clearTimeout(timer); };
+    return () => { alive = false; clearTimeout(timer); document.removeEventListener('visibilitychange', onVis); };
   });
 
   const warns = $derived(receiptWarnings(r));
