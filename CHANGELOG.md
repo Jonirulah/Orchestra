@@ -301,8 +301,7 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   Windows) or expect a live-file folder under the home folder not to be written as `~`.
 - **The security and user docs now match what Orchestra does.** SECURITY.md said Orchestra never writes Claude's files on this
   computer; it now lists the opt-in and user-started cases (new account folders, folder trust in `.claude.json`, Claude themes,
-  the MCP view's *Apply* and *Undo*, Second Opinion's registration), the `mcp-backups` copies, which are as sensitive as the files they copy, and that adding an MCP
-  server through `claude mcp add-json` / `codex mcp add` puts its secret values on that CLI's command line while it runs. The
+  the MCP view's *Apply* and *Undo*, Second Opinion's registration), and the `mcp-backups` copies, which are as sensitive as the files they copy. The
   network summary now names the DNS lookups for SSH country flags and the MCP view's *Test* requests. The MCP access levels are one
   table: `ask` and `full` also allow file transfers and jobs, not only `run_command`. The remote Claude token summaries say it is in
   the remote `claude` process environment and can be in the encrypted backup when you tick that option. ARCHITECTURE.md no longer

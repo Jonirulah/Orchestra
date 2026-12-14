@@ -59,8 +59,7 @@ off by default or started by you:
 - **The Second Opinion addon** (Settings → Addons → Second Opinion) registers its `second-opinion` MCP server in the accounts you
   tick there, through the same code as the MCP view (`claude mcp add-json` for Claude), and removes only the entry it added. With
   an OpenRouter key saved (it comes from the vault), the entry's `env` holds `OPENROUTER_API_KEY`, so the key is written into each
-  ticked account's configuration and passes on the registering CLI's command line (`agy mcp add --env` for Antigravity too). For
-  Claude, Codex and opencode the registration also goes through the MCP view's backups, so the key is in `mcp-backups` and the
+  ticked account's configuration (for Antigravity through `agy mcp add`). For Claude, Codex and opencode the registration also goes through the MCP view's backups, so the key is in `mcp-backups` and the
   registration is a change *Undo last change* can revert (see
   [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts)).
 
@@ -249,15 +248,10 @@ key-looking arguments).
   turning one on or off) and `projects[<folder>].disabledMcpServers` of an account's `.claude.json` (turning another server on or
   off) get a minimal text edit. Copying a server to other accounts reads its secret values in Rust from the source account, never
   from the UI, and writes them into the target accounts.
-- **Limit: secrets on a command line.** `claude mcp add-json` takes the whole definition (env and header values, the URL with its
-  query values or password, the arguments) as one JSON argument, and `codex mcp add` takes env values as `--env NAME=value`, the
-  URL and the arguments (a Codex bearer goes by variable name only), so while that CLI runs (60 s deadline) any process of your
-  Windows user can read them in its command line. The same applies to the Second Opinion registration. The preview shows secret
-  values as `•••`.
 - **Backups and Undo.** Before each change the whole file is copied (`<id>.before`), and so is the content left afterwards
   (`<id>.after`), to `<data folder>\mcp-backups` (last 10 per file, journal of the last 10 changes). They are whole files (a copy of
-  `.claude.json` is all of it, not only its MCP part), they hold the secrets those files hold, and the folder gets no extra
-  `icacls` restriction: treat it as sensitive as the files themselves. *Undo last change* restores the last change only if every
+  `.claude.json` is all of it, not only its MCP part), and they hold the secrets those files hold: treat the folder as
+  sensitive as the files themselves. *Undo last change* restores the last change only if every
   file it touched is still byte for byte what it left; otherwise it changes nothing. Undo, and *Apply*'s own edits of `.claude.json`
   (turning a server on or off), write the file without taking Claude's lock.
 
