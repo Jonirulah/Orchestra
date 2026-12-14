@@ -9,8 +9,9 @@
 // - A failed write keeps the state dirty, reports the error (`onChange`) and retries with a backoff; the next successful
 //   write clears the error.
 // - `sendNow()` is for page unload: it posts the newest snapshot at once without waiting for a write already on its way
-//   (a continuation would never run once the page is gone). Every snapshot carries a growing `seq`; the backend never
-//   lets an older one replace a newer one, so the order of arrival does not matter.
+//   (a continuation would never run once the page is gone). It always writes: parts of the state change without a
+//   `request()` (a conversation that ended, usage figures, autosaved tabs). Every snapshot carries a growing `seq`; the
+//   backend never lets an older one replace a newer one, so the order of arrival does not matter.
 // - Nothing is written before `enable()`: a damaged `state.json` waiting for the user's recovery choice is never
 //   overwritten.
 
@@ -105,13 +106,16 @@ export class SaveQueue {
 
   /** Page unload: posts the newest state now, without waiting (see the header). */
   sendNow(): void {
-    if (!this.enabled || !this.dirty) return;
+    if (!this.enabled) return;
     this.disarm();
-    const target = this.rev;
+    const target = ++this.rev;
     let json: string;
-    try { json = this.deps.snapshot(); } catch { return; }
-    // If the page lives on after all (the unload was cancelled), its answer counts like any write's.
-    void this.deps.write(json, ++this.seq).then(() => { if (target > this.savedRev) this.savedRev = target; }, () => {});
+    try { json = this.deps.snapshot(); } catch { this.arm(this.opts.retryMs[0]); return; }
+    // If the page lives on after all (the unload was cancelled), its answer counts like any write's, and a failure is retried.
+    void this.deps.write(json, ++this.seq).then(
+      () => { if (target > this.savedRev) this.savedRev = target; },
+      () => { if (this.dirty && this.timer === null && !this.inflight) this.arm(this.opts.retryMs[0]); },
+    );
   }
 
   /** `p`, or a rejection once `writeTimeoutMs` passed without an answer. */

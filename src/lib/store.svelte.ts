@@ -645,7 +645,13 @@ class AppState {
     for (;;) {
       let problem: StateProblem;
       const loaded = await be.loadState(this.saveEpoch).catch((e): be.LoadedState => ({ kind: 'unreadable', error: errorText(e) }));
-      if (loaded.kind === 'missing') return { st: null, read: null };
+      if (loaded.kind === 'missing') {
+        // A first start has no previous copies. With some, state.json went missing: ask instead of starting empty.
+        const copies = await be.stateGenerations().catch(() => []);
+        if (!copies.length) return { st: null, read: null };
+        if (await this.askRecovery({ kind: 'missing' }) === 'fresh') return { st: null, read: null };
+        continue;
+      }
       if (loaded.kind === 'ok') {
         const c = classifyState(loaded.json);
         if (c.kind === 'ok') {

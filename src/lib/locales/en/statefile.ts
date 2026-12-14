@@ -1,10 +1,12 @@
 // Startup recovery of the saved state (StateRecovery.svelte, statefile.ts) and the save error banner (persistence.ts).
 export default {
   'statefile.recovery.aria': 'Recover the saved state',
+  'statefile.recovery.titleMissing': 'Your saved state is missing',
   'statefile.recovery.titleMalformed': 'Your saved state is damaged',
   'statefile.recovery.titleUnsupported': 'Your saved state is from a newer Orchestra',
   'statefile.recovery.titleUnreadable': 'Your saved state can’t be read',
   'statefile.recovery.titleFailed': 'Orchestra could not start',
+  'statefile.recovery.missing': 'The file that holds your tabs, hosts, accounts and settings (state.json) is not in the data folder, but earlier copies of it are. Another program may have moved or deleted it. Restore a copy, or start with an empty workspace.',
   'statefile.recovery.malformed': 'The file that holds your tabs, hosts, accounts and settings (state.json) is damaged, so Orchestra has not loaded it. Nothing has been changed or overwritten.',
   'statefile.recovery.unsupported': 'state.json was written by a newer version of Orchestra (format {version}). This version can’t read it and has not changed it. Update Orchestra to open it, or choose below.',
   'statefile.recovery.unreadable': 'Orchestra can’t read state.json. Nothing has been changed. Another program (an antivirus, backup or sync tool) may be holding it, or its permissions may have changed. Fix that and try again, or choose below.',

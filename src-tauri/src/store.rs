@@ -91,6 +91,8 @@ impl SaveOrder {
 
 /// One state write at a time, in Rust too (saves, loads, restores and quarantines never interleave).
 static SAVES: std::sync::Mutex<SaveOrder> = std::sync::Mutex::new(SaveOrder { epoch: None, seq: 0, rotated_at: None });
+/// Saves that reached the backend and have not finished (counted before they wait for the mutex), for `settle_saves`.
+static PENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn saves() -> std::sync::MutexGuard<'static, SaveOrder> {
     SAVES.lock().unwrap_or_else(|p| p.into_inner())
@@ -98,14 +100,12 @@ fn saves() -> std::sync::MutexGuard<'static, SaveOrder> {
 
 /// Exit (normal or the updater's): waits, at most `max`, for a state write on its way to finish, so the process does not end
 /// in the middle of it (the write is atomic anyway: at worst the previous state stays).
+/// A save already queued behind another counts too (it is counted before it waits for the mutex). A save whose message has not
+/// reached the backend yet is not seen: code that must know the state is on disk awaits `flushState()` in the page.
 pub fn settle_saves(max: std::time::Duration) {
     let t0 = std::time::Instant::now();
-    loop {
-        match SAVES.try_lock() {
-            Ok(_) | Err(std::sync::TryLockError::Poisoned(_)) => return,
-            Err(std::sync::TryLockError::WouldBlock) if t0.elapsed() >= max => return,
-            Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(20)),
-        }
+    while PENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && t0.elapsed() < max {
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
@@ -133,6 +133,23 @@ fn check_state_json(json: &str) -> Result<(), String> {
     match serde_json::from_str::<serde_json::Value>(json) {
         Ok(serde_json::Value::Object(_)) => Ok(()),
         _ => Err("The state is not a JSON object".into()),
+    }
+}
+
+/// Would the page load this as it is (statefile.ts `classifyState`): a JSON object of a known `version`, its workspaces a list
+/// of objects each with a list of pane objects? Only such a state is kept as a generation (one the recovery dialog offers
+/// must not lead straight back to it).
+fn is_loadable_state(json: &str) -> bool {
+    let Ok(serde_json::Value::Object(st)) = serde_json::from_str::<serde_json::Value>(json) else { return false };
+    if st.get("version").is_some_and(|v| v.as_u64() != Some(1)) {
+        return false;
+    }
+    match st.get("workspaces") {
+        None | Some(serde_json::Value::Null) => true,
+        Some(serde_json::Value::Array(ws)) => ws.iter().all(|w| {
+            w.get("panes").and_then(|p| p.as_array()).is_some_and(|panes| panes.iter().all(|p| p.is_object()))
+        }),
+        Some(_) => false,
     }
 }
 
@@ -191,17 +208,18 @@ fn names_with(dir: &std::path::Path, prefix: &str) -> Vec<String> {
     v
 }
 
-/// Before `state.json` is replaced: copies it to `recovery/` as a generation when it is due, it is a valid state and it differs
-/// from the newest generation. Due: there is none yet; or at the first save of a run, the newest is at least 5 minutes old
-/// (or dated in the future); or later in the run, 30 minutes went by since this run's last copy. The copy keeps the
-/// modification time of the `state.json` it came from (shown in the recovery dialog). Best effort: never stops the save.
+/// Before `state.json` is replaced: copies it to `recovery/` as a generation when it is due, it is a state the page would load
+/// and it differs from the newest generation. Due: there is none yet; or at the first save of a run, the newest is at least 5
+/// minutes old (one dated in the future, after the clock went back, waits for the clock); or later in the run, 30 minutes
+/// went by since this run's last copy. The copy keeps the modification time of the `state.json` it came from (shown in the
+/// recovery dialog). Best effort: never stops the save.
 fn rotate_generation(dir: &std::path::Path, order: &mut SaveOrder, now: u128) {
     let rec = dir.join(RECOVERY_DIR);
     let names = names_with(&rec, "state");
     let newest = names.last();
     let due = match (order.rotated_at, newest.and_then(|n| name_ms(n, "state"))) {
         (_, None) => true,
-        (None, Some(ms)) => ms > now + 60_000 || now.saturating_sub(ms) >= GENERATION_FIRST_MIN_MS,
+        (None, Some(ms)) => ms <= now && now - ms >= GENERATION_FIRST_MIN_MS,
         (Some(at), Some(_)) => at > now || now - at >= GENERATION_EVERY_MS,
     };
     if !due {
@@ -209,11 +227,12 @@ fn rotate_generation(dir: &std::path::Path, order: &mut SaveOrder, now: u128) {
     }
     let state = dir.join("state.json");
     let Ok(current) = std::fs::read_to_string(&state) else { return };
-    if check_state_json(&current).is_err() {
+    if current.len() > SAFETY_COPY_MAX_BYTES || !is_loadable_state(&current) {
         return;
     }
     if let Some(n) = newest {
         if std::fs::read_to_string(rec.join(n)).map(|t| t == current).unwrap_or(false) {
+            order.rotated_at = Some(now); // already kept: not read again at every save of this run
             return;
         }
     }
@@ -226,13 +245,14 @@ fn rotate_generation(dir: &std::path::Path, order: &mut SaveOrder, now: u128) {
 }
 
 /// Writes the state: checked, in order, atomically, with a generation of the previous one kept. Ok(false) = not written
-/// because a newer snapshot of this page load is already on disk, or it comes from a page load that is no longer the current
-/// one. The order moves only once the write succeeded.
+/// because a newer snapshot of this page load is already on disk (so this one is saved too). Err for a page load that is no
+/// longer the current one: its state is not what is on disk, and it must not believe it was saved. The order moves only once
+/// the write succeeded.
 pub(crate) fn save_into(dir: &std::path::Path, json: &str, order: Option<(&str, u64)>, now: u128, last: &mut SaveOrder) -> Result<bool, String> {
     check_state_json(json)?;
     if let Some((epoch, seq)) = order {
         match last.epoch.as_deref() {
-            Some(cur) if cur != epoch => return Ok(false),
+            Some(cur) if cur != epoch => return Err(STALE_PAGE.into()),
             Some(_) if seq <= last.seq => return Ok(false),
             _ => {}
         }
@@ -247,11 +267,16 @@ pub(crate) fn save_into(dir: &std::path::Path, json: &str, order: Option<(&str, 
     Ok(true)
 }
 
+/// The error of a save from a page load that is no longer the current one.
+pub(crate) const STALE_PAGE: &str = "This window was reloaded: its state is no longer the one being saved";
+
 /// `epoch` / `seq`: the order of the frontend's snapshots (see `SaveOrder`); without them the write is unconditional.
 #[tauri::command(async)]
 pub fn save_state(app: AppHandle, json: String, epoch: Option<String>, seq: Option<u64>) -> Result<(), String> {
-    let dir = base_dir(&app)?;
-    save_into(&dir, &json, epoch.as_deref().zip(seq), now_ms(), &mut saves()).map(|_| ())
+    PENDING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let r = base_dir(&app).and_then(|dir| save_into(&dir, &json, epoch.as_deref().zip(seq), now_ms(), &mut saves()).map(|_| ()));
+    PENDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    r
 }
 
 /// A previous valid state the recovery dialog offers: a generation (`recovery`) or a pre-import safety copy (`backups`).
@@ -304,6 +329,9 @@ pub(crate) fn quarantine_into(dir: &std::path::Path, now: u128, move_it: bool) -
     if let (Some(b), Some(n)) = (&bytes, existing.last()) {
         if std::fs::read(rec.join(n)).map(|x| x == *b).unwrap_or(false) {
             if move_it {
+                if let Some(text) = std::str::from_utf8(b).ok().filter(|t| is_loadable_state(t)) {
+                    write_safety_copy(&rec, text, now, GENERATIONS_KEPT)?;
+                }
                 std::fs::remove_file(&state).map_err(|e| e.to_string())?;
             }
             return Ok(Some(rec.join(n)));
@@ -317,6 +345,13 @@ pub(crate) fn quarantine_into(dir: &std::path::Path, now: u128, move_it: bool) -
     match (&bytes, move_it) {
         (Some(b), false) => write_atomic(&to, b)?,
         _ => std::fs::rename(&state, &to).map_err(|e| e.to_string())?,
+    }
+    // Moved away although the page could load it (the start failed for another reason): it is also kept as a generation, so the
+    // recovery dialog can still bring it back.
+    if move_it {
+        if let Some(text) = bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok()).filter(|t| is_loadable_state(t)) {
+            let _ = write_safety_copy(&rec, text, now, GENERATIONS_KEPT);
+        }
     }
     let keep_name = to.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
     let others: Vec<String> = names_with(&rec, "damaged").into_iter().filter(|n| *n != keep_name).collect();
@@ -689,8 +724,9 @@ mod tests {
         // The page reloads: its load registers the new epoch and starts its count again.
         o.begin("new".into());
         assert!(save_into(&dir, r#"{"page":"new"}"#, Some(("new", 1)), 2, &mut o).unwrap());
-        // The old page's unload save lands late: never over what the new page read and builds on.
-        assert!(!save_into(&dir, r#"{"page":"old-late"}"#, Some(("old", 6)), 3, &mut o).unwrap());
+        // The old page's unload save lands late: never over what the new page read and builds on, and an error (never a false
+        // "saved" for a page that is still alive).
+        assert_eq!(save_into(&dir, r#"{"page":"old-late"}"#, Some(("old", 6)), 3, &mut o), Err(super::STALE_PAGE.to_string()));
         assert_eq!(read(&dir.join("state.json")), r#"{"page":"new"}"#);
         // Registering the same epoch again (a Retry in the recovery dialog) keeps its count.
         o.begin("new".into());
@@ -737,11 +773,28 @@ mod tests {
         let gens = names(&rec).into_iter().filter(|n| n.starts_with("state-")).collect::<Vec<_>>();
         assert_eq!(gens.len(), GENERATIONS_KEPT, "bounded");
         assert_eq!(read(&rec.join(gens.last().unwrap())), r#"{"tick":7}"#, "the state before the last save");
-        // A damaged state.json is never kept as a "valid" generation.
-        std::fs::write(dir.join("state.json"), "{garbage").unwrap();
-        let mut o = SaveOrder::default();
-        save_into(&dir, r#"{"fresh":1}"#, None, 1_000 * MIN, &mut o).unwrap();
-        assert!(names(&rec).iter().all(|n| read(&rec.join(n)) != "{garbage"));
+        // A damaged state.json, or one the page would not load (a newer format, workspaces without panes), is never kept as a
+        // "valid" generation: the recovery dialog must not offer what leads straight back to it.
+        for bad in ["{garbage", r#"{"version":2,"workspaces":[]}"#, r#"{"workspaces":[{"id":"w"}]}"#, r#"{"workspaces":"x"}"#] {
+            std::fs::write(dir.join("state.json"), bad).unwrap();
+            let mut o = SaveOrder::default();
+            save_into(&dir, r#"{"fresh":1}"#, None, 1_000 * MIN, &mut o).unwrap();
+            assert!(names(&rec).iter().all(|n| read(&rec.join(n)) != bad), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_generation_dated_in_the_future_waits_for_the_clock_instead_of_rotating_every_run() {
+        let dir = scratch("future");
+        let rec = dir.join("recovery");
+        write_safety_copy(&rec, r#"{"from":"future"}"#, 500 * MIN, GENERATIONS_KEPT).unwrap();
+        std::fs::write(dir.join("state.json"), r#"{"now":1}"#).unwrap();
+        for run in 0..3u128 {
+            let mut o = SaveOrder::default();
+            save_into(&dir, &format!(r#"{{"now":{}}}"#, run + 2), None, 100 * MIN + run * 10 * MIN, &mut o).unwrap();
+        }
+        assert_eq!(list_generations(&dir).len(), 1, "the clock went back: no new generation each run");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -764,11 +817,15 @@ mod tests {
         let damaged: Vec<String> = names(&dir.join("recovery")).into_iter().filter(|n| n.starts_with("damaged-")).collect();
         assert_eq!(damaged.len(), DAMAGED_KEPT);
         assert_eq!(read(&dir.join("recovery").join(damaged.last().unwrap())), "bad 11");
-        // Moved (a state that loads but makes the start fail): state.json is gone, its bytes are kept.
+        // Moved (a state that loads but makes the start fail): state.json is gone, its bytes are kept, and as a loadable state
+        // it is also a generation the recovery dialog can bring back.
         std::fs::write(dir.join("state.json"), r#"{"crashes":1}"#).unwrap();
         let moved = quarantine_into(&dir, 50, true).unwrap().unwrap();
         assert!(!dir.join("state.json").exists());
         assert_eq!(read(&moved), r#"{"crashes":1}"#);
+        let gens = list_generations(&dir);
+        assert_eq!(gens.len(), 1);
+        assert_eq!(read(&dir.join("recovery").join(&gens[0].name)), r#"{"crashes":1}"#);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

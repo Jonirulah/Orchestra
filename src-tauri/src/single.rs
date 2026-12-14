@@ -219,13 +219,15 @@ fn listen_with(dir: &Path, exiting: &'static std::sync::atomic::AtomicBool, on_s
     Ok(())
 }
 
-/// A native Retry / Cancel box (before any window exists). True = Retry. Elsewhere: printed, and never retried.
+/// A native Retry / Cancel box (before any window exists), in front of other windows (a start at sign-in must not hide it).
+/// True = Retry. Elsewhere: printed, and never retried.
 pub fn ask_retry(text: &str) -> bool {
     #[cfg(windows)]
     {
         use windows::core::HSTRING;
-        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDRETRY, MB_ICONWARNING, MB_RETRYCANCEL};
-        unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("Orchestra"), MB_RETRYCANCEL | MB_ICONWARNING) == IDRETRY }
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDRETRY, MB_ICONWARNING, MB_RETRYCANCEL, MB_SETFOREGROUND, MB_TOPMOST};
+        let style = MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST;
+        unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("Orchestra"), style) == IDRETRY }
     }
     #[cfg(not(windows))]
     {

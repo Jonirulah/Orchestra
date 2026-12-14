@@ -1,10 +1,12 @@
 // Recuperación del estado guardado al arrancar (StateRecovery.svelte, statefile.ts) y aviso de error al guardar (persistence.ts).
 export default {
   'statefile.recovery.aria': 'Recuperar el estado guardado',
+  'statefile.recovery.titleMissing': 'Falta tu estado guardado',
   'statefile.recovery.titleMalformed': 'Tu estado guardado está dañado',
   'statefile.recovery.titleUnsupported': 'Tu estado guardado es de un Orchestra más nuevo',
   'statefile.recovery.titleUnreadable': 'No se puede leer tu estado guardado',
   'statefile.recovery.titleFailed': 'Orchestra no ha podido arrancar',
+  'statefile.recovery.missing': 'El archivo que guarda tus pestañas, hosts, cuentas y ajustes (state.json) no está en la carpeta de datos, pero sí hay copias anteriores. Puede que otro programa lo haya movido o borrado. Restaura una copia o empieza con un espacio de trabajo vacío.',
   'statefile.recovery.malformed': 'El archivo que guarda tus pestañas, hosts, cuentas y ajustes (state.json) está dañado, así que Orchestra no lo ha cargado. No se ha cambiado ni sobrescrito nada.',
   'statefile.recovery.unsupported': 'state.json lo escribió una versión más nueva de Orchestra (formato {version}). Esta versión no puede leerlo y no lo ha cambiado. Actualiza Orchestra para abrirlo o elige abajo.',
   'statefile.recovery.unreadable': 'Orchestra no puede leer state.json. No se ha cambiado nada. Puede que otro programa (un antivirus o una herramienta de copias o sincronización) lo tenga abierto o que hayan cambiado sus permisos. Arréglalo y vuelve a intentarlo, o elige abajo.',

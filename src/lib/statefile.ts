@@ -8,8 +8,10 @@
 /** The only format Orchestra has written (`version: 1`, since 0.1.0). */
 export const STATE_VERSION = 1;
 
-/** Why the saved state was not loaded. `failed` = it loaded, but the start failed after it. */
+/** Why the saved state was not loaded. `failed` = it loaded, but the start failed after it. `missing` = there is no
+ *  `state.json` but there are previous copies (a first start has none): it may have been deleted or moved by another program. */
 export type StateProblem =
+  | { kind: 'missing' }
   | { kind: 'malformed'; detail: string }
   | { kind: 'unsupported'; version: number }
   | { kind: 'unreadable'; detail: string }

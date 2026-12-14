@@ -7,15 +7,20 @@
 
   const b = $derived(app.bootIssue!);
   const p = $derived(b.problem);
-  const title = $derived(p.kind === 'malformed' ? t('statefile.recovery.titleMalformed')
+  const title = $derived(p.kind === 'missing' ? t('statefile.recovery.titleMissing')
+    : p.kind === 'malformed' ? t('statefile.recovery.titleMalformed')
     : p.kind === 'unsupported' ? t('statefile.recovery.titleUnsupported')
     : p.kind === 'unreadable' ? t('statefile.recovery.titleUnreadable')
     : t('statefile.recovery.titleFailed'));
-  const body = $derived(p.kind === 'malformed' ? t('statefile.recovery.malformed')
+  const body = $derived(p.kind === 'missing' ? t('statefile.recovery.missing')
+    : p.kind === 'malformed' ? t('statefile.recovery.malformed')
     : p.kind === 'unsupported' ? t('statefile.recovery.unsupported', { version: p.version })
     : p.kind === 'unreadable' ? t('statefile.recovery.unreadable')
     : t('statefile.recovery.failed'));
   const detail = $derived('detail' in p ? p.detail : '');
+  // An empty workspace is the main choice only when the file is damaged or gone; otherwise the file may be fine (it could
+  // not be read, needs a newer Orchestra, or the start failed for another reason): trying again comes first.
+  const freshFirst = $derived(p.kind === 'malformed' || p.kind === 'missing');
 
   function when(g: StateGeneration): string {
     return new Date(g.savedAt).toLocaleString(getLocale());
@@ -33,7 +38,7 @@
       <p>{body}</p>
       {#if detail}<p class="detail">{t('statefile.recovery.detail', { detail })}</p>{/if}
       {#if b.dataDir}<p class="detail">{t('statefile.recovery.folder', { path: b.dataDir })}</p>{/if}
-      <p class="hint">{t('statefile.recovery.kept')}</p>
+      {#if p.kind !== 'missing'}<p class="hint">{t('statefile.recovery.kept')}</p>{/if}
 
       <h3>{t('statefile.recovery.previous')}</h3>
       {#if b.generations.length}
@@ -57,8 +62,8 @@
       <button class="btn ghost" onclick={() => app.recoveryQuit()}>{t('statefile.recovery.quit')}</button>
       <button class="btn ghost" onclick={() => openDataDir()}>{t('statefile.recovery.openFolder')}</button>
       <!-- After fixing the file by hand, closing what held it or updating Orchestra. -->
-      <button class="btn" disabled={b.busy} onclick={() => app.recoveryRetry()}>{t('statefile.recovery.retry')}</button>
-      <button class="btn primary" disabled={b.busy} onclick={() => app.recoveryFresh()}>{t('statefile.recovery.fresh')}</button>
+      <button class="btn" class:primary={!freshFirst} disabled={b.busy} onclick={() => app.recoveryRetry()} data-testid="recovery-retry">{t('statefile.recovery.retry')}</button>
+      <button class="btn" class:primary={freshFirst} disabled={b.busy} onclick={() => app.recoveryFresh()} data-testid="recovery-fresh">{t('statefile.recovery.fresh')}</button>
     </div>
   </div>
 </div>

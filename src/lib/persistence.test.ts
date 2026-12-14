@@ -207,11 +207,32 @@ test('unload: the newest state is posted at once even with a write on its way, a
   assert.equal(r.timers().length, 0, 'the pending debounce was cancelled');
 });
 
-test('unload with nothing unsaved writes nothing', async () => {
+test('unload always writes: parts of the state change without request() (an ended conversation, usage figures)', async () => {
   const r = rig();
   r.q.enable();
+  r.state.v = 5; // changed with no request()
   r.q.sendNow();
-  assert.equal(r.pending.length, 0);
+  assert.equal(r.pending.length, 1);
+  assert.equal(JSON.parse(r.pending[0].json).v, 5);
+  r.pending[0].ok();
+  await r.settle();
+  assert.equal(r.onDisk(), 5);
+  assert.equal(r.q.dirty, false);
+});
+
+test('an unload that was cancelled and whose write failed is retried', async () => {
+  const r = rig();
+  r.q.enable();
+  r.state.v = 1;
+  r.q.sendNow();
+  r.pending[0].fail(new Error('locked'));
+  await r.settle();
+  assert.equal(r.q.dirty, true);
+  await r.tick(1000);
+  assert.equal(r.pending.length, 2, 'retried after the first backoff step');
+  r.pending[1].ok();
+  await r.settle();
+  assert.equal(r.onDisk(), 1);
 });
 
 test('a write that never answers fails after the timeout: flush rejects instead of hanging, and the next write goes out', async () => {

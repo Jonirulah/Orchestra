@@ -52,6 +52,11 @@ test('startup: no silent fresh start on a bad state; the state is parsed before 
   assert.match(accept, /askRecovery\(problem\)/);
   // A load error is a recovery case, never a throw that leaves the boot text up.
   assert.match(accept, /be\.loadState\(this\.saveEpoch\)\.catch\(/);
+  // A missing state.json starts empty only when there are no previous copies (a first start).
+  const missing = accept.slice(accept.indexOf("if (loaded.kind === 'missing') {"), accept.indexOf("if (loaded.kind === 'ok') {"));
+  assert.match(missing, /be\.stateGenerations\(\)/);
+  assert.match(missing, /if \(!copies\.length\) return \{ st: null, read: null \};/);
+  assert.match(missing, /askRecovery\(\{ kind: 'missing' \}\)/);
 });
 
 test('startup: saving starts only once the start has finished', () => {
