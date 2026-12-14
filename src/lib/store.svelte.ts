@@ -55,10 +55,12 @@ import { cleanClaudeArgs } from './claudeargs.ts';
 import { asksBeforeNew, followBar } from './remotefollow.ts';
 import { cleanName, freeId, isSshOnly, normalizeSshOnly, SSH_ONLY_LIMITS } from './sshonly.ts';
 import { pruneSameAs, quotaGroup, quotaGroups, relinkWithout, sameSubscription, shareMarks, shareQuota } from './subgroups.ts';
-import { barPeak, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWaitMore, keptWatchFresh, moveStep, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount, titleGlyphState } from './remoterotate.ts';
+import { barPeak, groupScope, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWaitMore, keptWatchFresh, moveStep, panesToMove, remoteBusy, remoteIdle, rotateScope, sameTurn, scopeAllows, SETTLE_MS, sharedAccount, titleGlyphState } from './remoterotate.ts';
+import type { GroupScope, TurnMark } from './remoterotate.ts';
 import type { KeptWatch } from './remoterotate.ts';
 import type { RemoteAccount, SshOnlyAccount } from './sshonly.ts';
 import { isTmuxName, liveAccountFor, newTmuxName } from './tmuxaccount.ts';
+import { addUnresolved, endedOk, normalizeUnresolved, pruneHosts, removeUnresolved, type EndOutcome, type UnresolvedKept } from './keptpending.ts';
 import { HIBERNATE_TICK_MS, LIVE_TRIAL_MS, canMakeLive, cleanSleep, shouldHibernate } from './lifecycle.ts';
 import type { Sleep } from './lifecycle.ts';
 import { claudeName, cleanUserName, folderName, titleToName } from './panename.ts';
@@ -111,7 +113,7 @@ import { RemoteClaudeHub, claudeStatusHost, mergeQuota } from './remoteclaudehub
 import { cleanCard, parseClaudeBar } from './remoteclaude.ts';
 import { uploadDest } from './imagepaste.ts';
 import type { UploadDest } from './imagepaste.ts';
-import { byPane, childrenMayBeBusy, type PaneUse } from './paneres.ts';
+import { byPane, treeQuiet, type PaneUse, type TreeReading } from './paneres.ts';
 import { safetyCopyJson } from './safetycopy.ts';
 import { applyDrops, destinationKey, hostEditDrops, lostGrants, sameDestination } from './hostgrants.ts';
 import type { HostDrops } from './hostgrants.ts';
@@ -182,6 +184,21 @@ export interface BootIssue {
   dataDir: string;
   busy: boolean;
   error: string | null;
+}
+
+/** What `moveRemote` did: how many panes moved, and the titles of those it was asked to move that did not. */
+interface MoveResult { moved: number; left: string[] }
+/** How long a kept-alive switch waits for the new session's `created` report before saying it is not confirmed yet. */
+const KEPT_CREATED_MS = 60_000;
+
+/** What an automatic switch rechecks right before it replaces each pane (`moveRemote`). */
+interface MoveGuard {
+  /** Still allowed (settings, scope, which panes move together). */
+  allowed: () => boolean;
+  /** This pane started nothing since the decision. */
+  quiet: (p: Pane) => boolean;
+  withdrawn: () => string;
+  busy: (p: Pane) => string;
 }
 
 class AppState {
@@ -372,16 +389,24 @@ class AppState {
   /** The usage-limit line a kept-alive pane last rotated on: the same line redrawn by `--resume` on the next session never
    *  counts again. Kept across relaunches (cleared when the pane closes). */
   private keptActed = new Map<string, { line: string; n: number }>();
+  /** Prompts sent in each pane (Enter), counted: a rotation records it when it decides and does not replace a pane that got a
+   *  new prompt meanwhile (its draft is already empty then). In memory only. */
+  private submits = new Map<string, number>();
   /** Panes whose wake is under way (host-key dialog, resume check): a second click on Resume does nothing. */
   private waking = new Set<string>();
   /** When the agent scan last succeeded (ms): the automatic hibernation never acts on a stale scan. */
   private scanOkAt = 0;
+  /** The last reading of each local pane's process tree the automatic hibernation took (paneres.ts `treeQuiet`). In memory only. */
+  private treeSeen = new Map<string, TreeReading>();
   /** Last output or input of each pane (ms), for the automatic hibernation (lifecycle.ts). Not reactive, in memory only. */
   private lastActivity = new Map<string, number>();
   /** The conversation picker is open for this pane (conversations.ts, ConversationPicker.svelte). */
   conversationPicker = $state<{ paneId: string } | null>(null);
   /** "Kept-alive sessions…" is open for this host (KeptSessionsDialog.svelte). */
   keptDialog = $state<{ hostId: string } | null>(null);
+  /** Kept-alive sessions Orchestra could not confirm ended on their server (keptpending.ts): that host's "Kept-alive
+   *  sessions…" lists them to end again. Saved in `state.json`. */
+  unresolvedKept = $state<UnresolvedKept[]>([]);
   /** Panes opened from the picker: their first launch resumes the chosen conversation even with "Resume conversations" off. */
   private forcedResume = new Set<string>();
   /** The New session dialog is open (NewSessionDialog.svelte, newsession.ts): from "+ Session", Ctrl+Shift+N, the palette, an
@@ -467,6 +492,7 @@ class AppState {
       savedLimits = read.savedLimits; // validated below, once every account is in
       this.savedWorkspaces = read.savedWorkspaces;
       this.closedTabs = read.closedTabs;
+      this.unresolvedKept = pruneHosts(normalizeUnresolved(st.unresolvedKept), this.hosts.map((h) => h.id));
     }
     // A custom theme that can no longer be loaded: fall back to the built-in one silently.
     if (!hasTheme(this.settings.theme, this.customThemes)) this.settings = { ...this.settings, theme: DEFAULT_THEME };
@@ -538,6 +564,8 @@ class AppState {
         onState: (id, state, code) => {
           const was = this.live[id]?.state;
           if (state === 'exited') this.remote.forget(id); // no `state=clear` comes from a dropped connection
+          // A kept-alive switch whose new process ended without creating its session.
+          if (state === 'exited') { const w = this.createdWaiters.get(id); if (w?.armed) w.done('exited'); }
           this.setLive(id, { state, code });
           // Put to sleep on purpose (hibernated or detached): its exit is neither a drop to reconnect nor an `/exit`.
           if (state === 'exited' && this.paneById(id)?.sleep) return;
@@ -584,7 +612,11 @@ class AppState {
           if (classifyInput(data) !== 'noise') this.lastActivity.set(id, Date.now()); // focus and mouse reports are not activity
           this.drafts.set(id, nextDraft(this.drafts.get(id), data, Date.now()));
           if (classifyInput(data) === 'submit' && this.paneById(id)?.remote?.agent) this.learnSoon(id);
-          if (classifyInput(data) === 'submit') { this.limitArm(id); if (this.paneById(id)?.remote?.tmux) this.keptWatch.set(id, keptSubmit(Date.now())); }
+          if (classifyInput(data) === 'submit') {
+            this.submits.set(id, (this.submits.get(id) ?? 0) + 1);
+            this.limitArm(id);
+            if (this.paneById(id)?.remote?.tmux) this.keptWatch.set(id, keptSubmit(Date.now()));
+          }
         },
       },
       this.termOptions(),
@@ -1298,6 +1330,7 @@ class AppState {
       version: 1, workspaces: this.workspaces, activeId: this.activeId,
       hosts: this.hosts, accounts: this.accounts, sshOnlyAccounts: this.sshOnlyAccounts, settings: this.settings, ignoredDirs: this.ignoredDirs, accountTags: this.accountTags,
       customThemes: this.customThemes, savedWorkspaces: this.savedWorkspaces, closedTabs: this.closedTabs, consumptionDismissed: this.consumptionDismissed,
+      unresolvedKept: this.unresolvedKept,
       // Limit marks and remote usage (acclimits.ts): no secret, validated again when loaded.
       accountLimits: { limitedUntil: pruneLimited(this.limitedUntil, Date.now() / 1000), remoteQuota: this.remote.quotaSnapshot() },
     });
@@ -1474,8 +1507,10 @@ class AppState {
     for (const a of cands) {
       const d = decideCompact(input(a, idle));
       reasons[a.paneId] = d.reason;
-      if (!d.compact) continue;
+      if (!d.compact || this.rotating.has(a.paneId)) continue; // an account switch is replacing this pane's Claude
       this.compactDone.add(compactKey(a));
+      // A prompt like any other: a rotation that decided before it does not replace the pane mid-compaction (`turnOf`).
+      this.submits.set(a.paneId, (this.submits.get(a.paneId) ?? 0) + 1);
       be.ptyWrite(a.paneId, '/compact\r');
       be.devAutocompactLog(`${new Date().toISOString()} WROTE /compact pane=${a.paneId} session=${a.sessionId} ctx=${a.ctxTokens} lastRequestAt=${a.lastRequestAt} ttl=${a.cacheTtl}`);
       const title = this.paneById(a.paneId)?.title ?? a.title ?? t('store.agentFallback');
@@ -2326,13 +2361,19 @@ class AppState {
     }
   }
 
+  /** What a rotation records of a pane when it decides: prompts sent so far and the current process. Any change by the time
+   *  it would replace the pane means new work started (or the process changed), and that pane is not replaced. */
+  private turnOf(id: string): TurnMark { return { submits: this.submits.get(id) ?? 0, startedAt: this.live[id]?.startedAt }; }
+
   /** The conversation the pane has open now (learnt by the agent scan), if any. */
   private liveSessionId(pane: Pane): string | undefined {
     return pane.lastSession && !pane.lastSession.ended && isSessionId(pane.lastSession.id) ? pane.lastSession.id : undefined;
   }
 
-  /** Relaunches a Claude pane on `acc`, resuming `resumeId` when given. `banner` = the local line written above the new process. */
-  private async relaunchOn(pane: Pane, acc: Account, resumeId: string | undefined, banner?: string): Promise<void> {
+  /** Relaunches a Claude pane on `acc`, resuming `resumeId` when given. `banner` = the local line written above the new process.
+   *  `proceed`: asked right before the new process replaces the old one; false = nothing changes (returns false). */
+  private async relaunchOn(pane: Pane, acc: Account, resumeId: string | undefined, banner?: string, proceed?: () => boolean): Promise<boolean> {
+    const prev = { spec: pane.spec, ref: pane.ref, title: pane.title, lastSession: pane.lastSession };
     pane.spec = claudeSpec(acc, { cwd: pane.spec.cwd, resumeId, settingsPath: this.usageSettings || undefined, mcpConfig: this.mcpConfigPath });
     pane.ref = acc.id;
     this.retitle(pane);
@@ -2341,7 +2382,13 @@ class AppState {
     if (resumeId) pane.lastSession = { id: resumeId, dir: acc.dir, since: Date.now() };
     this.claudeSeen.delete(pane.id);
     this.persist();
-    await T.restart($state.snapshot(pane) as Pane, banner);
+    if (await T.restart($state.snapshot(pane) as Pane, banner, proceed)) return true;
+    if (this.paneById(pane.id) === pane) {
+      pane.spec = prev.spec; pane.ref = prev.ref; pane.title = prev.title;
+      if (prev.lastSession) pane.lastSession = prev.lastSession; else delete pane.lastSession;
+      this.persist();
+    }
+    return false;
   }
 
   // ---------- rotation on usage limit (autorotate.ts) ----------
@@ -2392,6 +2439,7 @@ class AppState {
     const from = this.accountById(pane.ref);
     if (!from || this.rotating.has(pane.id)) return;
     this.rotating.add(pane.id);
+    const turn = this.turnOf(pane.id);
     try {
       const nowSec = Date.now() / 1000;
       const until = limitUntilSec(line, this.quota[from.id]?.sevenDay?.resetsAt, new Date(seenAt));
@@ -2434,15 +2482,32 @@ class AppState {
       // The pane may have been closed, switched by hand or relaunched while the disk was checked, or the user may have
       // started typing: then the notice goes back to waiting (the next scan decides again).
       if (this.paneById(pane.id) !== pane || pane.ref !== from.id || this.liveSessionId(pane) !== sid || pane.tagId !== tag?.id) return;
+      // Still allowed (rotation on limit, the tag's own switch and membership may have changed while the disk was checked)
+      // and nothing new started: a prompt sent meanwhile (its draft is gone already) or Claude working again is never cut.
+      // Asked now and again right before the new process replaces the old one.
+      const target = to;
+      const allowed = () => {
+        if (!this.settings.autoRotateOnLimit) return false;
+        if (!tag) return !pane.tagId;
+        const cur = this.tagOf(pane); // read afresh: tags are replaced whole on any change
+        return !!cur && cur.id === tag.id && TG.tagRotates(cur, this.settings.autoRotateOnLimit) && cur.accounts.includes(target.id);
+      };
+      const quiet = () => sameTurn(turn, this.turnOf(pane.id)) && this.agentOf(pane.id)?.status !== 'busy';
+      if (!allowed()) { this.rotateNotice(t('store.autoRotate.withdrawn', { name })); return; }
+      if (!quiet()) { this.rotateNotice(t('store.autoRotate.workStarted', { name, title: pane.title })); return; }
       if (this.drafts.get(pane.id)?.draft) {
         const w = this.limitWatch.get(pane.id);
         if (w) this.limitWatch.set(pane.id, { ...w, pending: { line, at: seenAt }, cooldownUntil: 0 });
         return;
       }
       const vars = { from: name, to: displayName(to.name), time };
-      if (tag) this.setTags(TG.markUsed(this.tagsCopy(), tag.id, to.id));
       try {
-        await this.relaunchOn(pane, to, sid, t('store.autoRotate.banner', vars));
+        const proceed = () => this.paneById(pane.id) === pane && allowed() && quiet() && !this.drafts.get(pane.id)?.draft;
+        if (!(await this.relaunchOn(pane, to, sid, t('store.autoRotate.banner', vars), proceed))) {
+          this.rotateNotice(allowed() ? t('store.autoRotate.workStarted', { name, title: pane.title }) : t('store.autoRotate.withdrawn', { name }));
+          return;
+        }
+        if (tag) this.setTags(TG.markUsed(this.tagsCopy(), tag.id, to.id));
       } catch (e) {
         // The old process is already gone: show the pane as exited so Restart is offered.
         if (this.paneById(pane.id)) this.setLive(pane.id, { state: 'exited', code: -1 });
@@ -2530,8 +2595,9 @@ class AppState {
     if (!this.lockAll(mates)) return;
     try {
       // Each pane keeps its own tag when the account is in it, and leaves it otherwise (tagAfterSwitch).
-      const moved = await this.moveRemote(mates, acc, (p) => TG.tagAfterSwitch(this.accountTags, p.tagId, acc.id));
+      const { moved, left } = await this.moveRemote(mates, acc, (p) => TG.tagAfterSwitch(this.accountTags, p.tagId, acc.id));
       if (moved > 0) this.toast(moved > 1 ? t('store.toast.hostSwitched', { name: displayName(acc.name), n: moved }) : t('store.toast.paneSwitched', { name: displayName(acc.name) }));
+      if (moved > 0 && left.length) this.toast(t('store.toast.switchPartial', { names: left.join(', ') }));
     } finally {
       this.unlockAll(mates);
     }
@@ -2571,10 +2637,11 @@ class AppState {
     if (this.switchAsk?.paneId === pane.id) this.switchAsk = null;
     if (!this.lockAll(mates)) return;
     try {
-      const moved = await this.moveRemote(mates, pick.acc, (p) => (p === pane ? tag.id : TG.tagAfterSwitch(this.accountTags, p.tagId, pick.acc.id)));
+      const { moved, left } = await this.moveRemote(mates, pick.acc, (p) => (p === pane ? tag.id : TG.tagAfterSwitch(this.accountTags, p.tagId, pick.acc.id)));
       if (!moved) return;
       this.setTags(TG.markUsed(this.tagsCopy(), tag.id, pick.acc.id));
       this.toast(t('store.toast.paneSwitched', { name: displayName(pick.acc.name) }));
+      if (left.length) this.toast(t('store.toast.switchPartial', { names: left.join(', ') }));
     } finally {
       this.unlockAll(mates);
     }
@@ -2591,25 +2658,41 @@ class AppState {
    * - not running or not mounted: only the account changes (the next launch uses it), and a kept-alive session, which holds
    *   the old token, is ended on the server now. An exited pane is never brought back by someone else's switch.
    */
-  private async moveRemote(panes: Pane[], acc: SwitchTarget, tagFor: (p: Pane) => string | undefined, banner?: string, auto = false): Promise<number> {
+  private async moveRemote(panes: Pane[], acc: SwitchTarget, tagFor: (p: Pane) => string | undefined, banner?: string, auto = false, guard?: MoveGuard): Promise<MoveResult> {
+    const res: MoveResult = { moved: 0, left: [] };
     const h = panes[0]?.ref ? this.hosts.find((x) => x.id === panes[0].ref) : undefined;
-    if (!h) return 0;
+    if (!h) return res;
     if (hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn') {
-      if (auto) { this.rotateNotice(t('store.autoRotate.needsHostKey', { host: h.name || h.host })); return 0; }
-      if (!(await this.hostKeyGate(h))) return 0;
+      if (auto) { this.rotateNotice(t('store.autoRotate.needsHostKey', { host: h.name || h.host })); return res; }
+      if (!(await this.hostKeyGate(h))) return res;
     }
-    let moved = 0;
     for (const p of panes) {
+      // An automatic switch moves the pane that hit the limit first: if it did not move, nothing else does (its host-mates
+      // would leave it alone on the limited account).
+      if (auto && p !== panes[0] && res.moved === 0) { res.left.push(p.title); continue; }
       // Closed, demoted or already there while waiting.
       if (this.paneById(p.id) !== p || !p.remote) continue;
       const tagId = tagFor(p);
-      const prev = { accountId: p.remote.accountId, liveAccountId: p.remote.liveAccountId, loginOf: p.remote.loginOf, tagId: p.tagId, title: p.title };
+      const prev = { accountId: p.remote.accountId, liveAccountId: p.remote.liveAccountId, loginOf: p.remote.loginOf, tagId: p.tagId, title: p.title, watch: this.limitWatch.get(p.id), from: this.limitFrom.get(p.id) };
       // Already on that account (a host-mate): only its tag follows, nothing is relaunched.
       // (Only the pane picked by hand: never a host-mate, a rotation or "next in tag".)
       const relost = !auto && p === panes[0] && prev.accountId === acc.id && loginLost(h, p.remote);
       if (prev.accountId === acc.id && !prev.liveAccountId && !relost) { if (tagId) p.tagId = tagId; else delete p.tagId; continue; }
       // Picking again, by hand, the account whose own login this host no longer lists: from now on it uses its token.
       if (relost) delete p.remote.loginOf;
+      /** Everything back as it was (the old process, if any, still runs). */
+      const rollback = () => {
+        if (this.paneById(p.id) !== p || !p.remote) return;
+        p.remote.accountId = prev.accountId;
+        if (prev.liveAccountId) p.remote.liveAccountId = prev.liveAccountId; else delete p.remote.liveAccountId;
+        if (prev.loginOf) p.remote.loginOf = prev.loginOf; else delete p.remote.loginOf; // a lost login keeps failing closed
+        if (prev.tagId) p.tagId = prev.tagId; else delete p.tagId;
+        p.title = prev.title;
+        if (prev.watch) this.limitWatch.set(p.id, prev.watch); else this.limitWatch.delete(p.id);
+        if (prev.from) this.limitFrom.set(p.id, prev.from); else this.limitFrom.delete(p.id);
+        this.barMuted.delete(p.id);
+        this.refreshSshSpec(p, true);
+      };
       // "Running" includes a launch in progress (`starting`): T.restart supersedes it, so it never comes up with the old token.
       const alive = () => !p.sleep && !!this.live[p.id] && this.live[p.id].state !== 'exited';
       let step = moveStep({ mounted: T.has(p.id), running: alive(), kept: !!p.remote.tmux });
@@ -2619,7 +2702,21 @@ class AppState {
         if (this.paneById(p.id) !== p || !p.remote || !T.has(p.id)) continue;
         if (!alive()) step = p.remote.tmux ? 'end' : 'account';
       }
-      if (step === 'end') { this.endOnServer(p); delete p.sleep; } // built from the OLD account (its session); never reads the token
+      // An automatic switch: still allowed after the waits, and this pane started nothing new (checked again right before
+      // its new process replaces the old one). Withdrawn: nothing more moves. A pane that started work stays on its account.
+      if (guard && !guard.allowed()) { this.rotateNotice(guard.withdrawn()); res.left.push(p.title); break; }
+      if (guard && !guard.quiet(p)) { this.rotateNotice(guard.busy(p)); res.left.push(p.title); continue; }
+      if (step === 'end') {
+        // Built from the OLD account (its session); never reads the token. The pane moves only once that session is known to
+        // be gone: otherwise it keeps its account (and stays asleep), since its session may still run with the old token and a
+        // later launch would reattach it (owner decision D4).
+        const name = p.remote.tmux;
+        const out = await this.endOnServer(p, undefined, false);
+        if (this.paneById(p.id) !== p || !p.remote || p.remote.tmux !== name) continue; // closed or changed meanwhile
+        if (!endedOk(out)) { this.toast(t('store.toast.remoteSwitchKept', { name: p.title })); res.left.push(p.title); continue; }
+        if (guard && !guard.allowed()) { this.rotateNotice(guard.withdrawn()); res.left.push(p.title); break; }
+        delete p.sleep;
+      }
       this.barMuted.add(p.id);
       p.remote.accountId = acc.id;
       // Kept alive and relaunched: until the new session reports it was created, the one on the server may still be the old
@@ -2630,35 +2727,81 @@ class AppState {
       this.remoteTitle(p);
       this.limitWatch.set(p.id, freshWatch(Date.now() + LIMIT_COOLDOWN_MS)); // a notice still on screen belongs to the old account
       this.limitFrom.delete(p.id);
-      if (step !== 'relaunch') { this.refreshSshSpec(p, true); moved++; continue; }
+      if (step !== 'relaunch') { this.refreshSshSpec(p, true); res.moved++; continue; }
       this.conn.userRestarted(p.id); // a pending reconnection must not supersede this launch
       this.refreshSshSpec(p, true);
       if (!p.remote) continue; // demoted by the spec rebuild (its host or account is gone)
       const snap = $state.snapshot(p) as Pane;
-      if (snap.spec.remoteClaude?.tmux) snap.spec.remoteClaude.fresh = true;
+      const kept = !!snap.spec.remoteClaude?.tmux;
+      if (kept) snap.spec.remoteClaude!.fresh = true;
+      // Kept alive: the switch counts once the new session says it was created with the new account (a fresh launch first ends
+      // the old session and stops if tmux can't confirm it gone). Listened for before the launch: the report can be quick.
+      const created = kept ? this.waitCreated(p.id) : undefined;
+      // Right before the new process replaces the old one (after every other wait): still this pane, and for an automatic
+      // switch still allowed and nothing new started in it.
+      const proceed = () => {
+        const go = this.paneById(p.id) === p && !!p.remote && (!guard || (guard.allowed() && guard.quiet(p)));
+        // From here the new process is launched: its exit and its report are the ones the switch waits for.
+        const w = this.createdWaiters.get(p.id);
+        if (go && w) w.armed = true;
+        return go;
+      };
       try {
         this.setLaunchDest(p.id, this.launchDestKey(p));
-        await T.restart(snap, banner ?? t('store.remoteSwitch.banner', { name: displayName(acc.name) }));
-        moved++;
+        const launched = await T.restart(snap, banner ?? t('store.remoteSwitch.banner', { name: displayName(acc.name) }), proceed);
+        if (!launched) {
+          this.cancelCreated(p.id);
+          rollback();
+          if (guard) this.rotateNotice(guard.allowed() ? guard.busy(p) : guard.withdrawn());
+          res.left.push(prev.title);
+          if (guard && !guard.allowed()) break;
+          continue;
+        }
       } catch (e) {
         // Rust refused or the spawn failed (then the old process may be gone too): the account goes back and the pane shows
         // as exited, so Restart is offered.
-        if (this.paneById(p.id) === p && p.remote) {
-          p.remote.accountId = prev.accountId;
-          if (prev.liveAccountId) p.remote.liveAccountId = prev.liveAccountId; else delete p.remote.liveAccountId;
-          if (prev.loginOf) p.remote.loginOf = prev.loginOf; else delete p.remote.loginOf; // a lost login keeps failing closed
-          if (prev.tagId) p.tagId = prev.tagId; else delete p.tagId;
-          p.title = prev.title;
-          this.refreshSshSpec(p, true);
-          this.setLive(p.id, { state: 'exited', code: -1 });
-        }
-        this.barMuted.delete(p.id);
+        this.cancelCreated(p.id);
+        rollback();
+        if (this.paneById(p.id) === p) this.setLive(p.id, { state: 'exited', code: -1 });
         this.toast(t('store.toast.remoteSwitchFailed', { name: prev.title, error: e instanceof Error ? e.message : String(e) }));
+        res.left.push(prev.title);
+        continue;
       }
+      if (created) {
+        const r = await created;
+        if (r === 'timeout') {
+          // Still starting (a slow server, a prompt in the pane): it stays "chosen B, still running A" until the report comes.
+          this.toast(t('store.toast.remoteSwitchPending', { name: prev.title }));
+          res.left.push(prev.title);
+          continue;
+        }
+        if (r !== 'created') {
+          // It ended before creating its session (tmux could not end the old one), or reattached a session of another account:
+          // the pane stays on its old account (Restart reattaches that session, which says so).
+          rollback();
+          this.toast(t('store.toast.remoteSwitchKept', { name: prev.title }));
+          res.left.push(prev.title);
+          continue;
+        }
+      }
+      res.moved++;
     }
     this.persist();
-    return moved;
+    return res;
   }
+
+  /** Kept-alive launches waiting for their `created` report (`moveRemote`): resolved by `onRemoteAccount` or, once the new
+   *  process is launched (`armed`, set right before `pty_spawn`), by the pane's exit (a report or an exit before that is the old
+   *  process's). */
+  private createdWaiters = new Map<string, { done: (r: 'created' | 'other' | 'exited') => void; armed: boolean }>();
+  private waitCreated(id: string, ms = KEPT_CREATED_MS): Promise<'created' | 'other' | 'exited' | 'timeout'> {
+    this.cancelCreated(id);
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => { this.createdWaiters.delete(id); resolve('timeout'); }, ms);
+      this.createdWaiters.set(id, { armed: false, done: (r) => { clearTimeout(timer); this.createdWaiters.delete(id); resolve(r); } });
+    });
+  }
+  private cancelCreated(id: string): void { this.createdWaiters.get(id)?.done('exited'); }
 
   /** A remote pane closed or relaunched by hand: its settle timer and output clock go. */
   private forgetRemoteWatch(id: string): void {
@@ -2813,6 +2956,34 @@ class AppState {
     return !!this.launchableOn(pane.remote.accountId, this.hostOfPane(pane));
   }
 
+  /** The accounts every one of these panes (of host `h`) may move to automatically (remoterotate.ts `groupScope`, D2). */
+  private groupScopeOf(panes: readonly Pane[], h: Host): GroupScope {
+    return groupScope(panes.map((p) => p.tagId), h.claudeAccount, (id) => this.accountTags.find((x) => x.id === id)?.accounts);
+  }
+
+  /** May an automatic rotation of `pane` (with exactly `mates`) still move them to `to` now? Everything the user may have
+   *  changed during a wait, read afresh: the opt-ins, the host's Claude status, which panes move together, every pane's tag
+   *  (its switch and its members) and the host default, and whether `to` can still launch there. */
+  private remoteAutoAllowed(pane: Pane, mates: readonly Pane[], to: string): boolean {
+    const s = this.settings;
+    if (!s.autoRotateOnLimit || !s.autoRotateRemote || !s.remoteClaude || this.paneById(pane.id) !== pane) return false;
+    const h = claudeStatusHost(pane, this.hosts);
+    if (!h) return false;
+    const now = this.remoteMates(pane);
+    if (now.length !== mates.length || now.some((p) => !mates.includes(p))) return false;
+    if (now.some((p) => { const tg = this.tagOf(p); return (!!p.tagId && !tg) || (!!tg && !TG.tagRotates(tg, s.autoRotateOnLimit)); })) return false;
+    if (hostKeyAction(h, s.sshHostKeyPolicy) !== 'spawn') return false; // an automatic switch never asks about a host key
+    return scopeAllows(this.groupScopeOf(now, h), to) && this.autoAccountsOn(h).some((a) => a.id === to);
+  }
+
+  /** A remote pane that is working or waiting right now (its status, its title, or unsent text): an automatic switch skips it. */
+  private remoteWorkingNow(p: Pane): boolean {
+    if (this.drafts.get(p.id)?.draft) return true;
+    if (p.remote?.tmux) return titleGlyphState(this.live[p.id]?.title) === 'working';
+    const st = this.remote.program(p.id)?.status;
+    return st === 'busy' || st === 'waiting';
+  }
+
   /** On output settling and on each agent scan: the limit trigger of a remote pane (same state machine as local panes). */
   private remoteLimitCheck(id: string): void {
     const pane = this.paneById(id);
@@ -2882,9 +3053,17 @@ class AppState {
       // Every moved pane's own tag must rotate too.
       const off = [tag, ...mates.map((p) => this.tagOf(p))].find((x) => x && !TG.tagRotates(x, this.settings.autoRotateOnLimit));
       if (off) { this.rotateNotice(t('store.autoRotate.tagOff', { name, tag: off.name, time })); return false; }
+      // Only an account EVERY moved pane's scope allows (owner decision D2): one pane's tag never takes a host-mate outside its own.
+      const group = this.groupScopeOf(mates, h);
+      if (!group.ok) {
+        this.rotateNotice(group.why === 'pinned' ? t('store.autoRotate.remotePinned', { name, host: h.name || h.host, time })
+          : group.why === 'disjoint' ? t('store.autoRotate.remoteDisjoint', { name, host: h.name || h.host, time })
+          : t('store.autoRotate.noOther', { name, time }));
+        return false;
+      }
       const marks = this.marks;
       const sameSub = this.sameSub(from.id);
-      const cands = accs.map((acc) => ({ acc, loggedIn: true, quota: this.quota[acc.id] }));
+      const cands = accs.filter((acc) => scopeAllows(group, acc.id)).map((acc) => ({ acc, loggedIn: true, quota: this.quota[acc.id] }));
       const choice: RotationChoice<RemoteAccount> = tag
         ? nextAccountInTag($state.snapshot(tag) as AccountTag, cands, from.id, marks, nowSec, [], sameSub)
         : nextAccountOnLimit(this.settings.accountPolicy, cands, from.id, marks, nowSec, sameSub);
@@ -2905,10 +3084,20 @@ class AppState {
       const to = choice.acc;
       const vars = { from: name, to: displayName(to.name), time };
       const newTag = tag ? tag.id : TG.tagAfterSwitch(this.accountTags, pane.tagId, to.id);
-      const moved = await this.moveRemote(mates, to, (p) => (p === pane ? newTag : TG.tagAfterSwitch(this.accountTags, p.tagId, to.id)), t('store.autoRotate.banner', vars), true);
+      // Checked again before each pane is replaced (the drain of the one before is a wait): still allowed, and that pane started
+      // nothing new since this decision.
+      const turns = new Map(mates.map((p) => [p.id, this.turnOf(p.id)]));
+      const guard: MoveGuard = {
+        allowed: () => this.remoteAutoAllowed(pane, mates, to.id),
+        quiet: (p) => sameTurn(turns.get(p.id) ?? { submits: -1, startedAt: undefined }, this.turnOf(p.id)) && !this.remoteWorkingNow(p),
+        withdrawn: () => t('store.autoRotate.withdrawn', { name }),
+        busy: (p) => t('store.autoRotate.workStarted', { name, title: p.title }),
+      };
+      const { moved, left } = await this.moveRemote(mates, to, (p) => (p === pane ? newTag : TG.tagAfterSwitch(this.accountTags, p.tagId, to.id)), t('store.autoRotate.banner', vars), true, guard);
       if (!moved) return false;
       if (tag) this.setTags(TG.markUsed(this.tagsCopy(), tag.id, to.id));
-      this.rotateNotice(t('store.autoRotate.switched', vars));
+      // Said for what really moved: host-mates that stayed (busy, or their session could not be ended) are named.
+      this.rotateNotice(left.length ? t('store.autoRotate.switchedSome', { ...vars, names: left.join(', ') }) : t('store.autoRotate.switched', vars));
       return true;
     } catch (e) {
       this.rotateNotice(t('store.autoRotate.failed', { name, error: e instanceof Error ? e.message : String(e) }));
@@ -3153,12 +3342,13 @@ class AppState {
     const kept = this.paneById(id);
     for (const t0 of this.learnTimers.get(id) ?? []) clearTimeout(t0);
     this.learnTimers.delete(id);
-    if (kept?.remote?.tmux && !kept.held) this.endOnServer(kept);
+    if (kept?.remote?.tmux && !kept.held) void this.endOnServer(kept);
     this.dropsOnClose([id]);
     this.conn.closed(id);
     this.limitWatch.delete(id);
     this.limitReady.delete(id);
     this.forgetRemoteWatch(id);
+    this.submits.delete(id); this.treeSeen.delete(id); this.cancelCreated(id);
     this.barNames.delete(id); this.retiredIds.delete(id); this.retiredLocal.delete(id); this.lastActivity.delete(id); this.liveTrial.delete(id); this.forgetKept(id); this.keptActed.delete(id); this.waking.delete(id); this.forcedResume.delete(id);
     if (this.switchAsk?.paneId === id) this.switchAsk = null;
     T.dispose(id);
@@ -3550,6 +3740,9 @@ class AppState {
   private onRemoteAccount(id: string, account: string | null, login = false): void {
     const p = this.paneById(id);
     if (!p?.remote?.tmux) return;
+    // A kept-alive switch waits for this: its new session was created with the account it chose (anything else is not).
+    const waiter = this.createdWaiters.get(id);
+    if (waiter?.armed) waiter.done(account !== null && account === p.remote.accountId ? 'created' : 'other');
     // A session still running a login its host no longer lists (unticked by hand: its marks were cleared) does not mark the
     // pane again: it keeps that sign-in until it ends, and the pane's later new sessions use the token.
     const mark = markFromReport(p.remote, account, login);
@@ -3570,9 +3763,8 @@ class AppState {
   relaunchWithChosen(id: string): void {
     const p = this.paneById(id);
     if (!p?.remote?.tmux || p.sleep) return; // detached: Reattach first (it would only lose track of the real account)
-    delete p.remote.liveAccountId;
-    this.remoteTitle(p);
-    this.persist();
+    // The pane keeps showing the account its session runs with until the new session reports it was created with the chosen
+    // one (a fresh launch stops, saying so, when tmux can't end the old session).
     this.conn.userRestarted(id);
     this.restartNow(id, undefined, true);
   }
@@ -3684,17 +3876,26 @@ class AppState {
     if (!(minutes > 0)) return;
     // A minimized window's timers may run once a minute: a stale scan is refreshed first rather than skipped.
     if (Date.now() - this.scanOkAt > 60_000) { try { await this.pollAgents(); } catch { /* evaluated with what there is */ } }
-    // Local panes: whether a process Claude started in the pane (a build, a dev server) is still working comes from a reading of
-    // the pane's process tree taken now (the pane headers' reading stops while the window is hidden). Only taken when a local pane
-    // would hibernate otherwise; no reading, or no row for the pane, leaves it for a later tick.
+    // Local panes: whether a process Claude started in the pane (a build, a dev server) is still working comes from readings of
+    // the pane's process tree taken by these ticks (the pane headers' reading stops while the window is hidden): this one and an
+    // earlier one of the same process (owner decision D11, paneres.ts `treeQuiet`). Only taken when a local pane would hibernate
+    // otherwise; no reading, no row for the pane, or no earlier reading to compare leaves it for a later tick.
     let sample: Record<string, PaneUse> | null = null;
     const localIds = this.hibernateCandidates(minutes, () => false).filter((p) => !p.remote).map((p) => p.id);
     if (localIds.length) { try { sample = byPane(await be.machinePanes(localIds)); } catch { sample = null; } }
     // Decided afresh after that wait (a draft, output or a setting may have changed meanwhile).
     const min = this.settings.hibernateMinutes;
+    const now = Date.now();
+    const quiet = new Map(localIds.map((id) => [id, treeQuiet(this.treeSeen.get(id), sample?.[id], now, this.live[id]?.startedAt, this.settings.hibernateSpareChildren)]));
+    // This reading is the earlier one of the next look (a pane that is no longer a candidate starts over when it is again).
+    for (const id of [...this.treeSeen.keys()]) if (!localIds.includes(id)) this.treeSeen.delete(id);
+    for (const id of localIds) {
+      const u = sample?.[id];
+      if (u) this.treeSeen.set(id, { at: now, cpuMs: u.cpuMs, startedAt: this.live[id]?.startedAt, procs: u.procs, newest: u.newest }); else this.treeSeen.delete(id);
+    }
     if (!(min > 0)) return;
     let left = 3; // a few per tick: each kill runs `taskkill` (Windows) or drops a connection
-    for (const p of this.hibernateCandidates(min, (id) => childrenMayBeBusy(sample?.[id]))) {
+    for (const p of this.hibernateCandidates(min, (id) => !quiet.get(id))) {
       if (left <= 0) break;
       if (this.sleepPane(p.id, 'hibernated')) { left--; this.toast(t('lifecycle.toast.hibernated', { title: p.title, min })); }
     }
@@ -3745,7 +3946,7 @@ class AppState {
     this.refreshSshSpec(p, true);
     this.remoteTitle(p);
     this.persist();
-    this.endOnServer(p, was);
+    void this.endOnServer(p, was);
     this.toast(t('lifecycle.toast.makeLiveFailed', { error: t('lifecycle.toast.exitCode', { code: code ?? '?' }) }));
   }
 
@@ -3974,6 +4175,12 @@ class AppState {
     return keptOwnerOf(name, this.allPanes, (ref) => ref === hostId || (!!ref && !!dest && this.destOf(ref) === dest));
   }
 
+  /** A session Orchestra tried to end (a pane closed or moved on, its account removed) and could not confirm gone: it is never
+   *  reattached (it may run with a removed account's token), only ended again or forgotten. */
+  keptUnresolved(hostId: string, name: string): boolean {
+    return this.unresolvedKept.some((x) => x.hostId === hostId && x.name === name);
+  }
+
   /** A saved or closed tab that names this kept-alive session of the host (it would reattach it when reopened). */
   keptInTab(hostId: string, name: string): { name: string; savedId?: string } | undefined {
     const dest = this.destOf(hostId);
@@ -3989,7 +4196,7 @@ class AppState {
    *  sending anything, and only a session that ended meanwhile gets a new one with that account. */
   reattachKept(hostId: string, s: be.KeptSession): 'manual' | void {
     // Only a session that got its token: one that never did would be recreated, which is opening a new pane, not reattaching.
-    if (!s.ready || this.keptOwner(hostId, s.name)) return;
+    if (!s.ready || this.keptOwner(hostId, s.name) || this.keptUnresolved(hostId, s.name)) return;
     const cwd = s.cwd && validRemoteDir(s.cwd) ? s.cwd : undefined;
     // Its conversation, unless another pane of that server has it open (if the session died meanwhile, the launch would resume it).
     const h = this.hosts.find((x) => x.id === hostId);
@@ -4003,15 +4210,18 @@ class AppState {
   /** End a session no pane owns (`tmux kill-session` over one `ssh`, no token read). */
   async endKept(hostId: string, name: string): Promise<boolean> {
     const h = this.hosts.find((x) => x.id === hostId);
-    if (!h || !isTmuxName(name) || this.keptOwner(hostId, name) || this.keptInTab(hostId, name)) return false;
+    if (!h || !isTmuxName(name)) return false;
+    // A pane, or a saved or closed tab, still names it: ended from there (said, so "End again" never silently does nothing).
+    if (this.keptOwner(hostId, name) || this.keptInTab(hostId, name)) { this.toast(t('lifecycle.kept.stillNamed', { name })); return false; }
     const r: RemoteClaudePane = { accountId: SERVER_LOGIN, cwd: '~', sessionId: newSessionId(), tmux: name };
     const s = remoteClaudeSpec(h, r, this.settings.sshHostKeyPolicy);
     if (!s.remoteClaude) return false;
     try {
-      const ok = await be.remoteClaudeEnd({ id: `kept-${name}`, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude });
-      // Not confirmed gone (still there, or tmux answered something else): said, never taken for ended.
-      if (!ok) this.toast(t('store.toast.keptAliveEndFailed', { name, error: '' }));
-      return ok;
+      const out = await be.remoteClaudeEnd({ id: `kept-${name}`, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude });
+      // Not confirmed gone (still there, tmux answered something else, no connection): said, never taken for ended.
+      if (!endedOk(out)) { this.toast(t('store.toast.keptAliveEndFailed', { name, error: out === 'unreachable' ? t('store.toast.keptAliveUnreachable') : '' })); return false; }
+      this.forgetUnresolved(hostId, name);
+      return true;
     } catch (e) {
       this.toast(t('store.toast.keptAliveEndFailed', { name, error: String(e) }));
       return false;
@@ -4078,7 +4288,7 @@ class AppState {
       delete p.autoName;
       // Kept alive: a new tmux session (the old one, with the old conversation, is ended on the server), so a failed launch
       // can never reattach to the old conversation.
-      if (old.tmux) { p.remote.tmux = newTmuxName(); delete p.remote.liveAccountId; this.endOnServer(p, old); }
+      if (old.tmux) { p.remote.tmux = newTmuxName(); delete p.remote.liveAccountId; void this.endOnServer(p, old); }
       // A name Claude gave the old conversation goes with it (one given in "Open Claude here…" stays).
       if (old.name && old.name === this.barNames.get(id)) delete p.remote.name;
       this.barNames.delete(id);
@@ -4134,11 +4344,22 @@ class AppState {
       // A held pane never ran here: a session named by one held `elsewhere` is another pane's, by one held `imported` the file's.
       // A session that runs the account's own login (it holds no token) stays while the account does.
       const ownLogin = r.loginOf === id && !!this.remoteAccountById(id) && hostLogin(this.hostOfPane(p), id);
-      if (r.tmux && p.held !== 'elsewhere' && p.held !== 'imported' && !ownLogin) { this.endOnServer(p); if (p.sleep === 'detached') delete p.sleep; }
+      let renamed = false;
+      if (r.tmux && p.held !== 'elsewhere' && p.held !== 'imported' && !ownLogin) {
+        // Ended by its old name; the pane takes a new one at once (before the wait), so nothing (a Restart, a reconnection)
+        // can reattach a session that may still run with the removed account's token. If it can't be confirmed ended, it is
+        // listed in its host's "Kept-alive sessions…" to end again.
+        const was = $state.snapshot(r) as RemoteClaudePane;
+        r.tmux = newTmuxName();
+        renamed = true;
+        void this.endOnServer(p, was);
+        if (p.sleep === 'detached') delete p.sleep;
+      }
       if (!isServerLogin(r.accountId) && !this.launchableOn(r.accountId, this.hostOfPane(p))) {
         this.demote(p, p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined);
-      } else if (r.liveAccountId) {
-        delete r.liveAccountId; // its session was just ended: the next launch creates one with the chosen account
+      } else if (r.liveAccountId || renamed) {
+        delete r.liveAccountId; // its session is being ended: the next launch creates one (new name) with the chosen account
+        this.refreshSshSpec(p, true);
         this.remoteTitle(p);
       }
     }
@@ -4153,7 +4374,7 @@ class AppState {
         changed = true;
         return { ...s, panes: s.panes.map((sp) => {
           if (!gone(sp) || !sp.remote) return sp;
-          if (sp.remote.tmux) this.endSavedOnServer(sp);
+          if (sp.remote.tmux) void this.endSavedOnServer(sp);
           const { remote: _r, tagId: _t, ...rest } = sp;
           return { ...rest, icon: 'server' };
         }) };
@@ -4168,27 +4389,72 @@ class AppState {
     if (closed !== closed0) this.closedTabs = closed;
   }
 
-  /** Ends on the server the kept-alive session a saved or closed tab's pane names (as closing that pane would). */
-  private endSavedOnServer(sp: SavedPane): void {
+  /** Ends on the server the kept-alive session a saved or closed tab's pane names (as closing that pane would), on the server
+   *  the tab was saved for. */
+  private async endSavedOnServer(sp: SavedPane): Promise<void> {
     const p = SW.paneFromSaved(sp);
-    if (p.remote?.tmux) this.endOnServer(p);
+    if (p.remote?.tmux) await this.endOnServer(p, undefined, true, sp.remote?.dest);
   }
 
-  private endOnServer(p: Pane, was?: RemoteClaudePane): void {
+  /**
+   * Ends a pane's kept-alive session on the server (`was`: the session it had before a change; default its current one), with
+   * one `ssh` running `tmux kill-session` (no terminal, never the token). Ended or already gone: said, and any record of it
+   * dropped. Otherwise (the server answered but tmux could not end it or say, ssh failed, no answer in time) it may still be
+   * running: said, and with `track` (the pane no longer owns that session: it was closed, or moved on) recorded with its host
+   * so that host's "Kept-alive sessions…" lists it to end again (owner decision D4). The record is written BEFORE the ssh
+   * runs (quitting Orchestra meanwhile must not lose it) and dropped only on ended or absent. `dest`: the server the session
+   * is on (default: where the pane was launched); a host edited since to point elsewhere is not asked (its answer would be
+   * about another server). Everything it needs is read before the wait.
+   */
+  private async endOnServer(p: Pane, was?: RemoteClaudePane, track = true, dest?: string): Promise<EndOutcome> {
     const r0 = was ?? p.remote;
-    if (!r0?.tmux) return;
+    if (!r0?.tmux || !isTmuxName(r0.tmux)) return 'absent';
     // Built here, not through refreshSshSpec: that one turns the pane of a removed account into a plain SSH pane, and the
     // kept-alive Claude of a removed account (which still holds its token on the server) must be ended all the more.
     const h = p.ref ? this.hosts.find((x) => x.id === p.ref) : undefined;
+    const label = `${p.title} (${r0.tmux})`;
+    if (!h) { this.toast(t('store.toast.keptAliveEndFailed', { name: label, error: '' })); return 'failed'; }
+    const here = destinationKey(h);
+    const on = dest ?? this.paneDests.get(p.id) ?? here;
+    const entry: UnresolvedKept = { hostId: h.id, dest: on, name: r0.tmux, title: p.title, at: Date.now(), why: 'failed' };
+    const record = (why: UnresolvedKept['why']) => {
+      if (!track) return;
+      this.unresolvedKept = addUnresolved($state.snapshot(this.unresolvedKept) as UnresolvedKept[], { ...entry, why });
+      this.persist(); // in the state from now on (quitting saves it at once: `beforeunload`)
+    };
+    const unresolved = (out: EndOutcome, error = ''): EndOutcome => {
+      this.toast(t(track ? 'store.toast.keptAliveUnresolved' : 'store.toast.keptAliveEndFailed', { name: label, host: h.name || h.host, error: out === 'unreachable' ? t('store.toast.keptAliveUnreachable') : error }));
+      return out;
+    };
     const r = cleanRemote($state.snapshot(r0));
-    if (!h || !r?.tmux) return;
-    const s = remoteClaudeSpec(h, r, this.settings.sshHostKeyPolicy);
-    if (!s.remoteClaude) return;
-    const name = `${p.title} (${r.tmux})`;
-    void be.remoteClaudeEnd({ id: p.id, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude })
-      .then((ok) => this.toast(ok ? t('store.toast.keptAliveEnded', { name }) : t('store.toast.keptAliveEndFailed', { name, error: '' })))
-      .catch((e) => this.toast(t('store.toast.keptAliveEndFailed', { name, error: String(e) })));
+    const s = r?.tmux ? remoteClaudeSpec(h, r, this.settings.sshHostKeyPolicy) : undefined;
+    record('failed'); // until the server says it is gone
+    if (on !== here || !s?.remoteClaude) return unresolved('failed');
+    let out: EndOutcome;
+    let error = '';
+    try {
+      out = await be.remoteClaudeEnd({ id: p.id, program: s.program, args: s.args, env: s.env, cols: 80, rows: 24, remoteClaude: s.remoteClaude });
+    } catch (e) {
+      out = 'unreachable'; // no answer in time: nothing is known
+      error = String(e);
+    }
+    if (endedOk(out)) {
+      this.forgetUnresolved(entry.hostId, entry.name);
+      this.toast(t('store.toast.keptAliveEnded', { name: label }));
+      return out;
+    }
+    if (out === 'unreachable') record('unreachable');
+    return unresolved(out, error);
   }
+
+  /** A record of a session that may still run is no longer needed (it ended, the server no longer lists it, or the user said so). */
+  forgetUnresolved(hostId: string, name: string): void {
+    if (!this.unresolvedKept.some((x) => x.hostId === hostId && x.name === name)) return;
+    this.unresolvedKept = removeUnresolved($state.snapshot(this.unresolvedKept) as UnresolvedKept[], hostId, name);
+    this.persist();
+  }
+
+
 
   /** Saves an account's `claude setup-token` token in the vault (only the flag stays in the state). */
   async saveAccountToken(id: string, token: string): Promise<boolean> {
@@ -4949,7 +5215,8 @@ class AppState {
     for (const kind of ['password', 'passphrase'] as const) void be.secretDelete(hostSecretKey(id, kind)).catch(() => {});
     // Saved and recently closed tabs don't block it (nothing there runs), but a kept-alive session one of their panes names
     // keeps running on the server: name them, as forgetting a closed tab does.
-    const kept = SW.keptSessions(hostPanesIn([...this.savedWorkspaces, ...this.closedTabs], id));
+    const kept = [...new Set([...SW.keptSessions(hostPanesIn([...this.savedWorkspaces, ...this.closedTabs], id)), ...this.unresolvedKept.filter((x) => x.hostId === id).map((x) => x.name)])];
+    this.unresolvedKept = this.unresolvedKept.filter((x) => x.hostId !== id);
     if (kept.length) this.toast(t('store.toast.hostDeletedKept', { name: h.name || h.host, names: kept.join(', ') }));
     this.persist();
     return true;

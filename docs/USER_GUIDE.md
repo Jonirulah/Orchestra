@@ -308,15 +308,20 @@ folder doesn't exist or no token arrives, the pane says so in one line and nothi
   conversations on restart* off, or after you quit Claude with `/exit`, a new one starts.
 - **Switch the account** with the account chip in the pane's header (accounts that hold a token, with their limit marks): the pane
   is relaunched on the host with the other account's token and **the same conversation** (it lives on the server, so any account
-  can resume it). A kept-alive pane gets a new tmux session with the new account. If Claude is working, still writing or you have
-  unsent text, a strip names the panes and asks first. A pane opened with a tag also has **Next account in tag**.
+  can resume it). A kept-alive pane gets a new tmux session with the new account; it counts as switched once that session says
+  it started with it. If the old session can't be ended on the server, nothing new starts and the pane stays on its old account
+  (a detached or stopped kept-alive pane too), and Orchestra says so; a switch that moved only some panes names the others. If
+  Claude is working, still writing or you have unsent text, a strip names the panes and asks first. A pane opened with a tag also has **Next account in tag**.
 - **One account per host (optional).** In the host dialog, *All Claude panes on this host share one account*: a new Claude pane
   there takes the account of one already open, and switching one (by hand or on a usage limit) moves all of them, each with its
   own conversation. Off by default; it is a setting of this computer (backups and *Export hosts* don't carry it).
 - **Switch account on usage limit** works here too, with its own switch: Settings → Agents → *Also switch account on usage limit
   for Claude on SSH hosts* (asks before turning on; needs *Switch account on usage limit* on). It needs *Claude status* on the
   host (Claude says when it is idle) and moves only among the accounts you gave that host: the pane's tag, else the host's
-  *Claude accounts* (a tag; a single account never rotates; *Automatic* = every account with a token). Kept-alive panes rotate
+  *Claude accounts* (a tag; a single account never rotates; *Automatic* = every account with a token). On a host whose panes
+  share one account it picks only an account every one of those panes allows (their tags, or the host's default); if there is
+  none, nothing moves and it says so. If you turn the rotation off (or change a tag or the host) while a switch is being
+  prepared, it stops; a pane where you send a new prompt meanwhile is left as it is. Kept-alive panes rotate
   too when Orchestra's status line is installed on the server: after you send a prompt, Claude works and stops, and its status
   line says a usage window is at 99 % or more, Orchestra reads the session's screen on the server and switches only if the
   usage-limit notice is there. A kept-alive pane (or, on a shared host, any kept-alive mate) is relaunched only while it is
@@ -375,6 +380,11 @@ instead of starting another one. The pane shows a *kept alive* chip.
 - If the session was started with another account than the pane's (for example you changed the pane's account while it was kept
   alive), the pane shows the real one and a strip with **Relaunch with <account>**: that ends the session and starts a new one with
   your account, resuming the conversation if its transcript is on the server.
+- **Sessions that could not be ended.** When Orchestra ends a kept-alive session (closing its pane, a new conversation, removing
+  its account) and the server can't be reached or tmux can't confirm it, the pane still closes or moves on, and the session is
+  listed at the top of that host's **Kept-alive sessions…** under *Could not be ended*, with **End again** and **Forget** (which
+  only stops listing it). It stays listed, also after restarting Orchestra, until an end succeeds or says it is gone; it is never
+  offered for **Reattach**.
 - Leftover sessions (a tab closed or replaced by a backup restore, a pane on another computer, or an end that failed): right-click
   the host → **Kept-alive sessions…** lists Orchestra's sessions on that server with the pane that shows each one (**Show**), and
   for the others **Reattach** (a new kept-alive pane on that session, with the account a new pane there gets; a running session
@@ -415,8 +425,11 @@ restart* off). Settings → Agents → **Hibernate idle Claude panes** (off by d
 panes with no output and no typing for that long, in every tab. It only hibernates a pane Claude itself reports as idle: never
 while it works or waits for your answer, never with unsent text in the prompt, never a kept-alive pane, and on a server only with
 *Claude status* on (otherwise Orchestra can't tell). Hibernating closes everything the pane runs, so a build or a dev server
-Claude started there ends too; the automatic one skips a local pane whose processes still use CPU, or that it could not measure
-just then (it looks again on a later pass).
+Claude started there ends too. The automatic one closes a local pane only after two readings of its processes, at least 20 s
+apart, show they did almost no work in between (and one taken just now shows little CPU); with no such evidence (it could not
+measure, or it is the first look) it waits for a later pass. **Never hibernate local panes with busy child processes** (shown
+when hibernation is on, off by default) also keeps a local pane awake while anything started in it after Claude is still running,
+such as a dev server waiting for requests, even with no CPU use (Claude's own MCP servers don't count).
 
 ### Save a password or a key passphrase in the vault
 

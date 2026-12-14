@@ -760,8 +760,15 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
   nothing) and passes the id to the window as the `remote-account` event. The terminal stream itself is never trusted for it: an
   OSC 7503 typed by a program without the nonce is ignored.
 - **Creating is the only way to get the token.** A kept-alive launch accepts the ready marker only after the script's
-  `OSC 7503 ; <nonce> ; created` (printed right before the session is created). If that report were lost, or a marker were printed
+  `OSC 7503 ; <nonce> ; created` (printed once the session exists; its window's marker only reaches the pane through the
+  attach that follows). If that report were lost, or a marker were printed
   before it, nothing is sent (the pane waits and fails closed).
+- **A new session only once the old one is gone.** Before creating a session (and before `created`), the script ends any leftover
+  session of that name and checks with `tmux has-session` that it is gone (an unclear answer, such as the tmux server shutting
+  down, is asked again twice, a second apart); a session still there, or an answer tmux words in any other way (a socket it may
+  not open), stops the launch with a message and nothing is created or reported. A `fresh` launch (an
+  account switch, *Relaunch with <chosen>*) does the same before it even looks for a ready session to reattach, so it can never
+  reattach the old account's session.
 - **The report is display only.** Anything running as your user on the server can change the session environment, so the report
   only changes what the pane *shows* (title and a strip "started with X, not Y"), and only to an existing account that holds a
   token. It never picks the token: the next new session still gets the account you chose. *Relaunch with <chosen>* ends the
@@ -769,12 +776,22 @@ saved with the pane), so Claude survives a dropped connection or closing Orchest
 - **Lifetime.** A kept-alive `claude` keeps its token in its environment on the server until it exits (`/exit`) or the session is
   ended. *Detach* (the pane's moon button) closes only the local `ssh`: the session and its `claude` keep running. Closing the pane ends it (the pane's close button asks twice, and Ctrl+Shift+W goes through that button, so it asks too; every
   other way of closing that one pane ends it too): Orchestra runs one `ssh` with no terminal (`-T`, `BatchMode=yes` without a saved
-  secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. It reports the session ended only when tmux ended it or it
-  was already gone (tmux can't find it, no Orchestra tmux server, no tmux); anything else is reported as a failure to end it. The same
-  happens when you remove the pane's account or its token, or the account the session was born with (see
-  [Token-only accounts](#token-only-accounts)). Closing Orchestra, a lost connection or a restart do not end it. Panes dropped by *Replace* in a backup restore or by closing a whole
-  tab are not ended (a closed tab waits in *Recently closed* to reattach them; see [Saved tabs](#saved-tabs-and-closed-tabs)), nor is a
-  session whose end failed (no network, or a typed-password host), nor that of a held pane you remove. A saved host can't be deleted
+  secret, same argument checks and known host key) that runs `tmux kill-session -t =<name>`; it never reads the token. Rust
+  returns one of four outcomes: **ended**, **absent** (tmux can't find it, no Orchestra tmux server, no tmux; exit 4), **failed**
+  (the server answered, but the session is still there or tmux could not say) or **unreachable** (ssh itself failed, exit 255; a
+  20 s timeout counts the same). Only ended or absent count as gone. The same happens when you remove the pane's account or its
+  token, or the account the session was born with (see [Token-only accounts](#token-only-accounts)).
+- **A session that may still run is never forgotten** (owner decision D4). When the pane no longer owns the session (it was
+  closed, started a new conversation, rolled back from *Make it live*, or its account was removed), the pane goes on locally, but
+  the host and session name (never a token) are written to `state.json` (`unresolvedKept`) **before** the `ssh` runs, and dropped
+  only on ended or absent. The host's *Kept-alive sessions…* lists them under *Could not be ended* (*End again*, or *Forget*,
+  which stops listing it and ends nothing); such a session is never offered for *Reattach*. An entry is not retried on a host
+  since edited to point to another server (it says so), and the end itself is never run against a host whose destination changed
+  since the pane was launched. Removing an account gives its still-remote kept-alive panes a new session name at once, so nothing
+  can reattach a session that may still hold the removed token. Deleting a host names its unresolved sessions in the notice and
+  drops them. Closing Orchestra, a lost connection or a restart do not end it. Panes dropped by *Replace* in a backup restore or by closing a whole
+  tab are not ended (a closed tab waits in *Recently closed* to reattach them; see [Saved tabs](#saved-tabs-and-closed-tabs)), nor is
+  that of a held pane you remove. A session whose end failed (no network, or a typed-password host) stays listed to end again. A saved host can't be deleted
   while any of its panes is open in any tab (hibernated, detached and held ones included; `deleteHost` refuses whatever the caller,
   so the row button, the context menu and the host dialog all do), so deleting a host never takes it from a pane that would need
   it to end its session; kept-alive sessions named only by saved or recently closed tabs don't block it and are listed in a notice
@@ -803,10 +820,15 @@ send a token to a host **again, without you typing it** (each one the token of t
   token, and Orchestra does not check for a copy as it does locally (it can't read the server's disk; the remote script already
   resumes only if the transcript exists). The new token goes through the same launch as before (`remoteClaudeSpec` rebuilt from the
   saved host, Rust's checks, `StrictHostKeyChecking=yes`, the nonce handshake). A kept-alive pane is relaunched with the one-off
-  `fresh` flag, so its tmux session (which holds the old token) is ended on the server before a new one gets the new token. Only
+  `fresh` flag, so its tmux session (which holds the old token) is ended on the server before a new one gets the new token; the
+  switch of that pane counts only once the new session reports `created` with the new account. If the launch stops because the
+  old session could not be ended (or reattaches another account's session), the pane goes back to its old account; with no
+  report within 60 s it is said to be unconfirmed and the pane keeps showing the account its session runs with. Only
   a pane that is shown and running is relaunched: one that exited (your `/exit`, a lost connection) or sits in a tab not opened
-  yet only changes account for its next launch, and if it is kept alive its session is ended at once (`remote_claude_end`), since
-  it holds the old token. If the launch fails, the pane goes back to its old account and shows as exited. If Claude
+  yet only changes account for its next launch, and if it is kept alive its session is ended first (`remote_claude_end`), since
+  it holds the old token: only an ended or absent outcome changes its account; otherwise it keeps the old one (and stays asleep)
+  and says so. If the launch fails, the pane goes back to its old account and shows as exited. A switch that moved only some
+  panes of a shared host names the ones that did not move. If Claude
   is working, waiting for an answer, still writing or there is unsent text, a strip asks first and names the panes.
 - **A host shared by its panes** (*All Claude panes on this host share one account*, host dialog, off by default (except the encrypted backup's explicit trust restore: see [Full backup inside the encrypted file](#full-backup-inside-the-encrypted-file-format-3)), never imported
   or exported). A new pane there takes the account of one already open (its chosen account, never the host-reported one), and a
@@ -821,9 +843,23 @@ Why the rotation has its own opt-in: its trigger is a line the **host** prints. 
 when it fires, so it can make Orchestra send the token of another account to that host once per prompt you send there. Automatic
 in *Open Claude here* sends one token per deliberate click; this one is timed by the host. What bounds it:
 
-- **Only accounts you pointed at that host.** A pane opened with a tag rotates inside that tag; an untagged pane follows the host's
-  *Claude accounts* default: a tag rotates inside it, one account **never rotates**, *Automatic* uses the account policy among the
-  accounts that hold a token (`rotateScope`). Each tag's own *Rotate on usage limit* applies, for every pane the switch would move.
+- **Only accounts you pointed at that host, for every pane it moves** (owner decision D2). A pane opened with a tag rotates inside
+  that tag; an untagged pane follows the host's *Claude accounts* default: a tag rotates inside it, one account **never rotates**,
+  *Automatic* uses the account policy among the accounts that hold a token (`rotateScope`). On a shared host the rotation picks
+  only an account **every** moved pane's scope allows (`groupScope`: the intersection of their tags; an untagged pane on a host
+  pinned to one account pins the group); when no account is in all of them, nothing rotates and it says so. Before, the
+  pane that hit the limit chose by its own tag alone and a host-mate with another tag silently lost it. Each tag's own *Rotate on
+  usage limit* applies, for every pane the switch would move.
+- **Consent is read again at every wait.** After the tmux screen capture, after each pane's drain and ended session, and right
+  before each new process replaces the old one (inside the launch, after its last wait), the rotation checks again that remote
+  Claude, rotation on limit and remote rotation are on, that the host still has Claude status and needs no host-key prompt, that
+  the same panes still move together, that every pane's tag still exists, still rotates and still contains the target, and that the
+  target can still launch there. Anything withdrawn stops it (nothing further moves) and says so. Local rotation does the same
+  after its transcript checks.
+- **New work is never cut.** Each prompt sent in a pane (Enter, and Orchestra's own `/compact`) is counted; a rotation records
+  the count and the process when it decides and, right before replacing a pane, skips any pane that got a new prompt, was
+  relaunched, is working or waiting, or has unsent text. When that is the pane that hit the limit, nothing moves; a host-mate
+  that started work stays on its account and is named. Auto-compact does not write into a pane while a switch is replacing it.
 - **The same safeguards as local rotation**, on the pane's own terminal buffer: an anchored notice at most 240 characters long,
   below the row where you pressed Enter in that pane, at most one switch per prompt and none within 30 s of the previous one, never
   while there is unsent text, and accounts marked limited (with their subscription group) are never picked again until their
@@ -1096,8 +1132,15 @@ status line never starts it: both come before your Enter or before Claude works)
 
 **Rule change 2: hibernation closes Claude without you clicking** (*Hibernate idle Claude panes*, off by default). Why: idle
 Claude panes hold memory and, on a host, a connection, for nothing. What it can lose: nothing of the conversation (it is resumed
-with `--resume`); a background process Claude started in that pane ends with it (the automatic one skips a pane whose processes
-still use CPU, or that it could not measure just then). It never sends a token by itself: only your *Resume* does.
+with `--resume`); a background process Claude started in that pane ends with it. The automatic one closes a local pane only on
+fresh evidence (owner decision D11): Claude's own idle status from a scan that is not stale, a reading of the pane's process tree
+taken for that decision with little CPU, **and** an earlier reading of the same process 20 s to 5 min before, with the tree's CPU
+time between the two at most 3 % of one core and the same processes (count and newest start: a build that keeps forking
+compilers changes them; a short job that starts and ends entirely between two readings is not seen) (a 300 ms sample can miss a bursty or I/O-bound build; its CPU time can't). No
+reading, no row, no earlier reading, another process, or CPU time going down (a process ended) defers the pane to a later look.
+*Never hibernate local panes with busy child processes* (off by default) also spares a pane while any process of its tree was
+started more than 30 s after the pane's own process (a dev server waiting for requests, a test watcher), whatever CPU it uses.
+It never sends a token by itself: only your *Resume* does.
 
 ## SSH latency probe
 

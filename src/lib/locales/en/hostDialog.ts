@@ -95,4 +95,5 @@ export default {
   'host.dialog.claudeAccountHint': "What a click on this host and plain \"Open Claude here\" use: the account policy, a tag (its queue and policy, among its members that hold a token) or one account.",
   'host.dialog.claudeSharedLabel': "All Claude panes on this host share one account",
   'host.dialog.claudeSharedHint': "A new Claude pane here takes the account of one already open, and switching the account of one (by hand or on a usage limit) moves all of them, each with its own conversation. Off: each pane keeps its own.",
+  'host.dialog.claudeSharedDisjoint': 'The Claude panes open on this host have tags with no account in common: a switch on usage limit will not move them (switch by hand, or give them a common tag).',
 } as const;

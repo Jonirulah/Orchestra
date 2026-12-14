@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { barPeak, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWaitMore, keptWatchFresh, panesToMove, remoteBusy, remoteIdle, rotateScope, SETTLE_MS, sharedAccount, titleGlyphState } from './remoterotate.ts';
+import { barPeak, groupScope, keptMateIdle, keptShouldCheck, keptSubmit, keptTitle, keptWaitMore, keptWatchFresh, panesToMove, remoteBusy, remoteIdle, rotateScope, sameTurn, SETTLE_MS, scopeAllows, sharedAccount, titleGlyphState } from './remoterotate.ts';
 import type { Pane } from './model.ts';
 
 const SID = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
@@ -192,4 +192,71 @@ test('a kept-alive pane checks that it may still rotate once the screen capture 
   assert.ok(again > cap && again < act, 'rechecked between the capture and the switch');
   // Nothing else is awaited between that check and the switch decision.
   assert.ok(!fn.slice(again, act).includes('await '), fn.slice(again, act));
+});
+
+test('groupScope: the accounts every pane of a shared host allows (D2); refused when pinned, a tag is gone or none is in all', () => {
+  const tags: Record<string, string[]> = { t1: ['a', 'b', 'c'], t2: ['b', 'c', 'd'], t3: ['x'], empty: [] };
+  const of = (id: string) => tags[id];
+  // One tagged pane: its tag.
+  assert.deepEqual(groupScope(['t1'], undefined, of), { ok: true, allowed: ['a', 'b', 'c'] });
+  // Overlapping tags: only what both allow; an untagged mate on an automatic host adds no limit.
+  assert.deepEqual(groupScope(['t1', 't2', undefined], undefined, of), { ok: true, allowed: ['b', 'c'] });
+  // Disjoint tags: refused, never one pane's tag for everybody.
+  assert.deepEqual(groupScope(['t1', 't3'], undefined, of), { ok: false, why: 'disjoint' });
+  assert.deepEqual(groupScope(['empty'], undefined, of), { ok: false, why: 'disjoint' });
+  // An untagged mate follows the host default: a tag there limits it too; one account there pins the whole group.
+  assert.deepEqual(groupScope(['t1', undefined], { tag: 't2' }, of), { ok: true, allowed: ['b', 'c'] });
+  assert.deepEqual(groupScope(['t1', undefined], { account: 'a' }, of), { ok: false, why: 'pinned' });
+  assert.deepEqual(groupScope(['t1', 'gone'], undefined, of), { ok: false, why: 'noTag' });
+  // No tag anywhere: the account policy, any account.
+  assert.deepEqual(groupScope([undefined, undefined], undefined, of), { ok: true, allowed: null });
+  assert.equal(scopeAllows(groupScope(['t1', 't2'], undefined, of), 'a'), false, 'a is outside t2: the t2 pane may not go there');
+  assert.equal(scopeAllows(groupScope(['t1', 't2'], undefined, of), 'b'), true);
+  assert.equal(scopeAllows(groupScope([undefined], undefined, of), 'z'), true);
+  assert.equal(scopeAllows(groupScope(['t1', 't3'], undefined, of), 'a'), false);
+});
+
+test('sameTurn: a prompt sent or a relaunch since the decision means the pane is not replaced by it', () => {
+  assert.equal(sameTurn({ submits: 2, startedAt: 10 }, { submits: 2, startedAt: 10 }), true);
+  assert.equal(sameTurn({ submits: 2, startedAt: 10 }, { submits: 3, startedAt: 10 }), false, 'a new prompt (its draft is already empty)');
+  assert.equal(sameTurn({ submits: 2, startedAt: 10 }, { submits: 2, startedAt: 11 }), false, 'another process');
+  assert.equal(sameTurn({ submits: 0, startedAt: undefined }, { submits: 0, startedAt: 10 }), false);
+});
+
+// ---------- wiring in the store (audit P-05, P-06, P-10) ----------
+
+const store = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
+const between = (a: string, b: string) => store.slice(store.indexOf(a), store.indexOf(b, store.indexOf(a)));
+
+test('remote rotation picks only accounts every moved pane allows, and checks again right before each launch', () => {
+  const notice = between('private async onRemoteLimitNotice(', '// ---------- opening terminals ----------');
+  assert.match(notice, /const group = this\.groupScopeOf\(mates, h\);/);
+  assert.match(notice, /accs\.filter\(\(acc\) => scopeAllows\(group, acc\.id\)\)/, 'candidates come from the group scope, not the trigger pane alone');
+  assert.match(notice, /allowed: \(\) => this\.remoteAutoAllowed\(pane, mates, to\.id\)/);
+  const allowed = between('private remoteAutoAllowed(', 'private remoteWorkingNow(');
+  for (const k of ['s.autoRotateOnLimit', 's.autoRotateRemote', 's.remoteClaude', 'claudeStatusHost(', 'groupScopeOf(now, h)', 'autoAccountsOn(h)', 'tagRotates(']) assert.ok(allowed.includes(k), k);
+  const move = between('private async moveRemote(', 'private waitCreated(');
+  assert.match(move, /T\.restart\(snap, banner \?\? [^\n]*, proceed\)/, 'the last check runs right before the new process replaces the old one');
+  assert.match(move, /guard\.allowed\(\) && guard\.quiet\(p\)/);
+});
+
+test('a local rotation checks consent and new work after its disk checks and right before the relaunch', () => {
+  const local = between('private async onLimitNotice(', 'private rotateNotice(');
+  assert.match(local, /const turn = this\.turnOf\(pane\.id\);/);
+  assert.match(local, /sameTurn\(turn, this\.turnOf\(pane\.id\)\)/);
+  assert.match(local, /this\.relaunchOn\(pane, to, sid, [^\n]*, proceed\)/);
+  assert.match(between('private async relaunchOn(', '// ---------- rotation on usage limit'), /T\.restart\([^\n]*, banner, proceed\)/);
+  assert.match(store, /this\.submits\.set\(a\.paneId, [^\n]*\);\n\s*be\.ptyWrite\(a\.paneId, '\/compact\\r'\)/, 'auto-compact counts as a prompt');
+});
+
+test('a kept-alive switch counts only once the new session says it was created; ending is recorded before the ssh runs', () => {
+  const move = between('private async moveRemote(', 'private waitCreated(');
+  assert.match(move, /const created = kept \? this\.waitCreated\(p\.id\) : undefined;/);
+  assert.ok(move.indexOf('const created = kept') < move.indexOf('await T.restart('), 'listened for before the launch');
+  assert.ok(move.indexOf('await created') < move.lastIndexOf('res.moved++'), 'counted after the report');
+  const step = move.slice(move.indexOf("if (step === 'end') {"), move.indexOf('this.barMuted.add(p.id);'));
+  assert.match(step, /if \(!endedOk\(out\)\) \{[^\n]*continue; \}/, 'a failed end keeps the old account');
+  const end = between('private async endOnServer(', 'forgetUnresolved(hostId: string');
+  assert.ok(end.indexOf("record('failed')") > 0 && end.indexOf("record('failed')") < end.indexOf('await be.remoteClaudeEnd('), 'recorded before the wait');
+  assert.match(end, /if \(endedOk\(out\)\) \{\s*this\.forgetUnresolved/);
 });
