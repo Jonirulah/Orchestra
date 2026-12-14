@@ -454,6 +454,9 @@ fn real_e2e_isolated() {
             ..Default::default()
         };
         let targets = vec![format!("claude:{}", cl.display()), format!("codex:{}", cx.display()), "opencode:global".into()];
+        // A real account has been used before: let Claude write its first-run state now, so it is not mistaken for a
+        // change made after the apply (Orchestra writes Claude's entry itself, without running Claude).
+        let _ = run_cli(&CliOp { program: "claude", args: vec!["mcp".into(), "list".into()], env: vec![("CLAUDE_CONFIG_DIR".into(), cl.to_string_lossy().into_owned())], cwd: None });
         let change = Change::Add { def, targets: targets.clone(), replace: false };
         for s in plan(&env, &change, &no_source).unwrap() {
             println!("PLAN {} {}: {}", s.public.account_id, s.public.action, s.public.lines.join(" | "));
@@ -548,7 +551,8 @@ fn add_in_local_or_project_scope_is_claude_only_and_written_in_place() {
     d.scope = Some("local".into());
     let claude_file = h.join(".claude-a").join(".claude.json");
     let mut cj: Value = serde_json::from_str(&std::fs::read_to_string(&claude_file).unwrap()).unwrap();
-    let key = proj.to_string_lossy().replace('\\', "/");
+    // As Claude may have it: other case and a trailing slash (Windows paths compare without case).
+    let key = format!("{}/", proj.to_string_lossy().replace('\\', "/").to_uppercase());
     cj["projects"][key.as_str()] = json!({"allowedTools": []});
     std::fs::write(&claude_file, cj.to_string()).unwrap();
     let steps = plan(&env, &Change::Add { def: d.clone(), targets: vec![ids(&h)[0].clone()], replace: false }, &no_source).unwrap();
@@ -1042,5 +1046,28 @@ fn backups_folder_is_restricted_to_the_current_user_old_files_included() {
         checked += 1;
     }
     assert!(checked >= 4, "root, files, the old copy and the new ones: {checked}");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn codex_entry_is_checked_value_by_value() {
+    let h = fake_home("codexverify");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let calls = RefCell::new(Vec::new());
+    // A Codex that writes another command than the one it was given: no value to fill, but the check sees it.
+    let wrong = |op: &CliOp| {
+        let mut o = op.clone();
+        if let Some(i) = o.args.iter().position(|a| a == "--") {
+            o.args[i + 1] = "other".into();
+        }
+        fake_codex(&h, &calls, &o)
+    };
+    let def = DefInput { name: "plain".into(), transport: "stdio".into(), command: Some("tool".into()), ..Default::default() };
+    let r = apply(&env, &Change::Add { def: def.clone(), targets: vec![ids(&h)[1].clone()], replace: false }, &no_source, &root, &wrong).unwrap();
+    assert_eq!((r.steps[0].status, r.steps[0].verified), ("failed", Some(false)), "{:?}", r.steps);
+    let right = |op: &CliOp| fake_codex(&h, &calls, op);
+    let r = apply(&env, &Change::Add { def, targets: vec![ids(&h)[1].clone()], replace: true }, &no_source, &root, &right).unwrap();
+    assert_eq!((r.steps[0].status, r.steps[0].verified), ("ok", Some(true)), "{:?}", r.steps);
     let _ = std::fs::remove_dir_all(&h);
 }

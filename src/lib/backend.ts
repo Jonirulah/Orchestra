@@ -864,7 +864,10 @@ function demoMcpPlan(change: McpChange): McpPlanStep[] {
       if (a.provider !== 'claude') return { ...base, blocked: `Only Claude Code has a ${scope} scope; ${a.provider === 'codex' ? 'Codex' : 'opencode'} only has a global one` };
       const proj = demoWin((change.kind === 'add' && change.def.projectPath) || '');
       const j = def.transport === 'stdio' ? { args: def.args, command: def.command, ...(def.env.length ? { env: Object.fromEntries(def.env.map((e) => [e.key, '•••'])) } : {}), type: 'stdio' } : { type: def.transport, url: def.url };
-      return { ...base, file: scope === 'project' ? `${proj}\\.mcp.json` : file, lines: [`cd ${demoQuote(proj)} && ${envPre}claude mcp add-json ${name} '${JSON.stringify(j)}' --scope ${scope}`] };
+      // Like Rust: Claude's entry is written in place (no `add-json`, whose only input is a command-line argument).
+      return scope === 'project'
+        ? { ...base, file: `${proj}\\.mcp.json`, lines: [`.mcp.json: mcpServers.${name} = ${JSON.stringify(j)}`] }
+        : { ...base, file, lines: [`.claude.json: projects[${JSON.stringify(proj.replace(/\\/g, '/'))}].mcpServers.${name} = ${JSON.stringify(j)}`] };
     }
     if (src && cur && cur.fingerprint === src.fingerprint && a.provider !== 'codex') {
       return otherLocals.length ? { ...base, action: 'remove', lines: localLines(otherLocals), note: 'Already there with the same definition; removes the local-scope copies that differ' } : { ...base, action: 'skip', note: 'Already there with the same definition' };
@@ -882,11 +885,12 @@ function demoMcpPlan(change: McpChange): McpPlanStep[] {
       const j = def.transport === 'stdio'
         ? { args: def.args, command: def.command, ...(def.env.length ? { env } : {}), type: 'stdio' }
         : { ...(Object.keys(headers).length ? { headers } : {}), type: def.transport, url: def.url };
-      lines = [...(replace ? [`${envPre}claude mcp remove ${name} --scope user`] : []), `${envPre}claude mcp add-json ${name} '${JSON.stringify(j)}' --scope user`, ...localLines(otherLocals)];
+      lines = [`.claude.json: mcpServers.${name} = ${JSON.stringify(j)}`, ...localLines(otherLocals)];
     } else if (a.provider === 'codex') {
       lines = [def.transport === 'stdio'
         ? `${envPre}codex mcp add ${name} ${def.env.map((e) => `--env ${e.key}=•••`).join(' ')}${def.env.length ? ' ' : ''}-- ${[def.command ?? '', ...def.args].map(demoQuote).join(' ')}`
-        : `${envPre}codex mcp add ${name} --url ${def.url}${def.bearerEnvVar ? ` --bearer-token-env-var ${def.bearerEnvVar}` : ''}`];
+        : `${envPre}codex mcp add ${name} --url ${def.url}${def.bearerEnvVar ? ` --bearer-token-env-var ${def.bearerEnvVar}` : ''}`,
+        `config.toml: Orchestra writes the values into [mcp_servers.${name}] (the command above only carries placeholders)`];
     } else {
       if (def.bearerEnvVar) headers.Authorization = `Bearer {env:${def.bearerEnvVar}}`;
       const v = def.transport === 'stdio'
