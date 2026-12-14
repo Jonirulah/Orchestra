@@ -756,7 +756,7 @@ fn seal_url(url: &str, tok: &mut dyn FnMut(&str) -> Result<String, String>) -> R
             out = format!("{}{}{}", &base[..rest], sealed, &base[rest + at..]);
         }
         // Path segments (an API key in the path, as some hosted MCP servers use).
-        let path_start = out[rest..].find(['/', '\\']).map(|i| rest + i);
+        let path_start = out[rest..].find('/').map(|i| rest + i);
         if let Some(ps) = path_start {
             let segs = out[ps..].split('/').map(|seg| tok(seg)).collect::<Result<Vec<_>, String>>()?;
             out = format!("{}{}", &out[..ps], segs.join("/"));
@@ -1461,6 +1461,7 @@ pub(crate) fn undo_info(root: &Path) -> Option<UndoInfo> {
 
 /// Undoes the last change if ALL its files are still as they were left; if any changed another way, touches nothing.
 pub(crate) fn undo_last(root: &Path) -> Result<UndoInfo, String> {
+    ensure_private_backups(root);
     let mut j = read_journal(root);
     let e = j.last().cloned().ok_or("Nothing to undo")?;
     let mut changed = Vec::new();
@@ -1543,7 +1544,10 @@ fn write_config(file: &Path, text: &str) -> Result<(), String> {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
     let tmp = target.with_extension(format!("orchestra-{}.tmp", crate::remote_launch::new_nonce()?.get(..8).unwrap_or("0")));
-    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp); // a partial copy holds secrets too
+        e.to_string()
+    })?;
     std::fs::rename(&tmp, &target).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
@@ -1583,6 +1587,9 @@ fn oc_apply(file: &Path, op: &Op) -> Result<(), String> {
 /// writing its values failed (`fill_failed`: it may hold placeholders or values that are not the real ones) or the file
 /// holds any of its placeholders (the CLI failed or timed out after writing). Returns what to tell the user, if anything.
 fn codex_cleanup(file: &Path, before: Option<&str>, name: &str, fills: &[(String, String)], fill_failed: bool) -> Option<String> {
+    if !file.exists() {
+        return None; // nothing was written: nothing to put back
+    }
     let now = match read_config(file) {
         Ok(t) => t,
         Err(_) => return Some("config.toml could not be read to check this entry: use Undo or check it by hand".into()),
@@ -1612,20 +1619,20 @@ fn codex_cleanup(file: &Path, before: Option<&str>, name: &str, fills: &[(String
 #[cfg(windows)]
 fn reset_children(root: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
-    if std::fs::read_dir(root).map(|mut d| d.next().is_none()).unwrap_or(true) {
+    if std::fs::read_dir(root).map_err(|e| format!("could not list the folder: {e}"))?.next().is_none() {
         return Ok(());
     }
     let exe = std::env::var("SystemRoot").map(|r| PathBuf::from(r).join("System32").join("icacls.exe")).unwrap_or_else(|_| PathBuf::from("icacls.exe"));
     let out = std::process::Command::new(exe)
         .arg(root.join("*"))
-        .args(["/reset", "/T", "/C", "/Q"])
+        .args(["/reset", "/T", "/C", "/L", "/Q"])
         .creation_flags(0x0800_0000)
         .output()
         .map_err(|e| format!("could not run icacls: {e}"))?;
     if out.status.success() {
         Ok(())
     } else {
-        Err(format!("icacls /reset failed: {}", String::from_utf8_lossy(&out.stdout).trim()))
+        Err(format!("icacls /reset failed: {} {}", String::from_utf8_lossy(&out.stdout).trim(), String::from_utf8_lossy(&out.stderr).trim()))
     }
 }
 
