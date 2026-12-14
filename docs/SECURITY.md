@@ -27,13 +27,13 @@ to their own services, as they do outside Orchestra.
 | MCP jobs index and transfer settings | `…\mcp\jobs.json`, `…\mcp\host-ops.json` | Job id → host (no output); optional limits for file transfers and jobs (see below). |
 | Last Claude session per pane | in `state.json` (`lastSession`: session UUID + account folder) | Not secret. Only used to build `claude --resume <id>` on restart (see below). |
 | Limit marks and remote usage per account | in `state.json` (`accountLimits`: account id → epoch seconds; account id → 5 h / 7 d percentages, reset times and report time) | Not secret. Validated on load (known account ids, finite values in range, nothing expired, at most 200 entries); not in backups. See [Switching account on usage limit](#switching-account-on-usage-limit). |
-| Claude credentials | untouched | Orchestra never writes Claude's credentials (`.credentials.json`) on this computer. It changes Claude's configuration files here only through opt-in settings or an action you take (creating an account, folder trust, Claude themes, the MCP view's *Apply* and *Undo*, registering the Second Opinion addon): see [Claude's files on this computer](#claudes-files-on-this-computer). On an SSH host it writes one `statusLine` entry only when you confirm it, see *Claude status from SSH hosts*. By default it never reads OAuth tokens either. The one exception is the opt-in usage query below. |
+| Claude credentials | untouched | Orchestra never writes Claude's credentials (`.credentials.json`) on this computer. It changes Claude's configuration files here through opt-in settings or actions you take (creating an account, folder trust, Claude themes, the MCP view's *Apply* and *Undo*, registering the Second Opinion addon): see [Claude's files on this computer](#claudes-files-on-this-computer). On an SSH host it writes one `statusLine` entry only when you confirm it, see *Claude status from SSH hosts*. By default it never reads OAuth tokens either. The one exception is the opt-in usage query below. |
 | MCP view backups | `…\mcp-backups\` (`journal.json`, `files\…`) | A full copy of each agent configuration file the MCP view (or the Second Opinion registration) changes, before and after each *Apply* (last 10 per file), for *Undo*. They hold whatever those files hold (MCP `env` and header values included), so they are **as sensitive as the originals**. See [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts). |
 | Remote Claude account tokens (opt-in) | Windows Credential Manager, service `dev.orchestra.app`, entry `claude-token:<account id>` | A `claude setup-token` token you paste. Write-only from the UI; `state.json` keeps only the flag `hasToken`; never in the plain backup, and in the encrypted backup only if you tick *Also include Claude account tokens* at export (see [Encrypted backup](#encrypted-backup-with-saved-secrets)). Leaves the vault only to be typed into a remote Claude pane's SSH session (or, opted in, into an encrypted backup); there, by design, it is in the environment of the remote `claude` process, which the commands Claude runs inherit (see [Remote Claude](#remote-claude-opt-in-an-account-token-on-an-ssh-host) and its residual risks). Also the only thing a *token-only* account is ([below](#token-only-accounts)). |
 
 ## Claude's files on this computer
 
-Orchestra never writes Claude's credentials (`.credentials.json`). It writes Claude's configuration files only in these cases, each
+Orchestra never writes Claude's credentials (`.credentials.json`). It writes Claude's configuration files in these cases, each
 off by default or started by you:
 
 - **Creating a Claude account** makes its folder, copies `~\.claude\CLAUDE.md` and `settings.json` into it (when the new folder
@@ -50,18 +50,19 @@ off by default or started by you:
   remove one, edit the file).
 - **Claude themes** (Settings → Terminal → *Themes for Claude Code*, off by default, or its *Install now*): Orchestra writes its
   own themes as `<account>\themes\orchestra-*.json` in every Claude account folder and deletes its stale ones (other theme files
-  are never touched). With the themes on, `claudeThemeSet` also sets the `theme` key of each account's `settings.json` when it holds a
-  built-in or Orchestra theme (a custom theme you picked is left alone; a missing `settings.json` is created), only that key, through
+  are never touched). With the themes on, `claudeThemeSet` also sets the `theme` key of each account's `settings.json` when it has no
+  theme or a built-in or Orchestra one (a custom theme you picked is left alone; a missing `settings.json` is created), only that key, through
   a temporary file, keeping the previous value in `<account>\.orchestra-theme.json` to restore it (or remove the key) when you turn
   the option off, unless you changed the theme by hand since.
 - **The MCP view's *Apply* and *Undo*** change the MCP servers of the accounts you pick, after a preview: see
   [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts).
 - **The Second Opinion addon** (Settings → Addons → Second Opinion) registers its `second-opinion` MCP server in the accounts you
   tick there, through the same code as the MCP view (`claude mcp add-json` for Claude), and removes only the entry it added. With
-  an OpenRouter key saved, the entry's `env` holds `OPENROUTER_API_KEY`, so the key is written into each ticked account's
-  configuration, passes on the CLI's command line and is in `mcp-backups` (see the limits under
-  [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts)). A registration is a change *Undo last change* can
-  revert.
+  an OpenRouter key saved (it comes from the vault), the entry's `env` holds `OPENROUTER_API_KEY`, so the key is written into each
+  ticked account's configuration and passes on the registering CLI's command line (`agy mcp add --env` for Antigravity too). For
+  Claude, Codex and opencode the registration also goes through the MCP view's backups, so the key is in `mcp-backups` and the
+  registration is a change *Undo last change* can revert (see
+  [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts)).
 
 ## The MCP server
 
@@ -496,7 +497,8 @@ Claude Code on the server, in the host's Claude folder, signed in as the chosen 
 with `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`). Nothing is installed on the server.
 
 **Rule change.** (A second one, per account and host, lets an account's own Claude login live on a server's disk: see
-[An account's own login on a server](#an-accounts-own-login-on-a-server-unreleased).) Elsewhere, secrets never go into environment values. Here the token (and, with their own opt-in, the agent
+[An account's own login on a server](#an-accounts-own-login-on-a-server-unreleased).) Elsewhere, vault secrets never go into environment values, except the Second Opinion OpenRouter key in its MCP entry (see
+[Claude's files on this computer](#claudes-files-on-this-computer)); environment rows you type yourself are yours. Here the token (and, with their own opt-in, the agent
 variables: see [Session options](#session-options-folder-name-claude-arguments-the-servers-own-login-agent-variables)) goes, by
 design, into the environment of **one remote process**: the `claude` that the remote script `exec`s (it is set only on that `exec` line, so no other program the
 script runs inherits it). It never goes into a local environment value, `ssh`'s arguments, `state.json`, the plain backup, logs, error

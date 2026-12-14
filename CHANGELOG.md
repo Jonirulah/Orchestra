@@ -272,6 +272,7 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   accounts keeps yours. A restore never deletes a token.
 - Tests: the Windows argv quoting test of remote Claude waits for node's output file and answers ConPTY's cursor query whenever it
   comes, instead of fixed timeouts (it timed out once on CI).
+- CI also runs `npm run i18n:check`.
 
 ### Fixed
 - **The end-to-end scripts no longer delete the folder they are given.** `scripts/e2e-*.mjs` deleted their work folder whole
@@ -308,7 +309,6 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   calls the MCP manager read-only, and the user guide says a reconnected tunnel keeps its local port only while it is free, and that
   *Undo* in the MCP view changes nothing if a file changed since. No behavior changed.
 - The live Second Opinion test clears its file polling timer in `finally`, so a failed call no longer keeps the test process alive.
-- CI also runs `npm run i18n:check`.
 
 ## [0.6.2] - 2026-12-08
 

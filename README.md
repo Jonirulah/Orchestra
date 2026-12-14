@@ -457,7 +457,7 @@ stdio MCP server you test) talk to their own services.
 - **Claude / Codex / opencode / Antigravity sign-ins (their login files and keyring entries) are never copied or modified.** By default Orchestra does not read Claude's OAuth tokens;
   only the opt-in usage query does (two fields of `.credentials.json`, never stored or logged). The opt-in *Claude on a server* uses a
   `claude setup-token` token you paste (Credential Manager) and puts it only in the environment of the remote `claude` process
-  (which the commands Claude runs inherit). Claude's configuration files change only when you create an account, through opt-in
+  (which the commands Claude runs inherit). Orchestra changes Claude's configuration files when you create an account, through opt-in
   settings (folder trust, Claude themes), the MCP view's *Apply* / *Undo* or the Second Opinion addon's registration in the
   accounts you tick.
 - The **MCP server** listens on `127.0.0.1` only, behind a secret token, and only exposes hosts and terminals you allow. The tools that can change anything (`run_command`, `upload_file`, `download_file`, `job_start`, `job_stop`) follow the same rule: `read` hosts refuse them, `ask` hosts need your approval each time, `full` hosts run them directly (see [docs/SECURITY.md](docs/SECURITY.md)). On this PC those file tools never touch AppData,
