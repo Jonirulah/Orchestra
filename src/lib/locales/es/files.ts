@@ -52,6 +52,7 @@ export default {
   'files.delWhere': 'En {dir} de {host}',
   'files.delStale': 'La carpeta o el servidor cambiaron desde que lo pediste: no se ha borrado nada.',
   'files.pasteStale': 'No se ha escrito: el panel no está conectado al servidor que se ve aquí (el host se ha editado, o el panel sigue en su dirección anterior).',
+  'files.waitLoading': 'Espera a que la carpeta termine de cargar y vuelve a intentarlo.',
   'files.opStale': 'La carpeta o el servidor cambiaron desde que empezaste: no se ha cambiado nada en el servidor.',
   'files.destMoved': 'Este host apunta ahora a otro servidor distinto del que se ve aquí. Actualiza para ver el nuevo; mientras tanto no se cambia ni se transfiere nada desde aquí.',
   'files.retryStale': 'No se ha reintentado: {host} apunta ahora a otro servidor (o se ha eliminado). Vuelve a iniciar «{name}» desde el panel de archivos.',

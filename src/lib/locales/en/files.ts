@@ -52,6 +52,7 @@ export default {
   'files.delWhere': 'In {dir} on {host}',
   'files.delStale': 'The folder or the server changed since you asked: nothing was deleted.',
   'files.pasteStale': 'Not typed: the pane is not connected to the server listed here (the host was edited, or the pane is on its old address).',
+  'files.waitLoading': 'Wait for the folder to finish loading, then try again.',
   'files.opStale': 'The folder or the server changed since you started: nothing was changed on the server.',
   'files.destMoved': 'This host now points to another server than the one listed here. Refresh to list the new one; until then nothing here is changed or transferred.',
   'files.retryStale': 'Not retried: {host} now points to another server (or was removed). Start “{name}” again from the Files drawer.',

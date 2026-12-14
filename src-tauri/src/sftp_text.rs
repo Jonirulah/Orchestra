@@ -230,8 +230,9 @@ impl<R: Read, W: Write> Client<R, W> {
             let excl = !started.get();
             let h = match self.open_write(path, o.mode.map(|m| m & 0o777), excl) {
                 Ok(h) => h,
-                // Refused for a reason other than the folder's permissions or the connection: something is there now.
-                Err(e) if excl && !e.starts_with("io:") && !e.starts_with(E_DENIED) => return Err(format!("{E_CHANGED}: {path}")),
+                // Something (a file, or a link even dangling) is there now: a change on the server. Any other failure (no
+                // such folder, quota, permissions, the connection) is reported as it is.
+                Err(e) if excl && !e.starts_with("io:") && self.lstat(path).ok().flatten().is_some() => return Err(format!("{E_CHANGED}: {path}")),
                 Err(e) => return Err(e),
             };
             started.set(true);

@@ -286,14 +286,17 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   is loading.
 - **Every Files drawer change acts where you started it.** Rename, new folder, uploads (button, drop, clash questions), downloads
   and the editor now keep the host, server, folder and listing they were started on, like delete. Moving to another folder (or
-  away and back), or editing the host to point to another server, drops what was pending with a notice instead of running it on
-  what is on screen now; after such an edit the drawer says so, changes nothing until you press *Refresh*, and no longer lists
-  the new server by itself. *Paste path into the pane* is refused when the pane is not on the listed server.
+  away and back), or editing the host to point to another server, drops what was pending (an upload in the middle of its
+  questions, or a confirmed action, says so) instead of running it on what is on screen now. After such an edit the drawer says
+  so and changes nothing until you refresh or open a folder (which lists the new server); it no longer reloads by itself after
+  an upload or a save. While a folder loads, actions that have to wait say so instead of doing nothing. *Paste path into the
+  pane* is refused when the pane is not on the listed server.
 - **Transfers and pasted images stay on their server.** A queued or failed transfer whose host was edited to point to another
   server no longer runs or retries there (with the old folder and overwrite choice): it fails with *the host now points to another
   server* and its Retry is disabled. A pasted image goes only to the server the pane is connected to (the file-drop rule), to the
   address it had when you pasted; and its path is typed only into the same process, tab and pane it was pasted in, never into a
-  pane that reconnected, switched account or restarted meanwhile (the path is shown instead). Dropped files follow the same rule.
+  pane that reconnected, switched account or restarted meanwhile (the path is shown instead). Dropped files follow the same rule,
+  and every relaunch of a pane (restart, account switch, *Keep alive*, new conversation) records the server it now runs on.
 - **The file editor never saves in place without asking.** When a server can't replace a file in one step (no
   `posix-rename@openssh.com`, a folder that doesn't let you create files, a file whose owner or permissions a new copy would not
   keep, or a path that became a symlink), Orchestra used to write over the file silently, which a dropped connection can leave

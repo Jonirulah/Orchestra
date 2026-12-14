@@ -1120,9 +1120,9 @@ such save on each server (`sftpedit.ts` `inPlaceKey`: the fields `sameDest` comp
 answer in memory until Orchestra restarts; nothing about it is saved, so no list of servers reaches `state.json` or a backup.
 Settings → SSH keys → *Atomic saves only* refuses every in-place save, an earlier answer included. The conflict check runs first,
 so a changed or deleted file still asks as before. Two related changes: a path that became a symlink after the file was opened
-(the editor saves to the `realpath` it read) is reported as a change on the server (`E_CHANGED`) instead of being written
-through, and recreating a deleted file opens it `CREAT|EXCL`, so a file or link that appeared there since the check is reported as
-a change, never truncated or followed. Why: the save's durability differed between servers with no sign of it, and the in-place
+(the editor saves to the `realpath` it read; this relies on the server's `realpath` resolving the final link, as OpenSSH's does)
+is reported as a change on the server (`E_CHANGED`) instead of being written through, and recreating a deleted file opens it `CREAT|EXCL`, so a file or link that appeared there since the check is reported as
+a change, never truncated or followed (any other failure of that create is reported as it is). Why: the save's durability differed between servers with no sign of it, and the in-place
 route is exactly the one a dropped VPN connection turns into a truncated configuration file. What stays: the conflict check and
 the replacement are still two steps, so a change made on the server in the instant between them is not detected (with either
 route).
@@ -1134,9 +1134,11 @@ fetched with, the folder and the listing generation (`sftp.ts` `dirBase`), and r
 (`dirBaseValid`): delete, rename, new folder, uploads (taken at the click or drop, before the file picker or Rust's path reply,
 and rechecked after every *already exists* question), downloads and the editor's save. Navigation, a listing of another folder
 or server, or an edit of the host to another server (`sameDest`: address, port, user, key or jump host; the vault entry name is
-not part of it) drops what was pending instead of running it on what is on screen now. While the host points elsewhere than the
-listing, the drawer changes nothing and does not reload by itself; *Refresh* lists the new server as a navigation. *Paste path into
-the pane* only types when the pane is on the host's current destination (the drop rule below).
+not part of it) drops what was pending instead of running it on what is on screen now. Only navigation holds actions back: a
+refresh of the same folder under way does not (one that lands elsewhere bumps the generation). While the host points elsewhere
+than the listing, the drawer changes nothing and does not reload by itself after an upload, an operation or a save; a refresh or
+navigation the user asks for lists the new server, as a navigation (selection and pending actions dropped). *Paste path into the
+pane* only types when the pane is on the host's current destination (the drop rule below).
 
 Each transfer records the target it was created for. It starts, and *Retry* is offered, only while its host still resolves to that
 target (`transferDest`); otherwise it fails with `E_DESTCHANGED` and a fresh transfer is needed, which lists the new server and asks
@@ -1145,8 +1147,10 @@ overwrite choice.
 
 A pasted image follows the file-drop rule below: it is uploaded only while the pane is on its host's current destination, to the
 target fixed when the paste started. Its path (and the remote paths of a drop, and Claude's paste shortcut) is typed only into the
-same process: each launch or relaunch of a pane's process gets a new launch generation (`terminals.ts` `launchGen`), recorded
-with the destination when the process starts, and the text is typed only if the pane still has that generation and destination
+same process: each launch or relaunch of a pane's process gets a new launch generation (`terminals.ts` `launchGen`); every
+relaunch path records the destination its spec was built for right before `T.restart` (`setLaunchDest`: restart and
+reconnection, remote account switch, *Keep alive*, new conversation), and the text is typed only if the pane still has that
+generation and destination
 and the same tab and pane are in front (`store.svelte.ts` `canTypeNow`); otherwise the image's path is shown in a notice and a
 drop's paths go to the clipboard. Before, a late upload could type into the shell or login prompt that replaced the pane's process.
 

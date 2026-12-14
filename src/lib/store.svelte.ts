@@ -1476,6 +1476,16 @@ class AppState {
     return !!p && !p.parked && at.gen !== undefined && T.launchGen(id) === at.gen && this.paneDests.get(id) === at.dest
       && this.activeId === at.tab && this.active.focusId === at.focus && this.active.panes.includes(p);
   }
+  /** The destination a pane's next process is built for (its spec was just rebuilt from the host as it is now). */
+  private launchDestKey(p: Pane): string | undefined {
+    const h = p.kind === 'ssh' && p.ref && !p.ref.startsWith('cfg:') ? this.hostById(p.ref) : undefined;
+    return h ? dropDest(h) : undefined;
+  }
+  /** Recorded together with the relaunch (T.restart gives the process a new launch generation): drops, pasted images and
+   *  "paste path" go only to the server the pane's process is really on. */
+  private setLaunchDest(id: string, key: string | undefined): void {
+    if (key) this.paneDests.set(id, key); else this.paneDests.delete(id);
+  }
   /** Is this SSH pane connected to the server the host points to now (the drop rule, for the Files drawer's "paste path")? */
   paneOnHostDest(id: string, h: Host): boolean {
     return this.paneDests.get(id) === dropDest(h);
@@ -2487,6 +2497,7 @@ class AppState {
       const snap = $state.snapshot(p) as Pane;
       if (snap.spec.remoteClaude?.tmux) snap.spec.remoteClaude.fresh = true;
       try {
+        this.setLaunchDest(p.id, this.launchDestKey(p));
         await T.restart(snap, banner ?? t('store.remoteSwitch.banner', { name: displayName(acc.name) }));
         moved++;
       } catch (e) {
@@ -3049,6 +3060,7 @@ class AppState {
     const go = () => {
       // `keep`: waking a hibernated pane resumes its conversation even with "Resume conversations" off.
       this.refreshSshSpec(p, keep);
+      const dest = this.launchDestKey(p); // what the spec was just built for
       const learning = !!p.remote?.agent;
       const seq = (this.restartSeq.get(id) ?? 0) + 1;
       this.restartSeq.set(id, seq);
@@ -3060,7 +3072,7 @@ class AppState {
         if (fresh && snap.spec.remoteClaude?.tmux) snap.spec.remoteClaude.fresh = true;
         // Relaunched now, with the destination its spec was built for: set together with the new process (T.restart gives it a
         // new launch generation), not before the learning above, while the old process is still the one attached.
-        if (h) this.paneDests.set(p.id, dropDest(h));
+        this.setLaunchDest(p.id, dest);
         return T.restart(snap, banner);
       });
     };
@@ -3649,6 +3661,7 @@ class AppState {
       if (!p.remote) return; // demoted by the rebuild (its account is gone)
       try {
         this.liveTrial.set(id, { name, until: Date.now() + LIVE_TRIAL_MS });
+        this.setLaunchDest(id, this.launchDestKey(p));
         await T.restart($state.snapshot(p) as Pane, t('lifecycle.makeLiveBanner'));
       } catch (e) {
         this.liveTrial.delete(id);
@@ -3938,6 +3951,7 @@ class AppState {
       this.persist();
       if (!p.remote || !T.has(id)) return; // demoted by the rebuild, or not mounted: its next launch starts the new one
       try {
+        this.setLaunchDest(id, this.launchDestKey(p));
         await T.restart($state.snapshot(p) as Pane, banner);
       } catch (e) {
         // Refused or not spawned: a plain pane goes back to its conversation (Restart resumes it). A kept-alive one can't (its

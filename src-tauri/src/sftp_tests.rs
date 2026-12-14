@@ -168,8 +168,9 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                     }
                     FXP_STAT | FXP_LSTAT => {
                         let path = rd.string().unwrap();
-                        // A `ghost` file appears between a check and the write: stat says there is none, an exclusive open finds it.
-                        match fs.get(&path).filter(|_| !path.contains("ghost")) {
+                        // A `ghost` file appears between a check and the write: the first stat says there is none, an exclusive
+                        // open (and a later lstat) finds it.
+                        match fs.get(&path).filter(|_| !(t == FXP_STAT && path.contains("ghost"))) {
                             Some(nd) => {
                                 let mut b = idb.clone();
                                 // A `swapped` file was replaced by a symlink to a file: lstat sees the link, stat the file.
@@ -934,9 +935,10 @@ fn text_save_never_goes_in_place_unless_allowed() {
         (Fake { posix_rename: true, new_uid: 0 }, "/home/u/conf.ini", ".conf.ini.orchestra-00000012.tmp", "owner"),
         (Fake { posix_rename: true, ..Default::default() }, "/home/u/conf.ini", ".conf.ini.nochmod-2.tmp", "owner"),
     ] {
+        let before = file_of(&text_fs(), path);
         let (e, now, fs) = strict_save(opts, path, tmp);
         assert_eq!(e, format!("{E_NOTATOMIC}: {why}"), "{path} {tmp}");
-        assert_ne!(now, b"new".to_vec(), "{why}: the file is untouched");
+        assert_eq!(now, before, "{why}: the file is untouched");
         no_temp_left(&fs);
     }
 }
@@ -989,6 +991,10 @@ fn text_save_recreate_never_truncates_a_file_that_appeared_meanwhile() {
     let e = c.write_text_with("/home/u/ghost.txt", b"mine", &o, &started).unwrap_err();
     assert!(e.starts_with(E_CHANGED), "{e}");
     assert!(!started.get(), "nothing of ours was written");
+    // Any other failure of the exclusive create is reported as it is, not as a change (Overwrite would loop on it).
+    let o = SaveOpts { tmp: ".new.txt.orchestra-00000019.tmp", ..o };
+    let e = c.write_text_with("/home/u/ro/new.txt", b"mine", &o, &Cell::new(false)).unwrap_err();
+    assert!(e.starts_with(E_DENIED), "{e}");
     drop(c);
     assert_eq!(file_of(&h.join().unwrap(), "/home/u/ghost.txt"), b"someone else's");
 }

@@ -93,15 +93,22 @@ test('the store binds a paste to the pane\'s server and process before uploading
   assert.match(part('private async dropUpload(', 'private dropsOnClose('), /return \{ r, canType: this\.canTypeNow\(id, at\) \};/);
   // A relaunch records its server together with the new process, not while the old one is still attached.
   const go = part('const go = () => {', 'if (h && hostKeyAction(h,');
-  assert.ok(go.indexOf('this.paneDests.set(p.id, dropDest(h))') > go.indexOf('const snap = $state.snapshot(p)'));
-  assert.ok(go.indexOf('this.paneDests.set(p.id, dropDest(h))') < go.indexOf('return T.restart(snap, banner);'));
+  const set = go.indexOf('this.setLaunchDest(p.id, dest);');
+  assert.ok(go.indexOf('const dest = this.launchDestKey(p);') > go.indexOf('this.refreshSshSpec(p, keep);'), 'what the spec was built for');
+  assert.ok(set > go.indexOf('const snap = $state.snapshot(p)') && set < go.indexOf('return T.restart(snap, banner);'));
+  // Every relaunch of a remote pane (account switch, make live, new conversation) records it right before T.restart.
+  const restarts = [...src.matchAll(/await T\.restart\(/g)].map((m) => m.index!);
+  // (relaunchOn is a local Claude pane: `$state.snapshot(pane)`.)
+  const remote = restarts.filter((i) => !src.startsWith('await T.restart($state.snapshot(pane)', i));
+  assert.equal(remote.length, 3, 'three remote relaunch sites');
+  for (const i of remote) assert.match(src.slice(i - 120, i), /this\.setLaunchDest\((p\.id|id), this\.launchDestKey\(p\)\);\s+$/, src.slice(i - 200, i));
 });
 
 test('each launch of a pane\'s process gets a new generation; disposing forgets it', () => {
   const src = readFileSync(new URL('./terminals.ts', import.meta.url), 'utf8');
   const part = (a: string, b: string) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
   const launch = part('export async function launch(', 'export function setOutputTap');
-  assert.ok(launch.indexOf('launchGens.set(pane.id, ++launchSeq);') < launch.indexOf('await be.ptySpawn('));
+  assert.ok(launch.indexOf('launchGens.set(pane.id, ++launchSeq);') >= 0 && launch.indexOf('launchGens.set(pane.id, ++launchSeq);') < launch.indexOf('await be.ptySpawn('));
   const restart = part('export async function restart(', 'function acquireWebgl(');
   assert.ok(restart.indexOf('launchGens.set(pane.id, ++launchSeq);') >= 0 && restart.indexOf('launchGens.set(pane.id, ++launchSeq);') < restart.indexOf('await be.ptySpawn('));
   assert.match(part('export function dispose(', 'export function currentGlass'), /launchGens\.delete\(id\);/);

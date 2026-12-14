@@ -589,9 +589,11 @@ from `~/.ssh/config` do not have it). It uses SFTP over the same `ssh.exe`, keys
   buttons wait while a folder is loading). Transfers show progress and can be cancelled.
 - Everything you start in the drawer (delete, rename, new folder, an upload and its *already exists* questions, a download, the
   editor) acts on the folder and server it was started on. If you move to another folder (even away and back) before it runs,
-  it is dropped with a notice and nothing changes on the server. If the host is edited to point to another server while the
-  drawer is open, the drawer says so and changes nothing until you press *Refresh* (which lists the new server); it does not
-  reload by itself. *Paste path into the pane* only types when the pane is connected to the server listed.
+  it is dropped and nothing changes on the server (an upload waiting on its questions, or a delete, rename or new folder you
+  confirm, says so). If the host is edited to point to another server while the drawer is open, the drawer says so and changes
+  nothing until you refresh or open a folder (which lists the new server); it does not reload by itself. While a folder is
+  loading, actions wait (a notice says so). *Paste path into the pane* only types when the pane is connected to the server
+  listed.
 - A transfer runs, and *Retry* works, only while its host still points to the server it was started for. After the host's
   address, port, user, key or jump host changes, it fails with *the host now points to another server* and Retry is disabled:
   start it again from the drawer (which lists the new server and asks about existing files there).

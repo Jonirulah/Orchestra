@@ -26,6 +26,8 @@
   let pathInput = $state('');
   let entries = $state<Entry[]>([]);
   let loading = $state(false);
+  /** A load that goes to another folder or server is under way (not a refresh of this one): the list is about to change. */
+  let navigating = $state(false);
   let error = $state<{ key: ReturnType<typeof errorKey>['key']; detail: string } | null>(null);
   let query = $state('');
   let showHidden = $state(false);
@@ -63,7 +65,9 @@
   const pane = $derived(view?.paneId ? app.paneById(view.paneId) : undefined);
   /** The host's current target, and what an action would act on now (sftp.ts `DirNow` / `dirBase`). */
   const nowDest = $derived(host ? sftpDest(host) : undefined);
-  const cur = $derived<DirNow>({ hostId: view?.hostId, listed, now: nowDest, dir: path, gen, loading });
+  // Only navigation holds actions back: during a refresh of the same folder the list on screen is still the one acted on (a
+  // refresh that lands elsewhere bumps `gen` when it lands).
+  const cur = $derived<DirNow>({ hostId: view?.hostId, listed, now: nowDest, dir: path, gen, loading: navigating });
   const base = $derived(dirBase(cur));
   /** The host was edited to point elsewhere while this listing is on screen: nothing acts on it until it is listed again. */
   const moved = $derived(!!listed && !!nowDest && !sameDest(listed, nowDest));
@@ -88,6 +92,7 @@
     // Going to another folder (not a refresh of this one): a pending delete, rename or new folder belonged to the one left, and
     // nothing started on the old listing may run any more (a new generation).
     if (!keepSel) { gen++; dropPending(); }
+    navigating = !keepSel;
     try {
       const l = await sb.sftpList(d, p);
       if (my !== token) return;
@@ -106,24 +111,28 @@
       error = errorKey(String(e));
       pathInput = path || p;
     } finally {
-      if (my === token) loading = false;
+      if (my === token) { loading = false; navigating = false; }
     }
   }
 
-  /** A pending delete, rename or new folder is dropped (it belonged to a listing that is gone). */
-  function dropPending() { confirmDel = null; renaming = null; renameBase = null; creating = false; newBase = null; }
+  /** A pending delete, rename or new folder is dropped (it belonged to a listing that is gone); an open "already exists"
+   *  question is answered Skip, and its upload then stops (its base is no longer valid). */
+  function dropPending() { confirmDel = null; renaming = null; renameBase = null; creating = false; newBase = null; if (clash) answerClash('skip'); }
+
+  /** Why an action had no base: the host points elsewhere, or a folder is still loading. */
+  function noBase() { opMsg = moved ? t('files.destMoved') : t('files.waitLoading'); }
 
   // On open (or host change): starts in the pane's folder if known; otherwise in the remote home.
   $effect(() => {
     const v = files.view;
     if (!v) return;
     untrack(() => {
-      gen++; listed = null; dropPending();
+      gen++; listed = null; dropPending(); dropBases.length = 0;
       path = ''; pathInput = ''; entries = []; error = null; query = ''; selected = new Set(); opMsg = null; editing = null;
       void load(v.start ?? '').then(() => { if (error && v.start) void load(''); });
     });
     // The paths arrive from Rust after the drop: they go where the drawer was when they were dropped (`dropBase`).
-    files.onDrop = (paths) => { const b = dropBase; dropBase = null; void uploadPaths(paths, b); };
+    files.onDrop = (paths) => void uploadPaths(paths, dropBases.shift() ?? null);
     void tick().then(() => panel?.focus());
     return () => { files.onDrop = null; };
   });
@@ -131,14 +140,14 @@
   // Reload if an upload to the folder being viewed finishes.
   $effect(() => {
     const c = files.changed;
-    untrack(() => { if (c.n && view && c.hostId === view.hostId && c.dir === path) refresh(); });
+    untrack(() => { if (c.n && view && c.hostId === view.hostId && c.dir === path) void refresh(); });
   });
 
   function close() { files.close(); }
 
   /** An automatic reload (an upload finished here, an operation or a save done): never while the host points elsewhere, which
-   *  would list another server without the user asking (Refresh does it). */
-  function refresh() { if (!moved && path) void load(path, true); }
+   *  would list another server without the user asking (Refresh or navigating does it), nor over a navigation under way. */
+  async function refresh(): Promise<void> { if (!moved && path && !navigating) await load(path, true); }
 
   function go(p: string) { if (p.trim()) void load(p.trim()); }
 
@@ -147,13 +156,14 @@
     if (act === 'enter') go(joinPath(path, e.name));
     else if (act === 'edit') edit(e.name);
     else if (base) void files.download(base.hostId, base.dest, joinPath(base.dir, e.name), e.name);
+    else noBase();
   }
 
   /** Opens a file of the listing in the editor, bound to the server it was listed on. */
   function edit(name: string) {
     const b = base;
     if (b) editing = { hostId: b.hostId, dest: b.dest, path: joinPath(b.dir, name) };
-    else if (moved) opMsg = t('files.destMoved');
+    else noBase();
   }
 
   function click(ev: MouseEvent, e: Entry) {
@@ -177,7 +187,7 @@
     try {
       await fn();
       after?.();
-      refresh();
+      await refresh();
       return true;
     } catch (e) {
       const k = errorKey(String(e));
@@ -220,7 +230,7 @@
 
   function askDelete() {
     confirmDel = deleteTarget(base, sel.map((e) => e.name));
-    if (!confirmDel && moved) opMsg = t('files.destMoved');
+    if (!confirmDel && sel.length) noBase();
   }
 
   async function doDelete() {
@@ -235,7 +245,7 @@
 
   function downloadSel() {
     const b = base;
-    if (!b) { if (moved) opMsg = t('files.destMoved'); return; }
+    if (!b) { noBase(); return; }
     for (const e of selFiles) void files.download(b.hostId, b.dest, joinPath(b.dir, e.name), e.name);
   }
 
@@ -247,7 +257,8 @@
    *  connected to (never a listing of the host's new address into a shell still on the old one). */
   function pastePaths() {
     if (!pane || !host) return;
-    if (!base || !app.paneOnHostDest(pane.id, host)) { opMsg = t('files.pasteStale'); return; }
+    if (!base) { noBase(); return; }
+    if (!app.paneOnHostDest(pane.id, host)) { opMsg = t('files.pasteStale'); return; }
     files.pasteToPane(pane.id, remotePaths().map(shellQuote).join(' ') + ' ');
   }
 
@@ -265,7 +276,8 @@
   /** Uploads local paths (files or folders) to the folder being viewed, asking if it already exists. The folder, server and
    *  listing the clash checks read are fixed when it starts: if any changes while a question is open, the rest is dropped. */
   async function uploadPaths(paths: string[], b: DirBase | null) {
-    if (!b || !paths.length) { if (moved) opMsg = t('files.destMoved'); return; }
+    if (!paths.length) return;
+    if (!b) { noBase(); return; }
     if (!dirBaseValid(b, cur)) { opMsg = t('files.opStale'); return; }
     const taken = new Set(entries.map((e) => e.name));
     let all: Clash | null = null;
@@ -300,16 +312,16 @@
     dragOver = true;
   }
   function onDragLeave(ev: DragEvent) { if (!panel?.contains(ev.relatedTarget as Node)) dragOver = false; }
-  /** Where a drop on the drawer goes, fixed at the drop (its paths come back from Rust afterwards). */
-  let dropBase: DirBase | null = null;
+  /** Where each drop on the drawer goes, fixed at the drop, in order (their paths come back from Rust afterwards, one reply per
+   *  drop). */
+  const dropBases: (DirBase | null)[] = [];
   function onDrop(ev: DragEvent) {
     dragOver = false;
     if (!external(ev) || !ev.dataTransfer?.files.length) return;
     ev.preventDefault();
     ev.stopPropagation();
-    dropBase = base;
     const wv = (window as unknown as { chrome?: { webview?: { postMessageWithAdditionalObjects?(m: string, f: FileList): void } } }).chrome?.webview;
-    if (wv?.postMessageWithAdditionalObjects) wv.postMessageWithAdditionalObjects(`orchestra-drop:${DROP_ID}`, ev.dataTransfer.files);
+    if (wv?.postMessageWithAdditionalObjects) { dropBases.push(base); wv.postMessageWithAdditionalObjects(`orchestra-drop:${DROP_ID}`, ev.dataTransfer.files); }
     else if (!inTauri) void uploadPaths([...ev.dataTransfer.files].map((f) => `C:\\demo\\${f.name}`), base); // browser demo
     else files.say(t('imagepaste.noDrop'), undefined, true);
   }

@@ -225,15 +225,16 @@ test('the Files drawer deletes from the target it captured, never from the folde
   assert.ok(!src.includes('confirmDel = sel.map('), 'no bare name list');
   assert.match(src, /confirmDel = deleteTarget\(base, sel\.map\(\(e\) => e\.name\)\)/);
   assert.match(src, /const base = \$derived\(dirBase\(cur\)\)/);
-  assert.match(src, /const cur = \$derived<DirNow>\(\{ hostId: view\?\.hostId, listed, now: nowDest, dir: path, gen, loading \}\)/);
+  // Only navigation holds actions back (a refresh of the same folder doesn't): `navigating` is set by non-refresh loads.
+  assert.match(src, /const cur = \$derived<DirNow>\(\{ hostId: view\?\.hostId, listed, now: nowDest, dir: path, gen, loading: navigating \}\)/);
   // Going to another folder starts a new listing and drops a pending delete, rename or new folder.
   const load = src.slice(src.indexOf('async function load('), src.indexOf('/** A pending delete'));
-  assert.match(load, /if \(!keepSel\) \{ gen\+\+; dropPending\(\); \}/);
+  assert.match(load, /if \(!keepSel\) \{ gen\+\+; dropPending\(\); \}\s+navigating = !keepSel;/);
   assert.match(load, /if \(keepSel && listed && !sameDest\(listed, d\)\) keepSel = false;/, 'a refresh onto another server is navigation');
   assert.match(load, /const g = nextGen\(gen, \{ dest: listed, dir: path \}, \{ dest: d, dir: l\.path \}\);/);
   assert.match(load, /listed = d;/, 'the target the listing was fetched with, captured before the request');
   assert.ok(load.indexOf('const d = sftpDest(h);') < load.indexOf('await sb.sftpList(d, p)'));
-  assert.match(src, /function dropPending\(\) \{ confirmDel = null; renaming = null; renameBase = null; creating = false; newBase = null; \}/);
+  assert.match(src, /function dropPending\(\) \{ confirmDel = null; renaming = null; renameBase = null; creating = false; newBase = null;/);
   // The mutating buttons wait for the listing; the confirmation names the folder.
   assert.match(src, /disabled=\{!sel\.length \|\| loading\} onclick=\{askDelete\}/);
   assert.match(src, /disabled=\{sel\.length !== 1 \|\| loading\} onclick=\{startRename\}/);
@@ -259,8 +260,8 @@ test('rename, new folder, uploads, downloads and the editor act on the base they
   assert.match(up, /if \(!dirBaseValid\(b, cur\)\) \{ opMsg = t\('files\.opStale'\); return; \}[\s\S]*await askClash[\s\S]*if \(!dirBaseValid\(b, cur\)\)/);
   assert.match(up, /files\.upload\(b\.hostId, b\.dest, paths\[i\], b\.dir, res\.name, res\.overwrite\)/);
   assert.match(src, /async function pickUpload\(\) \{ const b = base; const p = await sb\.sftpPick\(false\);/);
-  assert.match(src, /dropBase = base;/);
-  assert.match(src, /files\.onDrop = \(paths\) => \{ const b = dropBase; dropBase = null; void uploadPaths\(paths, b\); \};/);
+  assert.match(src, /\{ dropBases\.push\(base\); wv\.postMessageWithAdditionalObjects\(/);
+  assert.match(src, /files\.onDrop = \(paths\) => void uploadPaths\(paths, dropBases\.shift\(\) \?\? null\);/);
   // Downloads and the editor: the listed server, not the host's current one.
   assert.match(src, /files\.download\(base\.hostId, base\.dest, joinPath\(base\.dir, e\.name\), e\.name\)/);
   assert.match(src, /files\.download\(b\.hostId, b\.dest, joinPath\(b\.dir, e\.name\), e\.name\)/);
@@ -268,8 +269,11 @@ test('rename, new folder, uploads, downloads and the editor act on the base they
   assert.match(src, /<FileEditor dest=\{target\.dest\} stale=\{!nowDest \|\| !sameDest\(nowDest, target\.dest\)\}/);
   assert.ok(!src.includes('dest={sftpDest(host)}'));
   // Automatic reloads never list another server by themselves; typing paths into the pane needs the pane on the listed server.
-  assert.match(src, /function refresh\(\) \{ if \(!moved && path\) void load\(path, true\); \}/);
-  assert.match(part('function pastePaths()', 'function askClash('), /if \(!base \|\| !app\.paneOnHostDest\(pane\.id, host\)\)/);
+  assert.match(src, /async function refresh\(\): Promise<void> \{ if \(!moved && path && !navigating\) await load\(path, true\); \}/);
+  const paste = part('function pastePaths()', 'function askClash(');
+  assert.match(paste, /if \(!base\) \{ noBase\(\); return; \}\s+if \(!app\.paneOnHostDest\(pane\.id, host\)\)/);
+  // A pending "already exists" question is answered Skip when the listing goes (its upload then stops).
+  assert.match(src, /function dropPending\(\) \{[^}]*if \(clash\) answerClash\('skip'\); \}/);
 });
 
 test('the editor refuses a save once its host points elsewhere, and never writes in place silently (audit P-21)', () => {
