@@ -78,6 +78,10 @@ test('refused scratch folders: roots, home, the repository, account and configur
   fs.mkdirSync(path.join(clone, '.git'), { recursive: true });
   assert.match(parentProblem(path.join(clone, 'out', 'e2e'), opts), /inside a git repository/);
   assert.match(parentProblem(clone, opts), /inside a git repository/);
+  // A repository of the home folder itself (dotfiles) does not refuse everything under home.
+  fs.mkdirSync(path.join(home, '.git'));
+  assert.equal(parentProblem(path.join(home, 'scratch'), opts), '');
+  fs.rmSync(path.join(home, '.git'), { recursive: true });
   // The real ones, with the real defaults.
   assert.match(parentProblem(os.homedir()), /home folder/);
   assert.match(parentProblem(REPO), /in the repository/);
@@ -97,7 +101,7 @@ test('the arguments the wrong way round: the account folder is refused as the sc
   assert.match(parentProblem(acc, { ...opts, avoid: [scratch] }), /looks like an account folder/);
   assert.throws(() => makeWorkDir(acc, S, { ...opts, avoid: [scratch] }), /looks like an account folder/);
   assert.throws(() => makeWorkDir(path.join(acc, 'projects'), S, { ...opts, avoid: [acc] }), /account folder given/);
-  for (const name of ['auth.json', 'oauth_creds.json', 'config.toml']) {
+  for (const name of ['auth.json', 'oauth_creds.json', 'google_accounts.json']) {
     const d = path.join(tmp, `acc-${name}`);
     fs.mkdirSync(d);
     fs.writeFileSync(path.join(d, name), '{}');
@@ -173,7 +177,7 @@ test('links: a junction or symbolic link is never a parent, never deleted, and i
   // A parent reached through a link higher up (its real place is checked too): inside the repository.
   const viaLink = path.join(tmp, 'link-to-repo');
   link(opts.repo, viaLink);
-  assert.match(parentProblem(path.join(viaLink, 'sub'), opts), /in the repository|is a link/);
+  assert.match(parentProblem(path.join(viaLink, 'sub'), opts), /in the repository/);
   // A link inside an own folder: deleting the folder removes the link, not what it points at.
   link(target, path.join(run.dir, 'j'));
   removeWorkDir(run.dir, S, parent);
@@ -217,6 +221,34 @@ test('the folders of a script whose name starts like another one\'s are not take
   assert.equal(fs.existsSync(ui.dir), true);
 }));
 
+/** A process working in `cwd` (which Windows then refuses to delete), once it says it is running there. */
+async function holder(cwd) {
+  const child = spawn(process.execPath, ['-e', "console.log('ready'); setTimeout(() => {}, 60000)"], { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  await new Promise((r, j) => { child.stdout.once('data', r); child.once('exit', () => j(new Error('the holder exited'))); });
+  return child;
+}
+const stop = async (child) => { if (child && child.exitCode === null && child.signalCode === null) { const gone = new Promise((r) => child.once('exit', r)); child.kill(); await gone; } };
+
+test('a run folder that is itself in use keeps its marker after a failed delete', { skip: !WIN && 'Windows locks a folder that a process works in' }, async () => {
+  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-e2e-workdir-')));
+  const opts = { home: path.join(tmp, 'home'), repo: path.join(tmp, 'repo') };
+  let child;
+  try {
+    const parent = path.join(tmp, 'scratch');
+    const old = makeWorkDir(parent, S, { ...opts, prune: false });
+    fs.writeFileSync(path.join(old.dir, 'result.json'), '{}');
+    child = await holder(old.dir);
+    const first = pruneWorkDirs(parent, S, { isAlive: dead });
+    assert.deepEqual(first.removed, []);
+    assert.equal(ownedProblem(old.dir, S, parent), '', 'still marked, so still its own');
+    await stop(child);
+    assert.deepEqual(pruneWorkDirs(parent, S, { isAlive: dead }).removed, [old.dir]);
+  } finally {
+    await stop(child);
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
+  }
+});
+
 test('a folder still in use by what an interrupted run left running keeps its marker, and goes on a later run', { skip: !WIN && 'Windows locks a folder that a process works in' }, async () => {
   const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-e2e-workdir-')));
   const opts = { home: path.join(tmp, 'home'), repo: path.join(tmp, 'repo') };
@@ -227,20 +259,18 @@ test('a folder still in use by what an interrupted run left running keeps its ma
     fs.mkdirSync(path.join(old.dir, 'repo'));
     fs.writeFileSync(path.join(old.dir, 'result.json'), '{}');
     // The app of that run is still going, working in its folder (Ctrl+C skipped the script's own clean-up).
-    child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { cwd: path.join(old.dir, 'repo'), stdio: 'ignore', windowsHide: true });
-    await new Promise((r) => child.once('spawn', r));
+    child = await holder(path.join(old.dir, 'repo'));
     const first = pruneWorkDirs(parent, S, { isAlive: dead });
     assert.deepEqual(first.removed, []);
     assert.equal(first.left.length, 1);
     assert.equal(fs.existsSync(path.join(old.dir, MARK)), true, 'the marker stays while the folder cannot go');
     assert.equal(ownedProblem(old.dir, S, parent), '');
-    child.kill();
-    await new Promise((r) => child.once('exit', r));
+    await stop(child);
     const second = pruneWorkDirs(parent, S, { isAlive: dead });
     assert.deepEqual(second.removed, [old.dir]);
     assert.equal(fs.existsSync(old.dir), false);
   } finally {
-    child?.kill();
+    await stop(child);
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
   }
 });
@@ -252,9 +282,14 @@ test('every end-to-end script makes its folder with the helper and deletes nothi
     const src = fs.readFileSync(path.join(HERE, f), 'utf8');
     assert.match(src, /from '\.\/e2e-workdir\.mjs'/, `${f} uses the helper`);
     assert.match(src, /workDirOrExit\(|makeWorkDir\(/, `${f} makes its folder with the helper`);
-    // No recursive delete of a path from the command line: only of folders under the run's own one, or by the helper.
-    for (const m of src.matchAll(/fs\.rmSync\(([^,)]+)/g)) {
-      assert.match(m[1].trim(), /^(P\(|path\.join\(work|acc$)/, `${f}: fs.rmSync(${m[1]}`);
+    // `P` builds paths under the run's own folder (when the script has one).
+    const pDef = src.match(/const P = \(\.\.\.x\) => path\.join\(([^,]+),/);
+    if (pDef) assert.equal(pDef[1], 'work', `${f}: P is built on the run's folder`);
+    // No delete of a path from the command line: only of paths under the run's own folder, or through the helper.
+    for (const m of src.matchAll(/\b(?:rmSync|rmdirSync|rm|rmdir|unlinkSync)\(([^,)]+)/g)) {
+      const target = m[1].trim();
+      const ok = /^(P\(|path\.join\(work\b)/.test(target) || (f === 'e2e-antigravity.mjs' && target === 'acc');
+      assert.ok(ok, `${f}: ${m[0]}`);
     }
   }
 });

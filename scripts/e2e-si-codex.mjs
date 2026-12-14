@@ -31,8 +31,8 @@ export function usage() {
     '',
     '  <orchestra.exe>    a build of THIS tree (src-tauri: cargo build -> target/debug/orchestra.exe)',
     '  <scratch folder>   each run works in a NEW folder it makes inside this one; nothing else in it is deleted',
-    '                     (only the folders that earlier runs of this script left there). Roots, your home folder,',
-    '                     the repository and account folders are refused.',
+    '                     (only the folders that earlier runs of this script left there; --preflight deletes none).',
+    '                     Roots, your home folder, git repositories and account folders are refused.',
     '  <test CODEX_HOME>  the config home of a Codex TEST account that is already signed in',
     '                     (CODEX_HOME=<folder> codex login). Nothing is written in it by this script.',
     '',
@@ -158,7 +158,7 @@ async function main(argv) {
   if (a.error) { console.error(`${a.error}\n\n${usage()}`); return 2; }
   let work;
   try {
-    const made = makeWorkDir(a.work, 'si-codex', { avoid: [a.accDir, a.advisorClaude] });
+    const made = makeWorkDir(a.work, 'si-codex', { avoid: [a.accDir, a.advisorClaude], prune: !a.preflight });
     for (const d of made.removed) console.log(`scratch: deleted the folder of an earlier run: ${d}`);
     for (const l of made.left) console.log(`scratch: left ${l.dir}: ${l.why}`);
     work = made.dir;

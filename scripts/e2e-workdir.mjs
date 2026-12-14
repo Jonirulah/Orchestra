@@ -19,7 +19,7 @@ const WIN = process.platform === 'win32';
 /** Folders of agent accounts and other configuration: never a parent, wherever they are. */
 const CONFIG_NAME = /^\.(claude|codex|gemini|antigravity|opencode)|^\.(ssh|aws|azure|kube|gnupg|docker|config)$/i;
 /** Files that make a folder look like an agent account (the account folder given in place of the scratch folder). */
-const ACCOUNT_FILES = ['.credentials.json', '.claude.json', 'auth.json', 'oauth_creds.json', 'google_accounts.json', 'config.toml'];
+const ACCOUNT_FILES = ['.credentials.json', '.claude.json', 'auth.json', 'oauth_creds.json', 'google_accounts.json'];
 
 const SCRIPT_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
 /** The whole name of a scratch folder of `script` (`claude-startup` must not match the folders of `claude-startup-ui`). */
@@ -54,6 +54,10 @@ export function parentProblem(parent, { avoid = [], home = os.homedir(), repo = 
   if (typeof parent !== 'string' || !parent.trim()) return 'no scratch folder was given';
   if (/^[A-Za-z]:(?![\\/])/.test(parent)) return `give the scratch folder as a full path, not relative to a drive: ${parent}`;
   const typed = path.resolve(parent);
+  // Network shares and device paths (\\server\share, \\?\…) dodge the comparisons below, and are refused before the
+  // network is touched: a folder on a drive of this PC only.
+  const onDrive = (p) => /^[A-Za-z]:\\/.test(p);
+  if (WIN && !onDrive(typed)) return `give a scratch folder on a drive of this PC (C:\\…), not a share or device path: ${typed}`;
   // Windows drops a trailing dot or space when it compares names, but Node makes such a folder as typed.
   if (WIN && typed.split(/[\\/]+/).some((s) => /[. ]$/.test(s) && !/^\.{1,2}$/.test(s))) return `a name in the scratch folder ends with a dot or a space: ${typed}`;
   const st = lstat(typed);
@@ -62,8 +66,7 @@ export function parentProblem(parent, { avoid = [], home = os.homedir(), repo = 
   // Checked as typed and as it really is: a link or a short (8.3) name in the path must not hide a folder below.
   const canon = realish(typed);
   if (!canon) return `the scratch folder cannot be resolved: ${typed}`;
-  // Network shares and device paths (\\server\share, \\?\…) dodge the comparisons below: a folder on a drive only.
-  if (WIN && (!/^[A-Za-z]:\\/.test(typed) || !/^[A-Za-z]:\\/.test(canon))) return `give a scratch folder on a drive of this PC (C:\\…), not a share or device path: ${typed}`;
+  if (WIN && !onDrive(canon)) return `give a scratch folder on a drive of this PC (C:\\…), not a share or device path: ${typed}`;
   const forms = (p) => { const r = realish(p); return r && !same(r, path.resolve(p)) ? [path.resolve(p), r] : [path.resolve(p)]; };
   const homes = home ? forms(home) : [];
   const repos = repo ? forms(repo) : [];
@@ -77,7 +80,10 @@ export function parentProblem(parent, { avoid = [], home = os.homedir(), repo = 
     if (seg) return `the scratch folder is inside "${seg}", a folder of accounts or configuration: are the arguments the wrong way round? (${p})`;
   }
   // Inside any git working tree (another clone, a project): results and screenshots must not land where they get committed.
+  // The walk stops below the home folder, so a dotfiles repository in home does not refuse every folder under it.
+  const stops = [...homes, ...forms(os.homedir())];
   for (let d = canon; ; d = path.dirname(d)) {
+    if (stops.some((h) => within(h, d))) break;
     if (lstat(path.join(d, '.git'))) return `the scratch folder is inside a git repository (${d}): give a folder outside it, so no result is committed`;
     if (path.dirname(d) === d) break;
   }
@@ -126,8 +132,10 @@ export function removeWorkDir(dir, script, parent = '') {
   // delete stops there, and the folder keeps its marker so a later run can finish the job.
   const d = path.resolve(dir);
   for (const n of fs.readdirSync(d)) if (n !== MARK) fs.rmSync(path.join(d, n), { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
+  const mark = fs.readFileSync(path.join(d, MARK));
   fs.rmSync(path.join(d, MARK), { force: true });
-  fs.rmdirSync(d);
+  // The folder itself in use (a process working in it): the marker goes back, so a later run can still delete it.
+  try { fs.rmdirSync(d); } catch (e) { try { fs.writeFileSync(path.join(d, MARK), mark, { flag: 'wx' }); } catch { /* gone after all */ } throw e; }
 }
 
 /** Whether the process that wrote a marker is still running (unknown = yes: then its folder is kept). */
@@ -161,7 +169,8 @@ export function pruneWorkDirs(parent, script, { keep = '', isAlive = alive } = {
 
 /**
  * The scratch folder of one run of `script`: a new folder made inside `parent` (which is made if it does not exist), with
- * the ownership marker in it. Throws, with the reason, when `parent` is refused; nothing is made or deleted then. Then the
+ * the ownership marker in it. Throws, with the reason, when `parent` is refused; nothing is deleted then (and nothing is
+ * made, unless the parent only turns out to be refused once it exists). Then the
  * folders that interrupted runs of the same script left in `parent` are deleted (`prune: false` keeps them).
  */
 export function makeWorkDir(parent, script, { avoid = [], prune = true, home, repo, isAlive } = {}) {
@@ -179,7 +188,8 @@ export function makeWorkDir(parent, script, { avoid = [], prune = true, home, re
   fs.mkdirSync(dir); // not recursive: fails when it exists
   fs.writeFileSync(path.join(dir, MARK), `${JSON.stringify({ owner: OWNER, script, name, pid: process.pid, started: new Date().toISOString() })}\n`, { flag: 'wx' });
   const pruned = prune ? pruneWorkDirs(p, script, { keep: dir, ...(isAlive && { isAlive }) }) : { removed: [], left: [] };
-  return { dir, ...pruned };
+  // As it really is (long names, real case): the scripts compare it with the paths the app reports.
+  return { dir: real(dir) ?? dir, ...pruned };
 }
 
 /**

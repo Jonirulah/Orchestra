@@ -50,13 +50,13 @@ test('the scratch folder: the account folder given in its place is refused, and 
     assert.equal(fs.existsSync(path.join(theirs, made[0], MARK)), true);
     assert.match(ok.stdout, new RegExp(`this run's folder is .*${made[0]}`));
     assert.equal(fs.readFileSync(path.join(theirs, 'thesis.txt'), 'utf8'), 'years of work');
-    // The next run deletes the folder of that one (it is over), and only that.
+    // A preflight deletes nothing, not even the folders of earlier runs (only a real run clears those).
     const again = run(theirs, home, ['--preflight']);
     assert.equal(again.status, 3, again.stderr);
-    assert.match(again.stdout, /deleted the folder of an earlier run/);
+    assert.doesNotMatch(again.stdout, /deleted the folder of an earlier run/);
     const now = fs.readdirSync(theirs).filter((n) => n.startsWith('orchestra-e2e-si-codex-'));
-    assert.equal(now.length, 1);
-    assert.notEqual(now[0], made[0]);
+    assert.equal(now.length, 2);
+    assert.ok(now.includes(made[0]));
     assert.deepEqual(fs.readdirSync(theirs).filter((n) => !n.startsWith('orchestra-e2e-')), ['thesis.txt']);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
