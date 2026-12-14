@@ -69,6 +69,19 @@ export function deleteTargetValid(t: DeleteTarget, v: DirNow): boolean {
   return t.names.length > 0 && dirBaseValid(t, v);
 }
 
+/** A drop on the drawer waiting for its paths from Rust (one reply per drop that has paths; none for one it can't read). */
+export interface QueuedBase { base: DirBase | null; at: number }
+
+/** How long a drop waits for its paths before its base is forgotten. Rust answers within milliseconds. */
+export const DROP_REPLY_MS = 5000;
+
+/** The base for the paths that just arrived: the oldest queued drop still within `DROP_REPLY_MS` (older ones never got a reply
+ *  and are dropped). `null` (nothing uploaded) when none is left. Mutates `q`. */
+export function takeDropBase(q: QueuedBase[], now: number): DirBase | null {
+  while (q.length && now - q[0].at > DROP_REPLY_MS) q.shift();
+  return q.shift()?.base ?? null;
+}
+
 /** Listing generation after a listing of `dir` on `dest` replaces the one on screen: the same one on a refresh of the same
  *  folder on the same server (an open rename survives an upload finishing there); a new one otherwise. */
 export function nextGen(gen: number, prev: { dest: SftpDest | null; dir: string }, next: { dest: SftpDest; dir: string }): number {

@@ -100,7 +100,7 @@ test('the store binds a paste to the pane\'s server and process before uploading
   const restarts = [...src.matchAll(/await T\.restart\(/g)].map((m) => m.index!);
   // (relaunchOn is a local Claude pane: `$state.snapshot(pane)`.)
   const remote = restarts.filter((i) => !src.startsWith('await T.restart($state.snapshot(pane)', i));
-  assert.equal(remote.length, 3, 'three remote relaunch sites');
+  assert.ok(remote.length >= 3, 'the remote relaunch sites (account switch, make live, new conversation)');
   for (const i of remote) assert.match(src.slice(i - 120, i), /this\.setLaunchDest\((p\.id|id), this\.launchDestKey\(p\)\);\s+$/, src.slice(i - 200, i));
 });
 

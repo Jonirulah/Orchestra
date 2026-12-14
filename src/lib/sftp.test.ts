@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   baseName, crumbs, errorKey, filterEntries, fmtDate, fmtPerm, fmtSize, joinPath, localBase, parentPath, pct, Queue, resolveClash,
   sftpDest, shellQuote, sortEntries, uniqueName, validName, MAX_RUNNING, deleteTarget, deleteTargetValid, sameDest, dirBase, dirBaseValid,
-  nextGen, transferDest,
+  nextGen, transferDest, takeDropBase, DROP_REPLY_MS,
 } from './sftp.ts';
 import type { DirNow, Entry } from './sftp.ts';
 import type { Host } from './model.ts';
@@ -259,9 +259,9 @@ test('rename, new folder, uploads, downloads and the editor act on the base they
   const up = part('async function uploadPaths(', 'async function pickUpload()');
   assert.match(up, /if \(!dirBaseValid\(b, cur\)\) \{ opMsg = t\('files\.opStale'\); return; \}[\s\S]*await askClash[\s\S]*if \(!dirBaseValid\(b, cur\)\)/);
   assert.match(up, /files\.upload\(b\.hostId, b\.dest, paths\[i\], b\.dir, res\.name, res\.overwrite\)/);
-  assert.match(src, /async function pickUpload\(\) \{ const b = base; const p = await sb\.sftpPick\(false\);/);
-  assert.match(src, /\{ dropBases\.push\(base\); wv\.postMessageWithAdditionalObjects\(/);
-  assert.match(src, /files\.onDrop = \(paths\) => void uploadPaths\(paths, dropBases\.shift\(\) \?\? null\);/);
+  assert.match(src, /async function pickUpload\(\) \{ const b = base; if \(!b\) \{ noBase\(\); return; \} const p = await sb\.sftpPick\(false\);/);
+  assert.match(src, /\{ dropBases\.push\(\{ base, at: Date\.now\(\) \}\); wv\.postMessageWithAdditionalObjects\(/);
+  assert.match(src, /files\.onDrop = \(paths\) => void uploadPaths\(paths, takeDropBase\(dropBases, Date\.now\(\)\)\);/);
   // Downloads and the editor: the listed server, not the host's current one.
   assert.match(src, /files\.download\(base\.hostId, base\.dest, joinPath\(base\.dir, e\.name\), e\.name\)/);
   assert.match(src, /files\.download\(b\.hostId, b\.dest, joinPath\(b\.dir, e\.name\), e\.name\)/);
@@ -316,4 +316,22 @@ test('the queue checks the destination when a transfer starts and before a retry
   const down = part('async download(', 'retryable(x');
   assert.ok(down.indexOf('const h = this.still(hostId, dest);') > down.indexOf('await sb.sftpPick(true)'), 'checked after the folder picker');
   assert.match(down, /dest: \{ \.\.\.dest \}/);
+});
+
+test('each drop on the drawer gets its own base, and one Rust never answered expires', () => {
+  const a = dirBase(shown())!, b = dirBase(shown({ gen: 5 }))!;
+  const q = [{ base: a, at: 0 }, { base: b, at: 100 }];
+  assert.equal(takeDropBase(q, 200), a, 'in order');
+  assert.equal(takeDropBase(q, 300), b);
+  assert.equal(takeDropBase(q, 400), null, 'nothing queued: nothing uploaded');
+  // The first drop got no reply (Rust found no paths): its base expires, the second drop's paths keep their own base.
+  const q2 = [{ base: a, at: 0 }, { base: b, at: DROP_REPLY_MS + 10 }];
+  assert.equal(takeDropBase(q2, DROP_REPLY_MS + 20), b);
+  assert.equal(q2.length, 0);
+});
+
+test('downloads and uploads are refused at creation when the host already points elsewhere', () => {
+  const src = readFileSync(new URL('./files.svelte.ts', import.meta.url), 'utf8');
+  const still = src.slice(src.indexOf('private still('), src.indexOf('upload(hostId'));
+  assert.match(still, /return h && sameDest\(sftpDest\(h\), dest\) \? h : undefined;/);
 });

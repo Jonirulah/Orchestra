@@ -227,7 +227,13 @@ impl<R: Read, W: Write> Client<R, W> {
             // Recreating a deleted file (with the mode it had when opened): an exclusive create, so a file (or a dangling link)
             // that appeared there since the check above is never truncated or followed; it is a change. A retry after a cut
             // create (`started`) overwrites its own half-written file.
-            let excl = !started.get();
+            // A dangling symlink there now (the save only gets this far with `force`: the user chose to overwrite it) is
+            // written through like any other link: allowed only as an in-place save, and never with an exclusive create
+            // (which would refuse the link every time, and Overwrite would loop on "changed").
+            if link && !in_place_ok {
+                return Err(format!("{E_NOTATOMIC}: {}", NotAtomic::Link.code()));
+            }
+            let excl = !started.get() && !link;
             let h = match self.open_write(path, o.mode.map(|m| m & 0o777), excl) {
                 Ok(h) => h,
                 // Something (a file, or a link even dangling) is there now: a change on the server. Any other failure (no
@@ -237,7 +243,7 @@ impl<R: Read, W: Write> Client<R, W> {
             };
             started.set(true);
             self.write_close(&h, data)?;
-            return self.saved(path, new_hash, false);
+            return self.saved(path, new_hash, link);
         };
         // A link (it became one after opening) is written through, never replaced.
         let why = if link {

@@ -170,11 +170,14 @@ fn fake_server_with(mut fs: HashMap<String, Node>, short: usize, page: usize, op
                         let path = rd.string().unwrap();
                         // A `ghost` file appears between a check and the write: the first stat says there is none, an exclusive
                         // open (and a later lstat) finds it.
-                        match fs.get(&path).filter(|_| !(t == FXP_STAT && path.contains("ghost"))) {
+                        // A `dangling` path is a symlink to nothing (until something is written through it, i.e. while it holds
+                        // "old"): lstat sees the link, stat finds no file.
+                        let dangling = path.contains("dangling") && matches!(fs.get(&path), Some(Node::File(d)) if d == b"old");
+                        match fs.get(&path).filter(|_| !(t == FXP_STAT && (path.contains("ghost") || dangling))) {
                             Some(nd) => {
                                 let mut b = idb.clone();
                                 // A `swapped` file was replaced by a symlink to a file: lstat sees the link, stat the file.
-                                let nd = if t == FXP_LSTAT && path.contains("swapped") { &Node::Link } else { nd };
+                                let nd = if t == FXP_LSTAT && (path.contains("swapped") || path.contains("dangling")) { &Node::Link } else { nd };
                                 b.extend(attrs(nd, modes.get(&path), owners.get(&path), &path));
                                 send(&mut queued, FXP_ATTRS, b);
                             }
@@ -1023,6 +1026,27 @@ fn text_save_to_a_path_that_became_a_link_is_a_change() {
 }
 
 #[test]
+fn text_save_over_a_dangling_link_does_not_loop() {
+    // The file was replaced by a symlink to nothing: a plain save is a change; Overwrite writes through it (as an in-place save,
+    // asked like any link) instead of failing the exclusive create with "changed" every time.
+    let mut fs = text_fs();
+    fs.insert("/home/u/dangling.conf".into(), Node::File(b"old".to_vec()));
+    let (mut c, h) = fake_server_with(fs, usize::MAX, 50, Fake { posix_rename: true, ..Default::default() });
+    c.init().unwrap();
+    let expect = sha256_hex(b"old");
+    let o = SaveOpts { expect: Some(&expect), force: false, tmp: ".dangling.conf.orchestra-0000001a.tmp", mode: Some(0o644), in_place_ok: true };
+    let e = c.write_text_with("/home/u/dangling.conf", b"new", &o, &Cell::new(false)).unwrap_err();
+    assert!(e.starts_with(E_CHANGED), "{e}");
+    let o = SaveOpts { force: true, in_place_ok: false, ..o };
+    let e = c.write_text_with("/home/u/dangling.conf", b"new", &o, &Cell::new(false)).unwrap_err();
+    assert_eq!(e, format!("{E_NOTATOMIC}: link"));
+    let o = SaveOpts { in_place_ok: true, ..o };
+    assert!(c.write_text_with("/home/u/dangling.conf", b"new", &o, &Cell::new(false)).unwrap().in_place);
+    drop(c);
+    assert_eq!(file_of(&h.join().unwrap(), "/home/u/dangling.conf"), b"new");
+}
+
+#[test]
 fn text_save_strict_retry_of_a_cut_in_place_write_finishes_it() {
     // `started` means the user's in-place save was already under way: the retry completes it rather than refusing.
     let (mut c, h) = fake_server(text_fs(), usize::MAX, 50);
@@ -1355,6 +1379,19 @@ fn text_strict_real_server() {
     let e = c.write_text_with(&file, b"a=4\n", &SaveOpts { in_place_ok: true, ..strict(&t.sha256, &temp_name("app.conf", 3)) }, &Cell::new(false)).unwrap_err();
     assert!(e.starts_with(E_CHANGED), "{e}");
     assert_eq!(c.read_text(&other).unwrap().text, "a=3\n");
+    // A dangling link: a plain save is a change; Overwrite writes through it (creates the target), never loops on "changed".
+    let target = join(&root, "missing.conf");
+    let dl = join(&root, "dangling.conf");
+    c.expect_ok(20, Pkt::new().str(&target).str(&dl)).unwrap();
+    let e = c.write_text_with(&dl, b"x\n", &strict(&t.sha256, &temp_name("dangling.conf", 4)), &Cell::new(false)).unwrap_err();
+    assert!(e.starts_with(E_CHANGED), "{e}");
+    let tmp5 = temp_name("dangling.conf", 5);
+    let forced = SaveOpts { force: true, ..strict(&t.sha256, &tmp5) };
+    assert_eq!(c.write_text_with(&dl, b"x\n", &forced, &Cell::new(false)).unwrap_err(), format!("{E_NOTATOMIC}: link"));
+    let r = c.write_text_with(&dl, b"x\n", &SaveOpts { in_place_ok: true, ..forced }, &Cell::new(false)).unwrap();
+    assert!(r.in_place);
+    assert_eq!(c.read_text(&target).unwrap().text, "x\n");
+    assert!(c.lstat(&dl).unwrap().unwrap().is_link(), "the link stays a link");
     let names: Vec<_> = c.readdir(&root).unwrap().into_iter().map(|e| e.name).collect();
     assert!(!names.iter().any(|n| n.contains(".orchestra-")), "{names:?}");
     c.remove_tree(&root, &mut n).unwrap();

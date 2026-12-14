@@ -10,9 +10,9 @@
   import { t } from '../lib/i18n.ts';
   import {
     crumbs, deleteTarget, deleteTargetValid, dirBase, dirBaseValid, errorKey, filterEntries, fmtDate, fmtPerm, fmtSize, joinPath, localBase,
-    nextGen, parentPath, pct, resolveClash, sameDest, sftpDest, shellQuote, sortEntries, validName,
+    nextGen, parentPath, takeDropBase, pct, resolveClash, sameDest, sftpDest, shellQuote, sortEntries, validName,
   } from '../lib/sftp.ts';
-  import type { Clash, DeleteTarget, DirBase, DirNow, Entry, SftpDest, SortKey, Transfer } from '../lib/sftp.ts';
+  import type { Clash, DeleteTarget, DirBase, DirNow, Entry, QueuedBase, SftpDest, SortKey, Transfer } from '../lib/sftp.ts';
   import Icon from './Icon.svelte';
   import FileEditor from './FileEditor.svelte';
   import { canEdit, openAction } from '../lib/sftpedit.ts';
@@ -132,7 +132,7 @@
       void load(v.start ?? '').then(() => { if (error && v.start) void load(''); });
     });
     // The paths arrive from Rust after the drop: they go where the drawer was when they were dropped (`dropBase`).
-    files.onDrop = (paths) => void uploadPaths(paths, dropBases.shift() ?? null);
+    files.onDrop = (paths) => void uploadPaths(paths, takeDropBase(dropBases, Date.now()));
     void tick().then(() => panel?.focus());
     return () => { files.onDrop = null; };
   });
@@ -301,7 +301,7 @@
   }
 
   /** The base is fixed at the click, before the file picker: the folder may change while it is open. */
-  async function pickUpload() { const b = base; const p = await sb.sftpPick(false); if (p.length) void uploadPaths(p, b); }
+  async function pickUpload() { const b = base; if (!b) { noBase(); return; } const p = await sb.sftpPick(false); if (p.length) void uploadPaths(p, b); }
 
   // ---------- dragging from Explorer ----------
   const external = (ev: DragEvent) => { const ty = ev.dataTransfer?.types ?? []; return ty.includes('Files') && !ty.some((x) => x.startsWith('application/x-orchestra-')); };
@@ -312,16 +312,17 @@
     dragOver = true;
   }
   function onDragLeave(ev: DragEvent) { if (!panel?.contains(ev.relatedTarget as Node)) dragOver = false; }
-  /** Where each drop on the drawer goes, fixed at the drop, in order (their paths come back from Rust afterwards, one reply per
-   *  drop). */
-  const dropBases: (DirBase | null)[] = [];
+  /** Where each drop on the drawer goes, fixed at the drop, in order (their paths come back from Rust afterwards). Rust sends no
+   *  reply for a drop it can't read (no paths), so a queued base expires (sftp.ts `takeDropBase`) instead of shifting every later
+   *  drop onto an earlier one's base. */
+  const dropBases: QueuedBase[] = [];
   function onDrop(ev: DragEvent) {
     dragOver = false;
     if (!external(ev) || !ev.dataTransfer?.files.length) return;
     ev.preventDefault();
     ev.stopPropagation();
     const wv = (window as unknown as { chrome?: { webview?: { postMessageWithAdditionalObjects?(m: string, f: FileList): void } } }).chrome?.webview;
-    if (wv?.postMessageWithAdditionalObjects) { dropBases.push(base); wv.postMessageWithAdditionalObjects(`orchestra-drop:${DROP_ID}`, ev.dataTransfer.files); }
+    if (wv?.postMessageWithAdditionalObjects) { dropBases.push({ base, at: Date.now() }); wv.postMessageWithAdditionalObjects(`orchestra-drop:${DROP_ID}`, ev.dataTransfer.files); }
     else if (!inTauri) void uploadPaths([...ev.dataTransfer.files].map((f) => `C:\\demo\\${f.name}`), base); // browser demo
     else files.say(t('imagepaste.noDrop'), undefined, true);
   }
