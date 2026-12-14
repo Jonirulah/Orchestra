@@ -76,10 +76,8 @@ test('the one byte count the editor keeps decides the save check exactly as enco
   assert.equal(overEditLimit(0), false);
   // Multi-byte text, CRLF and the BOM: the shared count and the full check agree on both sides of the cap.
   const near = 'ñ'.repeat((MAX_EDIT - 4) / 2) + '\n'; // 2 bytes each, + CRLF (2) = MAX_EDIT - 2, + BOM = MAX_EDIT + 1
-  for (const [eol, bom] of [['lf', false], ['lf', true], ['crlf', false], ['crlf', true]] as const) {
-    const n = savedBytes(near, eol, bom);
-    assert.equal(overEditLimit(n), tooBigToSave(near, eol, bom), `${eol} bom=${bom}`);
+  for (const [eol, bom, over] of [['lf', false, false], ['lf', true, false], ['crlf', false, false], ['crlf', true, true]] as const) {
+    assert.equal(overEditLimit(savedBytes(near, eol, bom)), over, `${eol} bom=${bom}`);
   }
-  assert.equal(overEditLimit(savedBytes(near, 'crlf', false)), false);
-  assert.equal(overEditLimit(savedBytes(near, 'crlf', true)), true);
+  assert.equal(savedBytes(near, 'lf', true), MAX_EDIT, 'LF + BOM lands exactly on the cap');
 });

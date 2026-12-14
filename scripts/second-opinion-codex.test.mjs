@@ -129,6 +129,7 @@ test('Codex Default runs in its own home, never in the CODEX_HOME of the account
   fs.writeFileSync(path.join(caller, 'auth.json'), '{}');
   fs.writeFileSync(path.join(caller, 'config.toml'), '[mcp_servers.caller_only]\ncommand = "x"\n');
   a.env.CODEX_HOME = caller;
+  a.env.SECOND_OPINION_HOST = 'codex';
   const { r, calls } = await consult(a);
   assert.ok(!r.isError, text(r));
   assert.equal(calls.length, 1);
@@ -136,7 +137,7 @@ test('Codex Default runs in its own home, never in the CODEX_HOME of the account
   assert.deepEqual(calls[0].mcp, [], 'the caller\'s config was loaded for Default');
   // The health check looks at the same home: Default is not signed in just because the caller is.
   fs.rmSync(path.join(a.home, 'auth.json'));
-  const d = await doctor(a.env.SECOND_OPINION_DATA_DIR, { SECOND_OPINION_CODEX: FAKE_CODEX, CODEX_HOME: caller, SECOND_OPINION_CODEX_DEFAULT_HOME: a.home });
+  const d = await doctor(a.env.SECOND_OPINION_DATA_DIR, { SECOND_OPINION_CODEX: FAKE_CODEX, SECOND_OPINION_HOST: 'codex', CODEX_HOME: caller, SECOND_OPINION_CODEX_DEFAULT_HOME: a.home });
   const acc = d.rep.providers.codex.accounts[0];
   assert.equal(acc.signedIn, false, 'the caller\'s sign-in counted for Default');
   assert.deepEqual(acc.loads, { mcp: [], hooks: false }, 'the caller\'s config was read for Default');
@@ -166,4 +167,23 @@ test('the Default Codex home is never shared as the consult folder, even when an
       assert.ok(!calls.at(-1).args.includes(folder), 'the folder reached Codex');
     }
   } finally { fs.rmSync(def, { recursive: true, force: true }); }
+});
+
+test('without the test override: from a Codex host Default gets no CODEX_HOME at all (Codex uses ~/.codex); from another host a user-wide one is kept', async () => {
+  // The home folder is a temporary one, so ~/.codex here is never the developer's.
+  const home = tmp('so-home-');
+  const isolated = (env) => ({ ...env, USERPROFILE: home, HOME: home, SECOND_OPINION_CODEX_DEFAULT_HOME: undefined });
+  const a = setup();
+  const caller = tmp('so-codex-caller-');
+  a.env = isolated({ ...a.env, SECOND_OPINION_HOST: 'codex', CODEX_HOME: caller });
+  const one = await consult(a);
+  assert.ok(!one.r.isError, text(one.r));
+  assert.equal(one.calls[0].home, null, 'Default from a Codex pane still got a CODEX_HOME (the caller\'s)');
+  // A Claude pane: the CODEX_HOME it passes on is the user's own setting, which Orchestra's Default Codex panes follow too.
+  const b = setup();
+  const userWide = tmp('so-codex-user-');
+  b.env = isolated({ ...b.env, CODEX_HOME: userWide });
+  const two = await consult(b);
+  assert.ok(!two.r.isError, text(two.r));
+  assert.equal(path.resolve(two.calls[0].home), path.resolve(userWide));
 });

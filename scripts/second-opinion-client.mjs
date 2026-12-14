@@ -11,7 +11,9 @@ const BUNDLE = path.join(ROOT, 'src-tauri', 'addons', 'second-opinion.mjs');
 // the agy, claude or codex installed on the machine, and a test could ask a real model by accident.
 const NO_CLI = path.join(ROOT, 'scripts', 'fixtures', 'second-opinion', 'no-cli.mjs');
 // The Codex home of a test that sets none: an empty folder of this test process (removed when it ends). Without it the
-// server under test would look at the developer's own ~/.codex (its sign-in, its config).
+// server under test would look at the developer's own ~/.codex (its sign-in, its config). The same goes for
+// SECOND_OPINION_CODEX_DEFAULT_HOME (the Default Codex account's home): a test that unsets it must point HOME and
+// USERPROFILE at a temporary folder first.
 let noHome = null;
 export function emptyCodexHome() {
   if (!noHome) {
