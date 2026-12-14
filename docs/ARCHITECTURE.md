@@ -434,6 +434,39 @@ double-click.
   shows its name (`instance_info`). The normal instance keeps every name it had.
 - `single.rs`: one process per data folder. The first holds `instance.lock` (no sharing) and listens on a random loopback port
   written to `instance.json`; a second launch asks it to show its window and exits (it waits up to 10 s for a copy that is closing).
+  A lock that cannot be opened or tested at all (`Lock::Unavailable`: the folder can't be created, `instance.lock` is a folder, no
+  file locks) is retried for 3 s and then refuses the start (`Start::Refused`, a Retry / Cancel box naming the folder and the
+  reason); it never starts without the check. A read-only `instance.lock` is opened for reading, still with no sharing.
+
+## Saving the state (`persistence.ts`, `statefile.ts`, `store.rs`)
+
+- **Writes.** Every `state.json` write goes through one `SaveQueue` in the store (`persistence.ts`): `persist()` asks for a write
+  (debounced 400 ms, never later than 2 s after the first unsaved change); only one write is on its way at a time and its snapshot
+  is taken when it starts, so the newest state is always what gets written. A failed write keeps the state dirty, shows a banner
+  with Retry (`saveError`) and is retried with a backoff (2 s, 5 s, 15 s, then every 30 s); a write that does not answer in 20 s
+  counts as failed.
+- **Awaiting a write.** `app.flushState()` writes the state as it is now and resolves once it is on disk, or rejects with the
+  error. Callers that must not go on before the state is saved use it (a backup restore before its success message and secret
+  cleanup, a new account before it is reported, quit and update before the process ends). `persistAndWait()` is the same call;
+  `persistNow()` starts it without waiting.
+- **Unload.** `beforeunload` cannot wait, so `sendNow()` posts the newest snapshot at once, past a write already on its way.
+  Every snapshot carries the page load's `epoch` (registered by `load_state`) and a growing `seq`; `store.rs` writes under one
+  mutex and drops a snapshot older than the last it wrote, or from a page load that is no longer the current one.
+- **On disk** (`save_into`): checked to be a JSON object, written to `state.json.tmp`, flushed to disk and renamed over
+  `state.json` (a rename refused for a moment by an antivirus or the indexer is retried). The command runs off the main thread;
+  exit and the updater wait up to 3 s for a write on its way (`settle_saves`).
+- **Generations.** Before `state.json` is replaced, a copy of it is kept in `<data dir>/recovery/state-<ms>-<nn>.json` when it is
+  a valid state that differs from the newest copy: at the first save of a run (if the newest copy is at least 5 minutes old) and
+  then every 30 minutes at most; the newest 5 are kept.
+- **Startup** (`store.svelte.ts` `acceptState`, `statefile.ts`). `load_state` tells missing, text, non-text and unreadable apart;
+  `classifyState` checks only what would break the start (a JSON object, a known `version`, workspaces with a list of panes);
+  each part then goes through its normalizer into a temporary object before anything is assigned. Anything else stops at the
+  recovery screen (`StateRecovery.svelte`): restore a generation or a pre-import safety copy (`state_restore_generation`: a copy
+  of the current file is kept first, `state.json` is replaced atomically, and the restored hosts lose their saved-secret flags),
+  start with an empty workspace (`state_quarantine`: the current file is copied to `recovery/damaged-<ms>-<nn>.json`, newest 3
+  kept, never twice the same bytes), retry, open the data folder or quit. A start that throws later shows the same screen
+  (Retry reloads; a fresh start then moves the file aside). The queue writes nothing until the start has finished
+  (`saver.enable()` at the end of `init`), so a damaged file is never overwritten while the user decides.
 - The page blocks reload keys, the native menu and stray drops (`reloadguard.ts`, listeners in `App.svelte`); release builds turn
   WebView2's browser keys off (`no_browser_keys` in `main.rs`).
 

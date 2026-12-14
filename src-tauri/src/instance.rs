@@ -220,8 +220,10 @@ pub fn current() -> &'static Instance {
 }
 
 /// This instance's data folder without a Tauri handle (helpers and the single-instance lock).
+/// `ORCHESTRA_DATA_DIR` wins even when Windows gives no AppData folder.
 pub fn data_dir() -> Option<PathBuf> {
-    default_data_dir().map(|d| current().data_dir(&d))
+    let inst = current();
+    inst.data_override.clone().or_else(|| default_data_dir().map(|d| inst.data_dir(&d)))
 }
 
 /// What the page shows: the instance name (None for the normal one).

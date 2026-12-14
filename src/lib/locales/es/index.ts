@@ -55,6 +55,7 @@ import newSession from './newSession.ts';
 import lifecycle from './lifecycle.ts';
 import remoteLogin from './remoteLogin.ts';
 import remoteAgent from './remoteAgent.ts';
+import statefile from './statefile.ts';
 
 export const es: Record<Key, string> = {
   ...app,
@@ -112,4 +113,5 @@ export const es: Record<Key, string> = {
   ...lifecycle,
   ...remoteLogin,
   ...remoteAgent,
+  ...statefile,
 };

@@ -275,6 +275,21 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - CI also runs `npm run i18n:check`.
 
 ### Fixed
+- **A damaged saved state is never replaced by an empty workspace.** When `state.json` could not be parsed, Orchestra opened an
+  empty workspace and its next save wrote over the file; a file it could not read left it on the "Orchestra…" screen forever. Now
+  a damaged, unreadable or newer-format `state.json` stops the start at a recovery screen that says what is wrong and offers:
+  restore a previous copy, start with an empty workspace, try again, open the data folder, or quit without changing anything.
+  The damaged file is always kept (`recovery\damaged-<time>.json`, last 3), and Orchestra now keeps earlier valid states on its
+  own (`recovery\state-<time>.json`, last 5; at most one every 30 minutes, and one per start). A restored state asks again for
+  saved SSH passwords and passphrases (they may belong to a newer address). A start that fails later shows the same screen.
+- **Saves are acknowledged and never overlap.** State writes go through one queue: one at a time, the newest state each time,
+  never losing the last change, and atomic on disk (temp file, flushed, renamed). A failed save is retried and shown in a banner
+  with *Retry now* instead of being ignored. `app.flushState()` lets the code that must wait for the state to be on disk (backup
+  restore, new accounts, quit and update) do so.
+- **Orchestra no longer starts without its one-copy-per-folder check.** If the data folder's lock could not be opened at all (an
+  unwritable folder, `instance.lock` replaced by a folder), Orchestra started anyway, so two copies could write the same state.
+  It now retries for a few seconds and then refuses to start with the folder and the reason, offering *Retry*. A lock held by
+  another program (Orchestra still closing, an antivirus) also offers *Retry*.
 - **The end-to-end scripts no longer delete the folder they are given.** `scripts/e2e-*.mjs` deleted their work folder whole
   before each run, so an account folder given by mistake (two arguments swapped) or a project folder was lost. The argument is
   now a scratch folder: each run makes a new folder of its own inside it, with an ownership marker, and only folders with that

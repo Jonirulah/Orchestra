@@ -19,6 +19,7 @@ to their own services, as they do outside Orchestra.
 |---|---|---|
 | Layout, hosts, accounts, settings | `%APPDATA%\dev.orchestra.app\state.json` | **No vault secrets.** Hosts store only flags such as "has a saved password". Exception: custom agent environment rows (Settings → Agents, each account) are stored as you type them, so a variable you name `ANTHROPIC_API_KEY` is in this file in plain text. |
 | Safety copies of the state | `…\backups\state-<time>.json` (last 5) | Written before a backup import (see [Full backup](#full-backup-export--import-everything)). A faithful copy of `state.json` (custom environment values included), so **as sensitive as `state.json`**, in the same folder. |
+| Previous states and damaged state files | `…\recovery\state-<time>.json` (last 5) and `…\recovery\damaged-<time>.json` (last 3) | Kept automatically so a damaged `state.json` can be recovered (see [Saved state recovery](#saved-state-recovery)). Copies of `state.json`, byte for byte, so **as sensitive as `state.json`**, in the same folder. |
 | SSH passwords / passphrases | Windows Credential Manager, service `dev.orchestra.app` (a separate instance: `dev.orchestra.app-<name>`, see [Separate instances](#separate-instances-and-one-orchestra-per-data-folder)) | Write-only from the UI: no command returns a secret to the frontend. The only copy that can leave the vault is the opt-in **encrypted backup** (below), written by the backend. |
 | Fixed backup files | `…\backup-targets.json` (paths only) | The files *Export now* writes to, chosen in a native save dialog (see [Full backup](#full-backup-export--import-everything)). Not secret; not a setting, so never in a backup. |
 | Usage snapshots | `…\quota\<account>.json` (+ `.raw.txt`, `.query-raw.txt`) | Percentages and reset times only. `.query-raw.txt` is the body of the last usage-query answer (max 4 KB, never the token). |
@@ -1396,8 +1397,31 @@ whatever path reaches the folder) and listens on `127.0.0.1` on a random port wr
 take the lock connects there, sends `orchestra-show` and exits; the first shows its window. Lines are read with a 64-byte cap and a
 2-second timeout, and the only thing the port does is bring Orchestra's window to the front, so a local program that finds it gains
 nothing else. A copy that is exiting (Quit, an update restart) stops answering, so a launch made meanwhile waits for its lock; a
-copy that does not answer within 10 seconds gets a message, never a second process. If the lock file cannot be opened at all (a
-data folder that cannot be written), Orchestra starts without the check.
+copy that does not answer within 10 seconds gets a message (Retry / Cancel), never a second process. If the lock cannot be
+opened or tested at all (a data folder that cannot be written, `instance.lock` replaced by a folder, a file system without locks),
+Orchestra retries for 3 seconds and then **refuses to start** with the folder and the reason (Retry / Cancel). It used to start
+without the check, so two processes could write the same `state.json`; a copy that cannot hold its folder alone must not write it.
+In that case it also does not ask the port in `instance.json` (nobody could clear it, so it may be stale and reused by another
+instance). A read-only `instance.lock` is opened for reading, still with no sharing, so it keeps the folder exclusive.
+
+### Saved state recovery
+
+`state.json` is never silently replaced. A damaged, unreadable or newer-format file stops the start at a recovery screen, and
+nothing is written until the user chooses (`statefile.ts`, `store.rs`); a write that fails is retried and shown, not dropped
+(`persistence.ts`).
+- **What is kept.** Before each choice the current file is copied, byte for byte, to `<data dir>\recovery\damaged-<time>.json`
+  (newest 3; the same bytes are not copied twice). While Orchestra runs, earlier valid states are kept as
+  `recovery\state-<time>.json` (newest 5). Both are copies of `state.json`: no vault secret, but the custom agent environment rows
+  as typed, so as sensitive as `state.json`, next to it.
+- **Restoring.** Only a file the backend listed is restored: a name of the exact `state-<13 digits>-<2 digits>.json` form in
+  `recovery` or `backups`, never a path. It must be a JSON object, and `state.json` is replaced atomically after the current one is
+  kept.
+- **Restored host secrets (security rule).** A vault entry `host:<id>:password` / `:passphrase` is keyed by the host id only, and an
+  older state may give that host an older address. So a restored state comes back **without** the hosts' `hasPassword` /
+  `hasPassphrase` flags: Orchestra asks for those secrets again instead of sending one saved for the host's newer address to its
+  older one. Account tokens are keyed by account, and startup already checks that each still exists.
+- **Order of writes.** Saves are written one at a time under a mutex, atomically (temp file, flush, rename). Each carries its page
+  load's id and a sequence number, so a late older snapshot (or one from a page that was reloaded) never replaces a newer state.
 
 **No reload.** A reload of the page would drop every terminal view. The page blocks F5, Ctrl+R, Ctrl+Shift+R and the native
 WebView2 menu (with *Refresh*) everywhere Orchestra shows no menu of its own, except text fields (`reloadguard.ts`), and refuses a

@@ -238,9 +238,9 @@ test('dismissals: a state.json saved before the English rename (consumoDismissed
   assert.deepEqual(dismissedFromState({ consumptionDismissed: ['fork:3'], consumoDismissed: ['reread:1'] } as never), ['fork:3']);
   assert.deepEqual(dismissedFromState(null), []);
   assert.deepEqual(dismissedFromState({ consumoDismissed: 'x' } as never), []);
-  // The next save writes only the new key (persistNow) and the store reads through the migration.
+  // The next save writes only the new key (stateData, what every save writes) and the store reads through the migration.
   const store = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
-  const persist = store.slice(store.indexOf('persistNow(): void {'), store.indexOf('persistNow(): void {') + 900);
+  const persist = store.slice(store.indexOf('private stateData(): Record<string, unknown> {'), store.indexOf('private stateData(): Record<string, unknown> {') + 900);
   assert.match(persist, /consumptionDismissed: this\.consumptionDismissed/);
   assert.doesNotMatch(store, /consumoDismissed/);
   assert.match(store, /this\.consumptionDismissed = dismissedFromState\(st\)/);

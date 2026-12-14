@@ -180,13 +180,53 @@ export async function homeDir(): Promise<string> { return inTauri ? invoke('home
 export async function dirExists(path: string): Promise<boolean> {
   return inTauri ? invoke<boolean>('dir_exists', { path }) : /^C:\\Users\\demo(?:\\|$)/i.test(path);
 }
-export async function loadState(): Promise<string | null> {
-  if (!inTauri) return localStorage.getItem('orchestra-state');
-  return invoke('load_state');
+/** What `state.json` holds (store.rs `Loaded`): `damaged` = bytes that are not text, `unreadable` = an I/O error. */
+export type LoadedState = { kind: 'missing' } | { kind: 'ok'; json: string } | { kind: 'unreadable'; error: string } | { kind: 'damaged'; error: string };
+/** Reads the state for this page load; `epoch` registers the page, so a late save of a reloaded page is never written. */
+export async function loadState(epoch: string): Promise<LoadedState> {
+  if (!inTauri) { const json = localStorage.getItem('orchestra-state'); return json === null ? { kind: 'missing' } : { kind: 'ok', json }; }
+  return invoke<LoadedState>('load_state', { epoch });
 }
-export async function saveState(json: string): Promise<void> {
+/** Writes the state (atomically). `order`: this page load's epoch and the snapshot's sequence number (persistence.ts). */
+export async function saveState(json: string, order?: { epoch: string; seq: number }): Promise<void> {
   if (!inTauri) { localStorage.setItem('orchestra-state', json); return; }
-  await invoke('save_state', { json });
+  await invoke('save_state', { json, epoch: order?.epoch ?? null, seq: order?.seq ?? null });
+}
+/** A previous valid state the recovery dialog offers (store.rs `Generation`). */
+export interface StateGeneration { folder: 'recovery' | 'backups'; name: string; savedAt: number; bytes: number }
+export async function stateGenerations(): Promise<StateGeneration[]> {
+  if (!inTauri) {
+    const copy = localStorage.getItem('orchestra-state-safety-copy');
+    return copy ? [{ folder: 'backups', name: 'state-0000000000000-00.json', savedAt: Date.now() - 3_600_000, bytes: copy.length }] : [];
+  }
+  return invoke<StateGeneration[]>('state_generations');
+}
+/** Keeps a copy of the current `state.json` in `recovery/` (`moveIt`: moves it there). Returns where it is (null: there was none). */
+export async function stateQuarantine(moveIt: boolean): Promise<string | null> {
+  if (!inTauri) {
+    const cur = localStorage.getItem('orchestra-state');
+    if (cur === null) return null;
+    localStorage.setItem('orchestra-state-damaged', cur);
+    if (moveIt) localStorage.removeItem('orchestra-state');
+    return '(browser demo: localStorage)'; // i18n-ignore: demo path
+  }
+  return invoke<string | null>('state_quarantine', { moveIt });
+}
+/** Puts a previous state back as `state.json` (a copy of the current one is kept first). */
+export async function stateRestoreGeneration(g: Pick<StateGeneration, 'folder' | 'name'>): Promise<void> {
+  if (!inTauri) {
+    const copy = localStorage.getItem('orchestra-state-safety-copy');
+    if (copy === null) throw new Error('No copy'); // i18n-ignore: demo only
+    const cur = localStorage.getItem('orchestra-state');
+    if (cur !== null) localStorage.setItem('orchestra-state-damaged', cur);
+    localStorage.setItem('orchestra-state', copy);
+    return;
+  }
+  await invoke<string>('state_restore_generation', { folder: g.folder, name: g.name });
+}
+/** Quits from the startup recovery screen (the browser demo has nothing to quit). */
+export function bootQuit(): void {
+  if (inTauri) void invoke('boot_quit');
 }
 /** Safety copy of the state before a backup import (Rust writes `<data dir>/backups/state-….json`, keeps the newest 5).
  *  Returns the file's path. The browser demo keeps one in localStorage. */

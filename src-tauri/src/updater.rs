@@ -91,6 +91,8 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
 
 /// The same as `RunEvent::Exit` does, which never runs because the plugin exits with `exit(0)`.
 fn shutdown_services(app: &AppHandle) {
+    // A state write on its way finishes before the installer takes over (bounded; the write is atomic anyway).
+    crate::store::settle_saves(std::time::Duration::from_secs(3));
     if let Some(m) = app.try_state::<crate::mcp::McpManager>() {
         m.shutdown();
     }
