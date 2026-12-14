@@ -939,3 +939,22 @@ fn crafted_known_hosts_are_refused_whole() {
     }
     assert!(Importer::default().decrypt(&source_keys(), &mk(serde_json::json!([{ "hostId": "h-1", "host": "srv", "port": 22, "keys": [ED_KEY] }])), PASS).is_ok());
 }
+
+/// UI-07: an export is refused when the file would exceed what an import reads back (either cap), and accepted up to it.
+#[test]
+fn an_export_the_importer_would_refuse_is_never_made() {
+    assert_eq!(fits_import(MAX_FILE_BYTES, MAX_ARMORED_BYTES), Ok(()));
+    assert_eq!(fits_import(MAX_FILE_BYTES + 1, 10), Err(err::EXPORT_TOO_BIG));
+    assert_eq!(fits_import(10, MAX_ARMORED_BYTES + 1), Err(err::EXPORT_TOO_BIG));
+    // The armour grows a sealed file by about 4/3 plus a line break every 64 characters: a sealed file right at the file cap
+    // would not fit the armour cap, so the armour check is what stops it.
+    let near = vec![0u8; MAX_FILE_BYTES];
+    let a = armor(&near);
+    assert!(a.len() > MAX_ARMORED_BYTES);
+    assert_eq!(fits_import(near.len(), a.len()), Err(err::EXPORT_TOO_BIG));
+    // Whatever passes the export check is read back by the importer's armour reader.
+    let ok = vec![7u8; 1024];
+    let a = armor(&ok);
+    assert_eq!(fits_import(ok.len(), a.len()), Ok(()));
+    assert_eq!(dearmor(&a).unwrap(), ok);
+}

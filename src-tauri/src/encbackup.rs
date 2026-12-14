@@ -131,6 +131,8 @@ pub mod err {
     pub const PASSPHRASE_WEAK: &str = "encbackup:passphrase-weak";
     pub const NOT_ENCRYPTED: &str = "encbackup:not-encrypted";
     pub const TOO_BIG: &str = "encbackup:too-big";
+    /// The export would make a file bigger than an import accepts: nothing is written (D8).
+    pub const EXPORT_TOO_BIG: &str = "encbackup:export-too-big";
     pub const FORMAT: &str = "encbackup:format";
     pub const FUTURE: &str = "encbackup:future";
     pub const PARAMS: &str = "encbackup:params";
@@ -516,8 +518,10 @@ impl SecretStore for Vault {
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         crate::vault::set(key, value)
     }
+    /// An entry Credential Manager can't answer for counts as there: an item the plan says to keep is then kept, never
+    /// overwritten on a guess.
     fn exists(&self, key: &str) -> bool {
-        crate::vault::exists(key)
+        crate::vault::presence(key) != crate::vault::Presence::Missing
     }
 }
 
@@ -705,6 +709,14 @@ fn candidates(backup: &serde_json::Value, key_names: &[String], in_use: &[String
     out
 }
 
+/// The two caps `parse_header` and the armour reader apply on import, checked on export.
+fn fits_import(sealed_len: usize, armored_len: usize) -> Result<(), &'static str> {
+    if sealed_len > MAX_FILE_BYTES || armored_len > MAX_ARMORED_BYTES {
+        return Err(err::EXPORT_TOO_BIG);
+    }
+    Ok(())
+}
+
 /// Checks that the frontend handed us a plain Orchestra backup (it becomes the non-secret half of the file).
 pub(crate) fn check_backup_json(json: &str) -> Result<serde_json::Value, &'static str> {
     if json.len() > MAX_BACKUP_JSON_BYTES {
@@ -768,7 +780,11 @@ pub fn export_with(
     serde_json::to_writer(&mut *plain, &PayloadOut { v: PAYLOAD_V2, backup: &raw, secrets: &secrets, known_hosts: &known })
         .map_err(|_| err::INTERNAL)?;
     let sealed = seal(&plain, pass, kdf, info)?;
-    Ok(Sealed { armored: armor(&sealed), secrets: names })
+    let armored = armor(&sealed);
+    // An export is never written if this same build would refuse to read it back (UI-07): the JSON passed the backup cap, but
+    // the secrets and known hosts are added on top of it.
+    fits_import(sealed.len(), armored.len())?;
+    Ok(Sealed { armored, secrets: names })
 }
 
 // ---------- import: decrypt, keep the secrets here, apply what the user picked ----------

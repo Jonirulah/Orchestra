@@ -32,7 +32,7 @@ export function accountMenuFor(a: Account, rename: () => void, over: Partial<Acc
     openFolder: () => void openAccountDir(a.dir).catch((e) => app.toast(t('ctx.account.openFailed', { error: String(e).replace(/^Error: /, '') }))),
     copyPath: () => void copyPath(a.dir),
     // The menu already asked for confirmation (double click): removing only forgets the account, it never deletes its folder.
-    remove: () => app.removeAccount(a.id),
+    remove: () => void app.removeAccount(a.id),
     ...(claude && app.hasLimitMark(a.id) ? { clearLimit: () => app.clearLimit(a.id) } : {}),
     ...over,
   });

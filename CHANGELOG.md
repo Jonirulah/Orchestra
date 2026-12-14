@@ -278,6 +278,11 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - CI also runs `npm run i18n:check`.
 
 ### Security
+- **Plain backups leave your agent environment values out by default** (P-41, SEC-I01). Each export lists the names of your own
+  agent variables and has its own **Include their values** box: unticked for the plain exports (*Copy as JSON* follows it), ticked
+  for the encrypted backup, which is meant as a 1:1 copy; each box goes back to its default after every export. Secret-looking names
+  are never exported. A backup without the values
+  says so, and an import then keeps the variables already here; any import keeps the secret-looking ones here.
 - **Secret values of MCP servers no longer go on a command line.** Adding or replacing a server in the MCP view (and the Second
   Opinion addon's registration) passed its env values, headers, arguments and URL to `claude mcp add-json`, `codex mcp add` or
   `agy mcp add` as arguments, where process-creation logs, EDR and any process of your Windows user can see them; no CLI accepts
@@ -291,6 +296,21 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   the changed config files, secrets included.
 
 ### Fixed
+- **Account tokens are never lost track of** (P-12). Removing an account now deletes its token from Windows Credential Manager first
+  and waits: if that fails, the account stays so you can retry (before, the account went and the token stayed with no card to remove
+  it). A Credential Manager that can't be read at start-up no longer makes saved tokens look missing for good: the flags stay, a
+  message says how many were not checked, and they are checked again next start. A new token-only account is reported as added only
+  once it is saved; if the save fails, its token is deleted again.
+- **A backup restore reports success only once it is saved** (ENG-03). If the restored state can't be written, the screen says so
+  and points to the save banner's Retry, and nothing the import made obsolete is deleted.
+- **Orchestra never exports a backup its own import refuses** (P-13). Every export (Save, Copy, Export now, encrypted) is read back
+  with the importer first: a file it would refuse is not written and the message says why; one it would read only in part is saved
+  and the message names what would be left out. The import now accepts up to 500 tabs (was 50), 256 panes a tab (was 64) and 2,000
+  ignored folders; the 5 MB ceiling stays, and a large backup is written without indentation to fit it. An encrypted export bigger
+  than its import accepts is refused before it is written.
+- **Saved tabs keep their last change and their links** (P-33). Closing a linked tab right after changing it saves that change
+  into its saved tab (before, the change was lost). The encrypted backup keeps the links between tabs (open and recently closed) and
+  their saved tabs; *Merge* links only to saved tabs it brought in.
 - **A damaged saved state is never replaced by an empty workspace.** When `state.json` could not be parsed, Orchestra opened an
   empty workspace and its next save wrote over the file; a file it could not read left it on the "Orchestra…" screen forever. Now
   a damaged, unreadable or newer-format `state.json` stops the start at a recovery screen that says what is wrong and offers:

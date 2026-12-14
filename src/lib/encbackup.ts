@@ -251,7 +251,7 @@ export type EncErrorKey =
   | 'settings.data.enc.errFormat' | 'settings.data.enc.errFuture' | 'settings.data.enc.errParams'
   | 'settings.data.enc.errDecrypt' | 'settings.data.enc.errContent' | 'settings.data.enc.errWrite'
   | 'settings.data.enc.errExpired' | 'settings.data.enc.errPlan' | 'settings.data.enc.errDesktopOnly'
-  | 'settings.data.enc.errOther'
+  | 'settings.data.enc.errOther' | 'settings.data.enc.errExportTooBig'
   | 'settings.data.fixed.errPath' | 'settings.data.fixed.errFolder' | 'settings.data.fixed.errWrite' | 'settings.data.fixed.errNone'
   | 'settings.data.fixed.errContent';
 
@@ -259,6 +259,7 @@ const CODES: Record<string, EncErrorKey> = {
   'encbackup:passphrase-weak': 'settings.data.enc.errWeak',
   'encbackup:not-encrypted': 'settings.data.enc.errNotEncrypted',
   'encbackup:too-big': 'settings.data.enc.errTooBig',
+  'encbackup:export-too-big': 'settings.data.enc.errExportTooBig',
   'encbackup:format': 'settings.data.enc.errFormat',
   'encbackup:future': 'settings.data.enc.errFuture',
   'encbackup:params': 'settings.data.enc.errParams',

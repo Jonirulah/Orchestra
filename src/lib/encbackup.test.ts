@@ -47,11 +47,15 @@ function plan(mode: 'merge' | 'replace', before: BackupState, opts: { picks?: Ba
 test('the plain backup never carries a secret, a vault flag or a secret-looking key', () => {
   const s = source();
   s.settings = { ...s.settings, agentEnv: [{ key: 'API_TOKEN', value: 'sk-planted-1' }, { key: 'COLOR', value: 'ok' }] } as typeof s.settings;
-  const text = json(s);
+  // With the custom values ticked in (D9): the secret-named one still never goes.
+  const text = serializeBackup(buildBackup(s, { appVersion: '0.6.0', includeEnv: true }));
   for (const bad of ['sk-planted-1', 'hasPassword', 'hasPassphrase', 'ORCHESTRA_ASKPASS_KEY', '"secrets"']) {
     assert.ok(!text.includes(bad), `${bad} is in the plain backup`);
   }
   assert.ok(text.includes('COLOR') && text.includes('pw.example.com'), 'the rest is there');
+  // By default the custom values stay out too, and the file says so.
+  const dflt = json(s);
+  assert.ok(!dflt.includes('COLOR') && !dflt.includes('sk-planted-1') && dflt.includes('"envExcluded": true'));
   assert.ok(!isEncryptedBackup(text));
 });
 
@@ -203,6 +207,7 @@ test('flags are set only for what was written', () => {
 test('error codes map to messages; unknown text is never shown', () => {
   assert.equal(encErrorKey('encbackup:wrong-passphrase-or-damaged'), 'settings.data.enc.errDecrypt');
   assert.equal(encErrorKey(new Error('encbackup:expired')), 'settings.data.enc.errExpired');
+  assert.equal(encErrorKey('encbackup:export-too-big'), 'settings.data.enc.errExportTooBig');
   assert.equal(encErrorKey('Could not save: hunter2'), 'settings.data.enc.errOther');
   assert.equal(encErrorKey(undefined), 'settings.data.enc.errOther');
 });

@@ -135,7 +135,7 @@ test('backup: round trip of the global list and the account one, without the sec
     settings: { ...DEFAULTS, agentEnv: rows([CODE_MODE_ENV, '1'], ['MY_PASSWORD', 'p'], ['MY_SECRET', 's'], ['VISIBLE', 'ok']) },
     hosts: [], accounts: [work], customThemes: [], workspaces: [], activeId: '', ignoredDirs: [],
   };
-  const text = serializeBackup(buildBackup(state, { appVersion: '0.4.6' }));
+  const text = serializeBackup(buildBackup(state, { appVersion: '0.4.6', includeEnv: true }));
   for (const secret of ['sk-xxx', 'ghp', 'MY_PASSWORD', 'MY_SECRET', 'ANTHROPIC_API_KEY', 'GITHUB_TOKEN']) assert.ok(!text.includes(secret), `${secret} slipped in`);
   const r = parseBackup(text);
   assert.ok(r.ok);

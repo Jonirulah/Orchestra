@@ -676,6 +676,22 @@ plan F6.1, with no token at all, used only through its own login on the servers 
   matched by id only, never by folder, and never become folder accounts. A restore never deletes a token: Replace keeps the
   token-only accounts here when the file has none, and keeps those that hold a token here when the file brings others. Their
   usage, when a remote pane reports it, is kept in `state.json` (`accountLimits`, percentages and times only), never in a backup.
+- **Token lifecycle (P-12).** A token is never left behind without a card to remove it, and a flag is never dropped on a guess:
+  - Reading Credential Manager has three answers (`vault.rs` `presence_of`): there, explicitly not there (`NoEntry`), or unknown
+    (any other error; an entry that exists but can't be decoded counts as there). At start-up a token flag goes only on
+    "not there"; when Credential Manager can't be read, every flag stays, a notice says how many were not checked, and they are
+    checked again at the next start (ACC-06). The encrypted restore treats "unknown" as "there", so an entry the plan keeps is never
+    overwritten on a guess.
+  - Removing an account (folder or token-only) deletes its `claude-token:<id>` entry first and waits for it. If Credential Manager
+    refuses and the account holds a token, the account stays (with a message), so its card can still remove the token (ACC-05).
+    Without the flag it goes, and the message says an old entry may be left.
+  - A new token-only account: the token is written, the account added, and the state saved and acknowledged before the dialog
+    reports success. If that save fails, the token is deleted and the account taken back; if the token can't be deleted either, the
+    account stays, so its card can remove it (ENG-04). A crash in the moment between the token write and the save landing can
+    still leave an entry with no account (not reconciled at start-up; delete `claude-token:<id>` in Credential Manager).
+  - Not changed here: entries without a flag are not probed at start-up (that would turn on token use for entries the state does not
+    know); a *Replace* that drops a folder account holding a token leaves its entry; host passwords and passphrases are still
+    deleted best effort on host edits and removals.
 - **Downgrade.** An older Orchestra doesn't know the list and drops it on its next save, but keeps launching the remote panes
   that name those accounts (it doesn't check that the account exists; Rust only checks that the vault entry does), with no card
   to remove their tokens. Back on this version those panes become plain SSH panes. To remove the tokens without going back,
@@ -1589,6 +1605,40 @@ passphrases (they stay in Windows Credential Manager; the `hasPassword` / `hasPa
 no remote Claude token, `hasToken` flag, `claude-token:` entry name, remote Claude setting or remote Claude pane (it comes back as a
 plain SSH pane of its host, in tabs and in saved tabs), no usage-query flag or token, no conversation (`lastSession`, a saved tab's
 `session`) and no closed tabs. Keys whose name looks like a secret are scrubbed as a second layer.
+
+**Custom environment values (rule change, stated and justified here).** The agent environment rows you type (Settings → Agents and
+each account) are arbitrary data: `state.json` keeps them as typed, and a name-based filter can't tell a proxy URL from a password
+stored under an innocent name. So a **plain** export no longer carries their values by default (the plain download, *Copy*, the
+plain fixed file, and *Copy settings as JSON*, which leaves the whole variable list out unless the plain box is ticked; pasting such
+a list back keeps the secret-named rows here). Above each export the screen lists the **names** of the rows (global and per account,
+never a value) and offers **«Include their values in this export»**. The plain and the encrypted export each have their own box, so
+a tick never moves from one to the other. Each box has its own default and goes back to it after every attempt (saved, cancelled or
+failed), never remembered: **unticked for the plain exports** (D9), **ticked for the encrypted one**, which is meant as a 1:1 copy
+of the profile and carries the values encrypted with the passphrase (owner decision, plan F0.4; untick it to leave them out of one
+export). Rows whose name looks like a secret (`isSecretEnv`: `password`,
+`passphrase`, `secret`, `token`, `credential`, `api_key`, a name ending in `_KEY`) are never exported, ticked or not, and are named
+as such in the list. The rows the Settings shortcuts write (code mode, subagent caps) are settings, not values you typed, and always
+travel. A file made without the values says so (`envExcluded: true`; a file whose settings have no variable list at all counts
+the same), and an import then keeps every custom row already here (an account's rows: the account with the same id, else the
+same kind and folder); with
+or without it, an import never removes rows here that the file could not hold (the secret-named ones), and a file row with the same
+name (case-insensitive) wins. An older Orchestra does not know `envExcluded` and replaces the rows with the file's (the shortcut rows
+only). Justification: a value you never chose to export can't leak through a plain backup you share, sync or leave in Downloads;
+the encrypted file is only readable with its passphrase and exists to restore everything; and a restore never deletes data the file
+could not carry. The classifiers are not merged: `scrub` (any JSON key of the backup), the saved
+tabs' filter (`savedws.ts`, pane environment) and `isSecretEnv` (row names) look at different things, and widening one into another
+would drop real fields (an `EnvRow`'s own `key`) or rows named like `AUTHOR`.
+
+**Every export is read back first (D8, UI-07).** Orchestra builds the file, then reads it with the importer's own checks in the mode
+it will be read with (`checkExport`, `full` for the encrypted one) before downloading, copying, encrypting or replacing a fixed file.
+A file the importer would refuse is never written (the old file stays) and the message gives the importer's reason; one it would read
+only in part is still written, and the message names what an import would leave out (tabs, panes, hosts, accounts, tags, themes,
+saved or closed tabs; whole entries only, not clipped text fields). The importer's list caps are now set above what a real profile
+holds: 500 tabs, 256 panes a tab (saved and recently closed tabs still keep at most 64 panes, as when they are saved), 2,000
+ignored folders; hosts (500) and accounts (100) stay at the encrypted backup's own caps. The overall ceiling stays: 5 MB of JSON
+(written without indentation when the indented text alone would cross it). The backend also refuses to write an encrypted file
+bigger than its importer reads (`MAX_FILE_BYTES` sealed, `MAX_ARMORED_BYTES` armoured: secrets and known hosts are added on top of
+the JSON).
 On the new computer you enter the passwords again and sign in to each agent again, or use the encrypted backup below (it carries `claude-token:` entries only if you
 tick *Also include Claude account tokens* at export).
 
@@ -1629,6 +1679,13 @@ destination have their "has a saved secret" flag cleared: going back to a copy b
 saved secret, never with the secret written for the new address. The newest copy is never the one pruned, even if the clock went back.
 The summary shows a warning while *Workspaces* is ticked (and when hosts carry a remote command or jump host): only import backups you
 made yourself. *Replace* needs the usual second click.
+
+**A restore is done only once it is saved (ENG-03).** After the safety copy, the preparatory host changes and the vault writes, the
+restored state is written to `state.json` and the write acknowledged (`flushState`) before the screen reports success and before
+the vault entries the import made obsolete are deleted. If that write fails, the import stays applied in the window only: no success
+message, nothing deleted (the state on disk may still name those entries), and the message points to the save banner's Retry and
+to the safety copy (it still names the vault entries the import already wrote). Those obsolete host entries are then left in Credential Manager (their flags are already cleared, so nothing
+uses them).
 
 ## Encrypted backup (with saved secrets)
 
@@ -1726,11 +1783,21 @@ An encrypted file is still imported as untrusted data (its panes run commands), 
 
 The encrypted export carries the **full** backup (`buildBackup(…, { full: true })`): the plain one plus, per pane, its remote Claude
 part (account, folder, conversation, kept-alive tmux name, name, `claude` arguments; never the host-reported account), tag, Super
-Intelligence level and local conversation id; saved tabs whole; the recently closed tabs; a `trust` block (below); and, in the
+Intelligence level and local conversation id; saved tabs whole; the recently closed tabs; each tab's and closed tab's link to its
+saved tab (only to a saved tab in the same file); a `trust` block (below); and, in the
 encrypted payload, the `known_hosts` keys of the backup's hosts (`knownHosts`: looked up where this PC's ssh would, `ssh -G` then
 `ssh-keygen -F`; `@revoked` and `@cert-authority` lines never count; at most 8 keys a host; a host behind a `HostKeyAlias` or another
 known_hosts file is skipped). The plain backup never carries any of this, and a plain file is never read `full`, whatever it holds
 (`parseBackup` only reads those parts for a decrypted format 3 file).
+
+**Saved-tab links (UI-12).** A link names a saved tab of the same file and nothing else: one that names no saved tab in the file is
+dropped when read. *Replace* restores the file's saved list with the same ids, so its links stay. *Merge* follows a link only to a saved
+tab the merge itself added (re-IDed if needed); a link to one it skipped (a saved tab already here) is dropped, so a file can never
+tie its tab to a saved tab of yours, which autosave would then overwrite. After a restore, with *Keep saved tabs up to date* on, a
+restored tab keeps its link only while its content is the same as its saved tab's (the import can change a tab, for example a remote
+pane restored without the trust opt-in), so the first save never writes a changed tab over a restored saved tab. With autosave off
+the links are kept as restored; turning autosave on later makes each linked tab rewrite its saved tab, as it does for any linked tab.
+One tab per saved tab, as always.
 
 **Restoring trust settings (rule change, stated and justified here).** A passphrase proves who knows it, not who made the file (and
 the PC name in the readable header is written by whoever made it; the import screen says so). So everything that widens what an

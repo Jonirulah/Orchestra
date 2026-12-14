@@ -39,7 +39,7 @@
   let busy = $state(false);
 
   function remove(id: string) {
-    if (armed === id) { armed = null; app.removeAccount(id); return; }
+    if (armed === id) { armed = null; void app.removeAccount(id); return; }
     armed = id;
     clearTimeout(armTimer);
     armTimer = window.setTimeout(() => (armed = null), 2600);
