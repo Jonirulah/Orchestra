@@ -64,8 +64,35 @@ pub(crate) fn get(key: &str) -> Option<String> {
     entry(key).ok()?.get_password().ok()
 }
 
+/// What a read of a vault entry says about it: there, explicitly not there, or unknown (Credential Manager could not be read).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Present,
+    Missing,
+    Unavailable,
+}
+
+/// Only `NoEntry` means "missing". An entry that is there but can't be decoded (or matches twice) is `Present`: it exists, and
+/// removing the account deletes it. Every other error (locked or unreachable Credential Manager, a platform failure) is
+/// `Unavailable`: the caller must not take it for a deleted entry (ACC-06: a transient error used to make startup drop an
+/// account's token flag for good).
+pub fn presence_of<T>(r: Result<T, keyring::Error>) -> Presence {
+    match r {
+        Ok(_) | Err(keyring::Error::BadEncoding(_)) | Err(keyring::Error::Ambiguous(_)) => Presence::Present,
+        Err(keyring::Error::NoEntry) => Presence::Missing,
+        Err(_) => Presence::Unavailable,
+    }
+}
+
+pub fn presence(key: &str) -> Presence {
+    match entry(key) {
+        Ok(e) => presence_of(e.get_password()),
+        Err(_) => Presence::Unavailable,
+    }
+}
+
 pub fn exists(key: &str) -> bool {
-    get(key).is_some()
+    presence(key) == Presence::Present
 }
 
 pub fn delete(key: &str) -> Result<(), String> {
@@ -88,9 +115,18 @@ pub fn secret_set(key: String, value: String) -> Result<(), String> {
     set(&key, &value)
 }
 
+/// `Ok(true)` / `Ok(false)` only when Credential Manager answered; an error when it could not be read (the UI keeps what it
+/// knew and checks again later).
 #[tauri::command]
-pub fn secret_exists(key: String) -> bool {
-    valid_key(&key).is_ok() && exists(&key)
+pub fn secret_exists(key: String) -> Result<bool, String> {
+    if valid_key(&key).is_err() {
+        return Ok(false);
+    }
+    match presence(&key) {
+        Presence::Present => Ok(true),
+        Presence::Missing => Ok(false),
+        Presence::Unavailable => Err("Windows Credential Manager could not be read".into()),
+    }
 }
 
 #[tauri::command]
@@ -472,6 +508,17 @@ mod tests {
     static CRED: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn only_no_entry_counts_as_missing() {
+        assert_eq!(presence_of::<String>(Ok("x".into())), Presence::Present);
+        assert_eq!(presence_of::<String>(Err(keyring::Error::NoEntry)), Presence::Missing);
+        // Anything else is not "missing": the flag must survive a locked or unreachable Credential Manager.
+        assert_eq!(presence_of::<String>(Err(keyring::Error::NoStorageAccess(Box::new(std::io::Error::other("locked"))))), Presence::Unavailable);
+        assert_eq!(presence_of::<String>(Err(keyring::Error::PlatformFailure(Box::new(std::io::Error::other("rpc"))))), Presence::Unavailable);
+        // There, but unreadable as text: it exists (its account's removal deletes it).
+        assert_eq!(presence_of::<String>(Err(keyring::Error::BadEncoding(vec![0xff]))), Presence::Present);
+    }
+
+    #[test]
     fn round_trip_in_the_credential_manager() {
         let _one = CRED.lock().unwrap_or_else(|e| e.into_inner());
         let k = scratch("rt");
@@ -494,7 +541,7 @@ mod tests {
         assert!(set("../x", "x").is_err());
         assert!(set("test:empty", "").is_err());
         assert!(set("test:long", &"x".repeat(MAX_SECRET_CHARS + 1)).is_err());
-        assert!(!secret_exists("with space".into()));
+        assert_eq!(secret_exists("with space".into()), Ok(false));
     }
 
     #[test]

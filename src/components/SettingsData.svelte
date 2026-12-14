@@ -5,7 +5,7 @@
   import { APP_VERSION, parseImport } from '../lib/settings.ts';
   import { t } from '../lib/i18n.ts';
   import {
-    ALL_PICKS, MAX_BACKUP_BYTES, anyPicked, backupFileName, buildBackup, mergeBackup, parseBackup, replaceFromBackup, serializeBackup,
+    ALL_PICKS, MAX_BACKUP_BYTES, anyPicked, backupFileName, buildBackup, checkExport, envForBackup, envPreview, exportLossText, mergeBackup, parseBackup, replaceFromBackup,
   } from '../lib/backup.ts';
   import type { BackupPicks, BackupSection, ParseBackupResult } from '../lib/backup.ts';
   import {
@@ -39,8 +39,14 @@
   });
 
   const snapshot = () => $state.snapshot(app.settings);
-  /** What "Copy as JSON" gives: the settings without the New session dialog's memory (this PC's hosts and accounts). */
-  const copyable = () => { const s = snapshot() as Record<string, unknown>; delete s.newSessionLast; return s; };
+  /** What "Copy as JSON" gives: the settings without the New session dialog's memory (this PC's hosts and accounts), and
+   *  without the agent variables unless the plain export's «Include their values» is ticked (D9; never secret-named ones). */
+  const copyable = () => {
+    const s = snapshot() as Record<string, unknown>;
+    delete s.newSessionLast;
+    if (pEnv) s.agentEnv = envForBackup(app.settings.agentEnv, true); else delete s.agentEnv;
+    return s;
+  };
 
   async function copyJson() {
     try {
@@ -48,8 +54,16 @@
       msg = { ok: true, text: t('settings.data.copied') };
     } catch (e) {
       msg = { ok: false, text: t('settings.data.copyFailed', { error: String(e) }) };
+    } finally {
+      pEnv = false;
     }
   }
+  // ---------- environment variables in an export (D9): the names are shown, the values travel only when ticked ----------
+  /** «Include their values» for the plain exports (download, copy, fixed file, Copy as JSON) and for the encrypted one: off by
+   *  default, never remembered, cleared after every attempt. */
+  let pEnv = $state(false);
+  let eEnv = $state(false);
+  const envNames = $derived(envPreview({ settings: app.settings, accounts: app.accounts }));
   function apply() {
     const r = parseImport(importText, snapshot());
     if (!r.ok) { msg = { ok: false, text: r.error }; return; }
@@ -74,13 +88,21 @@
   let bArmTimer: number | undefined;
   let fileInput = $state<HTMLInputElement>();
 
-  const backupJson = () => serializeBackup(buildBackup(app.backupExportState(), { appVersion: APP_VERSION }));
-  /** The encrypted backup carries the full one (remote panes, conversations, closed tabs, trust settings): see backup.ts. */
-  const fullJson = () => serializeBackup(buildBackup(app.backupExportState(), { appVersion: APP_VERSION, full: true }));
+  /** Builds an export and reads it back with the importer before anything is written (D8): `ok: false` = nothing to write. The
+   *  encrypted backup carries the full one (remote panes, conversations, closed tabs, trust settings): see backup.ts. */
+  const exportFor = (full: boolean) => {
+    const file = buildBackup(app.backupExportState(), { appVersion: APP_VERSION, full, includeEnv: full ? eEnv : pEnv });
+    return checkExport(file, { full });
+  };
+  /** A success message, plus what an import would leave out (if anything). */
+  const withLoss = (text: string, loss: Parameters<typeof exportLossText>[0]) => (loss ? `${text} ${exportLossText(loss)}` : text);
 
   function saveBackup() {
+    const c = exportFor(false);
+    pEnv = false;
+    if (!c.ok) { bMsg = { ok: false, text: c.error }; return; }
     const file = backupFileName();
-    const url = URL.createObjectURL(new Blob([backupJson()], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([c.json], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = file;
@@ -88,7 +110,7 @@
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 2000);
-    bMsg = { ok: true, text: t('settings.data.backup.saved', { file }) };
+    bMsg = { ok: !c.loss, text: withLoss(t('settings.data.backup.saved', { file }), c.loss) };
   }
   // ---------- fixed files ("Export now": Rust keeps the paths, the page only says which kind) ----------
   let targets = $state<be.BackupTargets>({});
@@ -111,10 +133,13 @@
   }
   async function exportPlainNow() {
     if (fBusy || !targets.plain) return;
+    const c = exportFor(false);
+    pEnv = false;
+    if (!c.ok) { fMsg = { ok: false, text: c.error }; return; }
     fBusy = true;
     try {
-      const path = await be.backupWritePlain(backupJson());
-      fMsg = { ok: true, text: t('settings.data.fixed.donePlain', { path }) };
+      const path = await be.backupWritePlain(c.json);
+      fMsg = { ok: !c.loss, text: withLoss(t('settings.data.fixed.donePlain', { path }), c.loss) };
     } catch (e) {
       fMsg = { ok: false, text: t(encErrorKey(e)) };
     } finally {
@@ -158,10 +183,12 @@
     eMsg = null;
     const cleared = t(tokenEntries.length ? 'settings.data.enc.formClearedTokens' : 'settings.data.enc.formCleared');
     try {
-      const r = await be.backupEncrypt(fullJson(), ePass, encBackupFileName(), secretsInUse(app.backupState().hosts),
+      const c = exportFor(true);
+      if (!c.ok) { eMsg = { ok: false, text: `${c.error} ${cleared}` }; return; }
+      const r = await be.backupEncrypt(c.json, ePass, encBackupFileName(), secretsInUse(app.backupState().hosts),
         { fixed, includeDevice: app.settings.backupDeviceName, includeTokens: eTokens, tokens: tokenEntries });
       eMsg = r
-        ? { ok: true, text: t('settings.data.enc.saved', { path: r.path, n: r.secrets.length }) }
+        ? { ok: !c.loss, text: withLoss(t('settings.data.enc.saved', { path: r.path, n: r.secrets.length }), c.loss) }
         : { ok: true, text: `${t('settings.data.enc.cancelled')} ${cleared}` };
     } catch (e) {
       eMsg = { ok: false, text: `${t(encErrorKey(e))} ${cleared}` };
@@ -172,14 +199,18 @@
       eConfirm = '';
       eShow = false;
       eTokens = false;
+      eEnv = false;
       eBusy = false;
     }
   }
 
   async function copyBackup() {
+    const c = exportFor(false);
+    pEnv = false;
+    if (!c.ok) { bMsg = { ok: false, text: c.error }; return; }
     try {
-      await be.copyText(backupJson());
-      bMsg = { ok: true, text: t('settings.data.backup.copied') };
+      await be.copyText(c.json);
+      bMsg = { ok: !c.loss, text: withLoss(t('settings.data.backup.copied'), c.loss) };
     } catch (e) {
       bMsg = { ok: false, text: t('settings.data.backup.copyFailed', { error: String(e) }) };
     }
@@ -407,7 +438,16 @@
       }
       if (plan) secretsLine = `${secretsLine} ${t('settings.data.trust.done', { n: plan.items.length })}`.trim();
     }
-    app.applyBackupState(next, closing);
+    // Nothing is reported as done before the restored state is on disk (ENG-03). If it can't be saved, the import is in this
+    // window only: no success message and nothing deleted (the state on disk may still name those entries); the save banner's
+    // Retry saves it, and the safety copy holds what was there before.
+    try {
+      await app.applyBackupState(next, closing, result.origin.workspaces);
+    } catch (err) {
+      bMsg = { ok: false, text: t('settings.data.backup.commitFailed', { error: String(err instanceof Error ? err.message : err), path: copyPath }) };
+      discardBackup();
+      return;
+    }
     // Vault entries no host uses any more after the import (a host id that now points elsewhere, or that is new here), except
     // what was just written: deleted, best effort (an encrypted export only carries the entries in use anyway).
     if (chosen.hosts) for (const k of staleAfterImport(cur.hosts, next.hosts, written)) void be.secretDelete(k).catch(() => {});
@@ -453,6 +493,22 @@
   </div>
 </div>
 
+{#snippet envChoice(checked: boolean, set: (v: boolean) => void)}
+  {#if envNames.custom.length || envNames.secret.length}
+    <div class="bk-env">
+      <b>{t('settings.data.env.label')}</b>
+      {#if envNames.custom.length}
+        <ul>
+          {#each envNames.custom as g, i (i)}<li>{g.account === undefined ? t('settings.data.env.global') : t('settings.data.env.account', { name: g.account })}: <code>{g.keys.join(', ')}</code></li>{/each}
+        </ul>
+        <label class="chk"><input type="checkbox" checked={checked} onchange={(e) => set((e.currentTarget as HTMLInputElement).checked)} /> {t('settings.data.env.include')}</label>
+        <small class="bk-note">{checked ? t('settings.data.env.includedNote') : t('settings.data.env.excludedNote')}</small>
+      {/if}
+      {#if envNames.secret.length}<small class="bk-note">{t('settings.data.env.secret', { names: envNames.secret.join(', ') })}</small>{/if}
+    </div>
+  {/if}
+{/snippet}
+
 <h4 class="grp">{t('settings.data.backup.title')}</h4>
 <p class="bk-hint">{t('settings.data.backup.hint')}</p>
 
@@ -463,6 +519,7 @@
     <button class="btn" onclick={copyBackup}>{t('settings.data.backup.copy')}</button>
   </div>
   <small class="bk-note">{t('settings.data.backup.exportNote')}</small>
+  {@render envChoice(pEnv, (v) => (pEnv = v))}
   <div class="bk-fixed">
     <b>{t('settings.data.fixed.label')}</b>
     {#if targets.plain}<code class="fx-path">{targets.plain}</code>{:else}<small class="bk-note">{t('settings.data.fixed.none')}</small>{/if}
@@ -492,6 +549,7 @@
     <label class="chk"><input type="checkbox" bind:checked={eTokens} /> {t('settings.data.enc.tokensLabel', { n: tokenEntries.length })}</label>
     {#if eTokens}<p class="s-msg err" role="alert">{t('settings.data.enc.tokensWarn')}</p>{/if}
   {/if}
+  {@render envChoice(eEnv, (v) => (eEnv = v))}
   <small class="bk-note">{t('settings.data.enc.fullNote')}</small>
   <div class="bk-fixed">
     <b>{t('settings.data.fixed.label')}</b>
@@ -653,6 +711,9 @@
   .trust ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 12px; color: var(--text); }
   .trust li { overflow-wrap: anywhere; }
   .trust li.warn { color: var(--bad); }
+  .bk-env { display: grid; gap: 5px; padding: 8px 11px; border-radius: 8px; border: 1px solid var(--border-strong); }
+  .bk-env ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; font-size: 12px; color: var(--text); }
+  .bk-env code { overflow-wrap: anywhere; }
   .bk-toggle { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
   @media (max-width: 560px) { .enc-pass { grid-template-columns: 1fr; } }
 </style>

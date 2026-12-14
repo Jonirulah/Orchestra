@@ -183,7 +183,7 @@ test('the store only feeds Claude accounts to quota, usage query, policy and the
   const sw = code.findIndex((l) => l.includes('async switchAccount('));
   assert.ok(code.slice(sw, sw + 6).some((l) => l.includes("providerOf(acc) !== 'claude'")), 'switchAccount refuses non-Claude targets');
   const rm = code.findIndex((l) => l.includes('removeAccount(id: string)'));
-  const rmBody = code.slice(rm, rm + 12);
+  const rmBody = code.slice(rm, rm + 24); // the body now starts with the awaited token delete (ACC-05)
   // The scanned kinds come from the descriptors (agentkinds.json): Claude's profiles and the kinds whose signed-in folders
   // are recognised on disk. Today exactly Claude and Antigravity, as when the line named them.
   assert.ok(rmBody.some((l) => l.includes("const scanned = kind.account.manager === 'claude' || !!kind.account.ownDirMarker;")), 'only scanned providers (Claude, Antigravity) are ignored on removal');

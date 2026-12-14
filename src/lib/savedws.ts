@@ -409,6 +409,9 @@ export function savedSig(s: Pick<SavedWorkspace, 'cols' | 'rows' | 'panes' | 'la
   return JSON.stringify([s.cols, s.rows, s.panes, s.layout ?? null, s.statusBarItems ?? null]);
 }
 
+/** Same content for autosave (a linked tab whose snapshot is this would rewrite nothing). */
+export const sameContent = (a: SavedWorkspace, b: SavedWorkspace): boolean => savedSig(a) === savedSig(b);
+
 /**
  * Autosave of a linked tab: the saved entry `id` takes the tab's content when it changed (keeping its id and name). A tab
  * with no panes never blanks it. Returns the same list when nothing changes (nothing to persist).
@@ -417,6 +420,16 @@ export function autosaveInto(list: SavedWorkspace[], id: string, snap: SavedWork
   const cur = list.find((s) => s.id === id);
   if (!cur || !snap.panes.length || savedSig(cur) === savedSig(snap)) return list;
   return list.map((s) => (s.id === id ? { ...snap, id: s.id, name: s.name } : s));
+}
+
+/**
+ * A linked tab is being closed: with autosave on, its saved entry takes the tab's last snapshot (the one Recently closed gets
+ * too), since the next save no longer finds the tab. Same rules as `autosaveInto` (never blanked by a tab without panes).
+ * Returns a copy of `snap` inside the list, never the object itself (Recently closed keeps its own).
+ */
+export function closeIntoSaved(list: SavedWorkspace[], id: string, snap: SavedWorkspace, autosave: boolean): SavedWorkspace[] {
+  if (!autosave) return list;
+  return autosaveInto(list, id, JSON.parse(JSON.stringify(snap)) as SavedWorkspace);
 }
 
 // ---------- the same conversation in two panes ----------
@@ -456,10 +469,13 @@ export function wholeTabOpenIn(count: number, conflicts: Map<number, { wsId: str
  * Merges a backup's saved entries with the current ones: one already there (same id, or same name and same content) is skipped; if the
  * name clashes with a different one, it comes in with a numbered name. Returns the new list and how many came in / were skipped.
  */
-export function mergeSaved(cur: readonly SavedWorkspace[], incoming: readonly SavedWorkspace[]): { list: SavedWorkspace[]; added: number; skipped: number } {
+export function mergeSaved(cur: readonly SavedWorkspace[], incoming: readonly SavedWorkspace[]): { list: SavedWorkspace[]; added: number; skipped: number; addedIds: Map<string, string> } {
   const list = [...cur];
   let added = 0;
   let skipped = 0;
+  /** Incoming id -> its id in `list`, for the entries this merge ADDED only (a link to a skipped one is never followed:
+   *  that entry is one already here, and a file must not tie its tab to it). */
+  const addedIds = new Map<string, string>();
   const sig = (s: SavedWorkspace) => JSON.stringify([s.cols, s.rows, s.panes, s.layout ?? null]);
   for (const s of incoming) {
     const same = list.find((x) => x.id === s.id) ?? findByName(list, s.name);
@@ -469,7 +485,8 @@ export function mergeSaved(cur: readonly SavedWorkspace[], incoming: readonly Sa
     let id = s.id;
     while (ids.has(id)) id = uid('sw');
     list.push({ ...s, id, name: uniqueName(s.name, list.map((x) => x.name)) });
+    if (!addedIds.has(s.id)) addedIds.set(s.id, id);
     added++;
   }
-  return { list, added, skipped };
+  return { list, added, skipped, addedIds };
 }

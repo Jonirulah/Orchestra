@@ -9,7 +9,9 @@ import { cleanUserName } from './panename.ts';
 import { ACCOUNT_COLORS, normalizeAccounts, normalizeHost, providerOf, restorableSpec, uid } from './model.ts';
 import type { Account, AgentAccess, Host, Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
 import { clampSettings } from './settings.ts';
-import { exportableEnv } from './agentenv.ts';
+import { CODE_MODE_ENV, exportableEnv, isSecretEnv } from './agentenv.ts';
+import type { EnvRow } from './agentenv.ts';
+import { SUBAGENT_ENVS } from './claudelaunch.ts';
 import { cleanLevel } from './simode.ts';
 import { cleanOverride } from './statusbar.ts';
 import { hostEditDrops, sameDestination } from './hostgrants.ts';
@@ -38,11 +40,15 @@ import type { SshOnlyAccount } from './sshonly.ts';
 
 export const BACKUP_APP = 'orchestra-backup';
 export const BACKUP_FORMAT = 1;
+/** The overall ceiling of a backup's JSON (same as Rust's `MAX_BACKUP_JSON_BYTES`): whatever the counts, a bigger file is refused. */
 export const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 
-/** Cap for each list: a file with more is absurd (or hostile) and is rejected entirely. */
+/** Cap for each list: a file with more is absurd (or hostile) and is rejected entirely. Tabs, panes and ignored folders are
+ *  set well above what a real profile holds (the app caps none of them; D8). Hosts and accounts stay where the encrypted
+ *  backup's own caps are (encbackup.rs `MAX_HOSTS`, `MAX_TOKENS`). Every export is still checked against all of them
+ *  (`checkExport`), and the byte ceiling above stays whatever the counts. */
 export const BACKUP_LIMITS = {
-  hosts: 500, accounts: 100, ignoredDirs: 200, workspaces: 50, panesPerWorkspace: 64, tracks: 8,
+  hosts: 500, accounts: 100, ignoredDirs: 2000, workspaces: 500, panesPerWorkspace: 256, tracks: 8,
   program: 520, args: 64, arg: 8192, cwd: 1024, envVars: 64, envKey: 128, envValue: 8192, title: 200,
 } as const;
 
@@ -106,6 +112,8 @@ export interface BackupFile {
   /** Full backup only: the closed-tabs list and the trust settings (applied only through the opt-in). */
   closedTabs?: ClosedTab[];
   trust?: TrustBlock;
+  /** The custom environment values were left out by choice (D9): an import keeps the ones already here. */
+  envExcluded?: true;
 }
 
 /** Already validated and clean: what the import dialog offers. */
@@ -127,6 +135,8 @@ export interface BackupSections {
   full?: boolean;
   closedTabs?: ClosedTab[];
   trust?: TrustBlock;
+  /** The file left the custom environment values out (D9): the ones here are kept. */
+  envExcluded?: boolean;
 }
 
 export interface BackupSummary {
@@ -353,6 +363,8 @@ function sanitizeWorkspaces(raw: unknown, full = false): WsResult {
     if (sbi) ws.statusBarItems = sbi;
     const mode = cleanMode(w.layout);
     if (mode) ws.layout = mode;
+    // Its link to a saved entry (full files only): kept only if the file's own saved list has that id (parseBackup).
+    if (full && goodId(w.savedId)) ws.savedId = w.savedId;
     out.push(ws);
   }
   return { workspaces: out, dropped };
@@ -444,6 +456,46 @@ function sanitizeAccounts(raw: unknown): Account[] {
   return out;
 }
 
+// ---------- environment variables (D9) ----------
+
+/** Rows written by Settings shortcuts (code mode, subagent caps): settings, not custom values; they always travel. */
+const SETTING_ENV = new Set<string>([CODE_MODE_ENV, ...SUBAGENT_ENVS].map((k) => k.toUpperCase()));
+export const isSettingEnv = (k: string): boolean => SETTING_ENV.has(k.trim().toUpperCase());
+
+/** The rows of a list that an export carries: never a secret-named one, and the custom ones only when `include`. */
+export function envForBackup(rows: readonly EnvRow[] | undefined, include: boolean): EnvRow[] {
+  return exportableEnv(rows).filter((r) => include || isSettingEnv(r.key));
+}
+
+/** The names the env choice is about, for its preview (never a value). `custom`: what the box adds (global first, then per
+ *  account); `secret`: names never exported whatever the box says. */
+export interface EnvPreview { custom: { account?: string; keys: string[] }[]; secret: string[] }
+export function envPreview(state: Pick<BackupState, 'settings' | 'accounts'>): EnvPreview {
+  const custom: EnvPreview['custom'] = [];
+  const secret = new Set<string>();
+  const add = (rows: readonly EnvRow[] | undefined, account?: string) => {
+    const keys = envForBackup(rows, true).filter((r) => !isSettingEnv(r.key)).map((r) => r.key.trim());
+    if (keys.length) custom.push(account === undefined ? { keys } : { account, keys });
+    for (const r of rows ?? []) if (r.key.trim() && isSecretEnv(r.key)) secret.add(r.key.trim());
+  };
+  add(state.settings.agentEnv);
+  for (const a of state.accounts) add(a.env, a.name);
+  return { custom, secret: [...secret] };
+}
+
+/**
+ * A list of rows after an import: the file's rows, plus the rows here the file could not hold. Secret-named rows never travel,
+ * so the ones here always stay; when the file left the custom values out (`excluded`), every custom row here stays too.
+ * A row of the file wins over one here with the same name (case-insensitive, as Windows reads them).
+ */
+export function restoreEnv(here: readonly EnvRow[] | undefined, file: readonly EnvRow[] | undefined, excluded: boolean): EnvRow[] {
+  const fromFile = (file ?? []).map((r) => ({ key: r.key, value: r.value }));
+  const taken = new Set(fromFile.map((r) => r.key.trim().toUpperCase()));
+  const keep = (here ?? []).filter((r) => r.key.trim() && !taken.has(r.key.trim().toUpperCase())
+    && (isSecretEnv(r.key) || (excluded && !isSettingEnv(r.key))));
+  return [...fromFile, ...keep.map((r) => ({ key: r.key, value: r.value }))];
+}
+
 // ---------- export ----------
 
 export function backupFileName(now: Date = new Date()): string {
@@ -473,8 +525,10 @@ function trustOf(state: BackupState): TrustBlock {
  * also each pane's remote Claude part, tag, level and conversation, the saved tabs and closed tabs whole, and the trust block;
  * an import applies the remote panes and trust only through its own opt-in.
  */
-export function buildBackup(state: BackupState, meta: { appVersion: string; now?: Date; full?: boolean }): BackupFile {
+export function buildBackup(state: BackupState, meta: { appVersion: string; now?: Date; full?: boolean; includeEnv?: boolean }): BackupFile {
   const full = meta.full === true;
+  /** D9: the custom environment values travel only when the user ticked it for this export (off by default). */
+  const includeEnv = meta.includeEnv === true;
   const settings = { ...clone(state.settings) } as Partial<Settings>;
   delete settings.usageQuery; // reads a token: only turned on from its dialog
   delete settings.remoteClaude; // sends a token to servers: only turned on by hand
@@ -485,7 +539,7 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
   // Trusting folders and skipping Claude permissions don't travel: they wouldn't be applied on import (importedSettings), so they aren't exported either.
   delete settings.claudeTrustFolder;
   delete settings.claudeBypass;
-  settings.agentEnv = exportableEnv(state.settings.agentEnv); // own variables: without the ones with secret-looking names
+  settings.agentEnv = envForBackup(state.settings.agentEnv, includeEnv); // never secret-named ones; custom ones only by choice
   const hosts = state.hosts.map((h) => {
     const o: Record<string, unknown> = {};
     // Not `claudeStatus`, `claudeShared` or `agentAccess` either: a host never brings them (see sanitizeHost / importedAccess); a
@@ -504,10 +558,13 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     const o: Record<string, unknown> = {};
     // No hasToken: the token stays in this computer's vault (like hasPassword on hosts).
     for (const k of ACCOUNT_KEYS) if (k !== 'env' && k !== 'hasToken' && a[k] !== undefined) o[k] = a[k];
-    const env = exportableEnv(a.env); // without the ones with secret-looking names (agentenv.ts)
+    const env = envForBackup(a.env, includeEnv); // never secret-named ones; custom ones only by choice
     if (env.length) o.env = env;
     return o as unknown as Account;
   });
+  const savedOut = normalizeSaved(clone(state.savedWorkspaces ?? []), { full });
+  /** A full backup keeps each tab's link to its saved entry (UI-12), only when that entry travels in the same file. */
+  const linkable = new Set(full ? savedOut.map((s) => s.id) : []);
   const workspaces: Workspace[] = state.workspaces.map((w) => {
     const ws: Workspace = {
       id: w.id, name: w.name, cols: [...w.cols], rows: [...w.rows],
@@ -537,10 +594,11 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     if (sbi) ws.statusBarItems = sbi;
     const mode = cleanMode(w.layout);
     if (mode) ws.layout = mode;
+    if (w.savedId && linkable.has(w.savedId)) ws.savedId = w.savedId;
     return ws;
   });
   const extra: Pick<BackupFile, 'closedTabs' | 'trust'> = full
-    ? { closedTabs: normalizeClosed(clone(state.closedTabs ?? []), { full: true }), trust: trustOf(state) }
+    ? { closedTabs: keepLinks(normalizeClosed(clone(state.closedTabs ?? []), { full: true }), linkable), trust: trustOf(state) }
     : {};
   return scrub({
     app: BACKUP_APP, format: BACKUP_FORMAT, appVersion: meta.appVersion, exportedAt: (meta.now ?? new Date()).toISOString(),
@@ -548,17 +606,68 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
     activeId: state.activeId, ignoredDirs: state.ignoredDirs.filter((d) => typeof d === 'string'),
     // Without live ids or secret environment (savedws.ts); a plain backup also without remote panes and conversations (read
     // without `full`, as a plain file is read back).
-    savedWorkspaces: normalizeSaved(clone(state.savedWorkspaces ?? []), { full }),
+    savedWorkspaces: savedOut,
     ...extra,
     // `last` is local (which account this PC opened last): it doesn't travel.
     accountTags: normalizeTags(pruneTags(state.accountTags ?? [], state.accounts, state.sshOnlyAccounts ?? []), { keepLast: false }),
     // Name, color and marker only: the token stays in this computer's vault, `hasToken` doesn't travel.
     sshOnlyAccounts: exportSshOnly(state.sshOnlyAccounts ?? []),
+    ...(includeEnv ? {} : { envExcluded: true as const }),
   });
 }
 
 export function serializeBackup(b: BackupFile): string {
   return JSON.stringify(b, null, 2);
+}
+
+/** What reading an export back would not bring (counts), when the importer accepts it. */
+export interface ExportLoss { workspaces: number; panes: number; hosts: number; accounts: number; tags: number; themes: number; saved: number; closed: number }
+export type ExportCheck = { ok: true; json: string; loss: ExportLoss | null } | { ok: false; error: string };
+
+/**
+ * Reads a generated backup back with the importer, in the mode it will be read with (`full` for the encrypted one), before it
+ * is saved, copied or encrypted (D8, UI-07): a file the importer would refuse is never written (`ok: false`, with the
+ * importer's own reason), and one it would read only in part says what it would leave out (`loss`, still written: a profile
+ * with one odd pane can still be backed up, and the user is told).
+ */
+export function checkExport(file: BackupFile, opts: { full: boolean }): ExportCheck {
+  const full = opts.full;
+  // Indented for people to read; without the indentation when that alone would cross the ceiling.
+  let json = serializeBackup(file);
+  if (new TextEncoder().encode(json).length > MAX_BACKUP_BYTES) json = JSON.stringify(file);
+  const bytes = new TextEncoder().encode(json).length;
+  if (bytes > MAX_BACKUP_BYTES) {
+    return { ok: false, error: t('settings.data.backup.errExportTooBig', { size: (bytes / 1048576).toFixed(1), mb: Math.round(MAX_BACKUP_BYTES / 1048576) }) };
+  }
+  const r = parseBackup(json, { full });
+  if (!r.ok) return { ok: false, error: t('settings.data.backup.errExportRejected', { error: r.error }) };
+  const sec = r.sections;
+  const panes = (ws: readonly { panes: readonly unknown[] }[]) => ws.reduce((n, w) => n + w.panes.length, 0);
+  const loss: ExportLoss = {
+    workspaces: file.workspaces.length - sec.workspaces.length,
+    panes: panes(file.workspaces) - panes(sec.workspaces) + panes(file.savedWorkspaces) - panes(sec.savedWorkspaces ?? [])
+      + panes(file.closedTabs ?? []) - panes(sec.closedTabs ?? []),
+    hosts: file.hosts.length - sec.hosts.length,
+    accounts: file.accounts.length + file.sshOnlyAccounts.length - sec.accounts.length - (sec.sshOnlyAccounts?.length ?? 0),
+    tags: file.accountTags.length - (sec.accountTags?.length ?? 0),
+    themes: file.customThemes.length - sec.customThemes.length,
+    saved: file.savedWorkspaces.length - (sec.savedWorkspaces?.length ?? 0),
+    closed: (file.closedTabs?.length ?? 0) - (sec.closedTabs?.length ?? 0),
+  };
+  return { ok: true, json, loss: Object.values(loss).some((n) => n > 0) ? loss : null };
+}
+
+const LOSS_KEYS = {
+  workspaces: 'settings.data.backup.lossWorkspaces', panes: 'settings.data.backup.lossPanes', hosts: 'settings.data.backup.lossHosts',
+  accounts: 'settings.data.backup.lossAccounts', tags: 'settings.data.backup.lossTags', themes: 'settings.data.backup.lossThemes', saved: 'settings.data.backup.lossSaved',
+  closed: 'settings.data.backup.lossClosed',
+} as const satisfies Record<keyof ExportLoss, string>;
+
+/** The sentence naming what an import would leave out (empty when nothing). */
+export function exportLossText(loss: ExportLoss | null): string {
+  if (!loss) return '';
+  const parts = (Object.keys(loss) as (keyof ExportLoss)[]).filter((k) => loss[k] > 0).map((k) => t(LOSS_KEYS[k], { n: loss[k] }));
+  return t('settings.data.backup.exportLoss', { list: parts.join(', ') });
 }
 
 // ---------- import: read and validate (touching nothing) ----------
@@ -620,6 +729,7 @@ export function parseBackup(input: string, opts: { full?: boolean } = {}): Parse
     ignoredDirs: dirsRaw.filter((d): d is string => typeof d === 'string').map((d) => d.slice(0, 500)),
   };
   if (typeof raw.activeId === 'string' && ws.workspaces.some((w) => w.id === raw.activeId)) sections.activeId = raw.activeId;
+  if (raw.envExcluded === true) sections.envExcluded = true;
   if (Array.isArray(raw.savedWorkspaces)) sections.savedWorkspaces = normalizeSaved(raw.savedWorkspaces, { full });
   if (full) {
     sections.full = true;
@@ -627,6 +737,10 @@ export function parseBackup(input: string, opts: { full?: boolean } = {}): Parse
     const tr = parseTrust(raw.trust);
     if (tr) sections.trust = tr;
   }
+  // Links to saved entries name the FILE's saved list: one that names no entry in it is dropped (never an entry here).
+  const fileSaved = new Set((sections.savedWorkspaces ?? []).map((s) => s.id));
+  for (const w of sections.workspaces) if (w.savedId !== undefined && !fileSaved.has(w.savedId)) delete w.savedId;
+  if (sections.closedTabs) sections.closedTabs = keepLinks(sections.closedTabs, fileSaved);
   // SSH-only accounts: their own list, never a folder account; never `hasToken` (the token doesn't travel); an id the file
   // also gives a folder account is dropped (one id = one vault entry).
   if (Array.isArray(raw.sshOnlyAccounts)) sections.sshOnlyAccounts = normalizeSshOnly(raw.sshOnlyAccounts, sections.accounts.map((a) => a.id), { keepToken: false });
@@ -686,10 +800,12 @@ function emptyReport(mode: BackupReport['mode']): BackupReport {
 }
 
 /** File settings over the current ones: `usageQuery`, `mcpExposeLocal`, `claudeTrustFolder`, `claudeBypass` and `remoteClaude` stay as they are; a custom theme that doesn't exist falls back to the built-in one. */
-function importedSettings(cur: Settings, imp: Settings, themes: readonly ThemeDef[], themeMap: Map<string, string>): Settings {
+function importedSettings(cur: Settings, imp: Settings, themes: readonly ThemeDef[], themeMap: Map<string, string>, envExcluded = false): Settings {
   // They grant access to data or terminals, or free rein to Claude: only changed by hand (their dialogs or Settings).
   const s = clampSettings({ ...imp, usageQuery: cur.usageQuery, mcpExposeLocal: cur.mcpExposeLocal, claudeTrustFolder: cur.claudeTrustFolder, claudeBypass: cur.claudeBypass, remoteClaude: cur.remoteClaude, hostClickClaude: cur.hostClickClaude, autoRotateRemote: cur.autoRotateRemote, remoteAgentEnv: cur.remoteAgentEnv, newSessionLast: cur.newSessionLast });
   // `newSessionLast`: the New session dialog's last choice names this PC's hosts and accounts: never taken from a file (`cur`'s, or none).
+  // Variables: the rows here the file could not hold stay (secret-named ones, and every custom one when it left them out).
+  s.agentEnv = restoreEnv(cur.agentEnv, imp.agentEnv, envExcluded);
   const mapped = themeMap.get(s.theme);
   if (mapped) s.theme = mapped;
   if (!hasTheme(s.theme, themes)) s.theme = DEFAULT_THEME;
@@ -923,12 +1039,20 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
       report.workspacesAdded++;
       report.panesAdded += w.panes.length;
     }
+    /** File saved id -> the entry this merge added for it. A link to an entry that was skipped (one already here) is dropped. */
+    let savedMap = new Map<string, string>();
     if (src.savedWorkspaces?.length) {
       for (const s of src.savedWorkspaces) for (const p of s.panes) { remapPane(p, hostMap, accMap); if (src.full) mapFull(p, ctx(), false); }
       const m = mergeSaved(state.savedWorkspaces ?? [], src.savedWorkspaces);
       state.savedWorkspaces = m.list;
+      savedMap = m.addedIds;
       report.savedAdded = m.added;
       report.savedSkipped = m.skipped;
+    }
+    for (const w of state.workspaces) {
+      if (!fileWs.includes(w.id) || w.savedId === undefined) continue;
+      const to = savedMap.get(w.savedId);
+      if (to) w.savedId = to; else delete w.savedId;
     }
     if (src.full && src.closedTabs?.length) {
       let list = state.closedTabs ?? [];
@@ -937,15 +1061,17 @@ export function mergeBackup(current: BackupState, backup: BackupSections, picks:
       for (const c of [...src.closedTabs].reverse()) {
         if (have.has(c.id)) continue;
         for (const p of c.panes) { remapPane(p, hostMap, accMap); mapFull(p, ctx(), false); }
-        const { savedId: _s, ...rest } = c; // its link names the file's saved tabs
-        list = pushClosed(list, rest).list;
+        // Its link names the file's saved tabs: followed only to an entry this merge added.
+        const { savedId: fileLink, ...rest } = c;
+        const to = fileLink ? savedMap.get(fileLink) : undefined;
+        list = pushClosed(list, to ? { ...rest, savedId: to } : rest).list;
       }
       state.closedTabs = list;
     }
   }
 
   if (picks.settings && src.settings) {
-    state.settings = importedSettings(current.settings, src.settings, state.customThemes, themeMap);
+    state.settings = importedSettings(current.settings, src.settings, state.customThemes, themeMap, src.envExcluded === true);
     report.settings = true;
   } else if (!hasTheme(state.settings.theme, state.customThemes)) {
     state.settings = { ...state.settings, theme: DEFAULT_THEME };
@@ -1041,7 +1167,13 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
       state.accounts = src.accounts.map((a) => {
         if (sshKeys.has(idKey(a.id))) { const id = freeId(taken, () => uid('acc')); taken.push(id); return { ...a, id, hasToken: undefined }; }
         return hadToken.has(idKey(a.id)) && providerOf(a) === 'claude' ? { ...a, hasToken: true } : a;
-      }).map((a) => { if (a.hasToken === undefined) delete a.hasToken; return a; });
+      }).map((a) => {
+        if (a.hasToken === undefined) delete a.hasToken;
+        // The same account here (same id, kind and folder): the variables the file could not hold stay (restoreEnv).
+        const here = current.accounts.find((x) => x.id === a.id && providerOf(x) === providerOf(a) && normDir(x.dir) === normDir(a.dir));
+        if (here) { const env = restoreEnv(here.env, a.env, src.envExcluded === true); if (env.length) a.env = env; else delete a.env; }
+        return a;
+      });
       src.accounts.forEach((a, i) => accMap.set(a.id, state.accounts[i].id)); // same order; re-IDed ones map to their new id
       state.ignoredDirs = src.ignoredDirs;
       report.accountsAdded = src.accounts.length;
@@ -1093,8 +1225,11 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     accMap: Object.fromEntries(accMap),
     addedAccounts: [...accMap.values()],
   };
+  /** The saved list this restore ends with comes from the file (same ids) only when the file has one: links survive then. */
+  const fileSaved = new Set(picks.workspaces && src.savedWorkspaces ? src.savedWorkspaces.map((s) => s.id) : []);
   if (picks.workspaces && src.workspaces.length) {
     if (src.full) for (const w of src.workspaces) for (const p of w.panes) mapFull(p, ctx, true);
+    for (const w of src.workspaces) if (w.savedId !== undefined && !fileSaved.has(w.savedId)) delete w.savedId;
     state.workspaces = src.workspaces;
     state.activeId = src.activeId ?? src.workspaces[0].id;
     origin.workspaces = src.workspaces.map((w) => w.id);
@@ -1108,18 +1243,23 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
     report.savedAdded = src.savedWorkspaces.length;
   }
   if (picks.workspaces && src.full && src.closedTabs) {
-    // Their links to saved tabs name the file's ids: dropped (a reopened tab is simply not linked).
-    for (const c of src.closedTabs) { delete c.savedId; for (const p of c.panes) mapFull(p, ctx, false); }
+    // Their links name the file's saved tabs: kept when that list is the one restored (same ids), dropped otherwise.
+    for (const c of src.closedTabs) { if (c.savedId !== undefined && !fileSaved.has(c.savedId)) delete c.savedId; for (const p of c.panes) mapFull(p, ctx, false); }
     state.closedTabs = src.closedTabs;
     origin.closed = src.closedTabs.map((c) => c.id);
   }
   if (picks.settings && src.settings) {
-    state.settings = importedSettings(current.settings, src.settings, state.customThemes, new Map());
+    state.settings = importedSettings(current.settings, src.settings, state.customThemes, new Map(), src.envExcluded === true);
     report.settings = true;
   } else if (!hasTheme(state.settings.theme, state.customThemes)) {
     state.settings = { ...state.settings, theme: DEFAULT_THEME };
   }
   return { state, report, hostMap, origin };
+}
+
+/** Closed tabs whose link names an entry outside `ids` lose it. */
+function keepLinks(list: ClosedTab[], ids: ReadonlySet<string>): ClosedTab[] {
+  return list.map((c) => { if (c.savedId === undefined || ids.has(c.savedId)) return c; const o = { ...c }; delete o.savedId; return o; });
 }
 
 /** Subscription links that name no Claude account of `st` (or the account itself) are dropped, in both lists. */

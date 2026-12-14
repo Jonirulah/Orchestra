@@ -115,6 +115,8 @@ import { uploadDest } from './imagepaste.ts';
 import type { UploadDest } from './imagepaste.ts';
 import { byPane, treeQuiet, type PaneUse, type TreeReading } from './paneres.ts';
 import { safetyCopyJson } from './safetycopy.ts';
+import { createWithSecret, deleteTokenFor, verifyTokenFlags } from './vaultops.ts';
+import type { DeleteOutcome } from './vaultops.ts';
 import { applyDrops, destinationKey, hostEditDrops, lostGrants, sameDestination } from './hostgrants.ts';
 import type { HostDrops } from './hostgrants.ts';
 
@@ -2188,12 +2190,21 @@ class AppState {
     this.setting('agentEnv', setSubagents($state.snapshot(this.settings.agentEnv) as EnvRow[], key, value));
   }
 
-  /** Removes the account from Orchestra's list. Doesn't touch the folder; it isn't re-added by itself when scanning. */
-  removeAccount(id: string): void {
-    const acc = this.accountById(id);
+  /** Account ids whose removal is waiting for the vault (a second click must not start a second one). */
+  private removing = new Set<string>();
+
+  /** Removes the account from Orchestra's list. Doesn't touch the folder; it isn't re-added by itself when scanning. Its token
+   *  goes first, awaited (ACC-05): if Credential Manager refuses, the account stays, so its card can still remove the token. */
+  async removeAccount(id: string): Promise<void> {
+    if (this.removing.has(id) || !this.accountById(id)) return;
+    this.removing.add(id);
+    let gone: DeleteOutcome;
+    try { gone = await deleteTokenFor(tokenKey(id), !!this.accountById(id)?.hasToken, be.secretDelete); } finally { this.removing.delete(id); }
+    const acc = this.accountById(id); // read again: the list may have changed meanwhile
     if (!acc) return;
+    if (!gone.ok) { this.toast(t('store.toast.removeTokenFailed', { name: displayName(acc.name), error: gone.error })); return; }
+    if (gone.warning && providerOf(acc) === 'claude') this.toast(t('store.toast.removeTokenUnsure', { name: displayName(acc.name), error: gone.warning }));
     const loginHosts = this.hostsWithLogin(id), loginPanes = this.livePlainLoginPanes(id); // before the prune and the demotion
-    if (acc.hasToken) void be.secretDelete(tokenKey(acc.id)).catch(() => {}); // the token goes with the account
     this.relinkBefore(id);
     this.accounts = this.accounts.filter((a) => a.id !== id);
     delete this.providerStatus[id];
@@ -4477,11 +4488,13 @@ class AppState {
     this.toast(t('store.toast.tokenRemoved', { name: displayName(a.name) }));
   }
 
-  /** Drops the token flag of accounts whose vault entry is gone. */
+  /** Drops the token flag of accounts whose vault entry is gone. Only an explicit "not there" drops it (ACC-06): when
+   *  Credential Manager can't be read the flag stays (checked again at the next start) and the user is told. */
   private async checkTokens(): Promise<void> {
-    await Promise.all([...this.accounts, ...this.sshOnlyAccounts].filter((a) => a.hasToken).map(async (a) => {
-      try { if (!(await be.secretExists(tokenKey(a.id)))) delete a.hasToken; } catch { /* keep: checked again at the next start */ }
-    }));
+    const flagged = [...this.accounts, ...this.sshOnlyAccounts].filter((a) => a.hasToken);
+    const r = await verifyTokenFlags(flagged.map((a) => a.id), tokenKey, be.secretExists);
+    for (const a of flagged) if (r.missing.includes(a.id)) delete a.hasToken;
+    if (r.unavailable.length) this.toast(t('store.toast.tokensUnchecked', { n: r.unavailable.length }));
   }
 
   // ---------- SSH-only accounts (only a token; see sshonly.ts) ----------
@@ -4497,14 +4510,25 @@ class AppState {
     if (withToken && !validToken(token)) { this.toast(t('store.toast.tokenInvalid')); return false; }
     if (this.sshOnlyAccounts.length >= SSH_ONLY_LIMITS.count) { this.toast(t('store.toast.sshOnlyFull', { n: SSH_ONLY_LIMITS.count })); return false; }
     const id = freeId([...this.accounts, ...this.sshOnlyAccounts].map((a) => a.id), () => uid('acc'));
-    if (withToken) {
-      try { await be.secretSet(tokenKey(id), token.trim()); } catch (e) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return false; }
-    }
-    this.sshOnlyAccounts.push({
-      id, name, provider: 'claude', sshOnly: true, ...(withToken ? { hasToken: true as const } : {}),
-      color: ACCOUNT_COLORS[(this.accounts.length + this.sshOnlyAccounts.length) % ACCOUNT_COLORS.length],
+    // The token first, then the account, and the state with it saved and acknowledged before reporting success (ENG-04). If
+    // that save fails, the account and its token are taken back (a token must never stay behind without its account); if the
+    // token can't be deleted either, the account stays, so its card can remove it.
+    const key = tokenKey(id);
+    const r = await createWithSecret({
+      ...(withToken ? { writeSecret: () => be.secretSet(key, token.trim()), deleteSecret: () => be.secretDelete(key) } : {}),
+      add: () => this.sshOnlyAccounts.push({
+        id, name, provider: 'claude', sshOnly: true, ...(withToken ? { hasToken: true as const } : {}),
+        color: ACCOUNT_COLORS[(this.accounts.length + this.sshOnlyAccounts.length) % ACCOUNT_COLORS.length],
+      }),
+      commit: () => this.flushState(),
+      unadd: () => { this.sshOnlyAccounts = this.sshOnlyAccounts.filter((a) => a.id !== id); this.persist(); },
     });
-    this.persistNow(); // at once: the vault entry already exists, it must not outlive a crash without its account
+    if (!r.ok) {
+      if (r.stage === 'secret') this.toast(t('store.toast.tokenSaveFailed', { error: r.error }));
+      else if (r.stage === 'commit') this.toast(t('store.toast.accountNotSaved', { name, error: r.error }));
+      else { this.toast(t('store.toast.accountKeptUnsaved', { name, error: r.error, cleanup: r.cleanupError })); return true; } // it exists: its card can remove it
+      return false;
+    }
     this.toast(t(withToken ? 'store.toast.sshOnlyCreated' : 'remote.login.toast.createdNoToken', { name }));
     return true;
   }
@@ -4615,10 +4639,15 @@ class AppState {
   /** Removes an SSH-only account and its token. Its token is all it is, so removing the token removes the account. If the
    *  vault entry can't be deleted the account stays (no orphaned token left behind without a way to remove it). */
   async removeSshOnlyAccount(id: string): Promise<void> {
-    const a = this.sshOnlyAccounts.find((x) => x.id === id);
-    if (!a) return;
+    if (this.removing.has(id) || !this.sshOnlyAccounts.some((x) => x.id === id)) return;
+    this.removing.add(id);
     // Without a token (an account used only through its own login on servers) there is no entry to keep it for.
-    try { await be.secretDelete(tokenKey(a.id)); } catch (e) { if (a.hasToken) { this.toast(t('store.toast.tokenSaveFailed', { error: String(e) })); return; } }
+    let gone: DeleteOutcome;
+    try { gone = await deleteTokenFor(tokenKey(id), !!this.sshOnlyAccounts.find((x) => x.id === id)?.hasToken, be.secretDelete); } finally { this.removing.delete(id); }
+    const a = this.sshOnlyAccounts.find((x) => x.id === id); // read again after the wait
+    if (!a) return;
+    if (!gone.ok) { this.toast(t('store.toast.removeTokenFailed', { name: displayName(a.name), error: gone.error })); return; }
+    if (gone.warning) this.toast(t('store.toast.removeTokenUnsure', { name: displayName(a.name), error: gone.warning }));
     this.relinkBefore(id);
     const loginHosts = this.hostsWithLogin(id), loginPanes = this.livePlainLoginPanes(id); // before the prune and the demotion
     this.sshOnlyAccounts = this.sshOnlyAccounts.filter((x) => x.id !== id);
@@ -5022,6 +5051,13 @@ class AppState {
     const ws = this.workspaces.find((w) => w.id === id);
     // Into the closed-tabs list first (with its conversations and held panes), so it can be reopened as it was.
     const snap = ws ? this.snapshotOf(id, ws.name) : null;
+    // A linked tab closed before its autosave ran (UI-11): its saved entry takes this same last snapshot now, since once the
+    // tab is gone no save can find it.
+    if (ws?.savedId && snap) {
+      const list = $state.snapshot(this.savedWorkspaces) as SavedWorkspace[];
+      const next = SW.closeIntoSaved(list, ws.savedId, snap, this.settings.autosaveTabs);
+      if (next !== list) this.savedWorkspaces = next;
+    }
     if (ws && snap && snap.panes.length) {
       const closed: SW.ClosedTab = { ...snap, name: ws.name, closedAt: Date.now(), ...(ws.savedId ? { savedId: ws.savedId } : {}) };
       const r = SW.pushClosed($state.snapshot(this.closedTabs) as SW.ClosedTab[], closed);
@@ -5581,8 +5617,11 @@ class AppState {
   /**
    * Writes the result of `mergeBackup` / `replaceFromBackup`. `closePanes` = ids of current panes closed first
    * (their processes are killed; the new ones launch by themselves when mounted, without reloading the window: reloading would leave the old PTYs alive and orphaned).
+   * Resolves once the restored state is on disk and rejects if it could not be saved (ENG-03): the caller reports success,
+   * and deletes what the restore made obsolete, only after that.
    */
-  applyBackupState(next: BackupState, closePanes: readonly string[] = []): void {
+  async applyBackupState(next: BackupState, closePanes: readonly string[] = [], fileTabs: readonly string[] = []): Promise<void> {
+    const restoredTabs = new Set(fileTabs); // the tabs that came from the file (`origin.workspaces`)
     this.dropsOnClose(closePanes);
     for (const id of closePanes) { this.conn.closed(id); this.forgetRemoteWatch(id); T.dispose(id); delete this.live[id]; }
     const before = new Map(($state.snapshot(this.hosts) as Host[]).map((h) => [h.id, h]));
@@ -5620,11 +5659,21 @@ class AppState {
     this.applyAppearance();
     this.syncAccounts();
     this.pruneQuickHosts(); // the panes a Replace closed took their quick connections with them
-    this.persistNow();
+    // A link a full backup restored (UI-12) stays only while the tab is what its saved entry holds: the import may have changed
+    // the tab (remote panes without the trust opt-in, demoted panes), and with autosave on the first save would write that
+    // over the saved entry.
+    if (this.settings.autosaveTabs) for (const w of this.workspaces) {
+      if (!w.savedId || !restoredTabs.has(w.id)) continue;
+      const cur = this.savedWorkspaces.find((x) => x.id === w.savedId);
+      const snap = cur ? this.snapshotOf(w.id, cur.name) : null;
+      if (!cur || !snap || !SW.sameContent($state.snapshot(cur) as SavedWorkspace, snap)) delete w.savedId;
+    }
+    const saved = this.flushState(); // started now; awaited below, after the side jobs are under way
     void this.prepareUsage();
     this.applySi();
     void this.prepareCodexHooks(); // codex-x
     void this.applyMcp();
+    await saved;
   }
 }
 
