@@ -3,9 +3,15 @@
 Orchestra runs on your machine, with your user's permissions, and talks only to `127.0.0.1` and to the SSH hosts you configure.
 It sends no telemetry. The exceptions: the **update check** (reads `latest.json` of the GitHub release), the **opt-in usage
 query** (off by default, see below), which makes one read-only request to `api.anthropic.com` per signed-in account when you
-turn it on, and the **Second Opinion** addon when you enable it (it sends the question and the context you allow to the model
-providers you configured, after its privacy filter). The agent CLIs you launch (Claude Code, Codex, Antigravity…) talk to their
-own services, as they do outside Orchestra.
+turn it on, the **Second Opinion** addon when you enable it (it sends the question and the context you allow to the model
+providers you configured, after its privacy filter), the **DNS lookups** of SSH host names for their country flags (on by default,
+no address goes to a geolocation service: see [Country flags of SSH hosts](#country-flags-of-ssh-hosts)), and the **MCP server
+tests** of the MCP view, only when you press *Test*: Orchestra itself sends `initialize` and `tools/list`, with the headers
+configured for it, to the URL of an HTTP server you configured (or, for a legacy SSE server, to the endpoint that server names,
+which may be on another host), and starts the command of a stdio server, which may go online on its own (see [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts)). With the opt-in
+[Remote Claude](#remote-claude-opt-in-an-account-token-on-an-ssh-host), a Claude account token you saved goes to the SSH host and,
+by design, into the environment of the remote `claude` process. The agent CLIs you launch (Claude Code, Codex, Antigravity…) talk
+to their own services, as they do outside Orchestra.
 
 ## What is stored and where
 
@@ -21,8 +27,41 @@ own services, as they do outside Orchestra.
 | MCP jobs index and transfer settings | `…\mcp\jobs.json`, `…\mcp\host-ops.json` | Job id → host (no output); optional limits for file transfers and jobs (see below). |
 | Last Claude session per pane | in `state.json` (`lastSession`: session UUID + account folder) | Not secret. Only used to build `claude --resume <id>` on restart (see below). |
 | Limit marks and remote usage per account | in `state.json` (`accountLimits`: account id → epoch seconds; account id → 5 h / 7 d percentages, reset times and report time) | Not secret. Validated on load (known account ids, finite values in range, nothing expired, at most 200 entries); not in backups. See [Switching account on usage limit](#switching-account-on-usage-limit). |
-| Claude credentials | untouched | Orchestra never writes Claude's files on this computer (on an SSH host it writes one `statusLine` entry only when you confirm it, see *Claude status from SSH hosts*). By default it never reads OAuth tokens either (only the identity block of `.claude.json`). The one exception is the opt-in usage query below. |
-| Remote Claude account tokens (opt-in) | Windows Credential Manager, service `dev.orchestra.app`, entry `claude-token:<account id>` | A `claude setup-token` token you paste. Write-only from the UI; `state.json` keeps only the flag `hasToken`; never in backups. Leaves the vault only to be typed into a remote Claude pane's SSH session (see [Remote Claude](#remote-claude-opt-in-an-account-token-on-an-ssh-host)). Also the only thing a *token-only* account is ([below](#token-only-accounts)). |
+| Claude credentials | untouched | Orchestra never writes Claude's credentials (`.credentials.json`) on this computer. It changes Claude's configuration files here only through opt-in settings or an action you take (creating an account, folder trust, Claude themes, the MCP view's *Apply* and *Undo*, registering the Second Opinion addon): see [Claude's files on this computer](#claudes-files-on-this-computer). On an SSH host it writes one `statusLine` entry only when you confirm it, see *Claude status from SSH hosts*. By default it never reads OAuth tokens either. The one exception is the opt-in usage query below. |
+| MCP view backups | `…\mcp-backups\` (`journal.json`, `files\…`) | A full copy of each agent configuration file the MCP view (or the Second Opinion registration) changes, before and after each *Apply* (last 10 per file), for *Undo*. They hold whatever those files hold (MCP `env` and header values included), so they are **as sensitive as the originals**. See [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts). |
+| Remote Claude account tokens (opt-in) | Windows Credential Manager, service `dev.orchestra.app`, entry `claude-token:<account id>` | A `claude setup-token` token you paste. Write-only from the UI; `state.json` keeps only the flag `hasToken`; never in the plain backup, and in the encrypted backup only if you tick *Also include Claude account tokens* at export (see [Encrypted backup](#encrypted-backup-with-saved-secrets)). Leaves the vault only to be typed into a remote Claude pane's SSH session (or, opted in, into an encrypted backup); there, by design, it is in the environment of the remote `claude` process, which the commands Claude runs inherit (see [Remote Claude](#remote-claude-opt-in-an-account-token-on-an-ssh-host) and its residual risks). Also the only thing a *token-only* account is ([below](#token-only-accounts)). |
+
+## Claude's files on this computer
+
+Orchestra never writes Claude's credentials (`.credentials.json`). It writes Claude's configuration files only in these cases, each
+off by default or started by you:
+
+- **Creating a Claude account** makes its folder, copies `~\.claude\CLAUDE.md` and `settings.json` into it (when the new folder
+  has none) and adds junctions to `projects`, `agents`, `skills` and `plugins` of `~\.claude` (`src-tauri/src/accounts.rs`).
+- **Folder trust** (Settings → Agents, *Don’t ask to trust the folder*, `claudeTrustFolder`, off by default; never imported from a
+  pasted JSON or a plain backup, `NEVER_IMPORTED_KEYS`, only by the encrypted backup's explicit trust restore). Before every launch
+  of a local Claude pane, Orchestra sets `projects[<folder>].hasTrustDialogAccepted = true` in the `.claude.json` of that pane's
+  account (`<CLAUDE_CONFIG_DIR>\.claude.json`, or `~\.claude.json` for the default account; `src-tauri/src/claude_trust.rs`). The
+  folder is the pane's, or Orchestra's own working folder when the pane has none. It writes only when the mark is not already
+  there, takes Claude's own lock (and skips the write if the lock stays busy for 1.5 s), changes only that value or inserts that
+  entry in the text (the rest stays byte for byte) and replaces the file through a temporary file; a file that is missing or is not
+  JSON is left alone. The mark is Claude's own: it stays after Orchestra exits, applies to every Claude session of that account in
+  that folder (also ones started outside Orchestra), and **turning the setting off does not remove marks already written** (to
+  remove one, edit the file).
+- **Claude themes** (Settings → Terminal → *Themes for Claude Code*, off by default, or its *Install now*): Orchestra writes its
+  own themes as `<account>\themes\orchestra-*.json` in every Claude account folder and deletes its stale ones (other theme files
+  are never touched). With the themes on, `claudeThemeSet` also sets the `theme` key of each account's `settings.json` when it holds a
+  built-in or Orchestra theme (a custom theme you picked is left alone; a missing `settings.json` is created), only that key, through
+  a temporary file, keeping the previous value in `<account>\.orchestra-theme.json` to restore it (or remove the key) when you turn
+  the option off, unless you changed the theme by hand since.
+- **The MCP view's *Apply* and *Undo*** change the MCP servers of the accounts you pick, after a preview: see
+  [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts).
+- **The Second Opinion addon** (Settings → Addons → Second Opinion) registers its `second-opinion` MCP server in the accounts you
+  tick there, through the same code as the MCP view (`claude mcp add-json` for Claude), and removes only the entry it added. With
+  an OpenRouter key saved, the entry's `env` holds `OPENROUTER_API_KEY`, so the key is written into each ticked account's
+  configuration, passes on the CLI's command line and is in `mcp-backups` (see the limits under
+  [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts)). A registration is a change *Undo last change* can
+  revert.
 
 ## The MCP server
 
@@ -47,9 +86,18 @@ Transport and authentication:
 
 What agents can see:
 
-- Access is **per host** (`none` by default, also for hosts saved before the setting existed): `read` lets an agent list the host
-  and read its terminals; `ask` and `full` add the `run_command` tool (below). The other tools are read-only. Local shells and agent (Claude/Codex) terminals are hidden unless you enable "Expose local
-  terminals"; with it on, an agent can read another agent's terminal.
+- Access is **per host** (`none` by default, also for hosts saved before the setting existed):
+
+  | Level | What agents can do with that host |
+  |---|---|
+  | `none` | Nothing: the host does not exist for agents. |
+  | `read` | List it and read its terminals (`list_hosts`, `list_terminals`, `read_terminal`); `job_list` without a host also lists its jobs from the local index. |
+  | `ask` | The above, plus the tools that act on the host, each shown in an approval dialog first: `run_command`, `upload_file`, `download_file` (which writes a file on this computer, inside the allowed folders), `job_start` and `job_stop`. `job_status`, `job_tail` and `job_list` with a host run fixed read-only scripts and are not asked. `transfer_status` (progress, or cancel) only takes the id of a transfer that was already allowed, and keeps working for it if the host's level is lowered later. |
+  | `full` | Everything `ask` allows, without asking. |
+
+  Not tied to a host, and available to any client with the token: `usage_report`, `machine_status`, `wait_for_resources`,
+  `search_history`, `read_history`, `agent_receipt` and `list_rules`, all read-only and about this computer. Local shells and agent (Claude/Codex) terminals are
+  hidden unless you enable "Expose local terminals"; with it on, an agent can read another agent's terminal.
 - The permission is checked again after the output is taken from the terminal, so lowering a host's access while a read is in
   flight cannot leak that read. The frontend publishes changes with a 300 ms debounce: a change can take up to ~0.3 s to apply.
 - Responses never contain credentials, key paths or jump hosts: every response is built field by field. (For hosts at `ask`/`full`
@@ -65,7 +113,8 @@ What agents can see:
 ### Running commands (`run_command`, since 0.2.0)
 
 `run_command(host, cmd, timeout_secs?)` runs ONE command on a saved host and returns stdout, stderr, exit code, a truncation flag and
-the duration. It is the only MCP tool that can change anything, so it is gated by the host's access level:
+the duration. Like the file and job tools ([below](#files-and-long-running-jobs-upload_file-download_file-job_)), it can change
+the host, so it is gated by the host's access level:
 
 | Level | What happens |
 |-------|--------------|
@@ -175,6 +224,41 @@ destination here. Before an import writes any vault entry (`prepareImport`), the
 hosts whose entries it deletes or rewrites for another destination lose those flags; the state is written and the MCP server told,
 both awaited (if the import then stops before writing, this is undone). After the import, the vault entries of hosts that now point
 elsewhere (or whose id is new here) are deleted, best effort, except the ones the encrypted import just wrote.
+
+## MCP view: testing and changing the MCP servers of your accounts
+
+The MCP view (`mcp_manager.rs`, `mcp_manager/write.rs`) is not the MCP server above: it shows the MCP servers configured in each
+Claude, Codex and opencode account. Listing them reads the configuration files (and runs `codex mcp list --json`) without starting
+any server; env and header **values never leave Rust** (the UI gets names, and `•••` for URL query values, URL passwords and
+key-looking arguments).
+
+- **Test** (a cell, an account, *Test all*, or *Test now* in the editor) runs only when you press it. It re-reads the definition in
+  Rust and does what the agent would: a stdio server's command is started (hidden window, in a Job Object so the whole process tree
+  dies) with that account's environment; an HTTP or SSE server gets `initialize` and `tools/list` from Orchestra itself, at the
+  configured URL (following up to 3 redirects; a legacy SSE server's requests go to the endpoint it announces, which may be another
+  host) with the configured headers, including a bearer read from the environment variable
+  the definition names (in Orchestra's own environment). 10 s in total.
+  Known secret values and key-looking words are removed from the failure message before it reaches the UI. Results stay in
+  memory while Orchestra is open and are never saved.
+- **Apply** runs the change the preview described (`mcpm_plan` builds the preview, with secret values as `•••`; `mcpm_apply`
+  plans it again from the current files and runs it). Add and remove use the tool's own CLI without a shell
+  (`claude mcp add-json/remove`, `codex mcp add/remove`; an npm `.cmd` shim Orchestra cannot unwrap goes through `cmd.exe` with
+  Rust's argument escaping); a Claude server added with the `project` scope goes to the folder's
+  `.mcp.json`. opencode's `opencode.json(c)`, Claude's `<project>\.claude\settings.local.json` (approving a `.mcp.json` server, or
+  turning one on or off) and `projects[<folder>].disabledMcpServers` of an account's `.claude.json` (turning another server on or
+  off) get a minimal text edit. Copying a server to other accounts reads its secret values in Rust from the source account, never
+  from the UI, and writes them into the target accounts.
+- **Limit: secrets on a command line.** `claude mcp add-json` takes the whole definition (env and header values, the URL with its
+  query values or password, the arguments) as one JSON argument, and `codex mcp add` takes env values as `--env NAME=value`, the
+  URL and the arguments (a Codex bearer goes by variable name only), so while that CLI runs (60 s deadline) any process of your
+  Windows user can read them in its command line. The same applies to the Second Opinion registration. The preview shows secret
+  values as `•••`.
+- **Backups and Undo.** Before each change the whole file is copied (`<id>.before`), and so is the content left afterwards
+  (`<id>.after`), to `<data folder>\mcp-backups` (last 10 per file, journal of the last 10 changes). They are whole files (a copy of
+  `.claude.json` is all of it, not only its MCP part), they hold the secrets those files hold, and the folder gets no extra
+  `icacls` restriction: treat it as sensitive as the files themselves. *Undo last change* restores the last change only if every
+  file it touched is still byte for byte what it left; otherwise it changes nothing. Undo, and *Apply*'s own edits of `.claude.json`
+  (turning a server on or off), write the file without taking Claude's lock.
 
 ## The SSH helper
 
@@ -386,7 +470,7 @@ What it does **not** do:
 - The token is never returned to the frontend, written to disk, logged or put in an error message. In Rust it lives in a wrapper type
   whose `Debug`/`Display` print `***`; the module has no print/log macros (a test reads the source to enforce it) and all error
   texts are fixed strings. The raw dump is the response body only (also with the token redacted if a server ever echoed it).
-- Orchestra itself writes nothing to Claude's folders and changes no Claude setting (when it renews, the one writing the new token
+- The usage query itself writes nothing to Claude's folders and changes no Claude setting (when it renews, the one writing the new token
   is Claude Code). It writes only `quota\<account>.json` and `.query-raw.txt` in
   Orchestra's data folder. Importing a settings JSON can never switch the query on.
 
@@ -415,8 +499,9 @@ with `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`). Nothing is installed on t
 [An account's own login on a server](#an-accounts-own-login-on-a-server-unreleased).) Elsewhere, secrets never go into environment values. Here the token (and, with their own opt-in, the agent
 variables: see [Session options](#session-options-folder-name-claude-arguments-the-servers-own-login-agent-variables)) goes, by
 design, into the environment of **one remote process**: the `claude` that the remote script `exec`s (it is set only on that `exec` line, so no other program the
-script runs inherits it). It never goes into a local environment value, `ssh`'s arguments, `state.json`, backups, logs, error
-messages or a file on the server. The frontend only sees it once, when you paste it: it goes from the field to `secret_set` and is
+script runs inherits it). It never goes into a local environment value, `ssh`'s arguments, `state.json`, the plain backup, logs, error
+messages or a file on the server (the encrypted backup carries it only with its own export opt-in: see
+[Encrypted backup](#encrypted-backup-with-saved-secrets)). The frontend only sees it once, when you paste it: it goes from the field to `secret_set` and is
 never returned.
 
 How the token travels (`src-tauri/src/remote_launch.rs`, `pty.rs`):
@@ -1271,8 +1356,8 @@ single-instance lock. The normal instance keeps exactly the names it always had 
   can), and removes `WEBVIEW2_USER_DATA_FOLDER` from every pane (set for a separate instance's window, or by you) so a WebView2
   app started in a pane does not use Orchestra's profile. A file that cannot be read where `instance-name` should be refuses
   to start like a damaged one. An Orchestra started from a pane of an instance named by `ORCHESTRA_INSTANCE` inherits that name.
-- Not separated: what Orchestra writes into agent accounts of your Windows user (Claude themes and settings in account folders, the
-  Antigravity plugin), and on SSH hosts the shared `~/.orchestra-jobs` and the `tmux -L orchestra` socket. Use another Windows user
+- Not separated: what Orchestra writes into agent accounts of your Windows user (Claude themes and settings in account folders, folder
+  trust marks, MCP servers added in the MCP view or by Second Opinion, the Antigravity plugin), and on SSH hosts the shared `~/.orchestra-jobs` and the `tmux -L orchestra` socket. Use another Windows user
   (or another `USERPROFILE`) to separate those. Credentials of an instance whose folder you delete stay in Credential Manager under
   its service name until you remove them there.
 
@@ -1309,8 +1394,8 @@ passphrases (they stay in Windows Credential Manager; the `hasPassword` / `hasPa
 no remote Claude token, `hasToken` flag, `claude-token:` entry name, remote Claude setting or remote Claude pane (it comes back as a
 plain SSH pane of its host, in tabs and in saved tabs), no usage-query flag or token, no conversation (`lastSession`, a saved tab's
 `session`) and no closed tabs. Keys whose name looks like a secret are scrubbed as a second layer.
-On the new computer you enter the passwords again and sign in to each agent again, or use the encrypted backup below (it never carries a `claude-token:` entry
-either: they are outside its allowlist).
+On the new computer you enter the passwords again and sign in to each agent again, or use the encrypted backup below (it carries `claude-token:` entries only if you
+tick *Also include Claude account tokens* at export).
 
 A file you import is **untrusted data**, because pane specs are executed when the panes launch. Before anything changes, the file is
 parsed and checked: size <= 5 MB, `app` and `format` (a newer format is refused), list sizes, and every pane spec (program string, args

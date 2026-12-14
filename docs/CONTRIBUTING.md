@@ -69,7 +69,7 @@ scratch folder. `scripts/e2e-workdir.mjs` does it; a new e2e script must use it 
 | `cd src-tauri; cargo test` | Rust unit and integration tests (real ConPTY, loopback HTTP, parsers, security checks) |
 
 Run `npm run check`, `npm test`, `npm run i18n:check` and `cargo test` before opening a pull request; CI runs the
-first two, `npm run build` and `cargo test`. Some Rust tests are `#[ignore]`d because they need real software (a real sshd, the
+first three, `npm run build` and `cargo test`. Some Rust tests are `#[ignore]`d because they need real software (a real sshd, the
 real `codex` / `opencode` binaries, live Claude sessions); run them by hand with `cargo test <name> -- --ignored` when you touch that
 area, and say so in the PR. If `cargo test` fails because `orchestra.exe` is running and locked, use another target folder:
 `$env:CARGO_TARGET_DIR='D:\cache\orchestra-target'`.
@@ -105,8 +105,9 @@ area, and say so in the PR. If `cargo test` fails because `orchestra.exe` is run
     (a leading `-`, whitespace).
   - Treat files the user imports, terminal output, server output and agent transcripts as data: validate, cap sizes, never
     execute or render as HTML.
-  - The usage query is the only code that reads a Claude OAuth token from Claude's own files, and the only outbound request
-    besides SSH. Remote Claude (opt-in) handles a pasted `claude setup-token` token from Orchestra's vault and only types it into an
+  - The usage query is the only code that reads a Claude OAuth token from Claude's own files. Outbound requests besides SSH are
+    listed at the top of docs/SECURITY.md (update check, DNS for country flags, MCP view tests, and the opt-in usage query and
+    Second Opinion). Remote Claude (opt-in) handles a pasted `claude setup-token` token from Orchestra's vault and only types it into an
     SSH session (`remote_launch.rs` / `pty.rs`); it reads no Claude file and makes no request of its own. Do not add another
     network call or another reader of tokens without discussing it first.
   - No telemetry.

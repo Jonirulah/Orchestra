@@ -26,6 +26,8 @@ SSH askpass helper, backup import and the opt-in usage query are the most sensit
 How Orchestra stores data, what it protects and what it deliberately does not is described in
 [docs/SECURITY.md](docs/SECURITY.md). In short: no telemetry, no secrets in the state file or in plain backups (only the opt-in
 encrypted backup carries them, encrypted with your passphrase), secrets live in the Windows Credential Manager, the MCP server
-listens on `127.0.0.1` only, and the only outbound request besides SSH is the opt-in usage query. The country flags of SSH hosts
+listens on `127.0.0.1` only, and besides SSH, the update check and the DNS lookups below, Orchestra's own outbound requests are
+the opt-in usage query, the Second Opinion addon when enabled, and the MCP view's server tests when you press *Test* (see
+[docs/SECURITY.md](docs/SECURITY.md)). The country flags of SSH hosts
 resolve the host names with the system resolver (DNS queries, as `ssh` makes when it connects) and look the addresses up in the
 DB-IP Lite databases built into the app; no address goes to any geolocation service.

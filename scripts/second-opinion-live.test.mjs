@@ -130,8 +130,13 @@ test('agy through the bundle: the live file grows during the call, has start/ste
     const dir = path.join(d, 'live', SID);
     const sizes = [];
     const watch = setInterval(() => { try { const f = fs.readdirSync(dir)[0]; if (f) sizes.push(fs.statSync(path.join(dir, f)).size); } catch {} }, 40);
-    const r = await s.call('ask', { model: 'neon', question: 'What is the secret word? Mail me at bob@example.com', include_session: false, folder });
-    clearInterval(watch);
+    // Cleared in `finally`: a rejected call (timeout, server error) must not leave the interval keeping the worker alive.
+    let r;
+    try {
+      r = await s.call('ask', { model: 'neon', question: 'What is the secret word? Mail me at bob@example.com', include_session: false, folder });
+    } finally {
+      clearInterval(watch);
+    }
     assert.ok(!r.isError, r.content[0].text);
     assert.match(r.content[0].text, /## neon \(gemini-4-neon-xhigh\) — [\d.]+ s · 10→5 tokens · Google subscription · read 1 file · 0 searches\n\nanswer from default with gemini-4-neon-xhigh/);
     const files = fs.readdirSync(dir);
