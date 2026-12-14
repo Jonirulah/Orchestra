@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closeImpact, closeNeedsAsk, moveItem, tabDropIndex, tabShortcut } from './tabs.ts';
+import { readFileSync } from 'node:fs';
+import { closeImpact, closeKeyAction, closeNeedsAsk, moveItem, tabDropIndex, tabShortcut } from './tabs.ts';
 import type { KeyLike } from './tabs.ts';
 
 const key = (k: Partial<KeyLike>): KeyLike => ({ key: '', code: '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...k });
@@ -74,4 +75,30 @@ test('Ctrl+Alt+digit goes to tab N only when the key yields its own digit (AltGr
   assert.equal(tabShortcut(key({ code: 'Digit0', key: '0', ctrlKey: true, altKey: true })), null);
   assert.equal(tabShortcut(key({ code: 'Digit3', key: '3', ctrlKey: true, altKey: true, metaKey: true })), null);
   assert.equal(tabShortcut(key({ code: 'Digit3', key: '3', ctrlKey: true, altKey: true, shiftKey: true })), null);
+});
+
+// ---------- Ctrl+Shift+W asks as the close button does (audit P-08) ----------
+
+test('Ctrl+Shift+W: never on auto-repeat or under a dialog; a held pane is removed; any other asks its pane', () => {
+  assert.equal(closeKeyAction({ repeat: false, modal: false, held: false }), 'ask');
+  assert.equal(closeKeyAction({ repeat: true, modal: false, held: false }), 'none', 'holding the keys never confirms');
+  assert.equal(closeKeyAction({ repeat: false, modal: true, held: false }), 'none', 'a dialog owns the keyboard');
+  assert.equal(closeKeyAction({ repeat: true, modal: false, held: true }), 'none');
+  assert.equal(closeKeyAction({ repeat: false, modal: false, held: true }), 'remove');
+});
+
+test('the shortcut goes through the pane\'s close button instead of closing the pane itself', () => {
+  const src = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
+  const i = src.indexOf("ev.code === 'KeyW'");
+  assert.ok(i > 0);
+  const block = src.slice(i, src.indexOf("ev.code === 'KeyT'", i));
+  assert.ok(block.includes('closeKeyAction({ repeat: ev.repeat'), block);
+  assert.ok(block.includes("new CustomEvent('orchestra-close', { detail: id })"), block);
+  // closePane only for a held pane.
+  const calls = block.split('\n').filter((l) => l.includes('closePane('));
+  assert.deepEqual(calls.map((l) => l.trim().startsWith("if (act === 'remove') this.closePane(id);")), [true], block);
+  const view = readFileSync(new URL('../components/PaneView.svelte', import.meta.url), 'utf8');
+  assert.match(view, /const onClose = \(e: Event\) => \{ if \(\(e as CustomEvent\)\.detail === pane\.id\) close\(\); \};/);
+  assert.match(view, /addEventListener\('orchestra-close', onClose\)/);
+  assert.match(view, /removeEventListener\('orchestra-close', onClose\)/);
 });

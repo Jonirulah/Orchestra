@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { byPane, paneResText, significant, SHOW_CPU_PCT, SHOW_RAM, SHOW_VRAM } from './paneres.ts';
+import { readFileSync } from 'node:fs';
+import { byPane, childrenMayBeBusy, paneResText, significant, SHOW_CPU_PCT, SHOW_RAM, SHOW_VRAM } from './paneres.ts';
 
 const GB = 1024 ** 3;
 const u = (cpu: number, ram: number, vram: number) => ({ paneId: 'p', cpu, ram, vram, procs: 3 });
@@ -29,4 +30,27 @@ test('malformed rows from the backend are dropped', () => {
   ]);
   assert.deepEqual(Object.keys(m), ['a']);
   assert.deepEqual(byPane('nope'), {});
+});
+
+// ---------- automatic hibernation of a local pane (audit P-20) ----------
+
+test('a local pane counts as busy unless a reading says its processes are idle', () => {
+  assert.equal(childrenMayBeBusy(u(0.4, 0, 0)), false, 'idle at a prompt');
+  assert.equal(childrenMayBeBusy(u(SHOW_CPU_PCT, 0, 0)), true, 'a build');
+  assert.equal(childrenMayBeBusy(u(80, 0, 0)), true);
+  // No reading is not 0 %: the bug hibernated (and killed) a pane whose build was never measured.
+  assert.equal(childrenMayBeBusy(undefined), true, 'no row for the pane');
+  assert.equal(childrenMayBeBusy(null), true, 'no reading at all');
+  assert.equal(childrenMayBeBusy(u(Number.NaN, 0, 0)), true, 'a figure that is not a number');
+  assert.equal(childrenMayBeBusy(byPane([{ paneId: 'p', cpu: -1, ram: 0, vram: 0, procs: 1 }]).p), true, 'a malformed row is dropped');
+});
+
+test('automatic hibernation reads the panes afresh and never takes a missing reading as idle', () => {
+  const src = readFileSync(new URL('./store.svelte.ts', import.meta.url), 'utf8');
+  const tick = src.slice(src.indexOf('private async hibernateTick()'), src.indexOf('/** Panes just moved into tmux'));
+  assert.ok(!tick.includes('?? 0'), 'no fallback to 0 %');
+  assert.ok(!tick.includes('paneRes.'), 'not the pane headers\' reading (it stops while the window is hidden)');
+  assert.match(tick, /byPane\(await be\.machinePanes\(localIds\)\)/);
+  assert.match(tick, /childrenBusy: local && childBusy\(p\.id\)/);
+  assert.match(tick, /this\.hibernateCandidates\(min, \(id\) => childrenMayBeBusy\(sample\?\.\[id\]\)\)/);
 });

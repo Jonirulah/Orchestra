@@ -368,7 +368,8 @@ its tmux session). `sleepPane` sets it before `be.ptyKill`, so `onState` skips t
 clears it. `wake` runs `restartNow(id, banner, false, keep = true)` (the only call `restartNow` accepts for a sleeping pane): `refreshSshSpec(p, true)` and
 `refreshClaudeResume(p, true)` keep the conversation whatever *Resume conversations* says (startup does the same for sleeping
 panes). `hibernateTick` (every 30 s, every tab) asks `shouldHibernate` with Claude's own status (agent scan or OSC 7501),
-`lastActivity` (`TermHooks.onActivity` per output chunk, non-noise input) and `paneRes` CPU. `makeLive` checks the server with
+`lastActivity` (`TermHooks.onActivity` per output chunk, non-noise input) and, for local panes, the CPU of a `machine_panes` reading
+taken for that tick (only when a local pane would hibernate otherwise; no reading or no row for the pane = busy, `childrenMayBeBusy`). `makeLive` checks the server with
 `remote_tmux_sessions`, sets a new `remote.tmux` and relaunches; `liveTrialExit` rolls it back if that launch fails within
 `LIVE_TRIAL_MS`.
 

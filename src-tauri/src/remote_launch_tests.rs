@@ -373,13 +373,46 @@ fn the_report_needs_this_nonce_and_disarms_the_watch() {
     }
 }
 
+/// The end command's exit code says whether the session is gone. Runs the inner script in a real `sh` with `tmux` replaced by a
+/// shell function that plays each outcome (Git's `sh` on Windows); skipped where there is no `sh`.
+#[test]
+fn ending_a_session_reports_failure_unless_it_is_gone() {
+    let cmd = end_command("orch-ab12cd34").unwrap();
+    let inner = cmd.strip_prefix("sh -c '").and_then(|c| c.strip_suffix('\'')).expect("sh -c '…'");
+    assert!(!inner.contains('\''), "the script sits inside single quotes");
+    // `tmux -L orchestra -f /dev/null <verb> …`: the verb is $5. KILL / HAS = their exit codes, MSG = what has-session prints.
+    let fake = "tmux() { case \"$5\" in kill-session) return \"$KILL\";; has-session) [ -n \"$MSG\" ] && echo \"$MSG\" >&2; return \"$HAS\";; esac; return 9; }; ";
+    let run = |kill: u8, has: u8, msg: &str, notmux: bool| -> Option<i32> {
+        let script = if notmux { format!("PATH=/nonexistent; {inner}") } else { format!("{fake}{inner}") };
+        let out = std::process::Command::new("sh").arg("-c").arg(&script).env("KILL", kill.to_string()).env("HAS", has.to_string()).env("MSG", msg).output().ok()?;
+        out.status.code()
+    };
+    let Some(ended) = run(0, 0, "", false) else {
+        // CI (Windows with Git's sh) must run it: a skip there would hide a regression.
+        assert!(std::env::var_os("CI").is_none(), "sh is needed on CI");
+        eprintln!("no sh here: skipped");
+        return;
+    };
+    assert_eq!(ended, 0, "tmux ended it");
+    assert_eq!(run(1, 1, "can't find session: orch-ab12cd34", false), Some(0), "already gone");
+    assert_eq!(run(1, 1, "session not found: orch-ab12cd34", false), Some(0), "already gone (older tmux)");
+    assert_eq!(run(1, 1, "no server running on /tmp/tmux-1000/orchestra", false), Some(0), "no Orchestra tmux server");
+    assert_eq!(run(1, 1, "error connecting to /tmp/tmux-1000/orchestra (No such file or directory)", false), Some(0), "no socket");
+    assert_eq!(run(1, 0, "", false), Some(1), "the session is still there");
+    assert_eq!(run(1, 1, "error connecting to /tmp/tmux-1000/orchestra (Permission denied)", false), Some(1), "a socket it may not open");
+    assert_eq!(run(1, 1, "", false), Some(1), "an error with no words");
+    assert_eq!(run(1, 1, "lost server", false), Some(1), "an error tmux words differently");
+    assert_eq!(run(1, 1, "", true), Some(0), "no tmux on this PATH: the launch could not have made a session");
+}
+
 #[test]
 fn ending_a_session_has_no_terminal_no_token_and_a_known_host_key() {
     let mut sp = spec("ssh", &["-p", "2222", "dev@h"]);
     sp.remote_claude = Some(keep(false));
     let a = end_args(&sp).unwrap();
     assert_eq!(&a[..5], &["-o", "StrictHostKeyChecking=yes", "-T", "-p", "2222"], "{a:?}");
-    assert_eq!(a.last().unwrap(), "sh -c 'tmux -L orchestra -f /dev/null kill-session -t \"=orch-ab12cd34\" 2>/dev/null; exit 0'");
+    assert_eq!(a.last().unwrap(), &end_command("orch-ab12cd34").unwrap());
+    assert!(a.last().unwrap().contains("kill-session -t \"=orch-ab12cd34\""), "{a:?}");
     let mut no_secret = sp.clone();
     no_secret.env.clear();
     assert_eq!(&end_args(&no_secret).unwrap()[..2], &["-o", "BatchMode=yes"], "nothing can prompt without a saved secret");

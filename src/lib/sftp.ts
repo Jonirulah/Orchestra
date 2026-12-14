@@ -25,6 +25,31 @@ export function sftpDest(h: Host): SftpDest {
   };
 }
 
+/** Same SFTP target: every field equal (an edit of the host's address, user, port, key or jump host makes it another one). */
+export function sameDest(a: SftpDest, b: SftpDest): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof SftpDest>;
+  for (const k of keys) if (a[k] !== b[k]) return false;
+  return true;
+}
+
+/**
+ * What a delete confirmation acts on, fixed when it opens: the host, its SFTP target, the folder and the names. Later
+ * navigation, a refresh or an edit of the host never changes it. `null` (nothing to confirm) while a listing is loading (the
+ * list on screen may be about to change), outside a folder or with nothing selected.
+ */
+export interface DeleteTarget { hostId: string; dest: SftpDest; dir: string; names: string[] }
+
+export function deleteTarget(hostId: string, dest: SftpDest, dir: string, names: readonly string[], loading: boolean): DeleteTarget | null {
+  if (loading || !hostId || !dir || !names.length) return null;
+  return { hostId, dest: { ...dest }, dir, names: [...names] };
+}
+
+/** Can a confirmed delete still run? Only on the host, target and folder it was asked for (the drawer also waits for a listing
+ *  under way before running it). */
+export function deleteTargetValid(t: DeleteTarget, now: { hostId: string | undefined; dest: SftpDest | undefined; dir: string }): boolean {
+  return !!now.hostId && now.hostId === t.hostId && !!now.dest && sameDest(now.dest, t.dest) && now.dir === t.dir && t.names.length > 0;
+}
+
 export interface Entry { name: string; size: number; mtime: number; perm: number; isDir: boolean; isLink: boolean }
 export interface Listing { path: string; home: string; entries: Entry[] }
 

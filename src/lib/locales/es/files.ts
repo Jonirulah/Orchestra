@@ -49,6 +49,7 @@ export default {
   'files.dropHere': 'Suelta para subir aquí',
   'files.delOne': '¿Borrar «{name}»?',
   'files.delMany': '¿Borrar {n} elementos?',
+  'files.delWhere': 'En {dir} de {host}',
   'files.delHint': 'Las carpetas se borran con todo lo que tienen dentro. No se puede deshacer.',
   'files.clashTitle': 'El archivo ya existe',
   'files.clashBody': '«{name}» ya existe en {dir}.',

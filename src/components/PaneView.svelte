@@ -106,9 +106,13 @@
     ro.observe(host);
     const onSearch = (e: Event) => { if ((e as CustomEvent).detail === pane.id) void openSearch(); };
     window.addEventListener('orchestra-search', onSearch);
+    // Ctrl+Shift+W (store.handleShortcut): the same as a click on the close button, confirmation included.
+    const onClose = (e: Event) => { if ((e as CustomEvent).detail === pane.id) close(); };
+    window.addEventListener('orchestra-close', onClose);
     return () => {
       ro.disconnect();
       window.removeEventListener('orchestra-search', onSearch);
+      window.removeEventListener('orchestra-close', onClose);
       T.unmount(pane.id);
     };
   });

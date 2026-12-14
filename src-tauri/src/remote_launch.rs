@@ -625,11 +625,21 @@ fn keep_alive_script(name: &str, account: &str, signin: &str, agent: Option<&str
 }
 
 /// The command that ends a kept-alive session (and its `claude`) on the server: run by `remote_claude_end` without a terminal.
+///
+/// It exits 0 only when the session is known to be gone: tmux ended it, or it was not there (tmux says it can't find the
+/// session, no Orchestra tmux server is running, or there is no tmux at all: the launch makes the same `command -v tmux` check
+/// over the same kind of ssh command, so no session can be running). Anything else (the session still there, a socket it may not
+/// open, an error tmux words differently) exits 1, so Orchestra says the session may still be running instead of "ended".
 pub fn end_command(name: &str) -> Result<String, String> {
     if !is_tmux_name(name) {
         return Err("Invalid tmux session name.".into());
     }
-    Ok(format!("sh -c '{TMUX} kill-session -t \"={name}\" 2>/dev/null; exit 0'"))
+    let t = format!("-t \"={name}\"");
+    Ok(format!(
+        "sh -c 'command -v tmux >/dev/null 2>&1 || exit 0; {TMUX} kill-session {t} 2>/dev/null && exit 0; \
+         E=$(LC_ALL=C {TMUX} has-session {t} 2>&1) && exit 1; \
+         case \"$E\" in *\"find session\"*|*\"session not found\"*|*\"no server running\"*|*\"No such file or directory\"*) exit 0;; esac; exit 1'"
+    ))
 }
 
 /// `-o` options the frontend may pass for a remote Claude pane (what `sshArgs` in model.ts builds), with their values.
