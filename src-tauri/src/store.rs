@@ -669,10 +669,14 @@ mod tests {
         assert!(!save_into(&dir, r#"{"n":1}"#, Some(("page-a", 1)), 2, &mut o).unwrap());
         assert!(!save_into(&dir, r#"{"n":2}"#, Some(("page-a", 2)), 3, &mut o).unwrap());
         assert_eq!(read(&dir.join("state.json")), r#"{"n":2}"#);
-        // A failed write does not move the mark: an older snapshot still in flight is written after it.
-        assert!(save_into(&dir, "nope", Some(("page-a", 9)), 4, &mut o).is_err());
+        // A write that fails on disk does not move the mark: an older snapshot still in flight is written after it.
+        std::fs::remove_file(dir.join("state.json")).unwrap();
+        std::fs::create_dir(dir.join("state.json")).unwrap(); // the rename over it fails
+        assert!(save_into(&dir, r#"{"n":9}"#, Some(("page-a", 9)), 4, &mut o).is_err());
+        std::fs::remove_dir(dir.join("state.json")).unwrap();
         assert!(save_into(&dir, r#"{"n":3}"#, Some(("page-a", 3)), 5, &mut o).unwrap());
         assert_eq!(read(&dir.join("state.json")), r#"{"n":3}"#);
+        assert!(!names(&dir).iter().any(|n| n.ends_with(".tmp")), "the failed write left no temp file");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -798,6 +802,13 @@ mod tests {
             ("recovery\\..", &name),
         ] {
             assert!(restore_into(&dir, f, bad, 7_000).is_err(), "{f}/{bad}");
+        }
+        // Valid states elsewhere (another folder, the data folder itself) are never restored either.
+        let other = write_safety_copy(&dir.join("other"), r#"{"other":1}"#, 8_000, 5).unwrap();
+        let oname = other.file_name().unwrap().to_str().unwrap().to_string();
+        std::fs::copy(&other, dir.join(&oname)).unwrap();
+        for f in ["other", "", "."] {
+            assert!(restore_into(&dir, f, &oname, 8_500).is_err(), "folder {f:?}");
         }
         assert_eq!(read(&dir.join("state.json")), r#"{"backup":1}"#);
         // A saved copy that is not a state is refused before anything moves.
