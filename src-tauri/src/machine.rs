@@ -212,6 +212,16 @@ pub struct PaneUse {
     pub ram: u64,
     pub vram: u64,
     pub procs: usize,
+    /// CPU time the tree's processes have used so far (ms, summed): two readings tell how much the tree worked in between,
+    /// which a 300 ms CPU sample of a bursty build can miss. A process that ended makes it go down.
+    pub cpu_ms: u64,
+    /// Processes of the tree started well after its root ([`procs::started_late`]): what runs in the pane started them later
+    /// (a build, a dev server, a test watcher), whatever CPU they use now.
+    pub late: usize,
+    /// Start time (epoch s) of the tree's newest process: a change between two readings means a process alive at the second
+    /// one was started in between (a build forking compilers). A child that starts and ends entirely between two readings is
+    /// not seen here, and its CPU time leaves `cpu_ms` with it.
+    pub newest: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -284,6 +294,7 @@ impl SnapSampler {
             })
             .collect();
         // Per-pane totals (before cutting anything).
+        let root_start: HashMap<&str, u64> = roots.iter().filter_map(|(id, pid)| nodes.get(pid).map(|n| (id.as_str(), n.start))).collect();
         let mut by_pane: HashMap<String, PaneUse> = HashMap::new();
         for r in &rows {
             if let Some(p) = &r.pane {
@@ -292,6 +303,15 @@ impl SnapSampler {
                 e.ram += r.ram;
                 e.vram += r.vram;
                 e.procs += 1;
+                e.cpu_ms = e.cpu_ms.saturating_add(self.sys.process(Pid::from_u32(r.pid)).map_or(0, |x| x.accumulated_cpu_time()));
+                if let Some(n) = nodes.get(&r.pid) {
+                    e.newest = e.newest.max(n.start);
+                }
+                if let (Some(n), Some(&rs)) = (nodes.get(&r.pid), root_start.get(p.as_str())) {
+                    if procs::started_late(n.start, rs) {
+                        e.late += 1;
+                    }
+                }
             }
         }
         // Details (kind needing the command line, cwd) only for the processes that can make a top list.

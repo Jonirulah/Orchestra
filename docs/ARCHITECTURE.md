@@ -372,11 +372,19 @@ defaults through the same account / tag maps as tag members (`pruneHostDefaults`
 Switching and rotating a remote pane (`remoterotate.ts`): `switchRemote` (account chip), `nextInTagRemote` and
 `onRemoteLimitNotice` all end in `moveRemote(panes, account, tag)`: host key checked once, then per pane `T.drain`, the new
 `remote.accountId`, `refreshSshSpec(p, keepSession)` and `T.restart` (kept alive: one-off `fresh`); `moveStep` decides per pane
-(only a mounted, running pane is relaunched; an exited kept-alive one has its session ended); a failed launch rolls the account
-back and marks the pane exited. `panesToMove` adds the host's other remote Claude panes when `Host.claudeShared` is on, and `sharedAccount` gives a
+(only a mounted, running pane is relaunched; an exited kept-alive one has its session ended first and moves only on an ended or
+absent outcome); a failed launch rolls the account back and marks the pane exited. A kept-alive relaunch counts only once the new
+session's `created` report arrives (`waitCreated`, resolved by `onRemoteAccount` or the pane's exit; 60 s = unconfirmed); an
+exit before it rolls the account back. `moveRemote` returns `{ moved, left }`, so callers name the panes that did not move. An
+automatic rotation passes a `MoveGuard`: `remoteAutoAllowed` (settings, host, same mates, every tag, `groupScope`, target still
+launchable) and `quiet` (`sameTurn` of the per-pane prompt count `submits` and process start, `remoteWorkingNow`), checked after
+each wait and as the `proceed` callback of `T.restart`, which runs it synchronously after `prepareSpawn` and right before
+`pty_spawn` (false = nothing launched, everything rolled back). Local `onLimitNotice` passes the same kind of `proceed` through
+`relaunchOn`. `panesToMove` adds the host's other remote Claude panes when `Host.claudeShared` is on, and `sharedAccount` gives a
 new pane there the open one's account. The limit trigger of remote panes is the same `LimitWatch` machine, run by
 `remoteLimitCheck` on output settling (`TermHooks.onChunk`, `SETTLE_MS`) and on each agent scan; readiness and "idle" come from
-`RemoteClaudeHub.program` (OSC 7501), and `rotateScope` limits the candidates to the pane's tag or the host's default.
+`RemoteClaudeHub.program` (OSC 7501), and `groupScope` (per pane `rotateScope`, intersected over every pane that moves) limits
+the candidates.
 Kept-alive panes (no OSC 7501 inside tmux, alternate screen) have their own trigger (`KeptWatch` in `remoterotate.ts`): an Enter
 arms it (`keptSubmit`), the title glyph moves it (`titleGlyphState`, `keptTitle`: working, then idle), a status line after that
 (`keptBarSeen`) with `barPeak` at `KEPT_LIMIT_PCT` is looked at once the output settles (`keptLimitCheck`), which reads the
@@ -389,10 +397,17 @@ its tmux session). `sleepPane` sets it before `be.ptyKill`, so `onState` skips t
 clears it. `wake` runs `restartNow(id, banner, false, keep = true)` (the only call `restartNow` accepts for a sleeping pane): `refreshSshSpec(p, true)` and
 `refreshClaudeResume(p, true)` keep the conversation whatever *Resume conversations* says (startup does the same for sleeping
 panes). `hibernateTick` (every 30 s, every tab) asks `shouldHibernate` with Claude's own status (agent scan or OSC 7501),
-`lastActivity` (`TermHooks.onActivity` per output chunk, non-noise input) and, for local panes, the CPU of a `machine_panes` reading
-taken for that tick (only when a local pane would hibernate otherwise; no reading or no row for the pane = busy, `childrenMayBeBusy`). `makeLive` checks the server with
+`lastActivity` (`TermHooks.onActivity` per output chunk, non-noise input) and, for local panes, `treeQuiet` (`paneres.ts`): a
+`machine_panes` reading taken for that tick (only when a local pane would hibernate otherwise) compared with the previous tick's
+(`treeSeen`): CPU now, the same process count and newest start (`PaneUse.procs`, `PaneUse.newest`), the tree's CPU time in between (`PaneUse.cpuMs`, sysinfo `accumulated_cpu_time`) and, with
+`hibernateSpareChildren`, processes started late (`PaneUse.late`, `procs::started_late`). Anything missing = busy. `makeLive` checks the server with
 `remote_tmux_sessions`, sets a new `remote.tmux` and relaunches; `liveTrialExit` rolls it back if that launch fails within
 `LIVE_TRIAL_MS`.
+
+Ending a kept-alive session (`endOnServer` → `remote_claude_end` → `remote_launch::end_session`) returns an `EndOutcome`
+(`ended`, `absent` = exit 4, `failed`, `unreachable` = ssh exit 255). When the pane no longer owns the session, the store records
+it in `unresolvedKept` (`keptpending.ts`, saved in `state.json`) before the ssh runs and drops it only on ended or absent;
+`KeptSessionsDialog` lists the host's entries (*End again* = `endKept`, *Forget*), and `reattachKept` refuses them.
 
 Conversation picker and kept-alive sessions (`conversations.ts`, `conversations.rs`, plan F3.4/F3.5): `ConversationPicker.svelte`
 asks `listConversations` (local `claude_conversations` in the account folder, or `remote_conversations` over a no-terminal `ssh`),

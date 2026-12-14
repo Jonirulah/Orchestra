@@ -15,6 +15,7 @@
   import { isSshOnly } from '../lib/sshonly.ts';
   import { BYPASS_FLAG, argsText, hasFlag, parseClaudeArgs, toggleFlag } from '../lib/claudeargs.ts';
   import { argsIssueText } from '../lib/claudeargstext.ts';
+  import { groupScope, isRemoteClaude } from '../lib/remoterotate.ts';
 
   let h = $state<Host>({ ...app.hostDialog!, tags: [...app.hostDialog!.tags] });
   /** Folders that already exist (in the sidebar order), to suggest them in the «Folder» field. */
@@ -29,6 +30,16 @@
   /** Select value: '' = automatic, `tag:<id>`, `acc:<id>`. */
   const defaultValue = (d: Host['claudeAccount']): string => (!d ? '' : 'server' in d ? 'server' : 'tag' in d ? `tag:${d.tag}` : `acc:${d.account}`);
   let claudePick = $state(defaultValue(h.claudeAccount));
+  // Sharing one account on a host whose open Claude panes have tags with no account in common: an automatic rotation will refuse
+  // to move them (remoterotate.ts `groupScope`, owner decision D2), so it is said here.
+  const sharedDisjoint = $derived.by(() => {
+    if (!h.claudeShared) return false;
+    const panes = app.workspaces.flatMap((w) => w.panes).filter((p) => p.ref === h.id && isRemoteClaude(p));
+    if (panes.length < 2) return false;
+    const def: Host['claudeAccount'] = claudePick.startsWith('tag:') ? { tag: claudePick.slice(4) } : undefined;
+    const g = groupScope(panes.map((p) => p.tagId), def, (id) => app.accountTags.find((x) => x.id === id)?.accounts);
+    return !g.ok && g.why === 'disjoint';
+  });
   // ---- accounts signed in on this server with their own login (plan F6.1; remotelaunch.ts `signInOf`) ----
   let loginPick = $state<string[]>([...(h.claudeLogins ?? [])]);
   /** Every Claude account can be ticked: folder accounts and SSH-only ones (with or without a token). */
@@ -336,6 +347,7 @@
         </div>
         <label class="chk"><input type="checkbox" bind:checked={h.claudeShared} /> {t('host.dialog.claudeSharedLabel')}</label>
         <span class="hint">{t('host.dialog.claudeSharedHint')}</span>
+        {#if sharedDisjoint}<p class="hint warn">{t('host.dialog.claudeSharedDisjoint')}</p>{/if}
         <label class="chk"><input type="checkbox" checked={skip} onchange={(e) => (argsInput = toggleFlag(argsInput, BYPASS_FLAG, e.currentTarget.checked))} /> {t('remote.session.host.skip')}</label>
         <label class="field"><span>{t('remote.session.host.args')}</span><input bind:value={argsInput} placeholder="--model=opus" spellcheck="false" aria-invalid={!!argsParsed.issue} /></label>
         <span class="hint" class:bad={!!argsParsed.issue}>{argsParsed.issue ? argsIssueText(argsParsed.issue) : t('remote.session.host.argsHint')}</span>

@@ -68,10 +68,10 @@ pub fn pty_spawn(
 }
 
 /// Ends a kept-alive remote Claude session on its server (and the `claude` in it): one `ssh` with no terminal and no stdin,
-/// the same strict argument shape and known host key as the pane, the host's askpass entry NAME only. Returns whether ssh
-/// reported success. Works with the feature off too (cleaning up must always be possible).
+/// the same strict argument shape and known host key as the pane, the host's askpass entry NAME only. Returns what came of it
+/// (ended, absent, failed or unreachable). Works with the feature off too (cleaning up must always be possible).
 #[tauri::command]
-pub async fn remote_claude_end(spec: SpawnSpec) -> Result<bool, String> {
+pub async fn remote_claude_end(spec: SpawnSpec) -> Result<crate::remote_launch::EndOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || crate::remote_launch::end_session(&spec)).await.map_err(|e| e.to_string())?
 }
 

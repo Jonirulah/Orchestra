@@ -69,6 +69,45 @@ export function rotateScope(tagId: string | undefined, hostDefault: Host['claude
   return { kind: 'policy' };
 }
 
+/** Where an automatic rotation of a group of panes (a pane and, on a host that shares one account, its host-mates) may go.
+ *  `allowed`: the only accounts it may pick (null = any the account policy offers); refused: `pinned` (a pane's host default is
+ *  one account), `noTag` (a pane's tag no longer exists), `disjoint` (no account is in every pane's scope). */
+export type GroupScope = { ok: true; allowed: string[] | null } | { ok: false; why: 'pinned' | 'noTag' | 'disjoint' };
+
+/**
+ * The accounts EVERY pane of the group may move to (owner decision D2): each pane's own scope (`rotateScope`: its tag, or its
+ * host's default), intersected. A shared host moves all its panes together, so one pane's tag must never take another pane
+ * outside its own tag. Panes whose scope is the account policy add no limit; with no tag at all, `allowed` is null.
+ */
+export function groupScope(tagIds: readonly (string | undefined)[], hostDefault: Host['claudeAccount'], tagAccounts: (tagId: string) => readonly string[] | undefined): GroupScope {
+  let allowed: string[] | null = null;
+  for (const tagId of tagIds) {
+    const s = rotateScope(tagId, hostDefault);
+    if (s.kind === 'pinned') return { ok: false, why: 'pinned' };
+    if (s.kind === 'policy') continue;
+    const members = tagAccounts(s.tagId);
+    if (!members) return { ok: false, why: 'noTag' };
+    allowed = allowed === null ? [...members] : allowed.filter((id) => members.includes(id));
+  }
+  if (allowed !== null && !allowed.length) return { ok: false, why: 'disjoint' };
+  return { ok: true, allowed };
+}
+
+/** Does the group's scope let it move to `accountId`? */
+export function scopeAllows(scope: GroupScope, accountId: string): boolean {
+  return scope.ok && (scope.allowed === null || scope.allowed.includes(accountId));
+}
+
+/** What a rotation records of a pane when it decides: how many prompts were sent in it (Enter, or a command Orchestra typed)
+ *  and when its current process started. */
+export interface TurnMark { submits: number; startedAt: number | undefined }
+
+/** Nothing new since the decision: no prompt sent and the same process. A pane that got a new prompt meanwhile (its draft is
+ *  already empty again) or was relaunched is never replaced by that decision. */
+export function sameTurn(then: TurnMark, now: TurnMark): boolean {
+  return then.submits === now.submits && then.startedAt === now.startedAt;
+}
+
 /** What an account change does to one pane: `relaunch` it now (mounted and running; kept alive: a fresh tmux session), `end`
  *  its kept-alive session on the server (not running or not mounted: that session holds the old token) and change the account,
  *  or only change the `account` (the next launch uses it). Never relaunches a pane that is not running: an exited or dropped

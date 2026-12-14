@@ -22,7 +22,7 @@
 
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Environment variable Claude Code reads a `claude setup-token` token from.
 pub const TOKEN_ENV: &str = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -570,9 +570,10 @@ pub fn remote_command(rc: &RemoteClaude, nonce: &str) -> Result<String, String> 
 /// - A session that already holds its token (`ORCHESTRA_READY=1`) is reattached with NO handshake: the script first prints the
 ///   report `OSC 7503 ; <nonce> ; ORCHESTRA_ACCOUNT=<id> BEL`, which disarms the pane's watch for good and tells Orchestra the
 ///   account the session was born with.
-/// - Otherwise it prints `OSC 7503 ; <nonce> ; created BEL` (the only thing that lets the watch accept the ready marker of a
-///   kept-alive launch: if this report is lost, the token is never sent), ends any leftover session and creates a new one that
-///   runs the inner script. The handshake happens inside that window: the token is typed through the tmux client to that
+/// - Otherwise it ends any leftover session (and stops if tmux can't confirm it gone), creates a new one that runs the inner
+///   script and then prints `OSC 7503 ; <nonce> ; created BEL` (the only thing that lets the watch accept the ready marker of a
+///   kept-alive launch: if this report is lost, the token is never sent; the window's marker only reaches the pane through the
+///   attach that follows). The handshake happens inside that window: the token is typed through the tmux client to that
 ///   window's `read`, and only that window's `claude` gets it in its environment (no tmux environment ever holds it). The
 ///   session records the account id (never the token) as `ORCHESTRA_ACCOUNT`.
 /// - When claude exits the session is gone and the script exits 0; detached with the session still alive, it exits 3.
@@ -583,7 +584,13 @@ fn keep_alive_script(name: &str, account: &str, signin: &str, agent: Option<&str
     let mut s = String::from("stty -echo 2>/dev/null; mesg n 2>/dev/null; ");
     s.push_str("command -v tmux >/dev/null 2>&1 || { echo \"orchestra: tmux is not installed on this server, so the session cannot be kept alive.\"; exit 1; }; ");
     if fresh {
-        s.push_str(&format!("{TMUX} kill-session {t} >/dev/null 2>&1; "));
+        // The old session (the old account's token) must be gone before a new one is made: if tmux could not end it (or can't
+        // say), nothing is started, so the pane can never reattach it and claim the new account (a reattach would report the
+        // old one, but the switch would already have been announced).
+        s.push_str(&format!(
+            "{TMUX} kill-session {t} >/dev/null 2>&1; {} || {{ echo \"orchestra: the previous kept-alive session could not be ended, so no new one was started.\"; exit 1; }}; ",
+            gone_check(&t)
+        ));
     }
     // A session of another agent (Claude, Codex, opencode: `ORCHESTRA_AGENT`, absent = Claude) is never attached to this pane.
     let want = agent.map_or(String::from("-ORCHESTRA_AGENT|ORCHESTRA_AGENT=claude|\"\""), |a| format!("ORCHESTRA_AGENT={a}"));
@@ -597,14 +604,22 @@ fn keep_alive_script(name: &str, account: &str, signin: &str, agent: Option<&str
     s.push_str(&format!("M=$({TMUX} show-environment {t} ORCHESTRA_SIGNIN 2>/dev/null); "));
     s.push_str(&format!("printf \"\\033]7503;%s;%s;%s\\007\" \"{n}\" \"$A\" \"$M\"; "));
     s.push_str("else ");
-    s.push_str(&format!("printf \"\\033]7503;%s;created\\007\" \"{n}\"; "));
-    s.push_str(&format!("{TMUX} kill-session {t} >/dev/null 2>&1; S={}; ", dq(inner)));
+    // A leftover session (one that never got its token) is ended first, and the `created` report (the pane then shows its chosen
+    // account) only goes out once it is known to be gone: a session tmux could not end is never reported as replaced.
+    s.push_str(&format!(
+        "{TMUX} kill-session {t} >/dev/null 2>&1; {} || {{ echo \"orchestra: an earlier kept-alive session of this pane could not be ended, so no new one was started.\"; exit 1; }}; ",
+        gone_check(&t)
+    ));
+    s.push_str(&format!("S={}; ", dq(inner)));
     s.push_str("if command -v bash >/dev/null 2>&1; then R=\"exec bash -ic \\\"\\$S\\\"\"; elif command -v zsh >/dev/null 2>&1; then R=\"exec zsh -ic \\\"\\$S\\\"\"; else R=\"exec sh -c \\\"\\$S\\\"\"; fi; ");
     // A pane's history size is fixed when the pane is made (tmux keeps 2000 lines by default), so it is set before the session
     // exists, in the same tmux command list: `-g` here is the global of Orchestra's own tmux server only (`-L orchestra`).
     s.push_str(&format!(
         "{TMUX} start-server \";\" set-option -g history-limit {TMUX_HISTORY} \";\" new-session -d -s {name} -e \"S=$S\" \"$R\" || {{ echo \"orchestra: could not start the tmux session (tmux 3.2 or later is needed).\"; exit 1; }}; "
     ));
+    // Reported only once the session exists (its window's ready marker only reaches the pane through the attach below, so the
+    // watch still sees `created` first).
+    s.push_str(&format!("printf \"\\033]7503;%s;created\\007\" \"{n}\"; "));
     s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_ACCOUNT {account} >/dev/null 2>&1; "));
     // How it signs in (`token`, `server` or `login`): "Sign out on this server" ends exactly that account's login sessions.
     s.push_str(&format!("{TMUX} set-environment {t} ORCHESTRA_SIGNIN {signin} >/dev/null 2>&1; "));
@@ -624,22 +639,58 @@ fn keep_alive_script(name: &str, account: &str, signin: &str, agent: Option<&str
     s
 }
 
+/// Exit code of [`end_command`] when the session was not there (tmux can't find it, no Orchestra tmux server, no tmux at all).
+pub const END_ABSENT: i32 = 4;
+
+/// A shell condition, true only when tmux says the session `t` (`-t "=name"`) does not exist: `has-session` fails with one of
+/// the "not there" messages (it can't find the session, no Orchestra tmux server is running, no socket). Still there: false.
+/// Any other answer (a socket it may not open, or the tmux server answering "server exited unexpectedly" while it shuts down
+/// right after its last session was killed) is asked again twice, a second apart, and stays false if it never says "not there".
+fn gone_check(t: &str) -> String {
+    format!(
+        "{{ Z=1; for I in 1 2 3; do if E=$(LC_ALL=C {TMUX} has-session {t} 2>&1); then Z=1; break; fi; case \"$E\" in *\"find session\"*|*\"session not found\"*|*\"no server running\"*|*\"No such file or directory\"*) Z=0; break;; esac; [ \"$I\" = 3 ] || sleep 1; done; [ \"$Z\" = 0 ]; }}"
+    )
+}
+
 /// The command that ends a kept-alive session (and its `claude`) on the server: run by `remote_claude_end` without a terminal.
 ///
-/// It exits 0 only when the session is known to be gone: tmux ended it, or it was not there (tmux says it can't find the
-/// session, no Orchestra tmux server is running, or there is no tmux at all: the launch makes the same `command -v tmux` check
-/// over the same kind of ssh command, so no session can be running). Anything else (the session still there, a socket it may not
-/// open, an error tmux words differently) exits 1, so Orchestra says the session may still be running instead of "ended".
+/// Exit 0: tmux ended it. Exit [`END_ABSENT`]: it was not there (tmux says it can't find the session, no Orchestra tmux server
+/// is running, or there is no tmux at all: the launch makes the same `command -v tmux` check over the same kind of ssh command,
+/// so no session can be running). Anything else (the session still there, a socket it may not open, an error tmux words
+/// differently) exits 1, so Orchestra says the session may still be running instead of "ended".
 pub fn end_command(name: &str) -> Result<String, String> {
     if !is_tmux_name(name) {
         return Err("Invalid tmux session name.".into());
     }
     let t = format!("-t \"={name}\"");
     Ok(format!(
-        "sh -c 'command -v tmux >/dev/null 2>&1 || exit 0; {TMUX} kill-session {t} 2>/dev/null && exit 0; \
-         E=$(LC_ALL=C {TMUX} has-session {t} 2>&1) && exit 1; \
-         case \"$E\" in *\"find session\"*|*\"session not found\"*|*\"no server running\"*|*\"No such file or directory\"*) exit 0;; esac; exit 1'"
+        "sh -c 'command -v tmux >/dev/null 2>&1 || exit {END_ABSENT}; {TMUX} kill-session {t} 2>/dev/null && exit 0; {} && exit {END_ABSENT}; exit 1'",
+        gone_check(&t)
     ))
+}
+
+/// What ending a kept-alive session came to (the frontend's `EndOutcome`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EndOutcome {
+    /// tmux ended it.
+    Ended,
+    /// It was not there.
+    Absent,
+    /// The server answered, but the session is still there or tmux could not say: it may still be running.
+    Failed,
+    /// ssh itself failed (exit 255: no connection, host key, authentication): nothing is known about the session.
+    Unreachable,
+}
+
+/// The outcome of [`end_command`] run over ssh, from ssh's exit code (`None` = killed by a signal).
+pub fn end_outcome(code: Option<i32>) -> EndOutcome {
+    match code {
+        Some(0) => EndOutcome::Ended,
+        Some(END_ABSENT) => EndOutcome::Absent,
+        Some(255) => EndOutcome::Unreachable,
+        _ => EndOutcome::Failed,
+    }
 }
 
 /// `-o` options the frontend may pass for a remote Claude pane (what `sshArgs` in model.ts builds), with their values.
@@ -778,7 +829,7 @@ pub fn end_args(spec: &crate::pty::SpawnSpec) -> Result<Vec<String>, String> {
 }
 
 /// Runs [`end_args`] (20 s at most). Never reads the account token.
-pub fn end_session(spec: &crate::pty::SpawnSpec) -> Result<bool, String> {
+pub fn end_session(spec: &crate::pty::SpawnSpec) -> Result<EndOutcome, String> {
     let args = end_args(spec)?;
     let mut cmd = std::process::Command::new("ssh");
     cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -796,7 +847,7 @@ pub fn end_session(spec: &crate::pty::SpawnSpec) -> Result<bool, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
-            return Ok(st.success());
+            return Ok(end_outcome(st.code()));
         }
         if std::time::Instant::now() > deadline {
             let _ = child.kill();

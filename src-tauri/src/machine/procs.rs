@@ -73,6 +73,15 @@ fn resolve(pid: u32, nodes: &HashMap<u32, Node>, roots: &HashMap<u32, usize>, me
     found
 }
 
+/// A process started this long (s) after its pane's root was started by what runs in the pane later (a build, a dev server, a
+/// test watcher), not with it (Claude's MCP servers start within seconds of Claude).
+pub const LATE_SECS: u64 = 30;
+
+/// Was a process of a pane (started at `start`, epoch s) started later on, rather than with the pane's root (`root_start`)?
+pub fn started_late(start: u64, root_start: u64) -> bool {
+    start > root_start.saturating_add(LATE_SECS)
+}
+
 /// Coarse kind of a process, from its executable name (and, for Python, whether it looks like ComfyUI).
 pub fn kind_of(name: &str, comfy_hint: bool) -> &'static str {
     let n = name.to_ascii_lowercase();
@@ -121,6 +130,15 @@ mod tests {
 
     fn n(parent: Option<u32>, start: u64) -> Node {
         Node { parent, start }
+    }
+
+    #[test]
+    fn a_process_started_well_after_the_root_is_late() {
+        assert!(!started_late(100, 100), "the root itself");
+        assert!(!started_late(100 + LATE_SECS, 100), "started with it (an MCP server)");
+        assert!(started_late(101 + LATE_SECS, 100), "started later (a build)");
+        assert!(!started_late(50, 100), "a clock oddity: not late");
+        assert!(!started_late(u64::MAX, u64::MAX), "no overflow");
     }
 
     #[test]

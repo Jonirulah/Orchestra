@@ -6,6 +6,9 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 ## [Unreleased]
 
 ### Added
+- **Never hibernate local panes with busy child processes** (Settings → Agents, shown when hibernation is on, off by default): a
+  local Claude pane in which a process was started after Claude (a dev server waiting for requests, a test watcher) is never
+  hibernated automatically, even when that process uses no CPU.
 - **New session dialog.** A **+ Session** button in the top bar, `Ctrl+Shift+N`, *New session…* in the command palette and in
   every empty cell open one dialog for a new pane: **Where** (this PC or a saved host), **What** (Claude Code, the other agents
   you have accounts for, plain Codex, a shell; on a host Claude, Codex, opencode or the SSH shell), the **folder** (*Choose…*: the
@@ -306,6 +309,23 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   unwritable folder, `instance.lock` replaced by a folder), Orchestra started anyway, so two copies could write the same state.
   It now retries for a few seconds and then refuses to start with the folder and the reason, offering *Retry*. A lock held by
   another program (Orchestra still closing, an antivirus) also offers *Retry*.
+- **Kept-alive sessions: ending and switching tell the truth (audit P-06).** Ending a session now reports one of *ended*,
+  *absent*, *failed* or *unreachable*; only the first two count as gone. A session Orchestra could not confirm ended (closing its
+  pane, a new conversation, removing its account, a *Make it live* rollback) is recorded before the `ssh` runs and listed in
+  the host's *Kept-alive sessions…* under *Could not be ended*, with *End again* and *Forget*; it is never offered for
+  *Reattach*, and removing an account renames its panes' sessions so none can reattach the old one. A launch ends any leftover
+  session and checks it is gone before it creates one or reports `created`; an account switch (fresh launch) stops instead of
+  reattaching the old account's session. An account switch of a kept-alive pane counts only once its new session reports it was
+  created with the new account; a detached or stopped pane keeps its old account when its session can't be ended.
+- **Automatic rotation stays inside every pane's scope and your current consent (audit P-05).** On a host whose panes share one
+  account, a rotation only picks an account every moved pane's tag (or the host default) allows, and refuses with a notice when
+  there is none, instead of moving a host-mate out of its tag. The settings, tags, host and target are checked again after each
+  wait and right before each new process starts; anything withdrawn stops the switch.
+- **Rotation and hibernation don't cut new work (audit P-10, P-20).** A rotation records each pane's prompt count and process
+  when it decides and leaves alone a pane that got a new prompt (auto-compact's `/compact` included), was relaunched or is working
+  by the time it would be replaced, checked right before the new process starts. Automatic hibernation of a local pane needs two
+  readings of its process tree, 20 s to 5 min apart, with the same processes and almost no CPU time in between; anything missing
+  defers it.
 - **The end-to-end scripts no longer delete the folder they are given.** `scripts/e2e-*.mjs` deleted their work folder whole
   before each run, so an account folder given by mistake (two arguments swapped) or a project folder was lost. The argument is
   now a scratch folder: each run makes a new folder of its own inside it, with an ownership marker, and only folders with that

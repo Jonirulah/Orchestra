@@ -326,15 +326,16 @@ fn the_keep_alive_script_reattaches_without_a_handshake_and_reports_its_account(
     // A ready session: the report (with THIS nonce) and no handshake; it is the first thing on that path.
     let ready = at(&format!("if [ \"$({tm} show-environment -t \"=orch-ab12cd34\" ORCHESTRA_READY 2>/dev/null)\" = ORCHESTRA_READY=1 ]; then "));
     let report = at(&format!("printf \"\\033]7503;%s;%s;%s\\007\" \"{NONCE}\" \"$A\" \"$M\";"));
-    // Otherwise: "created" (opens the gated watch), leftovers ended, then the new session with the handshake inside.
-    let created = at(&format!("else printf \"\\033]7503;%s;created\\007\" \"{NONCE}\";"));
-    let kill = at(&format!("{tm} kill-session -t \"=orch-ab12cd34\" >/dev/null 2>&1; S="));
+    // Otherwise: leftovers ended (and confirmed gone), then "created" (opens the gated watch), then the new session with the
+    // handshake inside.
+    let kill = at(&format!("else {tm} kill-session -t \"=orch-ab12cd34\" >/dev/null 2>&1; {{ Z=1; for"));
+    let created = at(&format!("needed).\"; exit 1; }}; printf \"\\033]7503;%s;created\\007\" \"{NONCE}\"; "));
     // The history size is set in the same tmux call, before the session (and its pane) exists, on Orchestra's server only.
     let create = at(&format!(
         "{tm} start-server \";\" set-option -g history-limit 50000 \";\" new-session -d -s orch-ab12cd34 -e \"S=$S\" \"$R\""
     ));
     assert!(remote.contains(&format!("{tm} set-option -t \"=orch-ab12cd34:\" mouse on")), "{remote}");
-    assert!(ready < report && report < created && created < kill && kill < create);
+    assert!(ready < report && report < kill && kill < create && create < created);
     assert!(remote.contains("else R=\"exec sh -c \\\"\\$S\\\"\""), "no `eval` under a fish default-shell: {remote}");
     // The account mark is the id from the token entry name, never the token; set when the session is created.
     assert!(remote.contains(&format!("{tm} set-environment -t \"=orch-ab12cd34\" ORCHESTRA_ACCOUNT a-1 ")), "{remote}");
@@ -394,15 +395,68 @@ fn ending_a_session_reports_failure_unless_it_is_gone() {
         return;
     };
     assert_eq!(ended, 0, "tmux ended it");
-    assert_eq!(run(1, 1, "can't find session: orch-ab12cd34", false), Some(0), "already gone");
-    assert_eq!(run(1, 1, "session not found: orch-ab12cd34", false), Some(0), "already gone (older tmux)");
-    assert_eq!(run(1, 1, "no server running on /tmp/tmux-1000/orchestra", false), Some(0), "no Orchestra tmux server");
-    assert_eq!(run(1, 1, "error connecting to /tmp/tmux-1000/orchestra (No such file or directory)", false), Some(0), "no socket");
+    let absent = Some(END_ABSENT);
+    assert_eq!(run(1, 1, "can't find session: orch-ab12cd34", false), absent, "already gone");
+    assert_eq!(run(1, 1, "session not found: orch-ab12cd34", false), absent, "already gone (older tmux)");
+    assert_eq!(run(1, 1, "no server running on /tmp/tmux-1000/orchestra", false), absent, "no Orchestra tmux server");
+    assert_eq!(run(1, 1, "error connecting to /tmp/tmux-1000/orchestra (No such file or directory)", false), absent, "no socket");
     assert_eq!(run(1, 0, "", false), Some(1), "the session is still there");
     assert_eq!(run(1, 1, "error connecting to /tmp/tmux-1000/orchestra (Permission denied)", false), Some(1), "a socket it may not open");
     assert_eq!(run(1, 1, "", false), Some(1), "an error with no words");
     assert_eq!(run(1, 1, "lost server", false), Some(1), "an error tmux words differently");
-    assert_eq!(run(1, 1, "", true), Some(0), "no tmux on this PATH: the launch could not have made a session");
+    assert_eq!(run(1, 1, "", true), absent, "no tmux on this PATH: the launch could not have made a session");
+}
+
+#[test]
+fn the_end_outcome_comes_from_the_exit_code() {
+    assert_eq!(end_outcome(Some(0)), EndOutcome::Ended);
+    assert_eq!(end_outcome(Some(END_ABSENT)), EndOutcome::Absent);
+    assert_eq!(end_outcome(Some(255)), EndOutcome::Unreachable, "ssh's own failure: nothing is known about the session");
+    for c in [Some(1), Some(2), Some(127), None] {
+        assert_eq!(end_outcome(c), EndOutcome::Failed, "{c:?}");
+    }
+    assert_eq!(serde_json::to_string(&EndOutcome::Unreachable).unwrap(), "\"unreachable\"", "the frontend's strings");
+}
+
+/// A fresh launch (an account switch) starts a new session only once the old one is known to be gone: when tmux could not end it
+/// (still there, or an answer it can't read), the script stops before reattaching or creating anything. Same real-`sh` play as
+/// above, on the fresh part of the keep-alive script.
+#[test]
+fn a_fresh_launch_never_goes_on_while_the_old_session_may_still_run() {
+    let remote = remote_command(&keep(true), NONCE).unwrap();
+    let tm = "tmux -L orchestra -f /dev/null";
+    let start = remote.find(&format!("{tm} kill-session -t \"=orch-ab12cd34\" >/dev/null 2>&1; {{ Z=1; for")).expect("the fresh kill comes first");
+    let ready = remote.find("G=$(").unwrap();
+    assert!(start < ready, "checked before anything reads or reattaches the session: {remote}");
+    let plain = remote_command(&keep(false), NONCE).unwrap();
+    assert!(!plain[..plain.find("G=$(").unwrap()].contains("kill-session"), "only a fresh launch ends the session before reattaching");
+    let part = &remote[start..ready];
+    assert!(part.ends_with("exit 1; }; "), "{part}");
+    let fake = "tmux() { case \"$5\" in kill-session) return \"$KILL\";; has-session) [ -n \"$MSG\" ] && echo \"$MSG\" >&2; return \"$HAS\";; esac; return 9; }; ";
+    let run = |kill: u8, has: u8, msg: &str| -> Option<i32> {
+        let script = format!("{fake}{part}exit 7");
+        let out = std::process::Command::new("sh").arg("-c").arg(&script).env("KILL", kill.to_string()).env("HAS", has.to_string()).env("MSG", msg).output().ok()?;
+        out.status.code()
+    };
+    let Some(gone) = run(0, 1, "can't find session: orch-ab12cd34") else {
+        assert!(std::env::var_os("CI").is_none(), "sh is needed on CI");
+        eprintln!("no sh here: skipped");
+        return;
+    };
+    assert_eq!(gone, 7, "ended: the launch goes on");
+    assert_eq!(run(1, 1, "no server running on /tmp/tmux-1000/orchestra"), Some(7), "nothing to end");
+    assert_eq!(run(1, 0, ""), Some(1), "still there: stops");
+    assert_eq!(run(0, 0, ""), Some(1), "kill said yes but the session is still there: stops");
+    assert_eq!(run(1, 1, "error connecting to /tmp/tmux-1000/orchestra (Permission denied)"), Some(1), "can't tell: stops");
+    assert_eq!(run(1, 1, "lost server"), Some(1), "can't tell: stops");
+    // The tmux server shutting down right after the kill: asked again, and the next answer ("no server") lets it go on.
+    // (`$(…)` is a subshell: the first answer is remembered in a file.)
+    let mark = std::env::temp_dir().join(format!("orch-flaky-{}", std::process::id()));
+    let _ = std::fs::remove_file(&mark);
+    let flaky = "tmux() { case \"$5\" in kill-session) return 0;; has-session) if [ -e \"$F\" ]; then echo 'no server running on /tmp/x' >&2; else : > \"$F\"; echo 'server exited unexpectedly' >&2; fi; return 1;; esac; return 9; }; ";
+    let out = std::process::Command::new("sh").arg("-c").arg(format!("{flaky}{part}exit 7")).env("F", &mark).output().unwrap();
+    let _ = std::fs::remove_file(&mark);
+    assert_eq!(out.status.code(), Some(7), "a transient answer is asked again");
 }
 
 #[test]

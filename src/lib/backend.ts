@@ -8,6 +8,7 @@ import { demoHistory, type HistPoint } from './history.ts';
 import type { InstalledFont } from './fontlist.ts';
 import type { ClaudeThemeFile } from './claudetheme.ts';
 import type { WindowEffect } from './settings.ts';
+import { cleanOutcome, type EndOutcome } from './keptpending.ts';
 import { demoAccounts, demoMcpBase, demoMcpDef, demoQuery, DEMO_CODEX_DEFAULT } from './demodata.ts';
 import type { KindDetect } from './agentkinds.ts';
 import type { GeoResult } from './geoflag.ts';
@@ -251,10 +252,11 @@ export function openUrl(url: string): void {
 export function setCloseToTray(enabled: boolean): void {
   if (inTauri) void invoke('set_close_to_tray', { enabled });
 }
-/** Ends a kept-alive remote Claude session on its server (`tmux kill-session`, no terminal). True = ssh succeeded. */
-export async function remoteClaudeEnd(spec: SpawnSpec): Promise<boolean> {
-  if (!inTauri) return true;
-  return invoke<boolean>('remote_claude_end', { spec });
+/** Ends a kept-alive remote Claude session on its server (`tmux kill-session`, no terminal): ended, absent (it was not there),
+ *  failed (the server answered but it may still run) or unreachable (ssh itself failed). Throws on a timeout. */
+export async function remoteClaudeEnd(spec: SpawnSpec): Promise<EndOutcome> {
+  if (!inTauri) return 'ended';
+  return cleanOutcome(await invoke<unknown>('remote_claude_end', { spec }));
 }
 /** A kept-alive pane reattached: the account its session was born with (checked against the launch's nonce in Rust). */
 export async function onRemoteAccount(cb: (id: string, account: string | null, login: boolean) => void): Promise<UnlistenFn> {
@@ -1379,7 +1381,7 @@ export async function machinePanes(ids: string[] = []): Promise<unknown> {
   if (inTauri) return invoke('machine_panes');
   const GB = 1024 ** 3;
   const t = Date.now() / 1000;
-  return ids.slice(0, 1).map((paneId) => ({ paneId, cpu: 22 + 8 * Math.sin(t / 6), ram: 3.4 * GB, vram: 3.1 * GB, procs: 6 }));
+  return ids.slice(0, 1).map((paneId) => ({ paneId, cpu: 22 + 8 * Math.sin(t / 6), ram: 3.4 * GB, vram: 3.1 * GB, procs: 6, cpuMs: Math.round(t * 250), late: 1, newest: Math.floor(t) - 60 }));
 }
 /** Releases the sampler on the Rust side (when the bar is turned off); also stops and clears the history. */
 export function metricsReset(): void { if (inTauri) void invoke('metrics_reset'); }

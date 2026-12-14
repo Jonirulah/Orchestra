@@ -101,7 +101,8 @@ test('the store binds a paste to the pane\'s server and process before uploading
   // (relaunchOn is a local Claude pane: `$state.snapshot(pane)`.)
   const remote = restarts.filter((i) => !src.startsWith('await T.restart($state.snapshot(pane)', i));
   assert.ok(remote.length >= 3, 'the remote relaunch sites (account switch, make live, new conversation)');
-  for (const i of remote) assert.match(src.slice(i - 120, i), /this\.setLaunchDest\((p\.id|id), this\.launchDestKey\(p\)\);\s+$/, src.slice(i - 200, i));
+  // (The account switch keeps T.restart's answer: `const launched = await T.restart(…)`.)
+  for (const i of remote) assert.match(src.slice(i - 120, i), /this\.setLaunchDest\((p\.id|id), this\.launchDestKey\(p\)\);\s+(const \w+ = )?$/, src.slice(i - 200, i));
 });
 
 test('each launch of a pane\'s process gets a new generation; disposing forgets it', () => {

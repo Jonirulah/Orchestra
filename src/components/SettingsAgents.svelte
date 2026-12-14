@@ -210,6 +210,16 @@
   </div>
 </div>
 
+{#if s.hibernateMinutes > 0}
+  <div class="s-row">
+    <div class="lbl">
+      <b>{t('lifecycle.settings.spareChildrenLabel')}</b>
+      <small>{t('lifecycle.settings.spareChildrenHint')}</small>
+    </div>
+    <div class="ctl"><Toggle value={s.hibernateSpareChildren} label={t('lifecycle.settings.spareChildrenLabel')} onchange={(v) => app.setting('hibernateSpareChildren', v)} /></div>
+  </div>
+{/if}
+
 <div class="s-row">
   <div class="lbl">
     <b>{t('settings.agents.captureLabel')}</b>

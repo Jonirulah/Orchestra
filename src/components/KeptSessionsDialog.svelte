@@ -7,6 +7,8 @@
   import { fmtDate } from '../lib/sftp.ts';
   import type { KeptSession } from '../lib/backend.ts';
   import { titleToName } from '../lib/panename.ts';
+  import { unresolvedOf } from '../lib/keptpending.ts';
+  import { destinationKey } from '../lib/hostgrants.ts';
 
   const hostId = app.keptDialog!.hostId;
   const host = app.hosts.find((h) => h.id === hostId)!;
@@ -44,6 +46,14 @@
     if (await app.endKept(hostId, s.name)) { app.toast(t('lifecycle.kept.ended', { name: s.name })); load(); }
   }
   const accountName = (id: string | null) => (id ? app.remoteAccountName(id) : '');
+  // Sessions Orchestra could not confirm ended (a pane closed, moved on, or its account removed): end again, or forget.
+  const unresolved = $derived(unresolvedOf(app.unresolvedKept, hostId));
+  const dest = destinationKey(host);
+  let retrying = $state<string | null>(null);
+  async function retry(name: string) {
+    retrying = name;
+    try { if (await app.endKept(hostId, name)) { app.toast(t('lifecycle.kept.ended', { name })); load(); } } finally { retrying = null; }
+  }
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape') close(); }} />
@@ -54,6 +64,28 @@
     <h2>{t('lifecycle.kept.title', { host: host.name || host.host })}</h2>
     <div class="body">
       <p class="hint">{t('lifecycle.kept.hint')}</p>
+      {#if unresolved.length}
+        <section class="unresolved" aria-label={t('lifecycle.kept.unresolvedTitle')}>
+          <b>{t('lifecycle.kept.unresolvedTitle')}</b>
+          <p class="hint">{t('lifecycle.kept.unresolvedHint')}</p>
+          <ul class="list">
+            {#each unresolved as u (u.name)}
+              <li>
+                <div class="txt">
+                  <b>{u.title || u.name}</b>
+                  <small>
+                    <code>{u.name}</code> · {t('lifecycle.kept.unresolvedWhen', { when: fmtDate(u.at / 1000) })} · {u.dest !== dest ? t('lifecycle.kept.unresolvedOtherDest') : u.why === 'unreachable' ? t('lifecycle.kept.unresolvedUnreachable') : t('lifecycle.kept.unresolvedFailed')}
+                  </small>
+                </div>
+                <div class="acts">
+                  {#if u.dest === dest}<button class="btn small danger" disabled={retrying !== null} onclick={() => void retry(u.name)}>{t('lifecycle.kept.retry')}</button>{/if}
+                  <button class="btn small" title={t('lifecycle.kept.forgetTitle')} onclick={() => app.forgetUnresolved(hostId, u.name)}>{t('lifecycle.kept.forget')}</button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
       {#if rows === null}<p class="hint">{t('lifecycle.kept.loading')}</p>
       {:else if error}<p class="hint bad">{t('lifecycle.kept.failed', { error })}</p>
       {:else if noTmux}<p class="hint">{t('lifecycle.kept.noTmux')}</p>
@@ -82,7 +114,7 @@
                 {:else if inTab}
                   {#if inTab.savedId}<button class="btn small" onclick={() => { app.openSavedWorkspace(inTab.savedId!); close(); }}>{t('lifecycle.kept.openTab')}</button>{/if}
                 {:else}
-                  <button class="btn small" disabled={!app.settings.remoteClaude || !s.ready} title={s.ready ? undefined : t('lifecycle.kept.notReadyTitle')} onclick={() => reattach(s)}>{t('lifecycle.kept.reattach')}</button>
+                  <button class="btn small" disabled={!app.settings.remoteClaude || !s.ready || app.keptUnresolved(hostId, s.name)} title={app.keptUnresolved(hostId, s.name) ? t('lifecycle.kept.unresolvedNoReattach') : s.ready ? undefined : t('lifecycle.kept.notReadyTitle')} onclick={() => reattach(s)}>{t('lifecycle.kept.reattach')}</button>
                   <button class="btn small danger" class:armed={armed === s.name} onclick={() => void end(s)}>
                     {armed === s.name ? (s.attached ? t('lifecycle.kept.endAttached') : t('lifecycle.kept.endConfirm')) : t('lifecycle.kept.end')}
                   </button>
@@ -114,4 +146,6 @@
   .btn.danger { color: var(--bad); }
   .btn:disabled { opacity: 0.4; pointer-events: none; }
   .hint.bad { color: var(--bad); }
+  .unresolved { border: 1px solid var(--bad); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; display: grid; gap: 4px; }
+  .unresolved > b { font-size: 12px; color: var(--bad); }
 </style>

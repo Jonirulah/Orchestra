@@ -554,21 +554,25 @@ async function attach(entry: Entry): Promise<void> {
   if (code !== null && code !== undefined) hooks.onState(entry.id, 'exited', code);
 }
 
-/** Relaunches the same pane after its process ends. `banner` = local caption instead of "── restarted ──" (automatic reconnection). */
-export async function restart(pane: Pane, banner?: string): Promise<void> {
+/** Relaunches the same pane after its process ends. `banner` = local caption instead of "── restarted ──" (automatic reconnection).
+ *  `proceed`: asked synchronously right before the new process replaces the old one (after every other wait); false = nothing
+ *  is launched and the old process stays (returns false). */
+export async function restart(pane: Pane, banner?: string, proceed?: () => boolean): Promise<boolean> {
   const e = entries.get(pane.id);
-  if (!e) { ensure(pane); return launch(pane); }
-  launchGens.set(pane.id, ++launchSeq);
+  if (!e) { if (proceed && !proceed()) return false; ensure(pane); await launch(pane); return true; }
+  await prepareSpawn(pane);
+  if (proceed && !proceed()) return false;
+  launchGens.set(pane.id, ++launchSeq); // only once a new process really starts (a refused `proceed` leaves the old one's)
   e.term.write(`\r\n\x1b[2m${banner ?? '── restarted ──'}\x1b[0m\r\n`);
   e.md?.reset(); // new process: SGR state from scratch
   hooks.onOutput(pane.id, false);
-  await prepareSpawn(pane);
   await be.ptySpawn({
     id: pane.id, program: pane.spec.program, args: spawnArgs(pane), cwd: pane.spec.cwd,
     env: envOf(pane), cols: e.term.cols, rows: e.term.rows, remoteClaude: remoteOf(pane),
   });
   await attach(e);
   hooks.onState(pane.id, 'running');
+  return true;
 }
 
 function acquireWebgl(e: Entry, retry = false): void {
