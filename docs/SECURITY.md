@@ -1122,7 +1122,8 @@ Settings → SSH keys → *Atomic saves only* refuses every in-place save, an ea
 so a changed or deleted file still asks as before. Two related changes: a path that became a symlink after the file was opened
 (the editor saves to the `realpath` it read; this relies on the server's `realpath` resolving the final link, as OpenSSH's does)
 is reported as a change on the server (`E_CHANGED`) instead of being written through, and recreating a deleted file opens it `CREAT|EXCL`, so a file or link that appeared there since the check is reported as
-a change, never truncated or followed (any other failure of that create is reported as it is). Why: the save's durability differed between servers with no sign of it, and the in-place
+a change, never truncated or followed (any other failure of that create is reported as it is). A file replaced by a symlink to
+nothing is a change as well; overwriting it writes through the link like any other link, so only as an in-place save. Why: the save's durability differed between servers with no sign of it, and the in-place
 route is exactly the one a dropped VPN connection turns into a truncated configuration file. What stays: the conflict check and
 the replacement are still two steps, so a change made on the server in the instant between them is not detected (with either
 route).
