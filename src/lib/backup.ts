@@ -9,7 +9,7 @@ import { cleanUserName } from './panename.ts';
 import { ACCOUNT_COLORS, normalizeAccounts, normalizeHost, providerOf, restorableSpec, uid } from './model.ts';
 import type { Account, AgentAccess, Host, Pane, PaneKind, PaneSpec, Workspace } from './model.ts';
 import { clampSettings } from './settings.ts';
-import { CODE_MODE_ENV, exportableEnv, isSecretEnv } from './agentenv.ts';
+import { CODE_MODE_ENV, ENV_LIMITS, exportableEnv, isSecretEnv } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
 import { SUBAGENT_ENVS } from './claudelaunch.ts';
 import { cleanLevel } from './simode.ts';
@@ -493,7 +493,8 @@ export function restoreEnv(here: readonly EnvRow[] | undefined, file: readonly E
   const taken = new Set(fromFile.map((r) => r.key.trim().toUpperCase()));
   const keep = (here ?? []).filter((r) => r.key.trim() && !taken.has(r.key.trim().toUpperCase())
     && (isSecretEnv(r.key) || (excluded && !isSettingEnv(r.key))));
-  return [...fromFile, ...keep.map((r) => ({ key: r.key, value: r.value }))];
+  // The rows kept from here go first: a list over the row cap is cut at the end, and these are the ones no file can bring back.
+  return [...keep.map((r) => ({ key: r.key, value: r.value })), ...fromFile].slice(0, ENV_LIMITS.rows);
 }
 
 // ---------- export ----------
@@ -580,7 +581,7 @@ export function buildBackup(state: BackupState, meta: { appVersion: string; now?
           if (p.tagId) pane.tagId = p.tagId;
           const si = cleanLevel(p.si);
           if (si) pane.si = si;
-          const r = p.kind === 'ssh' && p.ref ? fileRemote(clone(p.remote)) : undefined;
+          const r = p.kind === 'ssh' && p.ref ? fileRemote(p.remote ? clone(p.remote) : undefined) : undefined; // a plain SSH pane has none
           if (r) pane.remote = r;
           if (p.kind === 'agent' && p.lastSession && !p.lastSession.ended && isSessionId(p.lastSession.id)) pane.session = p.lastSession.id;
           const sleep = cleanSleep(p.sleep);
@@ -1172,7 +1173,9 @@ export function replaceFromBackup(current: BackupState, backup: BackupSections, 
       }).map((a) => {
         if (a.hasToken === undefined) delete a.hasToken;
         // The same account here (same id, kind and folder): the variables the file could not hold stay (restoreEnv).
-        const here = current.accounts.find((x) => x.id === a.id && providerOf(x) === providerOf(a) && normDir(x.dir) === normDir(a.dir));
+        // By id first, else by kind and folder (a file account can carry another id for the same folder).
+        const sameDir = (x: Account) => providerOf(x) === providerOf(a) && normDir(x.dir) === normDir(a.dir);
+        const here = current.accounts.find((x) => x.id === a.id && sameDir(x)) ?? current.accounts.find(sameDir);
         if (here) { const env = restoreEnv(here.env, a.env, src.envExcluded === true); if (env.length) a.env = env; else delete a.env; }
         return a;
       });

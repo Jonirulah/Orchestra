@@ -8,7 +8,7 @@ import {
   replaceFromBackup, restoreEnv, serializeBackup,
 } from './backup.ts';
 import type { BackupPicks, BackupState } from './backup.ts';
-import { closeIntoSaved, sameContent, toSaved } from './savedws.ts';
+import { closeIntoSaved, sameContent, staleRestoredLinks, toSaved } from './savedws.ts';
 import type { ClosedTab, SavedWorkspace } from './savedws.ts';
 import { CODE_MODE_ENV } from './agentenv.ts';
 import type { EnvRow } from './agentenv.ts';
@@ -273,9 +273,14 @@ test('the preview names what the box adds and what never goes, never a value', (
 test('restoring keeps the rows the file could not hold', () => {
   const here = rows(['PROXY_URL', 'mine'], ['GITHUB_TOKEN', 'ghp_here'], [CODE_MODE_ENV, '1']);
   // Left out: every custom row here stays; the shortcut rows come from the file.
-  assert.deepEqual(restoreEnv(here, rows([SUBAGENTS_CONCURRENT_ENV, '2']), true), rows([SUBAGENTS_CONCURRENT_ENV, '2'], ['PROXY_URL', 'mine'], ['GITHUB_TOKEN', 'ghp_here']));
+  assert.deepEqual(restoreEnv(here, rows([SUBAGENTS_CONCURRENT_ENV, '2']), true), rows(['PROXY_URL', 'mine'], ['GITHUB_TOKEN', 'ghp_here'], [SUBAGENTS_CONCURRENT_ENV, '2']));
   // Included: the file's rows win; only the secret-named ones here (never in a file) stay.
-  assert.deepEqual(restoreEnv(here, rows(['proxy_url', 'file']), false), rows(['proxy_url', 'file'], ['GITHUB_TOKEN', 'ghp_here']));
+  assert.deepEqual(restoreEnv(here, rows(['proxy_url', 'file']), false), rows(['GITHUB_TOKEN', 'ghp_here'], ['proxy_url', 'file']));
+  // Never over the row cap, and the rows kept from here are not the ones cut.
+  const full64 = Array.from({ length: 64 }, (_, i) => ({ key: `F${i}`, value: 'f' }));
+  const out = restoreEnv(rows(['MY_TOKEN', 'keep']), full64, false);
+  assert.equal(out.length, 64);
+  assert.deepEqual(out[0], { key: 'MY_TOKEN', value: 'keep' });
 });
 
 test('a backup without the values does not wipe this computer\'s variables (Merge and Replace)', () => {
@@ -298,7 +303,34 @@ test('a backup without the values does not wipe this computer\'s variables (Merg
   assert.ok(r2.ok && !r2.sections.envExcluded);
   const { state: out2 } = replaceFromBackup(here, r2.sections, ALL);
   assert.ok(out2.settings.agentEnv.some((x) => x.key === 'GITHUB_TOKEN' && x.value === 'ghp_x'));
-  assert.deepEqual(out2.accounts[0].env, rows(['TEAM', 'blue'], ['MY_PASSWORD', 'p']));
+  assert.deepEqual(out2.accounts[0].env, rows(['MY_PASSWORD', 'p'], ['TEAM', 'blue']));
+});
+
+test('Replace keeps an account\'s variables when the file gives the same folder another id', () => {
+  const here = state({ accounts: [acc('a-here', 'C:\\Users\\me\\.claude-a', rows(['TEAM', 'blue'], ['MY_PASSWORD', 'p']))] });
+  const file = state({ accounts: [acc('a-file', 'C:/Users/me/.claude-a/')] });
+  const r = parseBackup(serializeBackup(fileOf(file)));
+  assert.ok(r.ok);
+  const { state: out } = replaceFromBackup(here, r.sections, ALL);
+  assert.deepEqual(out.accounts[0].env, rows(['TEAM', 'blue'], ['MY_PASSWORD', 'p']));
+});
+
+test('a full export with a plain SSH pane (no remote part) works and reads back', () => {
+  const s = state({ hosts: [{ id: 'h1', name: 'srv', tags: [], host: 'srv.example.com', authMethod: 'agent', agentAccess: 'none' }],
+    workspaces: [ws('w', 'W', [pane('s1', { kind: 'ssh', ref: 'h1', spec: { program: 'ssh', args: ['srv.example.com'] } })])] });
+  const c = checkExport(fileOf(s, true), { full: true });
+  assert.ok(c.ok && c.loss === null);
+});
+
+test('after a restore, a restored tab keeps its link only while it matches its saved tab (autosave on)', () => {
+  const entry = saved('sw-1', ws('w1', 'A', [pane('p1')]));
+  const tabs = [{ id: 'w1', savedId: 'sw-1' }, { id: 'w2', savedId: 'sw-1' }, { id: 'w3', savedId: 'sw-gone' }, { id: 'w4' }];
+  const same = (id: string) => (id === 'w1' ? saved('x', ws('w1', 'A', [pane('p1')])) : saved('x', ws(id, 'B', [pane('p9'), pane('p8', { col: 1 })])));
+  const restored = new Set(['w1', 'w2', 'w3', 'w4']);
+  assert.deepEqual(staleRestoredLinks(tabs, [entry], restored, same, true), ['w2', 'w3']);
+  assert.deepEqual(staleRestoredLinks(tabs, [entry], new Set(['w1']), same, true), [], 'tabs not from the file are never touched');
+  assert.deepEqual(staleRestoredLinks(tabs, [entry], restored, same, false), [], 'autosave off: nothing is written, links stay');
+  assert.deepEqual(staleRestoredLinks(tabs, [entry], restored, () => null, true), ['w1', 'w2', 'w3']);
 });
 
 // ---------- the store and the Data screen keep the order (source checks; they are Svelte) ----------
@@ -324,7 +356,13 @@ test('store: tokens are checked three-state, removed before the account, and a n
     assert.ok(b.includes('if (!gone.ok)'), `${name}: a failed delete stops the removal`);
     assert.ok(!b.includes('.catch(() => {})'), `${name}: no silenced delete`);
   }
+  for (const name of ['async removeAccount(id: string)', 'async removeSshOnlyAccount(id: string)']) {
+    const b = body(store, name, '\n  }\n');
+    assert.match(b, /if \(this\.removing\.has\(id\)/, `${name}: a second click while waiting does nothing`);
+    assert.match(b, /this\.removing\.delete\(id\)/);
+  }
   const add = body(store, 'async addSshOnlyAccount(', '\n  }\n');
+  assert.match(add, /accountKeptUnsaved[^\n]*return true;/, 'an account kept with its token closes the dialog (it exists)');
   assert.match(add, /await createWithSecret\(/);
   assert.match(add, /commit: \(\) => this\.flushState\(\)/);
   assert.ok(!add.includes('persistNow()'), 'no unacknowledged save');
@@ -335,6 +373,9 @@ test('store: a restore resolves only once the state is on disk; closing a linked
   const apply = body(store, 'async applyBackupState(', '\n  }\n');
   assert.match(apply, /const saved = this\.flushState\(\);/);
   assert.match(apply, /await saved;/);
+  const unlink = apply.indexOf('SW.staleRestoredLinks(');
+  assert.ok(unlink > 0 && unlink < apply.indexOf('const saved = this.flushState()'), 'stale restored links go before the first save');
+  assert.match(apply, /delete w\.savedId/);
   assert.ok(!apply.includes('persistNow()'));
   const close = body(store, 'closeWorkspace(id: string)', '\n  }\n');
   const into = close.indexOf('SW.closeIntoSaved(');
@@ -361,5 +402,6 @@ test('Data screen: success and cleanup only after the restore is saved; every ex
   }
   assert.match(body(ui, 'async function saveEncrypted(', '\n  }\n'), /finally \{[\s\S]*eEnv = false/);
   assert.match(ui, /let pEnv = \$state\(false\);/);
+  assert.match(body(ui, 'function apply()', '\n  }\n'), /restoreEnv\(app\.settings\.agentEnv, r\.settings\.agentEnv, false\)/, 'a pasted list keeps the secret-named rows here');
   assert.match(ui, /let eEnv = \$state\(false\);/);
 });

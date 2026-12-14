@@ -5662,12 +5662,9 @@ class AppState {
     // A link a full backup restored (UI-12) stays only while the tab is what its saved entry holds: the import may have changed
     // the tab (remote panes without the trust opt-in, demoted panes), and with autosave on the first save would write that
     // over the saved entry.
-    if (this.settings.autosaveTabs) for (const w of this.workspaces) {
-      if (!w.savedId || !restoredTabs.has(w.id)) continue;
-      const cur = this.savedWorkspaces.find((x) => x.id === w.savedId);
-      const snap = cur ? this.snapshotOf(w.id, cur.name) : null;
-      if (!cur || !snap || !SW.sameContent($state.snapshot(cur) as SavedWorkspace, snap)) delete w.savedId;
-    }
+    const stale = new Set(SW.staleRestoredLinks(this.workspaces, $state.snapshot(this.savedWorkspaces) as SavedWorkspace[], restoredTabs,
+      (id, name) => this.snapshotOf(id, name), this.settings.autosaveTabs));
+    for (const w of this.workspaces) if (stale.has(w.id)) delete w.savedId;
     const saved = this.flushState(); // started now; awaited below, after the side jobs are under way
     void this.prepareUsage();
     this.applySi();

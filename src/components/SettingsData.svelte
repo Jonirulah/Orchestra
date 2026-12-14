@@ -5,7 +5,7 @@
   import { APP_VERSION, parseImport } from '../lib/settings.ts';
   import { t } from '../lib/i18n.ts';
   import {
-    ALL_PICKS, MAX_BACKUP_BYTES, anyPicked, backupFileName, buildBackup, checkExport, envForBackup, envPreview, exportLossText, mergeBackup, parseBackup, replaceFromBackup,
+    ALL_PICKS, MAX_BACKUP_BYTES, anyPicked, backupFileName, buildBackup, checkExport, envForBackup, envPreview, exportLossText, restoreEnv, mergeBackup, parseBackup, replaceFromBackup,
   } from '../lib/backup.ts';
   import type { BackupPicks, BackupSection, ParseBackupResult } from '../lib/backup.ts';
   import {
@@ -67,6 +67,8 @@
   function apply() {
     const r = parseImport(importText, snapshot());
     if (!r.ok) { msg = { ok: false, text: r.error }; return; }
+    // A pasted variable list never carries the secret-named rows (Copy as JSON leaves them out): the ones here stay (D9).
+    if (r.applied.includes('agentEnv')) r.settings.agentEnv = restoreEnv(app.settings.agentEnv, r.settings.agentEnv, false);
     app.replaceSettings(r.settings);
     const n = r.applied.length;
     const ignored = r.ignored.join(', ');
@@ -444,7 +446,8 @@
     try {
       await app.applyBackupState(next, closing, result.origin.workspaces);
     } catch (err) {
-      bMsg = { ok: false, text: t('settings.data.backup.commitFailed', { error: String(err instanceof Error ? err.message : err), path: copyPath }) };
+      const failed = t('settings.data.backup.commitFailed', { error: String(err instanceof Error ? err.message : err), path: copyPath });
+      bMsg = { ok: false, text: secretsLine ? `${failed} ${secretsLine}` : failed }; // the vault entries already written are named
       discardBackup();
       return;
     }

@@ -516,6 +516,7 @@ mod tests {
         assert_eq!(presence_of::<String>(Err(keyring::Error::PlatformFailure(Box::new(std::io::Error::other("rpc"))))), Presence::Unavailable);
         // There, but unreadable as text: it exists (its account's removal deletes it).
         assert_eq!(presence_of::<String>(Err(keyring::Error::BadEncoding(vec![0xff]))), Presence::Present);
+        assert_eq!(presence_of::<String>(Err(keyring::Error::Ambiguous(vec![]))), Presence::Present);
     }
 
     #[test]

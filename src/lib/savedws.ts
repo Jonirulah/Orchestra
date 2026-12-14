@@ -409,6 +409,22 @@ export function savedSig(s: Pick<SavedWorkspace, 'cols' | 'rows' | 'panes' | 'la
   return JSON.stringify([s.cols, s.rows, s.panes, s.layout ?? null, s.statusBarItems ?? null]);
 }
 
+/**
+ * After a restore (UI-12): the restored tabs (`restored`) whose content is not their saved entry's lose their link, so that with
+ * autosave on the first save never writes a tab the import changed over the restored saved tab. Returns the tab ids to unlink.
+ * `snapOf`: the tab as autosave would save it (null when it can't be taken).
+ */
+export function staleRestoredLinks(tabs: readonly { id: string; savedId?: string }[], saved: readonly SavedWorkspace[], restored: ReadonlySet<string>,
+  snapOf: (tabId: string, name: string) => SavedWorkspace | null, autosave: boolean): string[] {
+  if (!autosave) return [];
+  return tabs.filter((w) => {
+    if (!w.savedId || !restored.has(w.id)) return false;
+    const cur = saved.find((x) => x.id === w.savedId);
+    const snap = cur ? snapOf(w.id, cur.name) : null;
+    return !cur || !snap || !sameContent(cur, snap);
+  }).map((w) => w.id);
+}
+
 /** Same content for autosave (a linked tab whose snapshot is this would rewrite nothing). */
 export const sameContent = (a: SavedWorkspace, b: SavedWorkspace): boolean => savedSig(a) === savedSig(b);
 

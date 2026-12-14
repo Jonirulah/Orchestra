@@ -1597,12 +1597,13 @@ Settings → Data → **Full backup**.
   sign in to each agent again, or use the encrypted backup below.
 - **Agent environment variables**: the box under the export buttons lists the names of your own variables (Settings → Agents and
   each account; never their values). Their values are **left out** unless you tick **Include their values in this export**, which
-  counts for the next export only (Save, Copy, Export now and *Copy as JSON*) and then clears itself. Leaving them out is the
+  counts for the next export only (Save, Copy, Export now and *Copy settings as JSON*, which otherwise leaves the variables out) and
+  then clears itself. Leaving them out is the
   recommended choice: an import keeps the variables already on that computer. Variables whose name looks like a secret (`…TOKEN`,
   `…PASSWORD`, `…_KEY`…) are never exported. The code-mode and subagent switches always travel.
 - **Every export is checked**: Orchestra reads the file back the way an import would before saving it. If an import would refuse it
   (for example over the 5 MB limit), nothing is written and the message says why; if an import would leave something out, the file is
-  saved and the message names what. Up to 500 tabs with 256 panes each fit.
+  saved and the message names what. Up to 500 tabs with 256 panes each fit (a saved or recently closed tab keeps at most 64).
 - **Import everything → Choose file…** (or paste the JSON and **Read pasted backup**). The file is checked first and a summary lists
   what it contains with a checkbox per section. Choose **Merge** (add what is missing; duplicates are skipped) or **Replace** (the
   ticked sections become the file's; running terminals in replaced workspaces are closed; needs a second click).

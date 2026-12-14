@@ -1609,13 +1609,16 @@ plain SSH pane of its host, in tabs and in saved tabs), no usage-query flag or t
 **Custom environment values (rule change, stated and justified here).** The agent environment rows you type (Settings → Agents and
 each account) are arbitrary data: `state.json` keeps them as typed, and a name-based filter can't tell a proxy URL from a password
 stored under an innocent name. So an export no longer carries their values **by default** (every export path: the plain download,
-*Copy*, the plain fixed file, the encrypted file and *Copy as JSON*). Above each export the screen lists the **names** of the rows
+*Copy*, the plain fixed file, the encrypted file, and *Copy settings as JSON*, which leaves the whole variable list out unless the
+plain box is ticked; pasting such a list back keeps the secret-named rows here). Above each export the screen lists the **names** of the rows
 it would leave out (global and per account, never a value) and offers **«Include their values in this export»**, off by default,
 never remembered and cleared after every attempt (saved, cancelled or failed); the plain and the encrypted export each have their
 own box, so ticking one never puts the values in the other. Rows whose name looks like a secret (`isSecretEnv`: `password`,
 `passphrase`, `secret`, `token`, `credential`, `api_key`, a name ending in `_KEY`) are never exported, ticked or not, and are named
 as such in the list. The rows the Settings shortcuts write (code mode, subagent caps) are settings, not values you typed, and always
-travel. A file made without the values says so (`envExcluded: true`), and an import then keeps every custom row already here; with
+travel. A file made without the values says so (`envExcluded: true`; a file whose settings have no variable list at all counts
+the same), and an import then keeps every custom row already here (an account's rows: the account with the same id, else the
+same kind and folder); with
 or without it, an import never removes rows here that the file could not hold (the secret-named ones), and a file row with the same
 name (case-insensitive) wins. An older Orchestra does not know `envExcluded` and replaces the rows with the file's (the shortcut rows
 only). Justification: a value you never chose to export can't leak through a backup you share, sync or leave in Downloads; and a
@@ -1627,7 +1630,8 @@ would drop real fields (an `EnvRow`'s own `key`) or rows named like `AUTHOR`.
 it will be read with (`checkExport`, `full` for the encrypted one) before downloading, copying, encrypting or replacing a fixed file.
 A file the importer would refuse is never written (the old file stays) and the message gives the importer's reason; one it would read
 only in part is still written, and the message names what an import would leave out (tabs, panes, hosts, accounts, tags, themes,
-saved or closed tabs). The importer's list caps are now set above what a real profile holds: 500 tabs, 256 panes a tab, 2,000
+saved or closed tabs; whole entries only, not clipped text fields). The importer's list caps are now set above what a real profile
+holds: 500 tabs, 256 panes a tab (saved and recently closed tabs still keep at most 64 panes, as when they are saved), 2,000
 ignored folders; hosts (500) and accounts (100) stay at the encrypted backup's own caps. The overall ceiling stays: 5 MB of JSON
 (written without indentation when the indented text alone would cross it). The backend also refuses to write an encrypted file
 bigger than its importer reads (`MAX_FILE_BYTES` sealed, `MAX_ARMORED_BYTES` armoured: secrets and known hosts are added on top of
@@ -1677,7 +1681,7 @@ made yourself. *Replace* needs the usual second click.
 restored state is written to `state.json` and the write acknowledged (`flushState`) before the screen reports success and before
 the vault entries the import made obsolete are deleted. If that write fails, the import stays applied in the window only: no success
 message, nothing deleted (the state on disk may still name those entries), and the message points to the save banner's Retry and
-to the safety copy. Those obsolete host entries are then left in Credential Manager (their flags are already cleared, so nothing
+to the safety copy (it still names the vault entries the import already wrote). Those obsolete host entries are then left in Credential Manager (their flags are already cleared, so nothing
 uses them).
 
 ## Encrypted backup (with saved secrets)
@@ -1788,8 +1792,9 @@ dropped when read. *Replace* restores the file's saved list with the same ids, s
 tab the merge itself added (re-IDed if needed); a link to one it skipped (a saved tab already here) is dropped, so a file can never
 tie its tab to a saved tab of yours, which autosave would then overwrite. After a restore, with *Keep saved tabs up to date* on, a
 restored tab keeps its link only while its content is the same as its saved tab's (the import can change a tab, for example a remote
-pane restored without the trust opt-in), so the first save never writes a changed tab over a restored saved tab. One tab per saved
-tab, as always.
+pane restored without the trust opt-in), so the first save never writes a changed tab over a restored saved tab. With autosave off
+the links are kept as restored; turning autosave on later makes each linked tab rewrite its saved tab, as it does for any linked tab.
+One tab per saved tab, as always.
 
 **Restoring trust settings (rule change, stated and justified here).** A passphrase proves who knows it, not who made the file (and
 the PC name in the readable header is written by whoever made it; the import screen says so). So everything that widens what an
