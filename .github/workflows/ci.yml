@@ -31,6 +31,10 @@ jobs:
       - name: Unit tests (TypeScript modules)
         run: npm test
 
+      # Dictionary parity and key usage fail the build; the hard-coded text heuristic only warns (no --strict).
+      - name: Translation check (i18n)
+        run: npm run i18n:check
+
       - name: Build the web UI
         run: npm run build
 

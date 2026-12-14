@@ -292,8 +292,8 @@ with `claude setup-token`. No folder is created, no terminal opens and nothing o
 change its color, replace its token or remove it (removing it deletes its token: the token is all it is). It is never offered for
 local terminals, *Claude · auto* or switching account on a usage limit of a local terminal, and has no usage bars in the sidebar. It can be in an
 account tag: on an SSH host the tag uses it, a local terminal opened with that tag never does.
-With the setting off it stays saved but nothing can use it. A backup brings its name and color but not its token: paste the
-token again on the other computer (its card says *no token on this computer*). *Automatic* keeps its own rotation, separate
+With the setting off it stays saved but nothing can use it. A plain backup brings its name and color but not its token (an
+encrypted backup can bring it too, with its own token options at export and import). Otherwise paste the token again on the other computer (its card says *no token on this computer*). *Automatic* keeps its own rotation, separate
 from *Claude · auto*; a token-only account only has usage data once one of its panes reported it (hosts with *Claude status*;
 the last report is kept across restarts), so under *Most free* or *Soonest reset* an account without data comes after the ones
 with data. Removing it turns its Claude
@@ -652,7 +652,9 @@ the exact command):
 When a program in an SSH pane starts listening on a port (for example a dev server printing `http://localhost:3000`), a notice
 offers **Forward**, **Open in browser** or **Ignore**. Forwarding starts an SSH tunnel to `127.0.0.1:<port>` on your PC (another
 local port if that one is busy). The ports chip in the pane header lists the tunnels: open in browser, copy the URL, **keep** it
-(start it every time you connect to that host) or stop it. A tunnel that drops reconnects on its own and keeps its local port.
+(start it every time you connect to that host) or stop it. A tunnel that drops reconnects on its own and keeps its local port
+if that port is still free; if another program took it meanwhile, the tunnel gets another free local port and the chip shows the new
+one, so an open browser tab on the old URL stops working.
 
 ### When an SSH connection drops
 
@@ -973,7 +975,8 @@ and opencode. Each cell says whether the server is there, on or off, and, once t
 - When the same server has **two versions** (A/B) in different accounts, open its row to see what differs and **Make all A**.
 - **Remove** takes a server out of the chosen accounts and scopes. Cells that need something from you show the action: approve a
   project server, turn it on, or sign in.
-- **Undo last change** restores the files as they were before the last apply.
+- **Undo last change** restores the files as they were before the last apply, only if none of them changed since (otherwise it
+  changes nothing and names the file that changed).
 
 ![MCP view](screenshots/mcp-view.png)
 

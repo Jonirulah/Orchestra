@@ -217,7 +217,8 @@ points to a small PowerShell wrapper. The wrapper:
 1. writes the rate-limit block atomically to `quota\<accountId>.json`;
 2. runs the user's original status line command with the same stdin and relays its output unchanged.
 
-The user's own `settings.json` is never modified. The frontend polls `quota_read` every 5 s and feeds the sidebar bars and the
+The wrapper never modifies the user's own `settings.json` (only the opt-in Claude theme setting edits its `theme` key, see
+SECURITY.md). The frontend polls `quota_read` every 5 s and feeds the sidebar bars and the
 account policy. Added latency of the wrapper: about 110 ms in the default (in-process) path.
 
 ### Usage query (`usage_query.rs`, opt-in)
@@ -252,15 +253,19 @@ weekly one. `policy.ts` (`pressure`, `exhausted`, `nextReset`) takes the max ove
 ## MCP server (`mcp.rs`)
 
 MCP **Streamable HTTP**, JSON responses only, on `127.0.0.1:<port>/mcp`, implemented with a minimal `std::net` server (a thread per connection, 32-connection cap, per-phase read deadlines, strict request parser, exclusive port bind) in background threads. Negotiates 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
-The frontend pushes a sanitized snapshot (`mcp_sync`) of hosts and panes — no secrets, key paths or jump hosts. Tools in phase 1:
+The frontend pushes a sanitized snapshot (`mcp_sync`) of hosts and panes — no secrets, key paths or jump hosts. Read tools:
 `list_hosts`, `list_terminals`, `read_terminal` (ANSI stripped, tail of the PTY ring buffer). Access is decided per host
-(`agentAccess: none | read | ask | full`; `ask` and `full` behave as `read` until phase 2). Every call is appended to an audit
+(`agentAccess: none | read | ask | full`): `read` allows the read tools; `ask` and `full` add the tools that act on a host,
+`run_command` (`mcp.rs`) and the file transfer and job tools (`mcp/host_ops.rs`), with an approval dialog for each command,
+transfer, job start and job stop at `ask`. `usage_report`, `machine_status`, `wait_for_resources`, `search_history`,
+`read_history`, `agent_receipt` and `list_rules` are read-only, about this PC, and not tied to a host. The full matrix is in SECURITY.md. Every call is appended to an audit
 log. Claude panes launched by Orchestra receive `--mcp-config <file>` (always the last argument: the flag is variadic) so no global configuration is touched.
 Untrusted text (names, titles, terminal output) is sanitized in the core before it is stored or returned, terminal output is fenced with a per-call nonce, and the host permission is re-checked after the output is read. The token and config files are restricted to the current user via `icacls`; `McpManager::shutdown` (on app exit) stops the server and empties `claude-mcp.json`. See SECURITY.md for the threat model and remaining limits.
 
-## MCP manager (`mcp_manager.rs`, read-only so far)
+## MCP manager (`mcp_manager.rs`, `mcp_manager/write.rs`)
 
-Not the server above: this lists the MCP servers *configured in each account* and probes one on demand.
+Not the server above: this lists the MCP servers *configured in each account*, probes one on demand and, on *Apply*, changes
+them (see *Writes* below).
 `mcpm_list` reads, without starting anything: Claude `<CLAUDE_CONFIG_DIR>\.claude.json`
 (default account: `%USERPROFILE%\.claude.json`) → `mcpServers` (user) and `projects[<path>].mcpServers` (local); Codex
 `codex mcp list --json` with the account's `CODEX_HOME` (10 s, hidden window, accounts in parallel); opencode `mcp` of
@@ -278,8 +283,21 @@ Also read without starting anything (Claude): `.mcp.json` of the folders of the 
 (→ `McpDef.disabledIn`), plugin MCP servers (`plugins/installed_plugins.json` + `enabledPlugins` + the plugin's
 `.claude-plugin/plugin.json` or `.mcp.json`, scope `plugin`) and claude.ai connectors seen before (`claudeAiMcpEverConnected`,
 scope `claudeai`, name only, cannot be probed). `mcpm_stamp(projects)` hashes path + mtime + size of every file read; the UI
-(Settings → MCP servers, `SettingsMcpServers.svelte` + pure `src/lib/mcpmatrix.ts`) polls it every 4 s while visible and re-lists on
-change. Probe results live only in that component.
+(the MCP view, `McpView.svelte` + pure `src/lib/mcpmatrix.ts`; Settings → MCP servers, `SettingsMcpServers.svelte`, only shows a
+summary and opens it) polls it every 4 s while visible and re-lists on change. Probe results live only in memory
+(`app.mcpProbeMemo`, `mcpprobememo.ts`): they survive closing and reopening the view while Orchestra stays open, are dropped when
+that definition's fingerprint changes, and are never saved.
+
+Writes (`mcp_manager/write.rs`): `mcpm_plan(change)` returns the exact steps per account (commands or JSON edits, secret values as
+`•••`, a step that can't be done says why) and `mcpm_apply(change)` runs them. Add and remove use the tool's own CLI without a shell
+(`claude mcp add-json/remove`, `codex mcp add/remove`, hidden window, the account's environment, 60 s); opencode's
+`opencode.json(c)` gets a minimal text edit that keeps comments and formatting. Approving a `.mcp.json` server edits
+`enabled/disabledMcpjsonServers` in `<project>\.claude\settings.local.json` (so does turning one on or off); turning any other
+Claude server on or off edits `projects[<folder>].disabledMcpServers` of the account's `.claude.json` (opencode: the server's `enabled`). When copying between
+accounts the secret values are read in Rust from the source account, never from the UI. Before each change the whole file is copied
+to `<data folder>\mcp-backups\files\…` with the content left afterwards (last 10 per file, `journal.json`); `mcpm_undo` restores the
+last change only if every file is still byte-identical to what it left, and touches nothing otherwise. `mcpm_reveal` shows an
+account's config file in Explorer (only files of a known account, never a path from the UI).
 
 ## Remote Claude (`remote_launch.rs`, `remotelaunch.ts`, opt-in)
 

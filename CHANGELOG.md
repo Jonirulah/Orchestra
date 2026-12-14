@@ -272,6 +272,7 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   accounts keeps yours. A restore never deletes a token.
 - Tests: the Windows argv quoting test of remote Claude waits for node's output file and answers ConPTY's cursor query whenever it
   comes, instead of fixed timeouts (it timed out once on CI).
+- CI also runs `npm run i18n:check`.
 
 ### Fixed
 - **The end-to-end scripts no longer delete the folder they are given.** `scripts/e2e-*.mjs` deleted their work folder whole
@@ -344,6 +345,15 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   holds a port outside Windows' dynamic range and its fake ssh fails a taken port in ssh's own words; the single-instance test
   accepts the reset of an over-long line; the Second Opinion tests no longer find the codex installed next to node (nvm for
   Windows) or expect a live-file folder under the home folder not to be written as `~`.
+- **The security and user docs now match what Orchestra does.** SECURITY.md said Orchestra never writes Claude's files on this
+  computer; it now lists the opt-in and user-started cases (new account folders, folder trust in `.claude.json`, Claude themes,
+  the MCP view's *Apply* and *Undo*, Second Opinion's registration), and the `mcp-backups` copies, which are as sensitive as the files they copy. The
+  network summary now names the DNS lookups for SSH country flags and the MCP view's *Test* requests. The MCP access levels are one
+  table: `ask` and `full` also allow file transfers and jobs, not only `run_command`. The remote Claude token summaries say it is in
+  the remote `claude` process environment and can be in the encrypted backup when you tick that option. ARCHITECTURE.md no longer
+  calls the MCP manager read-only, and the user guide says a reconnected tunnel keeps its local port only while it is free, and that
+  *Undo* in the MCP view changes nothing if a file changed since. No behavior changed.
+- The live Second Opinion test clears its file polling timer in `finally`, so a failed call no longer keeps the test process alive.
 
 ## [0.6.2] - 2026-12-08
 

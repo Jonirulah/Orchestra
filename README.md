@@ -34,7 +34,8 @@ xterm.js: an executable of about 23 MB, no Electron.
   keep running.
 - **SSH without friction.** It uses the system `ssh.exe`, so your keys, ssh-agent, `~/.ssh/config` and `ProxyJump` just work, plus a
   vault for passwords, auto-reconnect and a latency badge.
-- **Honest about privacy.** No telemetry; beyond SSH, Orchestra itself only checks for updates (can be turned off) and, if you turn them on, asks
+- **Honest about privacy.** No telemetry; beyond SSH, Orchestra itself only checks for updates (can be turned off), resolves SSH host
+  names for their country flags (can be turned off), contacts an MCP server when you test it and, if you turn them on, asks
   Anthropic for your usage or sends Second Opinion consults to the advisors you pick. See [Security and privacy](#security-and-privacy).
 
 ## Super Intelligence: your agent talks it over with other models
@@ -234,7 +235,8 @@ The [user guide](docs/USER_GUIDE.md) has a section for each.
 - SSH key manager: list the keys in `~/.ssh`, generate an ed25519 key, copy the public key, install it on a server.
 - **Claude on a server** (opt-in, off by default): *Open Claude here* on a saved host runs Claude Code on that server with one of your
   Claude accounts, through a `claude setup-token` token kept in the Credential Manager. The token is typed by Orchestra into the
-  SSH session after a handshake (echo off), never in arguments, files or the state; nothing is installed on the server. Read the
+  SSH session after a handshake (echo off), never in arguments, files or the state; on the server it is in the environment of the
+  remote `claude` process (and of the commands it runs); nothing is installed on the server. Read the
   [risks](docs/SECURITY.md#remote-claude-opt-in-an-account-token-on-an-ssh-host) before turning it on. Optionally *kept alive* in a
   tmux session on the server, so it survives a dropped connection or closing Orchestra; a kept-alive pane can be detached and
   reattached, and a plain one moved into tmux later (*Make it live*). An account can also be **only a token**
@@ -434,8 +436,10 @@ what is and is not included.
 ## Security and privacy
 
 Orchestra runs with your user's permissions. It talks to `127.0.0.1`, to the SSH hosts you configure, to GitHub's Releases page
-for the update check (Settings → General, can be turned off) and, only if you turn them on, to the services below. The agent CLIs
-it starts (for example `agy usage` for the Antigravity quota bars, or an MCP server you test) talk to their own services.
+for the update check (Settings → General, can be turned off), to your DNS server for the country flags of SSH hosts (below), to
+the URL of an HTTP or SSE MCP server when you test it in the MCP view (with the headers configured for it) and, only if you turn them
+on, to the services below. The agent CLIs it starts (for example `agy usage` for the Antigravity quota bars, or the command of a
+stdio MCP server you test) talk to their own services.
 
 - **No telemetry.** The **usage query** is **off by default**, needs an explicit confirmation, and makes one read-only request to
   `api.anthropic.com` per signed-in Claude account.
@@ -450,13 +454,17 @@ it starts (for example `agy usage` for the Antigravity quota bars, or an MCP ser
   `CanonicalizeHostname`, `ssh -G` is not run and nothing is looked up.
 - **The state file (`state.json`) holds no secrets**: layout, hosts, accounts and settings only.
 - **SSH passwords and passphrases** go to the Windows Credential Manager; no command returns them to the UI.
-- **Claude / Codex / opencode / Antigravity credentials are never copied or modified.** By default Orchestra does not read Claude's OAuth tokens;
+- **Claude / Codex / opencode / Antigravity sign-ins (their login files and keyring entries) are never copied or modified.** By default Orchestra does not read Claude's OAuth tokens;
   only the opt-in usage query does (two fields of `.credentials.json`, never stored or logged). The opt-in *Claude on a server* uses a
-  `claude setup-token` token you paste (Credential Manager) and puts it only in the environment of the remote `claude` process.
+  `claude setup-token` token you paste (Credential Manager) and puts it only in the environment of the remote `claude` process
+  (which the commands Claude runs inherit). Orchestra changes Claude's configuration files when you create an account, through opt-in
+  settings (folder trust, Claude themes), the MCP view's *Apply* / *Undo* or the Second Opinion addon's registration in the
+  accounts you tick.
 - The **MCP server** listens on `127.0.0.1` only, behind a secret token, and only exposes hosts and terminals you allow. The tools that can change anything (`run_command`, `upload_file`, `download_file`, `job_start`, `job_stop`) follow the same rule: `read` hosts refuse them, `ask` hosts need your approval each time, `full` hosts run them directly (see [docs/SECURITY.md](docs/SECURITY.md)). On this PC those file tools never touch AppData,
   Orchestra's data, `.ssh` or any agent's account folders (`.claude*`, `.codex*`, `.antigravity*`, `.opencode*` and the rest).
 - Backups and exported hosts contain **no secrets**, except the opt-in **encrypted backup**, which carries the saved SSH passwords
-  and passphrases encrypted with your passphrase (never agent logins); an imported backup is treated as untrusted data and validated.
+  and passphrases encrypted with your passphrase (never agent logins; Claude account tokens only if you tick that option at export);
+  an imported backup is treated as untrusted data and validated.
 
 Full model, per feature: [docs/SECURITY.md](docs/SECURITY.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
