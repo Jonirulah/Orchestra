@@ -55,14 +55,17 @@
     } catch (e) {
       msg = { ok: false, text: t('settings.data.copyFailed', { error: String(e) }) };
     } finally {
-      pEnv = false;
+      pEnv = P_ENV_DEFAULT;
     }
   }
   // ---------- environment variables in an export (D9): the names are shown, the values travel only when ticked ----------
-  /** «Include their values» for the plain exports (download, copy, fixed file, Copy as JSON) and for the encrypted one: off by
-   *  default, never remembered, cleared after every attempt. */
-  let pEnv = $state(false);
-  let eEnv = $state(false);
+  /** «Include their values», one box per kind, never remembered, back to its default after every attempt. Plain exports (download,
+   *  copy, fixed file, Copy as JSON): off (D9). The encrypted one: on, since it is meant as a 1:1 copy and its values are
+   *  encrypted (owner decision, plan F0.4); it can be unticked for one export. */
+  const P_ENV_DEFAULT = false;
+  const E_ENV_DEFAULT = true;
+  let pEnv = $state(P_ENV_DEFAULT);
+  let eEnv = $state(E_ENV_DEFAULT);
   const envNames = $derived(envPreview({ settings: app.settings, accounts: app.accounts }));
   function apply() {
     const r = parseImport(importText, snapshot());
@@ -101,7 +104,7 @@
 
   function saveBackup() {
     const c = exportFor(false);
-    pEnv = false;
+    pEnv = P_ENV_DEFAULT;
     if (!c.ok) { bMsg = { ok: false, text: c.error }; return; }
     const file = backupFileName();
     const url = URL.createObjectURL(new Blob([c.json], { type: 'application/json' }));
@@ -136,7 +139,7 @@
   async function exportPlainNow() {
     if (fBusy || !targets.plain) return;
     const c = exportFor(false);
-    pEnv = false;
+    pEnv = P_ENV_DEFAULT;
     if (!c.ok) { fMsg = { ok: false, text: c.error }; return; }
     fBusy = true;
     try {
@@ -201,14 +204,14 @@
       eConfirm = '';
       eShow = false;
       eTokens = false;
-      eEnv = false;
+      eEnv = E_ENV_DEFAULT;
       eBusy = false;
     }
   }
 
   async function copyBackup() {
     const c = exportFor(false);
-    pEnv = false;
+    pEnv = P_ENV_DEFAULT;
     if (!c.ok) { bMsg = { ok: false, text: c.error }; return; }
     try {
       await be.copyText(c.json);
@@ -496,7 +499,7 @@
   </div>
 </div>
 
-{#snippet envChoice(checked: boolean, set: (v: boolean) => void)}
+{#snippet envChoice(checked: boolean, set: (v: boolean) => void, encrypted: boolean)}
   {#if envNames.custom.length || envNames.secret.length}
     <div class="bk-env">
       <b>{t('settings.data.env.label')}</b>
@@ -505,7 +508,9 @@
           {#each envNames.custom as g, i (i)}<li>{g.account === undefined ? t('settings.data.env.global') : t('settings.data.env.account', { name: g.account })}: <code>{g.keys.join(', ')}</code></li>{/each}
         </ul>
         <label class="chk"><input type="checkbox" checked={checked} onchange={(e) => set((e.currentTarget as HTMLInputElement).checked)} /> {t('settings.data.env.include')}</label>
-        <small class="bk-note">{checked ? t('settings.data.env.includedNote') : t('settings.data.env.excludedNote')}</small>
+        <small class="bk-note">{encrypted
+          ? (checked ? t('settings.data.env.encIncludedNote') : t('settings.data.env.encExcludedNote'))
+          : (checked ? t('settings.data.env.includedNote') : t('settings.data.env.excludedNote'))}</small>
       {/if}
       {#if envNames.secret.length}<small class="bk-note">{t('settings.data.env.secret', { names: envNames.secret.join(', ') })}</small>{/if}
     </div>
@@ -522,7 +527,7 @@
     <button class="btn" onclick={copyBackup}>{t('settings.data.backup.copy')}</button>
   </div>
   <small class="bk-note">{t('settings.data.backup.exportNote')}</small>
-  {@render envChoice(pEnv, (v) => (pEnv = v))}
+  {@render envChoice(pEnv, (v) => (pEnv = v), false)}
   <div class="bk-fixed">
     <b>{t('settings.data.fixed.label')}</b>
     {#if targets.plain}<code class="fx-path">{targets.plain}</code>{:else}<small class="bk-note">{t('settings.data.fixed.none')}</small>{/if}
@@ -552,7 +557,7 @@
     <label class="chk"><input type="checkbox" bind:checked={eTokens} /> {t('settings.data.enc.tokensLabel', { n: tokenEntries.length })}</label>
     {#if eTokens}<p class="s-msg err" role="alert">{t('settings.data.enc.tokensWarn')}</p>{/if}
   {/if}
-  {@render envChoice(eEnv, (v) => (eEnv = v))}
+  {@render envChoice(eEnv, (v) => (eEnv = v), true)}
   <small class="bk-note">{t('settings.data.enc.fullNote')}</small>
   <div class="bk-fixed">
     <b>{t('settings.data.fixed.label')}</b>

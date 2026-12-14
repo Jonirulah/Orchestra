@@ -278,9 +278,10 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - CI also runs `npm run i18n:check`.
 
 ### Security
-- **Backups leave your agent environment values out by default** (P-41, SEC-I01). Each export lists the names of your own agent
-  variables and includes their values only if you tick it for that export (plain and encrypted each have their own box; it clears
-  after every export, and *Copy as JSON* follows the plain one). Secret-looking names are never exported. A backup without the values
+- **Plain backups leave your agent environment values out by default** (P-41, SEC-I01). Each export lists the names of your own
+  agent variables and has its own **Include their values** box: unticked for the plain exports (*Copy as JSON* follows it), ticked
+  for the encrypted backup, which is meant as a 1:1 copy; each box goes back to its default after every export. Secret-looking names
+  are never exported. A backup without the values
   says so, and an import then keeps the variables already here; any import keeps the secret-looking ones here.
 - **Secret values of MCP servers no longer go on a command line.** Adding or replacing a server in the MCP view (and the Second
   Opinion addon's registration) passed its env values, headers, arguments and URL to `claude mcp add-json`, `codex mcp add` or

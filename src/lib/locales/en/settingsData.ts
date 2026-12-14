@@ -79,6 +79,8 @@ export default {
   'settings.data.env.include': 'Include their values in this export',
   'settings.data.env.excludedNote': 'Recommended: left out. An import keeps the variables already on that computer. Ticking applies to the next export only (Copy as JSON too).',
   'settings.data.env.includedNote': 'Their values go into the file as written. Only tick it if none of them is sensitive.',
+  'settings.data.env.encIncludedNote': 'Ticked by default here: the encrypted backup is meant as a 1:1 copy, and the values are encrypted with it. Untick to leave them out of this export (an import then keeps the variables already on that computer).',
+  'settings.data.env.encExcludedNote': 'Left out of this export. An import keeps the variables already on that computer. The box is ticked again for the next encrypted export.',
   'settings.data.env.secret': 'Never exported (their names look like secrets): {names}',
   'settings.data.backup.errExportTooBig': 'Nothing was saved: this backup would be {size} MB, over the {mb} MB an import accepts. Close or remove tabs you no longer need, or forget old saved and closed tabs, and export again.',
   'settings.data.backup.errExportRejected': 'Nothing was saved: Orchestra could not read this backup back ({error}). Please report it.',

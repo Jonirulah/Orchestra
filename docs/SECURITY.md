@@ -1608,12 +1608,14 @@ plain SSH pane of its host, in tabs and in saved tabs), no usage-query flag or t
 
 **Custom environment values (rule change, stated and justified here).** The agent environment rows you type (Settings → Agents and
 each account) are arbitrary data: `state.json` keeps them as typed, and a name-based filter can't tell a proxy URL from a password
-stored under an innocent name. So an export no longer carries their values **by default** (every export path: the plain download,
-*Copy*, the plain fixed file, the encrypted file, and *Copy settings as JSON*, which leaves the whole variable list out unless the
-plain box is ticked; pasting such a list back keeps the secret-named rows here). Above each export the screen lists the **names** of the rows
-it would leave out (global and per account, never a value) and offers **«Include their values in this export»**, off by default,
-never remembered and cleared after every attempt (saved, cancelled or failed); the plain and the encrypted export each have their
-own box, so ticking one never puts the values in the other. Rows whose name looks like a secret (`isSecretEnv`: `password`,
+stored under an innocent name. So a **plain** export no longer carries their values by default (the plain download, *Copy*, the
+plain fixed file, and *Copy settings as JSON*, which leaves the whole variable list out unless the plain box is ticked; pasting such
+a list back keeps the secret-named rows here). Above each export the screen lists the **names** of the rows (global and per account,
+never a value) and offers **«Include their values in this export»**. The plain and the encrypted export each have their own box, so
+a tick never moves from one to the other. Each box has its own default and goes back to it after every attempt (saved, cancelled or
+failed), never remembered: **unticked for the plain exports** (D9), **ticked for the encrypted one**, which is meant as a 1:1 copy
+of the profile and carries the values encrypted with the passphrase (owner decision, plan F0.4; untick it to leave them out of one
+export). Rows whose name looks like a secret (`isSecretEnv`: `password`,
 `passphrase`, `secret`, `token`, `credential`, `api_key`, a name ending in `_KEY`) are never exported, ticked or not, and are named
 as such in the list. The rows the Settings shortcuts write (code mode, subagent caps) are settings, not values you typed, and always
 travel. A file made without the values says so (`envExcluded: true`; a file whose settings have no variable list at all counts
@@ -1621,8 +1623,9 @@ the same), and an import then keeps every custom row already here (an account's 
 same kind and folder); with
 or without it, an import never removes rows here that the file could not hold (the secret-named ones), and a file row with the same
 name (case-insensitive) wins. An older Orchestra does not know `envExcluded` and replaces the rows with the file's (the shortcut rows
-only). Justification: a value you never chose to export can't leak through a backup you share, sync or leave in Downloads; and a
-restore never deletes data the file could not carry. The classifiers are not merged: `scrub` (any JSON key of the backup), the saved
+only). Justification: a value you never chose to export can't leak through a plain backup you share, sync or leave in Downloads;
+the encrypted file is only readable with its passphrase and exists to restore everything; and a restore never deletes data the file
+could not carry. The classifiers are not merged: `scrub` (any JSON key of the backup), the saved
 tabs' filter (`savedws.ts`, pane environment) and `isSecretEnv` (row names) look at different things, and widening one into another
 would drop real fields (an `EnvRow`'s own `key`) or rows named like `AUTHOR`.
 

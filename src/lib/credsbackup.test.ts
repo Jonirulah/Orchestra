@@ -250,7 +250,7 @@ test('by default an export carries no custom value: only the Settings shortcut r
   assert.deepEqual(f.settings.agentEnv, rows([CODE_MODE_ENV, '1'], [SUBAGENTS_CONCURRENT_ENV, '3']));
   assert.equal(f.envExcluded, true);
   assert.equal(f.accounts[0].env, undefined);
-  // The same for the full (encrypted) export unless ticked.
+  // buildBackup itself never includes them unasked, full or not (the encrypted screen passes its box, ticked by default).
   assert.ok(!serializeBackup(fileOf(withEnv(), true)).includes('corp:3128'));
 });
 
@@ -398,10 +398,14 @@ test('Data screen: success and cleanup only after the restore is saved; every ex
   }
   assert.ok(!/serializeBackup\(buildBackup/.test(ui), 'no unchecked export left');
   for (const fn of ['function saveBackup()', 'async function exportPlainNow()', 'async function copyBackup()', 'async function copyJson()']) {
-    assert.match(body(ui, fn, '\n  }\n'), /pEnv = false/, `${fn} clears the env opt-in`);
+    assert.match(body(ui, fn, '\n  }\n'), /pEnv = P_ENV_DEFAULT/, `${fn} puts the plain env box back to its default`);
   }
-  assert.match(body(ui, 'async function saveEncrypted(', '\n  }\n'), /finally \{[\s\S]*eEnv = false/);
-  assert.match(ui, /let pEnv = \$state\(false\);/);
+  assert.match(body(ui, 'async function saveEncrypted(', '\n  }\n'), /finally \{[\s\S]*eEnv = E_ENV_DEFAULT/);
+  // Owner decision (plan F0.4): the encrypted backup is a 1:1 copy, so its box starts ticked; the plain one (D9) unticked.
+  assert.match(ui, /const P_ENV_DEFAULT = false;/);
+  assert.match(ui, /const E_ENV_DEFAULT = true;/);
+  assert.match(ui, /includeEnv: full \? eEnv : pEnv/, 'each export reads its own box');
+  assert.match(ui, /let pEnv = \$state\(P_ENV_DEFAULT\);/);
   assert.match(body(ui, 'function apply()', '\n  }\n'), /restoreEnv\(app\.settings\.agentEnv, r\.settings\.agentEnv, false\)/, 'a pasted list keeps the secret-named rows here');
-  assert.match(ui, /let eEnv = \$state\(false\);/);
+  assert.match(ui, /let eEnv = \$state\(E_ENV_DEFAULT\);/);
 });

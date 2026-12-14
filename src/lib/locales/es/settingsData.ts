@@ -79,6 +79,8 @@ export default {
   'settings.data.env.include': 'Incluir sus valores en esta exportación',
   'settings.data.env.excludedNote': 'Recomendado: fuera. Al importar se conservan las variables que ya haya en ese equipo. Marcarlo vale solo para la próxima exportación (también Copiar como JSON).',
   'settings.data.env.includedNote': 'Sus valores van al archivo tal cual. Márcalo solo si ninguno es sensible.',
+  'settings.data.env.encIncludedNote': 'Marcado por defecto aquí: la copia cifrada sirve para tener una copia 1:1, y los valores van cifrados con ella. Desmárcalo para dejarlos fuera de esta exportación (al importar se conservan las variables que ya haya en ese equipo).',
+  'settings.data.env.encExcludedNote': 'Fuera de esta exportación. Al importar se conservan las variables que ya haya en ese equipo. La casilla vuelve a estar marcada en la próxima copia cifrada.',
   'settings.data.env.secret': 'Nunca se exportan (sus nombres parecen secretos): {names}',
   'settings.data.backup.errExportTooBig': 'No se ha guardado nada: esta copia ocuparía {size} MB, más de los {mb} MB que admite una importación. Cierra o quita las pestañas que ya no uses, u olvida pestañas guardadas y cerradas antiguas, y vuelve a exportar.',
   'settings.data.backup.errExportRejected': 'No se ha guardado nada: Orchestra no ha podido volver a leer esta copia ({error}). Avísanos, por favor.',

@@ -1598,7 +1598,7 @@ Settings → Data → **Full backup**.
 - **Agent environment variables**: the box under the export buttons lists the names of your own variables (Settings → Agents and
   each account; never their values). Their values are **left out** unless you tick **Include their values in this export**, which
   counts for the next export only (Save, Copy, Export now and *Copy settings as JSON*, which otherwise leaves the variables out) and
-  then clears itself. Leaving them out is the
+  then clears itself. (The encrypted backup below has its own box, ticked by default.) Leaving them out is the
   recommended choice: an import keeps the variables already on that computer. Variables whose name looks like a secret (`…TOKEN`,
   `…PASSWORD`, `…_KEY`…) are never exported. The code-mode and subagent switches always travel.
 - **Every export is checked**: Orchestra reads the file back the way an import would before saving it. If an import would refuse it
@@ -1636,8 +1636,9 @@ Opt-in, next to the plain export: **Encrypted backup, with saved secrets**.
   keys** of your hosts.
 - **Claude account tokens** only if you tick **Also include Claude account tokens** when exporting (off by default): anyone with the
   file and its passphrase can use those accounts until you revoke the tokens.
-- **Agent environment variables**: like the plain export, their values are left out unless you tick **Include their values in this
-  export** in this section (its own box; it clears after each export).
+- **Agent environment variables**: here **Include their values in this export** (its own box, with the same list of names) is
+  **ticked by default**, so the encrypted file is a 1:1 copy; the values are encrypted with it. Untick it to leave them out of one
+  export; it is ticked again for the next one.
 - **Saved-tab links**: a tab linked to a saved tab stays linked after a restore (with *Keep saved tabs up to date* on, only while the
   restored tab still matches its saved copy). *Merge* links it only to the saved tab it brought in, never to one you already had.
 - **Never included**: SSH private keys, local Claude / Codex / opencode / Antigravity sign-ins and local conversations. On the new
