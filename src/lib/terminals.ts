@@ -20,7 +20,7 @@ import { copiedCount, ctrlCAction, isDuplicateCopy, parseOsc52, rightClickAction
 import { MdColorizer, mdOwnKey, mdTermTheme } from './mdcolor.ts';
 import type { ClaudeMdColors } from './settings.ts';
 import type { MdPalette } from './mdcolor.ts';
-import { freshRetry, webglLost, webglOk } from './webglretry.ts';
+import { frameOwns, freshRetry, webglLost, webglOk } from './webglretry.ts';
 import type { WebglRetryState } from './webglretry.ts';
 import { swallowWheel } from './wheel.ts';
 import type { RemoteClaudeSpawn } from './remotelaunch.ts';
@@ -588,7 +588,7 @@ function scheduleWebgl(e: Entry): void {
   e.glRetry = r.state;
   e.glTimer = window.setTimeout(() => {
     e.glTimer = undefined;
-    if (!e.mounted || !entries.has(e.id)) return; // when remounted, mount() asks for it
+    if (!frameOwns(e, entries.get(e.id))) return; // when remounted, mount() asks for it
     webglRetries++;
     acquireWebgl(e, true);
   }, r.delayMs);
@@ -627,6 +627,7 @@ export function mount(id: string, container: HTMLElement): void {
   container.appendChild(e.el);
   e.mounted = true;
   requestAnimationFrame(() => {
+    if (!frameOwns(e, entries.get(id))) return; // unmounted (or replaced) before this frame: no WebGL for a stashed terminal
     fitNow(id);
     acquireWebgl(e);
     e.term.refresh(0, e.term.rows - 1);
@@ -646,6 +647,7 @@ export function focus(id: string): void { entries.get(id)?.term.focus(); }
 export function dispose(id: string): void {
   const e = entries.get(id);
   if (!e) return;
+  e.mounted = false; // a mount frame or a WebGL retry still pending must not act on it
   releaseWebgl(e);
   e.term.dispose();
   e.el.remove();

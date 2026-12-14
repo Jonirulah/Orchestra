@@ -4,6 +4,7 @@
   import * as be from '../lib/backend.ts';
   import { t, tk, getLocale } from '../lib/i18n.ts';
   import { snippetParts } from '../lib/historysearch.ts';
+  import { requestGen } from '../lib/reqgen.ts';
   import Icon from './Icon.svelte';
 
   let query = $state('');
@@ -18,6 +19,10 @@
   let openKey = $state('');
   let window_ = $state<be.HistoryRead | null>(null);
   let readErr = $state('');
+  /** The stretch being read: an answer for a hit that is no longer the open one is dropped. */
+  const reads = requestGen();
+  /** Closes the open hit; a read still on its way for it is dropped when it lands. */
+  function closeOpen() { openKey = ''; window_ = null; reads.cancel(); }
 
   const keyOf = (h: be.HistoryHit) => `${h.session}#${h.seq}`;
   const nf = $derived(new Intl.NumberFormat(getLocale() === 'es' ? 'es-ES' : 'en-US'));
@@ -36,17 +41,19 @@
     if (!q || busy) return;
     busy = true;
     err = '';
-    openKey = '';
-    window_ = null;
+    closeOpen();
     try {
       const r = await be.historySearch({ query: q, role: role || undefined, limit: 30 });
       hits = r.hits;
+      // A hit opened from the previous list while this search ran belongs to that list: closed with it.
+      closeOpen();
       ms = r.ms;
       status = r.status;
       searched = true;
     } catch (e) {
       err = String(e);
       hits = [];
+      closeOpen();
     } finally {
       busy = false;
     }
@@ -54,14 +61,16 @@
 
   async function toggle(h: be.HistoryHit) {
     const k = keyOf(h);
-    if (openKey === k) { openKey = ''; window_ = null; return; }
+    if (openKey === k) { closeOpen(); return; }
     openKey = k;
     window_ = null;
     readErr = '';
+    const ticket = reads.next();
     try {
-      window_ = await be.historyRead(h.session, h.seq, 6, 12);
+      const w = await be.historyRead(h.session, h.seq, 6, 12);
+      if (reads.isCurrent(ticket)) window_ = w;
     } catch (e) {
-      readErr = String(e);
+      if (reads.isCurrent(ticket)) readErr = String(e);
     }
   }
 

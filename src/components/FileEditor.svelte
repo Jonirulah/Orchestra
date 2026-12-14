@@ -7,7 +7,7 @@
   import { t } from '../lib/i18n.ts';
   import { baseName, errorKey, fmtSize } from '../lib/sftp.ts';
   import type { ErrKey, SftpDest } from '../lib/sftp.ts';
-  import { detectEol, eolLabel, fromEditor, isSaveKey, lineCount, savedBytes, toEditor, tooBigToSave } from '../lib/sftpedit.ts';
+  import { detectEol, eolLabel, fromEditor, isSaveKey, lineCount, overEditLimit, savedBytes, toEditor } from '../lib/sftpedit.ts';
   import type { Eol, TextFile } from '../lib/sftpedit.ts';
   import Icon from './Icon.svelte';
 
@@ -36,7 +36,9 @@
 
   const name = $derived(baseName(file?.path ?? path));
   const dirty = $derived(!!file && text !== original);
-  const tooBig = $derived(!!file && tooBigToSave(text, eol, file.bom));
+  /** Bytes a save would write: the whole text is encoded once per change, for the size shown and the save check alike. */
+  const bytes = $derived(file ? savedBytes(text, eol, file.bom) : 0);
+  const tooBig = $derived(!!file && overEditLimit(bytes));
   const canOffer = $derived(openErr?.key === 'files.err.toobig' || openErr?.key === 'files.err.binary' || openErr?.key === 'files.err.notutf8');
 
   onMount(() => {
@@ -110,7 +112,7 @@
 
   const status = $derived.by(() => {
     if (!file) return '';
-    const parts = [t('files.editor.lines', { n: lineCount(text) }), eol === 'mixed' ? t('files.editor.eolMixed') : eolLabel(eol), file.bom ? 'UTF-8 BOM' : 'UTF-8', fmtSize(savedBytes(text, eol, file.bom))];
+    const parts = [t('files.editor.lines', { n: lineCount(text) }), eol === 'mixed' ? t('files.editor.eolMixed') : eolLabel(eol), file.bom ? 'UTF-8 BOM' : 'UTF-8', fmtSize(bytes)];
     return parts.join(' · ');
   });
 </script>

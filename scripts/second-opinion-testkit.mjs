@@ -134,7 +134,7 @@ const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k
  */
 export function doctor(d, env = {}) {
   return new Promise((ok, bad) => {
-    const safe = { SECOND_OPINION_NO_DOCTOR: '1', SECOND_OPINION_AGY: NO_CLI, SECOND_OPINION_CLAUDE: NO_CLI, SECOND_OPINION_CODEX: NO_CLI, CODEX_HOME: emptyCodexHome() };
+    const safe = { SECOND_OPINION_NO_DOCTOR: '1', SECOND_OPINION_AGY: NO_CLI, SECOND_OPINION_CLAUDE: NO_CLI, SECOND_OPINION_CODEX: NO_CLI, CODEX_HOME: emptyCodexHome(), SECOND_OPINION_CODEX_DEFAULT_HOME: emptyCodexHome() };
     const p = spawn(process.execPath, [BUNDLE, '--doctor', '--force'], { env: { ...cleanEnv(), SECOND_OPINION_DATA_DIR: d, ...safe, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     p.stdout.on('data', (x) => (out += x)); p.stderr.on('data', (x) => (err += x));

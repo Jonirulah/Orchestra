@@ -1409,7 +1409,8 @@ copies) and the webview make copies that cannot be wiped. Crates: RustCrypto `ar
 screen also refuses runs (`abcd`, `4321`, `aaaa`), "orchestra" / "password" and your host or user names. *Generate* makes a
 100-bit one (20 characters from 32 symbols). It is never stored, logged or included in an error; it crosses the IPC once per export
 or decryption as a command argument and is moved into a wiped buffer at once (best effort: the copies the webview and the IPC layer
-make cannot be wiped).
+make cannot be wiped). After every export attempt (saved, cancelled in the save dialog or failed) the page empties both
+passphrase fields, hides them and unticks the account-tokens box, so nothing carries over to the next export.
 
 **Secret flow.** No secret value reaches the frontend. Export: the backend reads the allowlisted entries, encrypts and writes the file
 itself, behind a native save dialog or to the fixed file picked earlier in one (*Export now*: the page sends no path, see

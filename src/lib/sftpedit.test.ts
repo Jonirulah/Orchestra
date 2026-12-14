@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canEdit, detectEol, openAction, eolLabel, fromEditor, isSaveKey, lineCount, MAX_EDIT, savedBytes, toEditor, tooBigToSave } from './sftpedit.ts';
+import { canEdit, detectEol, openAction, eolLabel, fromEditor, isSaveKey, lineCount, MAX_EDIT, overEditLimit, savedBytes, toEditor, tooBigToSave } from './sftpedit.ts';
 import { errorKey } from './sftp.ts';
 
 test('edit: only files within the cap', () => {
@@ -68,4 +68,16 @@ test('openAction: folders are entered, files within the cap open in the editor, 
   assert.equal(openAction({ isDir: false, size: MAX_EDIT }), 'edit');
   assert.equal(openAction({ isDir: false, size: MAX_EDIT + 1 }), 'download');
   assert.equal(openAction({ isDir: false, size: -1 }), 'download');
+});
+
+test('the one byte count the editor keeps decides the save check exactly as encoding again would', () => {
+  assert.equal(overEditLimit(MAX_EDIT), false, 'exactly at the cap still saves');
+  assert.equal(overEditLimit(MAX_EDIT + 1), true);
+  assert.equal(overEditLimit(0), false);
+  // Multi-byte text, CRLF and the BOM: the shared count and the full check agree on both sides of the cap.
+  const near = 'ñ'.repeat((MAX_EDIT - 4) / 2) + '\n'; // 2 bytes each, + CRLF (2) = MAX_EDIT - 2, + BOM = MAX_EDIT + 1
+  for (const [eol, bom, over] of [['lf', false, false], ['lf', true, false], ['crlf', false, false], ['crlf', true, true]] as const) {
+    assert.equal(overEditLimit(savedBytes(near, eol, bom)), over, `${eol} bom=${bom}`);
+  }
+  assert.equal(savedBytes(near, 'lf', true), MAX_EDIT, 'LF + BOM lands exactly on the cap');
 });

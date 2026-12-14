@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { freshRetry, webglLost, webglOk, WEBGL_RETRY_MS, WEBGL_STABLE_MS } from './webglretry.ts';
+import { frameOwns, freshRetry, webglLost, webglOk, WEBGL_RETRY_MS, WEBGL_STABLE_MS } from './webglretry.ts';
 
 test('after losing the context there is always a new attempt (it never stays on DOM forever)', () => {
   let s = freshRetry();
@@ -27,4 +27,16 @@ test('after a stable stretch with WebGL, the next loss goes back to the short wa
   s = webglOk(s, 100);
   assert.equal(webglLost(s, 100 + WEBGL_STABLE_MS - 1).delayMs, WEBGL_RETRY_MS[4], 'without a stable stretch the streak continues');
   assert.equal(webglLost(s, 100 + WEBGL_STABLE_MS).delayMs, WEBGL_RETRY_MS[0]);
+});
+
+test('a mount frame that runs after the terminal was unmounted (or replaced) takes no WebGL context', () => {
+  const e = { mounted: true };
+  assert.equal(frameOwns(e, e), true, 'still mounted and still the pane\'s entry: it may take one');
+  // mount() then unmount() before the frame: the terminal sits in the stash.
+  assert.equal(frameOwns({ mounted: false }, undefined), false);
+  const stashed = { mounted: false };
+  assert.equal(frameOwns(stashed, stashed), false, 'an unmounted terminal never reacquires WebGL');
+  // disposed and created again under the same id: the old entry's frame must not act for the new one.
+  assert.equal(frameOwns(e, { mounted: true }), false);
+  assert.equal(frameOwns(e, undefined), false, 'disposed: no entry any more');
 });
