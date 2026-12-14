@@ -29,7 +29,7 @@ to their own services, as they do outside Orchestra.
 | Last Claude session per pane | in `state.json` (`lastSession`: session UUID + account folder) | Not secret. Only used to build `claude --resume <id>` on restart (see below). |
 | Limit marks and remote usage per account | in `state.json` (`accountLimits`: account id → epoch seconds; account id → 5 h / 7 d percentages, reset times and report time) | Not secret. Validated on load (known account ids, finite values in range, nothing expired, at most 200 entries); not in backups. See [Switching account on usage limit](#switching-account-on-usage-limit). |
 | Claude credentials | untouched | Orchestra never writes Claude's credentials (`.credentials.json`) on this computer. It changes Claude's configuration files here through opt-in settings or actions you take (creating an account, folder trust, Claude themes, the MCP view's *Apply* and *Undo*, registering the Second Opinion addon): see [Claude's files on this computer](#claudes-files-on-this-computer). On an SSH host it writes one `statusLine` entry only when you confirm it, see *Claude status from SSH hosts*. By default it never reads OAuth tokens either. The one exception is the opt-in usage query below. |
-| MCP view backups | `…\mcp-backups\` (`journal.json`, `files\…`) | A full copy of each agent configuration file the MCP view (or the Second Opinion registration) changes, before and after each *Apply* (last 10 per file), for *Undo*. They hold whatever those files hold (MCP `env` and header values included), so they are **as sensitive as the originals**. See [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts). |
+| MCP view backups | `…\mcp-backups\` (`journal.json`, `files\…`) | A full copy of each agent configuration file the MCP view (or the Second Opinion registration) changes, before and after each *Apply* (last 10 per file), for *Undo*. They hold whatever those files hold (MCP `env` and header values included), so they are **as sensitive as the originals**; the folder is restricted to your Windows user like the `mcp` folder. See [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts). |
 | Remote Claude account tokens (opt-in) | Windows Credential Manager, service `dev.orchestra.app`, entry `claude-token:<account id>` | A `claude setup-token` token you paste. Write-only from the UI; `state.json` keeps only the flag `hasToken`; never in the plain backup, and in the encrypted backup only if you tick *Also include Claude account tokens* at export (see [Encrypted backup](#encrypted-backup-with-saved-secrets)). Leaves the vault only to be typed into a remote Claude pane's SSH session (or, opted in, into an encrypted backup); there, by design, it is in the environment of the remote `claude` process, which the commands Claude runs inherit (see [Remote Claude](#remote-claude-opt-in-an-account-token-on-an-ssh-host) and its residual risks). Also the only thing a *token-only* account is ([below](#token-only-accounts)). |
 
 ## Claude's files on this computer
@@ -58,9 +58,10 @@ off by default or started by you:
 - **The MCP view's *Apply* and *Undo*** change the MCP servers of the accounts you pick, after a preview: see
   [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts).
 - **The Second Opinion addon** (Settings → Addons → Second Opinion) registers its `second-opinion` MCP server in the accounts you
-  tick there, through the same code as the MCP view (`claude mcp add-json` for Claude), and removes only the entry it added. With
-  an OpenRouter key saved (it comes from the vault), the entry's `env` holds `OPENROUTER_API_KEY`, so the key is written into each
-  ticked account's configuration (for Antigravity through `agy mcp add`). For Claude, Codex and opencode the registration also goes through the MCP view's backups, so the key is in `mcp-backups` and the
+  tick there, through the same code as the MCP view (Orchestra writes Claude's and Antigravity's entries itself), and removes only
+  the entry it added. With an OpenRouter key saved (it comes from the vault), the entry's `env` holds `OPENROUTER_API_KEY`, so the
+  key is written into each ticked account's configuration, never on a command line (see
+  [Adding MCP servers](#adding-mcp-servers-secret-values-never-on-a-command-line)). For Claude, Codex and opencode the registration also goes through the MCP view's backups, so the key is in `mcp-backups` and the
   registration is a change *Undo last change* can revert (see
   [MCP view](#mcp-view-testing-and-changing-the-mcp-servers-of-your-accounts)).
 
@@ -242,19 +243,20 @@ key-looking arguments).
   Known secret values and key-looking words are removed from the failure message before it reaches the UI. Results stay in
   memory while Orchestra is open and are never saved.
 - **Apply** runs the change the preview described (`mcpm_plan` builds the preview, with secret values as `•••`; `mcpm_apply`
-  plans it again from the current files and runs it). Add and remove use the tool's own CLI without a shell
-  (`claude mcp add-json/remove`, `codex mcp add/remove`; an npm `.cmd` shim Orchestra cannot unwrap goes through `cmd.exe` with
-  Rust's argument escaping); a Claude server added with the `project` scope goes to the folder's
-  `.mcp.json`. opencode's `opencode.json(c)`, Claude's `<project>\.claude\settings.local.json` (approving a `.mcp.json` server, or
+  plans it again from the current files and runs it). Claude's entries are added and replaced by Orchestra itself, in the account's
+  `.claude.json` or, with the `project` scope, the folder's `.mcp.json`; Codex's are added with `codex mcp add` and placeholders,
+  then filled in `config.toml` (see [Adding MCP servers](#adding-mcp-servers-secret-values-never-on-a-command-line): no secret value goes on a command
+  line). Removing uses the tool's own CLI (`claude mcp remove`, `codex mcp remove`) without a shell; an npm `.cmd` shim Orchestra
+  cannot unwrap goes through `cmd.exe` with Rust's argument escaping. opencode's `opencode.json(c)`, Claude's `<project>\.claude\settings.local.json` (approving a `.mcp.json` server, or
   turning one on or off) and `projects[<folder>].disabledMcpServers` of an account's `.claude.json` (turning another server on or
   off) get a minimal text edit. Copying a server to other accounts reads its secret values in Rust from the source account, never
   from the UI, and writes them into the target accounts.
 - **Backups and Undo.** Before each change the whole file is copied (`<id>.before`), and so is the content left afterwards
   (`<id>.after`), to `<data folder>\mcp-backups` (last 10 per file, journal of the last 10 changes). They are whole files (a copy of
-  `.claude.json` is all of it, not only its MCP part), and they hold the secrets those files hold: treat the folder as
-  sensitive as the files themselves. *Undo last change* restores the last change only if every
-  file it touched is still byte for byte what it left; otherwise it changes nothing. Undo, and *Apply*'s own edits of `.claude.json`
-  (turning a server on or off), write the file without taking Claude's lock.
+  `.claude.json` is all of it, not only its MCP part), and they hold the secrets those files hold, so the folder is restricted to
+  your Windows user (see [Adding MCP servers](#adding-mcp-servers-secret-values-never-on-a-command-line)). *Undo last change* restores the last change only if every
+  file it touched is still byte for byte what it left; otherwise it changes nothing. *Apply*'s edits of `.claude.json` take Claude's
+  lock; *Undo* writes the file back without it.
 
 ## The SSH helper
 
@@ -444,6 +446,51 @@ development machine, but its project `config.toml` can declare MCP servers). If 
 `GEMINI.md` in the folder are only read as instructions (prompt injection, not execution); the advisor prompt already treats the
 folder as data. The only workspace plugin agy starts is the addon's own read-only search server, written into the empty temporary
 folder of each call.
+
+## Adding MCP servers: secret values never on a command line
+
+When the MCP view adds or replaces a server (*Add MCP*, *Apply to…*, *Make all A*) or the Second Opinion addon registers
+itself in an account, the server's env values, header values, arguments and URL may hold secrets (an API key, a token in the
+URL). A program's command line is not a safe place for them: Windows process-creation auditing (event 4688), Sysmon, EDR
+products and admin tools record it, and any process of your Windows user can read it while the program runs. None of the agent
+CLIs takes these values on stdin or from a file (checked with Claude Code 2.1.312 `claude mcp add-json`, which refuses `-` and
+`@file`; `codex mcp add` and `agy mcp add` only have `--env NAME=value`). So (`src-tauri/src/mcp_manager/write.rs`):
+
+- **Claude** (user, local and project scopes): Orchestra writes the entry itself, the same JSON `claude mcp add-json` stores, at
+  `mcpServers.<name>` of the account's `.claude.json`, `projects[<folder>].mcpServers.<name>` (local; the folder's key as it is
+  already in the file) or `mcpServers.<name>` of the project's `.mcp.json`. The edit changes only that piece of the text, takes
+  Claude's own lock on `.claude.json` (the folder `<file>.lock`, as Claude Code does; if it stays busy for 5 s nothing is written
+  and the step fails) and re-reads the file under it; a file that cannot be read is never replaced. A symlinked config stays a
+  link (the lock is taken on the file it points to, as Claude Code's lock library does). Removing still uses `claude mcp remove`,
+  which carries no values.
+- **Codex, stdio servers**: `codex mcp add` receives a fresh random placeholder (`orchsec` + 32 hex characters from the OS
+  CSPRNG) in place of every env value and every argument; only the program name stays as it is. Right after, Orchestra writes the
+  real values over the placeholders in that entry of `config.toml` (a structural TOML edit that keeps the rest of the file) and
+  checks the entry value by value. If that cannot be completed, or the CLI fails or times out after writing, the entry goes back to
+  what it was before the change (or is removed if it was new), so no placeholder is left, unless Orchestra itself is killed
+  between the two steps: then that one server has placeholders instead of its values (nothing is exposed) until you use *Undo* or
+  add it again.
+- **Codex, HTTP servers**: Orchestra writes `[mcp_servers.<name>]` of `config.toml` itself, with `url` and, if set,
+  `bearer_token_env_var`, as `codex mcp add` writes them (the same structural edit; checked with `codex mcp list --json`).
+  `codex mcp add --url` is not used because it contacts the server to detect OAuth and, when it finds it, starts an interactive
+  sign-in ("Detected OAuth support. Starting OAuth flow", codex 0.13x): from Orchestra's hidden window, under its 60 s deadline,
+  and, with a placeholder in the URL, for the wrong address. So Orchestra no longer starts that sign-in when it adds a server:
+  if the server needs one, its cell in the MCP view offers *Sign in* once a test shows it, which runs `codex mcp login` in a terminal you see, against the URL
+  written in `config.toml`.
+- **Antigravity** (Second Opinion only): Orchestra writes the `second-opinion` entry of `~/.gemini/config/mcp_config.json` itself,
+  in the shape `agy mcp add` writes, and reads it back value by value. Removing still uses `agy mcp remove`.
+- **opencode** was already edited in place.
+
+What this does not change: the values are still in the agent's own configuration file (that is where the agent reads them),
+readable by your Windows user, and the preview still shows them as `•••`.
+
+**MCP view backups.** Before each change the MCP view copies the whole file it changes (and the content left afterwards) to
+`<data folder>\mcp-backups` for *Undo*; the Second Opinion registration in Claude, Codex and opencode accounts goes through the
+same code (Antigravity's takes no copy). These copies hold whatever those files hold, secrets included, so the folder gets the same
+protection as the `mcp` folder: `icacls` gives full control to your Windows user first, then removes inheritance and the broad
+entries, so files written in it inherit that; what an older Orchestra already wrote there is reset to inherit it too, also when it
+had entries of its own. It is done once per run (again if the folder was deleted), before the first copy. If it fails, Settings → MCP shows a warning, as for the
+`mcp` folder, and the change still happens.
 
 ## The status line wrapper
 

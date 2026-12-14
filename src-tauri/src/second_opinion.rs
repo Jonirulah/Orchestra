@@ -591,17 +591,15 @@ pub(crate) fn def_for(t: &AgentTarget, p: &Paths, openrouter_key: Option<&str>, 
     }
 }
 
-pub(crate) fn agy_add_args(d: &DefInput) -> Vec<String> {
-    let mut a: Vec<String> = vec!["mcp".into(), "add".into()];
-    for kv in &d.env {
-        a.push("--env".into());
-        a.push(format!("{}={}", kv.key, kv.value));
-    }
-    a.push(d.name.clone());
-    a.push("--".into());
-    a.push(d.command.clone().unwrap_or_default());
-    a.extend(d.args.iter().cloned());
-    a
+/// The entry `agy mcp add` writes in `mcp_config.json` (agy 1.5: `args`, `command`, `disabled`, `env`). Orchestra writes it
+/// itself: `agy mcp add` only takes env values as `--env K=V` on its command line, and the OpenRouter key is one of them.
+pub(crate) fn agy_entry(d: &DefInput) -> Value {
+    serde_json::json!({
+        "command": d.command.clone().unwrap_or_default(),
+        "args": d.args,
+        "disabled": false,
+        "env": d.env.iter().map(|kv| (kv.key.clone(), Value::String(kv.value.clone()))).collect::<serde_json::Map<_, _>>(),
+    })
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -689,13 +687,21 @@ fn register_agy(ctx: &Ctx, t: &AgentTarget, def: &DefInput, action: Action) -> R
     let mut dirs: Vec<PathBuf> = exe.parent().map(|p| vec![p.to_path_buf()]).unwrap_or_default();
     dirs.extend(std::env::split_paths(&path));
     env.push(("PATH".into(), std::env::join_paths(dirs).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()));
-    let args = match action {
-        Action::Remove => vec!["mcp".into(), "remove".into(), MCP_NAME.into()],
-        _ => agy_add_args(def),
-    };
     let secrets: Vec<&str> = def.env.iter().filter(|kv| kv.key.contains("KEY")).map(|kv| kv.value.as_str()).collect();
-    let op = CliOp { program: "agy", args, env, cwd: None };
     let file = agy_config(dir, ctx.env.home);
+    if action != Action::Remove {
+        // Written here, not with `agy mcp add`: the values would be on its command line.
+        let want = agy_entry(def);
+        let r = write::set_json_key(&file, &["mcpServers", MCP_NAME], &want);
+        // Read back: the entry is exactly the one written (values included), not only marked as ours.
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
+        return match r {
+            Ok(()) if now["mcpServers"][MCP_NAME] == want => RegResult { id: t.id.clone(), status: "ok", msg: String::new() },
+            Ok(()) => RegResult { id: t.id.clone(), status: "failed", msg: format!("{} not updated", file.display()) },
+            Err(e) => RegResult { id: t.id.clone(), status: "failed", msg: crate::mcp_manager::scrub_msg(&e, &secrets) },
+        };
+    }
+    let op = CliOp { program: "agy", args: vec!["mcp".into(), "remove".into(), MCP_NAME.into()], env, cwd: None };
     match (ctx.run)(&op) {
         Ok((ok, text)) => {
             let now = agy_state(&std::fs::read_to_string(&file).unwrap_or_default());

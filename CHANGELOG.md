@@ -274,6 +274,19 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   comes, instead of fixed timeouts (it timed out once on CI).
 - CI also runs `npm run i18n:check`.
 
+### Security
+- **Secret values of MCP servers no longer go on a command line.** Adding or replacing a server in the MCP view (and the Second
+  Opinion addon's registration) passed its env values, headers, arguments and URL to `claude mcp add-json`, `codex mcp add` or
+  `agy mcp add` as arguments, where process-creation logs, EDR and any process of your Windows user can see them; no CLI accepts
+  them another way. Now Orchestra writes Claude's and Antigravity's entries itself (only that piece of the file, under Claude's
+  lock for `.claude.json`) and Codex's HTTP entries too; for a Codex stdio server, `codex mcp add` gets random placeholders that
+  Orchestra replaces with the real values in `config.toml` right after, putting the entry back as it was if that cannot be
+  completed. The preview shows the file edit, and for Codex stdio a line saying the values are written afterwards. Adding a Codex
+  HTTP server no longer starts Codex's own OAuth sign-in from a hidden window: when the server needs it, use *Sign in* in the MCP
+  view.
+- **The MCP view's backups are restricted to your Windows user**, like the `mcp` folder: `mcp-backups` holds whole copies of
+  the changed config files, secrets included.
+
 ### Fixed
 - **A damaged saved state is never replaced by an empty workspace.** When `state.json` could not be parsed, Orchestra opened an
   empty workspace and its next save wrote over the file; a file it could not read left it on the "Orchestra…" screen forever. Now

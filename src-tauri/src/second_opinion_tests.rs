@@ -136,10 +136,10 @@ fn entry_has_marker_host_and_key_only_if_set() {
     assert_eq!(c.env[3].value, "C:\\cx");
     let a = def_for(&t("agy"), &p, Some(""), None);
     assert_eq!(a.env[2].value, "agy");
-    assert_eq!(agy_add_args(&a)[..3], ["mcp", "add", "--env"]);
-    let args = agy_add_args(&a);
-    let i = args.iter().position(|x| x == "second-opinion").unwrap();
-    assert_eq!(args[i + 1..i + 3], ["--", "node"]);
+    let e = agy_entry(&a);
+    assert_eq!((e["command"].as_str(), e["disabled"].as_bool()), (Some("node"), Some(false)));
+    assert_eq!(e["args"], json!([p.script.to_string_lossy()]));
+    assert_eq!(e["env"]["SECOND_OPINION_HOST"], "agy");
 }
 
 /// Switching on in two Claude accounts: written in the free one; the one that already has a foreign `second-opinion` is not touched.
@@ -198,9 +198,10 @@ fn register_and_unregister_claude_only_ours() {
     assert_eq!(jb["mcpServers"]["consejo"]["args"][0], "c.mjs");
 }
 
-/// Antigravity: `agy mcp add/remove` in that account's environment; other entries (e.g. unityMCP) are not touched.
+/// Antigravity: the entry is written by Orchestra (`agy mcp add` would put the OpenRouter key on its command line);
+/// `agy mcp remove` in that account's environment; other entries (e.g. unityMCP) are not touched.
 #[test]
-fn register_agy_account_by_cli() {
+fn register_agy_account_written_removed_by_cli() {
     let home = tmp("regagy");
     let base = home.join("orchdata");
     let acc = home.join(".antigravity-w");
@@ -217,21 +218,25 @@ fn register_agy_account_by_cli() {
         seen.borrow_mut().push(op.env.clone());
         runner(op)
     };
-    let ctx = Ctx { env: &env, paths: &p, node: true, key: None, agy_exe: Some(home.join("bin").join("agy.exe")), backups: base.join("b"), run: &spy };
+    const KEY: &str = "sk-or-v1-planted0123456789";
+    let ctx = Ctx { env: &env, paths: &p, node: true, key: Some(KEY.into()), agy_exe: Some(home.join("bin").join("agy.exe")), backups: base.join("b"), run: &spy };
     let targets = agent_targets(&env, &Value::Null, false, false);
     let id = "agy:antigravity-w".to_string();
     assert_eq!(targets.iter().find(|t| t.id == id).unwrap().state, "off");
     let r = register(&ctx, &targets, std::slice::from_ref(&id), true);
     assert_eq!(r[0].status, "ok", "{r:?}");
+    assert!(seen.borrow().is_empty(), "adding runs no CLI, so the key is on no command line");
     let v = read_json(&cfgf);
     assert_eq!(v["mcpServers"]["second-opinion"]["env"]["SECOND_OPINION_HOST"], "agy");
+    assert_eq!(v["mcpServers"]["second-opinion"]["env"]["OPENROUTER_API_KEY"], KEY);
+    assert_eq!(v["mcpServers"]["second-opinion"]["disabled"], false);
     assert_eq!(v["mcpServers"]["unityMCP"]["command"], "u");
-    let e = seen.borrow()[0].clone();
-    assert!(e.contains(&("USERPROFILE".to_string(), acc.to_string_lossy().into_owned())));
-    assert!(e.contains(&("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_string(), "1".to_string())));
     let targets = agent_targets(&env, &Value::Null, false, false);
     let r = register(&ctx, &targets, std::slice::from_ref(&id), false);
     assert_eq!(r[0].status, "ok", "{r:?}");
+    let e = seen.borrow()[0].clone();
+    assert!(e.contains(&("USERPROFILE".to_string(), acc.to_string_lossy().into_owned())));
+    assert!(e.contains(&("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_string(), "1".to_string())));
     let v = read_json(&cfgf);
     assert!(v["mcpServers"].get("second-opinion").is_none());
     assert_eq!(v["mcpServers"]["unityMCP"]["command"], "u");

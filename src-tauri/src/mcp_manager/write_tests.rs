@@ -36,10 +36,8 @@ fn builds_commands_per_tool() {
     let d = def_from_input(&stdio_input("github")).unwrap();
     // Claude
     let c = translate(&d, "claude").unwrap();
-    let a = claude_add_args(&c);
-    assert_eq!(a[..3], ["mcp", "add-json", "github"]);
-    assert_eq!(a[4..], ["--scope", "user"]);
-    let j: Value = serde_json::from_str(&a[3]).unwrap();
+    // Claude: the entry Orchestra writes is the JSON `add-json` would store.
+    let j = claude_json_of(&c);
     assert_eq!(j, json!({"type":"stdio","command":"npx","args":["-y","@modelcontextprotocol/server-github","a b"],"env":{"GITHUB_TOKEN":SECRET}}));
     assert_eq!(claude_remove_args("github"), ["mcp", "remove", "github", "--scope", "user"]);
     // Codex
@@ -159,28 +157,39 @@ fn plan_shows_exact_commands_without_secrets() {
     let change = Change::Add { def: stdio_input("github"), targets: ids(&h), replace: true };
     let steps = plan(&env, &change, &no_source).unwrap();
     assert_eq!(steps[0].public.action, "replace");
-    // With show_arg: on the CI runner the path contains «~» (RUNNER~1) and is quoted.
-    let cdir = show_arg(&h.join(".claude-a").display().to_string());
-    assert_eq!(steps[0].public.lines[0], format!("CLAUDE_CONFIG_DIR={cdir} claude mcp remove github --scope user"));
+    // Claude: one in-place edit of the account's file, which replaces the entry (no remove + add-json).
     assert_eq!(
-        steps[0].public.lines[1],
-        format!(
-            "CLAUDE_CONFIG_DIR={cdir} claude mcp add-json github '{{\"args\":[\"-y\",\"@modelcontextprotocol/server-github\",\"a b\"],\"command\":\"npx\",\"env\":{{\"GITHUB_TOKEN\":\"•••\"}},\"type\":\"stdio\"}}' --scope user"
-        )
+        steps[0].public.lines,
+        [".claude.json: mcpServers.github = {\"args\":[\"-y\",\"@modelcontextprotocol/server-github\",\"a b\"],\"command\":\"npx\",\"env\":{\"GITHUB_TOKEN\":\"•••\"},\"type\":\"stdio\"}"]
     );
+    match &steps[0].ops[..] {
+        [Op::JsonSet { path, value }] => {
+            assert_eq!(path, &["mcpServers", "github"]);
+            assert_eq!(value["env"]["GITHUB_TOKEN"], SECRET);
+        }
+        o => panic!("{o:?}"),
+    }
+    // With show_arg: on the CI runner the path contains «~» (RUNNER~1) and is quoted.
     assert_eq!(
         steps[1].public.lines,
-        [format!(
-            "CODEX_HOME={} codex mcp add github --env GITHUB_TOKEN=••• -- npx -y @modelcontextprotocol/server-github 'a b'",
-            show_arg(&h.join(".codex-b").display().to_string())
-        )]
+        [
+            format!(
+                "CODEX_HOME={} codex mcp add github --env GITHUB_TOKEN=••• -- npx -y @modelcontextprotocol/server-github 'a b'",
+                show_arg(&h.join(".codex-b").display().to_string())
+            ),
+            "config.toml: Orchestra writes the values into [mcp_servers.github] (the command above only carries placeholders)".into()
+        ]
     );
-    // What is executed does carry the real value; what is shown, never.
+    // Neither what is shown nor what is executed carries a secret: Codex gets placeholders, then the values are written.
     let json = serde_json::to_string(&steps.iter().map(|s| &s.public).collect::<Vec<_>>()).unwrap();
     assert!(!json.contains(SECRET), "secret leaked in the preview: {json}");
-    match &steps[1].ops[0] {
-        Op::Cli(c) => assert!(c.args.contains(&format!("GITHUB_TOKEN={SECRET}"))),
-        _ => panic!(),
+    match &steps[1].ops[..] {
+        [Op::Cli(c), Op::CodexFill { name, fills }] => {
+            assert!(!c.args.iter().any(|a| a.contains(SECRET)), "secret on Codex's command line: {:?}", c.args);
+            assert_eq!(name, "github");
+            assert!(fills.iter().any(|(t, v)| v == SECRET && c.args.contains(&format!("GITHUB_TOKEN={t}"))), "{fills:?}");
+        }
+        o => panic!("{o:?}"),
     }
     // Same definition → nothing to do.
     let mut same = stdio_input("github");
@@ -304,8 +313,10 @@ fn failed_cli_reports_and_keeps_going() {
     let root = h.join("backups");
     let fail = |_: &CliOp| -> Result<(bool, String), String> { Ok((false, format!("boom {SECRET}"))) };
     let r = apply(&env, &Change::Add { def: stdio_input("new1"), targets: ids(&h), replace: false }, &no_source, &root, &fail).unwrap();
-    assert_eq!(r.steps.iter().map(|s| s.status).collect::<Vec<_>>(), ["failed", "failed", "ok"]);
-    assert!(r.steps[0].msg.contains("boom") && !r.steps[0].msg.contains(SECRET));
+    // Claude no longer goes through a CLI to add; Codex fails and leaves nothing behind.
+    assert_eq!(r.steps.iter().map(|s| s.status).collect::<Vec<_>>(), ["ok", "failed", "ok"]);
+    assert!(r.steps[1].msg.contains("boom") && !r.steps[1].msg.contains(SECRET), "{}", r.steps[1].msg);
+    assert!(!std::fs::read_to_string(h.join(".codex-b").join("config.toml")).unwrap().contains("new1"));
     let _ = std::fs::remove_dir_all(&h);
 }
 
@@ -443,6 +454,9 @@ fn real_e2e_isolated() {
             ..Default::default()
         };
         let targets = vec![format!("claude:{}", cl.display()), format!("codex:{}", cx.display()), "opencode:global".into()];
+        // A real account has been used before: let Claude write its first-run state now, so it is not mistaken for a
+        // change made after the apply (Orchestra writes Claude's entry itself, without running Claude).
+        let _ = run_cli(&CliOp { program: "claude", args: vec!["mcp".into(), "list".into()], env: vec![("CLAUDE_CONFIG_DIR".into(), cl.to_string_lossy().into_owned())], cwd: None });
         let change = Change::Add { def, targets: targets.clone(), replace: false };
         for s in plan(&env, &change, &no_source).unwrap() {
             println!("PLAN {} {}: {}", s.public.account_id, s.public.action, s.public.lines.join(" | "));
@@ -504,39 +518,52 @@ fn real_e2e_isolated() {
 }
 
 #[test]
-fn add_in_local_or_project_scope_is_claude_only_and_runs_in_the_project() {
+fn add_in_local_or_project_scope_is_claude_only_and_written_in_place() {
     let h = fake_home("scope");
     let env = env_of(&h);
+    let root = h.join("backups");
     let proj = h.join("proj");
     std::fs::create_dir_all(&proj).unwrap();
     let mut d = stdio_input("db");
     d.scope = Some("project".into());
     d.project_path = Some(proj.to_string_lossy().into_owned());
     let steps = plan(&env, &Change::Add { def: d.clone(), targets: ids(&h), replace: false }, &no_source).unwrap();
-    // Claude: launched from the project folder and writes its .mcp.json.
+    // Claude: its .mcp.json, written by Orchestra (no CLI, so no value on a command line).
     let s = &steps[0].public;
     assert_eq!(s.blocked, None, "{s:?}");
     assert_eq!(PathBuf::from(&s.file), proj.join(".mcp.json"));
-    assert!(s.lines[0].starts_with("cd ") && s.lines[0].ends_with("--scope project"), "{:?}", s.lines);
-    match &steps[0].ops[0] {
-        Op::Cli(c) => assert_eq!(c.cwd.as_deref(), Some(proj.to_string_lossy().as_ref())),
-        _ => panic!(),
-    }
+    assert!(s.lines[0].starts_with(".mcp.json: mcpServers.db = {"), "{:?}", s.lines);
+    assert!(!s.lines.join(" ").contains(SECRET));
+    assert!(matches!(&steps[0].ops[..], [Op::JsonSet { .. }]), "{:?}", steps[0].ops);
     // Codex and opencode: they don't have that scope → blocked with the reason, nothing to run.
     for s in &steps[1..] {
         assert!(s.public.blocked.as_deref().is_some_and(|b| b.contains("only has a global one")), "{:?}", s.public);
         assert!(s.ops.is_empty());
     }
+    let r = apply(&env, &Change::Add { def: d.clone(), targets: vec![ids(&h)[0].clone()], replace: false }, &no_source, &root, &no_cli).unwrap();
+    assert_eq!((r.steps[0].status, r.steps[0].verified), ("ok", Some(true)), "{:?}", r.steps);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(proj.join(".mcp.json")).unwrap()).unwrap();
+    assert_eq!(v["mcpServers"]["db"]["env"]["GITHUB_TOKEN"], SECRET);
     // Already in the .mcp.json with the same definition → nothing to do.
-    let raw = def_from_input(&d).unwrap();
-    std::fs::write(proj.join(".mcp.json"), json!({ "mcpServers": { "db": claude_json_of(&translate(&raw, "claude").unwrap()) } }).to_string()).unwrap();
     let steps = plan(&env, &Change::Add { def: d.clone(), targets: vec![ids(&h)[0].clone()], replace: false }, &no_source).unwrap();
     assert_eq!(steps[0].public.action, "skip", "{:?}", steps[0].public);
-    // local: same .claude.json, `--scope local`; without a folder → blocked.
+    // local: the account's .claude.json, under projects[<folder>]; a key already there (other slashes) is reused.
     d.scope = Some("local".into());
+    let claude_file = h.join(".claude-a").join(".claude.json");
+    let mut cj: Value = serde_json::from_str(&std::fs::read_to_string(&claude_file).unwrap()).unwrap();
+    // As Claude may have it: other case and a trailing slash (Windows paths compare without case).
+    let key = format!("{}/", proj.to_string_lossy().replace('\\', "/").to_uppercase());
+    cj["projects"][key.as_str()] = json!({"allowedTools": []});
+    std::fs::write(&claude_file, cj.to_string()).unwrap();
     let steps = plan(&env, &Change::Add { def: d.clone(), targets: vec![ids(&h)[0].clone()], replace: false }, &no_source).unwrap();
-    assert!(steps[0].public.lines[0].ends_with("--scope local"));
+    assert!(steps[0].public.lines[0].starts_with(".claude.json: projects["), "{:?}", steps[0].public.lines);
     assert!(steps[0].public.file.ends_with(".claude.json"));
+    let r = apply(&env, &Change::Add { def: d.clone(), targets: vec![ids(&h)[0].clone()], replace: false }, &no_source, &root, &no_cli).unwrap();
+    assert_eq!((r.steps[0].status, r.steps[0].verified), ("ok", Some(true)), "{:?}", r.steps);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&claude_file).unwrap()).unwrap();
+    assert_eq!(v["projects"][key.as_str()]["mcpServers"]["db"]["env"]["GITHUB_TOKEN"], SECRET);
+    assert_eq!(v["projects"][key.as_str()]["allowedTools"], json!([]), "the rest of the project entry stays");
+    assert_eq!(v["projects"].as_object().unwrap().len(), 2, "no second key for the same folder: {v}");
     d.project_path = None;
     let steps = plan(&env, &Change::Add { def: d, targets: vec![ids(&h)[0].clone()], replace: false }, &no_source).unwrap();
     assert!(steps[0].public.blocked.is_some());
@@ -735,4 +762,427 @@ fn jsonc_set_path_keeps_the_rest() {
     let out2 = jsonc::set_path(&out, &["projects", "C:/q", "disabledMcpServers"], &json!([])).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&out2).unwrap()["projects"]["C:/q"]["disabledMcpServers"], json!([]));
     assert_eq!(jsonc::set_path("", &["k"], &json!(["n"])).unwrap(), "{\n  \"k\": [\n    \"n\"\n  ]\n}\n");
+}
+
+// ---------- secrets never on a command line (Codex placeholders, Claude written in place, backups ACL) ----------
+
+/// Double of `codex mcp add/remove`: writes config.toml the way codex 0.13x does (checked by hand in an isolated
+/// CODEX_HOME): `[mcp_servers.<name>]` with command/args, `[mcp_servers.<name>.env]`, or url/bearer_token_env_var.
+/// Every call is recorded, so a test can check every argument any CLI was given.
+fn fake_codex(home: &Path, calls: &RefCell<Vec<CliOp>>, op: &CliOp) -> Result<(bool, String), String> {
+    calls.borrow_mut().push(op.clone());
+    let dir = op.env.iter().find(|(k, _)| k == "CODEX_HOME").map(|(_, v)| PathBuf::from(v)).unwrap_or_else(|| home.join(".codex"));
+    let f = dir.join("config.toml");
+    let mut doc: toml_edit::DocumentMut = std::fs::read_to_string(&f).unwrap_or_default().parse().unwrap();
+    let name = op.args[2].clone();
+    match op.args[1].as_str() {
+        "add" => {
+            let mut t = toml_edit::Table::new();
+            let mut env = toml_edit::Table::new();
+            let mut i = 3;
+            while i < op.args.len() {
+                match op.args[i].as_str() {
+                    "--env" => {
+                        let (k, v) = op.args[i + 1].split_once('=').unwrap();
+                        env.insert(k, toml_edit::value(v));
+                        i += 2;
+                    }
+                    "--url" => {
+                        t.insert("url", toml_edit::value(op.args[i + 1].clone()));
+                        i += 2;
+                    }
+                    "--bearer-token-env-var" => {
+                        t.insert("bearer_token_env_var", toml_edit::value(op.args[i + 1].clone()));
+                        i += 2;
+                    }
+                    "--" => {
+                        t.insert("command", toml_edit::value(op.args[i + 1].clone()));
+                        let mut a = toml_edit::Array::new();
+                        for x in &op.args[i + 2..] {
+                            a.push(x.as_str());
+                        }
+                        t.insert("args", toml_edit::value(a));
+                        break;
+                    }
+                    other => panic!("unexpected {other}"),
+                }
+            }
+            if !env.is_empty() {
+                t.insert("env", toml_edit::Item::Table(env));
+            }
+            if doc.get("mcp_servers").is_none() {
+                let mut m = toml_edit::Table::new();
+                m.set_implicit(true);
+                doc.insert("mcp_servers", toml_edit::Item::Table(m));
+            }
+            doc["mcp_servers"][name.as_str()] = toml_edit::Item::Table(t);
+        }
+        "remove" => {
+            doc["mcp_servers"].as_table_like_mut().unwrap().remove(&name);
+        }
+        _ => panic!(),
+    }
+    std::fs::write(&f, doc.to_string()).unwrap();
+    Ok((true, "Added".into()))
+}
+
+use std::cell::RefCell;
+
+/// A value with everything TOML and JSON must escape.
+const NASTY: &str = "q\"uo'te\\back\u{e9}\ttab";
+
+fn secret_stdio(name: &str) -> DefInput {
+    let mut d = stdio_input(name);
+    d.env.push(Kv { key: "NASTY".into(), value: NASTY.into() });
+    d.args.push("--api-key=argS3cretVALUE".into());
+    d
+}
+
+#[test]
+fn no_secret_reaches_any_command_line_and_the_values_are_written() {
+    let h = fake_home("argv");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let calls = RefCell::new(Vec::new());
+    let run = |op: &CliOp| fake_codex(&h, &calls, op);
+    let targets = ids(&h)[..2].to_vec(); // Claude (has a different github) and Codex (has one too)
+    let r = apply(&env, &Change::Add { def: secret_stdio("github"), targets, replace: true }, &no_source, &root, &run).unwrap();
+    assert_eq!(r.steps.iter().map(|s| (s.status, s.verified)).collect::<Vec<_>>(), [("ok", Some(true)), ("ok", Some(true))], "{:?}", r.steps);
+    // Not a single argument of any CLI call carries a secret (Claude makes none: it is written in place).
+    let calls = calls.borrow();
+    assert_eq!(calls.iter().map(|c| c.program).collect::<Vec<_>>(), ["codex"]);
+    for c in calls.iter() {
+        for a in &c.args {
+            for s in [SECRET, NASTY, "argS3cretVALUE"] {
+                assert!(!a.contains(s), "{s} on {}'s command line: {:?}", c.program, c.args);
+            }
+        }
+    }
+    // Codex: the real values are in config.toml, no placeholder is left, the rest of the file is kept.
+    let toml = std::fs::read_to_string(h.join(".codex-b").join("config.toml")).unwrap();
+    assert!(!toml.contains(PLACEHOLDER), "{toml}");
+    assert!(toml.starts_with("model = \"x\""), "{toml}");
+    let doc: toml_edit::DocumentMut = toml.parse().unwrap();
+    let e = &doc["mcp_servers"]["github"];
+    assert_eq!(e["env"]["GITHUB_TOKEN"].as_str(), Some(SECRET));
+    assert_eq!(e["env"]["NASTY"].as_str(), Some(NASTY));
+    assert_eq!(e["command"].as_str(), Some("npx"));
+    let args: Vec<&str> = e["args"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+    assert_eq!(args, ["-y", "@modelcontextprotocol/server-github", "a b", "--api-key=argS3cretVALUE"]);
+    assert!(doc["mcp_servers"].get("dotted.name").is_some());
+    // Claude: the entry was replaced in place with the real values.
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(h.join(".claude-a").join(".claude.json")).unwrap()).unwrap();
+    assert_eq!(v["mcpServers"]["github"]["env"]["NASTY"], NASTY);
+    assert_eq!(v["projects"]["C:/p"]["mcpServers"]["onlylocal"]["command"], "x");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn seal_codex_replaces_every_value_and_keeps_the_rest() {
+    let mut d = def_from_input(&secret_stdio("s")).unwrap();
+    d.url = Some("https://user:pa55word@mcp.example.com/v1/mcp?key=abc123&flag&x=&y=2#frag".into());
+    d.args.push(String::new());
+    let (s, fills) = seal_codex(&d).unwrap();
+    let real = |t: &str| fills.iter().find(|(p, _)| p == t).map(|(_, v)| v.clone());
+    assert!(fills.iter().all(|(t, _)| t.len() == PLACEHOLDER.len() + 32 && t.starts_with(PLACEHOLDER)));
+    assert_eq!(s.command, d.command, "the program itself is not a value");
+    assert_eq!(s.env.len(), d.env.len());
+    for ((k, v), (k2, t)) in d.env.iter().zip(&s.env) {
+        assert_eq!((k, real(t).as_deref()), (k2, Some(v.as_str())));
+    }
+    assert_eq!(s.args.last().unwrap(), "", "an empty argument needs no placeholder");
+    for (a, t) in d.args.iter().zip(&s.args).filter(|(a, _)| !a.is_empty()) {
+        assert_eq!(real(t).as_deref(), Some(a.as_str()));
+    }
+    let u = s.url.unwrap();
+    assert!(u.starts_with("https://user:orchsec") && u.contains("@mcp.example.com/orchsec"), "{u}");
+    for secret in ["pa55word", "abc123", "flag", "frag", "=2", "/v1", "/mcp"] {
+        assert!(!u.contains(secret), "{secret} left in {u}");
+    }
+    assert!(u.contains("&x=&y=orchsec"), "an empty query value stays empty: {u}");
+    // Putting the values back gives the original URL.
+    let mut back = u.clone();
+    for (t, v) in &fills {
+        back = back.replace(t.as_str(), v);
+    }
+    assert_eq!(Some(back), d.url.clone());
+    // Fresh every time.
+    let (s2, _) = seal_codex(&d).unwrap();
+    assert_ne!(s2.env, s.env);
+}
+
+#[test]
+fn codex_fill_writes_escaped_values_and_refuses_what_it_cannot_complete() {
+    let fills = vec![("orchsecAAA".to_string(), NASTY.to_string()), ("orchsecBBB".to_string(), "--key=v".to_string())];
+    let text = "a = 1\n\n[mcp_servers.s]\ncommand = \"node\"\nargs = [\"x.js\", \"orchsecBBB\"]\n\n[mcp_servers.s.env]\nK = \"orchsecAAA\" # kept comment\n\n[mcp_servers.other]\nurl = \"u\"\n";
+    let out = codex_fill(text, "s", &fills).unwrap();
+    let doc: toml_edit::DocumentMut = out.parse().unwrap();
+    assert_eq!(doc["mcp_servers"]["s"]["env"]["K"].as_str(), Some(NASTY));
+    assert_eq!(doc["mcp_servers"]["s"]["args"][1].as_str(), Some("--key=v"));
+    assert!(out.contains("# kept comment") && out.starts_with("a = 1"), "{out}");
+    let mut d = RawDef { name: "s".into(), transport: "stdio", command: Some("node".into()), ..Default::default() };
+    d.args = vec!["x.js".into(), "--key=v".into()];
+    d.env = vec![("K".into(), NASTY.into())];
+    assert!(codex_entry_matches(&out, &d));
+    d.env[0].1 = "other".into();
+    assert!(!codex_entry_matches(&out, &d), "a different value is not a match");
+    // A placeholder the CLI did not write, or one outside the entry, or no entry: refused, without quoting the file.
+    let missing = vec![("orchsecZZZ".to_string(), "v".to_string())];
+    assert!(codex_fill(text, "s", &missing).is_err());
+    assert!(codex_fill(text, "nope", &fills).is_err());
+    let outside = text.replace("url = \"u\"", "url = \"orchsecAAA\"");
+    let e = codex_fill(&outside, "s", &fills).unwrap_err();
+    assert!(!e.contains(NASTY) && !e.contains("orchsec"), "{e}");
+}
+
+#[test]
+fn codex_failures_leave_no_placeholder_and_restore_the_previous_entry() {
+    let h = fake_home("codexfail");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let file = h.join(".codex-b").join("config.toml");
+    let cx = vec![ids(&h)[1].clone()];
+    // 1) The CLI writes and then fails (as on a timeout): a new entry is removed.
+    let calls = RefCell::new(Vec::new());
+    let wrote_then_failed = |op: &CliOp| {
+        fake_codex(&h, &calls, op)?;
+        Err("timed out".to_string())
+    };
+    let r = apply(&env, &Change::Add { def: secret_stdio("fresh"), targets: cx.clone(), replace: false }, &no_source, &root, &wrote_then_failed).unwrap();
+    assert_eq!(r.steps[0].status, "failed");
+    assert!(r.steps[0].msg.contains("removed"), "{}", r.steps[0].msg);
+    let t = std::fs::read_to_string(&file).unwrap();
+    assert!(!t.contains(PLACEHOLDER) && !t.contains("fresh"), "{t}");
+    // 2) Replacing an existing entry, and the values cannot be written (the CLI kept none of the placeholders): the
+    //    previous entry comes back as it was.
+    let before = std::fs::read_to_string(&file).unwrap();
+    let mangled = |op: &CliOp| {
+        let mut o = op.clone();
+        for a in &mut o.args {
+            if a.contains(PLACEHOLDER) {
+                *a = a.replace(PLACEHOLDER, "mangled");
+            }
+        }
+        fake_codex(&h, &calls, &o)
+    };
+    let r = apply(&env, &Change::Add { def: secret_stdio("github"), targets: cx, replace: true }, &no_source, &root, &mangled).unwrap();
+    assert_eq!(r.steps[0].status, "failed", "{:?}", r.steps);
+    assert!(r.steps[0].msg.contains("put back"), "{}", r.steps[0].msg);
+    let after = std::fs::read_to_string(&file).unwrap();
+    assert!(!after.contains("mangled") && !after.contains(PLACEHOLDER), "{after}");
+    let doc: toml_edit::DocumentMut = after.parse().unwrap();
+    let was: toml_edit::DocumentMut = before.parse().unwrap();
+    assert_eq!(doc["mcp_servers"]["github"].to_string(), was["mcp_servers"]["github"].to_string());
+    assert_eq!(doc.to_string(), was.to_string(), "the rest of the file is as it was too");
+    // 3) The CLI fails without writing anything: the existing entry is left alone (nothing to clean).
+    let nothing = |_: &CliOp| -> Result<(bool, String), String> { Ok((false, "refused".into())) };
+    let r = apply(&env, &Change::Add { def: secret_stdio("github"), targets: vec![ids(&h)[1].clone()], replace: true }, &no_source, &root, &nothing).unwrap();
+    assert_eq!(r.steps[0].status, "failed");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn seal_url_edge_cases_round_trip() {
+    for url in [
+        "http://[::1]:8080/mcp?k=v",
+        "https://host/a@b/c?x=1&x=2&y=a%26b",
+        "host-without-scheme/path?k=v",
+        "https://TOKEN@host",
+        "https://host/",
+        "https://host",
+    ] {
+        let mut fills = Vec::new();
+        let mut tok = |v: &str| -> Result<String, String> {
+            if v.is_empty() {
+                return Ok(String::new());
+            }
+            let t = format!("{PLACEHOLDER}{}x", fills.len());
+            fills.push((t.clone(), v.to_string()));
+            Ok(t)
+        };
+        let sealed = seal_url(url, &mut tok).unwrap();
+        let mut back = sealed.clone();
+        for (t, v) in fills.iter().rev() {
+            back = back.replacen(t.as_str(), v, 1);
+        }
+        assert_eq!(back, url, "sealed as {sealed}");
+        for secret in ["TOKEN", "k=v", "a@b", "%26"] {
+            assert!(!sealed.contains(secret) || !url.contains(secret), "{secret} left in {sealed}");
+        }
+    }
+    let mut n = 0;
+    let s = seal_url("http://[::1]:8080/mcp", &mut |v| {
+        if v.is_empty() {
+            return Ok(String::new());
+        }
+        n += 1;
+        Ok(format!("T{n}"))
+    })
+    .unwrap();
+    assert!(s.starts_with("http://[::1]:8080/"), "the host and port stay: {s}");
+}
+
+#[test]
+fn an_unreadable_config_is_never_replaced() {
+    let h = fake_home("unreadable");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let file = h.join(".claude-a").join(".claude.json");
+    // Not UTF-8 (or locked): reading fails with something other than "not found".
+    let bytes = b"{\"mcpServers\": {}, \"x\": \"\xff\xfe\"}".to_vec();
+    std::fs::write(&file, &bytes).unwrap();
+    let r = apply(&env, &Change::Add { def: stdio_input("n"), targets: vec![ids(&h)[0].clone()], replace: false }, &no_source, &root, &no_cli).unwrap();
+    assert_eq!(r.steps[0].status, "failed", "{:?}", r.steps);
+    assert_eq!(std::fs::read(&file).unwrap(), bytes, "the file is untouched");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn duplicate_env_names_keep_the_last_value_like_codex() {
+    let h = fake_home("dupenv");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let calls = RefCell::new(Vec::new());
+    let run = |op: &CliOp| fake_codex(&h, &calls, op);
+    let mut d = stdio_input("dup");
+    d.env.push(Kv { key: "GITHUB_TOKEN".into(), value: "second-value-1".into() });
+    let r = apply(&env, &Change::Add { def: d, targets: vec![ids(&h)[1].clone()], replace: false }, &no_source, &root, &run).unwrap();
+    assert_eq!(r.steps[0].status, "ok", "{:?}", r.steps);
+    let doc: toml_edit::DocumentMut = std::fs::read_to_string(h.join(".codex-b").join("config.toml")).unwrap().parse().unwrap();
+    assert_eq!(doc["mcp_servers"]["dup"]["env"]["GITHUB_TOKEN"].as_str(), Some("second-value-1"));
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn claude_json_is_written_only_under_claudes_lock() {
+    let h = fake_home("lock");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let file = h.join(".claude-a").join(".claude.json");
+    let original = std::fs::read(&file).unwrap();
+    // A live Claude holds the lock (proper-lockfile: folder `<file>.lock`, fresh): nothing is written.
+    let lock = PathBuf::from(format!("{}.lock", file.display()));
+    std::fs::create_dir(&lock).unwrap();
+    let r = apply(&env, &Change::Add { def: stdio_input("newone"), targets: vec![ids(&h)[0].clone()], replace: false }, &no_source, &root, &no_cli).unwrap();
+    assert_eq!(r.steps[0].status, "failed", "{:?}", r.steps);
+    assert!(r.steps[0].msg.contains("nothing written"), "{}", r.steps[0].msg);
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    std::fs::remove_dir(&lock).unwrap();
+    let r = apply(&env, &Change::Add { def: stdio_input("newone"), targets: vec![ids(&h)[0].clone()], replace: false }, &no_source, &root, &no_cli).unwrap();
+    assert_eq!(r.steps[0].status, "ok", "{:?}", r.steps);
+    assert!(!lock.exists(), "the lock is released");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn a_symlinked_config_stays_a_link() {
+    let h = tmp("symlink");
+    let real = h.join("dotfiles").join("opencode.json");
+    std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+    std::fs::write(&real, "{}").unwrap();
+    let link = h.join("opencode.json");
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(&real, &link).is_ok();
+    #[cfg(not(windows))]
+    let made = std::os::unix::fs::symlink(&real, &link).is_ok();
+    if !made {
+        eprintln!("symlinks need Developer Mode or admin here: skipped");
+        let _ = std::fs::remove_dir_all(&h);
+        return;
+    }
+    set_json_key(&link, &["mcp", "x"], &json!({"type": "local"})).unwrap();
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert!(std::fs::read_to_string(&real).unwrap().contains("\"x\""));
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[cfg(windows)]
+#[test]
+fn backups_folder_is_restricted_to_the_current_user_old_files_included() {
+    let h = fake_home("acl");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    // A folder an older Orchestra made, with a copy in it and the usual inherited permissions.
+    let old = root.join("files").join("old.before");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, SECRET).unwrap();
+    // With an explicit entry of its own for everyone: it must not keep it.
+    let g = std::process::Command::new("icacls").arg(&old).args(["/grant", "*S-1-1-0:R"]).output().unwrap();
+    assert!(g.status.success(), "could not set up the case");
+    let r = apply(&env, &Change::Add { def: stdio_input("aclx"), targets: vec![ids(&h)[2].clone()], replace: false }, &no_source, &root, &no_cli).unwrap();
+    assert!(r.undo_id.is_some());
+    // `DOMAIN\user:` (the path itself contains the user name, so the name alone would prove nothing).
+    let user = format!("{}\\{}:", std::env::var("USERDOMAIN").unwrap_or_default(), std::env::var("USERNAME").unwrap()).to_lowercase();
+    let mut checked = 0;
+    let mut stack = vec![root.clone()];
+    while let Some(p) = stack.pop() {
+        if p.is_dir() {
+            stack.extend(std::fs::read_dir(&p).unwrap().flatten().map(|e| e.path()));
+        }
+        let acl = String::from_utf8_lossy(&std::process::Command::new("icacls").arg(&p).output().unwrap().stdout).to_lowercase();
+        assert!(acl.contains(&user), "{}: {acl}", p.display());
+        for broad in ["everyone", "builtin\\users", "authenticated users", "nt authority\\system", "builtin\\administrators"] {
+            assert!(!acl.contains(broad), "{} is accessible to {broad}: {acl}", p.display());
+        }
+        checked += 1;
+    }
+    assert!(checked >= 4, "root, files, the old copy and the new ones: {checked}");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn codex_entry_is_checked_value_by_value() {
+    let h = fake_home("codexverify");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let calls = RefCell::new(Vec::new());
+    // A Codex that writes another command than the one it was given: no value to fill, but the check sees it.
+    let wrong = |op: &CliOp| {
+        let mut o = op.clone();
+        if let Some(i) = o.args.iter().position(|a| a == "--") {
+            o.args[i + 1] = "other".into();
+        }
+        fake_codex(&h, &calls, &o)
+    };
+    let def = DefInput { name: "plain".into(), transport: "stdio".into(), command: Some("tool".into()), ..Default::default() };
+    let r = apply(&env, &Change::Add { def: def.clone(), targets: vec![ids(&h)[1].clone()], replace: false }, &no_source, &root, &wrong).unwrap();
+    assert_eq!((r.steps[0].status, r.steps[0].verified), ("failed", Some(false)), "{:?}", r.steps);
+    let right = |op: &CliOp| fake_codex(&h, &calls, op);
+    let r = apply(&env, &Change::Add { def, targets: vec![ids(&h)[1].clone()], replace: true }, &no_source, &root, &right).unwrap();
+    assert_eq!((r.steps[0].status, r.steps[0].verified), ("ok", Some(true)), "{:?}", r.steps);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn codex_http_servers_are_written_without_codex_mcp_add() {
+    // `codex mcp add --url` probes the URL and may start a hidden OAuth sign-in: Orchestra writes the entry itself.
+    let h = fake_home("codexhttp");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let file = h.join(".codex-b").join("config.toml");
+    let mut d = http_input("remote");
+    d.headers.clear();
+    d.bearer_env_var = Some("REMOTE_TOKEN".into());
+    d.url = Some("https://mcp.example.com/k/pathS3cret/mcp?key=queryS3cret".into());
+    let steps = plan(&env, &Change::Add { def: d.clone(), targets: vec![ids(&h)[1].clone()], replace: false }, &no_source).unwrap();
+    assert!(matches!(&steps[0].ops[..], [Op::CodexHttpSet { .. }]), "{:?}", steps[0].ops);
+    assert!(steps[0].public.lines[0].starts_with("config.toml: mcp_servers.remote = {"), "{:?}", steps[0].public.lines);
+    assert!(!steps[0].public.lines[0].contains("queryS3cret"), "{:?}", steps[0].public.lines);
+    let never = |op: &CliOp| -> Result<(bool, String), String> { panic!("no CLI for a Codex HTTP add: {:?}", op.args) };
+    let r = apply(&env, &Change::Add { def: d.clone(), targets: vec![ids(&h)[1].clone()], replace: false }, &no_source, &root, &never).unwrap();
+    assert_eq!((r.steps[0].status, r.steps[0].verified), ("ok", Some(true)), "{:?}", r.steps);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("model = \"x\""), "the rest of the file stays: {text}");
+    let doc: toml_edit::DocumentMut = text.parse().unwrap();
+    assert_eq!(doc["mcp_servers"]["remote"]["url"].as_str(), d.url.as_deref());
+    assert_eq!(doc["mcp_servers"]["remote"]["bearer_token_env_var"].as_str(), Some("REMOTE_TOKEN"));
+    assert!(doc["mcp_servers"].get("github").is_some() && doc["mcp_servers"].get("dotted.name").is_some());
+    // Replace: the entry is rewritten whole (no leftover keys).
+    d.bearer_env_var = None;
+    let r = apply(&env, &Change::Add { def: d, targets: vec![ids(&h)[1].clone()], replace: true }, &no_source, &root, &never).unwrap();
+    assert_eq!(r.steps[0].status, "ok", "{:?}", r.steps);
+    let doc: toml_edit::DocumentMut = std::fs::read_to_string(&file).unwrap().parse().unwrap();
+    assert!(doc["mcp_servers"]["remote"].get("bearer_token_env_var").is_none());
+    let _ = std::fs::remove_dir_all(&h);
 }
