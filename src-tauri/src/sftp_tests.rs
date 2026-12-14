@@ -1294,6 +1294,68 @@ fn drop_names_and_plan() {
     assert_eq!((p.files.len(), p.over_limit.len()), (MAX_FILES, 3));
 }
 
+/// Strict editor saves (audit P-21) against a REAL OpenSSH sshd, with its own known_hosts (never the user's). Same spec as
+/// `drop_real_server`: `ORCH_DROP_TEST=user@host:port:key_path:known_hosts_path`. `cargo test text_strict_real_server -- --ignored`
+#[test]
+#[ignore]
+fn text_strict_real_server() {
+    let spec = std::env::var("ORCH_DROP_TEST").expect("ORCH_DROP_TEST");
+    let mut parts: Vec<&str> = spec.splitn(3, ':').collect();
+    let rest = parts.pop().unwrap();
+    let i = rest.rfind(":C:").or_else(|| rest.rfind(":c:")).expect("key:known_hosts");
+    let (key, kh) = (rest[..i].to_string(), rest[i + 1..].to_string());
+    let (user, host) = parts[0].split_once('@').unwrap();
+    let d = Dest { user: Some(user.into()), host: host.into(), port: parts[1].parse().unwrap(), identity: Some(key), identities_only: true, ..Default::default() };
+    let mut args = sftp_args(&d);
+    let at = args.iter().position(|a| a == "--").unwrap();
+    args.splice(at..at, ["-o".to_string(), format!("UserKnownHostsFile={kh}"), "-o".into(), "GlobalKnownHostsFile=none".into()]);
+    let mut child = std::process::Command::new("ssh").args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+    let mut c = Client::new(child.stdout.take().unwrap(), child.stdin.take().unwrap());
+    c.init().unwrap();
+    assert!(c.posix_rename, "OpenSSH offers posix-rename");
+    let root = join(&c.realpath(".").unwrap(), "orch strict ñ");
+    let mut n = 0;
+    let _ = c.remove_tree(&root, &mut n);
+    c.mkdir(&root).unwrap();
+    let file = join(&root, "app.conf");
+    c.upload(&mut &b"a=1\n"[..], &file, false, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    c.setstat_perm(&file, 0o640).unwrap();
+    fn strict<'a>(expect: &'a str, tmp: &'a str) -> SaveOpts<'a> {
+        SaveOpts { expect: Some(expect), force: false, tmp, mode: None, in_place_ok: false }
+    }
+    // Atomic on OpenSSH: saved, not in place, mode kept.
+    let t = c.read_text(&file).unwrap();
+    let r = c.write_text_with(&file, b"a=2\n", &strict(&t.sha256, &temp_name("app.conf", 1)), &Cell::new(false)).unwrap();
+    assert!(!r.in_place);
+    assert_eq!(c.stat(&file).unwrap().unwrap().perm.unwrap() & 0o7777, 0o640);
+    // A folder that refuses new files: stops before writing; the file keeps its content and no temporary file is left.
+    let t = c.read_text(&file).unwrap();
+    c.setstat_perm(&root, 0o555).unwrap();
+    let e = c.write_text_with(&file, b"a=3\n", &strict(&t.sha256, &temp_name("app.conf", 2)), &Cell::new(false)).unwrap_err();
+    assert_eq!(e, format!("{E_NOTATOMIC}: denied"));
+    assert_eq!(c.read_text(&file).unwrap().text, "a=2\n");
+    // Allowed: in place, and it says so.
+    let tmp2 = temp_name("app.conf", 2);
+    let o = SaveOpts { in_place_ok: true, ..strict(&t.sha256, &tmp2) };
+    assert!(c.write_text_with(&file, b"a=3\n", &o, &Cell::new(false)).unwrap().in_place);
+    assert_eq!(c.read_text(&file).unwrap().text, "a=3\n");
+    // Replaced by a symlink after opening: a change, not written through.
+    let t = c.read_text(&file).unwrap();
+    c.setstat_perm(&root, 0o755).unwrap();
+    let other = join(&root, "other.conf");
+    c.upload(&mut &b"a=3\n"[..], &other, false, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    c.remove(&file).unwrap();
+    c.expect_ok(20, Pkt::new().str(&other).str(&file)).unwrap(); // SSH_FXP_SYMLINK, OpenSSH order (target, link)
+    let e = c.write_text_with(&file, b"a=4\n", &SaveOpts { in_place_ok: true, ..strict(&t.sha256, &temp_name("app.conf", 3)) }, &Cell::new(false)).unwrap_err();
+    assert!(e.starts_with(E_CHANGED), "{e}");
+    assert_eq!(c.read_text(&other).unwrap().text, "a=3\n");
+    let names: Vec<_> = c.readdir(&root).unwrap().into_iter().map(|e| e.name).collect();
+    assert!(!names.iter().any(|n| n.contains(".orchestra-")), "{names:?}");
+    c.remove_tree(&root, &mut n).unwrap();
+    drop(c);
+    let _ = child.kill();
+}
+
 /// Drop upload and cleanup against a REAL sshd, with its own known_hosts (never the user's).
 /// `ORCH_DROP_TEST=user@host:port:key_path:known_hosts_path`. `cargo test drop_real_server -- --ignored --nocapture`
 #[test]
