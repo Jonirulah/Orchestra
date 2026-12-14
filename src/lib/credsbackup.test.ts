@@ -287,6 +287,12 @@ test('a backup without the values does not wipe this computer\'s variables (Merg
     assert.deepEqual(out.settings.agentEnv.map((x) => x.key).sort(), [CODE_MODE_ENV, SUBAGENTS_CONCURRENT_ENV, 'GITHUB_TOKEN', 'PROXY_URL'].sort());
     assert.deepEqual(out.accounts[0].env, rows(['TEAM', 'blue'], ['MY_PASSWORD', 'p']));
   }
+  // A file whose settings have no variable list at all brings none either: the rows here stay.
+  const trimmed = JSON.parse(serializeBackup(fileOf(withEnv(), false, true)));
+  delete trimmed.settings.agentEnv;
+  const r3 = parseBackup(JSON.stringify(trimmed));
+  assert.ok(r3.ok && r3.sections.envExcluded === true);
+  assert.ok(mergeBackup(here, r3.sections, ALL).state.settings.agentEnv.some((x) => x.key === 'PROXY_URL' && x.value === 'http://corp:3128'));
   // A file WITH the values still keeps the secret-named rows here.
   const r2 = parseBackup(serializeBackup(fileOf(withEnv(), false, true)));
   assert.ok(r2.ok && !r2.sections.envExcluded);

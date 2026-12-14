@@ -729,7 +729,9 @@ export function parseBackup(input: string, opts: { full?: boolean } = {}): Parse
     ignoredDirs: dirsRaw.filter((d): d is string => typeof d === 'string').map((d) => d.slice(0, 500)),
   };
   if (typeof raw.activeId === 'string' && ws.workspaces.some((w) => w.id === raw.activeId)) sections.activeId = raw.activeId;
-  if (raw.envExcluded === true) sections.envExcluded = true;
+  // Left out by choice, or a file whose settings carry no variable list at all (hand-made or trimmed): either way it brings
+  // no values, so an import keeps the ones here.
+  if (raw.envExcluded === true || (hasSettings && !Object.hasOwn(raw.settings as object, 'agentEnv'))) sections.envExcluded = true;
   if (Array.isArray(raw.savedWorkspaces)) sections.savedWorkspaces = normalizeSaved(raw.savedWorkspaces, { full });
   if (full) {
     sections.full = true;
