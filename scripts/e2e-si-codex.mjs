@@ -20,17 +20,19 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makeWorkDir } from './e2e-workdir.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function usage() {
   return [
-    'usage: node scripts/e2e-si-codex.mjs <orchestra.exe> <work folder> <test CODEX_HOME> [options]',
+    'usage: node scripts/e2e-si-codex.mjs <orchestra.exe> <scratch folder> <test CODEX_HOME> [options]',
     '',
     '  <orchestra.exe>    a build of THIS tree (src-tauri: cargo build -> target/debug/orchestra.exe)',
-    '  <work folder>      scratch folder; it is DELETED and created again, so it must be new, empty or one that',
-    '                     this script made (anything else is refused)',
+    '  <scratch folder>   each run works in a NEW folder it makes inside this one; nothing else in it is deleted',
+    '                     (only the folders that earlier runs of this script left there; --preflight deletes none).',
+    '                     Roots, your home folder, git repositories and account folders are refused.',
     '  <test CODEX_HOME>  the config home of a Codex TEST account that is already signed in',
     '                     (CODEX_HOME=<folder> codex login). Nothing is written in it by this script.',
     '',
@@ -61,29 +63,9 @@ export function parseArgs(argv) {
     } else if (a.startsWith('--')) { out.error = `unknown option ${a}`; break; } else pos.push(a);
   }
   [out.exe, out.work, out.accDir] = [pos[0] ?? '', pos[1] ?? '', pos[2] ?? ''];
-  if (!out.help && !out.error && (pos.length !== 3)) out.error = 'three paths are needed: <orchestra.exe> <work folder> <test CODEX_HOME>';
+  if (!out.help && !out.error && (pos.length !== 3)) out.error = 'three paths are needed: <orchestra.exe> <scratch folder> <test CODEX_HOME>';
   if (!out.error && out.model && !/^[A-Za-z0-9._:-]{1,80}$/.test(out.model)) out.error = 'the model name has characters that are not expected';
   return out;
-}
-
-/** Left in the work folder so a later run knows the folder is its own and may be deleted. */
-export const WORK_MARK = '.orchestra-e2e-codex';
-
-/**
- * Why this work folder must not be used ('' = fine). The script DELETES it, so it has to be new, empty or one an earlier
- * run made; and the account folder must be nowhere near it (the two paths swapped by mistake would wipe the account).
- */
-export function workFolderProblem(work, accDir) {
-  const w = path.resolve(work);
-  const h = path.resolve(accDir);
-  const within = (child, parent) => { const rel = path.relative(parent, child); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
-  if (within(h, w)) return `the test CODEX_HOME is the work folder or inside it, and the work folder is deleted: give another work folder (${w})`;
-  if (within(w, h)) return `the work folder is inside the test CODEX_HOME: give a folder outside it (${w})`;
-  if (!fs.existsSync(w)) return '';
-  let names;
-  try { names = fs.readdirSync(w); } catch { return `the work folder cannot be read: ${w}`; }
-  if (names.length === 0 || names.includes(WORK_MARK)) return '';
-  return `the work folder exists and was not made by this script, which would delete it: ${w}. Give a new or an empty folder.`;
 }
 
 /** One word of a Windows PowerShell 5.1 command line (same rule as src/lib/codexhooks.ts `psWord`). */
@@ -174,12 +156,15 @@ async function main(argv) {
   const a = parseArgs(argv);
   if (a.help) { console.log(usage()); return 0; }
   if (a.error) { console.error(`${a.error}\n\n${usage()}`); return 2; }
-  const P = (...x) => path.join(a.work, ...x);
-  const bad = workFolderProblem(a.work, a.accDir);
-  if (bad) { console.error(bad); return 2; }
-  if (!a.preflight) fs.rmSync(a.work, { recursive: true, force: true });
-  fs.mkdirSync(a.work, { recursive: true });
-  fs.writeFileSync(P(WORK_MARK), 'made by scripts/e2e-si-codex.mjs: this folder is deleted at every run\n');
+  let work;
+  try {
+    const made = makeWorkDir(a.work, 'si-codex', { avoid: [a.accDir, a.advisorClaude], prune: !a.preflight });
+    for (const d of made.removed) console.log(`scratch: deleted the folder of an earlier run: ${d}`);
+    for (const l of made.left) console.log(`scratch: left ${l.dir}: ${l.why}`);
+    work = made.dir;
+  } catch (e) { console.error(`scratch folder refused: ${e.message ?? e}`); return 2; }
+  console.log(`scratch: this run's folder is ${work}`);
+  const P = (...x) => path.join(work, ...x);
   const pre = preflight(a, P('data'));
   for (const n of pre.notes) console.log(`preflight: ${n}`);
   if (pre.missing.length) { for (const m of pre.missing) console.error(`MISSING: ${m}`); return 3; }

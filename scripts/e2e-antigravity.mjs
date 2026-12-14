@@ -3,20 +3,22 @@
 // and signs in with nobody. The account created from the UI lands in ~\.antigravity-zztest (aborts if it already exists; deleted at
 // the end). Note: with a changed USERPROFILE, WebView2 does not open the CDP port (measured), so the home folder is not isolated.
 //
-//   node scripts/e2e-antigravity.mjs fake <orchestra.exe> <work> <fake-agy.exe>
+//   node scripts/e2e-antigravity.mjs fake <orchestra.exe> <scratch folder> <fake-agy.exe>
 //     FAKE agy first in the PATH (dumps its environment to env-<pid>.txt and answers «usage» with a made-up quota):
 //     create an account from the dialog -> folder created; «Sign in» launches agy with the account's USERPROFILE/HOME/AGY_*;
 //     when agy dies the quota is asked again; the Default account launches agy WITHOUT those variables; bars in the sidebar.
-//   node scripts/e2e-antigravity.mjs real <orchestra.exe> <work> -
+//   node scripts/e2e-antigravity.mjs real <orchestra.exe> <scratch folder> -
 //     REAL agy, only the Default account (keyring; your real USERPROFILE, no folder is created): bars with the real quota
 //     in the sidebar and a pane with agy (no prompts): reads its environment with `cargo test env_of_pid` and kills it.
 //     (Accounts with a folder, against real agy, are tested by `cargo test agy_real -- --ignored`.)
+// Each run works in a new folder made inside the scratch folder.
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { workDirOrExit } from './e2e-workdir.mjs';
 
-const [mode, exe, work, extra] = process.argv.slice(2);
-if (!['fake', 'real'].includes(mode) || !exe || !work || !extra) { console.error('usage: e2e-antigravity.mjs fake|real <exe> <work> <fake-agy.exe | folder>'); process.exit(2); }
+const [mode, exe, scratch, extra] = process.argv.slice(2);
+if (!['fake', 'real'].includes(mode) || !exe || !scratch || !extra) { console.error('usage: e2e-antigravity.mjs fake|real <exe> <scratch folder> <fake-agy.exe | folder>'); process.exit(2); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
 // winpos.exe <pid>: moves the window to (-20000,-20000) and shows it without activating it (E:\_cachegy-e2e-tools\WinPos.cs).
@@ -24,7 +26,7 @@ const offscreen = process.env.ORCH_E2E_OFFSCREEN;
 const home = process.env.USERPROFILE;
 const acc = path.join(home, '.antigravity-zztest');
 if (mode === 'fake' && fs.existsSync(acc)) { console.error(acc + ' already exists: stopping'); process.exit(2); }
-fs.rmSync(work, { recursive: true, force: true });
+const work = workDirOrExit(scratch, 'antigravity');
 for (const d of ['bin', 'data', 'wv']) fs.mkdirSync(P(d), { recursive: true });
 
 const accounts = [];

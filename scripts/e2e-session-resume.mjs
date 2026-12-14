@@ -1,17 +1,18 @@
 // TOOL (sesion-retomar branch): end-to-end test of «each Claude pane resumes ITS OWN session», on reopen and on Restart.
 // Spends no quota: «claude» is a double (stub.ps1) that writes sessions/<pid>.json like Claude Code (sessionId, procStart, startedAt)
 // and creates the transcript. ISOLATED instance (its own ORCHESTRA_DATA_DIR + WEBVIEW2_USER_DATA_FOLDER), driven over CDP.
-// Usage: node scripts/e2e-session-resume.mjs <orchestra.exe> <work folder>   (deletes and recreates the work folder)
+// Usage: node scripts/e2e-session-resume.mjs <orchestra.exe> <scratch folder>   (each run works in a new folder made inside it)
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { workDirOrExit } from './e2e-workdir.mjs';
 
-const [exe, work] = process.argv.slice(2);
-if (!exe || !work) { console.error('usage: e2e-session-resume.mjs <exe> <workdir>'); process.exit(2); }
+const [exe, scratch] = process.argv.slice(2);
+if (!exe || !scratch) { console.error('usage: e2e-session-resume.mjs <exe> <scratch folder>'); process.exit(2); }
+const work = workDirOrExit(scratch, 'session-resume');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const A = 'aaaaaaaa-0000-4000-8000-00000000000a', B = 'bbbbbbbb-0000-4000-8000-00000000000b', C = 'cccccccc-0000-4000-8000-00000000000c', D = 'dddddddd-0000-4000-8000-00000000000d';
 const P = (...x) => path.join(work, ...x);
-fs.rmSync(work, { recursive: true, force: true });
 for (const d of ['bin', 'acc/sessions', 'acc/projects/e2e', 'data', 'wv', 'proj']) fs.mkdirSync(P(d), { recursive: true });
 for (const id of [A, B, C, D]) fs.writeFileSync(P('acc/projects/e2e', id + '.jsonl'), '{}\n');
 fs.writeFileSync(P('bin/claude.cmd'), '@powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0stub.ps1" %*\r\n');

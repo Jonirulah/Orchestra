@@ -1,16 +1,17 @@
 // TOOL (claude-arranque branch): drives Settings → Agents in an ISOLATED Orchestra instance (no panes) with real input
 // over CDP (mouse clicks and keyboard) and checks what is saved in state.json and in orchestra-settings.json. Takes a screenshot.
 // The window is moved off the screens (x = -4000) so it covers nothing. It does not launch Claude.
-// Usage: node scripts/e2e-claude-startup-ui.mjs <orchestra.exe> <work folder>
+// Usage: node scripts/e2e-claude-startup-ui.mjs <orchestra.exe> <scratch folder>   (each run works in a new folder made inside it)
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { workDirOrExit } from './e2e-workdir.mjs';
 
-const [exe, work] = process.argv.slice(2);
-if (!exe || !work) { console.error('usage: e2e-claude-startup-ui.mjs <exe> <workdir>'); process.exit(2); }
+const [exe, scratch] = process.argv.slice(2);
+if (!exe || !scratch) { console.error('usage: e2e-claude-startup-ui.mjs <exe> <scratch folder>'); process.exit(2); }
+const work = workDirOrExit(scratch, 'claude-startup-ui');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
-fs.rmSync(work, { recursive: true, force: true });
 for (const d of ['data', 'wv']) fs.mkdirSync(P(d), { recursive: true });
 fs.writeFileSync(P('data/state.json'), JSON.stringify({
   version: 1, activeId: 'ws-ui', hosts: [], ignoredDirs: [], customThemes: [], savedWorkspaces: [], accounts: [],

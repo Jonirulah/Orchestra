@@ -8,22 +8,24 @@
 // If the account is out of quota it stops there and says so (everything up to the model is still checked).
 // It spends a few thousand tokens of the test account. CAREFUL: the sidebar of the screenshots lists this machine's agent
 // accounts (names, emails): keep them out of the repository. Writes <work>/result.json, <work>/si-*.png and prints the excerpts.
-// Usage: node scripts/e2e-si-mode.mjs <orchestra.exe> <work folder> <test account CLAUDE_CONFIG_DIR> [model]
+// Usage: node scripts/e2e-si-mode.mjs <orchestra.exe> <scratch folder> <test account CLAUDE_CONFIG_DIR> [model]
+// (each run works in a new folder made inside the scratch folder: <work> below)
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { workDirOrExit } from './e2e-workdir.mjs';
 
-const [exe, work, accDir] = process.argv.slice(2);
-if (!exe || !work || !accDir) { console.error('usage: e2e-si-mode.mjs <exe> <workdir> <accDir>'); process.exit(2); }
+const [exe, scratch, accDir] = process.argv.slice(2);
+if (!exe || !scratch || !accDir) { console.error('usage: e2e-si-mode.mjs <exe> <scratch folder> <accDir>'); process.exit(2); }
+const work = workDirOrExit(scratch, 'si-mode', [accDir]);
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
 // A free port of our own: a fixed one may belong to another isolated instance running at the same time.
 const PORT = await new Promise((r) => { const srv = net.createServer(); srv.listen(0, '127.0.0.1', () => { const p = srv.address().port; srv.close(() => r(p)); }); });
 
-fs.rmSync(work, { recursive: true, force: true });
 for (const d of ['data/addons/second-opinion', 'wv', 'repo/net', 'repo/.claude']) fs.mkdirSync(P(d), { recursive: true });
 
 // ---- scratch repo ----

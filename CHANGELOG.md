@@ -274,6 +274,11 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   comes, instead of fixed timeouts (it timed out once on CI).
 
 ### Fixed
+- **The end-to-end scripts no longer delete the folder they are given.** `scripts/e2e-*.mjs` deleted their work folder whole
+  before each run, so an account folder given by mistake (two arguments swapped) or a project folder was lost. The argument is
+  now a scratch folder: each run makes a new folder of its own inside it, with an ownership marker, and only folders with that
+  marker left by earlier finished runs of the same script are deleted. Roots, the home folder, the repository and other git
+  working trees, account and configuration folders, links and network shares are refused. One shared helper, `scripts/e2e-workdir.mjs`, with tests.
 - **A host with open sessions can't be deleted from its menu or its dialog either.** Only the row's Delete button refused it;
   *Delete* in the host's right-click menu and in the host dialog still deleted it, which could leave a kept-alive tmux session
   (with an account token in its environment) running on the server with no way to end it from Orchestra. Now every way refuses

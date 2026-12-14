@@ -8,20 +8,22 @@
 // connection typed in the sidebar to 127.0.0.1 port 1 (refused at once; it never leaves this PC).
 // Needs an exe built WITH the DB-IP databases and the test-only switch: node scripts/geoip-update.mjs, then
 // npx tauri build -- --features e2e-ssh-config (a release exe ignores ORCHESTRA_SSH_CONFIG and would read your real ~/.ssh).
-// Usage: node scripts/e2e-ssh-flags-ui.mjs <orchestra.exe> <work folder> [<screenshot folder> | --no-shots]
+// Usage: node scripts/e2e-ssh-flags-ui.mjs <orchestra.exe> <scratch folder> [<screenshot folder> | --no-shots]
+// (each run works in a new folder made inside the scratch folder; the screenshots go there unless a folder is given)
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { testOnlyIn } from './geoip-update.mjs';
+import { workDirOrExit } from './e2e-workdir.mjs';
 
-const [exe, work, shotsArg = work] = process.argv.slice(2);
-const shots = shotsArg === '--no-shots' ? null : shotsArg;
-if (!exe || !work) { console.error('usage: e2e-ssh-flags-ui.mjs <exe> <workdir> [<shots dir>]'); process.exit(2); }
+const [exe, scratch, shotsArg] = process.argv.slice(2);
+if (!exe || !scratch) { console.error('usage: e2e-ssh-flags-ui.mjs <exe> <scratch folder> [<shots dir>]'); process.exit(2); }
+const work = workDirOrExit(scratch, 'ssh-flags-ui');
+const shots = shotsArg === '--no-shots' ? null : (shotsArg ?? work);
 // Without the switch the app would list (and screenshot) this PC's real ~/.ssh/config.
 if (testOnlyIn(fs.readFileSync(exe)).length < 2) { console.error(`${exe} was not built with --features e2e-ssh-config`); process.exit(2); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const P = (...x) => path.join(work, ...x);
-fs.rmSync(work, { recursive: true, force: true });
 for (const d of ['data', 'wv']) fs.mkdirSync(P(d), { recursive: true });
 if (shots) fs.mkdirSync(shots, { recursive: true });
 // The test ~/.ssh/config: two aliases for the sidebar list, and a wildcard block that sends every *.google name through a
