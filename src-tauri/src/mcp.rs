@@ -1900,6 +1900,8 @@ pub fn restrict_to_current_user(path: &Path, is_dir: bool) -> Result<(), String>
             Err(format!("icacls failed: {}", msg.trim()))
         }
     };
+    // 0) The current user first: if the rest then fails, the file is never left with nobody able to open it.
+    run(vec!["/grant".into(), grant.clone()])?;
     // 1) No inheritance and none of the broad entries Windows puts EXPLICITLY on new files when the process is elevated
     //    (the token's default permissions: SYSTEM and Administrators). By SID, so it doesn't depend on the Windows language.
     let mut strip: Vec<String> = vec!["/inheritance:r".into(), "/remove:g".into()];

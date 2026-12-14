@@ -890,7 +890,9 @@ function demoMcpPlan(change: McpChange): McpPlanStep[] {
       lines = [def.transport === 'stdio'
         ? `${envPre}codex mcp add ${name} ${def.env.map((e) => `--env ${e.key}=•••`).join(' ')}${def.env.length ? ' ' : ''}-- ${[def.command ?? '', ...def.args].map(demoQuote).join(' ')}`
         : `${envPre}codex mcp add ${name} --url ${def.url}${def.bearerEnvVar ? ` --bearer-token-env-var ${def.bearerEnvVar}` : ''}`,
-        `config.toml: Orchestra writes the values into [mcp_servers.${name}] (the command above only carries placeholders)`];
+        // Like Rust: only when there is something to write back (an env value, an argument, a URL user part, path or query).
+        ...(def.env.length || def.args.length || /[@?#]|:\/\/[^/]+\/./.test(def.url ?? '')
+          ? [`config.toml: Orchestra writes the values into [mcp_servers.${name}] (the command above only carries placeholders)`] : [])];
     } else {
       if (def.bearerEnvVar) headers.Authorization = `Bearer {env:${def.bearerEnvVar}}`;
       const v = def.transport === 'stdio'

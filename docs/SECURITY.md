@@ -457,15 +457,18 @@ CLIs takes these values on stdin or from a file (checked with Claude Code 2.1.31
   `mcpServers.<name>` of the account's `.claude.json`, `projects[<folder>].mcpServers.<name>` (local; the folder's key as it is
   already in the file) or `mcpServers.<name>` of the project's `.mcp.json`. The edit changes only that piece of the text, takes
   Claude's own lock on `.claude.json` (the folder `<file>.lock`, as Claude Code does; if it stays busy for 5 s nothing is written
-  and the step fails) and re-reads the file under it. A symlinked config stays a link. Removing still uses `claude mcp remove`,
+  and the step fails) and re-reads the file under it; a file that cannot be read is never replaced. A symlinked config stays a
+  link (the lock is taken on the file it points to, as Claude Code's lock library does). Removing still uses `claude mcp remove`,
   which carries no values.
 - **Codex**: `codex mcp add` receives a fresh random placeholder (`orchsec` + 32 hex characters from the OS CSPRNG) in place of
-  every env value, every argument and the URL's password (or user part), query values and fragment; the program name and the
-  URL's scheme, host and path stay as they are. Right after, Orchestra writes the real values over the placeholders in that entry
+  every env value, every argument and the URL's password (or the whole user part when there is no password), path segments,
+  query values and fragment; only the program name and the URL's scheme, host and port stay as they are. Right after, Orchestra writes the real values over the placeholders in that entry
   of `config.toml` (a structural TOML edit that keeps the rest of the file) and checks the entry value by value. If that cannot be
   completed, or the CLI fails or times out after writing, the entry goes back to what it was before the change (or is removed if it
-  was new): no placeholder stays in `config.toml`. Codex itself contacts an HTTP server's URL when it is added (OAuth discovery);
-  that request now carries the placeholder instead of the real query value or password.
+  was new), so no placeholder is left, unless Orchestra itself is killed between the two steps: then that one server has
+  placeholders instead of its values (nothing is exposed) until you use *Undo* or add it again. Codex itself contacts an HTTP
+  server's URL when it is added (OAuth discovery); those requests now carry placeholders instead of the real path, query values
+  or password.
 - **Antigravity** (Second Opinion only): Orchestra writes the `second-opinion` entry of `~/.gemini/config/mcp_config.json` itself,
   in the shape `agy mcp add` writes, and reads it back value by value. Removing still uses `agy mcp remove`.
 - **opencode** was already edited in place.
@@ -474,10 +477,11 @@ What this does not change: the values are still in the agent's own configuration
 readable by your Windows user, and the preview still shows them as `•••`.
 
 **MCP view backups.** Before each change the MCP view copies the whole file it changes (and the content left afterwards) to
-`<data folder>\mcp-backups` for *Undo*; the Second Opinion registration goes through the same code. These copies hold whatever
-those files hold, secrets included, so the folder gets the same protection as the `mcp` folder: `icacls` removes inheritance and
-the broad entries and gives full control only to your Windows user, so files written in it inherit that (copies made by an older
-Orchestra included). It is done once per run, before the first copy. If it fails, Settings → MCP shows a warning, as for the
+`<data folder>\mcp-backups` for *Undo*; the Second Opinion registration in Claude, Codex and opencode accounts goes through the
+same code (Antigravity's takes no copy). These copies hold whatever those files hold, secrets included, so the folder gets the same
+protection as the `mcp` folder: `icacls` gives full control to your Windows user first, then removes inheritance and the broad
+entries, so files written in it inherit that; what an older Orchestra already wrote there is reset to inherit it too, also when it
+had entries of its own. It is done once per run (again if the folder was deleted), before the first copy. If it fails, Settings → MCP shows a warning, as for the
 `mcp` folder, and the change still happens.
 
 ## The status line wrapper

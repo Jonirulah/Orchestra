@@ -280,8 +280,9 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   `agy mcp add` as arguments, where process-creation logs, EDR and any process of your Windows user can see them; no CLI accepts
   them another way. Now Orchestra writes Claude's and Antigravity's entries itself (only that piece of the file, under Claude's
   lock for `.claude.json`), and Codex gets random placeholders that Orchestra replaces with the real values in `config.toml`
-  right after, putting the entry back as it was if that cannot be completed. The preview shows the file edit for Claude and says
-  so for Codex.
+  right after (env values, arguments and the URL's user part, path, query and fragment), putting the entry back as it was if that
+  cannot be completed. The preview shows the file edit for Claude and adds a line for Codex saying the values are written
+  afterwards.
 - **The MCP view's backups are restricted to your Windows user**, like the `mcp` folder: `mcp-backups` holds whole copies of
   the changed config files, secrets included.
 

@@ -895,8 +895,8 @@ fn seal_codex_replaces_every_value_and_keeps_the_rest() {
         assert_eq!(real(t).as_deref(), Some(a.as_str()));
     }
     let u = s.url.unwrap();
-    assert!(u.starts_with("https://user:orchsec") && u.contains("@mcp.example.com/v1/mcp?key=orchsec"), "{u}");
-    for secret in ["pa55word", "abc123", "flag", "frag", "=2"] {
+    assert!(u.starts_with("https://user:orchsec") && u.contains("@mcp.example.com/orchsec"), "{u}");
+    for secret in ["pa55word", "abc123", "flag", "frag", "=2", "/v1", "/mcp"] {
         assert!(!u.contains(secret), "{secret} left in {u}");
     }
     assert!(u.contains("&x=&y=orchsec"), "an empty query value stays empty: {u}");
@@ -973,6 +973,84 @@ fn codex_failures_leave_no_placeholder_and_restore_the_previous_entry() {
     let doc: toml_edit::DocumentMut = after.parse().unwrap();
     let was: toml_edit::DocumentMut = before.parse().unwrap();
     assert_eq!(doc["mcp_servers"]["github"].to_string(), was["mcp_servers"]["github"].to_string());
+    assert_eq!(doc.to_string(), was.to_string(), "the rest of the file is as it was too");
+    // 3) The CLI fails without writing anything: the existing entry is left alone (nothing to clean).
+    let nothing = |_: &CliOp| -> Result<(bool, String), String> { Ok((false, "refused".into())) };
+    let r = apply(&env, &Change::Add { def: secret_stdio("github"), targets: vec![ids(&h)[1].clone()], replace: true }, &no_source, &root, &nothing).unwrap();
+    assert_eq!(r.steps[0].status, "failed");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn seal_url_edge_cases_round_trip() {
+    for url in [
+        "http://[::1]:8080/mcp?k=v",
+        "https://host/a@b/c?x=1&x=2&y=a%26b",
+        "host-without-scheme/path?k=v",
+        "https://TOKEN@host",
+        "https://host/",
+        "https://host",
+    ] {
+        let mut fills = Vec::new();
+        let mut tok = |v: &str| -> Result<String, String> {
+            if v.is_empty() {
+                return Ok(String::new());
+            }
+            let t = format!("{PLACEHOLDER}{}x", fills.len());
+            fills.push((t.clone(), v.to_string()));
+            Ok(t)
+        };
+        let sealed = seal_url(url, &mut tok).unwrap();
+        let mut back = sealed.clone();
+        for (t, v) in fills.iter().rev() {
+            back = back.replacen(t.as_str(), v, 1);
+        }
+        assert_eq!(back, url, "sealed as {sealed}");
+        for secret in ["TOKEN", "k=v", "a@b", "%26"] {
+            assert!(!sealed.contains(secret) || !url.contains(secret), "{secret} left in {sealed}");
+        }
+    }
+    let mut n = 0;
+    let s = seal_url("http://[::1]:8080/mcp", &mut |v| {
+        if v.is_empty() {
+            return Ok(String::new());
+        }
+        n += 1;
+        Ok(format!("T{n}"))
+    })
+    .unwrap();
+    assert!(s.starts_with("http://[::1]:8080/"), "the host and port stay: {s}");
+}
+
+#[test]
+fn an_unreadable_config_is_never_replaced() {
+    let h = fake_home("unreadable");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let file = h.join(".claude-a").join(".claude.json");
+    // Not UTF-8 (or locked): reading fails with something other than "not found".
+    let bytes = b"{\"mcpServers\": {}, \"x\": \"\xff\xfe\"}".to_vec();
+    std::fs::write(&file, &bytes).unwrap();
+    let r = apply(&env, &Change::Add { def: stdio_input("n"), targets: vec![ids(&h)[0].clone()], replace: false }, &no_source, &root, &no_cli).unwrap();
+    assert_eq!(r.steps[0].status, "failed", "{:?}", r.steps);
+    assert_eq!(std::fs::read(&file).unwrap(), bytes, "the file is untouched");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn duplicate_env_names_keep_the_last_value_like_codex() {
+    let h = fake_home("dupenv");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let calls = RefCell::new(Vec::new());
+    let run = |op: &CliOp| fake_codex(&h, &calls, op);
+    let mut d = stdio_input("dup");
+    d.env.push(Kv { key: "GITHUB_TOKEN".into(), value: "second-value-1".into() });
+    let r = apply(&env, &Change::Add { def: d, targets: vec![ids(&h)[1].clone()], replace: false }, &no_source, &root, &run).unwrap();
+    assert_eq!(r.steps[0].status, "ok", "{:?}", r.steps);
+    let doc: toml_edit::DocumentMut = std::fs::read_to_string(h.join(".codex-b").join("config.toml")).unwrap().parse().unwrap();
+    assert_eq!(doc["mcp_servers"]["dup"]["env"]["GITHUB_TOKEN"].as_str(), Some("second-value-1"));
     let _ = std::fs::remove_dir_all(&h);
 }
 
@@ -1029,9 +1107,13 @@ fn backups_folder_is_restricted_to_the_current_user_old_files_included() {
     let old = root.join("files").join("old.before");
     std::fs::create_dir_all(old.parent().unwrap()).unwrap();
     std::fs::write(&old, SECRET).unwrap();
+    // With an explicit entry of its own for everyone: it must not keep it.
+    let g = std::process::Command::new("icacls").arg(&old).args(["/grant", "*S-1-1-0:R"]).output().unwrap();
+    assert!(g.status.success(), "could not set up the case");
     let r = apply(&env, &Change::Add { def: stdio_input("aclx"), targets: vec![ids(&h)[2].clone()], replace: false }, &no_source, &root, &no_cli).unwrap();
     assert!(r.undo_id.is_some());
-    let user = std::env::var("USERNAME").unwrap().to_lowercase();
+    // `DOMAIN\user:` (the path itself contains the user name, so the name alone would prove nothing).
+    let user = format!("{}\\{}:", std::env::var("USERDOMAIN").unwrap_or_default(), std::env::var("USERNAME").unwrap()).to_lowercase();
     let mut checked = 0;
     let mut stack = vec![root.clone()];
     while let Some(p) = stack.pop() {
