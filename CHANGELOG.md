@@ -281,7 +281,10 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   restore a previous copy, start with an empty workspace, try again, open the data folder, or quit without changing anything.
   The damaged file is always kept (`recovery\damaged-<time>.json`, last 3), and Orchestra now keeps earlier valid states on its
   own (`recovery\state-<time>.json`, last 5; at most one every 30 minutes, and one per start). A restored state asks again for
-  saved SSH passwords and passphrases (they may belong to a newer address). A start that fails later shows the same screen.
+  saved SSH passwords and passphrases (they may belong to a newer address). A start that fails later shows the same screen, and
+  a `state.json` that went missing while earlier copies exist is asked about instead of starting empty.
+- **A saved state with no tabs keeps its hosts, accounts and settings.** A `state.json` whose tab list was empty was loaded as if
+  there were no state at all.
 - **Saves are acknowledged and never overlap.** State writes go through one queue: one at a time, the newest state each time,
   never losing the last change, and atomic on disk (temp file, flushed, renamed). A failed save is retried and shown in a banner
   with *Retry now* instead of being ignored. `app.flushState()` lets the code that must wait for the state to be on disk (backup

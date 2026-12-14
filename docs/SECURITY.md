@@ -1421,7 +1421,12 @@ nothing is written until the user chooses (`statefile.ts`, `store.rs`); a write 
   `hasPassphrase` flags: Orchestra asks for those secrets again instead of sending one saved for the host's newer address to its
   older one. Account tokens are keyed by account, and startup already checks that each still exists.
 - **Order of writes.** Saves are written one at a time under a mutex, atomically (temp file, flush, rename). Each carries its page
-  load's id and a sequence number, so a late older snapshot (or one from a page that was reloaded) never replaces a newer state.
+  load's id and a sequence number, so a late older snapshot never replaces a newer state, and a save from a page that was
+  reloaded is refused with an error.
+- **A missing `state.json`** with previous copies in `recovery\` or `backups\` also stops at the recovery screen (another
+  program may have moved or deleted it); a first start has no copies and starts empty as before.
+- **A read-only data folder** whose `instance.lock` already exists still takes the lock (read-only open, no sharing), so Orchestra
+  starts; every save then fails and the save banner says so (nothing is lost silently).
 
 **No reload.** A reload of the page would drop every terminal view. The page blocks F5, Ctrl+R, Ctrl+Shift+R and the native
 WebView2 menu (with *Refresh*) everywhere Orchestra shows no menu of its own, except text fields (`reloadguard.ts`), and refuses a
