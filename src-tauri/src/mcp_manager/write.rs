@@ -7,10 +7,15 @@
 //!   - Claude: adding (and replacing) writes the entry itself, `mcpServers.<name>` of `.claude.json` (user),
 //!     `projects[<folder>].mcpServers.<name>` (local) or `<project>/.mcp.json` (project), the same JSON `add-json` stores,
 //!     with a minimal text edit under Claude's own lock. Removing still uses `claude mcp remove` (no values).
-//!   - Codex: `codex mcp add` creates the entry with a random placeholder in place of every env value, argument and URL
-//!     user part, path segment, query value and fragment (`seal_codex`); Orchestra then writes the real values into that entry of
-//!     config.toml (`codex_fill`, structural with toml_edit). If that fails, or the CLI fails after writing, the entry is put
-//!     back as it was before the change (or removed if it was new): no placeholder is left behind.
+//!   - Codex stdio servers: `codex mcp add` creates the entry with a random placeholder in place of every env value and
+//!     argument (`seal_codex`); Orchestra then writes the real values into that entry of config.toml (`codex_fill`,
+//!     structural with toml_edit). If that fails, or the CLI fails after writing, the entry is put back as it was before the
+//!     change (or removed if it was new): no placeholder is left behind.
+//!   - Codex HTTP servers: Orchestra writes `[mcp_servers.<name>]` itself (`codex_http_set`: `url`, `bearer_token_env_var`,
+//!     as `codex mcp add` writes them). `codex mcp add --url` contacts the server to detect OAuth and, when it finds it, starts
+//!     an interactive sign-in (seen in codex 0.13x: "Detected OAuth support. Starting OAuth flow"): from Orchestra's hidden
+//!     window and with a placeholder in the URL that would sign in for the wrong address. Signing in stays the MCP view's
+//!     *Sign in* action, in a terminal you see, against the URL written in config.toml.
 //!   - CLIs run WITHOUT a shell (arguments as is), hidden window, the account's environment and a deadline.
 //! - opencode: its `mcp add` (2.2.5) writes `mcp.servers.<name>`, which its own `mcp list` sometimes doesn't see, and it has no
 //!   `remove`; so Orchestra edits the `mcp.<name>` key of `opencode.json(c)` with a minimal edit that
@@ -159,6 +164,8 @@ pub(crate) enum Op {
     JsonSet { path: Vec<String>, value: Value },
     /// Codex: writes the real values over the placeholders of entry `name` that the previous `codex mcp add` wrote.
     CodexFill { name: String, fills: Vec<(String, String)> },
+    /// Codex HTTP server: `[mcp_servers.<name>]` written by Orchestra (`url`, `bearer_token_env_var`), no CLI.
+    CodexHttpSet { name: String, url: String, bearer: Option<String> },
 }
 
 #[derive(Debug, Clone)]
@@ -877,6 +884,29 @@ fn codex_entry_in(text: &str, name: &str) -> bool {
     text.parse::<toml_edit::DocumentMut>().ok().is_some_and(|d| d.get("mcp_servers").and_then(|t| t.get(name)).is_some())
 }
 
+/// `[mcp_servers.<name>]` replaced by an HTTP entry with exactly `url` and, if given, `bearer_token_env_var`; the rest of the
+/// file stays as it is.
+pub(crate) fn codex_http_set(text: &str, name: &str, url: &str, bearer: Option<&str>) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|_| "config.toml does not parse; nothing written".to_string())?;
+    if doc.get("mcp_servers").and_then(|i| i.as_table_like()).is_none() {
+        if doc.get("mcp_servers").is_some() {
+            return Err("mcp_servers in config.toml is not a table; nothing written".into());
+        }
+        let mut t = toml_edit::Table::new();
+        t.set_implicit(true);
+        doc.insert("mcp_servers", toml_edit::Item::Table(t));
+    }
+    let mut e = toml_edit::Table::new();
+    e.insert("url", toml_edit::value(url));
+    if let Some(b) = bearer {
+        e.insert("bearer_token_env_var", toml_edit::value(b));
+    }
+    doc["mcp_servers"].as_table_like_mut().ok_or("mcp_servers is not a table")?.insert(name, toml_edit::Item::Table(e));
+    let out = doc.to_string();
+    out.parse::<toml_edit::DocumentMut>().map_err(|_| "config.toml would not parse; nothing written".to_string())?;
+    Ok(out)
+}
+
 /// Codex entry `d.name` in config.toml has exactly the command, arguments and env (stdio) or URL (http) of `d`.
 pub(crate) fn codex_entry_matches(text: &str, d: &RawDef) -> bool {
     let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else { return false };
@@ -905,6 +935,17 @@ fn add_ops(t: &Target, d: &RawDef) -> Result<(Vec<Op>, Vec<String>), String> {
             let path = claude_entry_path(t, &d.name);
             lines.push(format!("{}: {} = {}", file_label(t), show_path(&path), claude_json_of(&m)));
             ops.push(Op::JsonSet { path, value: claude_json_of(d) });
+        }
+        "codex" if d.transport != "stdio" => {
+            // Written by Orchestra: `codex mcp add --url` would probe the URL and may start a hidden sign-in (see the top).
+            let bearer = d.env_headers.first().map(|(_, var)| var.clone());
+            let mut shown = serde_json::Map::new();
+            shown.insert("url".into(), json!(m.url.clone().unwrap_or_default()));
+            if let Some(b) = &bearer {
+                shown.insert("bearer_token_env_var".into(), json!(b));
+            }
+            lines.push(format!("{}: mcp_servers.{} = {}", file_label(t), d.name, Value::Object(shown)));
+            ops.push(Op::CodexHttpSet { name: d.name.clone(), url: d.url.clone().unwrap_or_default(), bearer });
         }
         "codex" => {
             // `codex mcp add` replaces if it already exists: no need to remove first. It gets placeholders only.
@@ -1572,7 +1613,7 @@ fn oc_apply(file: &Path, op: &Op) -> Result<(), String> {
         Op::OcSet { name, value } => jsonc::set_mcp(&text, name, value)?,
         Op::OcRemove { name } => jsonc::remove_mcp(&text, name)?,
         Op::JsonSet { path, value } => jsonc::set_path(&text, &path.iter().map(String::as_str).collect::<Vec<_>>(), value)?,
-        Op::Cli(_) | Op::CodexFill { .. } => unreachable!(),
+        Op::Cli(_) | Op::CodexFill { .. } | Op::CodexHttpSet { .. } => unreachable!(),
     };
     // Check before writing: it must still be a readable config.
     if matches!(op, Op::JsonSet { .. }) {
@@ -1712,6 +1753,10 @@ pub(crate) fn apply(env: &Env, change: &Change, source: SourceReader, root: &Pat
         for op in &s.ops {
             let r = match op {
                 Op::Cli(c) => run(c).map(|(good, text)| (good, short_msg(&text, &s.secrets))),
+                Op::CodexHttpSet { name, url, bearer } => read_config(&s.file)
+                    .and_then(|t| codex_http_set(&t, name, url, bearer.as_deref()))
+                    .and_then(|t| write_config(&s.file, &t))
+                    .map(|_| (true, "written".to_string())),
                 Op::CodexFill { name, fills } => read_config(&s.file)
                     .and_then(|t| codex_fill(&t, name, fills))
                     .and_then(|t| write_config(&s.file, &t))

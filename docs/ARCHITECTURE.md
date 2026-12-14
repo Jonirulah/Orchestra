@@ -289,13 +289,16 @@ summary and opens it) polls it every 4 s while visible and re-lists on change. P
 that definition's fingerprint changes, and are never saved.
 
 Writes (`mcp_manager/write.rs`): `mcpm_plan(change)` returns the exact steps per account (commands or JSON edits, secret values as
-`•••`, a step that can't be done says why) and `mcpm_apply(change)` runs them. Add and remove use the tool's own CLI without a shell
-(`claude mcp add-json/remove`, `codex mcp add/remove`, hidden window, the account's environment, 60 s); opencode's
-`opencode.json(c)` gets a minimal text edit that keeps comments and formatting. Approving a `.mcp.json` server edits
+`•••`, a step that can't be done says why) and `mcpm_apply(change)` runs them. No secret value goes on a command line: Claude's
+entries are added and replaced with a minimal JSON edit under Claude's lock (`claude_entry_path`, `oc_apply`); Codex's with
+`codex mcp add` given placeholders (`seal_codex`), then filled in `config.toml` with `toml_edit` (`codex_fill`, restored on failure
+by `codex_restore`). Removing uses the tool's own CLI without a shell (`claude mcp remove`, `codex mcp remove`, hidden window, the
+account's environment, 60 s). opencode's `opencode.json(c)` gets a minimal text edit that keeps comments and formatting. Approving a `.mcp.json` server edits
 `enabled/disabledMcpjsonServers` in `<project>\.claude\settings.local.json` (so does turning one on or off); turning any other
 Claude server on or off edits `projects[<folder>].disabledMcpServers` of the account's `.claude.json` (opencode: the server's `enabled`). When copying between
 accounts the secret values are read in Rust from the source account, never from the UI. Before each change the whole file is copied
-to `<data folder>\mcp-backups\files\…` with the content left afterwards (last 10 per file, `journal.json`); `mcpm_undo` restores the
+to `<data folder>\mcp-backups\files\…` with the content left afterwards (last 10 per file, `journal.json`; the folder is restricted to
+the current user by `ensure_private_backups`); `mcpm_undo` restores the
 last change only if every file is still byte-identical to what it left, and touches nothing otherwise. `mcpm_reveal` shows an
 account's config file in Explorer (only files of a known account, never a path from the UI).
 

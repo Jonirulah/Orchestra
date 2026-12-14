@@ -1153,3 +1153,36 @@ fn codex_entry_is_checked_value_by_value() {
     assert_eq!((r.steps[0].status, r.steps[0].verified), ("ok", Some(true)), "{:?}", r.steps);
     let _ = std::fs::remove_dir_all(&h);
 }
+
+#[test]
+fn codex_http_servers_are_written_without_codex_mcp_add() {
+    // `codex mcp add --url` probes the URL and may start a hidden OAuth sign-in: Orchestra writes the entry itself.
+    let h = fake_home("codexhttp");
+    let env = env_of(&h);
+    let root = h.join("backups");
+    let file = h.join(".codex-b").join("config.toml");
+    let mut d = http_input("remote");
+    d.headers.clear();
+    d.bearer_env_var = Some("REMOTE_TOKEN".into());
+    d.url = Some("https://mcp.example.com/k/pathS3cret/mcp?key=queryS3cret".into());
+    let steps = plan(&env, &Change::Add { def: d.clone(), targets: vec![ids(&h)[1].clone()], replace: false }, &no_source).unwrap();
+    assert!(matches!(&steps[0].ops[..], [Op::CodexHttpSet { .. }]), "{:?}", steps[0].ops);
+    assert!(steps[0].public.lines[0].starts_with("config.toml: mcp_servers.remote = {"), "{:?}", steps[0].public.lines);
+    assert!(!steps[0].public.lines[0].contains("queryS3cret"), "{:?}", steps[0].public.lines);
+    let never = |op: &CliOp| -> Result<(bool, String), String> { panic!("no CLI for a Codex HTTP add: {:?}", op.args) };
+    let r = apply(&env, &Change::Add { def: d.clone(), targets: vec![ids(&h)[1].clone()], replace: false }, &no_source, &root, &never).unwrap();
+    assert_eq!((r.steps[0].status, r.steps[0].verified), ("ok", Some(true)), "{:?}", r.steps);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("model = \"x\""), "the rest of the file stays: {text}");
+    let doc: toml_edit::DocumentMut = text.parse().unwrap();
+    assert_eq!(doc["mcp_servers"]["remote"]["url"].as_str(), d.url.as_deref());
+    assert_eq!(doc["mcp_servers"]["remote"]["bearer_token_env_var"].as_str(), Some("REMOTE_TOKEN"));
+    assert!(doc["mcp_servers"].get("github").is_some() && doc["mcp_servers"].get("dotted.name").is_some());
+    // Replace: the entry is rewritten whole (no leftover keys).
+    d.bearer_env_var = None;
+    let r = apply(&env, &Change::Add { def: d, targets: vec![ids(&h)[1].clone()], replace: true }, &no_source, &root, &never).unwrap();
+    assert_eq!(r.steps[0].status, "ok", "{:?}", r.steps);
+    let doc: toml_edit::DocumentMut = std::fs::read_to_string(&file).unwrap().parse().unwrap();
+    assert!(doc["mcp_servers"]["remote"].get("bearer_token_env_var").is_none());
+    let _ = std::fs::remove_dir_all(&h);
+}

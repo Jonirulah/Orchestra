@@ -889,9 +889,9 @@ function demoMcpPlan(change: McpChange): McpPlanStep[] {
     } else if (a.provider === 'codex') {
       lines = [def.transport === 'stdio'
         ? `${envPre}codex mcp add ${name} ${def.env.map((e) => `--env ${e.key}=•••`).join(' ')}${def.env.length ? ' ' : ''}-- ${[def.command ?? '', ...def.args].map(demoQuote).join(' ')}`
-        : `${envPre}codex mcp add ${name} --url ${def.url}${def.bearerEnvVar ? ` --bearer-token-env-var ${def.bearerEnvVar}` : ''}`,
-        // Like Rust: only when there is something to write back (an env value, an argument, a URL user part, path or query).
-        ...(def.env.length || def.args.length || /[@?#]|:\/\/[^/]+\/./.test(def.url ?? '')
+        : `config.toml: mcp_servers.${name} = ${JSON.stringify({ url: def.url, ...(def.bearerEnvVar ? { bearer_token_env_var: def.bearerEnvVar } : {}) })}`,
+        // Like Rust: stdio only, and only when there is something to write back (an env value or an argument).
+        ...(def.transport === 'stdio' && (def.env.length || def.args.length)
           ? [`config.toml: Orchestra writes the values into [mcp_servers.${name}] (the command above only carries placeholders)`] : [])];
     } else {
       if (def.bearerEnvVar) headers.Authorization = `Bearer {env:${def.bearerEnvVar}}`;

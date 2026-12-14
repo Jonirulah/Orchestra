@@ -972,8 +972,10 @@ and opencode. Each cell says whether the server is there, on or off, and, once t
   stays open. The bottom row is a rough estimate of the tokens the tool definitions add to every session of that account.
 - **Add MCP**: fill the form or paste the install command or JSON from a server's README (**Read it**), pick the target accounts and
   press **Preview**. The preview shows the exact change per account (secret values masked); **Apply** writes it.
-  Secret values never go on a command line: Orchestra writes Claude's entry itself, and Codex gets placeholders that Orchestra
-  then replaces with the real values in `config.toml` (details in [SECURITY.md](SECURITY.md)).
+  Secret values never go on a command line: Orchestra writes Claude's entries and Codex's HTTP entries itself, and a Codex stdio
+  server gets placeholders that Orchestra then replaces with the real values in `config.toml` (details in
+  [SECURITY.md](SECURITY.md)). A Codex HTTP server that needs OAuth is not signed in when it is added: its cell offers
+  **Sign in** once a test shows it needs one.
 - When the same server has **two versions** (A/B) in different accounts, open its row to see what differs and **Make all A**.
 - **Remove** takes a server out of the chosen accounts and scopes. Cells that need something from you show the action: approve a
   project server, turn it on, or sign in.
