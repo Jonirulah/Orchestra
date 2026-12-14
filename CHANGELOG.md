@@ -295,18 +295,36 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 - **Automatic hibernation no longer takes an unmeasured pane as idle.** A local pane whose processes had no recent reading (the
   window hidden, or the pane line off) counted as 0 % CPU and could hibernate, ending a build Claude had started. Orchestra now
   takes a fresh reading before hibernating a local pane, and a pane it can't measure waits for a later pass.
-- **Second Opinion's Default Codex account runs as Default.** Asked from a Codex pane of another account, a consult to the
-  Default Codex account ran under that pane's account (its sign-in, its config and quota) while reporting *default*; the health
-  check also looked at the caller's folder. Asked from a Codex pane, Default now uses `~/.codex`, Orchestra's Default Codex
-  folder; asked from another agent, it still follows a `CODEX_HOME` you set for your whole user, as Orchestra's Default Codex
-  panes do. If that home is not signed in, consults to Default from a Codex pane now say so instead of working under the
-  caller's sign-in: sign it in, or turn Default off in the Second Opinion card.
 - **Small fixes from the code audit.** A terminal unmounted before its first frame no longer takes a WebGL context back. The
   encrypted export clears both passphrases, hides them and unticks *Also include Claude account tokens* after every attempt,
   also when the save dialog is cancelled or the export fails, and says so. In history search, a slow read of one hit no longer shows under
   another. The status bar drops a server's metrics as soon as the focused pane moves to another server, and a late reply for
   the old one is ignored. A running subagent's receipt goes on refreshing when the window is shown again. The file editor
   encodes the text once per change for both the size it shows and the save limit.
+- **Second Opinion runs a Default advisor as Default.** Asked from a session of another Codex account, the Default Codex advisor ran
+  in the calling account's `CODEX_HOME` (and its health check looked there) while the answer said *default*. Every advisor now runs
+  with its own account named explicitly: Default Codex in your `~\.codex`, Default Claude in `~\.claude`, Default Antigravity in
+  your profile, and the variables that pick an account (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `USERPROFILE`, agy's file-token switch)
+  are never handed down from the calling session. The user folder comes from the OS account, not from the caller's environment.
+  Asked from another agent, Default Codex still follows a `CODEX_HOME` you set for your whole user, as Orchestra's Default Codex
+  panes do.
+- **Second Opinion accounts whose folder names differ only in punctuation get their own ids.** `.codex-team.one` and
+  `.codex-team-one` both became `codex-team-one`, so one could be skipped as exhausted for the other or run a pinned call meant for
+  it. A new account whose id is taken now gets one made from its folder; a saved config that already has two accounts with one id is
+  repaired when the card opens (the first keeps it, and the quota and live-test records of that id are dropped, since they may be the
+  other folder's), saving such a config is refused, and the server refuses to guess between them.
+- **Turning *Usage from Anthropic* off stops the pass in flight.** The batch running in the background used to carry on reading
+  sign-ins, running `claude auth status` for expired ones and asking Anthropic until it reached the end of the list. Now the backend
+  is told at once and stops before the next sign-in it would read, the next renewal and the next request; what was already sent
+  completes, and nothing of that pass is shown.
+- **The usage query keeps its floor when two requests for one account meet.** *Test now* during an automatic pass (or right after
+  start, before any answer) could send a second request for the same account; the account is now reserved before its sign-in is
+  read and the second caller gets the first one's answer. With more than 32 signed-in accounts the same 32 were asked every time;
+  now those asked longest ago go first, and the ones left for the next pass say *Queued*.
+- **Updating or removing the Antigravity plugin never discards your edits.** Orchestra now records a SHA-256 of each plugin file it
+  writes. A file you changed shows as *installed, with files you edited*; *Update* and *Remove* ask first and copy your version to
+  `agy-plugin-backups\` in Orchestra's data folder before replacing or deleting it. An untouched plugin updates without asking. An
+  install that was interrupted is still recognised as Orchestra's and finished by the next *Install*.
 - **A host with open sessions can't be deleted from its menu or its dialog either.** Only the row's Delete button refused it;
   *Delete* in the host's right-click menu and in the host dialog still deleted it, which could leave a kept-alive tmux session
   (with an account token in its environment) running on the server with no way to end it from Orchestra. Now every way refuses

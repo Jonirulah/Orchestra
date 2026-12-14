@@ -42,7 +42,11 @@ fn acct_in(id: &str, dir: &Path) -> AccountIn {
 }
 
 fn env<'a>(base: &'a Path, url: &'a str) -> Env<'a> {
-    Env { base, url, connect: Duration::from_secs(2), total: Duration::from_secs(3), spacing: Duration::ZERO, force: false, renewer: None }
+    Env { base, url, connect: Duration::from_secs(2), total: Duration::from_secs(3), spacing: Duration::ZERO, force: false, renewer: None, live: &always }
+}
+
+fn always() -> bool {
+    true
 }
 
 /// Reads every file under `dir` (as text) to look for the token.
@@ -735,14 +739,232 @@ fn fetch_all_goes_one_by_one_and_caps_the_list() {
     assert_eq!(st, [Status::Ok, Status::Expired, Status::Ok]);
     assert_eq!(srv.count(), 2);
     let many: Vec<AccountIn> = (0..100).map(|i| acct_in(&format!("m{i}"), &a2)).collect();
-    assert_eq!(fetch_all(&e, &Tracker::default(), &many, 5, || NOW).len(), MAX_ACCOUNTS);
+    let out = fetch_all(&e, &Tracker::default(), &many, 5, || NOW);
+    assert_eq!(out.iter().filter(|r| r.status != Status::Deferred).count(), MAX_ACCOUNTS);
+    assert_eq!(out.iter().filter(|r| r.status == Status::Deferred).count(), 100 - MAX_ACCOUNTS, "the rest are named, not dropped");
+}
+
+// ---------- consent, one request at a time, fair passes (ACC-10, ACC-11, ACC-I04) ----------
+
+#[test]
+fn the_consent_generation_moves_on_with_every_change() {
+    // The only test that touches the process-wide switch.
+    let on = set_consent(true);
+    assert!(consent_live(on));
+    let off = set_consent(false);
+    assert!(!consent_live(on), "a batch armed before the switch went off stops");
+    assert!(!consent_live(off), "nothing runs with the switch off");
+    let again = set_consent(true);
+    assert!(consent_live(again));
+    assert!(!consent_live(on), "an old batch does not come back to life when the switch goes on again");
+    // An "on" that arrives after an "off" it was sent before: the batch in flight still stops.
+    let inflight = set_consent(true);
+    set_consent(false);
+    set_consent(true);
+    assert!(!consent_live(inflight));
+    // Armed again while on (a new interval): a new generation, so the UI's arming and the backend's agree on which pass
+    // is the current one.
+    let first = set_consent(true);
+    let second = set_consent(true);
+    assert!(!consent_live(first) && consent_live(second));
+    set_consent(false);
+}
+
+#[test]
+fn consent_withdrawn_while_claude_code_renews_sends_nothing() {
+    let (base, acct) = fixture("consent-mid-renew", -3600.0);
+    let srv = Fake::start(vec![reply(200, FIVE)]);
+    let off = AtomicBool::new(false);
+    // Claude Code renews the token; meanwhile the user turns the query off.
+    let renewer = |dir: &str| {
+        std::fs::write(Path::new(dir).join(CREDS_FILE), creds_json(TOKEN, (NOW + 8.0 * 3600.0) * 1000.0)).unwrap();
+        off.store(true, Ordering::Relaxed);
+        true
+    };
+    let live = || !off.load(Ordering::Relaxed);
+    let url = srv.url();
+    let e = Env { renewer: Some(&renewer), live: &live, ..env(&base, &url) };
+    let (r, requested) = fetch_one(&e, &Tracker::default(), &acct_in("mr1", &acct), 5, NOW);
+    assert!(!requested);
+    assert_eq!(r.message.as_deref(), Some(CANCELLED));
+    assert_eq!(srv.count(), 0, "the renewed token was not used after the switch went off");
+}
+
+#[test]
+fn a_caller_that_meets_a_pass_that_could_not_renew_renews_itself() {
+    // The automatic pass holds the account, may not renew, and its renewal attempt fails (slowly): no request. "Test now"
+    // arrives meanwhile and may renew: it must not inherit "expired" without trying.
+    let (base, acct) = fixture("shared-renew", -3600.0);
+    let srv = Fake::start(vec![reply(200, FIVE)]);
+    let tr = Tracker::default();
+    let a = acct_in("sr1", &acct);
+    let url = srv.url();
+    let good = std::sync::atomic::AtomicU32::new(0);
+    let slow_fail = |_: &str| {
+        std::thread::sleep(Duration::from_millis(400));
+        false
+    };
+    let ok = |dir: &str| {
+        good.fetch_add(1, Ordering::Relaxed);
+        std::fs::write(Path::new(dir).join(CREDS_FILE), creds_json(TOKEN, (NOW + 8.0 * 3600.0) * 1000.0)).unwrap();
+        true
+    };
+    let (auto, manual) = std::thread::scope(|s| {
+        let h1 = s.spawn(|| fetch_one(&Env { renewer: Some(&slow_fail), ..env(&base, &url) }, &tr, &a, 5, NOW));
+        let h2 = s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            fetch_one(&Env { force: true, renewer: Some(&ok), ..env(&base, &url) }, &tr, &a, 5, NOW)
+        });
+        (h1.join().unwrap(), h2.join().unwrap())
+    });
+    assert_eq!(auto.0.status, Status::Expired);
+    assert_eq!(good.load(Ordering::Relaxed), 1, "the manual caller renewed");
+    assert!(manual.1);
+    assert_eq!(manual.0.status, Status::Ok);
+    assert_eq!(srv.count(), 1);
+}
+
+#[test]
+fn turning_the_query_off_stops_the_batch_before_the_next_credential_read_renewal_or_request() {
+    let (base, a1) = fixture("consent1", 3600.0);
+    let (_, a2) = fixture("consent2", -3600.0); // expired: would ask Claude Code to renew it
+    let (_, a3) = fixture("consent3", 3600.0);
+    let srv = Fake::start(vec![reply(200, FIVE)]);
+    let calls = std::cell::Cell::new(0);
+    let r = fake_renewer(&calls, true);
+    // The user turns it off as soon as the first request has gone out.
+    let live = || srv.count() == 0;
+    let url = srv.url();
+    let e = Env { renewer: Some(&r), spacing: Duration::from_millis(5), live: &live, ..env(&base, &url) };
+    let out = fetch_all(&e, &Tracker::default(), &[acct_in("c1", &a1), acct_in("c2", &a2), acct_in("c3", &a3)], 5, || NOW);
+    assert_eq!(srv.count(), 1, "no request after the switch went off");
+    assert_eq!(calls.get(), 0, "Claude Code is not run for a renewal after the switch went off");
+    assert_eq!(out.len(), 1, "{out:?}");
+    // Off before a single account was reached: nothing at all.
+    let never = || false;
+    let e = Env { live: &never, ..env(&base, &url) };
+    assert!(fetch_all(&e, &Tracker::default(), &[acct_in("c4", &a1)], 5, || NOW).is_empty());
+    let (r, requested) = fetch_one(&e, &Tracker::default(), &acct_in("c5", &a1), 5, NOW);
+    assert!(!requested);
+    assert_eq!(r.message.as_deref(), Some(CANCELLED));
+    assert_eq!(srv.count(), 1);
+}
+
+#[test]
+fn a_withdrawn_consent_is_noticed_during_the_spacing_and_before_a_renewal() {
+    let (base, a1) = fixture("consent-sp1", 3600.0);
+    let (_, a2) = fixture("consent-sp2", 3600.0);
+    let srv = Fake::start(vec![reply(200, FIVE)]);
+    let off = AtomicBool::new(false);
+    let live = || !off.load(Ordering::Relaxed);
+    let url = srv.url();
+    let e = Env { spacing: Duration::from_secs(5), live: &live, ..env(&base, &url) };
+    let started = Instant::now();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while srv.count() == 0 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            off.store(true, Ordering::Relaxed);
+        });
+        let out = fetch_all(&e, &Tracker::default(), &[acct_in("sp1", &a1), acct_in("sp2", &a2)], 5, || NOW);
+        assert_eq!(out.len(), 1);
+    });
+    assert!(started.elapsed() < Duration::from_secs(3), "the 5 s spacing was cut short: {:?}", started.elapsed());
+    assert_eq!(srv.count(), 1);
+    // The renewal itself checks too (an expired token reached just as the switch goes off).
+    let (b3, a3) = fixture("consent-renew", -3600.0);
+    let calls = std::cell::Cell::new(0);
+    let r = fake_renewer(&calls, true);
+    let checks = std::cell::Cell::new(0);
+    let live = || {
+        checks.set(checks.get() + 1);
+        checks.get() <= 2 // fetch_one's own two checks pass; the renewal's does not
+    };
+    let e = Env { renewer: Some(&r), live: &live, ..env(&b3, &url) };
+    let (res, requested) = fetch_one(&e, &Tracker::default(), &acct_in("sp3", &a3), 5, NOW);
+    assert!(!requested);
+    assert_eq!(res.status, Status::Expired);
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
+fn concurrent_callers_of_one_account_share_one_request() {
+    let (base, acct) = fixture("shared", 7200.0);
+    let srv = Fake::start(vec![Reply { delay: Duration::from_millis(400), ..reply(200, FIVE) }]);
+    let tr = Tracker::default();
+    let a = acct_in("sh1", &acct);
+    let url = srv.url();
+    // The automatic pass and "Test now" at once, on the very first query (no result to fall back on yet).
+    let (r1, r2) = std::thread::scope(|s| {
+        let h1 = s.spawn(|| fetch_one(&env(&base, &url), &tr, &a, 5, NOW));
+        let h2 = s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            fetch_one(&Env { force: true, ..env(&base, &url) }, &tr, &a, 5, NOW)
+        });
+        (h1.join().unwrap(), h2.join().unwrap())
+    });
+    assert_eq!(srv.count(), 1, "one request, not two");
+    assert_eq!(r1.0.status, Status::Ok);
+    assert_eq!(r1.0, r2.0, "the second caller gets the first one's result");
+    assert!(r1.1 ^ r2.1, "exactly one of them made the request");
+    assert!(!tr.0.lock().unwrap()["sh1"].in_flight, "the account is free again");
+    // Many at once: still one.
+    let (b2, a2) = fixture("shared8", 7200.0);
+    let srv2 = Fake::start(vec![Reply { delay: Duration::from_millis(200), ..reply(200, FIVE) }]);
+    let url2 = srv2.url();
+    let tr2 = Tracker::default();
+    let acc = acct_in("sh2", &a2);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| fetch_one(&Env { force: true, ..env(&b2, &url2) }, &tr2, &acc, 5, NOW));
+        }
+    });
+    assert_eq!(srv2.count(), 1);
+}
+
+#[test]
+fn nothing_is_sent_inside_the_floor_even_without_a_result_to_show() {
+    let (base, acct) = fixture("floor-nolast", 7200.0);
+    let srv = Fake::start(vec![reply(200, FIVE)]);
+    let tr = Tracker::default();
+    tr.0.lock().unwrap().entry("nl1".into()).or_default().last_request = NOW;
+    let (r, requested) = fetch_one(&env(&base, &srv.url()), &tr, &acct_in("nl1", &acct), 5, NOW + 1.0);
+    assert!(!requested);
+    assert_eq!(r.status, Status::Error);
+    assert_eq!(srv.count(), 0);
+}
+
+#[test]
+fn every_account_gets_its_turn_when_there_are_more_than_a_pass_holds() {
+    // Expired tokens and no renewer: each one is "served" without any request.
+    let (base, expired) = fixture("fair", -3600.0);
+    let url = "http://127.0.0.1:9/never".to_string();
+    let e = env(&base, &url);
+    let tr = Tracker::default();
+    let accts: Vec<AccountIn> = (0..MAX_ACCOUNTS + 5).map(|i| acct_in(&format!("q{i}"), &expired)).collect();
+    let pass = |n: usize| -> (Vec<String>, Vec<String>) {
+        let out = fetch_all(&e, &tr, &accts, 5, || NOW + n as f64 * 600.0);
+        let (deferred, served): (Vec<_>, Vec<_>) = out.into_iter().partition(|r| r.status == Status::Deferred);
+        (served.into_iter().map(|r| r.account_id).collect(), deferred.into_iter().map(|r| r.account_id).collect())
+    };
+    let (s1, d1) = pass(1);
+    assert_eq!(s1.len(), MAX_ACCOUNTS);
+    assert_eq!(s1[0], "q0", "first pass in the given order");
+    assert_eq!(d1, (MAX_ACCOUNTS..MAX_ACCOUNTS + 5).map(|i| format!("q{i}")).collect::<Vec<_>>());
+    let (s2, _) = pass(2);
+    assert_eq!(&s2[..5], &d1[..], "the ones left out go first next time");
+    let mut seen: Vec<String> = s1.into_iter().chain(s2).collect();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), MAX_ACCOUNTS + 5, "two passes reach everyone");
 }
 
 #[test]
 fn result_serializes_camel_case_without_nulls() {
     let r = UsageResult { account_id: "a".into(), status: Status::RateLimited, five_hour: w(1.0, 2.0), seven_day: None, fetched_at: 3.0, message: None };
     assert_eq!(serde_json::to_string(&r).unwrap(), r#"{"accountId":"a","status":"rate_limited","fiveHour":{"used":1.0,"resetsAt":2.0},"fetchedAt":3.0}"#);
-    for (s, n) in [(Status::Ok, "ok"), (Status::Expired, "expired"), (Status::Nocreds, "nocreds"), (Status::Unauthorized, "unauthorized"), (Status::Error, "error")] {
+    for (s, n) in [(Status::Ok, "ok"), (Status::Expired, "expired"), (Status::Nocreds, "nocreds"), (Status::Unauthorized, "unauthorized"), (Status::Error, "error"), (Status::Deferred, "deferred")] {
         assert_eq!(serde_json::to_string(&s).unwrap(), format!("\"{n}\""));
     }
 }
@@ -1008,4 +1230,38 @@ fn forced_query_has_a_10_second_floor_and_ignores_the_error_backoff() {
     // the automatic one keeps its 60 s floor
     go(&srv.url(), &base, &a, &tr, NOW + 30.0);
     assert_eq!(srv.count(), 2);
+}
+
+#[test]
+fn a_pass_cut_short_leaves_the_accounts_it_did_not_reach_first_in_line() {
+    let (base, expired) = fixture("fair-cut", -3600.0);
+    let url = "http://127.0.0.1:9/never".to_string();
+    let tr = Tracker::default();
+    let accts: Vec<AccountIn> = (0..4).map(|i| acct_in(&format!("k{i}"), &expired)).collect();
+    let n = std::cell::Cell::new(0);
+    let live = || {
+        n.set(n.get() + 1);
+        n.get() <= 3 // the pass, fetch_one and the credential read of the first account
+    };
+    let cut = fetch_all(&Env { live: &live, ..env(&base, &url) }, &tr, &accts, 5, || NOW);
+    assert_eq!(cut.iter().map(|r| r.account_id.as_str()).collect::<Vec<_>>(), ["k0"]);
+    let next = fetch_all(&env(&base, &url), &tr, &accts, 5, || NOW);
+    assert_eq!(next.iter().map(|r| r.account_id.as_str()).collect::<Vec<_>>(), ["k1", "k2", "k3", "k0"], "the ones not reached go first");
+}
+
+#[test]
+fn consent_withdrawn_after_the_credential_read_sends_nothing() {
+    let (base, acct) = fixture("consent-before-get", 3600.0);
+    let srv = Fake::start(vec![reply(200, FIVE)]);
+    let n = std::cell::Cell::new(0);
+    // fetch_one's own check and the one before the credential read pass; the switch is off by the time of the request.
+    let live = || {
+        n.set(n.get() + 1);
+        n.get() <= 2
+    };
+    let url = srv.url();
+    let (r, requested) = fetch_one(&Env { live: &live, ..env(&base, &url) }, &Tracker::default(), &acct_in("bg1", &acct), 5, NOW);
+    assert!(!requested);
+    assert_eq!(r.message.as_deref(), Some(CANCELLED));
+    assert_eq!(srv.count(), 0);
 }

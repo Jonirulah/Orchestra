@@ -7,14 +7,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { server } from './second-opinion-client.mjs';
-import { FAKE_CODEX, ROOT, tmp, config, dataDir, readLog, text, doctor } from './second-opinion-testkit.mjs';
+import { FAKE_CODEX, FAKE_CLAUDE, ROOT, tmp, config, dataDir, readLog, text, doctor } from './second-opinion-testkit.mjs';
 
-/** A Codex home signed in with a file, a log for the double and a data folder with only `codex` enabled. */
+/** A user home whose Default Codex home (`.codex`) is signed in with a file, a log for the double and a data folder
+ *  with only `codex` enabled. The caller's own CODEX_HOME is that same Default here. */
 function setup(extra = {}) {
-  const home = tmp('so-codex-'), flog = path.join(tmp('so-log-'), 'codex.jsonl');
+  const user = tmp('so-user-'), home = path.join(user, '.codex'), flog = path.join(tmp('so-log-'), 'codex.jsonl');
+  fs.mkdirSync(home);
   fs.writeFileSync(path.join(home, 'auth.json'), '{}');
   const d = dataDir(config(['codex']));
-  return { home, flog, d, env: { SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_CODEX: FAKE_CODEX, FAKE_CODEX_LOG: flog, CODEX_HOME: home, SECOND_OPINION_CODEX_DEFAULT_HOME: home, ...extra } };
+  return { user, home, flog, d, env: { SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_CODEX: FAKE_CODEX, FAKE_CODEX_LOG: flog, SECOND_OPINION_USER_HOME: user, CODEX_HOME: home, SECOND_OPINION_CODEX_DEFAULT_HOME: home, ...extra } };
 }
 const header = (r) => text(r).split('\n').find((l) => l.startsWith('## ')) || '';
 /** One consult to `codex` in a server of its own; returns the reply and the calls the double got. */
@@ -83,10 +85,11 @@ test('Codex: effort max goes as max to a CLI that takes it; an older one gets xh
 });
 
 test('health check of Codex: a sign-in kept in the OS keyring counts, and what its config starts next to the advisor is said (names only)', async () => {
-  const home = tmp('so-codex-');
+  const user = tmp('so-user-'), home = path.join(user, '.codex');
+  fs.mkdirSync(home);
   fs.writeFileSync(path.join(home, 'keyring.marker'), '');
   const d = dataDir(config(['codex']));
-  const env = { SECOND_OPINION_CODEX: FAKE_CODEX, CODEX_HOME: home, SECOND_OPINION_CODEX_DEFAULT_HOME: home };
+  const env = { SECOND_OPINION_CODEX: FAKE_CODEX, SECOND_OPINION_USER_HOME: user, SECOND_OPINION_CODEX_DEFAULT_HOME: home };
   const a = await doctor(d, env);
   assert.equal(a.rep.providers.codex.accounts[0].signedIn, true, 'no auth.json, but `codex login status` says it is signed in');
   assert.equal(a.rep.models.codex.status, 'ok', JSON.stringify(a.rep.providers.codex));
@@ -120,6 +123,71 @@ test('health check of Codex: a sign-in kept in the OS keyring counts, and what i
   const f = await doctor(d, env);
   assert.deepEqual(f.rep.providers.codex.accounts[0].loads, { mcp: [], hooks: false });
   assert.equal(f.rep.models.codex.status, 'ok');
+});
+
+// ---------- which account runs (ACC-01) and account ids (ACC-16) ----------
+
+test('Default Codex runs in the user\'s own ~/.codex, never in the calling account\'s CODEX_HOME', async () => {
+  const a = setup();
+  // The caller is a session of ANOTHER Codex account: Orchestra put its folder in this server's CODEX_HOME.
+  const caller = tmp('so-caller-codex-');
+  fs.writeFileSync(path.join(caller, 'auth.json'), '{}');
+  a.env.CODEX_HOME = caller;
+  a.env.SECOND_OPINION_HOST = 'codex';
+  // Default (dir null) is the only enabled Codex account.
+  const cfg = JSON.parse(fs.readFileSync(path.join(a.d, 'models.json'), 'utf8'));
+  cfg.accounts = [{ id: 'default', label: 'Default', dir: null, enabled: true, type: 'codex' }, { id: 'caller', label: 'caller', dir: caller, enabled: false, type: 'codex' }];
+  fs.writeFileSync(path.join(a.d, 'models.json'), JSON.stringify(cfg));
+  const { r, calls } = await consult(a);
+  assert.ok(!r.isError, text(r));
+  assert.equal(calls.length, 1);
+  assert.equal(path.resolve(calls[0].home), path.resolve(a.home), 'it ran with the caller\'s Codex home');
+  // And with no account list at all (only Default): the same.
+  delete cfg.accounts;
+  fs.writeFileSync(path.join(a.d, 'models.json'), JSON.stringify(cfg));
+  fs.rmSync(a.flog, { force: true });
+  const again = await consult(a);
+  assert.equal(path.resolve(again.calls[0].home), path.resolve(a.home));
+  // The health check looks at the same folder: signed in there, whatever the caller's home holds.
+  const rep = (await doctor(a.d, { ...a.env, SECOND_OPINION_DATA_DIR: a.d })).rep;
+  assert.equal(rep.providers.codex.accounts[0].signedIn, true);
+  fs.rmSync(path.join(a.home, 'auth.json'));
+  const out = (await doctor(a.d, { ...a.env, SECOND_OPINION_DATA_DIR: a.d })).rep;
+  assert.equal(out.providers.codex.accounts[0].signedIn, false, 'the caller\'s sign-in counted for Default');
+});
+
+test('Default accounts drop what the calling session would hand down (CLAUDE_CONFIG_DIR, USERPROFILE, file tokens)', async () => {
+  const user = tmp('so-user-'), clog = path.join(tmp('so-log-'), 'claude.jsonl');
+  fs.mkdirSync(path.join(user, '.claude'), { recursive: true });
+  const d = dataDir(config(['claude-sonnet']));
+  // A caller that is somebody else's account in every way.
+  const hostile = { CLAUDE_CONFIG_DIR: tmp('so-caller-claude-'), USERPROFILE: tmp('so-account-caller-'), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' };
+  const s = server({ SECOND_OPINION_DATA_DIR: d, SECOND_OPINION_CLAUDE: FAKE_CLAUDE, FAKE_CLAUDE_LOG: clog, SECOND_OPINION_USER_HOME: user, ...hostile });
+  try {
+    await s.start();
+    const r = await s.call('ask', { model: 'claude-sonnet', question: 'q', include_session: false, folder: 'no' });
+    assert.ok(!r.isError, text(r));
+  } finally { s.close(); }
+  const [call] = readLog(clog);
+  assert.equal(call.account, 'default', 'Claude Default ran in the caller\'s CLAUDE_CONFIG_DIR');
+  assert.equal(path.resolve(call.profile), path.resolve(user), 'it ran in the caller\'s profile folder');
+  assert.equal(call.forced, null, 'it inherited the caller\'s agy file-token switch');
+});
+
+test('two accounts with one id are refused, not mixed up (the card repairs the config)', async () => {
+  const a = setup();
+  const one = tmp('so-codex-one-'), two = tmp('so-codex-two-');
+  for (const h of [one, two]) fs.writeFileSync(path.join(h, 'auth.json'), '{}');
+  const cfg = JSON.parse(fs.readFileSync(path.join(a.d, 'models.json'), 'utf8'));
+  cfg.accounts = [{ id: 'team-one', label: 'a', dir: one, enabled: true, type: 'codex' }, { id: 'team-one', label: 'b', dir: two, enabled: true, type: 'codex' }];
+  fs.writeFileSync(path.join(a.d, 'models.json'), JSON.stringify(cfg));
+  const { r, calls } = await consult(a);
+  assert.ok(r.isError || /share the id/.test(text(r)), text(r));
+  assert.match(text(r), /share the id "team-one"/);
+  assert.equal(calls.length, 0, 'no account ran');
+  const rep = (await doctor(a.d, { ...a.env, SECOND_OPINION_DATA_DIR: a.d })).rep;
+  assert.equal(rep.providers.codex.status, 'missing');
+  assert.match(JSON.stringify(rep.providers.codex.problems), /share the id/);
 });
 
 test('Codex Default runs in its own home, never in the CODEX_HOME of the account that called (a Codex pane of another account)', async () => {
@@ -169,20 +237,24 @@ test('the Default Codex home is never shared as the consult folder, even when an
   } finally { fs.rmSync(def, { recursive: true, force: true }); }
 });
 
-test('without the test override: from a Codex host Default gets no CODEX_HOME at all (Codex uses ~/.codex); from another host a user-wide one is kept', async () => {
-  // The home folder is a temporary one, so ~/.codex here is never the developer's.
-  const home = tmp('so-home-');
-  const isolated = (env) => ({ ...env, USERPROFILE: home, HOME: home, SECOND_OPINION_CODEX_DEFAULT_HOME: undefined });
+test('without the test override: from a Codex host Default is <user home>\\.codex, or no CODEX_HOME at all while it does not exist (Codex makes it); from another host a user-wide one is kept', async () => {
+  // The user folder is a temporary one, so <home>\\.codex here is never the developer's.
+  const isolated = (env, user) => ({ ...env, SECOND_OPINION_USER_HOME: user, SECOND_OPINION_CODEX_DEFAULT_HOME: undefined });
   const a = setup();
   const caller = tmp('so-codex-caller-');
-  a.env = isolated({ ...a.env, SECOND_OPINION_HOST: 'codex', CODEX_HOME: caller });
+  a.env = isolated({ ...a.env, SECOND_OPINION_HOST: 'codex', CODEX_HOME: caller }, a.user);
   const one = await consult(a);
   assert.ok(!one.r.isError, text(one.r));
-  assert.equal(one.calls[0].home, null, 'Default from a Codex pane still got a CODEX_HOME (the caller\'s)');
+  assert.equal(path.resolve(one.calls[0].home), path.resolve(a.home), 'Default from a Codex pane ran in the caller\'s CODEX_HOME');
+  // No .codex yet in the user folder: nothing named (Codex refuses a CODEX_HOME that does not exist), and not the caller's.
+  a.env = isolated({ ...a.env }, tmp('so-user-fresh-'));
+  fs.rmSync(a.flog, { force: true });
+  const none = await consult(a);
+  assert.equal(none.calls[0].home, null, 'Default from a Codex pane still got a CODEX_HOME (the caller\'s)');
   // A Claude pane: the CODEX_HOME it passes on is the user's own setting, which Orchestra's Default Codex panes follow too.
   const b = setup();
   const userWide = tmp('so-codex-user-');
-  b.env = isolated({ ...b.env, CODEX_HOME: userWide });
+  b.env = isolated({ ...b.env, CODEX_HOME: userWide }, b.user);
   const two = await consult(b);
   assert.ok(!two.r.isError, text(two.r));
   assert.equal(path.resolve(two.calls[0].home), path.resolve(userWide));

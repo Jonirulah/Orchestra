@@ -12,11 +12,13 @@ import { tk } from './i18n.ts';
 /** Marker, this Orchestra's exe and its data folder: what `hook.cmd` reads (hooks_agy.rs `pane_env`). */
 export const AGY_HOOK_VARS = ['ORCHESTRA_AGENT_HOOKS', 'ORCHESTRA_AGENT_HOOK_EXE', 'ORCHESTRA_AGENT_HOOK_DIR'] as const;
 
-/** absent | current | outdated (an older copy of ours) | foreign (a folder Orchestra did not write: never touched) |
+/** absent | current | outdated (an older copy of ours, untouched) | modified (ours, with files the user edited) |
+ *  incomplete (an install that was interrupted) | foreign (a folder Orchestra did not write: never touched) |
  *  unavailable (agy has not used that config home yet). */
-export type AgyHooksState = 'absent' | 'current' | 'outdated' | 'foreign' | 'unavailable';
-/** `dir` = the plugin folder, `files` = what is written in it (shown before installing). */
-export interface AgyHooksStatus { state: AgyHooksState; dir: string; files: string[] }
+export type AgyHooksState = 'absent' | 'current' | 'outdated' | 'modified' | 'incomplete' | 'foreign' | 'unavailable';
+/** `dir` = the plugin folder, `files` = what is written in it (shown before installing), `modified` = plugin files the
+ *  user edited after Orchestra wrote them, `backup` = where an update or removal copied them first. */
+export interface AgyHooksStatus { state: AgyHooksState; dir: string; files: string[]; modified?: string[]; backup?: string | null }
 
 /** What Orchestra can do with an agent; same names as the agent descriptors. */
 export interface AgentCaps {
@@ -31,7 +33,7 @@ export interface AgyHooksInfo { env: Record<string, string>; caps: AgentCaps }
 interface HookPane { kind: string; ref?: string; spec: { env?: Record<string, string> } }
 interface HookAccount { id: string; provider?: unknown }
 
-export const agyInstalled = (s: Pick<AgyHooksStatus, 'state'> | undefined | null): boolean => s?.state === 'current' || s?.state === 'outdated';
+export const agyInstalled = (s: Pick<AgyHooksStatus, 'state'> | undefined | null): boolean => s?.state === 'current' || s?.state === 'outdated' || s?.state === 'modified';
 
 /** Where the statuses per account live (the store's reactive map). Read on every call, so a view follows an install at once. */
 let source: () => Readonly<Record<string, AgyHooksStatus | undefined>> = () => ({});
@@ -76,7 +78,8 @@ export function agyPaneEnv(p: HookPane, env: Record<string, string> | undefined,
 // ---------- Settings ----------
 
 export type AgyAction = 'install' | 'update' | 'remove';
-export interface AgyRowView { tone: 'ok' | 'warn' | 'muted'; label: string; actions: AgyAction[] }
+/** `edited`: the plugin files the user changed; Update and Remove ask before touching them (a copy is kept first). */
+export interface AgyRowView { tone: 'ok' | 'warn' | 'muted'; label: string; actions: AgyAction[]; edited?: string[] }
 
 /** One account's line in Settings: its state and what can be pressed. */
 export function agyRow(s: AgyHooksStatus | undefined | null): AgyRowView {
@@ -85,6 +88,8 @@ export function agyRow(s: AgyHooksStatus | undefined | null): AgyRowView {
     case 'absent': return { tone: 'muted', label: 'agyhooks.state.absent', actions: ['install'] };
     case 'current': return { tone: 'ok', label: 'agyhooks.state.current', actions: ['remove'] };
     case 'outdated': return { tone: 'warn', label: 'agyhooks.state.outdated', actions: ['update', 'remove'] };
+    case 'modified': return { tone: 'warn', label: 'agyhooks.state.modified', actions: ['update', 'remove'], edited: s.modified?.length ? s.modified : ['?'] };
+    case 'incomplete': return { tone: 'warn', label: 'agyhooks.state.incomplete', actions: ['install', 'remove'] };
     case 'foreign': return { tone: 'warn', label: 'agyhooks.state.foreign', actions: [] };
     default: return { tone: 'muted', label: 'agyhooks.state.unavailable', actions: [] };
   }

@@ -923,7 +923,7 @@ fn install_then_remove_leaves_the_config_byte_identical() {
         let before = snapshot(&g);
         assert_eq!(status(&g).state, "absent");
 
-        let st = install(&g).expect("installed");
+        let st = install(&g, &bk(&g), false).expect("installed");
         assert_eq!(st.state, "current");
         assert_eq!(st.dir, plugin_dir(&g).to_string_lossy());
         // Exactly the files it says, all inside its own folder; everything that was there is untouched.
@@ -938,16 +938,16 @@ fn install_then_remove_leaves_the_config_byte_identical() {
         assert_eq!(new, want);
         assert!(before.iter().all(|e| after.contains(e)), "nothing that existed was changed");
         // Installing again changes nothing (and does not forget which folders the first install made).
-        assert_eq!(install(&g).unwrap().state, "current");
+        assert_eq!(install(&g, &bk(&g), false).unwrap().state, "current");
         assert_eq!(snapshot(&g), after);
         // agy makes its own data folder for a plugin it loaded.
         std::fs::create_dir_all(g.join("antigravity-cli").join("plugin_data").join(PLUGIN_NAME)).unwrap();
 
-        assert_eq!(remove(&g).expect("removed").state, "absent");
+        assert_eq!(remove(&g, &bk(&g), false).expect("removed").state, "absent");
         let mut end = snapshot(&g);
         end.retain(|(p, _)| p != "antigravity-cli/plugin_data");
         assert_eq!(end, before, "with_plugins={with_plugins}");
-        assert_eq!(remove(&g).unwrap().state, "absent", "removing twice is fine");
+        assert_eq!(remove(&g, &bk(&g), false).unwrap().state, "absent", "removing twice is fine");
     }
 }
 
@@ -959,31 +959,213 @@ fn a_folder_orchestra_did_not_write_is_never_touched() {
     std::fs::write(theirs.join("plugin.json"), "{ \"name\": \"orchestra\", \"mine\": true }").unwrap();
     let before = snapshot(&g);
     assert_eq!(status(&g).state, "foreign");
-    assert!(install(&g).is_err());
-    assert!(remove(&g).is_err());
+    assert!(install(&g, &bk(&g), false).is_err());
+    assert!(remove(&g, &bk(&g), false).is_err());
     assert_eq!(snapshot(&g), before);
 
     // Not an Antigravity config home (never opened): nothing is created.
     let empty = tmpdir("nohome").join(".gemini");
     assert_eq!(status(&empty).state, "unavailable");
-    assert!(install(&empty).is_err());
+    assert!(install(&empty, &bk(&empty), false).is_err());
     assert!(!empty.exists());
 }
 
 #[test]
-fn an_outdated_plugin_is_seen_and_brought_up_to_date_and_user_files_survive_a_removal() {
-    let g = gemini("outdated", false);
-    install(&g).unwrap();
+fn user_files_added_to_the_plugin_folder_survive_an_update_and_a_removal() {
+    let g = gemini("added", false);
+    install(&g, &bk(&g), false).unwrap();
     let dir = plugin_dir(&g);
-    std::fs::write(dir.join("hook.cmd"), "@echo off\r\nrem an older version\r\n").unwrap();
-    assert_eq!(status(&g).state, "outdated");
-    assert_eq!(install(&g).unwrap().state, "current");
     std::fs::write(dir.join("notes.txt"), "mine").unwrap();
     assert_eq!(status(&g).state, "current");
-    let st = remove(&g).unwrap();
+    assert_eq!(install(&g, &bk(&g), false).unwrap().state, "current");
+    let st = remove(&g, &bk(&g), false).unwrap();
     assert_eq!(st.state, "foreign", "what the user added stays, and so does its folder");
     assert_eq!(std::fs::read_to_string(dir.join("notes.txt")).unwrap(), "mine");
     assert!(!dir.join("hooks.json").exists() && !dir.join("hook.cmd").exists());
+}
+
+/// Where a test keeps the copies of edited files: next to the config home, outside it.
+fn bk(g: &Path) -> PathBuf {
+    g.parent().unwrap().join("orchestra-data").join("agy-plugin-backups").join("acc")
+}
+
+/// The copies made so far: (file name, text).
+fn backed_up(g: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for d in std::fs::read_dir(bk(g)).into_iter().flatten().flatten() {
+        for f in std::fs::read_dir(d.path()).unwrap().flatten() {
+            out.push((f.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(f.path()).unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+const EDIT: &str = "@echo off\r\nrem my fix for a newer agy\r\n";
+
+#[test]
+fn an_edited_plugin_file_is_never_overwritten_or_deleted_without_asking() {
+    let g = gemini("edited", false);
+    install(&g, &bk(&g), false).unwrap();
+    let dir = plugin_dir(&g);
+    let record: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(RECORD)).unwrap()).unwrap();
+    assert_eq!(record["version"], 2);
+    assert_eq!(record["files"].as_object().map(|m| m.len()), Some(plugin_files().len()), "a hash per file written");
+    std::fs::write(dir.join("hook.cmd"), EDIT).unwrap();
+    let st = status(&g);
+    assert_eq!((st.state.as_str(), st.modified.clone()), ("modified", vec!["hook.cmd".to_string()]));
+
+    // Not asked: refused, and nothing moved.
+    let before = snapshot(&g);
+    let e = install(&g, &bk(&g), false).unwrap_err();
+    assert!(e.contains("hook.cmd"), "{e}");
+    assert!(remove(&g, &bk(&g), false).unwrap_err().contains("hook.cmd"));
+    assert_eq!(snapshot(&g), before);
+    assert!(!bk(&g).exists(), "no copy without a reason");
+
+    // Asked: a copy first, then the update.
+    let st = install(&g, &bk(&g), true).unwrap();
+    assert_eq!(st.state, "current");
+    let copy = st.backup.expect("where the copy is");
+    assert_eq!(std::fs::read_to_string(Path::new(&copy).join("hook.cmd")).unwrap(), EDIT);
+    assert!(!Path::new(&copy).starts_with(&g), "never inside agy's config, where it could load as a plugin");
+
+    // Same for a removal.
+    std::fs::write(dir.join("hooks.json"), "{ \"mine\": true }").unwrap();
+    assert_eq!(status(&g).modified, vec!["hooks.json".to_string()]);
+    let st = remove(&g, &bk(&g), true).unwrap();
+    assert_eq!(st.state, "absent");
+    assert!(backed_up(&g).contains(&("hooks.json".to_string(), "{ \"mine\": true }".to_string())));
+    assert!(backed_up(&g).contains(&("hook.cmd".to_string(), EDIT.to_string())));
+}
+
+#[test]
+fn a_file_of_a_newer_install_or_the_recorded_one_is_not_an_edit() {
+    let g = gemini("versions", false);
+    install(&g, &bk(&g), false).unwrap();
+    let dir = plugin_dir(&g);
+    // What an older Orchestra wrote (its hash is in the record): outdated, not edited.
+    let older = "@echo off\r\nrem an older version\r\n";
+    let mut record: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(RECORD)).unwrap()).unwrap();
+    record["files"]["hook.cmd"] = json!(sha256_hex(older.as_bytes()));
+    std::fs::write(dir.join(RECORD), record.to_string()).unwrap();
+    std::fs::write(dir.join("hook.cmd"), older).unwrap();
+    let st = status(&g);
+    assert_eq!((st.state.as_str(), st.modified.len()), ("outdated", 0));
+    assert_eq!(install(&g, &bk(&g), false).unwrap().state, "current", "an untouched older plugin updates without asking");
+    assert!(!bk(&g).exists());
+    // An update interrupted half-way: this version's file under the old record is not an edit either.
+    std::fs::write(dir.join(RECORD), record.to_string()).unwrap();
+    assert_eq!(status(&g).state, "current");
+}
+
+#[test]
+fn a_record_from_before_the_hashes_treats_any_difference_as_an_edit() {
+    let g = gemini("legacy", false);
+    install(&g, &bk(&g), false).unwrap();
+    let dir = plugin_dir(&g);
+    // The record the first plugin version wrote: no `version`, no `files`.
+    std::fs::write(dir.join(RECORD), "{\n  \"by\": \"Orchestra\",\n  \"created\": [\"config/plugins\"]\n}\n").unwrap();
+    assert_eq!(status(&g).state, "current", "untouched files of the one version shipped before");
+    std::fs::write(dir.join("plugin.json"), "{ \"name\": \"orchestra\", \"version\": \"mine\" }").unwrap();
+    assert_eq!(status(&g).modified, vec!["plugin.json".to_string()]);
+    assert!(remove(&g, &bk(&g), false).is_err());
+    assert_eq!(remove(&g, &bk(&g), true).unwrap().state, "absent");
+    assert!(!g.join("config").join("plugins").exists(), "the folders the legacy record says it made are still removed");
+}
+
+#[test]
+fn an_interrupted_install_is_still_ours_and_the_next_one_finishes_it() {
+    let g = gemini("interrupted", false);
+    let dir = plugin_dir(&g);
+    // Died right after the record (written first in a fresh folder): ours, nothing to lose, finished by Install.
+    install(&g, &bk(&g), false).unwrap();
+    for (name, _) in plugin_files() {
+        std::fs::remove_file(dir.join(name)).unwrap();
+    }
+    std::fs::write(dir.join(format!("hook.cmd{TMP_SUFFIX}")), "half").unwrap();
+    let st = status(&g);
+    assert_eq!((st.state.as_str(), st.modified.len()), ("incomplete", 0), "a missing file is not an edit, and agy would not load it");
+    assert_eq!(install(&g, &bk(&g), false).unwrap().state, "current");
+    assert!(!dir.join(format!("hook.cmd{TMP_SUFFIX}")).exists(), "the temporary copy is cleared");
+    // And Remove takes the leftovers too, then the folders the record says it made.
+    std::fs::write(dir.join(format!("plugin.json{TMP_SUFFIX}")), "half").unwrap();
+    assert_eq!(remove(&g, &bk(&g), false).unwrap().state, "absent");
+    assert!(!g.join("config").join("plugins").exists());
+
+    // An install by an older Orchestra that died before its record: only our files, byte for byte (and maybe a
+    // temporary copy of one). Finished by Install, which writes the record first.
+    std::fs::create_dir_all(&dir).unwrap();
+    let (name, text) = plugin_files().remove(0);
+    std::fs::write(dir.join(name), &text).unwrap();
+    std::fs::write(dir.join(format!("{name}{TMP_SUFFIX}")), "half").unwrap();
+    assert_eq!(status(&g).state, "incomplete");
+    assert_eq!(install(&g, &bk(&g), false).unwrap().state, "current");
+    // Died right after making the folder (empty, or only a temporary copy of the record): ours too.
+    remove(&g, &bk(&g), false).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(status(&g).state, "incomplete");
+    std::fs::write(dir.join(format!("{RECORD}{TMP_SUFFIX}")), "half").unwrap();
+    assert_eq!(status(&g).state, "incomplete");
+    assert_eq!(install(&g, &bk(&g), false).unwrap().state, "current");
+    // With anything else in it, it is somebody else's.
+    remove(&g, &bk(&g), false).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(name), format!("{text} ")).unwrap();
+    assert_eq!(status(&g).state, "foreign");
+}
+
+#[test]
+fn a_version_1_install_knows_the_files_that_version_shipped() {
+    let g = gemini("v1", false);
+    install(&g, &bk(&g), false).unwrap();
+    let dir = plugin_dir(&g);
+    std::fs::write(dir.join(RECORD), "{ \"by\": \"Orchestra\", \"created\": [] }").unwrap();
+    // As if this version's plugin had changed since: the file on disk is version 1's, untouched.
+    let newer: Vec<(&'static str, String)> = plugin_files().into_iter().map(|(n, t)| (n, format!("{t}\n"))).collect();
+    assert!(edited_against(&dir, &newer, SHIPPED_V1).is_empty(), "a shipped version-1 file is not an edit");
+    assert_eq!(edited_against(&dir, &newer, &[]), ["plugin.json", "hooks.json", "hook.cmd"], "without the table it would look edited");
+    // The table is the one shipped: today's bundle is still version 1's (when it changes, keep these hashes).
+    for (name, text) in plugin_files() {
+        let pinned = SHIPPED_V1.iter().find(|(n, _)| *n == name).map(|(_, h)| *h);
+        assert!(pinned.is_some(), "{name}");
+        if pinned != Some(sha256_hex(text.as_bytes()).as_str()) {
+            eprintln!("note: {name} changed since version 1; SHIPPED_V1 must keep the old hash");
+        }
+    }
+}
+
+#[test]
+fn odd_or_huge_plugin_files_are_never_overwritten_without_asking() {
+    let g = gemini("odd", false);
+    install(&g, &bk(&g), false).unwrap();
+    let dir = plugin_dir(&g);
+    // A folder where a file was: not ours to replace without asking.
+    std::fs::remove_file(dir.join("hooks.json")).unwrap();
+    std::fs::create_dir(dir.join("hooks.json")).unwrap();
+    assert_eq!(status(&g).modified, vec!["hooks.json".to_string()]);
+    // Not copied, not replaced: the user moves it, and no empty backup folder is left behind.
+    let e = install(&g, &bk(&g), true).unwrap_err();
+    assert!(e.contains("not a file"), "{e}");
+    assert!(!bk(&g).exists());
+    std::fs::remove_dir(dir.join("hooks.json")).unwrap();
+    // Too big to be ours: not even read.
+    std::fs::write(dir.join("hook.cmd"), vec![b'x'; FILE_MAX as usize + 1]).unwrap();
+    assert_eq!(status(&g).modified, vec!["hook.cmd".to_string()]);
+}
+
+#[test]
+fn no_copy_no_change_when_the_copy_cannot_be_made() {
+    let g = gemini("nocopy", false);
+    install(&g, &bk(&g), false).unwrap();
+    let dir = plugin_dir(&g);
+    std::fs::write(dir.join("hook.cmd"), EDIT).unwrap();
+    // The backups folder cannot be created (a file is in the way).
+    std::fs::create_dir_all(bk(&g).parent().unwrap()).unwrap();
+    std::fs::write(bk(&g), "in the way").unwrap();
+    assert!(install(&g, &bk(&g), true).is_err());
+    assert!(remove(&g, &bk(&g), true).is_err());
+    assert_eq!(std::fs::read_to_string(dir.join("hook.cmd")).unwrap(), EDIT, "the edit is still there");
 }
 
 #[test]
@@ -1017,7 +1199,7 @@ fn the_plugin_files_are_what_agy_expects() {
 #[test]
 fn hook_cmd_does_nothing_outside_an_orchestra_pane_and_calls_the_exe_inside() {
     let g = gemini("cmd", false);
-    install(&g).unwrap();
+    install(&g, &bk(&g), false).unwrap();
     let dir = plugin_dir(&g);
     // A stand-in for orchestra.exe that prints its arguments, in a path with a space.
     let tools = tmpdir("fake tools");

@@ -127,14 +127,14 @@ fn ownership_from_files() {
 fn entry_has_marker_host_and_key_only_if_set() {
     let p = paths(Path::new("C:\\datos"));
     let t = |provider: &'static str| AgentTarget { id: format!("{provider}:x"), provider, label: "x".into(), dir: "C:\\cx".into(), is_default: false, state: "off", error: None };
-    let d = def_for(&t("claude"), &p, None);
+    let d = def_for(&t("claude"), &p, None, None);
     assert_eq!((d.name.as_str(), d.command.as_deref(), d.args.clone()), ("second-opinion", Some("node"), vec![p.script.to_string_lossy().into_owned()]));
     let keys = |d: &DefInput| d.env.iter().map(|k| k.key.clone()).collect::<Vec<_>>();
     assert_eq!(keys(&d), ["SECOND_OPINION_DATA_DIR", "SECOND_OPINION_ORCHESTRA_DIR"]);
-    let c = def_for(&t("codex"), &p, Some("sk-or-123"));
+    let c = def_for(&t("codex"), &p, Some("sk-or-123"), None);
     assert_eq!(keys(&c), ["SECOND_OPINION_DATA_DIR", "SECOND_OPINION_ORCHESTRA_DIR", "SECOND_OPINION_HOST", "CODEX_HOME", "OPENROUTER_API_KEY"]);
     assert_eq!(c.env[3].value, "C:\\cx");
-    let a = def_for(&t("agy"), &p, Some(""));
+    let a = def_for(&t("agy"), &p, Some(""), None);
     assert_eq!(a.env[2].value, "agy");
     assert_eq!(agy_add_args(&a)[..3], ["mcp", "add", "--env"]);
     let args = agy_add_args(&a);
@@ -396,7 +396,7 @@ fn consult_labels_of_a_follow_up_read_the_thread() {
 #[test]
 fn doctor_without_node_is_the_report() {
     let p = paths(&tmp("doctor-nonode"));
-    let v = doctor_in(&p, None, Some("sk-or-secret"), false, None);
+    let v = doctor_in(&p, None, Some("sk-or-secret"), false, None, None);
     assert_eq!(v["error"], "node-missing");
     assert!(v["node"].is_null());
 }
@@ -418,9 +418,106 @@ fn doctor_runs_the_server() {
     ensure_files(&p).unwrap();
     // No enabled model: nothing is launched or asked over the network, only the self-test of the read-only tools runs.
     std::fs::write(p.data.join("models.json"), r#"{"providers":{},"models":{}}"#).unwrap();
-    let v = doctor_in(&p, Some(&node), None, true, None);
+    let v = doctor_in(&p, Some(&node), None, true, None, None);
     assert_eq!(v["self"]["read"], true, "{v}");
     assert_eq!(v["self"]["confined"], true, "{v}");
     assert!(v["models"].as_object().is_some_and(|m| m.is_empty()), "{v}");
     assert!(p.data.join("doctor.json").exists());
+}
+
+// ---------- account identity (ACC-01, ACC-16) ----------
+
+#[test]
+fn folders_whose_names_differ_only_in_punctuation_get_different_ids() {
+    let home = tmp("ids");
+    for n in [".codex-team.one", ".codex-team-one"] {
+        std::fs::create_dir_all(home.join(n)).unwrap();
+        std::fs::write(home.join(n).join("auth.json"), "{}").unwrap();
+    }
+    let a = codex_accounts(&home);
+    let ids: Vec<&str> = a.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert_ne!(ids[0], ids[1], "two folders, two ids");
+    // The first keeps the readable id; the other gets one made from its folder, the same every time.
+    assert!(ids.contains(&"codex-team-one"));
+    assert_eq!(codex_accounts(&home).iter().map(|x| x.id.clone()).collect::<Vec<_>>(), ids);
+    // A lone folder keeps today's id: nothing moves for anyone without a clash.
+    let solo = tmp("ids-solo");
+    std::fs::create_dir_all(solo.join(".codex-team.one")).unwrap();
+    std::fs::write(solo.join(".codex-team.one").join("auth.json"), "{}").unwrap();
+    assert_eq!(codex_accounts(&solo)[0].id, "codex-team-one");
+}
+
+#[test]
+fn unique_ids_depend_on_the_folder_not_on_the_order() {
+    let taken: HashSet<String> = ["a".to_string()].into();
+    let x = unique_id("a", Some("C:\\Users\\u\\.codex-a.1"), &taken);
+    assert_eq!(x, format!("a-{}", dir_hash("C:\\Users\\u\\.codex-a.1")));
+    assert_eq!(unique_id("a", Some("c:/users/u/.codex-a.1/"), &taken), x, "the same folder however it is spelled");
+    assert_ne!(unique_id("a", Some("C:\\other\\.codex-a.1"), &taken), x, "same name, another parent");
+    assert_eq!(unique_id("b", Some("C:\\x"), &taken), "b");
+    let more: HashSet<String> = ["a".to_string(), x.clone()].into();
+    assert_eq!(unique_id("a", Some("C:\\Users\\u\\.codex-a.1"), &more), format!("{x}-2"));
+    // The same numbers as secondopinion.ts (its test checks these too).
+    assert_eq!(dir_hash(""), "811c9dc5");
+    assert_eq!(dir_hash("C:\\Users\\u\\.codex-team.one"), dir_hash("c:/users/u/.codex-team.one"));
+    assert_eq!(dir_hash("a"), "e40c292c");
+    assert_eq!(dir_hash("C:\\Users\\Ñu\\.codex-team.one"), "df4b73e8", "UTF-8 bytes, lower case");
+}
+
+#[test]
+fn a_saved_config_with_a_shared_id_is_repaired_once_and_its_records_forgotten() {
+    let mut v = json!({ "providers": {}, "models": {}, "accounts": [
+        { "id": "codex-team-one", "dir": "C:\\u\\.codex-team.one", "type": "codex", "enabled": true },
+        { "id": "codex-team-one", "dir": "C:\\u\\.codex-team-one", "type": "codex", "enabled": true },
+        { "id": "codex-team-one", "dir": "C:\\u\\.antigravity-x", "enabled": true },
+        { "id": "default", "dir": null, "type": "codex" },
+        { "id": "other", "dir": "c:/u/.codex-team.one/", "type": "codex" },
+        { "id": 7, "dir": "C:\\u\\.codex-7", "type": "codex" },
+    ]});
+    let (changed, forget) = repair_account_ids(&mut v);
+    assert!(changed);
+    assert_eq!(forget, ["codex:codex-team-one"], "the shared id's quota and live-test records may be the other folder's");
+    let accs = v["accounts"].as_array().unwrap();
+    let ids: Vec<&str> = accs.iter().map(|a| a["id"].as_str().unwrap()).collect();
+    assert_eq!(accs.len(), 5, "the same folder twice keeps one entry: {ids:?}");
+    assert_eq!(ids[0], "codex-team-one", "the first keeps the id (what a pinned or follow-up call found until now)");
+    assert_eq!(ids[1], format!("codex-team-one-{}", dir_hash("C:\\u\\.codex-team-one")));
+    assert_eq!(ids[2], "codex-team-one", "another type (missing = agy) is another namespace");
+    assert_eq!(ids[4], "7", "the addon reads ids as text");
+    assert_eq!(duplicate_account(&v), None);
+    let before = v.clone();
+    assert_eq!(repair_account_ids(&mut v), (false, vec![]), "running it again changes nothing");
+    assert_eq!(v, before);
+}
+
+#[test]
+fn the_repair_runs_with_the_files_and_drops_the_records_of_the_shared_id() {
+    let p = paths(&tmp("repair-files"));
+    std::fs::create_dir_all(&p.data).unwrap();
+    let cfg = json!({ "providers": { "codex": { "type": "codex" } }, "models": {}, "accounts": [
+        { "id": "x", "dir": "C:\\u\\.codex-x.1", "type": "codex" }, { "id": "x", "dir": "C:\\u\\.codex-x-1", "type": "codex" } ]});
+    std::fs::write(p.data.join("models.json"), cfg.to_string()).unwrap();
+    std::fs::write(p.data.join("probes.json"), r#"{"codex:x":{"writeBlocked":true},"agy:x":{"writeBlocked":true}}"#).unwrap();
+    std::fs::write(p.data.join("quota.json"), r#"{"codex:x":{"exhausted":1},"codex:y":{}}"#).unwrap();
+    ensure_files(&p).unwrap();
+    let v = read_json(&p.data.join("models.json"));
+    assert_eq!(duplicate_account(&v), None);
+    let probes = read_json(&p.data.join("probes.json"));
+    assert!(probes.get("codex:x").is_none() && probes.get("agy:x").is_some(), "{probes}");
+    let quota = read_json(&p.data.join("quota.json"));
+    assert!(quota.get("codex:x").is_none() && quota.get("codex:y").is_some(), "{quota}");
+    // Saving a config that still has one is refused (the card never sends it; a hand edit could).
+    assert!(duplicate_account(&cfg).is_some());
+}
+
+#[test]
+fn the_server_learns_the_user_folder_only_when_it_is_not_the_profile() {
+    let home = PathBuf::from("C:\\Users\\u");
+    assert_eq!(user_home_env(&home, Some(&home)), None, "ordinary entries carry no path that could go stale");
+    assert_eq!(user_home_env(&home, Some(Path::new("C:\\Users\\other"))), Some(("SECOND_OPINION_USER_HOME".to_string(), "C:\\Users\\u".to_string())));
+    let p = paths(Path::new("C:\\datos"));
+    let t = AgentTarget { id: "codex:x".into(), provider: "codex", label: "x".into(), dir: "C:\\cx".into(), is_default: false, state: "off", error: None };
+    let d = def_for(&t, &p, None, user_home_env(&home, Some(Path::new("C:\\elsewhere"))));
+    assert!(d.env.iter().any(|k| k.key == "SECOND_OPINION_USER_HOME" && k.value == "C:\\Users\\u"));
 }

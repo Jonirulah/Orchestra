@@ -30,8 +30,9 @@ function withStatuses<T>(m: Record<string, AgyHooksStatus | undefined>, fn: () =
 test('a pane is hooked only when its Antigravity account has the plugin', () => {
   const a = agyPane('p1', 'a');
   assert.equal(agyHookedPane(a), false, 'nothing known yet');
-  for (const state of ['absent', 'foreign', 'unavailable'] as const) assert.equal(withStatuses({ a: status(state) }, () => agyHookedPane(a)), false, state);
-  for (const state of ['current', 'outdated'] as const) assert.equal(withStatuses({ a: status(state) }, () => agyHookedPane(a)), true, state);
+  for (const state of ['absent', 'foreign', 'unavailable', 'incomplete'] as const) assert.equal(withStatuses({ a: status(state) }, () => agyHookedPane(a)), false, state);
+  // An edited plugin is still installed: the user's edits run there.
+  for (const state of ['current', 'outdated', 'modified'] as const) assert.equal(withStatuses({ a: status(state) }, () => agyHookedPane(a)), true, state);
   withStatuses({ a: status('current') }, () => {
     assert.equal(agyHookedPane(agyPane('p2', 'b')), false, 'another account');
     assert.equal(agyHookedPane({ ...a, kind: 'terminal' }), false, 'not an agent pane');
@@ -101,6 +102,11 @@ test('the settings row: what can be done in each state', () => {
   assert.deepEqual(agyRow(status('foreign')), { tone: 'warn', label: 'agyhooks.state.foreign', actions: [] });
   assert.deepEqual(agyRow(status('unavailable')), { tone: 'muted', label: 'agyhooks.state.unavailable', actions: [] });
   assert.deepEqual(agyRow({ ...status('current'), state: 'weird' as never }).actions, []);
+  // Files the user edited: Update and Remove are there, and the row names the files (the view asks before touching them).
+  assert.deepEqual(agyRow({ ...status('modified'), modified: ['hook.cmd'] }), { tone: 'warn', label: 'agyhooks.state.modified', actions: ['update', 'remove'], edited: ['hook.cmd'] });
+  assert.ok(agyRow(status('modified')).edited?.length, 'a modified state always asks, even without the list');
+  assert.equal(agyRow(status('outdated')).edited, undefined, 'an untouched older plugin updates without asking');
+  assert.deepEqual(agyRow(status('incomplete')), { tone: 'warn', label: 'agyhooks.state.incomplete', actions: ['install', 'remove'] });
 });
 
 test('what was not verified live is shown as experimental', () => {

@@ -9,7 +9,7 @@
   import SettingsAgyHooks from './SettingsAgyHooks.svelte'; // agents-x (agy-x)
   import SettingsCodexHooks from './SettingsCodexHooks.svelte'; // codex-x
   import {
-    accountRows, canActivate, configWithRows, effortApplies, EFFORTS, healthRows, modelHealth, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, IMAGE_LIMITS,
+    accountRows, canActivate, configWithRows, effortApplies, EFFORTS, healthRows, modelHealth, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, uniqueAccountId, validate, withAccounts, IMAGE_LIMITS,
     type AccountKind, type DoctorReport, type Health, type AccountRow, type ImageLimitKey, type Issue, type ModelRow, type SoConfig, type SoStatus,
   } from '../lib/secondopinion.ts';
 
@@ -148,8 +148,13 @@
     const dir = newFolder[kind].trim();
     if (!dir) return;
     try {
-      const id = await so.soCheckDir(kind, dir);
-      const row: AccountRow = { id, label: id, dir, detected: false, enabled: true };
+      const base = await so.soCheckDir(kind, dir);
+      const list = kind === 'agy' ? google : kind === 'codex' ? codexAcc : claudeAcc;
+      const same = (d: string) => d.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+      if (list.some((r) => r.dir && same(r.dir) === same(dir))) { msg = { ok: false, text: t('addons.so.errSameFolder') }; return; }
+      // Its own id, even when its name differs from another account's only in punctuation.
+      const id = uniqueAccountId(base, dir, new Set(list.map((r) => r.id)));
+      const row: AccountRow = { id, label: base, dir, detected: false, enabled: true };
       if (kind === 'agy') { google = [...google, row]; void refreshUsage(row, true); } else if (kind === 'codex') codexAcc = [...codexAcc, row]; else claudeAcc = [...claudeAcc, row];
       newFolder = { ...newFolder, [kind]: '' };
     } catch (e) {

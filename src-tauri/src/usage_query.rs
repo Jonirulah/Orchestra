@@ -16,6 +16,10 @@
 //!   `http://127.0.0.1:<port>/…` or `http://localhost:<port>/…` (tests; the
 //!   `ORCHESTRA_USAGE_URL` variable, rejected if it isn't loopback).
 //! - Read-only: a single GET.
+//! - Consent is checked by Rust, not only by the UI: turning the query off moves the consent generation on, and a batch
+//!   of an older generation stops before its next credential read, renewal or request (`usage_consent`).
+//! - One request per account at a time: the account is reserved atomically before its credentials are read; a second
+//!   caller waits for that request and gets its result instead of sending its own.
 //!
 //! The API is undocumented: the response reader is tolerant (see `parse_usage`).
 
@@ -25,8 +29,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// Fixed target. There's no way to change it except the loopback override in `resolve_url`.
 pub const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
@@ -46,7 +51,13 @@ const RENEW_RETRY_SEC: f64 = 30.0 * 60.0;
 /// If the token expires before this margin, nothing is sent.
 const EXPIRY_MARGIN_SEC: f64 = 60.0;
 const MAX_BACKOFF_SEC: f64 = 30.0 * 60.0;
+/// Requests per pass. The accounts left out are the first of the next pass (least recently served first).
 const MAX_ACCOUNTS: usize = 32;
+/// How long a caller waits for the request of the same account that is already running (renewal + request + margin).
+const SHARED_WAIT: Duration = Duration::from_secs(45);
+/// Granularity of the waits (spacing, shared request) at which a withdrawn consent is noticed.
+const TICK: Duration = Duration::from_millis(50);
+const CANCELLED: &str = "usage query turned off";
 
 // ---------- secret ----------
 
@@ -85,6 +96,8 @@ pub enum Status {
     Unauthorized,
     RateLimited,
     Error,
+    /// Not served in this pass (over the per-pass limit): first in line for the next one. No request was made.
+    Deferred,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -500,6 +513,32 @@ fn http_get(url: &str, token: &Secret, connect: Duration, total: Duration) -> Re
     Ok(HttpResp { status, body, truncated })
 }
 
+// ---------- consent ----------
+
+/// What the user's switch says, as Rust last heard it. Every change moves `generation` on, so a batch started under
+/// an older one stops (even if an "on" and an "off" crossed on their way here, the batch in flight is never the one
+/// that continues). A batch is allowed only while `enabled` and its generation is the current one.
+struct Consent {
+    enabled: bool,
+    generation: u64,
+}
+
+static CONSENT: Mutex<Consent> = Mutex::new(Consent { enabled: false, generation: 0 });
+
+/// The switch changed (or was armed again): returns the generation a new batch must carry.
+pub fn set_consent(on: bool) -> u64 {
+    let mut c = CONSENT.lock().unwrap_or_else(|e| e.into_inner());
+    c.enabled = on;
+    c.generation = c.generation.wrapping_add(1);
+    c.generation
+}
+
+/// May a batch of generation `generation` go on?
+pub fn consent_live(generation: u64) -> bool {
+    let c = CONSENT.lock().unwrap_or_else(|e| e.into_inner());
+    c.enabled && c.generation == generation
+}
+
 // ---------- per-account state ----------
 
 #[derive(Default)]
@@ -510,11 +549,39 @@ struct AcctState {
     last: Option<UsageResult>,
     /// Until when a failed renewal isn't retried automatically.
     renew_retry_at: f64,
+    /// A caller holds this account (between its floor check and the end of its request).
+    in_flight: bool,
+    /// Moves on every time a reservation ends; with `outcome` (the result of the request it made, if it made one), what
+    /// a waiting caller gets.
+    seq: u64,
+    outcome: Option<UsageResult>,
+    /// Position in the serving order: lower = served longer ago (0 = never).
+    served: u64,
 }
 
-/// In-memory state of the queries (60 s floor and wait after 429 / 5xx).
+/// In-memory state of the queries (60 s floor, wait after 429 / 5xx, the request in flight per account, and the
+/// serving order of the passes).
 #[derive(Default)]
-pub struct Tracker(Mutex<HashMap<String, AcctState>>);
+pub struct Tracker(Mutex<HashMap<String, AcctState>>, Condvar, AtomicU64);
+
+/// Ends a reservation however `fetch_one` returns: frees the account, leaves its outcome for whoever waited, wakes them.
+struct Reservation<'a> {
+    tracker: &'a Tracker,
+    id: &'a str,
+    outcome: Option<UsageResult>,
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        let mut map = self.tracker.0.lock().unwrap_or_else(|e| e.into_inner());
+        let st = map.entry(self.id.to_string()).or_default();
+        st.in_flight = false;
+        st.seq = st.seq.wrapping_add(1);
+        st.outcome = self.outcome.take();
+        drop(map);
+        self.tracker.1.notify_all();
+    }
+}
 
 static TRACKER: LazyLock<Tracker> = LazyLock::new(Tracker::default);
 
@@ -530,6 +597,8 @@ pub struct Env<'a> {
     /// If the token expired, how to ask Claude Code to renew it (receives the account folder; `true` = finished OK).
     /// `None` = no renewal.
     pub renewer: Option<&'a dyn Fn(&str) -> bool>,
+    /// Is the user's consent for this batch still in force? Checked before each credential read, renewal and request.
+    pub live: &'a dyn Fn() -> bool,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -585,19 +654,61 @@ pub fn fetch_one(env: &Env, tracker: &Tracker, acct: &AccountIn, interval_min: u
     if !valid_id(id) {
         return (res("", Status::Error, now, Some("invalid account id")), false);
     }
-    // 1. 60 s floor (10 s if by hand) and wait: returns the last known result, without touching the network.
-    {
-        let map = tracker.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(st) = map.get(id) {
-            let gap = if env.force { FORCE_GAP_SEC } else { MIN_GAP_SEC };
-            if st.last_request > 0.0 && (now - st.last_request < gap || (!env.force && now < st.skip_until)) {
-                if let Some(last) = &st.last {
-                    return (last.clone(), false);
+    if !(env.live)() {
+        return (res(id, Status::Error, now, Some(CANCELLED)), false);
+    }
+    // 1. Under one lock: share the request already running for this account, or apply the 60 s floor (10 s if by
+    //    hand) and the wait after errors, or reserve the account. Nothing is read or sent before this.
+    let mut map = tracker.0.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let st = map.entry(id.to_string()).or_default();
+        if st.in_flight {
+            let seq = st.seq;
+            let deadline = Instant::now() + SHARED_WAIT;
+            loop {
+                map = tracker.1.wait_timeout(map, TICK).unwrap_or_else(|e| e.into_inner()).0;
+                let st = map.entry(id.to_string()).or_default();
+                if st.seq != seq {
+                    if let Some(o) = &st.outcome {
+                        return (UsageResult { account_id: id.to_string(), ..o.clone() }, false);
+                    }
+                    break;
+                }
+                if !(env.live)() {
+                    return (res(id, Status::Error, now, Some(CANCELLED)), false);
+                }
+                if Instant::now() >= deadline {
+                    return (res(id, Status::Error, now, Some("another query of this account is still running")), false);
                 }
             }
+            continue;
         }
+        let gap = if env.force { FORCE_GAP_SEC } else { MIN_GAP_SEC };
+        if st.last_request > 0.0 && (now - st.last_request < gap || (!env.force && now < st.skip_until)) {
+            // Never the network inside the floor, even when there is no result to show yet.
+            let last = st.last.clone().unwrap_or_else(|| res(id, Status::Error, now, Some("queried moments ago; try again shortly")));
+            return (last, false);
+        }
+        st.in_flight = true;
+        break;
     }
+    drop(map);
+    let mut reservation = Reservation { tracker, id, outcome: None };
+    let (result, requested) = fetch_reserved(env, tracker, acct, interval_min, now);
+    // Only a request that was made is shared: a caller that waited for one that sent nothing (no credentials, an
+    // expired token it was not allowed to renew, a withdrawn consent) goes on with its own options.
+    reservation.outcome = requested.then(|| result.clone());
+    (result, requested)
+}
+
+/// The rest of [`fetch_one`], with the account reserved.
+fn fetch_reserved(env: &Env, tracker: &Tracker, acct: &AccountIn, interval_min: u32, now: f64) -> (UsageResult, bool) {
+    let id = acct.id.as_str();
+    let cancelled = || (res(id, Status::Error, now, Some(CANCELLED)), false);
     // 2. Credentials: if they're unusable, nothing is sent. Expired: Claude Code is asked to renew them (if allowed).
+    if !(env.live)() {
+        return cancelled();
+    }
     let token = match read_token(&acct.dir, now) {
         Ok(t) => t,
         Err((Status::Expired, msg)) => match renew(env, tracker, acct, now) {
@@ -606,7 +717,10 @@ pub fn fetch_one(env: &Env, tracker: &Tracker, acct: &AccountIn, interval_min: u
         },
         Err((status, msg)) => return (res(id, status, now, Some(msg)), false),
     };
-    // 3. A single request.
+    // 3. A single request, if the consent still holds right now.
+    if !(env.live)() {
+        return cancelled();
+    }
     {
         let mut map = tracker.0.lock().unwrap_or_else(|e| e.into_inner());
         map.entry(id.to_string()).or_default().last_request = now;
@@ -670,31 +784,70 @@ fn renew(env: &Env, tracker: &Tracker, acct: &AccountIn, now: f64) -> Result<Sec
     const FAILED: &str = "Claude Code could not renew the sign-in; open Claude in that account";
     let Some(renewer) = env.renewer else { return Err(None) };
     let id = acct.id.as_str();
+    // Running `claude` for an account is part of what the consent covers.
+    if !(env.live)() {
+        return Err(Some(CANCELLED));
+    }
     {
         let map = tracker.0.lock().unwrap_or_else(|e| e.into_inner());
         if !env.force && map.get(id).is_some_and(|st| now < st.renew_retry_at) {
             return Err(Some(FAILED));
         }
     }
-    let token = if renewer(&acct.dir) { read_token(&acct.dir, now).ok() } else { None };
+    let renewed = renewer(&acct.dir);
+    // The switch may have gone off while Claude Code ran: the new token is not read then.
+    if !(env.live)() {
+        return Err(Some(CANCELLED));
+    }
+    let token = if renewed { read_token(&acct.dir, now).ok() } else { None };
     let mut map = tracker.0.lock().unwrap_or_else(|e| e.into_inner());
     let st = map.entry(id.to_string()).or_default();
     st.renew_retry_at = if token.is_some() { 0.0 } else { now + RENEW_RETRY_SEC };
     token.ok_or(Some(FAILED))
 }
 
-/// Queries several accounts, one after another.
+/// Waits `d` in short steps; `false` as soon as the consent is withdrawn.
+fn pause(env: &Env, d: Duration) -> bool {
+    let end = Instant::now() + d;
+    while Instant::now() < end {
+        if !(env.live)() {
+            return false;
+        }
+        std::thread::sleep(TICK.min(end.saturating_duration_since(Instant::now())));
+    }
+    (env.live)()
+}
+
+/// Queries several accounts, one after another: at most [`MAX_ACCOUNTS`] per pass, those served longest ago first
+/// (input order among equals), so every account gets its turn. The rest come back as `deferred`, with no request.
+/// Stops as soon as the consent is withdrawn (what was not reached is left out).
 pub fn fetch_all(env: &Env, tracker: &Tracker, accounts: &[AccountIn], interval_min: u32, now: impl Fn() -> f64) -> Vec<UsageResult> {
+    let accounts = &accounts[..accounts.len().min(1024)];
+    let mut order: Vec<usize> = (0..accounts.len()).collect();
+    {
+        let map = tracker.0.lock().unwrap_or_else(|e| e.into_inner());
+        order.sort_by_key(|&i| map.get(accounts[i].id.as_str()).map_or(0, |s| s.served));
+    }
     let mut out = Vec::new();
     let mut prev_requested = false;
-    for a in accounts.iter().take(MAX_ACCOUNTS) {
-        if prev_requested && !env.spacing.is_zero() {
-            std::thread::sleep(env.spacing);
+    for &i in order.iter().take(MAX_ACCOUNTS) {
+        if prev_requested && !env.spacing.is_zero() && !pause(env, env.spacing) {
+            return out;
         }
-        let (r, requested) = fetch_one(env, tracker, a, interval_min, now());
+        if !(env.live)() {
+            return out;
+        }
+        // Served when its turn comes (a pass cut short leaves the rest first in line).
+        if valid_id(&accounts[i].id) {
+            let mut map = tracker.0.lock().unwrap_or_else(|e| e.into_inner());
+            map.entry(accounts[i].id.clone()).or_default().served = tracker.2.fetch_add(1, Ordering::Relaxed) + 1;
+        }
+        let (r, requested) = fetch_one(env, tracker, &accounts[i], interval_min, now());
         prev_requested = requested;
         out.push(r);
     }
+    let t = now();
+    out.extend(order.iter().skip(MAX_ACCOUNTS).filter(|&&i| valid_id(&accounts[i].id)).map(|&i| res(&accounts[i].id, Status::Deferred, t, Some("queued for the next pass"))));
     out
 }
 
@@ -702,8 +855,16 @@ fn unix_now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0).floor()
 }
 
+/// The UI's usage switch, as it changes (and each time polling is armed again). Off stops the batch in flight before
+/// its next credential read, renewal or request. Returns the generation that `usage_fetch` must carry.
+#[tauri::command]
+pub fn usage_consent(on: bool) -> u64 {
+    set_consent(on)
+}
+
 /// Asks Anthropic for each account's usage and stores it in `quota/<account>.json`.
-/// Only called from the UI when the user has enabled it (or presses «Test now» / refresh).
+/// Only called from the UI when the user has enabled it (or presses «Test now» / refresh), with the generation that
+/// `usage_consent(true)` returned: a batch of another generation, or with the switch off, does nothing.
 /// `force` = requested by hand (10 s floor, no wait after errors); `renew` = if the token expired, ask Claude Code to renew it.
 #[tauri::command]
 pub async fn usage_fetch(
@@ -712,7 +873,11 @@ pub async fn usage_fetch(
     interval_min: Option<u32>,
     force: Option<bool>,
     renew: Option<bool>,
+    generation: u64,
 ) -> Result<Vec<UsageResult>, String> {
+    if !consent_live(generation) {
+        return Ok(Vec::new());
+    }
     let base: PathBuf = crate::store::base_dir(&app)?;
     let url = resolve_url(std::env::var(URL_ENV).ok().as_deref()).map_err(str::to_string)?;
     let interval = interval_min.unwrap_or(5).clamp(2, 30);
@@ -727,6 +892,7 @@ pub async fn usage_fetch(
             spacing: Duration::from_millis(400),
             force,
             renewer: renew.then_some(renewer),
+            live: &move || consent_live(generation),
         };
         fetch_all(&env, &TRACKER, &accounts, interval, unix_now)
     })

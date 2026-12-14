@@ -324,6 +324,27 @@ not signed in, and only an allow-list of fields is kept: model group name, windo
 (at most 8 buckets). Known limits: commands that the agent runs also see the account folder as their `USERPROFILE`, and `agy` keeps a
 shared file in `%APPDATA%\antigravity\credential-user-scope` for every account (Orchestra does not touch it).
 
+## Second Opinion addon: which account an advisor runs as
+
+The `second-opinion` server runs with the environment of the session that called it, which belongs to whatever account that
+session is (Orchestra writes a Codex account's folder into its `CODEX_HOME`; an Antigravity account's session has its own
+`USERPROFILE` and file tokens). So the variables that choose an account folder are never handed down: every advisor process
+(consults, `agy usage` probes, the health check, the live test) gets the folder of the account ticked in the card, Default
+included, and `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `USERPROFILE` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` are reset first. (Other
+variables of the caller, such as an API key set in its environment, still reach the advisor as before.) Default means your own
+`~\.codex`, `~\.claude` and profile, with the user folder taken from the OS account (`os.userInfo()`), not from the folder
+variables of the caller; only Orchestra's isolated test profile (`ORCHESTRA_SO_HOME`) passes another one, written by Orchestra into
+the server's registered entry as `SECOND_OPINION_USER_HOME`. Two details: a server launched by another agent than Codex keeps a
+`CODEX_HOME` it inherited for Default Codex (there it can only be your own user-wide setting, which Orchestra's Default Codex
+panes follow too), and a Default `~\.codex` that does not exist yet is left unset rather than named (Codex refuses a `CODEX_HOME`
+that does not exist, and creates `~\.codex` itself).
+The folders of the Default accounts are also refused as project folders, like the other account folders.
+
+Accounts are told apart by type and id (quota and exhaustion records, live-test results, pinned and follow-up calls). Two
+folders get different ids even when their names differ only in punctuation; a saved config where two accounts of one type share
+an id is repaired when the card opens (the first keeps it; the records kept under it are dropped, since they may be the other
+folder's), cannot be saved, and is refused by the server instead of picking one.
+
 ## Second Opinion addon: project folders never start processes
 
 The advisors with tools read a project folder through their own CLI (`agy --add-dir`, `codex exec --cd`, `claude -p --add-dir`).
@@ -369,6 +390,10 @@ What it does: one `GET https://api.anthropic.com/api/oauth/usage` per account, s
 10 s total. Redirects are never followed. The response is capped at 256 KB. Never more than one request per account per 60 s, even if
 the UI asks more often; after a 429, a 5xx or a network failure that account is skipped for twice the interval (growing, max 30 min).
 The refresh button in the sidebar (and *Test now*) is a manual request: for it the floor is 10 s and the wait after an error is skipped.
+The floor holds for requests that meet: an account is reserved (in Rust, under one lock) before its credentials are read, and a
+second caller for the same account waits for that request and gets its answer instead of sending its own; inside the floor nothing
+is sent even when there is no earlier answer to show. A pass asks at most 32 accounts, those asked longest ago first; the rest are
+answered *queued* with no request and go first in the next pass.
 Only `https://api.anthropic.com/api/oauth/usage` is a valid destination. The only override, for tests, is
 `ORCHESTRA_USAGE_URL`, and it is rejected unless it is plain `http://127.0.0.1:<port>/…` or `http://localhost:<port>/…`.
 
@@ -399,7 +424,14 @@ Risks you should weigh yourself:
 - Any local process running as your user could already read the same file; this feature does not widen that, but it does make
   Orchestra a network client of Anthropic's API with that token.
 
-Turn it off: the same switch (or *Reset section*). The polling stops immediately; nothing else needs cleaning up.
+Turn it off: the same switch (or *Reset section*). The polling stops immediately, and so does a pass that is running: the switch is
+also held in Rust (`usage_consent`), every change starts a new consent generation, and a pass carries the generation it started
+with. Before each account's credential read, before running `claude auth status` for a renewal and before reading the renewed
+token, right before each request and
+every 50 ms of the pause between accounts, the pass checks that the switch is on and its generation is still the current one, and
+stops otherwise. A request already sent when the switch goes off completes (its result is saved as usual); its result, and
+anything else of that pass, is not shown. With the switch off (or never confirmed since Orchestra started) the backend runs no
+pass at all. Nothing else needs cleaning up.
 
 ## Remote Claude (opt-in): an account token on an SSH host
 

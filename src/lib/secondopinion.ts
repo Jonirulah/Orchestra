@@ -128,33 +128,61 @@ export function validate(cfg: SoConfig, rows: ModelRow[], hasKey: boolean): Issu
   }
   for (const type of ['agy', 'codex', 'claude'] as const) {
     const uses = rows.some((r) => r.enabled && providerKind(cfg, r.provider) === type);
-    const accs = (cfg.accounts || []).filter((a) => a.type === type);
+    const accs = (cfg.accounts || []).filter((a) => (a.type || 'agy') === type);
+    // The addon finds an account (and keeps its quota and live-test records) by type and id: two with one id would mix.
+    const ids = accs.map((a) => String(a.id));
+    const dup = ids.find((id, i) => ids.indexOf(id) !== i);
+    if (dup !== undefined) out.push({ key: 'addons.so.errDupAccount', vars: { id: dup } });
     if (uses && accs.length && !accs.some((a) => a.enabled)) out.push({ key: type === 'agy' ? 'addons.so.errNoGoogle' : type === 'codex' ? 'addons.so.errNoCodexAcc' : 'addons.so.errNoClaudeAcc' });
   }
   return out;
 }
 
+/** FNV-1a (32 bits) of the normalised folder, 8 hex digits: the same as `dir_hash` in second_opinion.rs. */
+export function dirHash(dir: string): string {
+  const norm = dir.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(norm)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+
+/** `base` if no other account has it; otherwise `<base>-<hash of the folder>` (stable: it depends on the folder, not
+ *  on the order), and a counter only if even that is taken. Same rule as `unique_id` in second_opinion.rs. */
+export function uniqueAccountId(base: string, dir: string | null, taken: ReadonlySet<string>): string {
+  if (!taken.has(base)) return base;
+  const h = `${base}-${dirHash(dir ?? 'default')}`;
+  if (!taken.has(h)) return h;
+  for (let n = 2; ; n++) if (!taken.has(`${h}-${n}`)) return `${h}-${n}`;
+}
+
 /**
  * Accounts the server may use (Google through agy, Codex or Claude), in order, with their checkbox. The detected ones + the
  * ones in the config; an account with no entry in the config is off except Default (by default, only Default).
+ * A saved account keeps its id (its folder finds it); a new one gets an id no other row has.
  */
 export interface AccountRow extends LlmAccount { enabled: boolean }
 export function accountRows(detected: LlmAccount[], cfg: SoConfig, type: AccountKind): AccountRow[] {
-  const saved = (cfg.accounts || []).filter((a) => a.type === type);
+  const saved = (cfg.accounts || []).filter((a) => (a.type || 'agy') === type);
   const key = (a: { id: string; dir: string | null }) => (a.dir ? a.dir.toLowerCase() : 'default');
   const byKey = new Map(saved.map((a) => [key(a), a]));
   const rows: AccountRow[] = [];
   // Order: the saved one (it is the rotation order); then the newly detected ones.
   for (const s of saved) {
     const d = detected.find((x) => key(x) === key(s));
-    rows.push({ id: s.id, label: s.label || d?.label || s.id, dir: s.dir, detected: !!d?.detected, enabled: s.enabled });
+    rows.push({ id: String(s.id), label: s.label || d?.label || String(s.id), dir: s.dir, detected: !!d?.detected, enabled: s.enabled });
   }
-  for (const d of detected) if (!byKey.has(key(d))) rows.push({ ...d, enabled: !d.dir && !saved.length });
+  const taken = new Set(rows.map((r) => r.id));
+  for (const d of detected) {
+    if (byKey.has(key(d))) continue;
+    const id = uniqueAccountId(d.id, d.dir, taken);
+    taken.add(id);
+    rows.push({ ...d, id, enabled: !d.dir && !saved.length });
+  }
   return rows;
 }
 
 export function withAccounts(cfg: SoConfig, type: AccountKind, rows: AccountRow[]): SoConfig {
-  const others = (cfg.accounts || []).filter((a) => a.type !== type);
+  const others = (cfg.accounts || []).filter((a) => (a.type || 'agy') !== type);
   return { ...cfg, accounts: [...others, ...rows.map((r) => ({ id: r.id, label: r.label, dir: r.dir, enabled: r.enabled, type }))] };
 }
 

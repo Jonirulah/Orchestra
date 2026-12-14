@@ -863,7 +863,8 @@ Claude accounts show **5 h** and **7 d** bars with time to reset in the sidebar.
 2. **Usage query** (opt-in; Settings → Agents → *Usage from Anthropic* → *Check usage for all accounts*): works for every signed-in
    account, even with no terminal open. Turning it on needs an explicit confirmation, because this is the only feature that reads
    Claude's sign-in token and asks Anthropic's servers for your usage (read-only). Choose the interval (2–30 min); **Test now** shows
-   the answer. Details: [SECURITY.md](SECURITY.md#usage-query-opt-in).
+   the answer. Turning it off stops a pass that is running (before the next account). At most 32 accounts are asked per pass; with
+   more, the rest show *Queued* and go first in the next pass. Details: [SECURITY.md](SECURITY.md#usage-query-opt-in).
 
 Related Agents settings: *Account selection policy* (also in the sidebar via **Claude · auto**), *Warn when an account nears its 5 h
 limit*, *Resume Claude conversations on restart* and *Auto-compact when away* (experimental). Auto-compact never types over a
@@ -989,6 +990,11 @@ closed. It is **off** until you tick an account and confirm.
 - **Which Google accounts it uses**: the Antigravity accounts (Default and every `~/.antigravity-<name>` folder, or a folder you
   add) used for the Gemini models, in order. When one has its 5-hour quota used up (`agy usage`, read at most once a minute unless
   you press refresh), the next one is used; if none is left, the agent gets an error that lists the accounts tried.
+- **Which account an advisor runs as**: always the one ticked in the card, whatever account the asking session is. *Default*
+  means your own `~\.codex` (or a `CODEX_HOME` you set for your whole user), `~\.claude` or profile, even when a session of
+  another Codex, Claude or Antigravity account asks.
+  Each account has its own id; two folders whose names differ only in punctuation (`.codex-team.one`, `.codex-team-one`) get
+  different ids, and a config where two accounts share one is repaired when you open the card.
 - **Models**: turn models on or off, rename them, pick the provider (Antigravity, Codex, OpenRouter or a local OpenAI-compatible
   server), the model id (the Antigravity list comes from `agy models`) and the effort; choose the default for `ask` and the panel
   of `ask_panel`, and the limits (context size, output tokens, timeout). Changes apply on the next call; the model list shown in
@@ -1376,6 +1382,11 @@ that you install per account. Orchestra never installs it by itself.
   been opened with Antigravity at least once.
 - **Remove**: **Remove** on the same card deletes those files and the folders the install created, so the configuration is byte
   for byte what it was. Files you added to that folder yourself are kept. Deleting the folder by hand has the same effect.
+- **Your edits are kept**: `.orchestra-install.json` also holds a SHA-256 of each file Orchestra wrote. If you edit one of them (for
+  example to adapt `hook.cmd` to a new agy), the card says *installed, with files you edited* and names them. **Update** and
+  **Remove** then ask first and copy your files to `agy-plugin-backups\<account>\<time>\` in Orchestra's data folder before
+  replacing or deleting them (the toast gives the path); a plugin you did not edit updates without asking. An install that was
+  interrupted shows *partly installed* and **Install** finishes it.
 - **Restart once**: agy reads its plugins when it starts, and a terminal gets Orchestra's variables when it is opened. Restart the
   account's Antigravity terminals after installing or removing; one that was already open and is in the mode says
   **restart to apply**.

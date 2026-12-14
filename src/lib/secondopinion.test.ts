@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  accountRows, canActivate, configWithRows, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, healthRows, modelHealth,
+  accountRows, canActivate, configWithRows, dirHash, uniqueAccountId, providerKind, quotaOf, registerPlan, rowsFromConfig, sameFamily, validate, withAccounts, healthRows, modelHealth,
   type AgentTarget, type SoConfig, type DoctorReport,
 } from './secondopinion.ts';
 
@@ -151,4 +151,48 @@ test('health rows: one per provider, one per account when there are several; quo
   assert.equal(modelHealth(rep, 'nope'), null);
   assert.deepEqual(healthRows({ error: 'node-missing' }), []);
   assert.deepEqual(healthRows(null), []);
+});
+
+test('account ids: a saved one keeps its id; a new one never takes an id that is already there', () => {
+  const c = template();
+  // Saved before the fix: `.codex-team.one` got `codex-team-one`. Now a `.codex-team-one` folder shows up with that id.
+  c.accounts = [{ id: 'codex-team-one', label: 'codex-team-one', dir: 'C:\\u\\.codex-team.one', enabled: true, type: 'codex' }];
+  const det = [
+    { id: 'codex-team-one', label: 'codex-team-one', dir: 'C:\\u\\.codex-team.one', detected: true },
+    { id: 'codex-team-one', label: 'codex-team-one', dir: 'C:\\u\\.codex-team-one', detected: true },
+  ];
+  const r = accountRows(det, c, 'codex');
+  assert.equal(r.length, 2);
+  assert.equal(r[0].id, 'codex-team-one', 'the saved account keeps its id');
+  assert.equal(r[1].id, `codex-team-one-${dirHash('C:\\u\\.codex-team-one')}`, 'the new one gets one made from its folder');
+  assert.deepEqual(keys(withAccounts(c, 'codex', r)), [], 'what the card saves passes its own check');
+  // A config edited by hand with two of them: refused at save.
+  const bad = withAccounts(c, 'codex', [r[0], { ...r[1], id: r[0].id }]);
+  assert.ok(keys(bad).includes('addons.so.errDupAccount'));
+  // Accounts with no type are Google ones (as the addon reads them).
+  const untyped = { ...c, accounts: [{ id: 'x', label: 'x', dir: 'C:\\a', enabled: true }, { id: 'x', label: 'x', dir: 'C:\\b', enabled: true, type: 'agy' }] } as unknown as SoConfig;
+  assert.ok(keys(untyped).includes('addons.so.errDupAccount'));
+});
+
+test('account ids: the folder hash is the one second_opinion.rs computes', () => {
+  // Same vectors as the Rust test `unique_ids_depend_on_the_folder_not_on_the_order`.
+  assert.equal(dirHash(''), '811c9dc5');
+  assert.equal(dirHash('a'), 'e40c292c');
+  assert.equal(dirHash('C:\\Users\\Ñu\\.codex-team.one'), 'df4b73e8', 'UTF-8 bytes, lower case');
+  assert.equal(dirHash('C:\\Users\\u\\.codex-team.one'), dirHash('c:/users/u/.codex-team.one/'));
+  const taken = new Set(['a']);
+  const x = uniqueAccountId('a', 'C:\\Users\\u\\.codex-a.1', taken);
+  assert.equal(x, `a-${dirHash('C:\\Users\\u\\.codex-a.1')}`);
+  assert.notEqual(uniqueAccountId('a', 'C:\\other\\.codex-a.1', taken), x, 'same name, another parent');
+  assert.equal(uniqueAccountId('b', 'C:\\x', taken), 'b');
+  assert.equal(uniqueAccountId('a', 'C:\\Users\\u\\.codex-a.1', new Set(['a', x])), `${x}-2`);
+});
+
+test('an account saved without a type (older configs) round-trips as a Google one, once', () => {
+  const c = { ...template(), accounts: [{ id: 'antigravity-work', label: 'work', dir: 'C:\\u\\.antigravity-work', enabled: true }] } as unknown as SoConfig;
+  const det = [{ id: 'antigravity-work', label: 'work', dir: 'C:\\u\\.antigravity-work', detected: true }];
+  const next = withAccounts(c, 'agy', accountRows(det, c, 'agy'));
+  assert.equal(next.accounts!.length, 1, JSON.stringify(next.accounts));
+  assert.equal(next.accounts![0].type, 'agy');
+  assert.ok(!keys(next).includes('addons.so.errDupAccount'));
 });

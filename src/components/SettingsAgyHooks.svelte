@@ -10,11 +10,15 @@
 
   /** Account whose button was pressed and has not answered yet. */
   let busy = $state<string | null>(null);
+  /** Update or Remove pressed on an account whose plugin files the user edited: asked once more before anything is touched. */
+  let asking = $state<{ id: string; act: AgyAction } | null>(null);
   onMount(() => { void app.refreshAgyHooks(); });
 
-  const press = async (id: string, act: AgyAction) => {
+  const press = async (id: string, act: AgyAction, edited: string[] | undefined, confirmed = false) => {
+    if (edited?.length && !confirmed) { asking = { id, act }; return; }
+    asking = null;
     busy = id;
-    try { await app.setAgyHooks(id, act !== 'remove'); } finally { busy = null; }
+    try { await app.setAgyHooks(id, act !== 'remove', confirmed); } finally { busy = null; }
   };
   const features = $derived(agyFeatures(app.agyInfo?.caps));
 </script>
@@ -34,10 +38,18 @@
             <span class="ah-state {row.tone}" data-testid="agy-hooks-state">{tk(row.label)}</span>
             <span class="ah-actions">
               {#each row.actions as act (act)}
-                <button type="button" class="btn {act === 'remove' ? 'ghost' : 'primary'}" disabled={busy === a.id} data-testid="agy-hooks-{act}" onclick={() => void press(a.id, act)}>{tk(`agyhooks.${act}`)}</button>
+                <button type="button" class="btn {act === 'remove' ? 'ghost' : 'primary'}" disabled={busy === a.id} data-testid="agy-hooks-{act}" onclick={() => void press(a.id, act, row.edited)}>{tk(`agyhooks.${act}`)}</button>
               {/each}
             </span>
           </div>
+          {#if row.edited}<small class="ah-edited warn" data-testid="agy-hooks-edited">{t('agyhooks.edited', { files: row.edited.join(', ') })}</small>{/if}
+          {#if asking?.id === a.id && row.edited}
+            <div class="ah-confirm" data-testid="agy-hooks-confirm">
+              <small>{t(asking.act === 'remove' ? 'agyhooks.confirm.remove' : 'agyhooks.confirm.update', { files: row.edited.join(', ') })}</small>
+              <button type="button" class="btn primary" disabled={busy === a.id} data-testid="agy-hooks-confirm-yes" onclick={() => asking && void press(a.id, asking.act, row.edited, true)}>{t('agyhooks.confirm.yes')}</button>
+              <button type="button" class="btn ghost" onclick={() => (asking = null)}>{t('agyhooks.confirm.no')}</button>
+            </div>
+          {/if}
           {#if st?.dir}<small class="ah-what" data-testid="agy-hooks-what">{t('agyhooks.what', { files: st.files.join(', '), dir: st.dir })}</small>{/if}
           {#if agyInstalled(st)}
             <label class="ah-level">
@@ -76,6 +88,8 @@
   .ah-state.ok, .ah-caps small.ok { color: var(--ok); }
   .ah-state.warn, .ah-caps small.warn { color: var(--warn); }
   .ah-actions { margin-left: auto; display: flex; gap: 6px; flex: none; }
+  .ah-edited { font-size: 12px; color: var(--warn); }
+  .ah-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .ah-what { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; user-select: text; }
   .ah-level { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
   .ah-level select { margin-left: auto; }
