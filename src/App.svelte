@@ -28,6 +28,8 @@
   import ConsumptionSession from './components/ConsumptionSession.svelte';
   import StateRecovery from './components/StateRecovery.svelte';
   import WindowControls from './components/WindowControls.svelte';
+  import ExitDialog from './components/ExitDialog.svelte';
+  import * as be from './lib/backend.ts';
   import { t } from './lib/i18n.ts';
 
   // A start that throws never leaves the boot text up forever: the recovery screen says what failed (statefile.ts).
@@ -45,6 +47,18 @@
   onMount(() => {
     window.addEventListener('pointerdown', onDragRegionPress, true);
     return () => window.removeEventListener('pointerdown', onDragRegionPress, true);
+  });
+
+  // The window's close and the tray's Quit (lifecycle.rs) come here first: unsaved editors and the final state write are settled
+  // before Orchestra quits. Up before the store is ready: the boot and recovery screens have nothing to save, so they quit at once.
+  onMount(() => {
+    const off = be.onExitRequest((serial, reason) => {
+      be.exitAck(serial);
+      if (!app.ready) { be.appQuit(); return; }
+      void app.requestExit(reason);
+    });
+    void off.then(() => be.exitListening());
+    return () => { void off.then((f) => f()); };
   });
 
   // Nothing reloads or navigates the page: that would drop every terminal view at once (reloadguard.ts). Capture phase for the
@@ -132,6 +146,7 @@
   <ConsumptionSession />
   <!-- After the drawers: with the session usage drawer docked it spans the drawer's width (TopBar.svelte keeps room otherwise). -->
   {#if app.ownTitleBar}<WindowControls />{/if}
+  {#if app.exitDialog}<ExitDialog />{/if}
   {#if app.toastMsg}<div class="toast">{app.toastMsg}</div>{/if}
   <!-- A state write failed: it stays dirty and is retried (persistence.ts); the user sees it until a write succeeds. -->
   {#if app.saveError}

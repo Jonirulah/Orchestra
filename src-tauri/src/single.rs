@@ -105,6 +105,29 @@ pub fn set_exiting() {
     EXITING.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// The lock this copy holds and its folder, from `hold` until `release`.
+static HELD: std::sync::Mutex<Option<(Guard, std::path::PathBuf)>> = std::sync::Mutex::new(None);
+
+/// Keeps the lock taken by `start` until `release` (or until the process ends: Windows closes it then too).
+pub fn hold(g: Guard, dir: std::path::PathBuf) {
+    *HELD.lock().unwrap_or_else(|p| p.into_inner()) = Some((g, dir));
+}
+
+/// The last step of the shutdown (lifecycle.rs): this copy stops answering for good, its `instance.json` goes (a launch made
+/// now does not knock on a closing port) and the lock is closed, so the next copy (an update relaunch) takes the folder at
+/// once. Only after the state is sealed (no more writes) and every service and terminal is stopped. Idempotent.
+pub fn release() {
+    release_with(&EXITING);
+}
+
+fn release_with(exiting: &std::sync::atomic::AtomicBool) {
+    exiting.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some((g, dir)) = HELD.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        let _ = std::fs::remove_file(dir.join(INFO));
+        drop(g);
+    }
+}
+
 /// Asks the copy that holds the lock to show its window. True if it answered.
 pub fn ask_to_show(dir: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(dir.join(INFO)) else { return false };
@@ -258,6 +281,26 @@ mod tests {
 
     fn tmp(tag: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("orch-single-{tag}-{}-{}", std::process::id(), Instant::now().elapsed().as_nanos()))
+    }
+
+    /// The shutdown's last step (lifecycle.rs): `instance.json` goes, the lock is closed (the next copy takes it at once), and
+    /// this copy no longer answers. A second release does nothing.
+    #[test]
+    fn release_drops_the_lock_and_its_port_file() {
+        let d = tmp("release");
+        let Lock::Taken(g) = try_lock(&d) else { panic!("first") };
+        std::fs::write(d.join(INFO), "{}").unwrap();
+        hold(g, d.clone());
+        assert!(matches!(try_lock(&d), Lock::Held), "held while this copy runs");
+        // Its own flag: the process-wide EXITING is read by the other tests' `listen`.
+        static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        release_with(&FLAG);
+        assert!(!d.join(INFO).exists());
+        assert!(FLAG.load(std::sync::atomic::Ordering::SeqCst));
+        let Lock::Taken(g2) = try_lock(&d) else { panic!("the next copy could not take the folder") };
+        release_with(&FLAG); // nothing held any more: no effect
+        drop(g2);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

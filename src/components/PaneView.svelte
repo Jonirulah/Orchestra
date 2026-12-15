@@ -30,8 +30,8 @@
   let { pane, maximized = false }: { pane: Pane; maximized?: boolean } = $props();
 
   let host: HTMLDivElement;
-  let armed = $state(false);
-  let armTimer: number | undefined;
+  // Close (closepane.ts): the store decides and keeps the arm, shared with Ctrl+Shift+W and the sidebar's close buttons.
+  const armed = $derived(app.isCloseArmed(pane.id));
   let acctOpen = $state(false);
   let searching = $state(false);
   let query = $state('');
@@ -107,13 +107,9 @@
     ro.observe(host);
     const onSearch = (e: Event) => { if ((e as CustomEvent).detail === pane.id) void openSearch(); };
     window.addEventListener('orchestra-search', onSearch);
-    // Ctrl+Shift+W (store.handleShortcut): the same as a click on the close button, confirmation included.
-    const onClose = (e: Event) => { if ((e as CustomEvent).detail === pane.id) close(); };
-    window.addEventListener('orchestra-close', onClose);
     return () => {
       ro.disconnect();
       window.removeEventListener('orchestra-search', onSearch);
-      window.removeEventListener('orchestra-close', onClose);
       T.unmount(pane.id);
     };
   });
@@ -180,12 +176,8 @@
     }
     liveArmed = false;
   }
-  let endArmed = $state(false);
-  let endTimer: number | undefined;
-  function endDetached() {
-    if (!endArmed) { endArmed = true; clearTimeout(endTimer); endTimer = window.setTimeout(() => (endArmed = false), 2600); return; }
-    app.closePane(pane.id);
-  }
+  /** End a detached kept session: the same close request (a kept session always asks twice). */
+  function endDetached() { app.requestClosePane(pane.id); }
   // Rename (plan F3.6): double-click on the title. Empty = back to the automatic name.
   let renaming = $state(false);
   let renameText = $state('');
@@ -202,13 +194,7 @@
     renaming = false;
     app.renamePane(pane.id, renameText);
   }
-  function close() {
-    if (!kept && (exited || armed || !app.settings.confirmClose)) { app.closePane(pane.id); return; }
-    if (kept && armed) { app.closePane(pane.id); return; }
-    armed = true;
-    clearTimeout(armTimer);
-    armTimer = window.setTimeout(() => (armed = false), 2200);
-  }
+  function close() { app.requestClosePane(pane.id); }
 
   async function openSearch() {
     searching = true;
@@ -404,7 +390,7 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
           <span class="rtext"><b>{t('lifecycle.detached')}</b><small>{t('lifecycle.detachedHint', { name: pane.remote?.tmux ?? '' })}</small></span>
           <span class="sbtns">
             <button class="btn primary" onclick={() => app.wake(pane.id)}><Icon name="refresh" size={13} /> {t('lifecycle.reattach')}</button>
-            <button class="btn ghost danger" class:armed={endArmed} onclick={endDetached}>{endArmed ? t('lifecycle.endSessionConfirm') : t('lifecycle.endSession')}</button>
+            <button class="btn ghost danger" class:armed onclick={endDetached}>{armed ? t('lifecycle.endSessionConfirm') : t('lifecycle.endSession')}</button>
           </span>
         {:else}
           <span class="rtext"><b>{t('lifecycle.hibernated')}</b><small>{t('lifecycle.hibernatedHint')}</small></span>
@@ -434,13 +420,13 @@ ${t('agents.live.openTitle')}`} onclick={() => ag && app.openConsult(ag)}><Icon 
         <span class="ricon"><Icon name="unplug" size={15} /></span>
         <span class="rtext"><b>{gaveUpText(gaveUp)}</b><small>{t('attention.ssh.gaveUpWhen', { time: fmtClock(gaveUp.at), dur: fmtDowntime(gaveUp.at - gaveUp.since) })}</small></span>
         <button class="btn" onclick={() => app.restartPane(pane.id)}><Icon name="refresh" size={13} /> {t('attention.ssh.restart')}</button>
-        <button class="btn ghost" onclick={() => app.closePane(pane.id)}>{t('attention.ssh.close')}</button>
+        <button class="btn ghost" class:armed onclick={close}>{armed ? (kept ? t('pane.closeKeptConfirm') : t('pane.closeConfirm')) : t('attention.ssh.close')}</button>
       </div>
     {:else if exited && !rc}
       <div class="dead-bar">
         {live?.code !== undefined ? t('pane.exitedCode', { code: live.code }) : t('pane.exited')}
         <button class="btn" onclick={() => app.restartPane(pane.id)}><Icon name="refresh" size={13} /> {t('pane.restart')}</button>
-        <button class="btn ghost" onclick={() => app.closePane(pane.id)}>{t('pane.closePane')}</button>
+        <button class="btn ghost" class:armed onclick={close}>{armed ? (kept ? t('pane.closeKeptConfirm') : t('pane.closeConfirm')) : t('pane.closePane')}</button>
       </div>
     {/if}
     {#if dropOver}<div class="dropmark">{t('pane.dropHere')}</div>{/if}

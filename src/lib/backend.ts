@@ -275,6 +275,28 @@ export async function stateRestoreGeneration(g: Pick<StateGeneration, 'folder' |
   }
   await invoke<string>('state_restore_generation', { folder: g.folder, name: g.name });
 }
+// ---------- quitting (lifecycle.rs): the window's close and the tray's Quit ask the page first ----------
+/** The window's close or the tray's Quit (`serial` is acknowledged with `exitAck`). */
+export function onExitRequest(cb: (serial: number, reason: 'window' | 'tray') => void): Promise<UnlistenFn> {
+  if (!inTauri) return Promise.resolve(() => {});
+  return listen<{ serial: number; reason: string }>('orchestra-exit-request', (e) => cb(e.payload.serial, e.payload.reason === 'tray' ? 'tray' : 'window'));
+}
+/** The page's exit listener is up: Rust asks it from now on instead of quitting without it. */
+export function exitListening(): void {
+  if (inTauri) void invoke('exit_listening').catch(() => {});
+}
+/** The page got exit request `serial` (Rust quits without it after a few seconds otherwise). */
+export function exitAck(serial: number): void {
+  if (inTauri) void invoke('exit_ack', { serial }).catch(() => {});
+}
+/** The page is done (editors saved or discarded, state on disk): quit. */
+export function appQuit(): void {
+  if (inTauri) void invoke('app_quit').catch(() => {});
+}
+/** Shows the window (from the tray) before the page asks something. */
+export function appShow(): void {
+  if (inTauri) void invoke('app_show').catch(() => {});
+}
 /** Quits from the startup recovery screen (the browser demo has nothing to quit). */
 export function bootQuit(): void {
   if (inTauri) void invoke('boot_quit');

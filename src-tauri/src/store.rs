@@ -91,22 +91,59 @@ impl SaveOrder {
 
 /// One state write at a time, in Rust too (saves, loads, restores and quarantines never interleave).
 static SAVES: std::sync::Mutex<SaveOrder> = std::sync::Mutex::new(SaveOrder { epoch: None, seq: 0, rotated_at: None });
-/// Saves that reached the backend and have not finished (counted before they wait for the mutex), for `settle_saves`.
-static PENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Saves that reached the backend and have not finished, and the seal of the shutdown (see `Gate`).
+static GATE: Gate = Gate::new();
+
+/// The way into a state write: counted saves, and the seal of the shutdown (lifecycle.rs) that refuses new ones so no write can
+/// land after the lock is released. A save is counted BEFORE it checks the seal, so each one either sees the seal or is
+/// waited for by `seal` (and it is counted before it waits for the mutex, so a save queued behind another is waited for too).
+struct Gate {
+    pending: std::sync::atomic::AtomicUsize,
+    sealed: std::sync::atomic::AtomicBool,
+}
+
+/// One admitted save: uncounted when dropped.
+struct Admitted<'a>(&'a Gate);
+impl Drop for Admitted<'_> {
+    fn drop(&mut self) {
+        self.0.pending.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Gate {
+    const fn new() -> Self {
+        Gate { pending: std::sync::atomic::AtomicUsize::new(0), sealed: std::sync::atomic::AtomicBool::new(false) }
+    }
+    fn enter(&self) -> Result<Admitted<'_>, String> {
+        self.pending.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let a = Admitted(self);
+        if self.sealed.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(SEALED_ERR.into()); // `a` drops: uncounted
+        }
+        Ok(a)
+    }
+    /// Refuses new saves, then waits (at most `max`) for the admitted ones.
+    fn seal(&self, max: std::time::Duration) {
+        self.sealed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let t0 = std::time::Instant::now();
+        while self.pending.load(std::sync::atomic::Ordering::SeqCst) > 0 && t0.elapsed() < max {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+}
 
 fn saves() -> std::sync::MutexGuard<'static, SaveOrder> {
     SAVES.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Exit (normal or the updater's): waits, at most `max`, for a state write on its way to finish, so the process does not end
-/// in the middle of it (the write is atomic anyway: at worst the previous state stays).
-/// A save already queued behind another counts too (it is counted before it waits for the mutex). A save whose message has not
-/// reached the backend yet is not seen: code that must know the state is on disk awaits `flushState()` in the page.
-pub fn settle_saves(max: std::time::Duration) {
-    let t0 = std::time::Instant::now();
-    while PENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && t0.elapsed() < max {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+/// The error of a save made while Orchestra is closing.
+pub(crate) const SEALED_ERR: &str = "Orchestra is closing: the state was already saved";
+
+/// Exit (normal or the updater's, lifecycle.rs): refuses new state writes and waits, at most `max`, for one on its way, so the
+/// process does not end in the middle of it (the write is atomic anyway: at worst the previous state stays). A save whose
+/// message has not reached the backend yet is not seen: the page awaits `flushState()` before it asks to quit or update.
+pub fn seal_saves(max: std::time::Duration) {
+    GATE.seal(max);
 }
 
 /// Previous valid states kept in `<data dir>/recovery` (`state-<ms>-<nn>.json`), offered when `state.json` is damaged.
@@ -273,10 +310,8 @@ pub(crate) const STALE_PAGE: &str = "This window was reloaded: its state is no l
 /// `epoch` / `seq`: the order of the frontend's snapshots (see `SaveOrder`); without them the write is unconditional.
 #[tauri::command(async)]
 pub fn save_state(app: AppHandle, json: String, epoch: Option<String>, seq: Option<u64>) -> Result<(), String> {
-    PENDING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let r = base_dir(&app).and_then(|dir| save_into(&dir, &json, epoch.as_deref().zip(seq), now_ms(), &mut saves()).map(|_| ()));
-    PENDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    r
+    let _admitted = GATE.enter()?;
+    base_dir(&app).and_then(|dir| save_into(&dir, &json, epoch.as_deref().zip(seq), now_ms(), &mut saves()).map(|_| ()))
 }
 
 /// A previous valid state the recovery dialog offers: a generation (`recovery`) or a pre-import safety copy (`backups`).
@@ -562,6 +597,31 @@ mod tests {
         write_safety_copy, Loaded, SaveOrder, DAMAGED_KEPT, GENERATIONS_KEPT,
     };
     use std::path::PathBuf;
+
+    /// The shutdown's seal (lifecycle.rs): a save after it is refused; one admitted before it is waited for.
+    #[test]
+    fn the_seal_refuses_new_saves_and_waits_for_admitted_ones() {
+        use super::{Gate, SEALED_ERR};
+        let g = Gate::new();
+        let held = g.enter().expect("open before the seal");
+        let t0 = std::time::Instant::now();
+        std::thread::scope(|sc| {
+            sc.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                drop(held);
+            });
+            g.seal(std::time::Duration::from_secs(5));
+            assert!(t0.elapsed() >= std::time::Duration::from_millis(150), "the seal did not wait for the save on its way");
+        });
+        assert_eq!(g.enter().err().as_deref(), Some(SEALED_ERR));
+        assert_eq!(g.pending.load(std::sync::atomic::Ordering::SeqCst), 0, "a refused save is not left counted");
+        // Bounded: a save that never ends does not hold the exit.
+        let g2 = Gate::new();
+        let _stuck = g2.enter().unwrap();
+        let t1 = std::time::Instant::now();
+        g2.seal(std::time::Duration::from_millis(100));
+        assert!(t1.elapsed() < std::time::Duration::from_secs(2));
+    }
 
     #[test]
     fn an_empty_or_missing_variable_changes_nothing() {

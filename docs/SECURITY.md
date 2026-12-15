@@ -84,7 +84,8 @@ Transport and authentication:
   byte, 5 s for the whole header, 10 s for the body, 15 s idle on keep-alive, 5 s to accept a response.
 - The token and the client config are written to a temporary file that is restricted to your user *before* the secret is put in it,
   then renamed. When Orchestra exits it stops the server and empties `claude-mcp.json`, so no stale file points at a port that
-  another process could take later.
+  another process could take later. An update's restart runs the very same shutdown (audit P-25), pending approvals denied
+  included.
 
 What agents can see:
 
@@ -1558,7 +1559,10 @@ every pane twice. The first holds `<data folder>\instance.lock` open with no sha
 whatever path reaches the folder) and listens on `127.0.0.1` on a random port written to `instance.json`. A second launch that cannot
 take the lock connects there, sends `orchestra-show` and exits; the first shows its window. Lines are read with a 64-byte cap and a
 2-second timeout, and the only thing the port does is bring Orchestra's window to the front, so a local program that finds it gains
-nothing else. A copy that is exiting (Quit, an update restart) stops answering, so a launch made meanwhile waits for its lock; a
+nothing else. A copy that is exiting (Quit, an update restart) stops answering, so a launch made meanwhile waits for its lock. The
+lock is released by the last step of the one shutdown (ARCHITECTURE.md, "Closing panes, quitting and shutdown"), after state writes
+are sealed (a late write is refused) and every service and terminal is stopped, so the next copy never shares the folder with a
+writer; a crash leaves it to Windows as before. A
 copy that does not answer within 10 seconds gets a message (Retry / Cancel), never a second process. If the lock cannot be
 opened or tested at all (a data folder that cannot be written, `instance.lock` replaced by a folder, a file system without locks),
 Orchestra retries for 3 seconds and then **refuses to start** with the folder and the reason (Retry / Cancel). It used to start

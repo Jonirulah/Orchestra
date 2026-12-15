@@ -3,7 +3,7 @@
   import { PRESETS, displayName } from '../lib/model.ts';
   import type { Workspace } from '../lib/model.ts';
   import { currentShape, layoutIdOf } from '../lib/gridlayout.ts';
-  import { TAB_DRAG_THRESHOLD, closeNeedsAsk, moveItem, tabDropIndex } from '../lib/tabs.ts';
+  import { TAB_DRAG_THRESHOLD, moveItem, tabDropIndex } from '../lib/tabs.ts';
   import type { CloseImpact } from '../lib/tabs.ts';
   import { hiddenDone, tabMarks } from '../lib/attention.ts';
   import { worstDot } from '../lib/sshdrop.ts';
@@ -50,24 +50,18 @@
     const w = closing && !closing.keep ? app.workspaces.find((x) => x.id === closing!.ids[0]) : undefined;
     return w ? displayName(w.name) : '';
   });
+  // The store decides (requestCloseTabs, the same rule family as a pane's close); this only shows the dialog when it says `ask`.
   function askClose(id: string) {
-    if (app.workspaces.length <= 1) return;
-    if (closeNeedsAsk(app.closeImpactOf([id]), app.settings.confirmClose)) closing = { ids: [id] };
-    else app.closeWorkspace(id);
+    if (app.requestCloseTabs({ ids: [id] }) === 'ask') closing = { ids: [id] };
   }
   function askCloseOthers(id: string) {
-    const ids = app.workspaces.filter((w) => w.id !== id).map((w) => w.id);
-    if (!ids.length) return;
-    if (closeNeedsAsk(app.closeImpactOf(ids), app.settings.confirmClose)) closing = { ids, keep: id };
-    else app.closeOtherWorkspaces(id);
+    if (app.requestCloseTabs({ ids: [], keep: id }) === 'ask') closing = { ids: app.workspaces.filter((w) => w.id !== id).map((w) => w.id), keep: id };
   }
   function confirmClose() {
     const c = closing;
     closing = null;
-    if (!c) return;
     // Only tabs that still exist (one may have been closed meanwhile); "the others" closes whatever else is open now.
-    if (c.keep) { if (app.workspaces.some((w) => w.id === c.keep)) app.closeOtherWorkspaces(c.keep); }
-    else for (const id of c.ids) if (app.workspaces.some((w) => w.id === id)) app.closeWorkspace(id);
+    if (c) app.requestCloseTabs(c, true);
   }
 
   // ---------- reordering tabs by dragging (pointer events: HTML5 drag is kept for files dropped on Windows) ----------

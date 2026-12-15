@@ -65,7 +65,7 @@ export default {
   'topbar.close.body': 'Sus terminales se cierran y se corta este trabajo:',
   'topbar.close.working': 'Agentes trabajando: {n}',
   'topbar.close.waiting': 'Agentes esperando una respuesta: {n}',
-  'topbar.close.kept': 'Sesiones mantenidas vivas: {n}. Cerrar el espacio solo las desconecta: su Claude sigue en marcha en el servidor, sin panel que lo vuelva a enganchar (tmux -L orchestra ls).',
+  'topbar.close.kept': 'Sesiones mantenidas vivas: {n}. Cerrar el espacio solo las desconecta (no las termina, como sí hace cerrar un panel): su Claude sigue en marcha en el servidor, y al reabrirlo desde Pestañas cerradas se vuelve a enganchar (tmux -L orchestra ls).',
   'topbar.close.nothingNow': 'Ya no hay nada en marcha.',
   'topbar.close.hint': 'Para conservar un panel, muévelo antes a otro espacio de trabajo (clic derecho en su cabecera).',
   'topbar.close.cancel': 'Cancelar',

@@ -14,12 +14,13 @@ use std::path::Path;
 use parking_lot::Mutex;
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-/// Update found in the last check, waiting for the user to accept it.
+/// Update found in the last check, waiting for the user to accept it; then, downloaded and verified, waiting for the page to
+/// finish its part of the exit (unsaved editors, final state write) before `update_apply` installs it.
 #[derive(Default)]
-pub struct Pending(Mutex<Option<Update>>);
+pub struct Pending(Mutex<Option<Update>>, Mutex<Option<(Update, Vec<u8>)>>);
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -84,21 +85,11 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
         b = b.endpoints(vec![url]).map_err(|e| e.to_string())?;
     }
     let handle = app.clone();
-    b.on_before_exit(move || shutdown_services(&handle))
+    // On Windows the plugin exits with `exit(0)` right after this, so `RunEvent::Exit` never runs: the one shutdown runs here
+    // (the same as a normal exit, lifecycle.rs). The page already saved its editors and state (`requestExit('update')`).
+    b.on_before_exit(move || crate::lifecycle::shutdown(&handle))
         .build()
         .map_err(|e| e.to_string())
-}
-
-/// The same as `RunEvent::Exit` does, which never runs because the plugin exits with `exit(0)`.
-fn shutdown_services(app: &AppHandle) {
-    // A state write on its way finishes before the installer takes over (bounded; the write is atomic anyway).
-    crate::store::settle_saves(std::time::Duration::from_secs(3));
-    if let Some(m) = app.try_state::<crate::mcp::McpManager>() {
-        m.shutdown();
-    }
-    if let Some(m) = app.try_state::<std::sync::Arc<crate::remote_metrics::Manager>>() {
-        m.shutdown();
-    }
 }
 
 #[tauri::command]
@@ -121,10 +112,10 @@ pub async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result
     Ok(info)
 }
 
-/// Downloads, verifies the signature and installs the version found by `update_check`.
-/// On Windows it doesn't return: the installer closes and reopens Orchestra.
+/// Downloads and verifies the signature of the version found by `update_check`, and keeps it for `update_apply`. Nothing is
+/// closed yet: the page now asks about unsaved editors and writes its state (`requestExit('update')`), and only then applies it.
 #[tauri::command]
-pub async fn update_install(app: AppHandle, pending: State<'_, Pending>, on_event: Channel<Progress>) -> Result<(), String> {
+pub async fn update_download(pending: State<'_, Pending>, on_event: Channel<Progress>) -> Result<(), String> {
     if is_portable() {
         return Err("portable".into());
     }
@@ -147,10 +138,36 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>, on_even
         .map_err(|e| classify(&e))?;
     // `download` only returns the bytes if the signature is valid.
     let _ = on_event.send(Progress::Verified);
-    update.install(bytes).map_err(|e| classify(&e))?;
-    // Outside Windows the plugin doesn't exit by itself: restart (tauri-plugin-process does the same). The new copy must
-    // wait for this one's lock, not ask it to show itself (single.rs).
-    crate::single::set_exiting();
+    *pending.1.lock() = Some((update, bytes));
+    Ok(())
+}
+
+/// The page cancelled the exit (its user kept an unsaved editor): the downloaded update goes back to "found", to be offered again.
+#[tauri::command]
+pub fn update_cancel(pending: State<'_, Pending>) {
+    if let Some((u, _)) = pending.1.lock().take() {
+        *pending.0.lock() = Some(u);
+    }
+}
+
+/// Installs the update `update_download` verified. On Windows it doesn't return: the plugin runs the one shutdown
+/// (`on_before_exit`, lifecycle.rs), starts the installer and exits; the installer reopens Orchestra.
+#[tauri::command]
+pub async fn update_apply(app: AppHandle, pending: State<'_, Pending>) -> Result<(), String> {
+    let (update, bytes) = pending.1.lock().take().ok_or_else(|| "no-update".to_string())?;
+    crate::lifecycle::begin_update(&app);
+    if let Err(e) = update.install(bytes) {
+        // The installer could not be started (UAC declined, an antivirus) AFTER the shutdown ran: terminals, services and the
+        // state file are closed for good, so this copy must not go on. It restarts as it is (the old version is still installed).
+        if crate::lifecycle::has_shut_down() {
+            app.restart();
+        }
+        crate::lifecycle::abort_update(&app); // failed before the shutdown (the package could not be read): nothing was stopped
+        return Err(classify(&e));
+    }
+    // Outside Windows the plugin doesn't exit by itself: restart (tauri-plugin-process does the same). The one shutdown first:
+    // the new copy must wait for this one's lock, not ask it to show itself (single.rs).
+    crate::lifecycle::shutdown(&app);
     app.restart();
 }
 

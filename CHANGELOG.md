@@ -26,6 +26,21 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   marker's own batch.
 
 ### Fixed
+- **Quitting no longer loses unsaved files or the last state change** (audit P-07: UI-06, ENG-10). The window's close (when it
+  does not hide to the tray), the tray's *Quit* and installing an update now ask first about files open in the editor with unsaved
+  changes (*Save and quit*, *Quit without saving*, *Cancel*), wait for a file save on its way, ask about busy agents with *Ask
+  before closing* on, and quit only once Orchestra's state is written to disk (a failed write offers *Try again*, *Quit anyway*,
+  *Cancel*). An update now downloads first and only then asks and installs; cancelling installs nothing. If the installer cannot
+  start, Orchestra restarts on the current version.
+- **Every way of closing a pane asks the same** (audit P-08: UI-05). The *Close* button of a dropped or exited connection, the
+  sidebar's × (host sessions, background panes, agents tree), a detached session's *End* and Ctrl+Shift+W now go through one
+  decision: a kept-alive (tmux) session always asks before it is ended on the server, also with *Ask before closing* off and
+  also after its connection dropped (one click used to end it). A double-click no longer confirms, and the confirmation is shared
+  by every place that shows the pane. Closing a tab still only detaches its kept sessions (reopening the tab reattaches them).
+- **One shutdown for quitting and for updates** (audit P-25: ENG-02, SEC-I05, TERM-09). Installing an update used to stop only MCP
+  and server metrics; it now also closes SSH tunnels, SFTP transfers and pending logins, like a normal quit. Both now also stop
+  every terminal (each process tree, a few seconds at most), refuse new terminals and ssh processes while closing, refuse state
+  writes after the final one, and release the data folder's lock last. Kept-alive tmux sessions on servers keep running.
 - **A closed, restarted or sleeping pane can no longer get a process it doesn't show** (audit P-09: TERM-02, TERM-10, TERM-11).
   Each pane terminal has a life and each launch an id shared with Rust: a launch still preparing (a slow host-key check, a
   conversation lookup) when its pane is closed, launched again or put to sleep never spawns, and Rust refuses it too. *Restart* no

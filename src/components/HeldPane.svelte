@@ -33,7 +33,7 @@
       {#if pane.remote && host && reason !== 'elsewhere'}
         <button class="btn" onclick={() => app.heldAsShell(pane.id)}>{t('pane.held.asShell')}</button>
       {/if}
-      <button class="btn ghost" onclick={() => app.closePane(pane.id)}>{t('pane.held.remove')}</button>
+      <button class="btn ghost" onclick={() => app.requestClosePane(pane.id)}>{t('pane.held.remove')}</button>
     </div>
   </div>
 </section>

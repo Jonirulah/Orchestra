@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closeNeedsSecondClick, hostSessionState, sessionsByHost, stateTone } from './hostsessions.ts';
+import { hostSessionState, sessionsByHost, stateTone } from './hostsessions.ts';
 import type { HostSessionDeps } from './hostsessions.ts';
 import type { SshLook } from './sshdrop.ts';
 
@@ -65,10 +65,3 @@ test('stateTone', () => {
   assert.equal(stateTone('idle'), 'muted');
 });
 
-test('closeNeedsSecondClick: kept alive always asks (it ends the session on the server); exited never', () => {
-  assert.equal(closeNeedsSecondClick({ kept: true, state: 'exited' }, false), true);
-  assert.equal(closeNeedsSecondClick({ kept: true, state: 'idle' }, false), true);
-  assert.equal(closeNeedsSecondClick({ kept: false, state: 'exited' }, true), false);
-  assert.equal(closeNeedsSecondClick({ kept: false, state: 'working' }, true), true);
-  assert.equal(closeNeedsSecondClick({ kept: false, state: 'working' }, false), false);
-});

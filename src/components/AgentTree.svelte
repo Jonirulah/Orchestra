@@ -18,8 +18,6 @@
   const siOf = (paneId: string) => { const p = app.paneById(paneId); return p ? app.siLineOf(p) : null; };
   let now = $state(Date.now() / 1000);
   let closed = $state<Record<string, boolean>>({});
-  let armedId = $state<string | null>(null);
-  let armTimer = 0;
   const dur = (ms: number) => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
   onMount(() => {
     // With the card open, the clock ticks every second (durations); otherwise every 5 s is enough for the cache.
@@ -32,7 +30,7 @@
     window.addEventListener('scroll', onScroll, true);
     // Esc in capture: the focused terminal (xterm) keeps the key and does not let it bubble.
     window.addEventListener('keydown', onKey, true);
-    return () => { clearInterval(t); clearTimeout(armTimer); clearTimeout(openTimer); clearTimeout(closeTimer); window.removeEventListener('scroll', onScroll, true); window.removeEventListener('keydown', onKey, true); };
+    return () => { clearInterval(t); clearTimeout(openTimer); clearTimeout(closeTimer); window.removeEventListener('scroll', onScroll, true); window.removeEventListener('keydown', onKey, true); };
   });
 
   // ---------- floating card (AgentCard) ----------
@@ -89,13 +87,8 @@
     if (card && (!app.settings.agentCard || !app.agents.some((a) => a.paneId === card?.id))) card = null;
   });
 
-  /** Closes the agent's pane; with «confirmClose» a second click is needed (same as the pane button). */
-  function closeAgent(id: string) {
-    if (armedId === id || !app.settings.confirmClose) { armedId = null; app.closePane(id); return; }
-    armedId = id;
-    clearTimeout(armTimer);
-    armTimer = window.setTimeout(() => (armedId = null), 2200);
-  }
+  /** Closes the agent's pane: the same close request as the pane's own x (closepane.ts decides when it asks). */
+  function closeAgent(id: string) { app.requestClosePane(id); }
 
   const norm = (p?: string) => (p ?? '').replace(/\\/g, '/').toLowerCase();
   const accountOf = (a: AgentInfo) => app.claudeAccounts.find((x) => norm(x.dir) === norm(a.configDir));
@@ -144,8 +137,8 @@
             </span>
           </span>
         </button>
-        <button class="xbtn" class:armed={armedId === a.paneId} title={t('agents.closeTitle')} aria-label={t('agents.closeAria')} onclick={() => closeAgent(a.paneId)}>
-          {#if armedId === a.paneId}{t('agents.closeConfirm')}{:else}<Icon name="x" size={12} />{/if}
+        <button class="xbtn" class:armed={app.isCloseArmed(a.paneId)} title={t('agents.closeTitle')} aria-label={t('agents.closeAria')} onclick={() => closeAgent(a.paneId)}>
+          {#if app.isCloseArmed(a.paneId)}{app.paneById(a.paneId)?.remote?.tmux ? t('pane.closeKeptConfirm') : t('agents.closeConfirm')}{:else}<Icon name="x" size={12} />{/if}
         </button>
       </div>
 

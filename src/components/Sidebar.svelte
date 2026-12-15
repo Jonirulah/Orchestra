@@ -40,19 +40,12 @@
   import * as be from '../lib/backend.ts';
   import { geo } from '../lib/geo.svelte.ts';
   import { sidebarGeoWants } from '../lib/geoflag.ts';
-  import { closeNeedsSecondClick, sessionsByHost, stateTone } from '../lib/hostsessions.ts';
+  import { sessionsByHost, stateTone } from '../lib/hostsessions.ts';
   import type { HostSessionRow } from '../lib/hostsessions.ts';
 
   let quick = $state('');
-  let armedClose = $state<string | null>(null);
-  let closeTimer = 0;
-  /** Closes a background pane; with «confirm on close» a second click is needed (same as the other close buttons). */
-  function closeParked(id: string) {
-    if (armedClose === id || !app.settings.confirmClose) { armedClose = null; app.closePane(id); return; }
-    armedClose = id;
-    clearTimeout(closeTimer);
-    closeTimer = window.setTimeout(() => (armedClose = null), 2200);
-  }
+  /** Closes a background pane: the same close request as the pane's own x (closepane.ts decides when it asks). */
+  function closeParked(id: string) { app.requestClosePane(id); }
   // Open sessions under each saved host (hostsessions.ts): its SSH and remote Claude panes, with their state.
   const sessions = $derived(sessionsByHost(app.workspaces, app.allHosts.map((h) => h.id), {
     agentStatus: (id) => app.agentOf(id)?.status,
@@ -60,13 +53,8 @@
     silent: (id) => app.live[id]?.state !== 'exited' && !app.live[id]?.output,
     unseen: (id) => !!app.unseen[id],
   }));
-  /** Close (or, kept alive, end on the server) a host's session; a second click confirms when hostsessions.ts says so. */
-  function closeSession(r: HostSessionRow) {
-    if (armedClose === r.paneId || !closeNeedsSecondClick(r, app.settings.confirmClose)) { armedClose = null; app.closePane(r.paneId); return; }
-    armedClose = r.paneId;
-    clearTimeout(closeTimer);
-    closeTimer = window.setTimeout(() => (armedClose = null), 2200);
-  }
+  /** Close (or, kept alive, end on the server) a host's session: the same close request as the pane's own x. */
+  function closeSession(r: HostSessionRow) { app.requestClosePane(r.paneId); }
   const sessionText = (r: HostSessionRow) => {
     const st = tk(`sidebar.ssh.session.state.${r.state}`);
     return r.kept ? t('sidebar.ssh.session.kept', { state: st }) : st;
@@ -673,10 +661,10 @@
                       <span class="sname">{r.title}</span>
                       <span class="sstate {stateTone(r.state)}">{sessionText(r)}</span>
                     </button>
-                    <button class="iconbtn sclose" class:armed={armedClose === r.paneId}
+                    <button class="iconbtn sclose" class:armed={app.isCloseArmed(r.paneId)}
                       title={r.kept ? t('pane.closeKeptTitle') : t('sidebar.background.closeTitle')} aria-label={r.kept ? t('pane.closeKeptTitle') : t('sidebar.background.closeTitle')}
                       onclick={() => closeSession(r)}>
-                      {#if armedClose === r.paneId}{r.kept ? t('pane.closeKeptConfirm') : t('agents.closeConfirm')}{:else}<Icon name="x" size={12} />{/if}
+                      {#if app.isCloseArmed(r.paneId)}{r.kept ? t('pane.closeKeptConfirm') : t('agents.closeConfirm')}{:else}<Icon name="x" size={12} />{/if}
                     </button>
                   </div>
                 {/each}
@@ -754,8 +742,8 @@
             <span class="ico"><Icon name={p.icon} /></span>
             <span class="txt"><span class="name">{p.title}</span><span class="sub" class:donesub={!!app.unseen[p.id]}>{app.unseen[p.id] ? t('attention.pane.done') : app.live[p.id]?.state === 'exited' ? t('sidebar.background.exited') : t('sidebar.background.running')}</span></span>
           </button>
-          <button class="iconbtn edit closebtn" class:armed={armedClose === p.id} title={t('sidebar.background.closeTitle')} aria-label={t('sidebar.background.closeTitle')} onclick={() => closeParked(p.id)}>
-            {#if armedClose === p.id}{t('agents.closeConfirm')}{:else}<Icon name="x" size={13} />{/if}
+          <button class="iconbtn edit closebtn" class:armed={app.isCloseArmed(p.id)} title={t('sidebar.background.closeTitle')} aria-label={t('sidebar.background.closeTitle')} onclick={() => closeParked(p.id)}>
+            {#if app.isCloseArmed(p.id)}{p.remote?.tmux ? t('pane.closeKeptConfirm') : t('agents.closeConfirm')}{:else}<Icon name="x" size={13} />{/if}
           </button>
         </div>
       {/each}

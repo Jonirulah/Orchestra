@@ -105,24 +105,33 @@ class Updater {
   /** Portable: opens the release page to download it by hand. */
   download(): void { if (this.info) openUrl(releasePage(this.info.version)); }
 
-  /** Downloads, verifies the signature and installs. On Windows the installer closes and reopens Orchestra. */
+  /**
+   * Downloads and verifies the signature, then goes through the same exit as Quit (store `requestExit('update')`: unsaved
+   * editors, the final state write, awaited), and only then installs. On Windows the installer closes and reopens Orchestra.
+   * Cancelled at the exit dialog: nothing is installed and the update stays offered.
+   */
   async install(): Promise<void> {
     if (!this.info || this.portable) return;
     this.status = 'downloading';
     this.got = 0;
     this.total = null;
     this.errorKind = null;
-    // Save the state now: on return the panes and Claude sessions are restored.
-    app.persistNow();
     try {
       if (!inTauri) { await demoInstall(this); return; }
       const ch = new Channel<Progress>();
       ch.onmessage = (m) => {
         if (m.event === 'started') this.total = m.data.total;
         else if (m.event === 'chunk') this.got = m.data.got;
-        else if (m.event === 'verified') this.status = 'installing';
       };
-      await invoke('update_install', { onEvent: ch });
+      await invoke('update_download', { onEvent: ch });
+      // Downloaded and verified. Nothing has been closed yet: on return the panes and Claude sessions are restored.
+      if (!(await app.requestExit('update'))) {
+        await invoke('update_cancel').catch(() => {});
+        this.status = 'available';
+        return;
+      }
+      this.status = 'installing';
+      await invoke('update_apply');
     } catch (e) {
       this.fail(String(e));
       // The pending update was consumed: it's requested again so it can be retried.
