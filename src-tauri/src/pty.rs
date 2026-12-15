@@ -7,12 +7,13 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, Zeroizing};
 
 const RING_CAP: usize = 2 * 1024 * 1024;
 
@@ -90,6 +91,26 @@ pub struct SpawnSpec {
     pub remote_claude: Option<crate::remote_launch::RemoteClaude>,
 }
 
+/// One launch attempt of a pane (audit P-09), made by the window (`panelaunch.ts`): `page` is random per page load (a webview
+/// reload is a new page), `seq` grows in the page. `pty_spawn` refuses a launch that is not newer than the pane's floor (its
+/// newest launch, or a close or kill sent after it), so a launch that was still preparing when its pane was closed, put to sleep
+/// or launched again can never start a process afterwards. The `pty-exit` event carries it, so the window can tell a replaced
+/// process's exit from the current one's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct LaunchId {
+    pub page: String,
+    pub seq: u64,
+}
+
+impl LaunchId {
+    /// Is `self` the same launch as `other` or an older one? Between pages, the one Rust heard from last is the newer (see
+    /// `Floors`): a launch of another page than `other`'s counts as older here, which is right for the only callers (a
+    /// session's launch against the live page's floor).
+    fn not_newer_than(&self, other: &LaunchId) -> bool {
+        self.page != other.page || self.seq <= other.seq
+    }
+}
+
 /// Armed token handshake of a remote Claude pane: what to watch for, until when, and which vault entry to send.
 pub struct Handshake {
     pub watch: crate::remote_launch::MarkerWatch,
@@ -108,15 +129,36 @@ pub struct Handshake {
     pub report: Option<Arc<dyn Fn(Option<String>, bool) + Send + Sync>>,
 }
 
-/// What the reader must do after feeding the handshake.
+impl Drop for Handshake {
+    /// The agent variables can carry secrets of their own: wiped as soon as the handshake goes (sent, revoked, expired).
+    fn drop(&mut self) {
+        for (_, v) in &mut self.env {
+            v.zeroize();
+        }
+    }
+}
+
+/// What the deliverer must do after feeding the handshake.
 enum HandshakeStep {
-    Send(String, Option<String>, Vec<(String, String)>),
+    Send(String, Option<String>, SecretEnv),
     Report(Arc<dyn Fn(Option<String>, bool) + Send + Sync>, Option<String>, bool),
+}
+
+/// The agent variables taken out of a fired handshake: wiped when dropped.
+struct SecretEnv(Vec<(String, String)>);
+impl Drop for SecretEnv {
+    fn drop(&mut self) {
+        for (_, v) in &mut self.0 {
+            v.zeroize();
+        }
+    }
 }
 
 /// Destination of the terminal output (in the real app, a Tauri `Channel`).
 pub trait Sink: Send + Sync {
-    fn data(&self, bytes: Vec<u8>);
+    /// Hands `bytes` over. Returns whether they were delivered: `false` (the window's channel failed) revokes the pane's token
+    /// handshake for good (audit P-11): nobody can see that pane, so its ready marker must never make Rust send the token.
+    fn data(&self, bytes: Vec<u8>) -> bool;
 }
 
 struct Out {
@@ -136,18 +178,48 @@ pub struct Session {
     superseded: AtomicBool,
     /// Remote Claude: the armed token handshake (fires once, then `None`). See `remote_launch.rs`.
     handshake: Mutex<Option<Handshake>>,
+    /// The handshake was revoked (output not delivered, replaced, closed or killed): a token send already on its way (reading
+    /// the vault) stops before writing anything. Set once, never cleared.
+    hs_revoked: AtomicBool,
+    /// The window's launch that started this process (`pty_spawn`); `None` in tests and for callers without one.
+    launch: OnceLock<LaunchId>,
+    /// `kill` was called: the process is going (its exit is recorded a moment later).
+    killing: AtomicBool,
 }
 
 impl Session {
-    /// Marks this session as superseded: stops sending output and won't report its exit.
+    /// Marks this session as superseded: stops sending output, won't report its exit, and its token handshake is revoked.
     pub fn supersede(&self) {
         self.superseded.store(true, Ordering::SeqCst);
         self.out.lock().sink = None;
+        self.revoke_handshake();
     }
 
     /// Is this still the pane's live process (not replaced, not finished)?
     pub fn is_live(&self) -> bool {
         !self.superseded.load(Ordering::SeqCst) && self.exit.lock().is_none()
+    }
+
+    /// Revokes the token handshake for good (audit P-11): the armed one is dropped at once (its agent variables wiped) and a
+    /// send already past the ready marker stops at its next check (after the vault read, before the write).
+    pub fn revoke_handshake(&self) {
+        self.hs_revoked.store(true, Ordering::SeqCst);
+        drop(self.handshake.lock().take());
+    }
+
+    /// May the token still be sent to this process: live and its handshake never revoked?
+    fn may_send_token(&self) -> bool {
+        self.is_live() && !self.hs_revoked.load(Ordering::SeqCst)
+    }
+
+    /// The window's launch that started this process (see [`LaunchId`]).
+    pub fn launch(&self) -> Option<&LaunchId> {
+        self.launch.get()
+    }
+
+    /// Records the launch that started this process (once; `pty_spawn` does it before the session is visible to anyone).
+    pub fn set_launch(&self, launch: LaunchId) {
+        let _ = self.launch.set(launch);
     }
 
     /// Feeds output to the armed handshake. Returns the nonce and vault entry to send when the ready marker shows up (once);
@@ -173,29 +245,50 @@ impl Session {
         }
         match hit {
             Hit::None => None,
-            Hit::Ready => g.take().map(|h| HandshakeStep::Send(h.nonce, h.token_key, h.env)),
+            Hit::Ready => g.take().map(|mut h| {
+                let env = SecretEnv(std::mem::take(&mut h.env));
+                HandshakeStep::Send(std::mem::take(&mut h.nonce), h.token_key.take(), env)
+            }),
             // Reattached: the handshake is dropped (the token is never read or sent for this launch).
-            Hit::Report(id, login) => g.take().and_then(|h| h.report.map(|f| HandshakeStep::Report(f, id, login))),
+            Hit::Report(id, login) => g.take().and_then(|mut h| h.report.take().map(|f| HandshakeStep::Report(f, id, login))),
         }
     }
 
-    /// Ring and destination move together under one lock (see `attach`). Only the deliverer thread calls it.
-    fn push_out(&self, batch: Vec<u8>) {
-        let mut o = self.out.lock();
-        o.buf.extend(batch.iter().copied());
-        let over = o.buf.len().saturating_sub(RING_CAP);
-        if over > 0 {
-            o.buf.drain(..over);
-        }
-        if !self.superseded.load(Ordering::SeqCst) {
-            if let Some(s) = &o.sink {
-                s.data(batch);
+    /// Ring and destination move together under one lock (see `attach`). Only the deliverer thread calls it. Then the batch
+    /// feeds the token handshake, but only once it was delivered (audit P-11): a batch the window never got (its channel
+    /// failed) revokes the handshake instead, so a ready marker in it, or in anything after it, never sends the token. Without
+    /// a destination attached the batch only goes to the ring, which is not a failure.
+    fn push_out(&self, batch: Vec<u8>) -> Option<HandshakeStep> {
+        // A copy only while a handshake is armed (the seconds of a remote login): the sink takes the batch itself.
+        let watch = self.handshake.lock().is_some().then(|| batch.clone());
+        let delivered = {
+            let mut o = self.out.lock();
+            o.buf.extend(batch.iter().copied());
+            let over = o.buf.len().saturating_sub(RING_CAP);
+            if over > 0 {
+                o.buf.drain(..over);
             }
+            match (&o.sink, self.superseded.load(Ordering::SeqCst)) {
+                (Some(s), false) => {
+                    let ok = s.data(batch);
+                    if !ok {
+                        o.sink = None; // the window reattaches if it can
+                    }
+                    ok
+                }
+                _ => true,
+            }
+        };
+        if !delivered {
+            self.revoke_handshake();
+            return None;
         }
+        watch.and_then(|w| self.handshake_hit(&w))
     }
 
     /// Attaches a destination: it first receives the ring's history and then the live output.
-    /// Everything happens under the same lock as `push_out`, so there are no gaps or duplicates.
+    /// Everything happens under the same lock as `push_out`, so there are no gaps or duplicates. A history the destination
+    /// fails to take revokes the token handshake (as in `push_out`) and the destination is not kept.
     pub fn attach(&self, sink: Arc<dyn Sink>) {
         let mut o = self.out.lock();
         if !o.buf.is_empty() {
@@ -203,7 +296,12 @@ impl Session {
             let mut v = Vec::with_capacity(a.len() + b.len());
             v.extend_from_slice(a);
             v.extend_from_slice(b);
-            sink.data(v);
+            if !sink.data(v) {
+                o.sink = None;
+                drop(o);
+                self.revoke_handshake();
+                return;
+            }
         }
         o.sink = Some(sink);
     }
@@ -236,8 +334,10 @@ impl Session {
         }
     }
 
-    /// Kills the process and its whole tree (the shell may have children: ssh, claude, ...).
+    /// Kills the process and its whole tree (the shell may have children: ssh, claude, ...). Its token handshake goes first.
     pub fn kill(&self) {
+        self.killing.store(true, Ordering::SeqCst);
+        self.revoke_handshake();
         #[cfg(windows)]
         if let (Some(pid), None) = (self.pid, *self.exit.lock()) {
             use std::os::windows::process::CommandExt;
@@ -274,22 +374,38 @@ pub(crate) fn is_session_marker(name: &str) -> bool {
 /// Sends the token of a remote Claude pane after its ready marker: only to `session` itself (never looked up by pane id, so
 /// a restarted pane's new process can't receive an old launch's token), only while it is still live, read from the vault at
 /// that moment, validated, and written in ONE write. Errors are fixed texts written to the pane (never the token).
+///
+/// Revocation (audit P-11: output not delivered, replaced, closed, killed) is checked before the vault read, after it (a close
+/// while Credential Manager answers) and right before the write; the token and the payload are wiped as soon as they are not
+/// needed. No lock is held across the write: a ConPTY write can block until output is read, and the deliverer that reads it
+/// may be the one revoking. So a revocation that lands during the write call itself cannot recall what the OS already took.
 fn send_token(session: &Session, nonce: &str, token_key: Option<&str>, env: &[(String, String)], read: &dyn Fn(&str) -> Option<String>) {
-    if !session.is_live() {
+    if !session.may_send_token() {
         return;
     }
-    let token = match token_key.map(read) {
+    let token: Option<Zeroizing<String>> = match token_key.map(|k| read(k).map(Zeroizing::new)) {
         None => None, // the server's own login: no token, only the agent variables
         Some(Some(t)) if crate::remote_launch::validate_token(&t).is_ok() => Some(t),
         Some(_) => {
             // Ends the remote read loop without a token (and without the variables): the script reports it and exits.
-            let _ = session.write(format!("{nonce}.\r").as_bytes());
+            if session.may_send_token() {
+                let _ = session.write(format!("{nonce}.\r").as_bytes());
+            }
             return;
         }
     };
-    let payload = crate::remote_launch::handshake_payload(nonce, token.as_deref(), env);
+    if !session.may_send_token() {
+        // Revoked while the vault was read: the token is wiped here, never written. A process still running gets the
+        // tokenless end line instead, so its script reports "no token" and exits rather than waiting at its read.
+        drop(token);
+        if session.is_live() {
+            let _ = session.write(format!("{nonce}.\r").as_bytes());
+        }
+        return;
+    }
+    let payload = crate::remote_launch::handshake_payload(nonce, token.as_deref().map(String::as_str), env);
     drop(token);
-    if session.is_live() {
+    if session.may_send_token() {
         let _ = session.write(payload.as_bytes());
     }
 }
@@ -399,6 +515,9 @@ pub fn spawn_with(
         exit: Mutex::new(None),
         superseded: AtomicBool::new(false),
         handshake: Mutex::new(handshake),
+        hs_revoked: AtomicBool::new(false),
+        launch: OnceLock::new(),
+        killing: AtomicBool::new(false),
     });
 
     // A thread that cannot be created leaves a process nobody watches: it is killed and its pseudo-console closed.
@@ -408,7 +527,8 @@ pub fn spawn_with(
         format!("Could not start the terminal: {e}")
     };
 
-    // Deliverer thread: merged reader chunks -> ring -> destination (see `OUTPUT_GAP`). Says `delivered` when it is done.
+    // Deliverer thread: merged reader chunks -> ring -> destination (see `OUTPUT_GAP`) -> token handshake (only what was
+    // delivered, see `push_out`). Says `delivered` when it is done.
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let (delivered_tx, delivered) = mpsc::channel::<()>();
     {
@@ -416,15 +536,29 @@ pub fn spawn_with(
         std::thread::Builder::new()
             .name(format!("pty-out-{}", spec.id))
             .spawn(move || {
-                deliver(rx, |batch| s.push_out(batch));
+                deliver(rx, |batch| match s.push_out(batch) {
+                    Some(HandshakeStep::Send(nonce, key, env)) => {
+                        // Own thread: a write into ConPTY can block while its output is not being read (by this thread).
+                        let s2 = s.clone();
+                        let read = read_secret.clone();
+                        let _ = std::thread::Builder::new()
+                            .name("pty-handshake".into())
+                            .spawn(move || send_token(&s2, &nonce, key.as_deref(), &env.0, &*read));
+                    }
+                    Some(HandshakeStep::Report(f, id, login)) => {
+                        if s.is_live() {
+                            f(id, login);
+                        }
+                    }
+                    None => {}
+                });
                 let _ = delivered_tx.send(());
             })
             .map_err(failed)?;
     }
 
-    // Reader thread: PTY -> token handshake (every raw read, before any merging) -> deliverer.
+    // Reader thread: PTY -> deliverer.
     {
-        let s = session.clone();
         let mut reader = reader;
         std::thread::Builder::new()
             .name(format!("pty-read-{}", spec.id))
@@ -436,22 +570,6 @@ pub fn spawn_with(
                         Ok(n) => {
                             if tx.send(buf[..n].to_vec()).is_err() {
                                 break;
-                            }
-                            match s.handshake_hit(&buf[..n]) {
-                                Some(HandshakeStep::Send(nonce, key, env)) => {
-                                    // Own thread: a write into ConPTY can block while its output is not being read.
-                                    let s2 = s.clone();
-                                    let read = read_secret.clone();
-                                    let _ = std::thread::Builder::new()
-                                        .name("pty-handshake".into())
-                                        .spawn(move || send_token(&s2, &nonce, key.as_deref(), &env, &*read));
-                                }
-                                Some(HandshakeStep::Report(f, id, login)) => {
-                                    if s.is_live() {
-                                        f(id, login);
-                                    }
-                                }
-                                None => {}
                             }
                         }
                     }
@@ -488,20 +606,162 @@ pub fn spawn_with(
     Ok(session)
 }
 
+/// What a pane had when `pty_spawn` refused a launch without touching anything (serialized to the window as is).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Previous {
+    None,
+    Running { launch: Option<LaunchId> },
+    Exited { code: i32 },
+}
+
+/// The launch is not newer than the pane's floor: a newer launch, a close or a kill of the pane reached Rust first.
+#[derive(Debug, PartialEq)]
+pub struct Obsolete;
+
+#[derive(Default)]
+struct Floors {
+    /// The live page: the last one Rust heard from. A message of a page that was live before and was replaced (a webview
+    /// reload) is refused for good: a dead page's late invoke can never spawn or move the new page's floors. When a new page
+    /// shows up the old floors are dropped (the map never outgrows one page's panes).
+    page: Option<String>,
+    retired: std::collections::HashSet<String>,
+    by_id: HashMap<String, LaunchId>,
+}
+
 #[derive(Default)]
 pub struct PtyManager {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// Per pane: the newest launch it was given, or the launch a close or kill was sent up to (audit P-09).
+    floors: Mutex<Floors>,
 }
 
 impl PtyManager {
-    pub fn insert(&self, id: String, s: Arc<Session>) {
-        self.sessions.lock().insert(id, s);
+    /// A message of `page`: refused if that page was replaced; a new page becomes the live one, and every session started by
+    /// an older page gets its token handshake revoked (that page can no longer show it). Called with the floors lock held.
+    fn enter(&self, f: &mut Floors, page: &str) -> Result<(), Obsolete> {
+        if f.retired.contains(page) {
+            return Err(Obsolete);
+        }
+        if f.page.as_deref() != Some(page) {
+            if let Some(old) = f.page.replace(page.to_string()) {
+                f.retired.insert(old);
+            }
+            f.by_id.clear();
+            for s in self.sessions.lock().values() {
+                if s.launch().is_none_or(|l| l.page != page) {
+                    s.revoke_handshake();
+                }
+            }
+        }
+        Ok(())
     }
+
+    /// Raises the pane's floor to `to` (never lowers it). Called with the floors lock held, after `enter`.
+    fn raise(f: &mut Floors, id: &str, to: &LaunchId) {
+        match f.by_id.get(id) {
+            Some(cur) if to.not_newer_than(cur) => {}
+            _ => {
+                f.by_id.insert(id.to_string(), to.clone());
+            }
+        }
+    }
+
+    fn obsolete_in(f: &Floors, id: &str, launch: &LaunchId) -> bool {
+        f.retired.contains(&launch.page)
+            || (f.page.as_deref() == Some(launch.page.as_str()) && f.by_id.get(id).is_some_and(|floor| launch.not_newer_than(floor)))
+    }
+
+    /// Would `launch` be refused as obsolete now? (`None`: a caller without launch ids, never refused.)
+    pub fn is_obsolete(&self, id: &str, launch: Option<&LaunchId>) -> bool {
+        launch.is_some_and(|l| Self::obsolete_in(&self.floors.lock(), id, l))
+    }
+
+    /// Takes the pane for `launch`: refuses an obsolete one, otherwise raises the floor to it and removes the pane's current
+    /// session (returned: the caller supersedes and kills it, outside the lock). One step under both locks, so a close or a
+    /// newer launch can't slip in between the check and the removal.
+    pub fn claim(&self, id: &str, launch: Option<&LaunchId>) -> Result<Option<Arc<Session>>, Obsolete> {
+        let mut f = self.floors.lock();
+        if let Some(l) = launch {
+            if Self::obsolete_in(&f, id, l) {
+                return Err(Obsolete);
+            }
+            self.enter(&mut f, &l.page)?;
+            Self::raise(&mut f, id, l);
+        }
+        Ok(self.sessions.lock().remove(id))
+    }
+
+    /// Puts the new session in, unless a close, a kill or a newer launch of the pane came while it was being spawned (then it
+    /// is handed back for the caller to kill: nobody would ever attach to it).
+    pub fn admit(&self, id: &str, s: Arc<Session>) -> Result<(), Arc<Session>> {
+        let f = self.floors.lock();
+        if let Some(l) = s.launch() {
+            let ours = f.page.as_deref() == Some(l.page.as_str()) && f.by_id.get(id) == Some(l);
+            if !ours {
+                return Err(s);
+            }
+        }
+        self.sessions.lock().insert(id.to_string(), s);
+        Ok(())
+    }
+
+    /// Close (pane disposed): raises the floor to `upto` and removes the pane's session if it is not newer than `upto` (a
+    /// session of a launch sent after the close is left alone). `upto` absent: removes whatever is there.
+    pub fn close_upto(&self, id: &str, upto: Option<&LaunchId>) -> Option<Arc<Session>> {
+        let mut f = self.floors.lock();
+        if let Some(u) = upto {
+            self.enter(&mut f, &u.page).ok()?; // a dead page closes nothing
+            Self::raise(&mut f, id, u);
+        }
+        let mut sessions = self.sessions.lock();
+        let older = sessions.get(id).is_some_and(|s| match (s.launch(), upto) {
+            (Some(l), Some(u)) => l.not_newer_than(u),
+            _ => true,
+        });
+        if older {
+            sessions.remove(id)
+        } else {
+            None
+        }
+    }
+
+    /// Kill (sleep, sign-out): like [`close_upto`](Self::close_upto) but the session stays (its exit is shown). `pty_kill`
+    /// runs off the main thread, so a wake's spawn can get in before it: that newer process is not the one asked to die.
+    pub fn kill_target(&self, id: &str, upto: Option<&LaunchId>) -> Option<Arc<Session>> {
+        let mut f = self.floors.lock();
+        if let Some(u) = upto {
+            self.enter(&mut f, &u.page).ok()?; // a dead page kills nothing
+            Self::raise(&mut f, id, u);
+        }
+        let s = self.sessions.lock().get(id).cloned()?;
+        match (s.launch(), upto) {
+            (Some(l), Some(u)) if !l.not_newer_than(u) => None,
+            _ => Some(s),
+        }
+    }
+
+    /// A page announces itself (`pty_hello`): it becomes the live page (see `enter`).
+    pub fn hello(&self, page: &str) {
+        let mut f = self.floors.lock();
+        let _ = self.enter(&mut f, page);
+    }
+
+    /// What the pane has now (for a refused launch: nothing was touched). A process already being killed is not reported as
+    /// running (its exit follows within a moment).
+    pub fn previous(&self, id: &str) -> Previous {
+        match self.get(id) {
+            None => Previous::None,
+            Some(s) => match s.exit_code() {
+                Some(code) => Previous::Exited { code },
+                None if s.is_live() && !s.killing.load(Ordering::SeqCst) => Previous::Running { launch: s.launch().cloned() },
+                None => Previous::None,
+            },
+        }
+    }
+
     pub fn get(&self, id: &str) -> Option<Arc<Session>> {
         self.sessions.lock().get(id).cloned()
-    }
-    pub fn remove(&self, id: &str) -> Option<Arc<Session>> {
-        self.sessions.lock().remove(id)
     }
     pub fn ids(&self) -> Vec<String> {
         self.sessions.lock().keys().cloned().collect()
@@ -511,6 +771,61 @@ impl PtyManager {
             .lock()
             .values()
             .any(|s| s.exit_code().is_none())
+    }
+}
+
+/// Launch floors (audit P-09), without processes: which launches `pty_spawn` refuses after a newer launch, a close or a kill.
+#[cfg(test)]
+mod floor_tests {
+    use super::*;
+
+    fn l(page: &str, seq: u64) -> LaunchId {
+        LaunchId { page: page.into(), seq }
+    }
+
+    #[test]
+    fn a_launch_not_newer_than_the_floor_is_obsolete() {
+        let m = PtyManager::default();
+        assert!(!m.is_obsolete("p", Some(&l("a", 5))), "nothing seen yet");
+        assert!(m.claim("p", Some(&l("a", 5))).is_ok());
+        assert!(m.is_obsolete("p", Some(&l("a", 5))), "the same launch twice (double spawn)");
+        assert!(m.is_obsolete("p", Some(&l("a", 4))), "an older launch after a newer one");
+        assert!(!m.is_obsolete("p", Some(&l("a", 6))));
+        assert!(!m.is_obsolete("other", Some(&l("a", 1))), "floors are per pane");
+        assert_eq!(m.claim("p", Some(&l("a", 3))).err(), Some(Obsolete));
+        assert!(!m.is_obsolete("p", None), "a caller without launch ids is never refused");
+    }
+
+    #[test]
+    fn a_close_or_a_kill_refuses_every_launch_sent_before_it() {
+        let m = PtyManager::default();
+        // Launch 7 still preparing in the window when the pane is closed (floor sent up to 7): it can never spawn.
+        assert!(m.close_upto("p", Some(&l("a", 7))).is_none());
+        assert!(m.is_obsolete("p", Some(&l("a", 7))));
+        assert!(!m.is_obsolete("p", Some(&l("a", 8))), "the pane opened again gets newer launches");
+        // A floor never goes down: a late kill up to an older launch doesn't reopen anything.
+        assert!(m.kill_target("p", Some(&l("a", 2))).is_none());
+        assert!(m.is_obsolete("p", Some(&l("a", 7))));
+    }
+
+    #[test]
+    fn a_new_page_starts_over_and_drops_the_old_pages_floors() {
+        let m = PtyManager::default();
+        assert!(m.claim("p", Some(&l("old", 900))).is_ok());
+        assert!(m.claim("q", Some(&l("old", 901))).is_ok());
+        // After a webview reload the counter starts again: the new page's launches are newer than anything of the old one.
+        assert!(!m.is_obsolete("p", Some(&l("new", 1))));
+        assert!(m.claim("p", Some(&l("new", 1))).is_ok());
+        assert_eq!(m.floors.lock().by_id.len(), 1, "the old page's floors were kept");
+        assert!(m.is_obsolete("p", Some(&l("new", 1))));
+        // A late invoke of the dead page: refused, and it doesn't move anything.
+        assert!(m.is_obsolete("z", Some(&l("old", 5000))), "a replaced page could still spawn");
+        assert_eq!(m.claim("z", Some(&l("old", 5000))).err(), Some(Obsolete));
+        assert!(m.close_upto("p", Some(&l("old", 5000))).is_none());
+        assert!(!m.is_obsolete("p", Some(&l("new", 2))), "a dead page's close raised the live page's floor");
+        // A page that announces itself retires the previous one before it launches anything.
+        m.hello("newer");
+        assert!(m.is_obsolete("p", Some(&l("new", 99))), "the announced page did not retire the previous one");
     }
 }
 
@@ -636,8 +951,9 @@ mod tests {
 
     struct Collect(Mutex<Vec<u8>>);
     impl Sink for Collect {
-        fn data(&self, b: Vec<u8>) {
+        fn data(&self, b: Vec<u8>) -> bool {
             self.0.lock().extend(b);
+            true
         }
     }
 
@@ -700,6 +1016,50 @@ mod tests {
         std::thread::sleep(Duration::from_secs(3));
         assert!(rx2.try_recv().is_err(), "a superseded process must not report its exit");
         assert_eq!(old.exit_code().is_some(), true, "but it must really have closed");
+    }
+
+    fn launched(m: &PtyManager, seq: u64) -> Result<Arc<Session>, Obsolete> {
+        let launch = LaunchId { page: "pg".into(), seq };
+        // What `pty_spawn` does, minus Tauri: claim (floor up, old one out), spawn, admit.
+        if let Some(old) = m.claim("t", Some(&launch))? {
+            old.supersede();
+            old.kill();
+        }
+        let s = spawn(spec(&["/c", "ping -n 30 127.0.0.1 >nul"]), Box::new(|_, _| {})).unwrap();
+        s.set_launch(launch);
+        m.admit("t", s.clone()).map_err(|late| {
+            late.supersede();
+            late.kill();
+            Obsolete
+        })?;
+        Ok(s)
+    }
+
+    #[test]
+    fn two_launches_of_one_pane_leave_one_process_and_a_stale_one_never_spawns() {
+        let m = PtyManager::default();
+        let first = launched(&m, 1).unwrap();
+        let second = launched(&m, 2).unwrap();
+        assert!(Arc::ptr_eq(&m.get("t").unwrap(), &second));
+        // The older launch arriving late (it was still preparing): refused, the newer process untouched.
+        assert!(launched(&m, 1).is_err(), "an obsolete launch spawned");
+        assert!(Arc::ptr_eq(&m.get("t").unwrap(), &second));
+        // A launch claimed and spawned while a close came in: the close wins, the late session is killed, not kept.
+        let launch3 = LaunchId { page: "pg".into(), seq: 3 };
+        let _ = m.claim("t", Some(&launch3)).unwrap();
+        let late = spawn(spec(&["/c", "ping -n 30 127.0.0.1 >nul"]), Box::new(|_, _| {})).unwrap();
+        late.set_launch(launch3.clone());
+        let _ = m.close_upto("t", Some(&LaunchId { page: "pg".into(), seq: 4 }));
+        let back = m.admit("t", late).expect_err("a session spawned across a close was kept");
+        back.kill();
+        assert!(m.get("t").is_none());
+        // A kill sent up to an older launch spares a newer process (pty_kill runs off the main thread).
+        let five = launched(&m, 5).unwrap();
+        assert!(m.kill_target("t", Some(&LaunchId { page: "pg".into(), seq: 4 })).is_none(), "a sleep's late kill hit the wake's process");
+        assert!(m.kill_target("t", Some(&LaunchId { page: "pg".into(), seq: 5 })).is_some());
+        for s in [first, second, five] {
+            s.kill();
+        }
     }
 
     #[test]
@@ -1035,11 +1395,11 @@ mod tests {
     /// Records deliveries like `Timed`, and whether the session already read as finished when each one arrived.
     struct ExitWatch(Timed, Mutex<Option<Arc<Session>>>, AtomicBool);
     impl Sink for ExitWatch {
-        fn data(&self, b: Vec<u8>) {
+        fn data(&self, b: Vec<u8>) -> bool {
             if self.1.lock().as_ref().is_some_and(|s| s.exit_code().is_some()) {
                 self.2.store(true, Ordering::SeqCst);
             }
-            self.0.data(b);
+            self.0.data(b)
         }
     }
 
@@ -1112,38 +1472,115 @@ mod tests {
         assert_eq!(*sinks.last().unwrap().0.lock(), full, "the last destination missed output");
     }
 
-    /// A destination that breaks on the deliverer thread (the window's side failing).
-    struct Broken;
-    impl Sink for Broken {
-        fn data(&self, _b: Vec<u8>) {
-            if std::thread::current().name().is_some_and(|n| n.starts_with("pty-out")) {
-                panic!("planted: the destination failed");
+    /// A destination that stops accepting output, the way a failed Tauri `Channel` send does: no panic, it just says so. With
+    /// `after_marker`, it delivers everything until the batch that carries the ready marker, and fails from that one on.
+    struct Refusing {
+        after_marker: bool,
+        failing: AtomicBool,
+    }
+    impl Sink for Refusing {
+        fn data(&self, b: Vec<u8>) -> bool {
+            if self.after_marker && String::from_utf8_lossy(&b).contains(&format!("ORCH-{NONCE}")) {
+                self.failing.store(true, Ordering::SeqCst);
             }
+            !self.failing.load(Ordering::SeqCst) && self.after_marker
         }
+    }
+
+    /// Launches `script` with an armed handshake and `sink` attached, answers ConPTY's cursor query blind (a refusing sink can't
+    /// show it; repeats are harmless), waits for the marker's time to pass and returns how many times the vault was asked.
+    fn vault_reads_with(script: &str, sink: Arc<dyn Sink>) -> usize {
+        let (calls, read) = recorder();
+        let s = spawn_with(spec(&["/c", script]), Some(armed()), Box::new(|_, _| {}), read).unwrap();
+        s.attach(sink);
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = s.write(b"\x1b[1;1R");
+        }
+        std::thread::sleep(Duration::from_secs(5));
+        s.kill();
+        let n = calls.lock().len();
+        n
     }
 
     #[test]
     fn if_the_output_cannot_be_delivered_the_handshake_stops_and_the_token_is_never_read() {
-        // Fail closed, as before the deliverer existed (then a failing destination ended the reader): nobody can see this
-        // pane, so the marker that follows must never make Rust read and type the token.
+        // Audit P-11 (TERM-07): the window's channel fails (a returned error, not a panic) while ssh logs in, and the ready
+        // marker comes later. Nobody can see this pane, so the marker must never make Rust read and type the token.
         let script = format!("ping -n 3 127.0.0.1 >nul & echo ORCH-{NONCE} & ping -n 3 127.0.0.1 >nul");
-        let run = |sink: Arc<dyn Sink>| {
-            let (calls, read) = recorder();
-            let s = spawn_with(spec(&["/c", &script]), Some(armed()), Box::new(|_, _| {}), read).unwrap();
-            s.attach(sink);
-            // ConPTY's cursor query, answered blind (the broken sink can't show it); repeats are harmless.
-            for _ in 0..3 {
-                std::thread::sleep(Duration::from_millis(400));
-                let _ = s.write(b"\x1b[1;1R");
+        // Control: the same launch with a working destination does read the token (so the cases below are not vacuous).
+        assert_eq!(vault_reads_with(&script, Arc::new(Collect(Mutex::new(vec![])))), 1, "control: the marker was not seen");
+        let broken = Arc::new(Refusing { after_marker: false, failing: AtomicBool::new(true) });
+        assert_eq!(vault_reads_with(&script, broken), 0, "the token was read for a pane whose output goes nowhere");
+    }
+
+    #[test]
+    fn a_delivery_that_fails_on_the_markers_own_batch_never_sends_the_token() {
+        // The batch with the marker is the first one the window doesn't get: the handshake is fed only with delivered output,
+        // so it never fires.
+        let script = format!("ping -n 3 127.0.0.1 >nul & echo ORCH-{NONCE} & ping -n 3 127.0.0.1 >nul");
+        let sink = Arc::new(Refusing { after_marker: true, failing: AtomicBool::new(false) });
+        assert_eq!(vault_reads_with(&script, sink), 0, "the token was read for a marker the window never got");
+    }
+
+    #[test]
+    fn a_close_while_the_vault_is_read_never_writes_the_token() {
+        // The marker fired and the vault is being read (Credential Manager can take a while) when the pane is closed: the token
+        // read must not be written, nor the agent variables.
+        let script = format!("echo ORCH-{NONCE} & set /p A= & echo GOT[!A!] & ping -n 3 127.0.0.1 >nul");
+        let slot: Arc<Mutex<Option<Arc<Session>>>> = Arc::new(Mutex::new(None));
+        let (slot2, reads) = (slot.clone(), Arc::new(Mutex::new(0usize)));
+        let reads2 = reads.clone();
+        let read: Arc<dyn Fn(&str) -> Option<String> + Send + Sync> = Arc::new(move |_k: &str| {
+            *reads2.lock() += 1;
+            // The pane closes while the vault answers (what `pty_close` does to the session).
+            if let Some(s) = slot2.lock().as_ref() {
+                s.revoke_handshake();
             }
-            std::thread::sleep(Duration::from_secs(5));
-            s.kill();
-            let n = calls.lock().len();
-            n
-        };
-        // Control: the same launch with a working destination does read the token (so the case below is not vacuous).
-        assert_eq!(run(Arc::new(Collect(Mutex::new(vec![])))), 1, "control: the marker was not seen");
-        assert_eq!(run(Arc::new(Broken)), 0, "the token was read for a pane whose output goes nowhere");
+            Some(CANARY.to_string())
+        });
+        let s = spawn_with(spec(&["/v:on", "/c", &script]), Some(armed()), Box::new(|_, _| {}), read).unwrap();
+        *slot.lock() = Some(s.clone());
+        let sink = Arc::new(Collect(Mutex::new(vec![])));
+        s.attach(sink.clone());
+        answer_cursor(&s, &sink);
+        std::thread::sleep(Duration::from_secs(4));
+        s.kill();
+        slot.lock().take(); // (the reader closure holds the session: break the cycle)
+        let out = String::from_utf8_lossy(&sink.0.lock()).to_string();
+        assert_eq!(*reads.lock(), 1, "the marker did not fire (vacuous): {out:?}");
+        assert!(!out.contains(CANARY) && !out.contains(":T:") && !out.contains(":E:"), "the token reached the process: {out:?}");
+        // Only the tokenless end line (the script then reports "no token" and exits instead of waiting at its read).
+        assert!(!out.contains("GOT[") || out.contains(&format!("GOT[{NONCE}.]")), "{out:?}");
+    }
+
+    #[test]
+    fn a_reloaded_window_revokes_the_old_pages_handshakes() {
+        // Audit P-11: after a webview reload the old page's channels are gone (and a Tauri send to them doesn't even fail), so
+        // the first message of the new page revokes every handshake started by the old one.
+        let m = PtyManager::default();
+        let old_launch = LaunchId { page: "old".into(), seq: 1 };
+        let _ = m.claim("a", Some(&old_launch)).unwrap();
+        let s = spawn_with(spec(&["/c", "ping -n 30 127.0.0.1 >nul"]), Some(armed()), Box::new(|_, _| {}), recorder().1).unwrap();
+        s.set_launch(old_launch);
+        assert!(m.admit("a", s.clone()).is_ok());
+        assert!(s.may_send_token());
+        let _ = m.claim("b", Some(&LaunchId { page: "new".into(), seq: 1 })).unwrap();
+        assert!(!s.may_send_token(), "the old page's session kept its handshake");
+        assert!(s.handshake.lock().is_none());
+        s.kill();
+    }
+
+    #[test]
+    fn a_replaced_process_has_its_handshake_dropped_at_once() {
+        // Supersede (relaunch, account switch) and kill revoke: the armed handshake (and its agent variables) is gone right
+        // away, not when the old process finally ends.
+        let s = spawn_with(spec(&["/c", "ping -n 30 127.0.0.1 >nul"]), Some(armed()), Box::new(|_, _| {}), recorder().1).unwrap();
+        assert!(s.handshake.lock().is_some());
+        s.supersede();
+        assert!(s.handshake.lock().is_none(), "a superseded session kept its handshake");
+        assert!(!s.may_send_token());
+        s.kill();
     }
 
     // ---------- output delivery benchmark (by hand: a real sshd; see docs/ARCHITECTURE.md) ----------
@@ -1151,10 +1588,11 @@ mod tests {
     /// Records every delivery: when, and how many bytes.
     struct Timed(Mutex<(Vec<(std::time::Instant, usize)>, Vec<u8>)>);
     impl Sink for Timed {
-        fn data(&self, b: Vec<u8>) {
+        fn data(&self, b: Vec<u8>) -> bool {
             let mut g = self.0.lock();
             g.0.push((std::time::Instant::now(), b.len()));
             g.1.extend(b);
+            true
         }
     }
 

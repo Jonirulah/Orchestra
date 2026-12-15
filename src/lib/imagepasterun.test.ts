@@ -95,22 +95,25 @@ test('the store binds a paste to the pane\'s server and process before uploading
   const go = part('const go = () => {', 'if (h && hostKeyAction(h,');
   const set = go.indexOf('this.setLaunchDest(p.id, dest);');
   assert.ok(go.indexOf('const dest = this.launchDestKey(p);') > go.indexOf('this.refreshSshSpec(p, keep);'), 'what the spec was built for');
-  assert.ok(set > go.indexOf('const snap = $state.snapshot(p)') && set < go.indexOf('return T.restart(snap, banner);'));
+  assert.ok(set > go.indexOf('const snap = $state.snapshot(p)') && set < go.indexOf('return T.restart(snap, banner, undefined, ticket.life);'));
   // Every relaunch of a remote pane (account switch, make live, new conversation) records it right before T.restart.
   const restarts = [...src.matchAll(/await T\.restart\(/g)].map((m) => m.index!);
   // (relaunchOn is a local Claude pane: `$state.snapshot(pane)`.)
   const remote = restarts.filter((i) => !src.startsWith('await T.restart($state.snapshot(pane)', i));
   assert.ok(remote.length >= 3, 'the remote relaunch sites (account switch, make live, new conversation)');
-  // (The account switch keeps T.restart's answer: `const launched = await T.restart(…)`.)
-  for (const i of remote) assert.match(src.slice(i - 120, i), /this\.setLaunchDest\((p\.id|id), this\.launchDestKey\(p\)\);\s+(const \w+ = )?$/, src.slice(i - 200, i));
+  // (The account switch keeps T.restart's answer: `const o = await T.restart(…)`.)
+  for (const i of remote) assert.match(src.slice(i - 130, i), /this\.setLaunchDest\((p\.id|id), this\.launchDestKey\(p\)\);\s+(const \w+ = )?$/, src.slice(i - 200, i));
 });
 
 test('each launch of a pane\'s process gets a new generation; disposing forgets it', () => {
+  // The generation is the pane's current launch id (panelaunch.ts; its behaviour is tested in panelaunch.test.ts): taken by
+  // `start` (shared by launch and restart) before anything is awaited, gone when the pane is disposed.
   const src = readFileSync(new URL('./terminals.ts', import.meta.url), 'utf8');
   const part = (a: string, b: string) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
-  const launch = part('export async function launch(', 'export function setOutputTap');
-  assert.ok(launch.indexOf('launchGens.set(pane.id, ++launchSeq);') >= 0 && launch.indexOf('launchGens.set(pane.id, ++launchSeq);') < launch.indexOf('await be.ptySpawn('));
-  const restart = part('export async function restart(', 'function acquireWebgl(');
-  assert.ok(restart.indexOf('launchGens.set(pane.id, ++launchSeq);') >= 0 && restart.indexOf('launchGens.set(pane.id, ++launchSeq);') < restart.indexOf('await be.ptySpawn('));
-  assert.match(part('export function dispose(', 'export function currentGlass'), /launchGens\.delete\(id\);/);
+  assert.match(src, /export function launchGen\(id: string\): number \| undefined \{ return launches\.current\(id\)\?\.seq; \}/);
+  const start = part('async function start(', 'export function launch(');
+  assert.ok(start.indexOf('launches.begin(pane.id, lifeId)') >= 0 && start.indexOf('launches.begin(pane.id, lifeId)') < start.indexOf('be.ptySpawn('));
+  assert.match(part('export function launch(', 'export function setOutputTap'), /return start\(pane, lifeId, undefined\);/);
+  assert.match(part('export function restart(', 'export function stop('), /return start\(pane, lifeId, /);
+  assert.match(part('export function dispose(', 'export function currentGlass'), /const upto = launches\.close\(id\);/);
 });

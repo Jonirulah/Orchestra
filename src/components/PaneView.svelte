@@ -98,10 +98,11 @@
 
   onMount(() => {
     const isNew = T.ensure(pane);
+    const life = T.life(pane.id); // a pane disposed and created again before the launch below is not launched by this mount
     T.mount(pane.id, host);
     // A Claude pane mounted late (tab not opened since startup) re-checks its --resume first: another pane may have taken that session.
     // A sleeping pane (hibernated or detached) is not launched: its panel offers to wake it.
-    if (isNew && !pane.sleep) requestAnimationFrame(() => requestAnimationFrame(() => void app.prepareLaunch(pane.id).then((go) => { if (go && !pane.sleep) void T.launch($state.snapshot(pane) as Pane); })));
+    if (isNew && !pane.sleep) requestAnimationFrame(() => requestAnimationFrame(() => void app.prepareLaunch(pane.id).then((go) => { if (go && !pane.sleep) void T.launch($state.snapshot(pane) as Pane, life); })));
     const ro = new ResizeObserver(() => T.fitNow(pane.id));
     ro.observe(host);
     const onSearch = (e: Event) => { if ((e as CustomEvent).detail === pane.id) void openSearch(); };

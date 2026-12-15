@@ -1267,8 +1267,9 @@ fn a_pane_gets_the_hook_variables_only_from_its_own_environment() {
     use std::sync::{mpsc, Arc};
     struct Collect(Mutex<Vec<u8>>);
     impl crate::pty::Sink for Collect {
-        fn data(&self, b: Vec<u8>) {
+        fn data(&self, b: Vec<u8>) -> bool {
             self.0.lock().unwrap().extend(b);
+            true
         }
     }
     let run = |env: HashMap<String, String>| -> String {

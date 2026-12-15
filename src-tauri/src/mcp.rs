@@ -3352,8 +3352,9 @@ mod tests {
         use crate::pty::{spawn, Sink, SpawnSpec};
         struct Collect(Mutex<Vec<u8>>);
         impl Sink for Collect {
-            fn data(&self, b: Vec<u8>) {
+            fn data(&self, b: Vec<u8>) -> bool {
                 self.0.lock().extend(b);
+                true
             }
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -4303,8 +4304,9 @@ mod tests {
         use crate::pty::{spawn, Session, Sink, SpawnSpec};
         struct Collect(Mutex<Vec<u8>>);
         impl Sink for Collect {
-            fn data(&self, b: Vec<u8>) {
+            fn data(&self, b: Vec<u8>) -> bool {
                 self.0.lock().extend(b);
+                true
             }
         }
         struct PtyTerms(HashMap<String, Arc<Session>>);

@@ -98,8 +98,9 @@ test('a restored or restarted pane takes the CURRENT settings: removing the vari
 
 test('terminals.ts launches and restarts with the environment computed at that moment, not the spec\'s', () => {
   const src = readFileSync(new URL('./terminals.ts', import.meta.url), 'utf8');
-  const spawns = [...src.matchAll(/be\.ptySpawn\(\{[\s\S]*?\}\);/g)].map((m) => m[0]);
-  assert.equal(spawns.length, 2, 'launch() and restart()');
+  // launch() and restart() share one spawn (`start`, panelaunch.ts runs it).
+  const spawns = [...src.matchAll(/be\.ptySpawn\(\{[\s\S]*?\}, l\);/g)].map((m) => m[0]);
+  assert.equal(spawns.length, 1, 'the spawn of start(), shared by launch() and restart()');
   for (const s of spawns) {
     assert.match(s, /env: envOf\(pane\)/);
     assert.doesNotMatch(s, /env: pane\.spec\.env/);

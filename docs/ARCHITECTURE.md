@@ -32,13 +32,42 @@ atomically.
 - Output is merged before it reaches the window (`pty.rs`, ported from Whip). Each `Channel` message is a script the window thread
   evaluates (from 1 KiB on, plus a fetch round trip through it), and ConPTY hands `ssh` output over in reads of a few KB, so five
   panes redrawing at full speed sent ~1800-2300 messages per second and typing in any pane waited behind them. Each session has a
-  reader thread (PTY → token handshake on every raw read → queue) and a deliverer thread (queue → ring + `Channel`): the first chunk
+  reader thread (PTY → queue) and a deliverer thread (queue → ring + `Channel` → token handshake, fed only with delivered batches;
+  see SECURITY.md): the first chunk
   after a pause goes out at once, so a key's echo in a quiet pane does not wait; during a burst chunks are merged and sent at most
   every 6 ms (`OUTPUT_GAP`; about 256 KiB at most, the cap plus one read). The ring and the `Channel` move together on the deliverer, so the reattach rule above
   holds (the ring lags the PTY by about the gap). When the process ends, the watcher closes the pseudo-console and waits (up to
   1 s) for the deliverer to hand over the last output before the session reads as finished and `pty-exit` is emitted.
   Benchmark by hand: `perf_output_delivery_over_ssh` (an ignored test; a throwaway sshd running `scripts/perf-tui.py`, see its
   comment).
+- **Pane lives and launches** (`panelaunch.ts`, used by `terminals.ts`; audit P-09). Every pane terminal has a *life* (a number
+  taken when `T.ensure` creates it, gone at `T.dispose`; the same pane id opened again gets a new one) and every `launch`/`restart`
+  attempt a *launch id* `{ page, seq }` (`page` random per page load, `seq` one counter per page for lives, launches and floors).
+  `runLaunch` drives an attempt: starting (banner, "connecting…") → prepare (`beforeSpawn`) → `pty_spawn` → `pty_attach`, and after
+  **every** await it goes on only while it still owns the pane (newest attempt, not stopped, same life). An attempt with a
+  `proceed` check (a rotation's or an account switch's "nothing new started", run synchronously right before the replacement)
+  only *reserves* the pane at entry (`reserve`: its life and how many attempts began and stops came): it supersedes nothing while
+  it prepares, so declining (`cancelled: declined`) never cancels a Restart already in flight and leaves the pane and its
+  generation untouched. It begins, in the same tick as starting and the spawn, only once `proceed` says yes, and gives way if
+  another attempt began, a stop came or the pane was closed meanwhile. Per pane the registry keeps the attempt
+  in flight (`op`) apart from the launch whose process Rust holds (`proc`): while a restart is in flight the old process's exit is
+  only recorded (it no longer ends the new launch), its output is still shown, and a refused restart falls back to it. Every
+  attempt ends in one outcome: `running`, `exited` (the process was gone at attach: never reported as running), `failed` (with
+  what the pane has instead: its previous process still running, or exited; the store's `onLaunchFailed` puts back what the
+  attempt reset, a failed wake goes back to sleep, and it is not an exit, so no reconnection), or `cancelled` (`superseded`,
+  `closed`, `stopped`: someone else settles the pane; `declined`: nothing was touched). `T.restart` never creates a terminal (a pane without one is
+  `cancelled: closed`) and never rejects. Rust enforces the same ids: `pty_spawn(spec, launch)` refuses a launch not newer than
+  the pane's floor (its newest launch, or the fresh floor a `pty_close`/`pty_kill` carried), claims the pane and removes the old
+  process in one step, and drops a process spawned across a close; `pty_attach(id, launch)` attaches only to that launch's
+  process; `pty_kill`/`pty_close(id, upto)` act only on processes not newer than `upto` (`pty_kill` runs off the main thread, so
+  a wake's spawn can get there first); `pty-exit` carries the launch. A page Rust hears from replaces the previous one: the old
+  page's floors are dropped, its later messages are refused and its sessions' token handshakes revoked. API for later work:
+  `T.life(id)`, `T.phase(id)` (`launching`/`live`/`idle`/`closed`), `T.launchGen(id)` (pasted text checks it), and `T.stop(id)`
+  (sleep or a kill on purpose: a pending attempt never spawns, the pane never stays "starting"; `pty_kill` says whether a live
+  process was there, and when it wasn't the pane is settled at once) and `T.dispose(id)`, which resolve once Rust has acted.
+  A page announces itself at start (`pty_hello`), so the previous page is retired before anything is launched. A failed relaunch
+  that a reconnection asked for ends its streak (`SshConn.launchFailed`). Rust's `pty_spawn` relies on `pty_spawn`/`pty_close`
+  being synchronous commands between its claim and admit steps (see the comment there).
 - ConPTY sends a cursor-position query (`ESC[6n`) and blocks until it is answered; in the app xterm answers, in Rust tests the
   test answers.
 - On Windows 10 (build < 22000) the system console host predates mouse support in ConPTY, so Orchestra uses its own:
@@ -308,8 +337,8 @@ A remote Claude pane is an `ssh` pane (`ref` = host id) with `pane.remote = { ac
 `refreshSshSpec` rebuilds its spec from the saved host (`sshArgs` without remote command or tmux) and adds
 `spec.remoteClaude = { tokenKey: 'claude-token:<account>', cwd, sessionId }`; `terminals.ts` passes it to `pty_spawn`.
 `remote_launch::launch` (Rust) checks the setting (`set_remote_claude`), the vault entry, the arguments' shape and the folder, makes a
-nonce, appends `-o StrictHostKeyChecking=yes -t … <remote command>` and arms a `pty::Handshake` on the new `Session`. The PTY reader
-feeds output to its `MarkerWatch`; on the marker `pty::send_token` reads the vault and writes the token line into that session only.
+nonce, appends `-o StrictHostKeyChecking=yes -t … <remote command>` and arms a `pty::Handshake` on the new `Session`. The output
+deliverer feeds what it delivered to its `MarkerWatch` (a failed delivery, a replacement, a close or a newer page revokes it); on the marker `pty::send_token` reads the vault and writes the token line into that session only.
 The remote script resumes `<sessionId>` if its transcript exists on the server and creates it otherwise; a clean exit gives the pane
 a new id (`endRemoteSession`). Kept alive: `pane.remote.tmux` names a tmux session; the script reattaches to a ready one
 (reporting its account with a nonce-bound OSC 7503 that `MarkerWatch` turns into `Hit::Report`, emitted as `remote-account`,

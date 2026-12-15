@@ -399,15 +399,27 @@ pub fn ready_marker(nonce: &str) -> String {
 /// in the middle.
 /// The agent variables (validated at launch, [`validate_remote_env`]) go first as `<nonce>:E:NAME=value` lines; a launch with
 /// the server's own login has no token line.
-pub fn handshake_payload(nonce: &str, token: Option<&str>, env: &[(String, String)]) -> String {
-    let mut s = String::from("\r");
+///
+/// Built in one buffer sized up front (no `format!` copies and no regrowth leave pieces of the token or the variables behind)
+/// and wiped when dropped.
+pub fn handshake_payload(nonce: &str, token: Option<&str>, env: &[(String, String)]) -> zeroize::Zeroizing<String> {
+    let line = nonce.len() + 4; // nonce + ":E:" / ":T:" + "\r"
+    let size = 1 + env.iter().map(|(k, v)| line + k.len() + 1 + v.len()).sum::<usize>() + token.map_or(0, |t| line + t.len()) + nonce.len() + 2;
+    let mut s = zeroize::Zeroizing::new(String::with_capacity(size));
+    s.push('\r');
     for (k, v) in env {
-        s.push_str(&format!("{nonce}:E:{k}={v}\r"));
+        for part in [nonce, ":E:", k, "=", v, "\r"] {
+            s.push_str(part);
+        }
     }
     if let Some(t) = token {
-        s.push_str(&format!("{nonce}:T:{t}\r"));
+        for part in [nonce, ":T:", t, "\r"] {
+            s.push_str(part);
+        }
     }
-    s.push_str(&format!("{nonce}.\r"));
+    s.push_str(nonce);
+    s.push_str(".\r");
+    debug_assert_eq!(s.len(), size, "the payload buffer grew (a copy of the secret left behind)");
     s
 }
 

@@ -208,6 +208,7 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             commands::pty_resize,
             commands::pty_kill,
             commands::pty_close,
+            commands::pty_hello,
             commands::pty_list,
             commands::detect_shells,
             commands::list_fonts,

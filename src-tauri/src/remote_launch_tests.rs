@@ -187,7 +187,7 @@ fn only_the_host_askpass_name_survives_in_the_env() {
 
 #[test]
 fn the_payload_is_the_token_line_then_the_end_line() {
-    assert_eq!(handshake_payload(NONCE, Some(CANARY), &[]), format!("\r{NONCE}:T:{CANARY}\r{NONCE}.\r"));
+    assert_eq!(*handshake_payload(NONCE, Some(CANARY), &[]), format!("\r{NONCE}:T:{CANARY}\r{NONCE}.\r"));
 }
 
 // ---------- MarkerWatch ----------
@@ -656,8 +656,8 @@ fn agent_variables_are_checked_and_never_on_the_command_line() {
 #[test]
 fn the_payload_sends_the_variables_then_the_token_then_the_end() {
     let env = vec![("A1".to_string(), "x=y".to_string()), ("B2".to_string(), "z".to_string())];
-    assert_eq!(handshake_payload(NONCE, Some(CANARY), &env), format!("\r{NONCE}:E:A1=x=y\r{NONCE}:E:B2=z\r{NONCE}:T:{CANARY}\r{NONCE}.\r"));
-    assert_eq!(handshake_payload(NONCE, None, &env), format!("\r{NONCE}:E:A1=x=y\r{NONCE}:E:B2=z\r{NONCE}.\r"));
+    assert_eq!(*handshake_payload(NONCE, Some(CANARY), &env), format!("\r{NONCE}:E:A1=x=y\r{NONCE}:E:B2=z\r{NONCE}:T:{CANARY}\r{NONCE}.\r"));
+    assert_eq!(*handshake_payload(NONCE, None, &env), format!("\r{NONCE}:E:A1=x=y\r{NONCE}:E:B2=z\r{NONCE}.\r"));
 }
 
 #[test]

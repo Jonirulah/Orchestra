@@ -24,6 +24,9 @@ import { frameOwns, freshRetry, webglLost, webglOk } from './webglretry.ts';
 import type { WebglRetryState } from './webglretry.ts';
 import { swallowWheel } from './wheel.ts';
 import type { RemoteClaudeSpawn } from './remotelaunch.ts';
+import { PaneLaunches, runLaunch } from './panelaunch.ts';
+import type { LaunchId, LaunchOutcome, Phase, Settle } from './panelaunch.ts';
+export type { LaunchId, LaunchOutcome, Phase, Settle } from './panelaunch.ts';
 
 export interface TermHooks {
   /** The shell reports its folder (OSC 9;9 or OSC 7); already validated. */
@@ -32,6 +35,10 @@ export interface TermHooks {
   trackFolder?(): boolean;
   onTitle(id: string, title: string): void;
   onState(id: string, state: 'running' | 'exited', code?: number): void;
+  /** A launch failed (audit TERM-11): nothing of it runs. `settle` is what the pane has instead: its previous process still
+   *  running (Rust refused before touching it) or exited. Not an exit of the pane's process: no reconnection, no `/exit`
+   *  handling; the store undoes what `onOutput(id, false)` reset for the attempt. */
+  onLaunchFailed?(id: string, settle: Settle, error: string): void;
   onBell(id: string): void;
   /** `false` when launching or relaunching the process; `true` when its first output arrives (for the "connecting…" notice). */
   onOutput(id: string, seen: boolean): void;
@@ -148,12 +155,19 @@ interface Entry {
 
 const entries = new Map<string, Entry>();
 
-/** Launch generation of each pane's process (audit TERM-16): a new number every time `launch` or `restart` starts one, none
- *  after `dispose`. Text prepared for one process (a pasted image's path after a slow upload) is typed only while the pane is
- *  still on the same number, never into a process that replaced it. */
-const launchGens = new Map<string, number>();
-let launchSeq = 0;
-export function launchGen(id: string): number | undefined { return launchGens.get(id); }
+/** Pane lives and launches (panelaunch.ts, audit P-09). */
+const launches = new PaneLaunches();
+
+/** Launch generation of each pane's process (audit TERM-16): a new number every time `launch` or `restart` starts one (back to
+ *  the previous process's when Rust refuses the new one), none after `dispose`. Text prepared for one process (a pasted
+ *  image's path after a slow upload) is typed only while the pane is still on the same number, never into a process that
+ *  replaced it. */
+export function launchGen(id: string): number | undefined { return launches.current(id)?.seq; }
+/** The pane's life (a new number each time its terminal is created; none after `dispose`). Pass it to `launch`/`restart`
+ *  when the call comes after an await: a pane disposed and opened again meanwhile is then left alone. */
+export function life(id: string): number | undefined { return launches.life(id); }
+/** What the pane is doing: launching, a live process, idle (nothing runs) or closed. */
+export function phase(id: string): Phase { return launches.phase(id); }
 
 /** xterm theme of a pane: with the markdown rewriter active it carries its 256-color slots (see mdcolor.ts). */
 function themeFor(e: Pick<Entry, 'md'>, theme: TermTheme = opts.theme, own: ClaudeMdColors | undefined = opts.mdColors, glass = !!opts.glass): ITheme {
@@ -214,9 +228,13 @@ export async function loadTermFont(css: string, timeoutMs = 3000): Promise<void>
 export function initTerminals(h: TermHooks, o: TermOptions): void {
   hooks = h;
   opts = o;
-  void be.onPtyExit((id, code) => {
+  be.ptyHello(launches.page); // this page is the live one: an older page's token handshakes are revoked now
+  void be.onPtyExit((id, code, launch) => {
     const e = entries.get(id);
     if (!e) return;
+    // Only the pane's own process: the exit of one a restart replaced (it can arrive after the new launch began) is dropped,
+    // and the old process of a restart still in flight is only remembered (panelaunch.ts).
+    if (launches.onExit(id, launch, code) !== 'apply') return;
     e.term.write(`\r\n\x1b[2m[process exited · code ${code}]\x1b[0m\r\n`);
     hooks.onState(id, 'exited', code);
   });
@@ -466,6 +484,7 @@ function create(id: string): Entry {
 export function ensure(pane: Pane): boolean {
   if (entries.has(pane.id)) return false;
   create(pane.id);
+  launches.open(pane.id);
   return true;
 }
 
@@ -511,35 +530,61 @@ function remoteOf(pane: Pane): RemoteClaudeSpawn | undefined {
   return hooks.remoteSpawn ? hooks.remoteSpawn(pane) : pane.spec.remoteClaude;
 }
 
-/** Launches the process with the size already fitted to the pane. */
-export async function launch(pane: Pane): Promise<void> {
+/**
+ * One launch attempt of the pane (panelaunch.ts `runLaunch`): every step after an await goes on only while this attempt still
+ * owns the pane, Rust gets the attempt's launch id (an obsolete one is refused there too), and the attempt ends in one outcome
+ * with the pane's state settled. `banner` = a restart (the line written above the new process).
+ */
+async function start(pane: Pane, lifeId: number | undefined, banner: string | undefined, proceed?: () => boolean): Promise<LaunchOutcome> {
   const entry = entries.get(pane.id);
-  if (!entry) return;
-  launchGens.set(pane.id, ++launchSeq);
-  try {
-    hooks.onOutput(pane.id, false);
-    await prepareSpawn(pane);
-    await be.ptySpawn({
-      id: pane.id, program: pane.spec.program, args: spawnArgs(pane),
-      cwd: pane.spec.cwd, env: envOf(pane),
-      cols: entry.term.cols, rows: entry.term.rows, remoteClaude: remoteOf(pane),
-    });
-    await attach(entry);
-    hooks.onState(pane.id, 'running');
-  } catch (err) {
-    entry.term.write(`[31m${String(err)}[0m
-`);
-    hooks.onState(pane.id, 'exited', -1);
-  }
+  // With `proceed` the attempt may still decline: it only reserves now and begins (superseding anything pending) once its
+  // preparations and `proceed` pass. Without it, it begins now and the pane shows "starting" while it prepares.
+  const from = !entry ? null : proceed ? launches.reserve(pane.id, lifeId) : launches.begin(pane.id, lifeId);
+  if (!entry || !from) return { kind: 'cancelled', launch: null, reason: 'closed' };
+  const id = pane.id;
+  return runLaunch(launches, id, from, {
+    starting: () => {
+      if (banner !== undefined) {
+        entry.term.write(`\r\n\x1b[2m${banner}\x1b[0m\r\n`);
+        entry.md?.reset(); // new process: SGR state from scratch
+      }
+      hooks.onOutput(id, false);
+    },
+    prepare: () => prepareSpawn(pane),
+    proceed,
+    spawn: async (l) => {
+      await be.ptySpawn({
+        id, program: pane.spec.program, args: spawnArgs(pane), cwd: pane.spec.cwd, env: envOf(pane),
+        cols: entry.term.cols, rows: entry.term.rows, remoteClaude: remoteOf(pane),
+      }, l);
+    },
+    attach: (l) => attach(entry, l),
+    retire: (l) => { void be.ptyKill(id, l); }, // only that launch's process (or an older one), never a newer one
+    running: () => hooks.onState(id, 'running'),
+    exited: (code) => hooks.onState(id, 'exited', code),
+    failed: (error, settle) => {
+      entry.term.write(`\x1b[31m${error}\x1b[0m\r\n`);
+      if (hooks.onLaunchFailed) hooks.onLaunchFailed(id, settle, error);
+      else hooks.onState(id, settle.kind, settle.kind === 'exited' ? settle.code : undefined);
+    },
+  });
+}
+
+/** Launches the process with the size already fitted to the pane. `lifeId`: the life `ensure` created (PaneView passes it; a
+ *  pane disposed and created again before this runs is not launched by the old mount). Never rejects. */
+export function launch(pane: Pane, lifeId?: number): Promise<LaunchOutcome> {
+  return start(pane, lifeId, undefined);
 }
 
 /** Raw output listener (set by port forwarding to look for "Local: http://localhost:5173/"). */
 let outputTap: ((id: string, b: Uint8Array) => void) | null = null;
 export function setOutputTap(fn: ((id: string, b: Uint8Array) => void) | null): void { outputTap = fn; }
 
-async function attach(entry: Entry): Promise<void> {
+async function attach(entry: Entry, launch: LaunchId): Promise<number | null> {
   let seen = false;
-  const code = await be.ptyAttach(entry.id, (b) => {
+  return be.ptyAttach(entry.id, (b) => {
+    // Output of a process that was replaced, still queued in the window: dropped (it would credit the new launch).
+    if (!launches.shows(entry.id, launch) || entries.get(entry.id) !== entry) return;
     if (!seen) { seen = true; hooks.onOutput(entry.id, true); }
     hooks.onActivity?.(entry.id);
     const pal = hooks.mdColors?.(entry.id) ?? null;
@@ -550,31 +595,32 @@ async function attach(entry: Entry): Promise<void> {
     entry.term.write(entry.md ? entry.md.feed(b, pal) : b);
     outputTap?.(entry.id, b);
     if (hooks.watchChunks?.(entry.id)) hooks.onChunk?.(entry.id, b);
-  });
-  if (code !== null && code !== undefined) hooks.onState(entry.id, 'exited', code);
+  }, launch);
 }
 
-/** Relaunches the same pane after its process ends. `banner` = local caption instead of "── restarted ──" (automatic reconnection).
- *  `proceed`: asked synchronously right before the new process replaces the old one (after every other wait); false = nothing
- *  is launched and the old process stays (returns false). */
-export async function restart(pane: Pane, banner?: string, proceed?: () => boolean): Promise<boolean> {
-  const e = entries.get(pane.id);
-  if (!e) { if (proceed && !proceed()) return false; ensure(pane); await launch(pane); return true; }
-  await prepareSpawn(pane);
-  if (proceed && !proceed()) return false;
-  launchGens.set(pane.id, ++launchSeq); // only once a new process really starts (a refused `proceed` leaves the old one's)
-  e.term.write(`\r\n\x1b[2m${banner ?? '── restarted ──'}\x1b[0m\r\n`);
-  e.md?.reset(); // new process: SGR state from scratch
-  hooks.onOutput(pane.id, false);
-  await be.ptySpawn({
-    id: pane.id, program: pane.spec.program, args: spawnArgs(pane), cwd: pane.spec.cwd,
-    env: envOf(pane), cols: e.term.cols, rows: e.term.rows, remoteClaude: remoteOf(pane),
-  });
-  await attach(e);
-  hooks.onState(pane.id, 'running');
-  return true;
+/**
+ * Relaunches the same pane (its process ended, or it is replaced: account switch, new conversation). `banner` = local caption
+ * instead of "── restarted ──" (automatic reconnection). Resolves with the outcome, never rejects: `failed` means nothing new
+ * runs (the pane already shows what it has instead). A pane without a terminal (closed, or never mounted) is NOT created here:
+ * `cancelled: closed`. `proceed`: asked synchronously after the preparations, right before the new process replaces the old
+ * one; false = `cancelled: declined`, nothing changed. `lifeId`: as in `launch`, for callers that awaited something first.
+ */
+export function restart(pane: Pane, banner?: string, proceed?: () => boolean, lifeId?: number): Promise<LaunchOutcome> {
+  return start(pane, lifeId, banner ?? '── restarted ──', proceed);
 }
 
+/** Stops the pane's process on purpose (sleep, a sign-out): a launch still pending never spawns or attaches, and the process
+ *  is killed. With nothing of the pane running any more, it is settled as exited now (it never stays "starting"); otherwise
+ *  the exit of the process being killed settles it. Resolves once Rust has killed it. */
+export async function stop(id: string): Promise<void> {
+  const before = launches.phase(id);
+  const upto = launches.stop(id);
+  if (before === 'launching' && launches.phase(id) !== 'live' && entries.has(id)) hooks.onState(id, 'exited', -1);
+  const killed = await be.ptyKill(id, upto);
+  // Rust had no live process to kill, yet the window still counts one (it was replaced or failed without an exit event):
+  // settled now, so a sleeping pane never stays "starting" and can be woken.
+  if (!killed && entries.has(id) && launches.markGone(id, upto)) hooks.onState(id, 'exited', -1);
+}
 function acquireWebgl(e: Entry, retry = false): void {
   if (e.webgl || webglCount >= MAX_WEBGL) return;
   clearTimeout(e.glTimer); e.glTimer = undefined;
@@ -657,16 +703,19 @@ export function unmount(id: string): void {
 
 export function focus(id: string): void { entries.get(id)?.term.focus(); }
 
-export function dispose(id: string): void {
-  launchGens.delete(id);
+/** Disposes the pane's terminal and closes its process. Any launch still pending for it never spawns (Rust refuses it too).
+ *  Resolves once Rust has closed it (Group K sequences server-side cleanup after this). */
+export function dispose(id: string): Promise<void> {
+  const upto = launches.close(id);
   const e = entries.get(id);
-  if (!e) return;
-  e.mounted = false; // a mount frame or a WebGL retry still pending must not act on it
-  releaseWebgl(e);
-  e.term.dispose();
-  e.el.remove();
-  entries.delete(id);
-  be.ptyClose(id);
+  if (e) {
+    e.mounted = false; // a mount frame or a WebGL retry still pending must not act on it
+    releaseWebgl(e);
+    e.term.dispose();
+    e.el.remove();
+    entries.delete(id);
+  }
+  return be.ptyClose(id, upto);
 }
 
 /** Are the xterms on a glass background? */

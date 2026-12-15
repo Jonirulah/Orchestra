@@ -791,8 +791,9 @@ mod e2e {
 
     struct Collect(parking_lot::Mutex<Vec<u8>>);
     impl Sink for Collect {
-        fn data(&self, b: Vec<u8>) {
+        fn data(&self, b: Vec<u8>) -> bool {
             self.0.lock().extend(b);
+            true
         }
     }
 

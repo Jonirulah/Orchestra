@@ -601,13 +601,25 @@ How the token travels (`src-tauri/src/remote_launch.rs`, `pty.rs`):
    program (not an alias or function), `cd`s to the folder, checks whether the conversation's transcript exists, turns the echo
    off again (and exits without a marker if it can't), prints the ready marker `ORCH-<nonce>` (written in two pieces in the script,
    so the command line never holds it whole) and reads lines until `<nonce>.`.
-5. The pane's PTY reader watches the output for that exact marker (escape sequences and line breaks removed, so a wrap in a narrow
-   pane doesn't hide it), once, for at most 10 minutes. It sees every raw read as it comes, however the output is later merged for
-   the window, and only after handing that read on for display: if the thread that delivers the output has died, the reader stops
-   and later output is never fed to the watch (as before, when a failing destination ended the reader; the merging is described in
-   ARCHITECTURE.md). On the hit, a thread checks that **this same process** is still the pane's
-   live one (not replaced by a restart or an account switch, not finished), reads the token from the vault and writes
-   `\r<nonce>:T:<token>\r<nonce>.\r` into that PTY in one write. Without a token it writes only `<nonce>.`.
+5. The pane's output deliverer watches the output for that exact marker (escape sequences and line breaks removed, so a wrap in a
+   narrow pane doesn't hide it), once, for at most 10 minutes. It feeds the watch **only output the window was actually handed**:
+   each merged batch goes to the window first, and only a batch that was delivered (or kept in the ring while no window is
+   attached) reaches the watch. A delivery the window's channel refuses, or a history it fails to take at attach, **revokes the
+   handshake for good** (audit P-11, TERM-07): the batch with the marker, and everything after it, never sends the token. The
+   handshake is also revoked when the process is replaced (restart, account switch), closed or killed, and when a newer page of
+   the window (a webview reload or crash) starts: it announces itself to Rust right away (`pty_hello`), and every session started
+   by an older page has its handshake revoked, because a Tauri send to a reloaded page's channel does not fail and nobody can see
+   those panes. Output produced while no window is attached yet (the moment between a launch and its attach) still goes to the
+   ring and the watch: a launch the window gives up on before attaching is killed by the window, and one whose page died is
+   revoked by the next page. A revoked handshake is dropped at once
+   (its agent variables wiped). On the hit, a thread checks that **this same process** is still the pane's
+   live one and its handshake was never revoked, reads the token from the vault, checks again (a close while Credential Manager
+   answers), and writes `\r<nonce>:T:<token>\r<nonce>.\r` into that PTY in one write after a last check. Without a token, or
+   when the handshake was revoked during the vault read, it writes only `<nonce>.` (the script reports "no token" and exits instead
+   of waiting). The token and the payload are held in buffers wiped on drop (the payload is built in one buffer sized up front, so
+   no reallocation leaves a copy). What is not covered: no lock is held across the write itself (a ConPTY write can block until
+   the pane's output is read by the very thread that would revoke), so a revocation that lands during the OS write cannot recall
+   it; and a remote script whose handshake was revoked before its marker waits at its read until its own end (TERM-08, unchanged).
 6. The script keeps the line in an unexported shell variable, turns the echo back on, erases the marker line and runs
    `CLAUDE_CODE_OAUTH_TOKEN="$T" exec <claude> --resume=<id>` (if that conversation's transcript exists on the server) or
    `… --session-id <id>`.

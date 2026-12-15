@@ -112,6 +112,7 @@ import * as HV from './hostview.ts';
 import { RemoteClaudeHub, claudeStatusHost, mergeQuota } from './remoteclaudehub.ts';
 import { cleanCard, parseClaudeBar } from './remoteclaude.ts';
 import { uploadDest } from './imagepaste.ts';
+import { afterFailedLaunch, restartStillWanted, type PreLaunch } from './panelaunch.ts';
 import type { UploadDest } from './imagepaste.ts';
 import { byPane, treeQuiet, type PaneUse, type TreeReading } from './paneres.ts';
 import { safetyCopyJson } from './safetycopy.ts';
@@ -396,6 +397,8 @@ class AppState {
   private submits = new Map<string, number>();
   /** Panes whose wake is under way (host-key dialog, resume check): a second click on Resume does nothing. */
   private waking = new Set<string>();
+  /** Per pane, what its launch attempt in flight reset (see `onOutput` and `onLaunchFailed`). */
+  private preLaunch = new Map<string, PreLaunch>();
   /** When the agent scan last succeeded (ms): the automatic hibernation never acts on a stale scan. */
   private scanOkAt = 0;
   /** The last reading of each local pane's process tree the automatic hibernation took (paneres.ts `treeQuiet`). In memory only. */
@@ -564,6 +567,8 @@ class AppState {
       {
         onTitle: (id, t) => { this.setLive(id, { title: t }); this.keptTitleSeen(id, t); this.titleSeen(id, t); },
         onState: (id, state, code) => {
+          this.preLaunch.delete(id); // the attempt settled
+          this.destBefore.delete(id);
           const was = this.live[id]?.state;
           if (state === 'exited') this.remote.forget(id); // no `state=clear` comes from a dropped connection
           // A kept-alive switch whose new process ended without creating its session.
@@ -575,11 +580,31 @@ class AppState {
           if (state === 'exited' && was !== 'exited') void this.conn.onExit(id, code); // SSH: reconnect? (the exit sometimes arrives twice)
           if (state === 'exited' && code === 0) this.endRemoteSession(id);
         },
+        // A failed launch (audit TERM-11): not an exit of the pane's process (no reconnection, no liveTrial, no `/exit`). The
+        // pane goes back to what it had: its previous process still running, or exited (a failed wake goes back to sleep).
+        onLaunchFailed: (id, settle) => {
+          const back = afterFailedLaunch(this.preLaunch.get(id), settle);
+          this.preLaunch.delete(id);
+          const p = this.paneById(id);
+          if (p && back.sleep && !p.sleep) { p.sleep = back.sleep as Sleep; this.persist(); }
+          this.waking.delete(id);
+          // Still on its previous process: drops and pasted images go where that one is connected.
+          if (settle.kind === 'running' && this.destBefore.has(id)) { const d = this.destBefore.get(id); if (d) this.paneDests.set(id, d); else this.paneDests.delete(id); }
+          this.destBefore.delete(id);
+          this.setLive(id, back.live);
+          if (settle.kind === 'exited') this.conn.launchFailed(id); // a reconnection's relaunch: its streak ends with a reason
+        },
         onBell: (id) => this.setLive(id, { bell: Date.now() }),
         onOutput: (id, seen) => {
           if (!seen) { this.limitWatch.set(id, watchLaunch(this.limitWatch.get(id))); this.limitReady.delete(id); } // a new process: nothing on screen counts yet
           if (!seen) this.remote.forget(id); // (re)launch: a new process says everything again
           if (!seen) { this.lastOut.delete(id); this.limitFrom.delete(id); this.forgetKept(id); }
+          // What the attempt resets, kept until it settles: a failed one puts it back (afterFailedLaunch). The first attempt of a
+          // chain keeps it (a restart that supersedes a pending one must not record that one's "starting").
+          if (!seen && !this.preLaunch.has(id)) {
+            const l = this.live[id];
+            this.preLaunch.set(id, { output: l?.output, startedAt: l?.startedAt, firstOutputAt: l?.firstOutputAt, sleep: this.paneById(id)?.sleep });
+          }
           // Any launch wakes a sleeping pane (an account switch or a new conversation relaunches it too).
           if (!seen) { this.waking.delete(id); const sp = this.paneById(id); if (sp?.sleep) { delete sp.sleep; this.persist(); } }
           this.setLive(id, seen ? { output: true, firstOutputAt: Date.now() } : { output: false, state: 'starting', code: undefined, startedAt: Date.now(), firstOutputAt: undefined });
@@ -1661,7 +1686,16 @@ class AppState {
   /** Recorded together with the relaunch (T.restart gives the process a new launch generation): drops, pasted images and
    *  "paste path" go only to the server the pane's process is really on. */
   private setLaunchDest(id: string, key: string | undefined): void {
+    // The destination of the process running now, until the relaunch settles: a relaunch Rust refuses keeps that process
+    // (onLaunchFailed puts it back).
+    if (!this.destBefore.has(id)) this.destBefore.set(id, this.paneDests.get(id));
     if (key) this.paneDests.set(id, key); else this.paneDests.delete(id);
+  }
+  private destBefore = new Map<string, string | undefined>();
+  /** A relaunch that did not go ahead (declined, closed or stopped; not one a newer launch took over, which set its own):
+   *  the destination goes back to `was`, the one it had right before this relaunch recorded its own. */
+  private launchNotTaken(id: string, was: string | undefined): void {
+    if (was) this.paneDests.set(id, was); else this.paneDests.delete(id);
   }
   /** Is this SSH pane connected to the server the host points to now (the drop rule, for the Files drawer's "paste path")? */
   paneOnHostDest(id: string, h: Host): boolean {
@@ -2393,7 +2427,10 @@ class AppState {
     if (resumeId) pane.lastSession = { id: resumeId, dir: acc.dir, since: Date.now() };
     this.claudeSeen.delete(pane.id);
     this.persist();
-    if (await T.restart($state.snapshot(pane) as Pane, banner, proceed)) return true;
+    const o = await T.restart($state.snapshot(pane) as Pane, banner, proceed);
+    // Failed: the pane already shows it (exited, on the new account's command, so Restart retries it); the callers say so.
+    if (o.kind === 'failed') throw new Error(o.error);
+    if (!(o.kind === 'cancelled' && o.reason === 'declined')) return true; // (a newer launch or a close took over otherwise)
     if (this.paneById(pane.id) === pane) {
       pane.spec = prev.spec; pane.ref = prev.ref; pane.title = prev.title;
       if (prev.lastSession) pane.lastSession = prev.lastSession; else delete pane.lastSession;
@@ -2512,18 +2549,13 @@ class AppState {
         return;
       }
       const vars = { from: name, to: displayName(to.name), time };
-      try {
-        const proceed = () => this.paneById(pane.id) === pane && allowed() && quiet() && !this.drafts.get(pane.id)?.draft;
-        if (!(await this.relaunchOn(pane, to, sid, t('store.autoRotate.banner', vars), proceed))) {
-          this.rotateNotice(allowed() ? t('store.autoRotate.workStarted', { name, title: pane.title }) : t('store.autoRotate.withdrawn', { name }));
-          return;
-        }
-        if (tag) this.setTags(TG.markUsed(this.tagsCopy(), tag.id, to.id));
-      } catch (e) {
-        // The old process is already gone: show the pane as exited so Restart is offered.
-        if (this.paneById(pane.id)) this.setLive(pane.id, { state: 'exited', code: -1 });
-        throw e;
+      // A failed relaunch throws (T.restart already settled the pane: exited, so Restart is offered).
+      const proceed = () => this.paneById(pane.id) === pane && allowed() && quiet() && !this.drafts.get(pane.id)?.draft;
+      if (!(await this.relaunchOn(pane, to, sid, t('store.autoRotate.banner', vars), proceed))) {
+        this.rotateNotice(allowed() ? t('store.autoRotate.workStarted', { name, title: pane.title }) : t('store.autoRotate.withdrawn', { name }));
+        return;
       }
+      if (tag) this.setTags(TG.markUsed(this.tagsCopy(), tag.id, to.id));
       this.rotateNotice(t('store.autoRotate.switched', vars));
     } catch (e) {
       this.rotateNotice(t('store.autoRotate.failed', { name: displayName(from.name), error: e instanceof Error ? e.message : String(e) }));
@@ -2705,7 +2737,8 @@ class AppState {
         this.refreshSshSpec(p, true);
       };
       // "Running" includes a launch in progress (`starting`): T.restart supersedes it, so it never comes up with the old token.
-      const alive = () => !p.sleep && !!this.live[p.id] && this.live[p.id].state !== 'exited';
+      // (A launch still in its preparations counts too: it would come up with the old account otherwise.)
+      const alive = () => !p.sleep && ((!!this.live[p.id] && this.live[p.id].state !== 'exited') || T.phase(p.id) === 'launching');
       let step = moveStep({ mounted: T.has(p.id), running: alive(), kept: !!p.remote.tmux });
       if (step === 'relaunch') {
         await T.drain(p.id); // reports already on their way belong to the old account
@@ -2757,23 +2790,36 @@ class AppState {
         if (go && w) w.armed = true;
         return go;
       };
+      const destWas = this.paneDests.get(p.id);
       try {
         this.setLaunchDest(p.id, this.launchDestKey(p));
-        const launched = await T.restart(snap, banner ?? t('store.remoteSwitch.banner', { name: displayName(acc.name) }), proceed);
-        if (!launched) {
+        const o = await T.restart(snap, banner ?? t('store.remoteSwitch.banner', { name: displayName(acc.name) }), proceed);
+        if (o.kind === 'failed') throw new Error(o.error);
+        if (o.kind === 'cancelled' && o.reason === 'declined') {
           this.cancelCreated(p.id);
+          if (this.paneById(p.id) === p) this.launchNotTaken(p.id, destWas);
           rollback();
           if (guard) this.rotateNotice(guard.allowed() ? guard.busy(p) : guard.withdrawn());
           res.left.push(prev.title);
           if (guard && !guard.allowed()) break;
           continue;
         }
+        if (o.kind === 'cancelled') {
+          // Closed, stopped or taken over by a newer launch before this one went ahead: nothing to wait for (the created
+          // report would never come, and the pane's lock would be held for the whole wait). Stopped (a sign-out killed it):
+          // nothing was launched, so it keeps its old account. A newer launch set its own account and destination.
+          this.cancelCreated(p.id);
+          if (o.reason === 'stopped') rollback();
+          if (o.reason !== 'superseded' && this.paneById(p.id) === p) this.launchNotTaken(p.id, destWas);
+          res.left.push(prev.title);
+          continue;
+        }
       } catch (e) {
-        // Rust refused or the spawn failed (then the old process may be gone too): the account goes back and the pane shows
-        // as exited, so Restart is offered.
+        // Rust refused or the spawn failed (then the old process may be gone too): the account goes back. T.restart already
+        // settled the pane: exited (Restart is offered), or still running on its old process when Rust refused before
+        // touching it.
         this.cancelCreated(p.id);
         rollback();
-        if (this.paneById(p.id) === p) this.setLive(p.id, { state: 'exited', code: -1 });
         this.toast(t('store.toast.remoteSwitchFailed', { name: prev.title, error: e instanceof Error ? e.message : String(e) }));
         res.left.push(prev.title);
         continue;
@@ -3360,9 +3406,9 @@ class AppState {
     this.limitReady.delete(id);
     this.forgetRemoteWatch(id);
     this.submits.delete(id); this.treeSeen.delete(id); this.cancelCreated(id);
-    this.barNames.delete(id); this.retiredIds.delete(id); this.retiredLocal.delete(id); this.lastActivity.delete(id); this.liveTrial.delete(id); this.forgetKept(id); this.keptActed.delete(id); this.waking.delete(id); this.forcedResume.delete(id);
+    this.barNames.delete(id); this.retiredIds.delete(id); this.retiredLocal.delete(id); this.lastActivity.delete(id); this.liveTrial.delete(id); this.forgetKept(id); this.keptActed.delete(id); this.waking.delete(id); this.forcedResume.delete(id); this.preLaunch.delete(id); this.destBefore.delete(id);
     if (this.switchAsk?.paneId === id) this.switchAsk = null;
-    T.dispose(id);
+    void T.dispose(id);
     const ws = this.workspaces.find((w) => w.panes.some((p) => p.id === id)) ?? this.active;
     removePane(ws, id);
     fitAuto(ws);
@@ -3398,27 +3444,34 @@ class AppState {
       return;
     }
     const h = p.kind === 'ssh' && p.ref && !p.ref.startsWith('cfg:') ? this.hostById(p.ref) : undefined;
+    // Taken now, before any await (a host-key dialog, the conversation lookup, Codex/opencode learning): a pane closed or
+    // opened again, restarted again or put to sleep meanwhile is left as it is (audit TERM-02; it was only checked for panes
+    // that learn their conversation, and not across the host-key dialog).
+    const ticket = { life: T.life(id), seq: (this.restartSeq.get(id) ?? 0) + 1 };
+    this.restartSeq.set(id, ticket.seq);
+    const wanted = () => restartStillWanted(ticket, {
+      exists: this.paneById(id) === p, life: T.life(id), seq: this.restartSeq.get(id) ?? 0, asleep: !!p.sleep, wake: keep,
+    });
     const go = () => {
+      if (!wanted()) return;
       // `keep`: waking a hibernated pane resumes its conversation even with "Resume conversations" off.
       this.refreshSshSpec(p, keep);
       const dest = this.launchDestKey(p); // what the spec was just built for
       const learning = !!p.remote?.agent;
-      const seq = (this.restartSeq.get(id) ?? 0) + 1;
-      this.restartSeq.set(id, seq);
       void this.refreshClaudeResume(p, keep).then(() => (learning ? this.learnAgentSession(p.id) : undefined)).then(() => {
-        // The learning may take seconds: a pane closed, put to sleep or restarted again meanwhile is left as it is.
-        if (learning && (this.paneById(id) !== p || (p.sleep && !keep) || this.restartSeq.get(id) !== seq)) return;
+        if (!wanted()) return;
         const snap = $state.snapshot(p) as Pane;
         // `fresh` only goes into this one launch (never saved): restarts, reconnections and reopening always reattach.
         if (fresh && snap.spec.remoteClaude?.tmux) snap.spec.remoteClaude.fresh = true;
         // Relaunched now, with the destination its spec was built for: set together with the new process (T.restart gives it a
         // new launch generation), not before the learning above, while the old process is still the one attached.
         this.setLaunchDest(p.id, dest);
-        return T.restart(snap, banner);
-      });
+        // Never rejects; every outcome settles the pane (a failed one through `onLaunchFailed`).
+        return T.restart(snap, banner, undefined, ticket.life);
+      }).catch(() => { /* the lookup failed before any launch: the pane is as it was */ });
     };
     if (h && hostKeyAction(h, this.settings.sshHostKeyPolicy) !== 'spawn') {
-      void this.hostKeyGate(h).then((ok) => { if (ok) go(); });
+      void this.hostKeyGate(h).then((ok) => { if (ok) go(); else this.conn.launchFailed(id); });
       return;
     }
     go();
@@ -3845,8 +3898,9 @@ class AppState {
     this.forgetRemoteWatch(id);
     this.drafts.delete(id);
     this.liveTrial.delete(id);
+    this.restartSeq.set(id, (this.restartSeq.get(id) ?? 0) + 1); // a restart still preparing must not wake it
     this.persist();
-    be.ptyKill(id);
+    void T.stop(id); // a launch still pending never spawns; the pane never stays "starting"
     return true;
   }
 
@@ -4014,7 +4068,8 @@ class AppState {
       try {
         this.liveTrial.set(id, { name, until: Date.now() + LIVE_TRIAL_MS });
         this.setLaunchDest(id, this.launchDestKey(p));
-        await T.restart($state.snapshot(p) as Pane, t('lifecycle.makeLiveBanner'));
+        const o = await T.restart($state.snapshot(p) as Pane, t('lifecycle.makeLiveBanner'));
+        if (o.kind === 'failed') throw new Error(o.error);
       } catch (e) {
         this.liveTrial.delete(id);
         // Refused or not spawned: back to a plain remote pane (its old ssh was already replaced: it shows as exited, or asleep).
@@ -4025,7 +4080,7 @@ class AppState {
           this.persist();
         }
         this.barMuted.delete(id);
-        this.setLive(id, { state: 'exited', code: -1 }); // `T.restart` already said "starting": Resume/Restart need it exited
+        // (T.restart already settled it: exited, or still running on its old ssh when Rust refused before touching it.)
         this.toast(t('lifecycle.toast.makeLiveFailed', { error: e instanceof Error ? e.message : String(e) }));
       }
     } finally {
@@ -4313,7 +4368,8 @@ class AppState {
       if (!p.remote || !T.has(id)) return; // demoted by the rebuild, or not mounted: its next launch starts the new one
       try {
         this.setLaunchDest(id, this.launchDestKey(p));
-        await T.restart($state.snapshot(p) as Pane, banner);
+        const o = await T.restart($state.snapshot(p) as Pane, banner);
+        if (o.kind === 'failed') throw new Error(o.error);
       } catch (e) {
         // Refused or not spawned: a plain pane goes back to its conversation (Restart resumes it). A kept-alive one can't (its
         // old session was ended): it keeps the new id and name for its next launch.
@@ -4327,7 +4383,7 @@ class AppState {
           this.persist();
         }
         this.barMuted.delete(id);
-        this.setLive(id, { state: 'exited', code: -1 });
+        // (T.restart already settled it: exited, or still running on its old process when Rust refused before touching it.)
         this.toast(t('remote.session.newFailed', { error: e instanceof Error ? e.message : String(e) }));
       }
     } finally {
@@ -4615,7 +4671,7 @@ class AppState {
   private signOutEverywhere(hosts: Host[], id: string, name: string, panes: string[]): void {
     // A plain pane still running that login could write the folder again after it is deleted: it is closed first (its ssh
     // goes, and with it that `claude`, before the sign-out's own ssh has even connected).
-    for (const pid of panes) be.ptyKill(pid);
+    for (const pid of panes) void T.stop(pid);
     for (const h of hosts) {
       this.forgetHostLogin(h, id);
       const host = h.name || h.host;

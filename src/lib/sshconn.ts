@@ -156,6 +156,17 @@ export class SshConn {
     this.stopped.add(id);
   }
 
+  /** A relaunch this reconnection asked for could not start (Rust refused it, it failed, or the pane no longer wanted it):
+   *  the drop streak ends with a reason instead of hanging with nothing pending (audit TERM-11). */
+  launchFailed(id: string): void {
+    const down = this.st.down[id];
+    this.clearTimer(id);
+    delete this.st.reconnecting[id];
+    if (down && !this.shutting) this.st.gaveUp[id] = { cause: 'paused', attempt: this.streak.get(id) ?? 1, at: this.ctx.now(), since: down.since };
+    delete this.st.down[id];
+    this.streak.delete(id);
+  }
+
   /** The user restarts the pane (Restart button): everything is forgotten, including the "Cancel". */
   userRestarted(id: string): void {
     this.forget(id);
