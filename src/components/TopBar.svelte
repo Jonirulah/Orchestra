@@ -15,6 +15,8 @@
   import SavedWorkspaces from './SavedWorkspaces.svelte';
   import UpdateChip from './UpdateChip.svelte';
 
+  /** Below this content width (the room kept for the window buttons is padding, so it counts) the buttons drop their labels. */
+  const NARROW_BAR_PX = 660;
   let pickerOpen = $state(false);
   let editing = $state<string | null>(null);
   let customCols = $state(2);
@@ -119,6 +121,15 @@
     editing = null;
   }
   function focusOnMount(el: HTMLInputElement) { el.focus(); el.select(); }
+  // A narrow bar (small window with the sidebar open, room kept for the window buttons) shows its buttons as icons only
+  // (their tooltips still name them), so the tabs keep their room. Not a container query: that would make the header the
+  // containing block of the fixed popups inside it.
+  let narrow = $state(false);
+  function watchWidth(el: HTMLElement) {
+    const ro = new ResizeObserver((entries) => { narrow = (entries[0]?.contentRect.width ?? el.clientWidth) < NARROW_BAR_PX; });
+    ro.observe(el);
+    return { destroy: () => ro.disconnect() };
+  }
   function focusOnMountBtn(el: HTMLButtonElement) { el.focus(); }
 
   // ---------- tab menu ----------
@@ -159,7 +170,9 @@
 
 <svelte:window onpointerdown={(e) => { if (pickerOpen && !(e.target as HTMLElement).closest('.picker-wrap')) pickerOpen = false; }} />
 
-<header class="top">
+<!-- No Windows caption (tauri.conf.json): the bar's own empty space drags the window and a double-click maximizes it
+     (Tauri's data-tauri-drag-region: only a direct hit on a marked element; buttons, tabs and inputs never drag). -->
+<header class="top" class:owncap={app.ownTitleBar} class:narrow data-tauri-drag-region use:watchWidth>
   <button class="iconbtn" title={t('topbar.sidebarTitle')} onclick={() => app.toggleSidebar()}><Icon name="sidebar" /></button>
 
   <div class="tabs">
@@ -188,27 +201,27 @@
     <SavedWorkspaces onsave={() => openSave(app.activeId)} />
   </div>
 
-  <span class="grow"></span>
+  <span class="grow" data-tauri-drag-region></span>
 
   <button class="btn primary newsess" title={t('new.session.buttonTitle')} aria-keyshortcuts="Control+Shift+N" onclick={() => app.openNewSession()}>
-    <Icon name="plus" size={13} /> {t('new.session.button')}
+    <Icon name="plus" size={13} /> <span class="bt">{t('new.session.button')}</span>
   </button>
-  {#if app.instanceName}<span class="inst" title={t('topbar.instanceTitle', { name: app.instanceName })}>{app.instanceName}</span>{/if}
+  {#if app.instanceName}<span class="inst" data-tauri-drag-region title={t('topbar.instanceTitle', { name: app.instanceName })}>{app.instanceName}</span>{/if}
   <UpdateChip />
   <button class="btn" class:on={app.mcpOpen} aria-pressed={app.mcpOpen} title={t('mcp.view.openTitle')} onclick={() => { app.mcpOpen = !app.mcpOpen; if (app.mcpOpen) app.consumptionOpen = false; }}>
-    <Icon name="layers" /> {t('mcp.view.title')}
+    <Icon name="layers" /> <span class="bt">{t('mcp.view.title')}</span>
   </button>
 
   <button class="btn" class:on={app.consumptionOpen} aria-pressed={app.consumptionOpen} title={t('consumption.openTitle')} onclick={() => { app.consumptionOpen = !app.consumptionOpen; if (app.consumptionOpen) app.mcpOpen = false; }}>
-    <Icon name="bars" /> {t('consumption.title')}
+    <Icon name="bars" /> <span class="bt">{t('consumption.title')}</span>
   </button>
 
   <div class="picker-wrap">
     <button class="btn" onclick={() => (pickerOpen = !pickerOpen)} title={t('topbar.gridLayoutTitle')}>
       <Icon name="grid" />
-      {#if layoutId === 'auto'}{t('topbar.layout.button', { shape: currentShape(ws) === '1+2' ? '1 + 2' : `${ws.cols.length} × ${ws.rows.length}` })}
+      <span class="bt">{#if layoutId === 'auto'}{t('topbar.layout.button', { shape: currentShape(ws) === '1+2' ? '1 + 2' : `${ws.cols.length} × ${ws.rows.length}` })}
       {:else if layoutId === '1+2'}1 + 2 <!-- i18n-ignore: layout symbol -->
-      {:else}{ws.cols.length} × {ws.rows.length}{/if}
+      {:else}{ws.cols.length} × {ws.rows.length}{/if}</span>
     </button>
     {#if pickerOpen}
       <div class="picker">
@@ -310,6 +323,15 @@
   :global(html.glass) .top { background: var(--panel-g); }
   .top { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--border); }
   .grow { flex: 1; }
+  /* Room for the window buttons (WindowControls.svelte, fixed to the window's corner): 3 × 46 px. */
+  .top.owncap { padding-right: 148px; }
+  .top.owncap .grow { min-width: 24px; }
+  /* A narrow bar (small window with the sidebar open) keeps its buttons whole: icons only (their tooltips still name them),
+     so the tabs keep their room. */
+  .top > .btn, .picker-wrap > .btn { flex-shrink: 0; white-space: nowrap; }
+  .top.narrow .bt { display: none; }
+  /* Session usage drawer docked (App.svelte, ≥ 1200 px): the bar ends at the drawer and the buttons sit above the drawer. */
+  @media (min-width: 1200px) { :global(.shell.drawer) .top.owncap { padding-right: 10px; } }
   /* A separate instance (QA copy): its name, so it is never mistaken for the real Orchestra. */
   .inst { font: 600 11px/1 ui-monospace, monospace; padding: 4px 7px; border-radius: 6px; color: var(--warn, #f5b942);
     border: 1px solid color-mix(in srgb, var(--warn, #f5b942) 55%, transparent); background: color-mix(in srgb, var(--warn, #f5b942) 12%, transparent);

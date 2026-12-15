@@ -128,7 +128,7 @@
 <style>
   .saved-wrap { position: relative; }
   .iconbtn.on { color: var(--text); background: #2a313b; }
-  .saved { position: fixed; top: 38px; width: 360px; max-height: min(460px, 70vh); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; z-index: 40; box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55); }
+  .saved { position: fixed; top: 40px; width: 360px; max-height: min(460px, 70vh); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; z-index: 40; box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55); }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 0 4px; }
   .head b { font-size: 13px; }
   .search { display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; color: var(--muted); }

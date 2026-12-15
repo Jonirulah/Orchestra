@@ -15,6 +15,8 @@
   --bad: #ef6b73;
   --info: #6cb2ff;
   --radius: 7px;
+  /* Height of Orchestra's own title bar (the top bar, when the window has no Windows caption): drawers start below it. */
+  --caption-h: 0px;
   --ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   color-scheme: dark;
   /* Window transparency (glass.ts): alpha of the backgrounds; 1 = opaque. With alpha 1 these colors are the usual ones. */
@@ -23,6 +25,7 @@
   --panel-g: color-mix(in srgb, var(--panel) calc(var(--win-a) * 100%), transparent);
   --term-bg-g: color-mix(in srgb, var(--term-bg, var(--bg)) calc(var(--win-a) * 100%), transparent);
 }
+html.owntitle { --caption-h: 40px; }
 
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }

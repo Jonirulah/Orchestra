@@ -1,6 +1,11 @@
 export default {
   'topbar.instanceTitle': 'Separate Orchestra instance "{name}": its own data folder, saved secrets and window profile (ORCHESTRA_INSTANCE / ORCHESTRA_DATA_DIR).',
   'topbar.sidebarTitle': 'Sidebar (Ctrl+Shift+B)',
+  'topbar.window.group': 'Window',
+  'topbar.window.minimize': 'Minimize',
+  'topbar.window.maximize': 'Maximize',
+  'topbar.window.restore': 'Restore down',
+  'topbar.window.close': 'Close',
   'topbar.renameTitle': 'Double-click or F2 to rename · drag to reorder',
   'topbar.closeWorkspaceTitle': 'Close workspace (kills its terminals)',
   'topbar.newWorkspaceTitle': 'New workspace',

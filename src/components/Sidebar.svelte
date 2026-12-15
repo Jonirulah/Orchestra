@@ -764,10 +764,11 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside class="side" oncontextmenu={sideCtx}>
-  <div class="brand">
-    <span class="brandlogo"><Logo size={24} /></span>
-    <b>Orchestra</b>
-    <span class="grow"></span>
+  <!-- Left end of the window's title bar (TopBar.svelte): its empty space, the logo and the name drag the window. -->
+  <div class="brand" data-tauri-drag-region>
+    <span class="brandlogo" data-tauri-drag-region><Logo size={24} /></span>
+    <b data-tauri-drag-region>Orchestra</b>
+    <span class="grow" data-tauri-drag-region></span>
     <button class="iconbtn" title={t('sidebar.paletteTitle')} onclick={() => (app.paletteOpen = true)}><Icon name="search" /></button>
     <button class="iconbtn" title={t('sidebar.settingsTitle')} onclick={() => (app.settingsOpen = true)}><Icon name="gear" /></button>
   </div>
@@ -808,6 +809,8 @@
   .side { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
   .brand { display: flex; align-items: center; gap: 9px; padding: 11px 12px 8px; font-size: 14px; letter-spacing: 0.02em; }
   .brandlogo { display: grid; }
+  /* A press on the drawing lands on its span (a drag region only counts direct hits, and SVG parts are not one). */
+  .brandlogo :global(svg) { pointer-events: none; }
   .collapse { overflow: hidden; }
   /* The chevron rotates instead of changing icon. */
   .chev { display: inline-grid; transition: transform 0.18s ease; }

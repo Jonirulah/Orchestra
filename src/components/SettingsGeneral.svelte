@@ -63,6 +63,14 @@
 
 <div class="s-row">
   <div class="lbl">
+    <b>{t('settings.general.titleBarLabel')}</b>
+    <small>{t('settings.general.titleBarHint')}</small>
+  </div>
+  <div class="ctl"><Toggle value={s.systemTitleBar} label={t('settings.general.titleBarLabel')} onchange={(v) => app.setting('systemTitleBar', v)} /></div>
+</div>
+
+<div class="s-row">
+  <div class="lbl">
     <b>{t('settings.general.confirmLabel')}</b>
     <small>{t('settings.general.confirmHint')}</small>
   </div>

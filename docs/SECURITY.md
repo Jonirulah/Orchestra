@@ -1598,6 +1598,14 @@ WebView2 menu (with *Refresh*) everywhere Orchestra shows no menu of its own, ex
 file dropped where nothing takes it (it would open in place of the app). Release builds also turn WebView2's browser keys off
 (`SetAreBrowserAcceleratorKeysEnabled(false)`: reload, print, find, zoom, dev tools); dev builds keep them for the dev tools.
 
+## Window controls
+
+The window has no Windows caption; its buttons are in the page. For them the page may minimize, maximize / restore, close and
+start dragging the main window (`core:window:allow-minimize`, `allow-toggle-maximize`, `allow-close`, `allow-start-dragging`, main
+window only). Close is a close *request*: the same `CloseRequested` as Windows' X, so the tray / quit rule in `main.rs`
+still decides; `destroy` is not granted. Showing or hiding Windows' caption is not a webview permission either: it is the
+`set_system_title_bar` command, which only changes the main window's decorations.
+
 ## Full backup (export / import everything)
 
 **Fixed file** (*Export now*, `backup_file.rs`). The user picks a file once in the **native save dialog**; the backend validates it

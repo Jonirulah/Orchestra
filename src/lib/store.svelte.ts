@@ -75,6 +75,7 @@ import { cleanSidebarLayout } from './sidebarlayout.ts';
 import type { SidebarLayout } from './sidebarlayout.ts';
 import type { SectionId, Settings, WindowEffect } from './settings.ts';
 import { glassAlpha, windowLook } from './glass.ts';
+import { showWindowControls } from './titlebar.ts';
 import { cleanOverride } from './statusbar.ts';
 import { playSound } from './sounds.ts';
 import type { ItemId } from './statusbar.ts';
@@ -237,6 +238,13 @@ class AppState {
   settings = $state<Settings>({ ...DEFAULTS });
   /** Effect actually applied to the window (Mica falls back to Acrylic outside Windows 11); null = not requested yet. */
   windowEffectApplied = $state<WindowEffect | null>(null);
+  /** Whether the window shows Windows' own caption (`isDecorated()`, titlebar.ts); null until it answered. */
+  windowDecorated = $state<boolean | null>(null);
+  /** Orchestra's own window buttons in the top bar (only when the window has no caption: never two sets). */
+  get ownTitleBar(): boolean {
+    return showWindowControls({ inTauri: be.inTauri, decorated: this.windowDecorated, systemTitleBar: this.settings.systemTitleBar,
+      settled: this.ready || !!this.bootIssue });
+  }
   /** Last look requested from the window (so the call isn't repeated while the slider is dragged). */
   private lookSent = '';
   live = $state<Record<string, LiveInfo>>({});
@@ -470,6 +478,8 @@ class AppState {
   // ---------- startup / persistence ----------
 
   async init(): Promise<void> {
+    // Whether Windows' caption is on (titlebar.rs applied the saved choice): the start and recovery screens need the answer too.
+    void be.windowDecorated().then((d) => { if (this.windowDecorated === null) this.windowDecorated = d; });
     // What is found on this computer: a failure is not a reason to stop (nothing found).
     const [shells, cfg, profiles, home] = await Promise.all([
       be.detectShells().catch(() => []), be.sshConfigHosts().catch(() => []), be.claudeProfiles().catch(() => []), be.homeDir().catch(() => ''),
@@ -655,6 +665,7 @@ class AppState {
     this.applyAppearance();
     void be.onFileDrop((id, paths) => this.fileDrop(id, paths));
     be.setCloseToTray(this.settings.closeToTray);
+    void this.applyTitleBar();
     // The page is going: the newest state is posted now (a write already on its way can't be waited for; the backend keeps the newer).
     window.addEventListener('beforeunload', () => { this.conn.shutdown(); this.saver.sendNow(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void this.conn.tick(); });
@@ -5460,6 +5471,15 @@ class AppState {
     });
   }
 
+  /** Windows' caption on or off as the setting says (titlebar.rs already did it at start; this keeps a restored or changed
+   *  setting in step), then reads back what the window has, which is what decides whether the top bar draws its buttons. */
+  async applyTitleBar(): Promise<void> {
+    const mine = ++this.titleBarSeq;
+    const now = await be.setWindowDecorations(this.settings.systemTitleBar); // what the window has after the change
+    if (mine === this.titleBarSeq) this.windowDecorated = now ?? (await be.windowDecorated());
+  }
+  private titleBarSeq = 0;
+
   /** UI language: sets the dictionary, `<html lang>` and the tray texts. App.svelte remounts everything when `settings.language` changes. */
   applyLanguage(): void {
     const loc = resolveLanguage(this.settings.language, navigator.language);
@@ -5479,6 +5499,7 @@ class AppState {
     }
     if (keys.includes('language')) this.applyLanguage();
     if (keys.includes('closeToTray')) be.setCloseToTray(this.settings.closeToTray);
+    if (keys.includes('systemTitleBar')) void this.applyTitleBar();
     if (keys.includes('remoteClaude')) void be.setRemoteClaude(this.settings.remoteClaude);
     if (keys.includes('scanIntervalSec')) this.armScan();
     if (keys.includes('captureUsage') || keys.includes('claudeBypass')) void this.prepareUsage();

@@ -317,6 +317,20 @@ export async function onRemoteAccount(cb: (id: string, account: string | null, l
 export async function setRemoteClaude(enabled: boolean): Promise<void> {
   if (inTauri) await invoke('set_remote_claude', { enabled }).catch(() => {});
 }
+/** Windows' own title bar on the main window (Settings → General → Use the system title bar; titlebar.ts). Returns whether the
+ *  window shows it now; null in the demo or when it failed. Never throws. */
+export async function setWindowDecorations(on: boolean): Promise<boolean | null> {
+  if (!inTauri) return null;
+  try { return await invoke<boolean>('set_system_title_bar', { enabled: on }); } catch { return null; }
+}
+/** Whether the main window shows Windows' title bar; null in the browser demo or when it can't be asked. */
+export async function windowDecorated(): Promise<boolean | null> {
+  if (!inTauri) return null;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    return await getCurrentWindow().isDecorated();
+  } catch { return null; }
+}
 /** Window glass (glass.rs). Returns the effect actually applied (Mica falls back to Acrylic outside Windows 11). */
 export async function setWindowGlass(glass: boolean, effect: WindowEffect): Promise<WindowEffect> {
   if (!inTauri) return glass ? effect : 'none'; // browser demo: no window to touch

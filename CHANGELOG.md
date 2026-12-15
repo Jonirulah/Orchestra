@@ -5,6 +5,18 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+### Added
+- **Use the system title bar** (Settings → General, off by default): brings Windows' own title bar back, as before. It applies at
+  once, and a window that starts with it on shows it from the first moment.
+
+### Changed
+- **One title bar.** Windows' title bar above Orchestra's top bar is gone: minimize, maximize / restore and close sit at the right
+  end of the top bar (46 px Windows 11 buttons, red close), like VS Code or Windows Terminal. The bar's empty space and the sidebar
+  header (logo and name) drag the window, a double-click maximizes or restores it, and Aero Snap, Win+arrows, Alt+Space, the
+  resize borders, the shadow and the rounded corners keep working. Close does exactly what the old X did (hide to the tray while
+  terminals run, if so set; otherwise quit). The buttons stay usable over dialogs and drawers, and the side drawers now open below
+  the bar. In a narrow window the top bar's buttons show their icons only.
+
 ### Security
 - **The remote token handshake stops when the window can't see the pane** (audit P-11, TERM-07). The marker watch no longer sees
   output the window's channel refused: a refused delivery, a replaced, closed or killed process, or a reloaded window (as soon as

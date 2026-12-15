@@ -1,6 +1,8 @@
 export default {
   'settings.general.closeLabel': 'When closing the window with running terminals',
   'settings.general.closeHint': 'Hiding keeps terminals and agents running in the tray. Quitting closes every terminal.',
+  'settings.general.titleBarLabel': 'Use the system title bar',
+  'settings.general.titleBarHint': "Off: the minimize, maximize and close buttons sit at the right of Orchestra's top bar, and its empty space drags the window. On: Windows' own title bar is shown above it, as before. Applies at once.",
   'settings.general.closeHide': 'Hide to tray',
   'settings.general.closeQuit': 'Quit',
   'settings.general.autosaveLabel': 'Keep saved tabs up to date',

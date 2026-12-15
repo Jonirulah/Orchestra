@@ -205,7 +205,7 @@
 {/if}
 
 <style>
-  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100vw); z-index: 50; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border-strong); box-shadow: -14px 0 40px rgba(0, 0, 0, 0.45); outline: none; }
+  .drawer { position: fixed; top: var(--caption-h); right: 0; bottom: 0; width: min(440px, 100vw); z-index: 50; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border-strong); box-shadow: -14px 0 40px rgba(0, 0, 0, 0.45); outline: none; }
   header { padding: 8px 10px 8px 12px; border-bottom: 1px solid var(--border); display: grid; gap: 6px; flex: none; }
   .top { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .sp { flex: 1; }
