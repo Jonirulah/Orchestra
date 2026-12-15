@@ -166,7 +166,7 @@
 {/if}
 
 <style>
-  .drawer { --muted: #9aa1ab; --faint: #858d98; position: fixed; top: 0; right: 0; bottom: 0; width: var(--consumption-drawer, min(560px, 100vw)); z-index: 50; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border-strong); box-shadow: -14px 0 40px rgba(0, 0, 0, 0.45); outline: none; }
+  .drawer { --muted: #9aa1ab; --faint: #858d98; position: fixed; top: var(--caption-h); right: 0; bottom: 0; width: var(--consumption-drawer, min(560px, 100vw)); z-index: 50; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border-strong); box-shadow: -14px 0 40px rgba(0, 0, 0, 0.45); outline: none; }
   header { padding: 8px 10px 10px 14px; border-bottom: 1px solid var(--border); display: grid; gap: 4px; flex: none; }
   .top { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--info); }
   .ttl { color: var(--text); font-weight: 600; font-size: 13px; white-space: nowrap; }

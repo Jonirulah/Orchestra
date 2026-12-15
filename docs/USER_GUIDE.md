@@ -131,6 +131,25 @@ while the conversation list or the folder browser is open.
 
 Each tab at the top is a workspace: a grid of panes with its own layout.
 
+### The window and its title bar
+
+Orchestra has a single dark bar at the top: the sidebar header (logo, name, search, settings), the tabs, **+ Session**, MCP,
+Consumption, the layout button and, at the right end, Windows' **minimize**, **maximize / restore** and **close** buttons.
+
+- **Move** the window by dragging the bar's empty space, the logo or the name; **double-click** there to maximize or restore it.
+  Tabs, buttons and fields keep working as before (a tab still drags sideways to reorder).
+- Windows' own gestures still work: drag to a screen edge to snap (to the top to maximize), `Win+arrows`, `Alt+Space` for the
+  window menu, `Alt+F4`, and the resize borders and corners. The Snap Layouts flyout opens with `Win+Z` (hovering the maximize button
+  doesn't show it).
+- **Close** does what Windows' X always did: with *When closing the window with running terminals* set to hide, it hides Orchestra
+  to the tray while terminals run; otherwise it quits.
+- The window buttons stay on top of dialogs and drawers. Side drawers (subagents, Second Opinion, files, session usage) open below
+  the bar.
+- In a narrow window the bar's buttons show their icons only (hover for their names).
+
+**Settings → General → Use the system title bar** brings Windows' own title bar back above the top bar, as before (off by default).
+It applies at once; the next start opens with it directly.
+
 ### Layouts
 
 The grid button at the top right (also the grid's right-click menu and the command palette) picks the layout:

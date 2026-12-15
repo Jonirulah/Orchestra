@@ -1,6 +1,8 @@
 export default {
   'settings.general.closeLabel': 'Al cerrar la ventana con terminales en marcha',
   'settings.general.closeHint': 'Ocultar mantiene los terminales y agentes funcionando en la bandeja del sistema. Salir cierra todos los terminales.',
+  'settings.general.titleBarLabel': 'Usar la barra de título del sistema',
+  'settings.general.titleBarHint': 'Desactivado: los botones de minimizar, maximizar y cerrar están a la derecha de la barra superior de Orchestra, y su espacio vacío arrastra la ventana. Activado: se muestra encima la barra de título de Windows, como antes. Se aplica al momento.',
   'settings.general.closeHide': 'Ocultar en la bandeja',
   'settings.general.closeQuit': 'Salir',
   'settings.general.autosaveLabel': 'Mantener al día las pestañas guardadas',

@@ -27,10 +27,13 @@
   import ConsumptionView from './components/ConsumptionView.svelte';
   import ConsumptionSession from './components/ConsumptionSession.svelte';
   import StateRecovery from './components/StateRecovery.svelte';
+  import WindowControls from './components/WindowControls.svelte';
   import { t } from './lib/i18n.ts';
 
   // A start that throws never leaves the boot text up forever: the recovery screen says what failed (statefile.ts).
   onMount(() => { app.init().catch((e) => app.bootFailed(e)); });
+  // Orchestra's own title bar: drawers start below it (--caption-h in app.css) and the top bar keeps room for the buttons.
+  $effect(() => { document.documentElement.classList.toggle('owntitle', app.ownTitleBar); });
 
   // Nothing reloads or navigates the page: that would drop every terminal view at once (reloadguard.ts). Capture phase for the
   // keys (only preventDefault: xterm still gets Ctrl+R / F5 and sends them to the program); bubble phase for the menu and drops,
@@ -115,6 +118,8 @@
   <FilesDrawer />
   <PortForwards />
   <ConsumptionSession />
+  <!-- After the drawers: with the session usage drawer docked it spans the drawer's width (TopBar.svelte keeps room otherwise). -->
+  {#if app.ownTitleBar}<WindowControls />{/if}
   {#if app.toastMsg}<div class="toast">{app.toastMsg}</div>{/if}
   <!-- A state write failed: it stays dirty and is retried (persistence.ts); the user sees it until a write succeeds. -->
   {#if app.saveError}
@@ -126,8 +131,11 @@
   {/key}
 {:else if app.bootIssue}
   <StateRecovery />
+  <!-- Before the top bar exists (the saved state needs a choice, or starting) the window can still be moved and closed. -->
+  {#if app.ownTitleBar}<WindowControls strip />{/if}
 {:else}
   <div class="boot">Orchestra…</div>
+  {#if app.ownTitleBar}<WindowControls strip />{/if}
 {/if}
 
 <style>

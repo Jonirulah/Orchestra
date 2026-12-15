@@ -57,6 +57,7 @@ mod sshroute; // how ssh would reach a host (ssh -G, guarded by a scan of the co
 mod sshprompt; // in-app answers for the login prompts of user-started background ssh calls (F6.4)
 mod store;
 mod subtranscript;
+mod titlebar; // the main window has no Windows caption unless the user asked for it (Settings → General)
 mod tokens;
 mod updater;
 mod usage_query;
@@ -375,8 +376,11 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             history_search::history_search,
             history_search::history_read,
             instance::instance_info,
+            titlebar::set_system_title_bar,
         ])
         .setup(move |app| {
+            // The window is created hidden: its title bar is set as saved before it first appears (titlebar.rs).
+            titlebar::apply_saved_and_show(app.handle());
             // Our own ConPTY on Windows 10 (mouse in terminal apps): before opening any PTY.
             if let Ok(dir) = store::base_dir(app.handle()) {
                 guard::set_data_dir(dir.clone());
