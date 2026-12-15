@@ -5,6 +5,24 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+### Security
+- **The remote token handshake stops when the window can't see the pane** (audit P-11, TERM-07). The marker watch no longer sees
+  output the window's channel refused: a refused delivery, a replaced, closed or killed process, or a reloaded window (as soon as
+  the new page starts) revokes the handshake at once (its agent variables wiped). A close while the vault is being read writes no token, only the line that ends
+  the remote read. The token and the line typed with it are wiped from memory when no longer needed. The test that claimed this
+  before used a panicking destination; it now uses one that refuses like a real failed channel, plus one that fails on the
+  marker's own batch.
+
+### Fixed
+- **A closed, restarted or sleeping pane can no longer get a process it doesn't show** (audit P-09: TERM-02, TERM-10, TERM-11).
+  Each pane terminal has a life and each launch an id shared with Rust: a launch still preparing (a slow host-key check, a
+  conversation lookup) when its pane is closed, launched again or put to sleep never spawns, and Rust refuses it too. *Restart* no
+  longer recreates a pane that was closed. The exit of the process a restart replaced no longer ends the new one, and a command
+  that exits before the window attaches is shown as exited, not running. Every launch ends with a result: a refused relaunch (a
+  remote account without its token) leaves the pane on its previous process if that one still runs, a failed one shows exited
+  (never stuck on "starting"), a failed wake puts the pane back to sleep, and an automatic reconnection whose relaunch fails
+  stops with a reason instead of hanging.
+
 ## [0.7.0] - 2026-12-15
 
 ### Highlights

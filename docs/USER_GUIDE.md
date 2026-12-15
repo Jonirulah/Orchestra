@@ -433,6 +433,8 @@ apart, show they did almost no work in between (and one taken just now shows lit
 measure, or it is the first look) it waits for a later pass. **Never hibernate local panes with busy child processes** (shown
 when hibernation is on, off by default) also keeps a local pane awake while anything started in it after Claude is still running,
 such as a dev server waiting for requests, even with no CPU use (Claude's own MCP servers don't count).
+If **Resume** can't start the pane (for example its account has no token), the pane says why in red and stays hibernated, so you
+can fix it and try again. Hibernating a pane that is still starting stops that start: nothing is launched behind its back.
 
 ### Save a password or a key passphrase in the vault
 
