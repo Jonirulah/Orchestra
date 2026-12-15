@@ -104,13 +104,3 @@ export function stateTone(s: HostSessionState): 'bad' | 'warn' | 'accent' | 'ok'
   if (s === 'connecting') return 'info';
   return 'muted';
 }
-
-/**
- * Close button of a row: a kept-alive session always asks for a second click (closing it ends the tmux session on the
- * server), any other one only with «confirm on close». An exited pane closes at once (nothing to lose).
- */
-export function closeNeedsSecondClick(row: Pick<HostSessionRow, 'kept' | 'state'>, confirmClose: boolean): boolean {
-  if (row.kept) return true;
-  if (row.state === 'exited') return false;
-  return confirmClose;
-}

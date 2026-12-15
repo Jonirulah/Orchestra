@@ -65,7 +65,7 @@ export default {
   'topbar.close.body': 'Their terminals are closed, and this work is cut:',
   'topbar.close.working': 'Agents working: {n}',
   'topbar.close.waiting': 'Agents waiting for an answer: {n}',
-  'topbar.close.kept': 'Kept-alive sessions: {n}. Closing the workspace only disconnects them: their Claude keeps running on the server, with no pane to reattach it (tmux -L orchestra ls).',
+  'topbar.close.kept': 'Kept-alive sessions: {n}. Closing the workspace only disconnects them (it does not end them, as closing one pane does): their Claude keeps running on the server, and reopening it from Recently closed tabs reattaches it (tmux -L orchestra ls).',
   'topbar.close.nothingNow': 'Nothing is running any more.',
   'topbar.close.hint': 'To keep a pane, move it to another workspace first (right-click its header).',
   'topbar.close.cancel': 'Cancel',

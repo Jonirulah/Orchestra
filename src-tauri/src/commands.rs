@@ -59,7 +59,9 @@ pub fn pty_spawn(
     spec: SpawnSpec,
     launch: Option<LaunchId>,
 ) -> Result<u32, SpawnError> {
-    if state.is_obsolete(&spec.id, launch.as_ref()) {
+    // Counted until it returns: the shutdown waits for it (a process `admit` refuses at exit is killed first).
+    let _spawning = state.spawning();
+    if state.is_closed() || state.is_obsolete(&spec.id, launch.as_ref()) {
         return Err(obsolete());
     }
     // A remote Claude spec is checked first: a refused launch leaves the pane's current process alone.

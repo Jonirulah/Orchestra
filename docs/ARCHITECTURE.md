@@ -490,6 +490,7 @@ double-click.
   A lock that cannot be opened or tested at all (`Lock::Unavailable`: the folder can't be created, `instance.lock` is a folder, no
   file locks) is retried for 3 s and then refuses the start (`Start::Refused`, a Retry / Cancel box naming the folder and the
   reason); it never starts without the check. A read-only `instance.lock` is opened for reading, still with no sharing.
+  `main()` hands the lock to `single::hold`; the shutdown's last step (`single::release`) removes `instance.json` and closes it.
 
 ## Window chrome (`titlebar.rs`, `titlebar.ts`, `WindowControls.svelte`)
 
@@ -535,7 +536,8 @@ double-click.
 - **On disk** (`save_into`): checked to be a JSON object, written to `state.json.tmp`, flushed to disk and renamed over
   `state.json` (a rename refused for a moment by an antivirus or the indexer is retried). The command runs off the main thread;
   exit and the updater wait up to 3 s for the saves that reached the backend (`settle_saves`, a pending counter). That does
-  not cover a save still on its way from the page: quit and update are to await `flushState()` (P-07 / P-25).
+  not cover a save still on its way from the page: quit and update await `flushState()` first (see "Closing panes, quitting and
+  shutdown"). The shutdown then seals the gate (`seal_saves`): a save after it is refused.
 - **Generations.** Before `state.json` is replaced, a copy of it is kept in `<data dir>/recovery/state-<ms>-<nn>.json` when the
   page would load it (`is_loadable_state`, the Rust side of `classifyState`) and it differs from the newest copy: at the first
   save of a run (if the newest copy is at least 5 minutes old; one dated in the future waits for the clock) and then every 30
@@ -552,6 +554,53 @@ double-click.
   (`saver.enable()` at the end of `init`), so a damaged file is never overwritten while the user decides.
 - The page blocks reload keys, the native menu and stray drops (`reloadguard.ts`, listeners in `App.svelte`); release builds turn
   WebView2's browser keys off (`no_browser_keys` in `main.rs`).
+
+## Closing panes, quitting and shutdown (`closepane.ts`, `exitguard.ts`, `lifecycle.rs`)
+
+**Closing a pane** (audit P-08). Every user-facing close calls `app.requestClosePane(id)`: the pane's ×, Ctrl+Shift+W
+(`closeKeyAction` drops auto-repeats and presses under a dialog), the overlays of a dropped or exited connection, a detached
+session's *End*, a held pane's *Remove*, and the sidebar (host sessions, background panes, agents tree). `closepane.ts` `closeStep`
+decides: a held pane closes (it never ran here), a kept-alive (tmux) pane always needs a second request because closing ends its
+session on the server, an exited pane closes, any other one asks with *Ask before closing*. The store keeps the one arm (`closeArm`,
+one pane at a time, ~2.2 s, a second request within 300 ms does not confirm) that every surface shows. The destructive
+`closePaneNow` and `closeWorkspace` are private: svelte-check refuses a component that calls them. Tabs go through
+`requestCloseTabs` (the same rule family, `closeNeedsAsk`, with a dialog); closing a tab detaches its kept sessions instead of ending
+them, since the tab can be reopened from the recently closed ones. Outside this decision on purpose: an account switch, a new
+conversation or keep-alive turned off end the old tmux session as part of what the user asked for (`endOnServer` callers), and a
+closed tab evicted from the list leaves its kept sessions running with a notice.
+
+**The close path** (audit P-07). The window's close (X, Alt+F4, the taskbar, and `getCurrentWindow().close()` from page code such
+as the title bar's × in `WindowControls.svelte`) raises `WindowEvent::CloseRequested`; `main.rs` always prevents it. With *Hide to tray* and live terminals
+the window hides; otherwise, and for the tray's *Quit*, `lifecycle::request_exit` emits `orchestra-exit-request` to the page.
+UI code never calls `destroy()`, `app.exit()` or registers its own `onCloseRequested` (that would hand the close to JS and skip
+this path): to close the window it calls `getCurrentWindow().close()`, to quit `app.requestExit('window')`.
+
+- The page acknowledges at once (`exit_ack`); a page that does not within 5 s (hung, reloading) or never said it listens
+  (`exit_listening`, sent by `App.svelte` at mount; the boot and recovery screens quit at once) does not keep Orchestra alive.
+- `app.requestExit(reason)` (`exitguard.ts` `exitStep`, read again at each step): wait for an editor save on its way; open editors
+  with unsaved text (each `FileEditor` registers an `ExitGuard`) ask *Save* / *Quit without saving* / *Cancel*; busy agents ask with
+  *Ask before closing*; then `flushState()` is awaited (a failure offers *Try again* / *Quit anyway* / *Cancel*). Only then
+  `app_quit`. A second request while one is open brings the window up and shares its answer.
+- An update downloads and verifies first (`update_download`), then goes through `requestExit('update')`, then installs
+  (`update_apply`); a cancelled exit installs nothing (`update_cancel` keeps it offered).
+- Windows sign-out and shutdown (`WM_ENDSESSION`) go straight to `RunEvent::Exit` without asking the page (tao), so only the
+  backend shutdown runs. In-flight SFTP transfers and a kept session's `tmux kill-session` still on its way are not exit guards:
+  the shutdown stops their ssh (an unconfirmed end stays in the unresolved list for the next start).
+
+**The shutdown** (audit P-25). `lifecycle::shutdown` runs once (a second caller waits for the first to finish) from
+`RunEvent::Exit` and from the updater's `on_before_exit` (the plugin exits the process itself right after it on Windows):
+
+| Step | What |
+|---|---|
+| 1. exiting | `single::set_exiting` (a new launch waits for the lock); `pty_spawn` is refused by `admit`; the SFTP, tunnel and metrics spawners refuse new ssh |
+| 2. state | `store::seal_saves`: new writes refused, one on its way waited for (3 s at most) |
+| 3. services | MCP (approvals denied, server stopped, `claude-mcp.json` emptied), server metrics, login prompts (their ssh killed), SFTP transfers, port forwards |
+| 4. terminals | `PtyManager::shutdown`: every tree killed in parallel (`taskkill /T /F`), exits not reported, a `pty_spawn` under way waited for, 3 s at most |
+| 5. instance | `single::release`: `instance.json` removed, lock closed |
+
+Remote tmux sessions are not ended (only their local ssh). A crash or a kill from Task Manager runs none of this; Job Objects for
+terminals are not used (decision D13: measure first). If the installer cannot start after step 1 ran, `update_apply` restarts the
+current version rather than going on without terminals or a state file.
 
 ## SSH vault (`vault.rs`)
 

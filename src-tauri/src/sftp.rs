@@ -786,6 +786,7 @@ impl Conn {
 
     fn open_with(d: &Dest, ticket: Option<crate::sshprompt::Ticket>) -> Result<Conn, String> {
         d.validate()?;
+        crate::lifecycle::refuse_if_closing().map_err(|e| e.to_string())?; // no new ssh while Orchestra shuts down
         let mut c = Command::new("ssh");
         match &ticket {
             Some(t) => {

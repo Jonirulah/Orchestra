@@ -552,6 +552,7 @@ pub trait Launcher: Send + Sync {
 pub struct SshLauncher;
 impl Launcher for SshLauncher {
     fn spawn(&self, d: &Dest) -> std::io::Result<Child> {
+        crate::lifecycle::refuse_if_closing()?; // no new ssh while Orchestra shuts down
         let mut c = Command::new("ssh");
         c.args(build_args(d)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         for (k, v) in build_env(d) {

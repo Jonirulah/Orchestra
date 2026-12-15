@@ -141,6 +141,7 @@ pub trait Spawner: Send + Sync {
 pub struct SshSpawner;
 impl Spawner for SshSpawner {
     fn spawn(&self, args: &[String], env: &[(String, String)]) -> std::io::Result<Child> {
+        crate::lifecycle::refuse_if_closing()?; // no new ssh while Orchestra shuts down (a supervisor's restart included)
         let prog = std::env::var("ORCH_PFWD_SSH").unwrap_or_else(|_| "ssh".into());
         let mut c = Command::new(prog);
         c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());

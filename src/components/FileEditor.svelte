@@ -52,6 +52,15 @@
   const tooBig = $derived(!!file && overEditLimit(bytes));
   const canOffer = $derived(openErr?.key === 'files.err.toobig' || openErr?.key === 'files.err.binary' || openErr?.key === 'files.err.notutf8');
 
+  // Quitting or updating with unsaved text (audit P-07): the exit dialog lists this file and can save it (exitguard.ts).
+  onMount(() => app.exitGuards.add({
+    label: `${hostName}: ${path}`,
+    dirty: () => dirty,
+    busy: () => saving,
+    // Saved only if nothing is left unsaved afterwards: a conflict, the in-place question, a refused or failed save stay here.
+    save: async () => { await save(); return !dirty && !conflict && !notAtomic; },
+  }));
+
   onMount(() => {
     box?.focus(); // keys go to the editor (not the app) while the file loads
     void (async () => {

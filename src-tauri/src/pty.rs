@@ -634,6 +634,19 @@ pub struct PtyManager {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     /// Per pane: the newest launch it was given, or the launch a close or kill was sent up to (audit P-09).
     floors: Mutex<Floors>,
+    /// Orchestra is shutting down (`shutdown`): no session is admitted any more. Set under the floors lock, like `admit` reads it.
+    closed: AtomicBool,
+    /// `pty_spawn` calls under way (`spawning`): the shutdown waits for them, so a process refused by `admit` is killed before
+    /// Orchestra exits (on the updater's path the shutdown does not run on the main thread, where `pty_spawn` runs).
+    in_flight: std::sync::atomic::AtomicUsize,
+}
+
+/// One `pty_spawn` under way (see `PtyManager::in_flight`); dropped when it returns.
+pub struct Spawning<'a>(&'a PtyManager);
+impl Drop for Spawning<'_> {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl PtyManager {
@@ -696,6 +709,9 @@ impl PtyManager {
     /// is handed back for the caller to kill: nobody would ever attach to it).
     pub fn admit(&self, id: &str, s: Arc<Session>) -> Result<(), Arc<Session>> {
         let f = self.floors.lock();
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(s); // spawned while Orchestra was closing: the caller kills it
+        }
         if let Some(l) = s.launch() {
             let ours = f.page.as_deref() == Some(l.page.as_str()) && f.by_id.get(id) == Some(l);
             if !ours {
@@ -766,6 +782,43 @@ impl PtyManager {
     pub fn ids(&self) -> Vec<String> {
         self.sessions.lock().keys().cloned().collect()
     }
+    /// Exit (lifecycle.rs): admits nothing more, kills every terminal's tree (in parallel: `taskkill` takes a moment each) and
+    /// waits at most `max` for their exits (the watcher closes each pseudo-console, so conhost goes too). Their exits are not
+    /// reported (superseded): the window is going. Returns how many had not exited in time.
+    pub fn shutdown(&self, max: Duration) -> usize {
+        let t0 = std::time::Instant::now();
+        let all: Vec<Arc<Session>> = {
+            let _f = self.floors.lock();
+            self.closed.store(true, Ordering::SeqCst);
+            self.sessions.lock().drain().map(|(_, s)| s).collect()
+        };
+        for s in &all {
+            s.supersede();
+            if s.exit_code().is_none() {
+                let s = s.clone();
+                let _ = std::thread::Builder::new().name("pty-shutdown".into()).spawn(move || s.kill());
+            }
+        }
+        loop {
+            let left = all.iter().filter(|s| s.exit_code().is_none()).count() + self.in_flight.load(Ordering::SeqCst);
+            if left == 0 || t0.elapsed() >= max {
+                return left;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// Orchestra is shutting down: `pty_spawn` refuses before spawning anything.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Marks a `pty_spawn` as under way until the returned value is dropped.
+    pub fn spawning(&self) -> Spawning<'_> {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        Spawning(self)
+    }
+
     pub fn has_live(&self) -> bool {
         self.sessions
             .lock()
@@ -1164,6 +1217,46 @@ mod tests {
         assert!(r.is_ok(), "did not exit; output: {out:?}");
         assert!(out.contains("marker-one"), "history missing: {out:?}");
         assert!(out.contains("marker-two"), "live output missing: {out:?}");
+    }
+
+    /// Exit (lifecycle.rs): every terminal's tree is killed, its exit is not reported (the window is going), nothing more is
+    /// admitted and the wait is bounded; a `pty_spawn` under way is waited for.
+    #[test]
+    fn shutdown_kills_every_terminal_and_admits_nothing_more() {
+        let m = PtyManager::default();
+        let (tx, rx) = mpsc::channel();
+        let mut all = Vec::new();
+        for id in ["a", "b"] {
+            let tx = tx.clone();
+            let mut sp = spec(&["/c", "ping -n 60 127.0.0.1 >nul"]);
+            sp.id = id.into();
+            let s = spawn(sp, Box::new(move |id, _code| { let _ = tx.send(id); })).unwrap();
+            assert!(m.admit(id, s.clone()).is_ok());
+            all.push(s);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let t0 = Instant::now();
+        assert_eq!(m.shutdown(Duration::from_secs(10)), 0, "every terminal exited within the bound");
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        assert!(all.iter().all(|s| s.exit_code().is_some()));
+        assert!(m.ids().is_empty());
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "exits at shutdown are not reported");
+        // A process spawned now (a launch that raced the exit) is refused: the caller kills it.
+        let late = spawn(spec(&["/c", "ping -n 60 127.0.0.1 >nul"]), Box::new(|_, _| {})).unwrap();
+        let back = m.admit("c", late).expect_err("a session was admitted after the shutdown");
+        back.kill();
+        // A spawn under way holds the shutdown until it returns (bounded).
+        let m2 = PtyManager::default();
+        let t1 = Instant::now();
+        std::thread::scope(|sc| {
+            let busy = m2.spawning();
+            sc.spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                drop(busy);
+            });
+            assert_eq!(m2.shutdown(Duration::from_secs(5)), 0);
+            assert!(t1.elapsed() >= Duration::from_millis(250), "returned before the spawn under way finished");
+        });
     }
 
     #[test]

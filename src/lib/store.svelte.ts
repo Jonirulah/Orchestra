@@ -38,7 +38,9 @@ import { HELD_REASONS } from './model.ts';
 import { claudeAccountName, displayName, hostKeyBlockedMsg } from './model.ts';
 import { freeCell, occupancy } from './model.ts';
 import { applyLayout, currentShape, fitAuto, newTabLayout, normalizeLayout } from './gridlayout.ts';
-import { closeImpact, closeKeyAction, moveItem, tabShortcut } from './tabs.ts';
+import { moveItem, tabShortcut } from './tabs.ts';
+import { closeImpact, closeKeyAction, closeNeedsAsk, closeStep, isArmed } from './closepane.ts';
+import type { CloseArm } from './closepane.ts';
 import type { CloseImpact } from './tabs.ts';
 import { agentKind, defaultDirOf, kindOf } from './agentkinds.ts'; // kinds: per-agent facts come from the descriptors
 import { exhausted, fmtDuration, fmtWhen, nextAlert, pickAccount } from './policy.ts';
@@ -117,6 +119,8 @@ import { afterFailedLaunch, restartStillWanted, type PreLaunch } from './panelau
 import type { UploadDest } from './imagepaste.ts';
 import { byPane, treeQuiet, type PaneUse, type TreeReading } from './paneres.ts';
 import { safetyCopyJson } from './safetycopy.ts';
+import { ExitGuards, exitStep } from './exitguard.ts';
+import type { ExitReason } from './exitguard.ts';
 import { createWithSecret, deleteTokenFor, verifyTokenFlags } from './vaultops.ts';
 import type { DeleteOutcome } from './vaultops.ts';
 import { applyDrops, destinationKey, hostEditDrops, lostGrants, sameDestination } from './hostgrants.ts';
@@ -440,7 +444,7 @@ class AppState {
     // A New session preset to a host that is gone is not shown (App.svelte): it doesn't count.
     const ns = !!this.newSession && (!this.newSession.preset.place || this.hosts.some((h) => h.id === this.newSession?.preset.place));
     return !!(ns || this.paletteOpen || this.settingsOpen || this.hostDialog || this.hostImport || this.accountDialog || this.hostKeyPrompt
-      || this.conversationPicker || this.keptDialog || this.sshPrompts.length || this.mcpApprovals.length);
+      || this.conversationPicker || this.keptDialog || this.sshPrompts.length || this.mcpApprovals.length || this.exitDialog);
   }
   /** A remote account switch that would cut a running turn or unsent text: the pane shows a strip that asks first. */
   switchAsk = $state<{ paneId: string; accountId: string; name: string; busy: string[]; next?: boolean } | null>(null);
@@ -1355,6 +1359,122 @@ class AppState {
    *  (persistence.ts). For callers that must not go on before that: a restore, a new account's credential, quit or update. */
   flushState(): Promise<void> {
     return this.saver.flush();
+  }
+
+  // ---------- quitting (exitguard.ts; Rust side lifecycle.rs) ----------
+
+  /** The open file editors' unsaved work (each editor registers itself). */
+  readonly exitGuards = new ExitGuards();
+  /** The exit dialog: `wait` (a save on its way), `ask` (unsaved editors or busy agents), `saving`, `flushing` (the final state
+   *  write), `failed` (it could not be written). `files` and `working` are read again on every step. */
+  exitDialog = $state<{ reason: ExitReason; phase: 'wait' | 'ask' | 'saving' | 'flushing' | 'failed'; files: string[]; working: number; error?: string } | null>(null);
+  private exitRun: { reason: ExitReason; done: Promise<boolean>; resolve: (ok: boolean) => void; discarded: boolean; agentsOk: boolean; quitting?: boolean } | null = null;
+
+  /**
+   * THE way to quit (or to let an update install): unsaved editors are saved or discarded with the user, busy agents confirmed,
+   * then the state is written and awaited (`flushState`). Resolves true when the caller may go on (`update`), and for `window` /
+   * `tray` asks Rust to quit; false when the user cancelled. A second request while one is under way gets the same answer and
+   * brings the window up. Never called for close-to-tray (the window only hides; nothing is lost).
+   */
+  requestExit(reason: ExitReason): Promise<boolean> {
+    const cur = this.exitRun;
+    if (cur) {
+      // Already quitting (the page's part is done): ask Rust again, in case that call was lost.
+      if (cur.quitting) { be.appQuit(); return cur.done; }
+      // A different kind of exit while one is open never inherits its answer: an update during a quit is refused (the quit
+      // goes on), and a quit during an update's questions only brings the window up (that dialog decides).
+      if ((cur.reason === 'update') !== (reason === 'update')) { be.appShow(); return reason === 'update' ? Promise.resolve(false) : cur.done.then(() => false); }
+      be.appShow();
+      return cur.done;
+    }
+    let resolve!: (ok: boolean) => void;
+    const done = new Promise<boolean>((r) => { resolve = r; });
+    this.exitRun = { reason, done, resolve, discarded: false, agentsOk: false };
+    void this.exitNext();
+    return done;
+  }
+  /** Agents working or waiting in any tab: they stop with Orchestra (kept-alive sessions go on on their servers). */
+  private exitWorking(): number {
+    const i = closeImpact(this.workspaces.flatMap((w) => w.panes), this.agents);
+    return i.working + i.waiting;
+  }
+  private showExit(phase: 'wait' | 'ask' | 'saving' | 'flushing' | 'failed', error?: string): void {
+    const run = this.exitRun;
+    if (!run) return;
+    const shown = !!this.exitDialog;
+    this.exitDialog = { reason: run.reason, phase, files: run.discarded ? [] : this.exitGuards.dirty().map((g) => g.label), working: run.agentsOk || run.reason === 'update' || !this.settings.confirmClose ? 0 : this.exitWorking(), ...(error ? { error } : {}) };
+    if (!shown) be.appShow(); // a Quit from the tray with the window hidden
+  }
+  /** One step of the exit, read fresh each time (an editor may have been saved or closed, an agent may have finished). */
+  private async exitNext(): Promise<void> {
+    const run = this.exitRun;
+    if (!run) return;
+    const step = exitStep({
+      reason: run.reason, busy: this.exitGuards.busy(), dirty: this.exitGuards.dirty().length, discarded: run.discarded,
+      working: this.exitWorking(), confirmClose: this.settings.confirmClose, agentsOk: run.agentsOk,
+    });
+    if (step === 'wait') {
+      this.showExit('wait');
+      window.setTimeout(() => { if (this.exitRun === run && this.exitDialog?.phase === 'wait') void this.exitNext(); }, 150);
+      return;
+    }
+    if (step === 'ask') { this.showExit('ask'); return; }
+    if (this.exitDialog) this.exitDialog = { ...this.exitDialog, phase: 'flushing' };
+    // A write that takes a while shows the dialog (with Cancel) instead of a window that seems to ignore the close.
+    const slow = window.setTimeout(() => { if (this.exitRun === run && !this.exitDialog) this.showExit('flushing'); }, 300);
+    try {
+      await this.flushState();
+    } catch (e) {
+      clearTimeout(slow);
+      if (this.exitRun === run) this.showExit('failed', String(e));
+      return;
+    }
+    clearTimeout(slow);
+    if (this.exitRun === run) this.finishExit(true);
+  }
+  private finishExit(ok: boolean): void {
+    const run = this.exitRun;
+    if (!run) return;
+    this.exitDialog = null;
+    // Quitting: the run stays, so nothing asks again while the process ends. Cancelled, or an update that goes on: cleared.
+    if (!ok || run.reason === 'update') this.exitRun = null;
+    else run.quitting = true;
+    run.resolve(ok);
+    if (ok && run.reason !== 'update') be.appQuit();
+  }
+  /** «Save all»: every editor dirty NOW is saved; one that does not end saved (a conflict, a refused save) cancels the exit
+   *  and its editor shows why. */
+  async exitSaveAll(): Promise<void> {
+    const run = this.exitRun;
+    if (!run || this.exitDialog?.phase !== 'ask') return;
+    run.agentsOk = true; // the dialog showed them too
+    this.showExit('saving');
+    for (const g of this.exitGuards.dirty()) {
+      const ok = await g.save().catch(() => false);
+      if (this.exitRun !== run) return;
+      if (!ok) { this.finishExit(false); this.toast(t('exit.saveFailed', { file: g.label })); return; }
+    }
+    void this.exitNext();
+  }
+  /** «Quit without saving» (or «Quit» with busy agents only). */
+  exitDiscard(): void {
+    const run = this.exitRun;
+    if (!run || this.exitDialog?.phase !== 'ask') return;
+    run.discarded = true;
+    run.agentsOk = true;
+    void this.exitNext();
+  }
+  /** The final state write failed: try it again. */
+  exitRetry(): void {
+    if (this.exitDialog?.phase === 'failed') void this.exitNext();
+  }
+  /** The final state write failed and the user quits anyway (what is not on disk is lost; the dialog says so). */
+  exitAnyway(): void {
+    if (this.exitDialog?.phase === 'failed') this.finishExit(true);
+  }
+  /** Cancel, at any phase: a save or the state write already on its way finishes on its own; nothing quits. */
+  exitCancel(): void {
+    if (this.exitDialog) this.finishExit(false);
   }
 
   /** The save banner's Retry. */
@@ -3403,7 +3523,36 @@ class AppState {
     T.focus(id);
   }
 
-  closePane(id: string): void {
+  /** The pane whose close is armed (closepane.ts): one at a time, shared by every close button and Ctrl+Shift+W. */
+  closeArm = $state<CloseArm | null>(null);
+  private closeArmTimer = 0;
+
+  /**
+   * THE way to close a pane on the user's behalf (audit P-08): every close button, the overlays, the sidebar, the agents tree,
+   * a held pane's Remove, a detached session's End and Ctrl+Shift+W call this. `closepane.ts` decides: a kept-alive session
+   * always asks for a second request (closing ends it on the server), others with «Ask before closing» unless exited, a held
+   * pane never. `armed`: this was the first request (the buttons show their confirm text); `closed`: gone; `none`: no such pane.
+   */
+  requestClosePane(id: string): 'closed' | 'armed' | 'none' {
+    const p = this.paneById(id);
+    if (!p) return 'none';
+    const facts = { held: !!p.held, kept: !!p.remote?.tmux, exited: this.live[id]?.state === 'exited' };
+    const step = closeStep(id, facts, this.settings.confirmClose, this.closeArm, Date.now());
+    clearTimeout(this.closeArmTimer);
+    this.closeArm = step.arm;
+    if (step.act === 'close') { this.closePaneNow(id); return 'closed'; }
+    const until = step.arm.until;
+    this.closeArmTimer = window.setTimeout(() => { if (this.closeArm?.until === until) this.closeArm = null; }, until - Date.now() + 10);
+    return 'armed';
+  }
+  /** Is `id`'s close armed (its buttons show the confirm text)? */
+  isCloseArmed(id: string): boolean {
+    return isArmed(this.closeArm, id, Date.now());
+  }
+
+  /** Closes the pane NOW, with no question: only `requestClosePane` (after its decision) calls it. Private so that no component
+   *  can close a pane without that decision (svelte-check refuses it). */
+  private closePaneNow(id: string): void {
     // A kept-alive pane: closing it ends its session on the server too (it survives a dropped connection or closing
     // Orchestra, not an explicit close: nothing could reattach it afterwards).
     // A held pane never ran here: its kept-alive session may be another pane's (held `elsewhere`), so it is left alone.
@@ -4874,8 +5023,23 @@ class AppState {
     }
     this.persist();
   }
-  /** Closes all tabs except `id` (and makes it active). */
-  closeOtherWorkspaces(id: string): void {
+  /**
+   * THE way to close tabs on the user's behalf (a tab's x, its menu's Close and Close others): `ids` closes those tabs, `keep`
+   * closes every tab but that one. The same rule family as a pane's close (closepane.ts `closeNeedsAsk`): kept-alive sessions
+   * always ask, working or waiting agents with «Ask before closing». `ask`: nothing was closed, the caller shows its dialog and
+   * calls again with `confirmed`. A closed tab DETACHES its kept sessions (it goes to Recently closed; reopening reattaches).
+   */
+  requestCloseTabs(t0: { ids: readonly string[]; keep?: string }, confirmed = false): 'closed' | 'ask' | 'none' {
+    if (this.workspaces.length <= 1) return 'none';
+    const ids = t0.keep ? this.workspaces.filter((w) => w.id !== t0.keep).map((w) => w.id) : t0.ids.filter((id) => this.workspaces.some((w) => w.id === id));
+    if (!ids.length || (t0.keep && !this.workspaces.some((w) => w.id === t0.keep))) return 'none';
+    if (!confirmed && closeNeedsAsk(this.closeImpactOf(ids), this.settings.confirmClose)) return 'ask';
+    if (t0.keep) this.closeOtherWorkspaces(t0.keep);
+    else for (const id of ids) this.closeWorkspace(id);
+    return 'closed';
+  }
+  /** Closes all tabs except `id` (and makes it active). Only `requestCloseTabs` calls it. */
+  private closeOtherWorkspaces(id: string): void {
     if (!this.workspaces.some((w) => w.id === id)) return;
     this.activeId = id;
     for (const w of [...this.workspaces]) if (w.id !== id) this.closeWorkspace(w.id);
@@ -5113,7 +5277,8 @@ class AppState {
     this.activeId = copy.id;
     this.persist();
   }
-  closeWorkspace(id: string): void {
+  /** Closes a tab now, with no question: only `requestCloseTabs` (after its decision) calls it. */
+  private closeWorkspace(id: string): void {
     if (this.workspaces.length <= 1) return;
     const ws = this.workspaces.find((w) => w.id === id);
     // Into the closed-tabs list first (with its conversations and held panes), so it can be reopened as it was.
@@ -5585,11 +5750,10 @@ class AppState {
     if (ctrl && ev.shiftKey && ev.code === 'KeyB') { this.toggleSidebar(); return true; }
     if (ctrl && ev.shiftKey && ev.code === 'KeyA') { this.jumpToWaiting(); return true; }
     if (ctrl && ev.shiftKey && ev.code === 'Enter' && id) { this.toggleMaximize(id); return true; }
-    // Close: through the pane's own close button (PaneView listens), so it asks exactly as a click does.
+    // Close: the one close decision (closepane.ts), never a direct close.
     if (ctrl && ev.shiftKey && ev.code === 'KeyW' && id) {
-      const act = closeKeyAction({ repeat: ev.repeat, modal: this.anyModalOpen || !!document.querySelector('.modal-back, [aria-modal="true"]'), held: !!this.paneById(id)?.held });
-      if (act === 'remove') this.closePane(id); // a held pane: what its own Remove button does
-      else if (act === 'ask') window.dispatchEvent(new CustomEvent('orchestra-close', { detail: id }));
+      const act = closeKeyAction({ repeat: ev.repeat, modal: this.anyModalOpen || !!document.querySelector('.modal-back, [aria-modal="true"]') });
+      if (act === 'request') this.requestClosePane(id); // the same request as the pane's x (it asks exactly as a click does)
       return true;
     }
     if (ctrl && ev.shiftKey && ev.code === 'KeyT') {

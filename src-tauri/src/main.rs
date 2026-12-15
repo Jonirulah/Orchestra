@@ -27,6 +27,7 @@ mod hooks_agy; // agy-x: Antigravity adapter + its opt-in plugin
 mod hostkey;
 mod hooks_codex; // codex-x: Codex CLI adapter (hooks registered per launch with -c)
 mod idle;
+mod lifecycle; // the one close path (window X, tray Quit) and the one backend shutdown (exit and the updater)
 mod instance; // which Orchestra this is: the normal one or a separate (QA) instance with its own data, vault and profile
 mod machine;
 mod mcp;
@@ -76,7 +77,7 @@ pub struct Prefs {
     pub remote_claude: AtomicBool,
 }
 
-fn show_main(app: &AppHandle) {
+pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -175,7 +176,7 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
     };
     let _single = loop {
         match single::start(&data_dir, single::WAIT_HELD, single::WAIT_UNAVAILABLE) {
-            single::Start::First(g) => break (g, data_dir.clone()),
+            single::Start::First(g) => break g,
             single::Start::Shown => std::process::exit(0),
             single::Start::Busy => {
                 if !single::ask_retry(&format!("Another program holds the lock of Orchestra's data folder and no Orchestra answers.\n\nFolder: {}\n\nUsually it is Orchestra itself, still running or closing: quit it (Quit in the tray icon, or Task Manager) and choose Retry. An antivirus, backup or sync tool scanning the folder can also hold it for a moment.", data_dir.display())) { // i18n-ignore: before the UI exists
@@ -189,7 +190,9 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             }
         }
     };
-    let single_dir = Some(_single.1.clone());
+    // Held until the shutdown releases it (lifecycle.rs), or until the process ends.
+    single::hold(_single, data_dir.clone());
+    let single_dir = Some(data_dir.clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -371,12 +374,18 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             sshprompt::ssh_login_retry,
             updater::update_env,
             updater::update_check,
-            updater::update_install,
+            updater::update_download,
+            updater::update_apply,
+            updater::update_cancel,
             history_search::history_status,
             history_search::history_search,
             history_search::history_read,
             instance::instance_info,
             titlebar::set_system_title_bar,
+            lifecycle::exit_listening,
+            lifecycle::exit_ack,
+            lifecycle::app_quit,
+            lifecycle::app_show,
         ])
         .setup(move |app| {
             // The window is created hidden: its title bar is set as saved before it first appears (titlebar.rs).
@@ -424,7 +433,8 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_main(app),
-                    "quit" => app.exit(0),
+                    // Through the page: unsaved editors and the final state write first (lifecycle.rs).
+                    "quit" => lifecycle::request_exit(app, "tray"),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -444,41 +454,31 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing with the X does not kill the sessions: the window hides to the tray.
+            // The window's close (X, Alt+F4, taskbar, `getCurrentWindow().close()`): the one close path (lifecycle.rs).
             if let WindowEvent::CloseRequested { api, .. } = event {
+                // Always prevented: the window is only ever destroyed by the exit itself, after the shutdown (lifecycle.rs).
+                api.prevent_close();
+                if lifecycle::quitting() {
+                    return; // a quit is under way
+                }
                 let prefs = window.state::<Prefs>();
                 let ptys = window.state::<pty::PtyManager>();
                 if prefs.close_to_tray.load(Ordering::Relaxed) && ptys.has_live() {
-                    api.prevent_close();
+                    // Closing does not kill the sessions: the window hides to the tray (the page and its editors stay).
                     let _ = window.hide();
+                } else {
+                    let app = window.app_handle().clone();
+                    lifecycle::request_exit(&app, "window");
                 }
             }
         })
         .build(tauri::generate_context!())
         .expect("error building Orchestra")
         .run(|app, event| {
-            // On exit, the MCP server stops and claude-mcp.json stops pointing to a dead port.
-            if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
-                single::set_exiting(); // a launch made now waits for the lock instead of "showing" this closing copy
-            }
+            // Every exit (Quit, the window's close, boot_quit, any app.exit) ends in the one backend shutdown (lifecycle.rs):
+            // the instance is marked as exiting, the state settles, SSH services and terminals stop, the lock is released.
             if let tauri::RunEvent::Exit = event {
-                // A state write on its way finishes first (bounded; the write is atomic anyway).
-                store::settle_saves(std::time::Duration::from_secs(3));
-                if let Some(m) = app.try_state::<mcp::McpManager>() {
-                    m.shutdown();
-                }
-                if let Some(m) = app.try_state::<std::sync::Arc<remote_metrics::Manager>>() {
-                    m.shutdown();
-                }
-                // Waiting login dialogs: their ssh is killed first, then the helpers are released.
-                sshprompt::shutdown();
-                if let Some(m) = app.try_state::<std::sync::Arc<sftp::Manager>>() {
-                    m.shutdown();
-                }
-                // SSH tunnels: all their ssh processes are killed (none is left orphaned).
-                if let Some(m) = app.try_state::<std::sync::Arc<portfwd::Manager>>() {
-                    m.shutdown();
-                }
+                lifecycle::shutdown(app);
             }
         });
 }

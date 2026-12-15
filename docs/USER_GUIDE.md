@@ -191,7 +191,13 @@ search ignores case and accents (`senal` finds *Señal*), and the list is groupe
 - **Closing** a workspace (its × or the tab's right-click *Close* / *Close the others*) asks first when an agent there is working
   (Codex and Antigravity agents count as working while they run) or waiting for an answer, with *Ask before closing a running
   pane* on, and always when it holds a kept-alive session: closing the workspace only disconnects that session, and its Claude
-  keeps running on the server (see [Keep it alive](#keep-it-alive-tmux)). The dialog lists what would be cut.
+  keeps running on the server, and reopening the tab from the recently closed ones reattaches it (see
+  [Keep it alive](#keep-it-alive-tmux)). The dialog lists what would be cut.
+- **Closing a pane** works the same from every place that offers it: its ×, `Ctrl+Shift+W`, the *Close* button of a dropped or
+  exited connection, and the × in the sidebar (host sessions, background panes, the agents tree). With *Ask before closing a running
+  pane* on, a running pane needs a second click or press within about two seconds (the button turns into *Close?*); an exited pane
+  closes at once; a kept-alive session always asks (*End on server?*). A double-click is not taken as the confirmation, and holding
+  `Ctrl+Shift+W` or pressing it while a dialog is open does nothing.
 
 ### Saved tabs and recently closed tabs
 
@@ -396,7 +402,10 @@ line of at most 1000 bytes). A kept-alive session takes them when it is created.
 It survives a dropped connection or closing Orchestra; when the pane opens again (or reconnects) it reattaches to the same Claude
 instead of starting another one. The pane shows a *kept alive* chip.
 
-- **Closing the pane ends it** on the server (the close button asks twice, and so does Ctrl+Shift+W; if the server does not confirm the session is gone, a notice says so). Closing Orchestra or losing the
+- **Closing the pane ends it** on the server, so every way of closing it asks for a second click or press: the pane's ×,
+  Ctrl+Shift+W, the *Close* button of a dropped or exited connection, the × in the sidebar (host sessions, background panes, the
+  agents tree) and *End session* of a detached one, also with *Ask before closing* off. If the server does not confirm the session
+  is gone, a notice says so. Closing Orchestra or losing the
   connection does not. If something fails inside the session (no `claude`, a bad folder), its message stays on screen for 8 s, then
   the session ends.
 - If the session was started with another account than the pane's (for example you changed the pane's account while it was kept
@@ -1573,11 +1582,32 @@ Codex and Antigravity, every account Orchestra detects. Click a result to read t
   agent waits (at most one per pane every 30 s). **Clicking it** brings Orchestra to the front on that pane, switching tab if
   needed. Windows only reports the click while the notification is on screen, not from the notification center.
 
+## Quitting
+
+The window's close button (also Alt+F4 and the taskbar's *Close*) hides Orchestra to the tray while terminals are running, if
+*Hide to tray* is chosen in Settings → General; your terminals and open file editors stay as they are. Otherwise it quits, the
+same as **Quit** in the tray icon's menu. Before quitting, Orchestra:
+
+- waits for a file save that is on its way;
+- lists the files open in the editor (Files drawer) with unsaved changes: **Save and quit**, **Quit without saving** or **Cancel**.
+  If a file cannot be saved (it changed on the server, the host changed, the save failed), nothing quits and its editor says why;
+- with *Ask before closing a running pane* on, says how many agents are working or waiting for you (they stop when Orchestra
+  quits; Claude sessions kept alive on a server keep running there and reattach next time) and asks to confirm;
+- writes its state (tabs, panes, settings) and waits until it is on disk. If that fails, it says why: **Try again**, **Quit
+  anyway** (losing what changed since the last good save) or **Cancel**.
+
+Then it closes SSH tunnels, server metrics, SFTP transfers and pending logins, stops every terminal (a few seconds at most) and
+releases its data folder. If the window does not answer within 5 seconds (it hung), Orchestra quits without it, and unsaved
+editor text is lost. Signing out of Windows or shutting it down does not go through these questions: save your files first.
+
 ## Updates
 
 The installed version checks the GitHub releases at startup and every 6 hours (Settings → General: turn it off or *Check now*).
 When there is a new version the top bar shows it; **Update** shows the release notes, warns if agents are working or SSH sessions
-are open, downloads the installer, checks its signature, installs it and restarts Orchestra (Claude sessions are restored). The
+are open, downloads the installer and checks its signature. Then it asks about unsaved files and saves the state exactly as
+quitting does (see [Quitting](#quitting); *Cancel* installs nothing and keeps the update offered), installs it and restarts
+Orchestra (Claude sessions are restored). If the installer cannot start (for example the permission prompt was declined),
+Orchestra restarts on the current version. The
 portable exe only offers to open the download page. Versions 0.2.0 and 0.3.0 have no updater: install 0.4.0 by hand once.
 
 ## Themes

@@ -55,6 +55,7 @@ import lifecycle from './lifecycle.ts';
 import remoteLogin from './remoteLogin.ts';
 import remoteAgent from './remoteAgent.ts';
 import statefile from './statefile.ts';
+import exit from './exit.ts';
 
 export const en = {
   ...app,
@@ -113,4 +114,5 @@ export const en = {
   ...remoteLogin,
   ...remoteAgent,
   ...statefile,
+  ...exit,
 };
