@@ -30,7 +30,7 @@ import { cleanMemory } from './newsession.ts';
 import type { NewSessionMemory } from './newsession.ts';
 
 /** Must match `version` in src-tauri/tauri.conf.json (a test watches it). */
-export const APP_VERSION = '0.6.2';
+export const APP_VERSION = '0.7.0';
 
 export type CursorStyle = 'bar' | 'block' | 'underline';
 export type RightClick = 'smart' | 'paste' | 'none';

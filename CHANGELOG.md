@@ -5,6 +5,21 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-15
+
+### Highlights
+
+Most of this release comes from the contributions of **YisusOnDev** (Jesús T.): 41 pull requests that make Orchestra much better for people who live on SSH servers.
+
+- **Remote work, first class:** Claude, Codex and opencode on SSH hosts with folder, name and arguments per pane; an account's own Claude login on a server; kept-alive (tmux) sessions you can detach, reattach, hibernate and switch account on a usage limit; panes that follow `/clear`, `/resume` and `/rename`; server load shown in each pane.
+- **Files and logins:** double-click a file to edit it; log in (password, passphrase, 2FA) from the Files drawer; drop any file on an SSH pane; the editor never saves in place without asking.
+- **Workspace:** new-session dialog (`Ctrl+Shift+N`), automatic and 1 + 2 layouts, move panes between workspaces, swap panes with the keyboard, reorder workspaces, arrange or hide sidebar sections, quota footer, saved tabs that keep their conversations, command palette listing open panes.
+- **SSH hosts:** country flags with network info, buttons on host rows, nested folders, import from `~/.ssh/config` or a file, open sessions listed under each host.
+- **Backups and safety:** 1:1 encrypted backup (format 2), safety copy before an import, plain backups leave agent secrets out, MCP secrets never on a command line, a damaged state is never replaced by an empty workspace, saves are acknowledged and never overlap, and a long list of audit fixes (rotation, hibernation, Files drawer, transfers).
+- **Smoother:** terminals stay responsive under heavy output, bundled terminal fonts, quieter sounds, separate instances per data folder, "finished and not seen" mark, taskbar keeps flashing, clicking the Windows notification focuses the pane.
+
+The full list follows.
+
 ### Added
 - **Never hibernate local panes with busy child processes** (Settings → Agents, shown when hibernation is on, off by default): a
   local Claude pane in which a process was started after Claude (a dev server waiting for requests, a test watcher) is never
