@@ -511,3 +511,21 @@ test('hidden while counting down: says why instead of going quiet; Cancel and cl
   x.conn.closed('a');
   assert.deepEqual([x.st.down.a, x.st.gaveUp.a, x.st.reconnecting.a], [undefined, undefined, undefined]);
 });
+
+test('a relaunch the reconnection asked for that cannot start ends the streak with a reason, nothing left pending', async () => {
+  const r = rig();
+  await drop(r, 'a');
+  mock.timers.tick(2000);
+  assert.deepEqual(r.restarts, ['a']);
+  assert.ok(r.st.down.a, 'the drop is shown');
+  r.live.set('a', { ...r.live.get('a')!, state: 'exited' }); // the relaunch failed (onLaunchFailed settles it exited)
+  r.conn.launchFailed('a');
+  assert.equal(r.st.down.a, undefined, 'still "connection lost" with nothing pending');
+  assert.equal(r.st.reconnecting.a, undefined);
+  assert.equal(r.st.gaveUp.a?.cause, 'paused');
+  mock.timers.tick(600_000);
+  assert.deepEqual(r.restarts, ['a'], 'it kept retrying after the failure');
+  // Without a drop under way it does nothing.
+  r.conn.launchFailed('b');
+  assert.equal(r.st.gaveUp.b, undefined);
+});

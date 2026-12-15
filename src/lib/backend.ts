@@ -28,6 +28,7 @@ export interface SpawnSpec {
    *  session, the extra `claude` arguments and the agent variables; Rust checks it all and does the rest (remote_launch.rs). */
   remoteClaude?: import('./remotelaunch.ts').RemoteClaudeSpawn;
 }
+type LaunchId = import('./panelaunch.ts').LaunchId;
 export interface ShellProfile { id: string; name: string; program: string; args: string[] }
 export interface SshConfigHost {
   alias: string; hostname?: string; user?: string; port?: number;
@@ -36,7 +37,13 @@ export interface SshConfigHost {
 
 // ---------- demo mode (browser without Tauri): lets you iterate on the UI without compiling Rust ----------
 const demo = new Map<string, (b: Uint8Array) => void>();
-const demoExit = new Set<(id: string, code: number) => void>();
+const demoExit = new Set<(id: string, code: number, launch?: LaunchId) => void>();
+/** The launch each demo pane's "process" belongs to (its exits carry it, like Rust's `pty-exit`). */
+const demoLaunch = new Map<string, LaunchId>();
+/** Demo panes whose "process" was killed and has not been launched again. */
+const demoDead = new Set<string>();
+/** Demo launches spawned so far per pane (for `?spawnfail=`). */
+const demoSpawns = new Map<string, number>();
 const enc = new TextEncoder();
 const demoCwd = new Map<string, string>();
 function demoOut(id: string, s: string) { demo.get(id)?.(enc.encode(s)); }
@@ -60,7 +67,8 @@ export function demoDropSettings(s: { sshReconnectMaxAttempts: number }): { sshA
     sshReconnectMaxAttempts: demoParam('dropfail') === '1' ? 3 : s.sshReconnectMaxAttempts,
   };
 }
-function demoExitNow(id: string, code: number) { for (const cb of demoExit) cb(id, code); }
+/** A demo "process" exits: with the launch it belonged to when its exit was decided (a late timer of a replaced one names it). */
+function demoExitNow(id: string, code: number, launch: LaunchId | undefined = demoLaunch.get(id)) { for (const cb of demoExit) cb(id, code, launch); }
 /** A demo SSH pane with `?drop=`: connects, drops, fails, comes back (or not). */
 function demoSshAttach(id: string, dropSec: number): void {
   const n = demoAttaches.get(id) ?? 0;
@@ -69,14 +77,16 @@ function demoSshAttach(id: string, dropSec: number): void {
   const fail = (msg: string) => setTimeout(() => {
     if (!demo.has(id)) return;
     demoOut(id, msg + '\r\n');
-    setTimeout(() => demoExitNow(id, 255), 300);
+    const l = demoLaunch.get(id);
+    setTimeout(() => demoExitNow(id, 255, l), 300);
   }, 700);
   if (n === 0) {
     ok();
+    const l = demoLaunch.get(id);
     setTimeout(() => {
       if (!demo.has(id)) return;
       demoOut(id, '\r\nclient_loop: send disconnect: Connection reset\r\n');
-      demoExitNow(id, 255);
+      demoExitNow(id, 255, l);
     }, dropSec * 1000);
     return;
   }
@@ -103,13 +113,34 @@ function demoClaudeReplay(id: string, name: string): void {
   }).catch(() => demoOut(id, `demo: no ${name}
 `));
 }
-export async function ptySpawn(spec: SpawnSpec): Promise<number> {
-  if (!inTauri) { if (spec.cwd) demoCwd.set(spec.id, spec.cwd); if (spec.program === 'ssh') demoSsh.add(spec.id); if ((spec.args ?? []).join(' ').includes('& claude')) demoClaude.add(spec.id); return 0; }
-  return invoke<number>('pty_spawn', { spec });
+/** Starts the pane's process for `launch` (panelaunch.ts). Rejects with Rust's `SpawnError` object (read it with
+ *  `spawnFailure`): obsolete, refused (with the previous process as it was) or failed. Demo: `?spawnslow=<ms>` delays every
+ *  spawn; `?spawnfail=refused|failed` makes every spawn but a pane's first one fail that way (browser only). */
+export async function ptySpawn(spec: SpawnSpec, launch?: LaunchId): Promise<number> {
+  if (!inTauri) {
+    const slow = Number(demoParam('spawnslow')) || 0;
+    if (slow > 0) await new Promise((r) => setTimeout(r, Math.min(slow, 60000)));
+    const n = (demoSpawns.get(spec.id) ?? 0) + 1;
+    demoSpawns.set(spec.id, n);
+    const fail = demoParam('spawnfail');
+    if (n > 1 && fail === 'refused') {
+      const prev = demoLaunch.get(spec.id);
+      throw { kind: 'refused', message: 'Demo: this launch was refused (the previous process is kept).', previous: prev && demo.has(spec.id) ? { kind: 'running', launch: prev } : { kind: 'none' } };
+    }
+    if (n > 1 && fail === 'failed') { demo.delete(spec.id); demoLaunch.delete(spec.id); throw { kind: 'failed', message: 'Demo: the process could not be started.' }; }
+    if (launch) demoLaunch.set(spec.id, launch); else demoLaunch.delete(spec.id);
+    demoDead.delete(spec.id);
+    if (spec.cwd) demoCwd.set(spec.id, spec.cwd); if (spec.program === 'ssh') demoSsh.add(spec.id); if ((spec.args ?? []).join(' ').includes('& claude')) demoClaude.add(spec.id);
+    return 0;
+  }
+  return invoke<number>('pty_spawn', { spec, launch: launch ?? null });
 }
 
-export async function ptyAttach(id: string, onData: (b: Uint8Array) => void): Promise<number | null> {
+/** Attaches the pane's output. With `launch`, only to that launch's process (rejects when another launch's is there). */
+export async function ptyAttach(id: string, onData: (b: Uint8Array) => void, launch?: LaunchId): Promise<number | null> {
   if (!inTauri) {
+    const cur = demoLaunch.get(id);
+    if (launch && cur && (cur.page !== launch.page || cur.seq !== launch.seq)) throw new Error('A newer launch of this pane took over.');
     demo.set(id, onData);
     if (demoSsh.has(id) && demoDrop() > 0) { demoSshAttach(id, demoDrop()); return null; }
     if (demoClaude.has(id) && demoParam('claude')) { demoClaudeReplay(id, demoParam('claude')!); return null; }
@@ -126,7 +157,7 @@ export async function ptyAttach(id: string, onData: (b: Uint8Array) => void): Pr
   }
   const ch = new Channel<ArrayBuffer | number[]>();
   ch.onmessage = (m) => onData(m instanceof ArrayBuffer ? new Uint8Array(m) : Uint8Array.from(m));
-  return invoke<number | null>('pty_attach', { id, onData: ch });
+  return invoke<number | null>('pty_attach', { id, onData: ch, launch: launch ?? null });
 }
 
 export function ptyWrite(id: string, data: string): void {
@@ -139,14 +170,33 @@ export function ptyWrite(id: string, data: string): void {
 export function ptyResize(id: string, cols: number, rows: number): void {
   if (inTauri) void invoke('pty_resize', { id, cols, rows });
 }
-export function ptyKill(id: string): void { if (inTauri) void invoke('pty_kill', { id }); else setTimeout(() => demoExitNow(id, 1), 100); }
-export function ptyClose(id: string): void {
-  demo.delete(id);
-  if (inTauri) void invoke('pty_close', { id });
+const notNewer = (a: LaunchId | undefined, upto: LaunchId | undefined): boolean => !a || !upto || a.page !== upto.page || a.seq <= upto.seq;
+/** Kills the pane's process (the session stays, to show its exit). `upto` (panelaunch.ts `stop`): no launch up to it may spawn
+ *  afterwards, and a newer process is not touched. Resolves once Rust has done it, with whether a live process was there to
+ *  kill (never rejects). */
+export function ptyKill(id: string, upto?: LaunchId): Promise<boolean> {
+  if (inTauri) return invoke<boolean>('pty_kill', { id, upto: upto ?? null }).then((b) => !!b, () => false);
+  const l = demoLaunch.get(id);
+  const live = (demo.has(id) || !!l) && notNewer(l, upto) && !demoDead.has(id);
+  if (live) { demoDead.add(id); setTimeout(() => demoExitNow(id, 1, l), 100); } // a spawned, never attached one too (as Rust)
+  return Promise.resolve(live);
 }
-export async function onPtyExit(cb: (id: string, code: number) => void): Promise<UnlistenFn> {
+/** A page of the window starts: Rust revokes the token handshakes of every older page at once. */
+export function ptyHello(page: string): void {
+  if (inTauri) void invoke('pty_hello', { page }).catch(() => {});
+}
+/** Kills and forgets the pane's process; `upto` as in `ptyKill`. Resolves once Rust has done it (never rejects). */
+export function ptyClose(id: string, upto?: LaunchId): Promise<void> {
+  if (!inTauri) {
+    if (notNewer(demoLaunch.get(id), upto)) { demo.delete(id); demoLaunch.delete(id); }
+    return Promise.resolve();
+  }
+  return invoke('pty_close', { id, upto: upto ?? null }).then(() => {}, () => {});
+}
+/** A pane's process ended. `launch`: the launch it belonged to (absent from an older backend). */
+export async function onPtyExit(cb: (id: string, code: number, launch?: LaunchId) => void): Promise<UnlistenFn> {
   if (!inTauri) { demoExit.add(cb); return () => demoExit.delete(cb); }
-  return listen<{ id: string; code: number }>('pty-exit', (e) => cb(e.payload.id, e.payload.code));
+  return listen<{ id: string; code: number; launch?: LaunchId | null }>('pty-exit', (e) => cb(e.payload.id, e.payload.code, e.payload.launch ?? undefined));
 }
 
 export async function detectShells(): Promise<ShellProfile[]> {

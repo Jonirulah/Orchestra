@@ -701,8 +701,9 @@ mod tests {
         use std::time::Duration;
         struct Collect(parking_lot::Mutex<Vec<u8>>);
         impl Sink for Collect {
-            fn data(&self, b: Vec<u8>) {
+            fn data(&self, b: Vec<u8>) -> bool {
                 self.0.lock().extend(b);
+                true
             }
         }
         let spec: serde_json::Value =
@@ -771,8 +772,9 @@ mod tests {
 
         struct Collect(parking_lot::Mutex<Vec<u8>>);
         impl Sink for Collect {
-            fn data(&self, b: Vec<u8>) {
+            fn data(&self, b: Vec<u8>) -> bool {
                 self.0.lock().extend(b);
+                true
             }
         }
         let cfg = std::env::var("ORCHESTRA_E2E_SSH").expect("missing ORCHESTRA_E2E_SSH=port:user:password");
