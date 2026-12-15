@@ -24,10 +24,11 @@ export function middleButton(maximized: boolean): Exclude<WindowButton, 'minimiz
 /**
  * Whether Orchestra draws its own window buttons. `decorated` is what the window says (`isDecorated()`), null while unknown.
  * Only an undecorated window gets them: with Windows' caption shown they would be a second set. The browser demo has no
- * window, so it shows them (they do nothing there) to look like the app. While unknown in the app, the saved setting decides.
+ * window, so it shows them (they do nothing there) to look like the app. While unknown in the app, the loaded setting decides.
  */
-export function showWindowControls(o: { inTauri: boolean; decorated: boolean | null; systemTitleBar: boolean }): boolean {
+export function showWindowControls(o: { inTauri: boolean; decorated: boolean | null; systemTitleBar: boolean; settled: boolean }): boolean {
   if (!o.inTauri) return true;
   if (o.decorated !== null) return !o.decorated;
-  return !o.systemTitleBar;
+  // Not known yet: before the saved settings are in (`settled`), nothing (a caption may already be there); after, the setting.
+  return o.settled && !o.systemTitleBar;
 }

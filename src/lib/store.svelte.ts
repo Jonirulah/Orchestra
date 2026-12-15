@@ -242,7 +242,8 @@ class AppState {
   windowDecorated = $state<boolean | null>(null);
   /** Orchestra's own window buttons in the top bar (only when the window has no caption: never two sets). */
   get ownTitleBar(): boolean {
-    return showWindowControls({ inTauri: be.inTauri, decorated: this.windowDecorated, systemTitleBar: this.settings.systemTitleBar });
+    return showWindowControls({ inTauri: be.inTauri, decorated: this.windowDecorated, systemTitleBar: this.settings.systemTitleBar,
+      settled: this.ready || !!this.bootIssue });
   }
   /** Last look requested from the window (so the call isn't repeated while the slider is dragged). */
   private lookSent = '';
@@ -5473,9 +5474,11 @@ class AppState {
   /** Windows' caption on or off as the setting says (titlebar.rs already did it at start; this keeps a restored or changed
    *  setting in step), then reads back what the window has, which is what decides whether the top bar draws its buttons. */
   async applyTitleBar(): Promise<void> {
-    await be.setWindowDecorations(this.settings.systemTitleBar);
-    this.windowDecorated = await be.windowDecorated(); // what the window has now, whatever call came last
+    const mine = ++this.titleBarSeq;
+    const now = await be.setWindowDecorations(this.settings.systemTitleBar); // what the window has after the change
+    if (mine === this.titleBarSeq) this.windowDecorated = now ?? (await be.windowDecorated());
   }
+  private titleBarSeq = 0;
 
   /** UI language: sets the dictionary, `<html lang>` and the tray texts. App.svelte remounts everything when `settings.language` changes. */
   applyLanguage(): void {

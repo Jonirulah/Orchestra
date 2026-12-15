@@ -168,13 +168,7 @@
   }
 </script>
 
-<!-- A press on the bar's empty space starts a window drag, which keeps the focus where it was: a tab being renamed is finished
-     here instead (its input commits on blur). -->
-<svelte:window onpointerdown={(e) => {
-  const el = e.target as HTMLElement;
-  if (pickerOpen && !el.closest('.picker-wrap')) pickerOpen = false;
-  if (editing && !el.closest('.rename')) document.querySelector<HTMLInputElement>('.top .rename')?.blur();
-}} />
+<svelte:window onpointerdown={(e) => { if (pickerOpen && !(e.target as HTMLElement).closest('.picker-wrap')) pickerOpen = false; }} />
 
 <!-- No Windows caption (tauri.conf.json): the bar's own empty space drags the window and a double-click maximizes it
      (Tauri's data-tauri-drag-region: only a direct hit on a marked element; buttons, tabs and inputs never drag). -->

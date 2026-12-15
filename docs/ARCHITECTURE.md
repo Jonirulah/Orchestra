@@ -501,16 +501,18 @@ double-click.
 - Dragging uses Tauri's `data-tauri-drag-region` (bare: only direct hits on a marked element; buttons, inputs and `role=button`
   never drag): `header.top`, its `.grow` and the instance badge, the sidebar `.brand` row, its logo and name. Never on `.tabs` (its
   scrollbar) and never `deep` (the layout picker lives inside the header).
-- `WindowControls.svelte` is fixed to the window's top-right corner (z-index 70: over `.modal-back` and the drawers, 50) and the
-  top bar keeps 148 px for it (`.top.owncap`); with the session usage drawer docked (≥ 1200 px) it spans the drawer as a draggable
-  strip. Drawers start at `--caption-h` (40 px with `html.owntitle`). Before the top bar exists (start, state recovery) it is a
+- `WindowControls.svelte` is fixed to the window's top-right corner (z-index 75: over every `.modal-back` and drawer, 50 or 70,
+  under the toast, 80) and the top bar keeps 148 px for it (`.top.owncap`); with the session usage drawer docked (≥ 1200 px) it
+  spans the drawer as a draggable strip, and with a dialog open it spans the window (the backdrop covers the bar). A press on a
+  drag region blurs a focused text field first (`App.svelte`): Tauri's drag script prevents the press, so a field that commits on
+  blur would stay open. Drawers start at `--caption-h` (40 px with `html.owntitle`). Before the top bar exists (start, state recovery) it is a
   full-width draggable strip. Its buttons never take the focus (`tabindex=-1`, `mousedown` prevented). Close calls
   `getCurrentWindow().close()`, which raises the same `CloseRequested` as Windows' X, so `main.rs`'s tray / quit decision applies.
   The middle button follows `isMaximized()` on every resize (one query per frame).
 - "Use the system title bar" (`systemTitleBar`): at start `titlebar.rs` reads it from `state.json` (only a literal `true`), turns the
   caption on keeping the page's size, then shows the window, so it never appears with the wrong chrome. Live changes go through the
-  `set_system_title_bar` command (main window only). The page reads `isDecorated()` back and draws its buttons only on an
-  undecorated window (`showWindowControls`).
+  `set_system_title_bar` command (main window only), which returns the window's state afterwards. The page draws its buttons only
+  on an undecorated window (`showWindowControls`; nothing while that is unknown and the settings are not loaded yet).
 - Not done: the Snap Layouts flyout on hovering maximize needs `WM_NCHITTEST` → `HTMAXBUTTON` over a cross-process WebView2 child
   (an overlay HWND forwarding hover and clicks back to the page); right-click on the bar doesn't open the window menu (Alt+Space does).
 

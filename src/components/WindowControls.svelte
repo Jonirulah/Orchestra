@@ -67,14 +67,18 @@
 </div>
 
 <style>
-  /* Above drawers and dialogs (z-index 50), below menus and cards. */
-  .caption { position: fixed; top: 0; right: 0; height: 40px; z-index: 70; display: flex; justify-content: flex-end; }
+  /* Above drawers and dialogs (z-index 50; the file editor's backdrop 70), below the toast (80), menus and cards. */
+  .caption { position: fixed; top: 0; right: 0; height: 40px; z-index: 75; display: flex; justify-content: flex-end; }
   .caption.strip { left: 0; }
+  /* A dialog's backdrop covers the top bar: the strip above it still drags the window (instead of dismissing the dialog).
+     Dialogs start lower (padding-top: 9vh), so it hides nothing. */
+  :global(body:has(.modal-back)) .caption { left: 0; }
   /* Session usage drawer docked (App.svelte, ≥ 1200 px): the top bar ends where the drawer starts, so above the drawer this
      strip is the title bar (draggable, as its own empty space). */
   @media (min-width: 1200px) {
     :global(.shell.drawer) ~ .caption { width: var(--consumption-drawer); background: var(--panel); border-bottom: 1px solid var(--border); box-sizing: border-box; }
     :global(html.glass .shell.drawer) ~ .caption { background: var(--panel-g); }
+    :global(body:has(.modal-back) .shell.drawer) ~ .caption { width: auto; left: 0; background: transparent; border-bottom: 0; }
   }
   .wc { display: flex; height: 100%; }
   /* Windows 11 caption buttons: 46 px wide, the bar's full height, flush with the window's edge. */

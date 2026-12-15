@@ -34,6 +34,18 @@
   onMount(() => { app.init().catch((e) => app.bootFailed(e)); });
   // Orchestra's own title bar: drawers start below it (--caption-h in app.css) and the top bar keeps room for the buttons.
   $effect(() => { document.documentElement.classList.toggle('owntitle', app.ownTitleBar); });
+  // A press on a drag region starts a window drag, and Tauri's drag script prevents the press: the focus would stay in a field
+  // that commits on blur (a tab or pane being renamed, a Files drawer name). It leaves the field here, as a press elsewhere does.
+  function onDragRegionPress(e: PointerEvent) {
+    const el = e.target as HTMLElement | null;
+    if (e.button !== 0 || !el?.hasAttribute?.('data-tauri-drag-region')) return;
+    const a = document.activeElement as HTMLElement | null;
+    if (a && a !== document.body && isEditableTarget(a)) a.blur();
+  }
+  onMount(() => {
+    window.addEventListener('pointerdown', onDragRegionPress, true);
+    return () => window.removeEventListener('pointerdown', onDragRegionPress, true);
+  });
 
   // Nothing reloads or navigates the page: that would drop every terminal view at once (reloadguard.ts). Capture phase for the
   // keys (only preventDefault: xterm still gets Ctrl+R / F5 and sends them to the program); bubble phase for the menu and drops,
@@ -154,7 +166,7 @@
   .rz:hover { background: color-mix(in srgb, var(--accent) 40%, transparent); }
   .boot { height: 100%; display: grid; place-items: center; color: var(--muted); }
   .save-error {
-    position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 90; display: flex; gap: 12px; align-items: center;
+    position: fixed; top: calc(var(--caption-h) + 10px); left: 50%; transform: translateX(-50%); z-index: 90; display: flex; gap: 12px; align-items: center;
     max-width: 80vw; padding: 8px 12px; border-radius: 8px; background: var(--raise); border: 1px solid var(--bad);
     box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); font-size: 12px; user-select: text;
   }

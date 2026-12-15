@@ -21,16 +21,19 @@ test('only a real boolean switches the system title bar on', () => {
 });
 
 test('the buttons show only on a window without Windows caption (never two sets)', () => {
-  assert.equal(showWindowControls({ inTauri: true, decorated: false, systemTitleBar: false }), true);
-  assert.equal(showWindowControls({ inTauri: true, decorated: true, systemTitleBar: false }), false);
+  const show = (inTauri: boolean, decorated: boolean | null, systemTitleBar: boolean, settled = true) =>
+    showWindowControls({ inTauri, decorated, systemTitleBar, settled });
+  assert.equal(show(true, false, false), true);
+  assert.equal(show(true, true, false), false);
   // What the window says wins over the setting (a switch still on its way, or the start applied by titlebar.rs).
-  assert.equal(showWindowControls({ inTauri: true, decorated: false, systemTitleBar: true }), true);
-  assert.equal(showWindowControls({ inTauri: true, decorated: true, systemTitleBar: true }), false);
-  // Not known yet: the setting decides.
-  assert.equal(showWindowControls({ inTauri: true, decorated: null, systemTitleBar: false }), true);
-  assert.equal(showWindowControls({ inTauri: true, decorated: null, systemTitleBar: true }), false);
+  assert.equal(show(true, false, true), true);
+  assert.equal(show(true, true, true), false);
+  // Not known yet: once the settings are in, the setting decides; before, nothing (a caption may already be there).
+  assert.equal(show(true, null, false), true);
+  assert.equal(show(true, null, true), false);
+  assert.equal(show(true, null, false, false), false);
   // Browser demo: no window, the buttons are drawn so it looks like the app.
-  assert.equal(showWindowControls({ inTauri: false, decorated: null, systemTitleBar: true }), true);
+  assert.equal(show(false, null, true, false), true);
 });
 
 test('the middle button restores a maximized window and maximizes otherwise', () => {
@@ -60,7 +63,11 @@ test('the main window starts without caption, keeps its shadow, and may use the 
   assert.ok(!cap.permissions.includes('core:window:allow-set-decorations'));
   // Created hidden, shown by titlebar.rs once the saved title bar choice is applied (never with the wrong chrome first).
   assert.equal(main.visible, false);
-  assert.match(read('../../src-tauri/src/main.rs'), /\.setup\(move \|app\| \{\s*\/\/[^\n]*\n\s*titlebar::apply_saved_and_show\(app\.handle\(\)\);/);
+  const main_rs = read('../../src-tauri/src/main.rs');
+  assert.match(main_rs, /\.setup\(move \|app\| \{\s*(\/\/[^\n]*\n\s*)*titlebar::apply_saved_and_show\(app\.handle\(\)\);/);
+  // The live switch is wired end to end: registered command, and the page calls it by that name.
+  assert.match(main_rs, /titlebar::set_system_title_bar,/);
+  assert.match(read('./backend.ts'), /invoke<boolean>\('set_system_title_bar', \{ enabled: on \}\)/);
 });
 
 test('close goes through the close request (tray / quit in main.rs), never around it', () => {
@@ -86,7 +93,17 @@ test('the top bar and the sidebar header drag the window; the buttons sit above 
   assert.match(side, /<div class="brand" data-tauri-drag-region>/);
   const wc = read('../components/WindowControls.svelte');
   const z = Number(/\.caption \{[^}]*z-index: (\d+)/.exec(wc)?.[1]);
-  assert.ok(z > 50, 'above .modal-back and the drawers (z-index 50)');
+  // Above every dialog backdrop and drawer (a fixed z-index in app.css or a component), below the toast (80).
+  const backs = [read('../app.css'), read('../components/FileEditor.svelte')].flatMap((c) => [...c.matchAll(/\.modal-back[^{]*\{[^}]*z-index: (\d+)/g)].map((m) => Number(m[1])));
+  assert.ok(backs.length >= 2 && backs.every((b) => z > b), `caption ${z} over backdrops ${backs}`);
+  assert.ok(z < 80);
+  // With a dialog open the strip spans the window, so the bar's place still drags it instead of dismissing the dialog.
+  assert.match(wc, /:global\(body:has\(\.modal-back\)\) \.caption \{ left: 0; \}/);
+  // The drawers' offset is real only with the class the app sets while it draws its own bar.
+  assert.match(read('../app.css'), /html\.owntitle \{ --caption-h: 40px; \}/);
+  assert.match(read('../App.svelte'), /classList\.toggle\('owntitle', app\.ownTitleBar\)/);
+  // The save-error banner stays below the bar (it would cover the buttons exactly when saving fails).
+  assert.match(read('../App.svelte'), /\.save-error \{\s*position: fixed; top: calc\(var\(--caption-h\) \+ 10px\)/);
   const app = read('../App.svelte');
   assert.match(app, /\{#if app\.ownTitleBar\}<WindowControls \/>\{\/if\}/);
   // The start and recovery screens (no top bar yet) still move and close the window.
