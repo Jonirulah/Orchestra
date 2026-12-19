@@ -115,7 +115,9 @@
     }
     if (!active) { msg = { ok: false, text: t('addons.so.noNode') }; return; }
     const last = new Set(app.settings.soLastTargets);
-    const ids = st.agents.filter((a) => last.has(a.id) && a.state === 'off').map((a) => a.id);
+    let ids = st.agents.filter((a) => last.has(a.id) && a.state === 'off').map((a) => a.id);
+    // Nothing remembered (never switched off here, or removed from outside Orchestra): every free Claude account.
+    if (!ids.length) ids = st.agents.filter((a) => a.provider === 'claude' && a.state === 'off').map((a) => a.id);
     if (!ids.length) { msg = { ok: true, text: t('addons.so.pickAccounts') }; return; }
     wanted = new Set(ids);
     await apply();
@@ -251,6 +253,18 @@
       <span class="so-onoff" class:ok={anyOurs} data-testid="so-switch-state">{anyOurs ? t('addons.so.on') : t('addons.so.off')}</span>
       <Toggle value={anyOurs} label={t('addons.so.switchLabel')} onchange={(v) => void setEnabled(v)} />{/if}
   </header>
+  <!-- Right under the switch: the confirmation and the result were at the bottom of a long card, so the switch looked dead. -->
+  {#if confirming}
+    <div class="so-confirm" role="alertdialog" aria-label={t('addons.so.confirmTitle')}>
+      <b>{t('addons.so.confirmTitle')}</b>
+      <p>{t('addons.so.privacy')}</p>
+      <div class="s-actions">
+        <button type="button" class="btn primary" onclick={apply} data-testid="so-confirm">{t('addons.so.confirmYes')}</button>
+        <button type="button" class="btn" onclick={() => (confirming = false)}>{t('addons.so.cancel')}</button>
+      </div>
+    </div>
+  {/if}
+  {#if msg}<p class="s-state" class:ok={msg.ok} class:bad={!msg.ok} data-testid="so-msg">{msg.text}</p>{/if}
   <p class="hint">{t('addons.so.what')}</p>
   <p class="hint so-privacy">{t('addons.so.privacy')}</p>
 
@@ -310,16 +324,6 @@
       {/each}
     </ul>
     {#if st.agents.some((a) => a.provider === 'agy' || a.provider === 'opencode')}<small class="note">{t('addons.so.agyNoSession')}</small>{/if}
-    {#if confirming}
-      <div class="so-confirm" role="alertdialog" aria-label={t('addons.so.confirmTitle')}>
-        <b>{t('addons.so.confirmTitle')}</b>
-        <p>{t('addons.so.privacy')}</p>
-        <div class="s-actions">
-          <button type="button" class="btn primary" onclick={apply} data-testid="so-confirm">{t('addons.so.confirmYes')}</button>
-          <button type="button" class="btn" onclick={() => (confirming = false)}>{t('addons.so.cancel')}</button>
-        </div>
-      </div>
-    {/if}
     <div class="s-actions">
       <button type="button" class="btn primary" disabled={busy || (!plan.on.length && !plan.off.length) || (!active && plan.on.length > 0)} onclick={apply} data-testid="so-apply">{busy ? t('addons.so.applying') : t('addons.so.apply')}</button>
       <small class="note">{t('addons.so.restartHint')}</small>
@@ -461,7 +465,6 @@
       <button type="button" class="btn primary" onclick={() => void save()} data-testid="so-save">{t('addons.so.save')}</button>
     </div>
   {/if}
-  {#if msg}<p class="s-state" class:ok={msg.ok} class:bad={!msg.ok} data-testid="so-msg">{msg.text}</p>{/if}
 </div>
 <SettingsSi />
 <SettingsAgyHooks /> <!-- agents-x (agy-x): Orchestra hooks per Antigravity account -->

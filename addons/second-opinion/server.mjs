@@ -1198,7 +1198,15 @@ const AGY_LOST = " (following up a thread: if agy no longer has that conversatio
 // the final answer comes from --output-last-message.
 function codexExe(prov) {
   const cands = [process.env.SECOND_OPINION_CODEX, prov.exe, path.join(process.env.LOCALAPPDATA || "", "Programs", "OpenAI", "Codex", "bin", "codex.exe")].filter(Boolean);
-  return cands.find((c) => fs.existsSync(c)) || "codex";
+  const hit = cands.find((c) => fs.existsSync(c)) || onPath("codex").found;
+  return hit ? npmShimTarget(hit) : "codex";
+}
+/** An npm global install leaves `codex` (a sh script), `codex.cmd` and `codex.ps1`: none of them can be spawned without a
+ *  shell on Windows (ENOENT / EINVAL). The script they run is next to them; launch() runs a .js with this same node. */
+function npmShimTarget(f) {
+  if (/\.(exe|m?js)$/i.test(f)) return f;
+  const js = path.join(path.dirname(f), "node_modules", "@openai", "codex", "bin", "codex.js");
+  return fs.existsSync(js) ? js : f;
 }
 // ---------- Codex CLI: what the installed one can do, and what its config starts ----------
 // Read from its own --version and `exec --help`, never assumed (once per executable). NOT CHECKED WITH A REAL CODEX: it
