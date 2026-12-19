@@ -63,6 +63,13 @@ process.stdin.on('end', () => {
     console.error('Error loading configuration: unknown variant `max`, expected one of `minimal`, `low`, `medium`, `high`, `xhigh` in `model_reasoning_effort`');
     process.exit(1);
   }
+  // FAKE_CODEX_FAIL=<message>: fails like the real one (seen with codex-cli 0.178.0): the whole prompt echoed on
+  // stderr, then "ERROR: <message>" twice, exit 1, no last message.
+  if (process.env.FAKE_CODEX_FAIL) {
+    log({ failed: true });
+    console.error(`sandbox: read-only\nuser\n${input}\nERROR: ${process.env.FAKE_CODEX_FAIL}\nERROR: ${process.env.FAKE_CODEX_FAIL}`);
+    process.exit(1);
+  }
   let persisted = null;
   if (home && !args.includes('--ephemeral')) {
     fs.mkdirSync(path.join(home, 'sessions'), { recursive: true });

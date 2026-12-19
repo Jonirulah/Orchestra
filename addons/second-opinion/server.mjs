@@ -1294,7 +1294,11 @@ async function callCodex(cfg, mod, prov, user, effort, folder, env = {}, images 
     if (cutOff) throw new Error(`codex (${mod.id || "default"}): ${cutOff}`);
     const text = readOut();
     if (code !== 0 || !text) {
-      const msg = (se + "\n" + so).trim().split("\n").filter((l) => /error|auth|login|quota|limit|model|denied/i.test(l)).slice(-4).join(" | ") || `exit ${code}`;
+      // Codex echoes the whole prompt on stderr, and the prompt itself says "limit", "model"...: its own ERROR lines
+      // come first, so that the reason (and the quota check) is Codex's and not a line of the question.
+      const lines = (se + "\n" + so).trim().split("\n");
+      const own = [...new Set(lines.filter((l) => /^\s*error\b/i.test(l)).map((l) => l.trim()))];
+      const msg = (own.length ? own : lines.filter((l) => /error|auth|login|quota|limit|model|denied/i.test(l))).slice(-4).join(" | ") || `exit ${code}`;
       throw new Error(`codex (${mod.id || "default"}): ${msg.slice(0, 600)}`);
     }
     // Usage: Codex prints "tokens used" and the number on stderr (stdout carries the answer). It is the total of the

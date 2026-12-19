@@ -259,3 +259,22 @@ test('without the test override: from a Codex host Default is <user home>\\.code
   assert.ok(!two.r.isError, text(two.r));
   assert.equal(path.resolve(two.calls[0].home), path.resolve(userWide));
 });
+
+test('Codex: a failure is told by its own ERROR line, not by a line of the prompt it echoes; only a real limit marks the account', async () => {
+  const quota = (a) => { try { return JSON.parse(fs.readFileSync(path.join(a.d, 'quota.json'), 'utf8')); } catch { return {}; } };
+  // The prompt echoed on stderr says "limit", "model", "quota"...: a failure that has nothing to do with quota
+  // must keep the account usable and show Codex's reason.
+  const a = setup({ FAKE_CODEX_FAIL: 'stream disconnected before completion' });
+  const long = `why does the quota limit of this model fail? ${'context '.repeat(120)}`; // one long echoed line, like the real prompt
+  const { r } = await consult(a, { question: long });
+  assert.ok(r.isError, text(r));
+  assert.match(text(r), /ERROR: stream disconnected before completion/);
+  assert.ok(!/out of quota|no codex account with quota/.test(text(r)), text(r));
+  assert.ok(!quota(a)['codex:default']?.exhausted, 'an account was marked out of quota by a line of the prompt');
+  // The real usage limit: the account is marked and the reason is the one Codex gave.
+  const b = setup({ FAKE_CODEX_FAIL: 'You’ve hit your usage limit. Try again at 10:23 PM.' });
+  const o = await consult(b, { question: long });
+  assert.ok(o.r.isError);
+  assert.match(text(o.r), /hit your usage limit/);
+  assert.ok(quota(b)['codex:default']?.exhausted, 'the real usage limit did not mark the account');
+});
