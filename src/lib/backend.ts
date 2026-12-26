@@ -199,6 +199,12 @@ export async function onPtyExit(cb: (id: string, code: number, launch?: LaunchId
   return listen<{ id: string; code: number; launch?: LaunchId | null }>('pty-exit', (e) => cb(e.payload.id, e.payload.code, e.payload.launch ?? undefined));
 }
 
+/** WebView2's compositor is due a reset (compositor_reset.rs): the page says whether now is a good moment. */
+export async function onCompositorResetDue(cb: () => void): Promise<UnlistenFn> {
+  return inTauri ? listen('compositor-reset-due', () => cb()) : () => {};
+}
+export function compositorReset(): void { if (inTauri) void invoke('compositor_reset').catch(() => {}); }
+
 export async function detectShells(): Promise<ShellProfile[]> {
   if (!inTauri) return [{ id: 'powershell', name: 'Windows PowerShell', program: 'powershell.exe', args: [] },
     { id: 'cmd', name: 'Command Prompt', program: 'cmd.exe', args: [] },
@@ -1486,7 +1492,13 @@ export async function rmetricsStart(req: import('./remotemetrics.ts').RmReq): Pr
 /** One pane fewer; at 0 the monitor stops ~10 s later. Resolves once Rust has it (the footers order a key's stop after its start). */
 export function rmetricsStop(key: string): Promise<void> { return inTauri ? invoke<void>('rmetrics_stop', { key }) : Promise.resolve(); }
 /** Window hidden/visible: hidden for more than 60 s releases the link. */
-export function rmetricsHidden(hidden: boolean): void { if (inTauri) void invoke('rmetrics_hidden', { hidden }); }
+export function rmetricsHidden(hidden: boolean): void {
+  // The command is async in Rust, so two sent together may be applied in any order. Only what still holds a moment later is sent:
+  // a compositor reset (hidden and visible at once) must not leave the monitors believing the window is hidden.
+  clearTimeout(rmHiddenTimer);
+  if (inTauri) rmHiddenTimer = setTimeout(() => void invoke('rmetrics_hidden', { hidden }), 500);
+}
+let rmHiddenTimer: ReturnType<typeof setTimeout> | undefined;
 /** Last hour of this monitor's server (empty if it doesn't exist). In demo mode: a made-up hour, no swap. */
 export async function rmetricsHistory(key: string): Promise<HistPoint[]> {
   if (inTauri) return invoke('rmetrics_history', { key });

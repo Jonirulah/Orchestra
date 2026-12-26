@@ -33,13 +33,15 @@
     st = emptyState(); failed = false; follow = true; expanded = {};
     let alive = true;
     let timer = 0;
+    let busy = false; // two polls at once would ask from the same offset and add the same rows twice
     const schedule = () => {
       clearTimeout(timer);
       const d = pollDelay(true, !document.hidden, st.done);
       if (d != null) timer = window.setTimeout(() => void poll(), d);
     };
     async function poll() {
-      if (!alive) return;
+      if (!alive || busy) return;
+      busy = true;
       try {
         const chunk = await be.agentTranscript(paneId, subId, st.offset);
         if (!alive) return;
@@ -48,7 +50,7 @@
       } catch {
         if (!alive) return;
         failed = true;
-      }
+      } finally { busy = false; }
       schedule();
     }
     const onVis = () => { if (!document.hidden) { clearTimeout(timer); void poll(); } };

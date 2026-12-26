@@ -11,6 +11,7 @@ mod claude_trust;
 mod claude_themes;
 mod clipimg;
 mod commands;
+mod compositor_reset; // WebView2's compositor slows down over the hours: reset every few minutes
 mod conpty_bundle;
 mod consumption;
 mod conversations; // the saved Claude conversations of a folder, here or on a host (conversation picker)
@@ -384,6 +385,7 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             titlebar::set_system_title_bar,
             lifecycle::exit_listening,
             lifecycle::exit_ack,
+            compositor_reset::compositor_reset,
             lifecycle::app_quit,
             lifecycle::app_show,
         ])
@@ -408,6 +410,7 @@ Use 1-32 letters, digits or hyphens (\"default\" is the normal Orchestra)." // i
             clipimg::cleanup_on_start(app.handle());
             clipimg::install_drop_bridge(app.handle());
             no_browser_keys(app.handle());
+            compositor_reset::start(app.handle());
             // The running copy answers a second launch (single.rs) by showing its window, also from the tray.
             if let Some(dir) = &single_dir {
                 let h = app.handle().clone();

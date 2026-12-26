@@ -714,6 +714,15 @@ reduced `SubEvent`s (`prompt | text | tool | result`, truncated text, tool name 
 tool results paired with their call, offset going backwards = file rebuilt) and the drawer renders everything as text nodes.
 State: `app.subagentView = { paneId, subId } | null`; it is cleared when its agent disappears from the scan.
 
+## Compositor reset (`compositor_reset.rs`)
+
+WebView2's compositor can get into a state where it keeps every finished animation and walks all of them on each frame, so a window
+open for hours lags more and more while its page thread is idle. Hiding the webview clears it, so a thread hides and shows it in one
+call every 10 minutes: only with the window on screen, with another program in front or in a 3 s pause of keyboard and mouse (or after 5 minutes without one),
+and only if the page agrees (`compositorreset.ts`: no field being edited, no open menu, no button held). The page
+sees `visibilitychange` twice; a handler of that event must stay cheap and must not close anything. `ORCHESTRA_COMPOSITOR_RESET_SEC`
+shortens the interval for tests.
+
 ## Auto-compact (`autocompact.ts`, `idle.rs`)
 
 `decideCompact` is a pure function: agent is a Claude and idle, context above a threshold, time since the last request is

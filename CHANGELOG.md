@@ -26,6 +26,10 @@ the project follows [Semantic Versioning](https://semver.org/) (0.x: anything ma
   marker's own batch.
 
 ### Fixed
+- **The window got slower and slower after hours open.** A bug in WebView2's compositor: at some point it stops cleaning up after
+  finished animations and walks all of them on every frame. A window open for 43 h on a 279 Hz monitor had 560,000 of them and its
+  compositor used a whole core. Orchestra now resets it every 10 minutes, when keyboard and mouse pause and no
+  field or menu is open: a gap of 12-17 ms, and terminals keep running.
 - **Quitting no longer loses unsaved files or the last state change** (audit P-07: UI-06, ENG-10). The window's close (when it
   does not hide to the tray), the tray's *Quit* and installing an update now ask first about files open in the editor with unsaved
   changes (*Save and quit*, *Quit without saving*, *Cancel*), wait for a file save on its way, ask about busy agents with *Ask

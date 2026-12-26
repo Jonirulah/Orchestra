@@ -28,6 +28,7 @@
   import ConsumptionSession from './components/ConsumptionSession.svelte';
   import StateRecovery from './components/StateRecovery.svelte';
   import WindowControls from './components/WindowControls.svelte';
+  import { resetBlocked } from './lib/compositorreset.ts';
   import ExitDialog from './components/ExitDialog.svelte';
   import * as be from './lib/backend.ts';
   import { t } from './lib/i18n.ts';
@@ -47,6 +48,16 @@
   onMount(() => {
     window.addEventListener('pointerdown', onDragRegionPress, true);
     return () => window.removeEventListener('pointerdown', onDragRegionPress, true);
+  });
+
+  // WebView2's compositor reset (compositor_reset.rs): not while something would be lost with the focus; Rust asks again.
+  onMount(() => {
+    let held = false;
+    const press = (e: PointerEvent) => { held = e.type === 'pointerdown'; };
+    const evs = ['pointerdown', 'pointerup', 'pointercancel', 'dragend'] as const;
+    for (const k of evs) window.addEventListener(k, press as EventListener, true);
+    const off = be.onCompositorResetDue(() => { if (!resetBlocked(document.activeElement, !!document.querySelector('[role="menu"]'), held)) be.compositorReset(); });
+    return () => { for (const k of evs) window.removeEventListener(k, press as EventListener, true); void off.then((f) => f()); };
   });
 
   // The window's close and the tray's Quit (lifecycle.rs) come here first: unsaved editors and the final state write are settled
